@@ -57,7 +57,9 @@ import {
 import type { StallFix } from "../pipeline/state.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { findingRelated } from "./views.js";
+import type { ReadCache } from "../tracker/tracker.js";
+import { keptTicketTitles } from "../tracks/service.js";
+import { findingRelated, refKey, titleText } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
 export type InProcessAction = Exclude<HealthAction, "install" | "uninstall">;
@@ -91,6 +93,8 @@ export interface AdminDeps {
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
   readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
+  /** The kept reads of the tracks, for the titles of the tickets in the fix log. No GitHub call. */
+  readonly cache: Pick<ReadCache, "peek">;
   /** The repo memory `klyro recall` and `klyro forget` use. */
   readonly memory: Pick<MemoryStore, "facts" | "retire" | "rule">;
 }
@@ -147,29 +151,45 @@ export class AdminService {
   async health(refresh: boolean): Promise<HealthView> {
     const checks = await this.deps.health(refresh);
     const { registered } = await this.passkey();
-    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, fixes: await this.stallFixes() };
+    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, ...(await this.stallFixes()) };
   }
 
-  /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first; none when the file cannot be read. */
-  private async stallFixes(): Promise<StallFixRow[]> {
+  /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first, with the titles kept reads have; none, and `fixesUnread`, when the file is there and cannot be opened. */
+  private async stallFixes(): Promise<Pick<HealthView, "fixes" | "fixesUnread">> {
     let fixes: readonly StallFix[];
     try {
       ({ stallFixes: fixes } = await this.deps.clerkState());
     } catch {
-      return [];
+      return { fixes: [], fixesUnread: true };
     }
-    return fixes
-      .slice(-STALL_FIX_ROWS)
-      .reverse()
-      .map((f) => ({
+    // One read of a track for all its entries.
+    const kept = new Map<string, Promise<ReadonlyMap<string, string>>>();
+    const titleOf = async (f: StallFix): Promise<string | undefined> => {
+      const track = refKey(f.track);
+      const ticket = f.ticket === undefined ? undefined : refKey(f.ticket);
+      if (track === undefined || ticket === undefined) return undefined;
+      const titles = kept.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(f.track));
+      kept.set(track, titles);
+      return titleText((await titles).get(ticket));
+    };
+    const row = async (f: StallFix): Promise<StallFixRow> => {
+      const title = await titleOf(f);
+      return {
         at: new Date(f.at).toISOString(),
         session: f.session,
         track: f.track,
         ...(f.ticket !== undefined ? { ticket: f.ticket } : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...(f.pr !== undefined ? { pr: f.pr } : {}),
+        ...(f.head !== undefined ? { head: f.head } : {}),
         cause: f.cause,
+        action: f.action,
         what: f.what,
         outcome: f.outcome,
-      }));
+        ...(f.count !== undefined ? { count: f.count } : {}),
+      };
+    };
+    return { fixes: await Promise.all(fixes.slice(-STALL_FIX_ROWS).reverse().map(row)) };
   }
 
   /** Runs one Health action; a failure is reported in its lines, not thrown. */

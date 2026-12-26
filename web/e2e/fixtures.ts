@@ -25,7 +25,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
+import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -601,6 +601,57 @@ export const updates = {
   auto: { enabled: true, intervalMinutes: 30, lastCheckAt: AT, nextCheckAt: AT, last: { outcome: "current", message: `up to date with ${LONG_BRANCH}` }, skips: 0 },
 } satisfies UpdatesView;
 
+/** An entry of the stall watchdog's log on a ticket of its own, `hoursAgo` before AT. */
+function stallFix(hoursAgo: number, over: Partial<StallFixRow>): StallFixRow {
+  const n = 300 + hoursAgo;
+  return {
+    at: new Date(Date.parse(AT) - hoursAgo * 60 * 60_000).toISOString(),
+    session: `klyro-worker-klyro-sh-klyro-${n}`,
+    track: TRACK,
+    ticket: `klyro-sh/klyro#${n}`,
+    title: `Say what the check on ticket ${n} found`,
+    pr: `klyro-sh/klyro#${n + 400}`,
+    head: "0123456789abcdef0123456789abcdef01234567",
+    cause: "review-finding",
+    action: "message",
+    what: `sent klyro-worker-klyro-sh-klyro-${n} a message to settle the review findings on klyro-sh/klyro#${n + 400} at 0123456`,
+    outcome: "cleared",
+    ...over,
+  };
+}
+/** An entry on the ticket and the session with the longest names. */
+const longFix = (hoursAgo: number, over: Partial<StallFixRow>) => stallFix(hoursAgo, { session: `klyro-worker-${TOKEN}`, track: LONG_REF, ticket: LONG_REF, title: LONG_TITLE, pr: LONG_REF, what: LONG_BRANCH, ...over });
+/** An entry with no ticket and no pull request, as a short track's is. */
+function shortTrack(hoursAgo: number): StallFixRow {
+  const { ticket: _ticket, title: _title, pr: _pr, head: _head, ...rest } = stallFix(hoursAgo, { session: "klyro-manager-klyro-sh-klyro-147", cause: "ready-short", action: "report", what: `told the manager of ${TRACK} to brief`, outcome: "reported" });
+  return rest;
+}
+/** An entry on a ticket whose title no kept read has, with no pull request. */
+function untitled(hoursAgo: number, over: Partial<StallFixRow>): StallFixRow {
+  const { title: _title, pr: _pr, ...rest } = stallFix(hoursAgo, { ticket: LONG_REF, ...over });
+  return rest;
+}
+
+/** 14 rows on the page, more than it shows at first, with every outcome. */
+const stallFixes: readonly StallFixRow[] = [
+  longFix(0, { action: "raise", outcome: "raised", count: 2 }),
+  longFix(1, { outcome: "not-cleared" }),
+  stallFix(2, { outcome: "pending" }),
+  stallFix(3, { action: "report", outcome: "reported" }),
+  shortTrack(4),
+  untitled(5, { cause: "api-error", action: "restart", head: "1765700000000", outcome: "not-cleared" }),
+  untitled(6, { cause: "unclassified", head: "1765700000001" }),
+  stallFix(7, { outcome: "ended" }),
+  stallFix(8, {}),
+  stallFix(9, {}),
+  shortTrack(20),
+  stallFix(21, {}),
+  stallFix(22, {}),
+  stallFix(45, {}),
+  untitled(46, { cause: "unsent-prompt", action: "report", outcome: "reported" }),
+  stallFix(70, {}),
+];
+
 export const health = {
   at: AT,
   checks: [
@@ -633,18 +684,7 @@ export const health = {
     },
   ],
   passkey: true,
-  fixes: [
-    {
-      at: AT,
-      session: `klyro-worker-${TOKEN}`,
-      track: LONG_REPO,
-      ticket: LONG_REF,
-      cause: "review-finding",
-      what: LONG_TITLE,
-      outcome: "pending",
-    },
-    { at: EARLIER, session: "klyro-worker-klyro-sh-klyro-147", track: "klyro-sh/klyro", cause: "unsent-prompt", what: "told the manager", outcome: "reported" },
-  ],
+  fixes: stallFixes,
 } satisfies HealthView;
 
 export const healthJobs = {} satisfies { run?: JobsRun };

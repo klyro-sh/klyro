@@ -73,15 +73,9 @@ export interface HealthCheck {
 export const STALL_FIX_OUTCOMES = ["pending", "cleared", "not-cleared", "raised", "ended", "reported"] as const;
 export type StallFixOutcome = (typeof STALL_FIX_OUTCOMES)[number];
 
-/** Each outcome as the Health page words it. */
-export const STALL_FIX_OUTCOME_LABELS: Readonly<Record<StallFixOutcome, string>> = {
-  pending: "waiting to see if it clears",
-  cleared: "cleared",
-  "not-cleared": "did not clear; raised to you",
-  raised: "raised to you",
-  ended: "the session ended",
-  reported: "reported",
-};
+/** What the stall watchdog did: the same list as the log's in src/pipeline/state.ts, which a type check in schemas-admin.ts keeps equal. */
+export const STALL_FIX_ACTIONS = ["message", "report", "raise", "restart"] as const;
+export type StallFixAction = (typeof STALL_FIX_ACTIONS)[number];
 
 /** The stall causes a fix row names: the same list as STALL_CAUSES in src/pipeline/state.ts, which a type check in schemas-admin.ts keeps equal. */
 export const STALL_FIX_CAUSES = [
@@ -99,19 +93,28 @@ export const STALL_FIX_CAUSES = [
   "ready-short",
   "unclassified",
 ] as const;
+export type StallFixCause = (typeof STALL_FIX_CAUSES)[number];
 
-/** The stall watchdog fixes the Health page lists, at most. */
-export const STALL_FIX_ROWS = 20;
+/** The stall watchdog fixes the Health page gets, at most: as many as the log keeps (STALL_FIXES_KEPT in src/pipeline/state.ts). */
+export const STALL_FIX_ROWS = 100;
 
-/** One row of the Health page's Automatic fixes section: a message, report or raise of the stall watchdog. */
+/** One entry of the stall watchdog's log: a message, report, raise or restart. The Health page groups them into rows. */
 export interface StallFixRow {
   readonly at: string;
   readonly session: string;
   readonly track: string;
   readonly ticket?: string;
-  readonly cause: (typeof STALL_FIX_CAUSES)[number];
+  /** The ticket's title, where a kept read of its track has one. */
+  readonly title?: string;
+  readonly pr?: string;
+  /** The pull request's head commit when there is a `pr`; otherwise the time the stall began. */
+  readonly head?: string;
+  readonly cause: StallFixCause;
+  readonly action: StallFixAction;
   readonly what: string;
   readonly outcome: StallFixOutcome;
+  /** On a raise: the messages or restarts before it. */
+  readonly count?: number;
 }
 
 export interface HealthView {
@@ -121,6 +124,8 @@ export interface HealthView {
   readonly passkey: boolean;
   /** The stall watchdog's last fixes, at most STALL_FIX_ROWS, newest first. */
   readonly fixes: readonly StallFixRow[];
+  /** Set when the clerk's state is there and cannot be opened: `fixes` is then empty. */
+  readonly fixesUnread?: true;
 }
 
 /** What a Health action did: the command it ran and its output, line by line. */

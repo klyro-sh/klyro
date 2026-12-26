@@ -1501,25 +1501,30 @@ describe("Health", () => {
     routes["GET /api/health"] = {
       ...health,
       fixes: [
-        { at: at2, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding", what: "<img src=x onerror=1>", outcome: "pending" },
-        { at: at2, session: "klyro-worker-o-r-3", track: "o/r#1", cause: "unsent-prompt", what: "told the manager", outcome: "not-cleared" },
+        { at: at2, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding", action: "message", what: "<img src=x onerror=1>", outcome: "pending" },
+        { at: at2, session: "klyro-worker-o-r-3", track: "o/r#1", cause: "unsent-prompt", action: "report", what: "told the manager", outcome: "reported" },
       ],
     } satisfies HealthView;
     routes["GET /api/health/jobs"] = {};
     const { container } = render(<App />);
     expect(await screen.findByRole("heading", { name: "Automatic fixes" })).toBeTruthy();
-    expect(screen.getByText("5 minutes ago klyro-worker-o-r-2 (o/r#2) review-finding: <img src=x onerror=1>; waiting to see if it clears")).toBeTruthy();
-    expect(screen.getByText(/klyro-worker-o-r-3 \(o\/r#1\) unsent-prompt: told the manager; did not clear; raised to you/)).toBeTruthy();
+    expect(screen.getByText("2 in the last day: 1 waiting, 1 told to a manager.")).toBeTruthy();
+    const lines = [...container.querySelectorAll(".health-fix summary")].map((s) => s.textContent);
+    expect(lines).toEqual([
+      "Waitingo/r#2 The worker had not acted on the review of its pull request, so Klyro sent it a message. 5 minutes ago",
+      "Manager toldo/r#1 A line was typed to the session and not sent, so Klyro told its manager. 5 minutes ago",
+    ]);
+    expect(screen.getByText(/: <img src=x onerror=1>$/)).toBeTruthy();
     expect(container.querySelector('img[src="x"], img[onerror]')).toBeNull();
   });
 
-  it("says there are no automatic fixes yet", async () => {
+  it("says when Klyro made no automatic fix", async () => {
     at("/system?tab=health");
     routes["GET /api/health"] = health;
     routes["GET /api/health/jobs"] = {};
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Automatic fixes" })).toBeTruthy();
-    expect(screen.getByText("No automatic fixes yet.")).toBeTruthy();
+    expect(screen.getByText("Klyro made no automatic fix in the last 7 days.")).toBeTruthy();
   });
 
   it("links a check's fix to the section of Settings that does it", async () => {

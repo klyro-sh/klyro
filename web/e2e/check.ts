@@ -12,7 +12,7 @@
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
- * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
+ * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`). Last, it opens some sections
@@ -1752,6 +1752,43 @@ async function healthLinkProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `health-fixes`: /system?tab=health at 360 and 1280px with every automatic fix shown and open must not scroll sideways,
+ * let nothing past its edge and break no axe rule; at 360px its summaries, links and button are THUMB high. Not in
+ * CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function healthFixesProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  const view = "/system?tab=health";
+  const showAll = ".health-fixes .k-button";
+  for (const theme of THEMES) {
+    for (const width of [360, 1280]) {
+      const problems = await readPage(browser, view, theme, width, async (page) => {
+        const found: Problem[] = [];
+        try {
+          await page.locator(showAll).waitFor({ timeout: STEP_MS });
+        } catch {
+          return [{ selector: showAll, detail: "Show all does not show" }];
+        }
+        await settle(page);
+        if (width === 360) found.push(...(await lowControls(page, showAll)));
+        await page.locator(showAll).click();
+        await page.evaluate(() => {
+          for (const details of document.querySelectorAll<HTMLDetailsElement>(".health-fixes details")) details.open = true;
+        });
+        await settle(page);
+        const rows = await page.locator(".health-fixes details[open]").count();
+        if (rows < 12) found.push({ selector: ".health-fixes details", detail: `rows: ${rows} open, under 12` });
+        if (width === 360) for (const selector of [".health-fixes summary", ".health-fixes a"]) found.push(...(await lowControls(page, selector)));
+        return [...found, ...(await layoutProblems(page, width))];
+      });
+      for (const p of problems) lines.push(`${view} ${theme} ${width} health-fixes ${p.selector} ${p.detail}`);
+      console.log(`health-fixes ${view} ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
 /** What phone.ts needs of this file. */
 function phoneTools(browser: Browser): PhoneTools {
   return {
@@ -2123,6 +2160,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await healthLinkProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await healthFixesProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

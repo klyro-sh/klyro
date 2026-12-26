@@ -5502,11 +5502,16 @@
             "type": "boolean"
           },
           "fixes": {
-            "maxItems": 20,
+            "maxItems": 100,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StallFixRow"
             }
+          },
+          "fixesUnread": {
+            "description": "The clerk's state is there and could not be opened, so fixes is empty.",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
@@ -8546,6 +8551,17 @@
           "ticket": {
             "type": "string"
           },
+          "title": {
+            "description": "The ticket's title, where a kept read of its track has one.",
+            "type": "string"
+          },
+          "pr": {
+            "type": "string"
+          },
+          "head": {
+            "description": "The pull request's head commit when there is a pr; otherwise the time the stall began.",
+            "type": "string"
+          },
           "cause": {
             "type": "string",
             "enum": [
@@ -8564,6 +8580,15 @@
               "unclassified"
             ]
           },
+          "action": {
+            "type": "string",
+            "enum": [
+              "message",
+              "report",
+              "raise",
+              "restart"
+            ]
+          },
           "what": {
             "type": "string"
           },
@@ -8577,6 +8602,12 @@
               "ended",
               "reported"
             ]
+          },
+          "count": {
+            "description": "On a raise: the messages or restarts before it.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -8584,6 +8615,7 @@
           "session",
           "track",
           "cause",
+          "action",
           "what",
           "outcome"
         ],
