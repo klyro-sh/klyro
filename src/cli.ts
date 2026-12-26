@@ -25,6 +25,7 @@ import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-
 import { egressCommandDeps, registerEgressCommands } from "./commands/egress.js";
 import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
+import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
@@ -326,6 +327,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
+  registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   return program;
 }
