@@ -12,6 +12,7 @@ const ENV: Record<string, string> = {
   WEBSITE_TOKEN: "minted-token",
 };
 const FOLDER = "src/generated";
+const OPENED = "https://github.com/klyro-sh/klyro-sh.github.io/pull/9";
 
 interface Answer {
   code: number;
@@ -57,7 +58,7 @@ function fakes(given: { env?: Record<string, string>; status?: string; pr?: Reco
       run: async (configure) => {
         const settings = new GhSettings();
         record(settings, configure);
-        const answer = given.pr?.[settings.argv()[2] ?? ""] ?? { code: 0 };
+        const answer = given.pr?.[settings.argv()[2] ?? ""] ?? { code: 0, stdout: settings.argv()[2] === "create" ? `${OPENED}\n` : "" };
         return output(answer.code, answer.stdout, answer.stderr);
       },
     },
@@ -75,6 +76,7 @@ describe("syncWebsite", () => {
     expect(verbs(fake.calls)).toEqual(["pr list", "pr create", "pr merge"]);
     expect(fake.calls.find((call) => call.includes(" push "))).toContain("--force origin HEAD:refs/heads/klyro-sync");
     expect(fake.calls.at(-1)).toMatch(/--auto --squash/);
+    expect(fake.calls.at(-1)).toContain(`pr merge ${OPENED} `);
     expect(existsSync(fake.dir())).toBe(false);
   });
 
@@ -96,6 +98,14 @@ describe("syncWebsite", () => {
     const fake = fakes({ pr: { list: { code: 0, stdout: "12\n" } } });
     await syncWebsite(FOLDER, fake.deps);
     expect(verbs(fake.calls)).toEqual(["pr list", "pr edit", "pr merge"]);
+    // By the number the look-up gave, never by the branch's name, which a fork's pull request can share.
+    expect(fake.calls.slice(-2).map((call) => call.split(" ").slice(1, 4).join(" "))).toEqual(["pr edit 12", "pr merge 12"]);
+  });
+
+  it("queues no merge when the look-up names more than one pull request", async () => {
+    const fake = fakes({ pr: { list: { code: 0, stdout: "12\n13\n" } } });
+    await expect(syncWebsite(FOLDER, fake.deps)).rejects.toThrow("expected one pull request");
+    expect(verbs(fake.calls)).not.toContain("pr merge");
   });
 
   it("fails when the pull request cannot be looked up or opened or its merge cannot be queued", async () => {

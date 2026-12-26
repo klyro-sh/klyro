@@ -76,13 +76,17 @@ export async function syncWebsite(folder: string, deps: Pick<SyncDeps, "env" | "
     // A fork's branch can have the same name; its pull request is not ours.
     const listed = await pr("list", "--head", BRANCH, "--json", "number,isCrossRepository", "--jq", ".[] | select(.isCrossRepository | not) | .number");
     if (listed.code !== 0) throw new Error(`could not look for the website's pull request: ${listed.stderr.trim()}`);
+    const open = listed.stdout.trim();
     const written =
-      listed.stdout.trim() === ""
+      open === ""
         ? await pr("create", "--head", BRANCH, "--base", "main", "--title", title, "--body", body)
-        : await pr("edit", BRANCH, "--title", title, "--body", body);
+        : await pr("edit", open, "--title", title, "--body", body);
     if (written.code !== 0) throw new Error(`could not open or update the website's pull request: ${written.stderr.trim()}`);
+    // `gh pr create` prints the address of what it opened.
+    const ours = open === "" ? written.stdout.trim() : open;
+    if (!/^(\d+|https:\/\/github\.com\/klyro-sh\/klyro-sh\.github\.io\/pull\/\d+)$/.test(ours)) throw new Error(`expected one pull request of the website, but gh named: ${ours}`);
     // GitHub refuses --auto when the website's main requires no check: a sync must never merge unbuilt.
-    const merged = await pr("merge", BRANCH, "--auto", "--squash");
+    const merged = await pr("merge", ours, "--auto", "--squash");
     if (merged.code !== 0) throw new Error(`the website's pull request is open, but its merge could not be queued: ${merged.stderr.trim()}`);
     console.log(`The website's pull request for ${sha.slice(0, 7)} merges once its build passes.`);
   } finally {
