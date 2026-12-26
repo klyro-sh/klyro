@@ -23,7 +23,7 @@ import { digestOf, isMergeQuestion, MAX_EVIDENCE, MAX_FACT } from "../src/decisi
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, MERGE_STATE_READS, MERGE_STATE_WAIT_MS, MERGE_STATE_WAITS_PER_RUN, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import type { ScreenReader } from "../src/runtimes/types.js";
 import { activityFile, QUIET_MS, recordActivity } from "../src/sessions/activity.js";
@@ -2585,6 +2585,132 @@ describe("clerk", () => {
       await w.clerk().run();
       await w.clerk().run();
       expect((await w.log()).map((e) => e.type)).toEqual(["merge-blocked"]);
+    });
+
+    describe("read again in the same run", () => {
+      /** Runs `step` during the clerk's n-th wait, counted from 1. */
+      const onWait = (w: { clock: FakeClock }, step: (n: number) => void) => {
+        const sleep = w.clock.sleep.bind(w.clock);
+        let n = 0;
+        w.clock.sleep = async (ms) => {
+          await sleep(ms);
+          if (ms === MERGE_STATE_WAIT_MS) step((n += 1));
+        };
+      };
+      const waits = (w: { clock: FakeClock }) => w.clock.sleeps.filter((ms) => ms === MERGE_STATE_WAIT_MS).length;
+      const reads = (w: Pick<Ready, "gh">) => w.gh.requests.filter((r) => r.operation === "KlyroPullDetails").length;
+      const settled = async (make: () => Promise<Ready> = setup) => {
+        const w = await make();
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+        w.pull.mergeStateStatus = "UNKNOWN";
+        return w;
+      };
+
+      it("merges once GitHub has the answer, and does not say that it waits for the next run", async () => {
+        const w = await settled();
+        onWait(w, (n) => void (n === 2 && (w.pull.mergeStateStatus = "CLEAN")));
+        const report = await w.clerk().run();
+        expect(w.gh.merges).toEqual(MERGED);
+        expect(waits(w)).toBe(2);
+        expect(report.notes).not.toContain(WAITING);
+        expect((await w.log()).filter((e) => e.type === "merged")).toHaveLength(1);
+        expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+      });
+
+      it("stops after three reads and notes the PR once", async () => {
+        const w = await settled();
+        w.gh.requests.length = 0;
+        const report = await w.clerk().run();
+        expect(waits(w)).toBe(MERGE_STATE_READS);
+        expect(reads(w)).toBe(1 + MERGE_STATE_READS);
+        expect(report.notes.filter((n) => n === WAITING)).toHaveLength(1);
+        expect(w.gh.merges).toEqual([]);
+      });
+
+      it.each(cases)("decides on the fresh read alone when this went missing during the wait: %s", async (reason, make, breakIt) => {
+        const w = await settled(make);
+        onWait(w, () => {
+          if (w.pull.mergeStateStatus !== "UNKNOWN") return;
+          w.pull.mergeStateStatus = "CLEAN";
+          breakIt(w);
+          if (w.pull.mergeable === "CONFLICTING") w.pull.mergeStateStatus = "DIRTY";
+        });
+        const report = await w.clerk().run();
+        expect(w.gh.merges).toEqual([]);
+        expect(report.notes).toContain(dropped(reason));
+        expect(waits(w)).toBe(1);
+      });
+
+      it("starts the settle time over on a head pushed during the wait", async () => {
+        const w = await settled();
+        onWait(w, () => Object.assign(w.pull, { headRefOid: NEW_HEAD, reviews: [{ state: "APPROVED", oid: NEW_HEAD }], mergeStateStatus: "CLEAN" }));
+        await w.clerk().run();
+        expect(w.gh.merges).toEqual([]);
+        w.clock.advance(SETTLE_MS);
+        await w.clerk().run();
+        expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+      });
+
+      it("reads the brief again, so one changed to ships: none during the wait does not merge", async () => {
+        const w = await settled(withScenario);
+        // Without what an earlier run kept of the scenario, the first look of this run reads the brief.
+        const state = await w.state.read();
+        state.scenarios = {};
+        await w.state.write(state, w.clock.now());
+        onWait(w, () => {
+          const brief = { ...BRIEF, ships: "none" as const };
+          w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2")));
+          w.pull.mergeStateStatus = "CLEAN";
+        });
+        await w.clerk().run();
+        expect(w.gh.merges).toEqual([]);
+      });
+
+      it.each(cases)("does not wait for a PR that lacks something else: %s", async (_reason, make, breakIt) => {
+        const w = await settled(make);
+        breakIt(w);
+        await w.clerk().run();
+        expect(waits(w)).toBe(0);
+      });
+
+      it("shares each wait between a track's PRs, and reads again one that a merge in the run put back to unknown", async () => {
+        const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"], "o/r#4": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+        const pulls = [10, 11, 12].map((n) => w.gh.addPull(`o/r#${n}`, { closes: [`o/r#${n - 8}`] }));
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+        for (const pull of pulls.slice(1)) pull.mergeStateStatus = "UNKNOWN";
+        onWait(w, (n) => void (pulls[n]!.mergeStateStatus = "CLEAN"));
+        await w.clerk().run();
+        expect(w.gh.merges.map((m) => m.pull)).toEqual(["o/r#10", "o/r#11", "o/r#12"]);
+        expect(waits(w)).toBe(2);
+      });
+
+      it("waits no longer than the run's limit over all its tracks", async () => {
+        const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+        const tracks = MERGE_STATE_WAITS_PER_RUN / MERGE_STATE_READS + 1;
+        for (let i = 1; i < tracks; i += 1) {
+          const track = `o/r#${100 * i}`;
+          w.gh.addIssue(track, { labels: ["klyro:track"], subIssues: [`o/r#${100 * i + 1}`] });
+          w.gh.addIssue(`o/r#${100 * i + 1}`, { labels: ["klyro:review"] });
+          await w.registry.add(parseTicketRef(track), new Date(w.clock.now()));
+          w.gh.addPull(`o/r#${100 * i + 2}`, { closes: [`o/r#${100 * i + 1}`], mergeStateStatus: "UNKNOWN" });
+        }
+        w.gh.addPull("o/r#10", { closes: ["o/r#2"], mergeStateStatus: "UNKNOWN" });
+        const report = await w.clerk().run();
+        expect(waits(w)).toBe(MERGE_STATE_WAITS_PER_RUN);
+        expect(report.notes.filter((n) => n.includes("has not worked out yet"))).toHaveLength(tracks);
+      });
+
+      it("makes no extra read under the budget guard, also when the budget falls during the run", async () => {
+        const w = await settled();
+        const low = () => appendBudget(w.dir, { src: "client", cmd: "klyro", resource: "graphql", used: 4001, remaining: 999, limit: 5000, reset: Math.floor(w.clock.now() / 1000) + 1800 }, w.clock.now());
+        onWait(w, low);
+        expect((await w.clerk().run()).notes).toContain(WAITING);
+        expect(waits(w)).toBe(1);
+        expect((await w.clerk().run()).notes).toContain(WAITING);
+        expect(waits(w)).toBe(1);
+      });
     });
 
     it("notes a dropped settle time only when one was running", async () => {

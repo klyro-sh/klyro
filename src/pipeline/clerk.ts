@@ -47,6 +47,13 @@ export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 /** A PR must be ready on the same head this long before it merges, so a quick follow-up push or a late review is not raced. */
 export const SETTLE_MS = 120_000;
 
+/** How long the clerk waits before it reads again the PRs that lack only GitHub's merge state, which GitHub works out after a read asks for it. */
+export const MERGE_STATE_WAIT_MS = 5_000;
+/** How often one run reads such a PR again at most. A track's PRs share each wait. */
+export const MERGE_STATE_READS = 3;
+/** How many of these waits one run makes over all its tracks: 60 seconds in total. */
+export const MERGE_STATE_WAITS_PER_RUN = 12;
+
 /** In `state.sent` while a PR's settle time must count from the clerk's own clock. `pr`: its ref, lowercased. */
 const settleAfreshKey = (pr: string): string => `settle-afresh:${pr}`;
 
@@ -365,6 +372,8 @@ export class Clerk {
     const ciRuns: CiRunFound[] = [];
     /** One ref in each repo of the tracks and their tickets, keyed by the repo. */
     const repos = new Map<string, TicketRef>();
+    /** The waits for a merge state this run may still make. */
+    let mergeStateWaits = MERGE_STATE_WAITS_PER_RUN;
     const { inbox, removeTrack } = this.deps;
     const finished = inbox === undefined || removeTrack === undefined ? undefined : new FinishedTracks({ ...this.deps, inbox, removeTrack });
     const act = (line: string) => void report.actions.push(this.deps.dryRun === true ? `would ${line}` : line);
@@ -410,15 +419,8 @@ export class Clerk {
       const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save, sessions);
       /** A ticket this run should have followed and did not, so its status may still change. */
       let unfollowed: string | undefined;
-      for (const ticket of view.track.tickets) {
+      const follow = async (ticket: Ticket) => {
         const key = formatTicketRef(ticket.ref).toLowerCase();
-        if (!needsClerk(ticket) && !unfinished.has(key)) continue;
-        if (low !== undefined && !withPull.has(key)) {
-          // Not read until the budget resets; its review wait is kept, since this run did not read everything.
-          readAll = false;
-          unfollowed = formatTicketRef(ticket.ref);
-          continue;
-        }
         try {
           const worker = workers.find((w) => sameTicket(parseTicketRef(w.record.ref), ticket.ref));
           await run.ticket(ticket, worker !== undefined, worker?.activity?.state, worker?.record.name);
@@ -431,7 +433,26 @@ export class Clerk {
         // Under the guard, a ticket whose linked PRs this run did not read (the read failed, or the owner holds it) keeps its PR on record,
         // so a later low run still reads it. A ticket read in full keeps only what that read found.
         if (!run.pullsRead.has(key)) keepPull(state, ticket, withPull);
+      };
+      for (const ticket of view.track.tickets) {
+        const key = formatTicketRef(ticket.ref).toLowerCase();
+        if (!needsClerk(ticket) && !unfinished.has(key)) continue;
+        if (low !== undefined && !withPull.has(key)) {
+          // Not read until the budget resets; its review wait is kept, since this run did not read everything.
+          readAll = false;
+          unfollowed = formatTicketRef(ticket.ref);
+          continue;
+        }
+        await follow(ticket);
       }
+      // After every ticket of the track, so its PRs share each wait, and one that a merge above put back to unknown is read again too.
+      for (let read = 0; read < MERGE_STATE_READS && mergeStateWaits > 0 && run.awaitsMergeState; read += 1) {
+        if (await this.budgetIsLow()) break;
+        mergeStateWaits -= 1;
+        await this.deps.clock.sleep(MERGE_STATE_WAIT_MS);
+        for (const ticket of run.takeMergeStateWaits()) await follow(ticket);
+      }
+      run.noteMergeStateWaits();
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
         const ref = parseTicketRef(worker.record.ref);
@@ -525,6 +546,13 @@ export class Clerk {
       report.notes.push(note);
       if (once !== undefined) state.sent[once] = this.deps.clock.now();
     }
+  }
+
+  /** Whether GitHub's budget is below the guard's share now, so this run makes no extra reads. */
+  private async budgetIsLow(): Promise<boolean> {
+    const percent = this.deps.budgetGuardPercent;
+    const now = this.deps.clock.now();
+    return percent !== 0 && budgetLow(await readBudget(this.deps.stateDir, now), now, percent) !== undefined;
   }
 
   /** Drops the gate records no run can settle or post any more: older than the event keys are kept, or of a track that is gone. */
@@ -827,6 +855,8 @@ export class TrackRun {
   readonly pullsRead = new Set<string>();
   /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
   readonly ciRunsFound: CiRunFound[] = [];
+  /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket as this run left it. */
+  private readonly mergeStateWaits = new Map<string, { readonly pr: string; readonly ticket: Ticket }>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** The gate records whose comment this run posted; dropped once their events are written or in the outbox. */
   private readonly postedRecords: string[] = [];
@@ -901,6 +931,29 @@ export class TrackRun {
       this.briefs.set(key, read);
     }
     return read;
+  }
+
+  /** Whether a PR lacks only the merge state GitHub has not worked out yet. */
+  get awaitsMergeState(): boolean {
+    return this.mergeStateWaits.size > 0;
+  }
+
+  /**
+   * The tickets of the PRs that lack only GitHub's merge state, to follow
+   * again with `ticket()` from the start: it reads the PR, and with it the
+   * head, the approval, the checks and the gates, afresh. Forgets them and
+   * their briefs, so the next look decides anew.
+   */
+  takeMergeStateWaits(): Ticket[] {
+    const tickets = [...this.mergeStateWaits.values()].map((wait) => wait.ticket);
+    this.mergeStateWaits.clear();
+    for (const ticket of tickets) this.briefs.delete(ticketIdentity(ticket.ref));
+    return tickets;
+  }
+
+  /** Notes each PR still left without GitHub's merge state. */
+  noteMergeStateWaits(): void {
+    for (const { pr } of this.mergeStateWaits.values()) this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
   }
 
   /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
@@ -1054,7 +1107,9 @@ export class TrackRun {
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
     for (const p of linked) {
       if (!pulls.includes(p) && p.state === "open") {
-        this.report.notes.push(`${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`);
+        const ignored = `${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`;
+        // A ticket followed again in one run says it once.
+        if (!this.report.notes.includes(ignored)) this.report.notes.push(ignored);
       }
     }
     await this.settleRecords(pulls);
@@ -1327,14 +1382,16 @@ export class TrackRun {
       ...(scenario.state === "missing" ? [{ why: "scenario not passed" }] : []),
     ];
     // Only GitHub's answer is missing: it works the merge state out again for every open PR after the base branch moves.
-    // Nothing merges this run, and the timers stay as they are. `scenario()` has already noted a failed read.
+    // Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.
+    // `scenario()` has already noted a failed read, and that PR waits for the next run.
     // A settle time of another head goes, or a branch set back to that head would merge with no new one.
     if (unmet.length === 0 && pull.mergeState === "unknown") {
       if (this.state.readySince[key] !== undefined && this.state.readySince[key].head !== pull.headSha) {
         delete this.state.readySince[key];
         this.settleAfresh(key);
       }
-      if (scenario.state !== "unread") this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+      // `ticket()` has moved a working ticket with an open PR to review.
+      if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket: ticket.status === "working" ? { ...ticket, status: "review" } : ticket });
       return;
     }
     if (unmet.length > 0 || !mergeable) {
