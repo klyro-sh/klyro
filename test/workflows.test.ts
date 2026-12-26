@@ -45,8 +45,8 @@ const OTHER_RUN_INPUTS = new Set(["run-id", "github-token", "repository"]);
 /** The scopes with which a job can change what the project publishes: rule (g) applies to a job that may write one. */
 const PUBLISHING_SCOPES = ["contents", "attestations"];
 
-/** The actions that bring the repository into a job. */
-const CHECKOUT_ACTIONS = ["zuke-build/zuke", "actions/checkout"];
+/** The only actions a publishing job may use: neither brings the repository into the job. */
+const PUBLISHING_ACTIONS = new Set([DOWNLOAD_ARTIFACT, "actions/attest"]);
 
 /** The only commands a script of a publishing job may call, beside its own functions: `gh`, `cp` and the shell's own. */
 const PUBLISHING_COMMANDS = new Set(["gh", "cp", "echo", "printf", "[", "set", "local", "exit"]);
@@ -221,11 +221,11 @@ function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: str
   // They can set another shell for every step.
   if (root.entries.has("defaults")) errors.push(`${where}: (g) a job with ${scope}: write is in a workflow with defaults`);
   if (job.entries.has("defaults")) errors.push(`${where}: (g) a job with ${scope}: write has defaults`);
+  if (job.entries.has("uses")) errors.push(`${where}: (g) a job with ${scope}: write calls another workflow`);
   stepsOf(job).forEach((step, index) => {
     const at = `${where} step ${index + 1}`;
-    for (const action of CHECKOUT_ACTIONS) {
-      if (usesAction(step, action)) errors.push(`${at}: (g) a job with ${scope}: write uses ${action}`);
-    }
+    const action = actionName(step)?.toLowerCase();
+    if (action !== undefined && !PUBLISHING_ACTIONS.has(action)) errors.push(`${at}: (g) a job with ${scope}: write uses ${action}`);
     for (const command of commandsIn(scalarValue(step.entries.get("run")) ?? "")) {
       if (!PUBLISHING_COMMANDS.has(command)) errors.push(`${at}: (g) a job with ${scope}: write runs ${command}`);
     }
@@ -902,6 +902,9 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       ["zuke-build/zuke", `uses: ${ZUKE}`, "uses zuke-build/zuke"],
       ["actions/checkout", `uses: actions/checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
       ["actions/checkout in capitals", `uses: Actions/Checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
+      ["another pinned action", `uses: actions/github-script@${SHA} # v8.0.0`, "uses actions/github-script"],
+      ["an action below an allowed one", `uses: actions/attest/x@${SHA} # v4.2.2`, "uses actions/attest/x"],
+      ["a local action", "uses: ./.github/actions/x", "uses ./.github/actions/x"],
       ["./zuke", "run: ./zuke releaseAssets", "runs ./zuke"],
       ["npm", "run: echo hi && npm ci", "runs npm"],
       ["npx", "run: npx tsc", "runs npx"],
@@ -921,6 +924,22 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual(
         problems.map((problem) => `release.yml: job publish step 1: (g) a job with ${scope}: write ${problem}`),
       );
+    });
+
+    it("passes the two actions release.yml uses", () => {
+      const steps = `      - uses: actions/download-artifact@${SHA} # v8.0.2\n      - uses: actions/attest@${SHA} # v4.2.2`;
+      expect(checkWorkflow("release.yml", publish(scope, steps))).toEqual([]);
+    });
+
+    it("refuses a docker:// action", () => {
+      expect(checkWorkflow("release.yml", publish(scope, "      - uses: docker://alpine"))).toContain(
+        `release.yml: job publish step 1: (g) a job with ${scope}: write uses docker://alpine`,
+      );
+    });
+
+    it("refuses a job that calls another workflow", () => {
+      const text = publish(scope, "      - run: echo hi").replace("    steps:\n      - run: echo hi", "    uses: ./.github/workflows/x.yml");
+      expect(checkWorkflow("release.yml", text)).toEqual([`release.yml: job publish: (g) a job with ${scope}: write calls another workflow`]);
     });
 
     it("refuses defaults on the job and on its workflow", () => {
