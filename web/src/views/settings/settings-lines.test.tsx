@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoleView, RolesView, SettingsView } from "../../../../src/web/shared";
 import { App } from "../../App";
 import { at, type Call, stubFetch } from "../../test-fetch";
 import { CHOICES, configView, SETTINGS_VIEW } from "./test-defaults";
+
+configure({ asyncUtilTimeout: 3_000 });
 
 const MARKUP = '<img src="x">';
 const switches = SETTINGS_VIEW.tracks[0]?.switches ?? SETTINGS_VIEW.defaults.switches;

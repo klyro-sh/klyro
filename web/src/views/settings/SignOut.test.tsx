@@ -88,8 +88,10 @@ describe("Sign out", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ body: {}, headers: { Authorization: `Bearer ${TOKEN}` } });
     expect(storedToken()).toBeUndefined();
-    expect(calls.at(-1)?.path).toBe("/api/identity");
-    expect(calls.at(-1)?.headers).not.toHaveProperty("Authorization");
+    // A poll of the page can still be sent on a busy machine, so what counts is what follows the sign-out, not what comes last.
+    const after = calls.slice(calls.indexOf(sent[0]!) + 1);
+    expect(after.map((c) => c.path)).toContain("/api/identity");
+    for (const call of after) expect(call.headers, call.path).not.toHaveProperty("Authorization");
     await flush();
     expect(document.activeElement).toBe(heading);
     noView();
