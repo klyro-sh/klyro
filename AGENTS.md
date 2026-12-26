@@ -111,7 +111,7 @@ flowchart LR
 | `changes/` | One changelog entry per PR. |
 | `docs/assets/` | The logo (light and dark) and the mascot, used by the README and the web app. |
 | `.klyro/proof.json` | The test command `klyro prove` runs on Klyro's own PRs: `./zuke proof`, every suite but those in `test/local-port-suites.json`, which bind a local port the worker sandbox refuses. CI still runs them. |
-| `build.ts`, `zuke`, `zuke.json` | The Zuke build and its launcher. The build generates every workflow in `.github/workflows/` (`ci.yml`, `ai-review.yml`, `scorecard.yml`, `website.yml`), and CI fails while a committed one is stale. |
+| `build.ts`, `zuke`, `zuke.json` | The Zuke build and its launcher. The build generates every workflow in `.github/workflows/` (`ci.yml`, `ai-review.yml`, `scorecard.yml`, `website.yml`), and CI fails while a committed one is stale. It also checks a pushed release tag (`./zuke releaseCheck`) and writes a release's files into `dist/release/` (`./zuke releaseAssets`); no workflow runs either yet. |
 
 ## State on disk
 

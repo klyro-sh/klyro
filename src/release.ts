@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import type { Runner, RunResult } from "./exec.js";
 import { cut, safeText } from "./text.js";
 
@@ -10,6 +11,9 @@ import { cut, safeText } from "./text.js";
  * installed. The remote is untrusted: a newest tag that fails a check is
  * refused by name, never passed over for a lower one. git and ssh-keygen do
  * the cryptography. docs/releasing.md says how the owner cuts a release.
+ *
+ * `checkReleaseTag` checks one pushed tag, on the checkout a release is built
+ * from, against the signers file of the remote's `main`.
  */
 
 /** The keys whose tags are releases, in ssh-keygen's allowed-signers format. */
@@ -54,6 +58,19 @@ export type ReleaseResult =
   | { readonly kind: "refused"; readonly tag: string; readonly reason: string }
   /** Every check passed, but only against the tag's own signers file. */
   | { readonly kind: "untrusted"; readonly tag: string; readonly commit: string; readonly keys: readonly SignerKey[] }
+  | { readonly kind: "unavailable"; readonly reason: string };
+
+export type ReleaseTagResult =
+  | {
+      readonly kind: "valid";
+      readonly tag: string;
+      /** The id of the tag object that was checked. */
+      readonly object: string;
+      readonly commit: string;
+      readonly principal: string;
+      readonly fingerprint: string;
+    }
+  | { readonly kind: "refused"; readonly reason: string }
   | { readonly kind: "unavailable"; readonly reason: string };
 
 export type FetchResult = { readonly fetched: true } | { readonly fetched: false; readonly reason: string };
@@ -171,9 +188,7 @@ export async function resolveRelease(deps: ReleaseDeps, options: { readonly firs
     await requireTools(commands);
     const head = (await commands.read(["rev-parse", "--verify", "HEAD^{commit}"])).trim();
     const upstream = await upstreamCommit(commands);
-    if ((await commands.read(["rev-parse", "--is-shallow-repository"])).trim() !== "false") {
-      throw new Unavailable("this clone is shallow, so its history cannot be checked; run `git fetch --unshallow` in it");
-    }
+    await requireFullHistory(commands);
     const { newest, heldAbove } = await splitTags(commands, head);
     candidate = newest;
     if (candidate === undefined) return { kind: "none" };
@@ -184,6 +199,71 @@ export async function resolveRelease(deps: ReleaseDeps, options: { readonly firs
     if (error instanceof Refused && candidate !== undefined) return { kind: "refused", tag: candidate.tag, reason: error.message };
     if (error instanceof Unavailable) return { kind: "unavailable", reason: error.message };
     throw error;
+  }
+}
+
+/**
+ * Where checkReleaseTag fetches to, so that it reads and changes no branch,
+ * tag or remote-tracking ref of the checkout. Both refs stay after a run: the
+ * next run overwrites them, and nothing else reads them.
+ */
+const CHECKED_TAG_REF = "refs/klyro-release/tag";
+const CHECKED_MAIN_REF = "refs/klyro-release/main";
+
+/**
+ * Whether the remote's `tag` is a release that may be built from this
+ * checkout: signed by a key that the remote's `main` lists, on `main`, checked
+ * out, and with its version in package.json. The tag and `main` are fetched
+ * and their ids read once; every later step uses those ids. Whoever pushes a
+ * tag chooses its commit, so no signers file but that of `main` counts.
+ */
+export async function checkReleaseTag(deps: ReleaseDeps, tag: string): Promise<ReleaseTagResult> {
+  const commands = commandsFor(deps);
+  const { git, read } = commands;
+  try {
+    if (!RELEASE_NAME.test(tag)) throw new Refused(`${quoted(JSON.stringify(tag))} is not a release name, v<major>.<minor>.<patch>`);
+    await requireTools(commands);
+    await requireFullHistory(commands);
+    const refspecs = [`+refs/tags/${tag}:${CHECKED_TAG_REF}`, `+refs/heads/main:${CHECKED_MAIN_REF}`];
+    const fetched = await git(["fetch", "--no-tags", "--no-prune", "--refmap=", "--", "origin", ...refspecs]);
+    if (fetched.code !== 0) throw new Unavailable(`could not fetch ${tag} and main: ${quoted(fetchProblem(fetched))}`);
+    const ids = await read(["rev-parse", CHECKED_TAG_REF, `${CHECKED_MAIN_REF}^{commit}`, "HEAD^{commit}"]);
+    const [object = "", main = "", head = ""] = ids.split("\n");
+
+    const keys = await signersAt(deps, commands, main);
+    if (keys === undefined) throw new Unavailable(`main has no ${SIGNERS_FILE}`);
+    const { signer, commit } = await signedCommit(commands, { tag, object }, keys, "main's");
+    if (!(await isAncestor(git, commit, main))) throw new Refused("its commit is not on main");
+    if (commit !== head) throw new Refused("its commit is not the one checked out");
+    await requireVersion(commands, commit, tag.slice(1));
+    return { kind: "valid", tag, object, commit, principal: signer.principal, fingerprint: signer.fingerprint };
+  } catch (error) {
+    if (error instanceof Refused) return { kind: "refused", reason: error.message };
+    if (error instanceof Unavailable) return { kind: "unavailable", reason: error.message };
+    throw error;
+  }
+}
+
+const PackageVersion = z.object({ version: z.string() });
+
+/** Throws Refused unless package.json in `commit` has `version`. */
+async function requireVersion(commands: Commands, commit: string, version: string): Promise<void> {
+  const text = await fileAt(commands, commit, "package.json");
+  if (text === undefined) throw new Refused("its commit has no package.json");
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Refused("package.json in its commit is not JSON");
+  }
+  const found = PackageVersion.safeParse(json);
+  if (!found.success) throw new Refused("package.json in its commit has no version");
+  if (found.data.version !== version) throw new Refused(`package.json in its commit has version ${quoted(found.data.version)}`);
+}
+
+async function requireFullHistory({ read }: Commands): Promise<void> {
+  if ((await read(["rev-parse", "--is-shallow-repository"])).trim() !== "false") {
+    throw new Unavailable("this clone is shallow, so its history cannot be checked; run `git fetch --unshallow` in it");
   }
 }
 
@@ -215,7 +295,8 @@ interface Candidate {
   readonly commit?: string;
 }
 
-const RELEASE_REF = /^([0-9a-f]+) refs\/tags\/(v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$/;
+const RELEASE_NAME = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const TAG_REF = /^([0-9a-f]+) refs\/tags\/(.+)$/;
 
 interface SplitTags {
   /** The highest release tag that HEAD does not already hold. A tag that leads to no commit counts. */
@@ -227,10 +308,9 @@ interface SplitTags {
 async function splitTags({ git, read }: Commands, head: string): Promise<SplitTags> {
   const listed = await read(["for-each-ref", "--format=%(objectname) %(refname)", "refs/tags"]);
   const releases = listed.split("\n").flatMap((line) => {
-    const match = RELEASE_REF.exec(line);
-    if (match === null) return [];
-    const [, object = "", tag = "", ...version] = match;
-    return [{ object, tag, version: version.map(BigInt) }];
+    const [, object = "", tag = ""] = TAG_REF.exec(line) ?? [];
+    const version = RELEASE_NAME.exec(tag);
+    return version === null ? [] : [{ object, tag, version: version.slice(1).map(BigInt) }];
   });
   releases.sort((a, b) => compareVersions(b.version, a.version));
   const heldAbove: Candidate[] = [];
@@ -332,14 +412,21 @@ interface SignerEntry extends SignerKey {
   readonly base64: string;
 }
 
-/** The keys of the signers file in a commit; undefined only when the commit's tree does not hold the path. */
-async function signersAt(deps: ReleaseDeps, { read }: Commands, commit: string): Promise<readonly SignerEntry[] | undefined> {
-  const listed = await read(["ls-tree", "--full-tree", "-z", commit, "--", SIGNERS_FILE]);
+/** The text of a file in a commit; undefined only when the commit's tree does not hold the path. */
+async function fileAt({ read }: Commands, commit: string, path: string): Promise<string | undefined> {
+  const listed = await read(["ls-tree", "--full-tree", "-z", commit, "--", path]);
   if (listed === "") return undefined;
   const blob = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec(listed)?.[1];
-  if (blob === undefined) throw new Unavailable(`${SIGNERS_FILE} in ${commit.slice(0, 7)} is not a regular file`);
+  if (blob === undefined) throw new Unavailable(`${path} in ${commit.slice(0, 7)} is not a regular file`);
+  return read(["cat-file", "blob", blob]);
+}
+
+/** The keys of the signers file in a commit; undefined only when the commit's tree does not hold the path. */
+async function signersAt(deps: ReleaseDeps, commands: Commands, commit: string): Promise<readonly SignerEntry[] | undefined> {
+  const text = await fileAt(commands, commit, SIGNERS_FILE);
+  if (text === undefined) return undefined;
   try {
-    return await readEntries(deps, await read(["cat-file", "blob", blob]));
+    return await readEntries(deps, text);
   } catch (error) {
     if (error instanceof SignersFileError) throw new Unavailable(`${SIGNERS_FILE} in ${commit.slice(0, 7)} cannot be used: ${error.message}`);
     throw error;
