@@ -41,7 +41,7 @@ function targetInList(lost: Element, heading: HTMLElement | null): HTMLElement |
   // Something else has taken it: the open ticket, or the item that ListDetail chose.
   if (document.activeElement !== null && document.activeElement !== document.body) return null;
   const { stage, part } = lost instanceof HTMLElement ? lost.dataset : {};
-  if (stage === undefined) return document.querySelector<HTMLElement>(".now-picker select") ?? heading;
+  if (stage === undefined) return document.querySelector<HTMLElement>(".now-picker .k-select") ?? heading;
   const left = [...document.querySelectorAll<HTMLElement>("[data-stage]")].filter((b) => b.dataset.stage === stage);
   const order: readonly Part[] = part === "more-counted" ? ["count", "fewer", "more"] : ["fewer", "more", "count"];
   return order.map((wanted) => left.find((b) => b.dataset.part === wanted)).find((b) => b !== undefined) ?? heading;

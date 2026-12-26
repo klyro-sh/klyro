@@ -54,6 +54,8 @@
   .session-pane { flex: 1 0 auto; display: flex; flex-direction: column; }
   .session-pane > .terminal { flex: 1 0 auto; }
   .session-pane .terminal-screen { flex: 1 1 0; height: auto; }
+  /* The live terminal's least height: low enough that a long title's header at 768px still leaves the status line in the column. */
+  .session-pane .terminal-screen:not(.terminal-plain) { min-height: 180px; }
 }
 
 @media (max-width: 720px) {

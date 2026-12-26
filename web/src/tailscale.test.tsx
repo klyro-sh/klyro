@@ -11,6 +11,7 @@ import { App } from "./App";
 import { api, ApiError } from "./api";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
+import { fill } from "./test-select";
 import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
@@ -107,7 +108,7 @@ function rowOf(key: string): HTMLElement {
 }
 const card = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("section") as HTMLElement;
 const button = (within_: HTMLElement, name: string) => within(within_).getByRole("button", { name, hidden: true });
-const controls = (row: HTMLElement) => row.querySelectorAll("input, select, textarea, button, [role=switch]").length;
+const controls = (row: HTMLElement) => row.querySelectorAll("input, .k-select, textarea, button, [role=switch]").length;
 
 /** Opens a page and waits until every read it makes on load is in. */
 async function open(path: string, remote = true) {
@@ -122,7 +123,7 @@ async function open(path: string, remote = true) {
 }
 
 const save = async (label: string, value: string) => {
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fill(screen.getByLabelText(label), value);
   await saveLabel(label);
 };
 const MAPPING = { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "o/r" };

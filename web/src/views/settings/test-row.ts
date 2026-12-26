@@ -42,7 +42,7 @@ export function expectRow(row: HTMLElement, key: string, { name, shown = SHOWN_O
 
   const control = row.querySelector(".setting-control")!;
   if (shown) expect(control.querySelector(".setting-value")?.textContent, key).toBeTruthy();
-  else expect(control.querySelector("input, select"), key).not.toBeNull();
+  else expect(control.querySelector("input, .k-select"), key).not.toBeNull();
 
   const more = moreOf(row);
   expect(more.open, key).toBe(false);

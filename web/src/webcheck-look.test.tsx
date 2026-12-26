@@ -75,7 +75,7 @@ describe("smallFieldText", () => {
     allVisible();
     const box = 'data-box="0,0,50,48"';
     layOut(
-      `<input id="a" style="font-size: 14px" ${box}><select id="b" style="font-size: 14px" ${box}></select><textarea id="c" style="font-size: 16px" ${box}></textarea><input type="checkbox" style="font-size: 14px" ${box}>`,
+      `<input id="a" style="font-size: 14px" ${box}><button class="k-input k-select" id="b" style="font-size: 14px" ${box}></button><textarea id="c" style="font-size: 16px" ${box}></textarea><input type="checkbox" style="font-size: 14px" ${box}>`,
     );
     expect(smallFieldText(16).map((p) => p.selector)).toEqual(["#a", "#b"]);
   });
@@ -90,7 +90,7 @@ describe("controlHeights", () => {
         `<button class="k-button k-button-sm" ${box}>c</button><button class="k-button k-button-sm" ${box}>d</button>`,
         `<button class="k-icon-button" ${box}>e</button><button class="k-icon-button k-icon-button-sm" ${box}>f</button>`,
         `<input type="checkbox" class="k-toggle" ${box}><input type="checkbox" ${box}><input type="radio" class="k-checkbox" ${box}>`,
-        `<input ${box}><input type="number" ${box}><input type="time" ${box}><select ${box}></select>`,
+        `<input ${box}><input type="number" ${box}><input type="time" ${box}><button class="k-input k-select" ${box}></button>`,
         `<input type="range" ${box}><input type="file" ${box}><textarea ${box}></textarea><button class="k-tab" ${box}>g</button><button class="k-menu-item" ${box}>h</button>`,
         "<button>not laid out</button>",
       ].join(""),
@@ -113,6 +113,16 @@ describe("controlHeights", () => {
     const found = controlHeights();
     expect(found.map((c) => c.kind)).toEqual(["link-row", "button", "button"]);
     expect(found[0]).toEqual({ kind: "link-row", selector: 'a.k-link-row "Now"', height: 20 });
+  });
+
+  it.each([
+    [720, ["button", "small-button"]],
+    [721, ["small-button", "small-button"]],
+  ])("at %ipx measures the button of a setting's list, and of another list, as %j", (width, kinds) => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
+    const list = '<ul><li class="k-list-item"><button class="k-button k-button-sm" data-box="0,0,50,20">Remove</button></li></ul>';
+    layOut(`<div class="setting-row">${list}</div>${list}`);
+    expect(controlHeights().map((c) => c.kind)).toEqual(kinds);
   });
 });
 
