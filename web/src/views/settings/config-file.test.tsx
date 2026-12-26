@@ -36,7 +36,7 @@ describe("the Config file section", () => {
     expect(more.querySelector("a")).toBeNull();
     expect(part().textContent).toContain("Safety has a row for each setting of each runtime");
     expect(within(part()).getByText(configCommand("runtimes", '{"<id>":{"kind":"<kind>"}}'))).toBeTruthy();
-    expect(part().querySelector("input, select, textarea, button")).toBeNull();
+    expect(part().querySelector("input, .k-select, textarea, button")).toBeNull();
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 

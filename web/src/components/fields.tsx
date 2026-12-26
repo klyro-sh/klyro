@@ -89,7 +89,7 @@ export interface SelectProps extends FieldText {
   className?: string | undefined;
 }
 
-/** A labelled native select over a fixed list of options. */
+/** A labelled native select over a fixed list of options. Code and tests outside this file find it by its class `k-select`, which has no style. */
 export function Select({ label, labelHidden, describedBy, hint, error, options, value, onChange, disabled, name, className }: SelectProps) {
   const id = useId();
   return (
@@ -99,7 +99,7 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
       </label>
       <select
         id={id}
-        className="k-input"
+        className="k-input k-select"
         value={value}
         disabled={disabled}
         name={name}

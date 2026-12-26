@@ -6,6 +6,7 @@ import type { NowView, SessionRow } from "../../src/web/shared";
 import { App } from "./App";
 import { options } from "./test-board";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
+import { choose, chosen } from "./test-select";
 
 interface Call {
   readonly method: string;
@@ -159,8 +160,8 @@ describe("owner actions on the Board", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Change" }));
     const dialog = screen.getByRole("dialog");
     // The choice starts at the ticket's own status.
-    expect((within(dialog).getByLabelText("Status") as HTMLSelectElement).value).toBe("ready");
-    fireEvent.change(within(dialog).getByLabelText("Status"), { target: { value: "held" } });
+    expect(chosen(within(dialog).getByLabelText("Status"))).toBe("ready");
+    choose(within(dialog).getByLabelText("Status"), "held");
     expect(within(dialog).getByText("klyro ticket status o/r#2 held")).toBeTruthy();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Set status" })));
     expect(posted("/api/tickets/status")).toEqual({ issue: "o/r#2", status: "held" });

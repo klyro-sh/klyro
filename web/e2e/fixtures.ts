@@ -861,7 +861,7 @@ export const config = {
     { key: "providers.tracker", group: "providers", type: "enum", nullable: false, choices: ["github", "linear"], value: '"github"', default: '"github"', set: false, signed: true },
     { key: "providers.linear", group: "providers", type: "object", nullable: true, value: JSON.stringify(LONG_MAPPING), default: "null", set: true, signed: true },
     { key: "providers.codeHost", group: "providers", type: "enum", nullable: false, choices: ["github"], value: '"github"', default: '"github"', set: false, signed: true },
-    { key: "providers.repoCodeHosts", group: "providers", type: "object", nullable: false, value: JSON.stringify({ [LONG_REPO]: "github", "klyro-sh/klyro": "github" }), default: "{}", set: true, signed: true },
+    { key: "providers.repoCodeHosts", group: "providers", type: "object", nullable: false, value: JSON.stringify({ [LONG_REPO]: "elsewhere", "klyro-sh/klyro": "github" }), default: "{}", set: true, signed: true },
     {
       key: "sessions.manager.model",
       group: "sessions",

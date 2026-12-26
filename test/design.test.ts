@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { MIN_COLS } from "../web/src/views/terminal/min-cols.js";
 import { themeScriptOrderProblem } from "../web/theme-order.js";
-import { contrast, CSS_NAMED_COLOURS, cssViolations, remoteHtmlUrls, remoteUrls, tsxStyleViolations } from "./design-rules.js";
+import { contrast, CSS_NAMED_COLOURS, cssViolations, dropdownTags, remoteHtmlUrls, remoteUrls, tsxStyleViolations } from "./design-rules.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const WEB_SRC = join(ROOT, "web", "src");
@@ -338,6 +338,86 @@ describe("the literal rule", () => {
     const users = [];
     for (const f of files) if (/var\(--mono\)/.test(await readFile(f, "utf8"))) users.push(relative(ROOT, f));
     expect(users).toEqual([]);
+  });
+});
+
+describe("a dropdown", () => {
+  /** The component, its own test and the two helpers: what klyro-sh/klyro#883 changes with the tag. */
+  const MAY_NAME_IT = ["web/src/components/fields.tsx", "web/src/components/fields.test.tsx", "web/src/test-select.ts", "web/e2e/select.ts"];
+
+  it("is found by its class k-select, and by its tag only in the component, its test and the two helpers", async () => {
+    const files = (await Promise.all([WEB_SRC, join(ROOT, "web", "e2e")].flatMap((dir) => [filesUnder(dir, ".ts"), filesUnder(dir, ".tsx")]))).flat().map((f) => relative(ROOT, f));
+    for (const file of MAY_NAME_IT) expect(files).toContain(file);
+    const found = await Promise.all(files.filter((f) => !MAY_NAME_IT.includes(f)).map(async (f) => dropdownTags(await readFile(join(ROOT, f), "utf8"), f)));
+    expect(found.flat()).toEqual([]);
+  });
+
+  it.each([
+    'const PICKER = ".now-picker select";',
+    'const LIST = ["a[href]", "form.x select"];',
+    'find("input, select");',
+    'find("select, textarea");',
+    'find("dialog :is(button, select)");',
+    'find("dialog[open] :is(button, input, select, textarea)");',
+    'find("select:not([disabled])");',
+    'find("select[name=x] > option");',
+    'find("label>select");',
+    'find("optgroup + option");',
+    'find(".row:has(select)");',
+    'find("li:nth-child(2) > select");',
+    'find("tr:nth-child(odd) select");',
+    'find("li:nth-child(-n+3) select");',
+    "find('.row:text-is(Pick) select');",
+    'find("li:not(:nth-child(2 of .x:is(p, b))) select");',
+    'find("#a\\\\:b select");',
+    'find("x-row > select");',
+    'find("* select");',
+    'find("INPUT, SELECT");',
+    'find(".row SELECT");',
+    "find('[data-setting=\"a b\"] select');",
+    "find('.row:text-is(\"Pick one.\") select');",
+    "find(`[data-setting=\"${key}\"] select`);",
+    "find(`${ROW} option`);",
+    "find(`#${id}\n  select`);",
+    'expect(el.tagName).toBe("SELECT");',
+    'if (el.tagName === "OPTION") go();',
+    "layOut(`<main><select ${box}></select></main>`);",
+    "const el = <select />;",
+    "const el = <p><option value={1}>One</option></p>;",
+  ])("is named by its tag in %s", (source) => {
+    expect(dropdownTags(source, "a.tsx")).toHaveLength(1);
+  });
+
+  it.each([
+    'find(".k-select");',
+    'find("input, .k-select, textarea");',
+    'find(".inbox-select");',
+    'find("[data-option]");',
+    'find("button[data-option]");',
+    "find('[data-kind=\"select\"] button');",
+    "find('button:text-is(\"Choose an option\")');",
+    'const field = { kind: "select", name: "option" };',
+    'it("shows no runtime select before the roles have loaded", go);',
+    'const title = "Choose an option";',
+    'const title = "Pick a select, or type.";',
+    'const label = "Pick a select";',
+    'const label = "Menu option";',
+    'const label = "1 option";',
+    'const label = "option 2";',
+    "const title = `Choose an option in ${name}`;",
+    "// find(\"input, select\")",
+    "const { options, select } = { options: 1, select: 2 };",
+    "const el = <Select options={options} />;",
+  ])("is not named by its tag in %s", (source) => {
+    expect(dropdownTags(source, "a.tsx")).toEqual([]);
+  });
+
+  it("is reported with its file, line and text", () => {
+    expect(dropdownTags('const a = 1;\nconst b = "input, select";\nconst c = <select />;', "web/src/a.tsx")).toEqual(["web/src/a.tsx:2 a selector: input, select", "web/src/a.tsx:3 an element: <select"]);
+  });
+
+  it("is refused in a file that does not parse, so none passes unread", () => {
+    expect(() => dropdownTags("const = ;", "a.ts")).toThrow("a.ts does not parse");
   });
 });
 

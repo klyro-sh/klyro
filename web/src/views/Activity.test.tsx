@@ -4,6 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen } from "@testing-lib
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityRow, ActivityView } from "../../../src/web/shared-admin";
 import { type Call, fail, stubFetch } from "../test-fetch";
+import { choose, chosen, optionsOf } from "../test-select";
 import { Activity } from "./Activity";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -51,11 +52,11 @@ async function show(answer: unknown): Promise<void> {
   await settle();
 }
 const items = () => [...document.querySelectorAll("li")].map((li) => li.textContent);
-const select = (name: string) => screen.getByRole("combobox", { name }) as HTMLSelectElement;
-const options = (name: string) => [...select(name).options].map((o) => o.textContent);
-const picked = (name: string) => select(name).selectedOptions[0]?.textContent;
+const select = (name: string) => screen.getByRole("combobox", { name });
+const options = (name: string) => optionsOf(select(name)).map((o) => o.label);
+const picked = (name: string) => optionsOf(select(name)).find((o) => o.value === chosen(select(name)))?.label;
 const pick = async (name: string, value: string) => {
-  fireEvent.change(select(name), { target: { value } });
+  choose(select(name), value);
   await settle();
 };
 const asked = () => calls.filter((c) => c.path.startsWith(PATH)).map((c) => c.path.slice(PATH.length));

@@ -5,6 +5,7 @@
  * sources. The theme script's order check is web/theme-order.ts, which the build runs too.
  */
 
+import { parseSync } from "oxc-parser";
 import { NAMED_COLOURS } from "../web/src/design-tokens.js";
 
 /** The CSS Color 4 named colours (https://www.w3.org/TR/css-color-4/#named-colors), from the one list the /design page uses too. */
@@ -187,4 +188,71 @@ export function remoteHtmlUrls(html: string): string[] {
 /** A scheme or `//host`. A backslash may escape a character of the scheme or stand for a slash, so none is let through. */
 function namesOrigin(target: string): boolean {
   return /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(target) || target.includes("\\");
+}
+
+/** The HTML elements a selector may name; a word that is none of them makes a text a sentence. */
+const HTML_TAGS = new Set(
+  (
+    "a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed " +
+    "fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link main map mark menu meta meter nav noscript object ol " +
+    "optgroup option output p picture pre progress q rp rt ruby s samp script search section select slot small source span strong style sub summary sup svg table tbody td template textarea " +
+    "tfoot th thead time title tr track u ul var video wbr"
+  ).split(" "),
+);
+const DROPDOWN_TAGS = new Set(["select", "option"]);
+/** Stands for a `${...}` of a template literal, as a name that may be any part of a selector. */
+const HOLE = "x-hole";
+/** What only a selector holds: an attribute, a child combinator, an escape, a `*`, or a class, id or pseudo-class. */
+const SELECTOR_MARK = /[[\]>\\*]|[.#:][a-z_-]/i;
+/** The tag where a selector names one: at the start, or after a space, a combinator, a comma or an opening bracket. */
+const DROPDOWN_TAG = /(?:^|[\s>+~,(])(?:select|option|SELECT|OPTION)(?![\w-])/;
+
+/**
+ * Whether `text` reads as a CSS selector that names the tag `select` or `option`. A text with that word where a tag
+ * stands counts when it holds anything only a selector holds, so a form this does not know fails the test and does not
+ * pass unseen. One without counts when each of its words is an HTML tag, as in "input, select". A tag by itself is a word,
+ * so it is none. A selector put together from several strings is not seen.
+ */
+function selectsDropdownTag(text: string): boolean {
+  const unquoted = text.replace(/"[^"]*"|'[^']*'/g, "").trim();
+  // Attributes, classes, ids and pseudo-classes may hold the word and name no tag.
+  if (!DROPDOWN_TAG.test(unquoted.replace(/\[[^\]]*\]|[.#:][\w-]+/g, " . "))) return false;
+  if (SELECTOR_MARK.test(unquoted)) return true;
+  // HTML takes a tag in either case; "Menu option" is a label.
+  const words = (unquoted === unquoted.toUpperCase() ? unquoted.toLowerCase() : unquoted).split(/[\s+~,()*]+/).filter((word) => word !== "");
+  return words.length > 1 && words.every((word) => word === HOLE || HTML_TAGS.has(word));
+}
+
+/** Why a string finds or builds a dropdown by its tag, or undefined. */
+function dropdownTagIn(text: string): string | undefined {
+  if (text === "SELECT" || text === "OPTION") return "a tag name";
+  if (/<(select|option)\b/i.test(text)) return "an element";
+  return selectsDropdownTag(text) ? "a selector" : undefined;
+}
+
+/**
+ * Each place in a source of the web app that names a dropdown by its tag, `select` or `option`, as "<file>:<line> <why>: <text>":
+ * a JSX element, `"SELECT"` or `"OPTION"`, or a string or template literal that reads as a selector. The class `k-select`
+ * finds a dropdown (docs/design.md). `selectsDropdownTag` says which selectors it does not see.
+ */
+export function dropdownTags(source: string, file: string): string[] {
+  const { program, errors } = parseSync(file, source, { lang: file.endsWith(".tsx") ? "tsx" : "ts" });
+  if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]?.message}`);
+  const found: string[] = [];
+  const add = (at: number, why: string, text: string) => found.push(`${file}:${source.slice(0, at).split("\n").length} ${why}: ${text}`);
+  const check = (at: number, text: string) => {
+    const why = dropdownTagIn(text);
+    if (why !== undefined) add(at, why, text);
+  };
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (typeof node !== "object" || node === null) return;
+    const { type, start, value, name, quasis } = node as { type?: string; start: number; value?: unknown; name?: { name?: unknown }; quasis?: Array<{ value: { cooked: string | null; raw: string } }> };
+    if (type === "Literal" && typeof value === "string") check(start, value);
+    if (type === "TemplateLiteral" && quasis !== undefined) check(start, quasis.map((q) => q.value.cooked ?? q.value.raw).join(HOLE));
+    if (type === "JSXOpeningElement" && typeof name?.name === "string" && DROPDOWN_TAGS.has(name.name)) add(start, "an element", `<${name.name}`);
+    Object.values(node).forEach(walk);
+  };
+  walk(program);
+  return found;
 }

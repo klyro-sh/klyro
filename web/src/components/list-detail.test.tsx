@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Badge, ListDetail, ListRow, SidePanel } from "./index";
+import { Badge, ListDetail, ListRow, Select, SidePanel } from "./index";
 
 afterEach(() => {
   cleanup();
@@ -271,7 +271,7 @@ describe("Escape", () => {
       <Page initial="two" onClosed={onClosed}>
         <input aria-label="In" />
         <textarea aria-label="Area" />
-        <select aria-label="Pick" />
+        <Select label="Pick" options={[{ value: "a", label: "A" }]} value="a" onChange={() => {}} />
         <div popover="auto">
           <button type="button">Menu item</button>
         </div>

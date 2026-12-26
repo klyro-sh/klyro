@@ -109,4 +109,6 @@
 .setting-remove .status, .setting-form .status { overflow-wrap: anywhere; }
 .setting-remove .pending code, .setting-form .pending code { min-width: 0; overflow-wrap: anywhere; }
 .setting-form { display: grid; gap: var(--space-4); }
+.setting-form .k-label { min-width: 0; overflow-wrap: anywhere; }
+.setting-hosts { margin: 0; }
 form.setting-form > h4 { margin: var(--space-5) 0 0; }

@@ -39,6 +39,7 @@ import { type Browser, type BrowserContext, chromium, type Page, type Route, typ
 import { z } from "zod";
 import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
 import { decodePng } from "./png.ts";
+import { chooseOption } from "./select.ts";
 import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
@@ -744,9 +745,9 @@ const HELPER_RUNTIME_VIEW = "/settings?setting=sessions.agentRuntimes.klyro-code
 async function helperRuntimeAt(browser: Browser, view: string, width: number): Promise<string[]> {
   let shown = false;
   const failures = await checkPage(browser, view, "light", width, async (page) => {
-    shown = await page.locator('[data-setting="sessions.agentRuntimes.klyro-code-reviewer"] select').isVisible();
+    shown = await page.locator('[data-setting="sessions.agentRuntimes.klyro-code-reviewer"] .k-select').isVisible();
   });
-  return [...(shown ? [] : [`${view} light ${width} helper-runtime select the code reviewer's runtime select does not show`]), ...failures.map(line)];
+  return [...(shown ? [] : [`${view} light ${width} helper-runtime dropdown the code reviewer's runtime select does not show`]), ...failures.map(line)];
 }
 
 /**
@@ -796,7 +797,7 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
   await page.locator('.setting-bar-list > summary:text-is("All 2 changes")').click();
   await page.evaluate(() => scrollTo(0, 0));
   await settle(page);
-  await page.locator(".settings-body > div:not([hidden]) :is(button, input, select, summary):visible").last().focus();
+  await page.locator(".settings-body > div:not([hidden]) :is(button, input, .k-select, summary):visible").last().focus();
   await settle(page);
   const found = await page.evaluate(saveBarProblems);
   if (width <= 720) found.push(...(await page.evaluate(lowTargets, THUMB)));
@@ -930,8 +931,8 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
   for (const theme of THEMES) {
     const problems = await readPage(browser, "/settings/safety", theme, 360, async (page) => {
       await page.getByLabel("New runtime id").fill("n".repeat(32));
-      await page.getByLabel("New runtime kind").selectOption("local-pi");
-      await page.getByLabel("New runtime server").selectOption("openai-compatible");
+      await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
+      await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
       await page.getByLabel("New runtime model").fill("m".repeat(160));
       await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
       await settle(page);
@@ -940,7 +941,7 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
         ["page-scroll", await page.evaluate(pageScroll)],
         ["escapes", await page.evaluate(escapes)],
       ];
-      for (const selector of ["form.setting-form input", "form.setting-form select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
+      for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
       await page.evaluate(axeCore.source);
       found.push(["axe", await page.evaluate(axeCheck)]);
       // A form the page does not take as filled in would hide its command, the longest text here.
@@ -975,12 +976,12 @@ async function layoutProblems(page: Page, width: number): Promise<Problem[]> {
 /** The Board on a phone with no ticket open: everything to tap is THUMB high, with all tracks and with one picked, whose layout is checked too. */
 async function boardPhoneProblems(page: Page): Promise<Problem[]> {
   const found: Problem[] = [];
-  const picker = page.locator(".now-picker select");
-  const stages = [".now-picker select", ".now-ticket", '[data-part="fewer"]', '[data-part="count"]', '[data-part="more-counted"]'];
+  const picker = page.locator(".now-picker .k-select");
+  const stages = [".now-picker .k-select", ".now-ticket", '[data-part="fewer"]', '[data-part="count"]', '[data-part="more-counted"]'];
   // The track with a manager, so that "Open terminal" shows.
   for (const [track, controls] of [["", [".now-aside .k-button"]], [TRACK, [".now-aside .k-button", ".now-issue-link", ".now-aside .session-terminal-link"]]] as const) {
     try {
-      await picker.selectOption(track, { timeout: STEP_MS });
+      await chooseOption(picker, track, { timeout: STEP_MS });
       // "N more" goes once it has shown all, so its height is read first.
       found.push(...(await lowControls(page, '[data-part="more"]')));
       await page.locator('[data-part="more"]').first().click({ timeout: STEP_MS });
@@ -994,7 +995,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
   }
   found.push(...(await layoutProblems(page, 360)));
   // Only with all tracks do the three buttons show, which the open ticket must cover.
-  await picker.selectOption("", { timeout: STEP_MS });
+  await chooseOption(picker, "", { timeout: STEP_MS });
   return found;
 }
 
@@ -1060,7 +1061,7 @@ async function shippedOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
   for (const theme of THEMES) {
     const problems = await readPage(browser, "/shipped", theme, 360, async (page) => {
-      const found = [...(await lowControls(page, ".shipped-row")), ...(await lowControls(page, ".shipped-filter select"))];
+      const found = [...(await lowControls(page, ".shipped-row")), ...(await lowControls(page, ".shipped-filter .k-select"))];
       const panel = page.locator(".k-side-panel");
       try {
         await page.locator(".shipped-row").first().click({ timeout: STEP_MS });
@@ -1215,21 +1216,38 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The most space, in px, between the end of the terminal's status line and the bottom of its column on a wide window. */
+const COLUMN_GAP = 32;
+
 /** The name of each of a phone's keys under the terminal. */
 const SESSION_KEYS = ["Esc", "Ctrl C", "Up", "Down", "Enter"] as const;
 
 /**
- * The field that writes to the open session, and on a phone the keys and the terminal's height, in windows 800 and
- * 500px high: each control shows, inside the page's width and THUMB high, the input's text is at least 16px, so iOS
- * does not zoom, and the terminal's box is at most 45% of the window. At 1280px the input ends inside the window.
+ * What stands under the live terminal. Wider than 720px, no field: the terminal's box and its status line end inside
+ * the window, and the line ends inside the item's column, at most COLUMN_GAP above its bottom. On a phone, the field, the
+ * keys and the terminal's height, in windows 800 and 500px high: each control shows, inside the page's width and
+ * THUMB high, the input's text is at least 16px, so iOS does not zoom, and the terminal's box is at most 45% of the
+ * window.
  */
 async function writeProblems(page: Page, width: number): Promise<Problem[]> {
   const problems: Problem[] = [];
   const input = page.getByRole("textbox", { name: "Write to this session", exact: true });
   if (width > 720) {
-    const box = (await input.count()) === 1 ? await input.boundingBox() : null;
-    if (box === null) return [{ selector: ".session-field input", detail: "does not show" }];
-    if (width === 1280 && box.y + box.height > HEIGHT) problems.push({ selector: ".session-field input", detail: `ends at ${box.y + box.height}px, below the window's ${HEIGHT}px` });
+    if ((await page.locator(".session-field").count()) > 0) problems.push({ selector: ".session-field", detail: "shows under the terminal on a wide window" });
+    const end = async (selector: string): Promise<number | undefined> => {
+      const box = await page.locator(selector).boundingBox();
+      if (box === null) problems.push({ selector, detail: "does not show" });
+      return box === null ? undefined : box.y + box.height;
+    };
+    const terminal = await end(".terminal-screen");
+    const line = await end(".terminal-status");
+    const column = await end(".sessions-workspace > .k-list-detail-item");
+    for (const [selector, bottom] of [[".terminal-screen", terminal], [".terminal-status", line]] as const) {
+      if (bottom !== undefined && bottom > HEIGHT) problems.push({ selector, detail: `ends at ${bottom}px, below the window's ${HEIGHT}px` });
+    }
+    // Past its column's end the line shows only once the column is scrolled.
+    if (line !== undefined && column !== undefined && line > column) problems.push({ selector: ".terminal-status", detail: `ends at ${line}px, below its column's ${column}px` });
+    if (line !== undefined && column !== undefined && column - line > COLUMN_GAP) problems.push({ selector: ".terminal-status", detail: `ends ${column - line}px above its column's bottom, over ${COLUMN_GAP}px` });
     return problems;
   }
   const keys = page.getByRole("group", { name: "Keys for this session", exact: true });
@@ -1318,9 +1336,9 @@ async function showSession(context: BrowserContext, page: Page, view: string, la
  * `session-open`: a session opened over Tailscale at each width, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
- * is under 80 columns. The field and a phone's keys show only with `remote.full` on, where `writeProblems` checks
- * them. The terminal's WebSocket is answered here, with one screen. Not in CHECKS, so known-issues.json
- * cannot allowlist it.
+ * is under 80 columns. A phone's field and keys show only with `remote.full` on, where `writeProblems` checks
+ * them, and that a wide window has no field and a terminal down to its column's end. The terminal's WebSocket is
+ * answered here, with one screen. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function sessionOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -1518,7 +1536,7 @@ async function terminalFrameProblems(browser: Browser, shoot: TakeTerminalShot |
 }
 
 /** What a thumb must hit in the open dialog. */
-const DIALOG_CONTROLS = "dialog[open] :is(button, input, select, textarea)";
+const DIALOG_CONTROLS = "dialog[open] :is(button, input, .k-select, textarea)";
 
 /** The open Send a message dialog of `page`: as it opens, then with a long message, whose command is one long word. */
 async function sendDialogProblems(page: Page, width: number): Promise<Problem[]> {
