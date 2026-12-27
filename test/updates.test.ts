@@ -533,3 +533,20 @@ it("gives a target as a commit alone, or as a release with all that says who sig
     expect(target.safeParse(rest).success, `without ${field}`).toBe(false);
   }
 });
+
+it("judges the clone for the channel it fetched for, when the setting changes during the check", async () => {
+  const w = await releaseWorld();
+  try {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const paths = await channelPaths("release");
+    for (const [first, then] of [["branch", "release"], ["release", "branch"]] as const) {
+      let reads = 0;
+      const service = new UpdatesService({ root, stateDir: paths.stateDir, run: runProcess, channel: async () => (reads++ === 0 ? first : then), node: "n", launch: async () => {}, alive: () => false });
+      expect((await service.check()).channel, first).toBe(first);
+      expect((await service.view()).channel, then).toBe(then);
+    }
+  } finally {
+    await w.end();
+  }
+}, 60_000);

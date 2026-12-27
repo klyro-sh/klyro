@@ -117,7 +117,7 @@ export async function surveyClone(deps: ReleaseDeps, options: SurveyOptions): Pr
       found = stopped("rejected-tag", releaseSentence(rejected, context), found);
     } else {
       if (fetched?.fetched === false) {
-        found = stopped("fetch-failed", channel === "release" ? releaseSentence(fetched, context) : fetched.reason, found, false);
+        found = stopped("fetch-failed", channel === "release" ? releaseSentence(fetched, context) : `could not fetch ${upstream}`, found, false);
         if (atFirst) return found;
       }
       const recorded = channel === "release" ? await options.recorded?.() : undefined;

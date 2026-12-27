@@ -224,13 +224,12 @@ export class UpdatesService {
 
   /** What the page shows. It never fetches. */
   async view(): Promise<UpdatesView> {
-    return shownView(await this.examine());
+    return shownView(await this.examine(await this.deps.channel()));
   }
 
-  /** Looks at the clone, with the result of a fetch just made, if any. */
-  private async examine(fetched?: FetchResult): Promise<Examined> {
+  /** Looks at the clone for `channel`, with the result of a fetch just made for that channel, if any. */
+  private async examine(channel: UpdateChannel, fetched?: FetchResult): Promise<Examined> {
     const git = (...args: string[]) => this.git(args);
-    const channel = await this.deps.channel();
     const update = await this.status();
     // A run the page asked for that never recorded itself left only what its process printed.
     const log = await readUpdateLog(this.deps.stateDir, 200, update?.state === "interrupted" && update.pid === 0 ? LAUNCH_LOG : UPDATE_FILES.log);
@@ -238,7 +237,7 @@ export class UpdatesService {
     const access = this.access(GIT_TIMEOUT_MS);
     const survey = await surveyClone(access, {
       channel,
-      ...(fetched !== undefined ? { fetch: async (upstream) => (fetched.fetched || channel === "release" ? fetched : { fetched: false, reason: `could not fetch ${upstream}` }) } : {}),
+      ...(fetched !== undefined ? { fetch: async () => fetched } : {}),
       recorded: () => readRejectedTag(access, updateDir(this.deps.stateDir)),
     });
     const blocked = firstBlock(survey);
@@ -296,16 +295,18 @@ export class UpdatesService {
 
   /** The same check, with the first reason that stops an update and its code, for auto update and the daily job. */
   async checkClone(): Promise<Examined> {
+    // Read once: the owner may change it while the fetch runs, and the survey must judge what was fetched.
+    const channel = await this.deps.channel();
     // An update fetches too; two fetches at once can fail on git's ref locks.
-    if (await updateRunning(this.deps.stateDir, this.deps.alive)) return this.examine();
+    if (await updateRunning(this.deps.stateDir, this.deps.alive)) return this.examine(channel);
     // Never in a repository around the folder, whose refs a fetch would change.
-    if (!(await isClone(this.access(GIT_TIMEOUT_MS)))) return this.examine();
-    if ((await this.deps.channel()) === "branch") {
-      return this.examine((await fetchQuietly(this.deps.run, this.deps.root)) ? { fetched: true } : { fetched: false, reason: "could not fetch" });
+    if (!(await isClone(this.access(GIT_TIMEOUT_MS)))) return this.examine(channel);
+    if (channel === "branch") {
+      return this.examine(channel, (await fetchQuietly(this.deps.run, this.deps.root)) ? { fetched: true } : { fetched: false, reason: "could not fetch" });
     }
     const fetched = await fetchReleaseTags(this.access(FETCH_TIMEOUT_MS));
     await recordFetch(this.access(GIT_TIMEOUT_MS), updateDir(this.deps.stateDir), fetched);
-    return this.examine(fetched);
+    return this.examine(channel, fetched);
   }
 
   /**
