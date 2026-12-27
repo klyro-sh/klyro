@@ -293,7 +293,9 @@ export interface WebSettings {
   readonly worker: RoleValues & { readonly small: SmallWorkerValues; readonly allowPreviewRuntime: boolean };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
-  /** The configured runtime ids, `claude-code` first; `sessionIds`, those all three session roles may run on; `roleIds`, those each of them may; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
+  /** Tuned ahead: Klyro cannot start a track author yet. Unset fields never use the manager's. */
+  readonly "track-author": RoleValues;
+  /** The configured runtime ids, `claude-code` first; `sessionIds`, those every session role Klyro can start may run on; `roleIds`, those each of them may; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
   readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly roleIds: Readonly<Record<SessionRole, readonly string[]>>; readonly helperIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
 }
 
@@ -414,6 +416,10 @@ export const WEB_CONFIG_KEYS = [
   "sessions.triage.effort",
   "sessions.triage.autoCompactPercent",
   "sessions.triage.remoteControl",
+  "sessions.track-author.model",
+  "sessions.track-author.effort",
+  "sessions.track-author.autoCompactPercent",
+  "sessions.track-author.remoteControl",
 ] as const;
 export type WebConfigKey = (typeof WEB_CONFIG_KEYS)[number];
 

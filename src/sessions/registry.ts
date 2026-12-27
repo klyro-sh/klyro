@@ -3,9 +3,10 @@ import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import { STARTED_ROLES as ROLES, type StartedRole as Role } from "../runtimes/choices.js";
 
-export const ROLES = ["manager", "worker", "triage"] as const;
-export type Role = (typeof ROLES)[number];
+/** The roles a session can have: the ones Klyro can start, not every one the owner can tune. */
+export { ROLES, type Role };
 
 const recordSchema = z.strictObject({
   /** The tmux session name. */

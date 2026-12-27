@@ -194,6 +194,7 @@ export const NO_DIRECTION: ReadonlySet<string> = new Set([
   "sessions.manager.runtime",
   "sessions.worker.runtime",
   "sessions.triage.runtime",
+  "sessions.track-author.runtime",
   "sessions.agentRuntimes.klyro-brief-reviewer",
   "sessions.agentRuntimes.klyro-code-reviewer",
   "sessions.agentRuntimes.klyro-premise-checker",
@@ -324,5 +325,5 @@ export function setWords({ setting: key, value }: Extract<ReadCommand, { kind: "
   return isWhole(key, value) ? "Set to the value under More" : `Set to ${valueText(key, value)}`;
 }
 
-/** The name of a role's prompt additions: "Worker: Prompt additions". */
-export const promptName = (role: string): string => `${isSessionRole(role) ? role.charAt(0).toUpperCase() + role.slice(1) : role}: Prompt additions`;
+/** The name of a role's prompt additions: "Worker: Prompt additions", "Track author: Prompt additions". */
+export const promptName = (role: string): string => `${isSessionRole(role) ? (role.charAt(0).toUpperCase() + role.slice(1)).replace("-", " ") : role}: Prompt additions`;

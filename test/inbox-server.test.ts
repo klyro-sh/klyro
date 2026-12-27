@@ -465,6 +465,7 @@ describe("web app API", () => {
         manager: { autoCompactPercent: 50, remoteControl: "owner" },
         worker: { autoCompactPercent: null, remoteControl: "off" },
         triage: { autoCompactPercent: null, remoteControl: "off" },
+        "track-author": { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off" },
       },
     });
     const set = (key: string, value: string) => api("/api/settings", { kind: "config", key, value });
@@ -472,6 +473,10 @@ describe("web app API", () => {
     expect(changed).toMatchObject({ status: 200, body: { command: "klyro config set sessions.worker.remoteControl owner", settings: { settings: { worker: { remoteControl: "owner" } } } } });
     expect((await set("sessions.triage.autoCompactPercent", "null")).status).toBe(200);
     expect(JSON.parse(await readFile(configFile, "utf8")).sessions).toEqual({ worker: { remoteControl: "owner" }, triage: { autoCompactPercent: null } });
+    for (const [key, value] of [["model", "opus"], ["effort", "high"], ["autoCompactPercent", "60"], ["remoteControl", "owner"]] as const) expect((await set(`sessions.track-author.${key}`, value)).status, key).toBe(200);
+    expect((await api("/api/settings")).body).toMatchObject({ settings: { "track-author": { model: "opus", effort: "high", autoCompactPercent: 60, remoteControl: "owner" } } });
+    // The runtime is a signed key, which this route does not take.
+    expect((await set("sessions.track-author.runtime", "claude-code")).status).toBe(400);
     const role = await api("/api/roles", { kind: "set", role: "worker", key: "remoteControl", value: "owner" });
     expect(role.body.command).toBe("klyro role set worker remoteControl owner");
 
@@ -950,7 +955,7 @@ describe("guard for decisions", () => {
     const { api, origin, configFile, configDir, dir } = await serve();
     const listed = await api("/api/roles");
     const names = (listed.body.roles as Array<{ name: string; kind: string }>).map((r) => r.name);
-    expect(names.slice(0, 3)).toEqual(["manager", "worker", "triage"]);
+    expect(names.slice(0, 4)).toEqual(["manager", "worker", "triage", "track-author"]);
     expect(names).toContain("klyro-lookup");
     expect(listed.body).toMatchObject({ maxAdditions: 4000, passkey: false });
 
@@ -981,6 +986,12 @@ describe("guard for decisions", () => {
     const assertion = key.sign(challenge.body as { challenge: string });
     const cleared = await api("/api/roles/prompt", { role: "worker", text: "", assertion });
     expect(cleared.body).toMatchObject({ command: "klyro role prompt worker --clear", added: 0, removed: 21 });
+    // The track author's additions need the same signature.
+    const author = { role: "track-author", text: "Plan small issues." };
+    expect((await api("/api/roles/prompt", author)).status).toBe(403);
+    const authorChallenge = await api("/api/roles/prompt/challenge", author);
+    expect((await api("/api/roles/prompt", { ...author, assertion: key.sign(authorChallenge.body as { challenge: string }) })).status).toBe(200);
+    expect(await readFile(join(configDir, "prompts", "track-author.md"), "utf8")).toBe("Plan small issues.\n");
     // A signature is good for one change only.
     expect((await api("/api/roles/prompt", { role: "worker", text: "", assertion })).status).toBe(403);
   });

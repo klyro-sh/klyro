@@ -10,6 +10,7 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
 import type { Runner } from "../exec.js";
 import type { Env, KlyroPaths } from "../paths.js";
 import type { Role } from "../sessions/registry.js";
+import type { SessionRole } from "./choices.js";
 import type { SandboxSupport } from "../sessions/os-sandbox.js";
 import type { RuntimeKind } from "./choices.js";
 import type { RemoteControl } from "../web/shared.js";
@@ -51,8 +52,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   readonly id: string;
   readonly kind: RuntimeKind;
   readonly capabilities: ReadonlySet<RuntimeCapability>;
-  /** The session roles Klyro can confine on it, whatever its capabilities; without this member, all three. */
-  readonly sessionRoles?: readonly Role[];
+  /** The session roles Klyro can confine on it, whatever its capabilities; without this member, every one in `SESSION_ROLES`. */
+  readonly sessionRoles?: readonly SessionRole[];
   /** Why a worker here is only a preview, as words that follow "it is a preview"; one then starts only with `sessions.worker.allowPreviewRuntime` on. */
   readonly workerPreview?: string;
   /** The CLI it runs: a name on PATH or an absolute path. */
