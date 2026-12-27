@@ -15,7 +15,7 @@
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
- * in on a phone (`runtimeFormProblems`). Last, it opens some sections
+ * in on a phone (`runtimeFormProblems`), and that each view uses the whole width of a wide window (`wideProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways, and goes through the whole portal by touch as the
  * owner does on a phone (`phoneProblems`, phone.ts).
@@ -78,6 +78,8 @@ import {
   boardStages,
   boardTools,
   fontMissing,
+  HELD,
+  type HeldSelector,
   textLinkUnderline,
   type ListDetailState,
   listDetailState,
@@ -97,10 +99,13 @@ import {
   terminalCutOff,
   terminalFrame,
   terminalSpace,
+  terminalWidth,
   type TabBox,
   tabBoxes,
   tabProblems,
   trackBlocks,
+  trackToolsLine,
+  viewWidth,
 } from "./page-checks.ts";
 import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
 import {
@@ -1250,6 +1255,124 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The windows `wide` checks, in px. WIDTHS leaves them out: it also sets which pictures are made. */
+const WIDE_WIDTHS = [1440, 1920, 2560] as const;
+/** From this width on a track's part and an open ticket's panel must have taken some of the new width. */
+const ROOMY_WIDTH = 1920;
+/** The most an open ticket's panel is wide up to a window of about 1550px, in px. */
+const PANEL_WIDTH = 390;
+/** The signed-out pages, which keep a width of their own. */
+const NARROW_VIEWS: readonly string[] = ["/signin", "/signin-tailscale", "/authorize"];
+
+/** One page `wide` opens beyond the views, or what it expects on a view. */
+interface WidePage {
+  /** The held elements the fixtures show there. */
+  readonly holds?: readonly HeldSelector[];
+  /** What is done on the page before it is read. */
+  readonly prepare?: (page: Page) => Promise<unknown>;
+}
+
+const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
+  "/inbox": {
+    holds: [".inbox-decision"],
+    prepare: (page) => page.locator(".inbox .k-row", { hasText: "Trust the folder of the worker on the release check?" }).click({ timeout: STEP_MS }),
+  },
+  [FAILED_QUESTION_VIEW]: { holds: [".inbox-need"] },
+  "/system?tab=health": { holds: [".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner"] },
+  "/system?tab=updates": { holds: [".updates-list"] },
+  "/system?tab=improve": { holds: [".improve-row"] },
+  "/memory": { holds: [".memory-item", ".memory-filters"] },
+  "/settings?section=general": { holds: [".setting-row"] },
+  // The prompts are in the roles' details.
+  "/settings?section=roles": {
+    holds: [".setting-row", ".setting-prompt"],
+    prepare: (page) =>
+      page.evaluate(() => {
+        for (const details of document.querySelectorAll<HTMLDetailsElement>(".settings-body > div:not([hidden]) details")) details.open = true;
+      }),
+  },
+  "/settings?section=safety": { holds: [".setting-row", ".setting-note", "form.setting-form"] },
+  "/settings?section=access": { holds: [".setting-row"] },
+  "/settings?section=history": { holds: [".setting-history"] },
+};
+
+/** `page-scroll`, `escapes`, `clipped` and `overlap` on the page as it is, each problem with the check's name. */
+async function wideLayout(page: Page): Promise<Problem[]> {
+  const checks: Array<[string, Problem[]]> = [
+    ["page-scroll", await page.evaluate(pageScroll)],
+    ["escapes", await page.evaluate(escapes)],
+    ["clipped", await page.evaluate(clipped)],
+    ["overlap", await page.evaluate(overlap, "body")],
+  ];
+  return checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
+}
+
+/** The Board on a wide window: its columns with no ticket open, then a ticket open, whose panel has taken some of the width. */
+async function wideBoard(page: Page, width: number): Promise<Problem[]> {
+  const tools = await page.evaluateHandle(boardTools);
+  const found = await page.evaluate(boardColumns, tools);
+  if (width >= ROOMY_WIDTH) found.push(...(await page.evaluate(trackToolsLine)));
+  const panel = page.locator(".k-side-panel");
+  try {
+    await page.locator(`.now-ticket[title="${BOARD_TICKET}"]`).first().click({ timeout: STEP_MS });
+    await panel.waitFor({ timeout: STEP_MS });
+  } catch {
+    return [...found, { selector: ".k-side-panel", detail: `${BOARD_TICKET} does not open` }];
+  }
+  await settle(page);
+  found.push(...(await page.evaluate(boardInside, tools)), ...(await page.evaluate(viewWidth, { held: HELD, expected: [], fills: true, parts: true })), ...(await wideLayout(page)));
+  const own = (await panel.boundingBox())?.width ?? 0;
+  if (width >= ROOMY_WIDTH && own <= PANEL_WIDTH) found.push({ selector: ".k-side-panel", detail: `${own}px wide, not over ${PANEL_WIDTH}px` });
+  return found;
+}
+
+/** The open session on a wide window, as `terminal-frame` opens it. */
+async function wideSession(browser: Browser): Promise<Problem[]> {
+  const { context, page } = await open(browser, "light", ROOMY_WIDTH);
+  try {
+    const view = SESSION_VIEWS.full;
+    if ((await showSession(context, page, view, `${view} light ${ROOMY_WIDTH} (wide)`)) === undefined) return [{ selector: ".terminal", detail: "no session opened" }];
+    await settle(page);
+    return [...(await page.evaluate(viewWidth, { held: HELD, expected: [], fills: true, parts: true })), ...(await page.evaluate(terminalWidth))];
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * `wide`: each view of `paths` but the signed-out ones, each page of WIDE_PAGES and the Board with a ticket open, in the
+ * light theme at each of WIDE_WIDTHS, takes the whole width beside the sidebar, holds its rows, forms and texts to
+ * their tokens (`viewWidth`) and passes `page-scroll`, `escapes`, `clipped` and `overlap`; and an open session's
+ * terminal takes its column. No screenshot, and not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function wideProblems(browser: Browser, paths: readonly string[]): Promise<string[]> {
+  const lines: string[] = [];
+  const report = (label: string, problems: readonly Problem[]) => {
+    for (const p of problems) lines.push(`${label} wide ${p.selector} ${p.detail}`);
+    console.log(`wide ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  };
+  for (const path of new Set([...paths.filter((p) => !NARROW_VIEWS.includes(p)), ...Object.keys(WIDE_PAGES)])) {
+    const { holds = [], prepare }: WidePage = WIDE_PAGES[path] ?? {};
+    for (const width of WIDE_WIDTHS) {
+      const problems = await readPage(browser, path, "light", width, async (page) => {
+        const found: Problem[] = [];
+        try {
+          await prepare?.(page);
+        } catch {
+          found.push({ selector: ".app > main", detail: "cannot be made ready to read" });
+        }
+        await settle(page);
+        found.push(...(await page.evaluate(viewWidth, { held: HELD, expected: holds, fills: path !== "/more", parts: path !== "/design" })), ...(await wideLayout(page)));
+        if (path === "/board") found.push(...(await wideBoard(page, width)));
+        return found;
+      });
+      report(`${path} light ${width}`, problems);
+    }
+  }
+  report(`${SESSION_VIEWS.full} light ${ROOMY_WIDTH}`, await wideSession(browser));
+  return lines;
+}
+
 /** The most space, in px, between the end of the terminal's status line and the bottom of its column on a wide window. */
 const COLUMN_GAP = 32;
 
@@ -2118,6 +2241,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await lookProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await wideProblems(browser, paths)) {
       problems.push(l);
       console.error(l);
     }

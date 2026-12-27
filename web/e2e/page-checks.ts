@@ -742,6 +742,108 @@ export function boardInside({ blockSelector }: BoardTools): Problem[] {
   return out;
 }
 
+/** What each width token holds: no element of these selectors is wider than the token (docs/design.md, "Width"). */
+export const HELD = {
+  "--read-width": [".inbox-decision", ".inbox-need"],
+  "--row-width": [
+    ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".memory-item", ".setting-bar"],
+    ...[".memory-filters", "form.setting-form", ".setting-prompt"],
+    ...[".updates-list", ".setting-history", ".setting-note"],
+  ],
+} as const;
+export type HeldSelector = (typeof HELD)[keyof typeof HELD][number];
+
+/** How `viewWidth` reads a view. */
+export interface ViewWidth {
+  /** HELD, passed in because the function runs in the page. */
+  readonly held: Readonly<Record<string, readonly string[]>>;
+  /** The held elements that must show, so that no view passes for lack of them. */
+  readonly expected: readonly string[];
+  /** False where the view has a limit of its own (`/more`). */
+  readonly fills: boolean;
+  /** False where a part may stand in a narrower place (`/design`). */
+  readonly parts: boolean;
+}
+
+/**
+ * `wide`: the view's column does not reach from the sidebar to the window's edge or has unequal paddings, the view or
+ * a part of it (a tab's panel, a list with its item, the Board's tracks, a table) is not as wide as what it stands in,
+ * or an element a width token holds is wider than the token or, when expected, does not show.
+ */
+export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[] {
+  const main = document.querySelector(".app > main");
+  const side = document.querySelector(".app > .side");
+  if (main === null || side === null) return [{ selector: main === null ? ".app > main" : ".app > .side", detail: "missing" }];
+  const out: Problem[] = [];
+  const px = (value: string): number => Number.parseFloat(value) || 0;
+  /** The left and right edges of an element's content. */
+  const content = (el: Element): readonly [number, number] => {
+    const [box, style] = [el.getBoundingClientRect(), getComputedStyle(el)];
+    const inset = (at: string) => px(style.getPropertyValue(`border-${at}-width`)) + px(style.getPropertyValue(`padding-${at}`));
+    return [box.left + inset("left"), box.right - inset("right")];
+  };
+  const filled = (el: Element, within: Element, selector: string): void => {
+    const [box, [left, right]] = [el.getBoundingClientRect(), content(within)];
+    if (Math.abs(box.left - left) > 1 || Math.abs(box.right - right) > 1) out.push({ selector, detail: `fill: ${box.left} to ${box.right}px, not ${left} to ${right}px` });
+  };
+
+  const [box, start, end] = [main.getBoundingClientRect(), side.getBoundingClientRect().right, document.documentElement.clientWidth];
+  if (Math.abs(box.left - start) > 1) out.push({ selector: ".app > main", detail: `start: ${box.left}px, not the sidebar's edge at ${start}px` });
+  if (Math.abs(box.right - end) > 1) out.push({ selector: ".app > main", detail: `end: ${box.right}px, not the window's ${end}px` });
+  const style = getComputedStyle(main);
+  if (px(style.paddingLeft) !== px(style.paddingRight)) out.push({ selector: ".app > main", detail: `padding: ${style.paddingLeft} at the left, ${style.paddingRight} at the right` });
+
+  const view = [...main.children].findLast((el) => el.checkVisibility());
+  if (view === undefined) out.push({ selector: ".app > main", detail: "view: none shows" });
+  else if (fills) filled(view, main, [view.tagName.toLowerCase(), ...view.classList].join("."));
+  if (parts) {
+    for (const selector of [".k-tabpanel", ".k-list-detail", ".now-tracks", ".k-table-wrap"]) {
+      for (const el of main.querySelectorAll(selector)) if (el.parentElement !== null && el.checkVisibility()) filled(el, el.parentElement, selector);
+    }
+  }
+
+  const root = getComputedStyle(document.documentElement);
+  for (const [token, selectors] of Object.entries(held)) {
+    const value = root.getPropertyValue(token).trim();
+    const most = /^[\d.]+rem$/.test(value) ? Number.parseFloat(value) * px(root.fontSize) : 0;
+    if (most === 0) out.push({ selector: ":root", detail: `${token} is "${value}", not a width in rem` });
+    for (const selector of selectors) {
+      const shown = [...main.querySelectorAll(selector)].filter((el) => el.checkVisibility());
+      if (shown.length === 0 && expected.includes(selector)) out.push({ selector, detail: "held: none shows" });
+      if (most === 0) continue;
+      for (const el of shown) {
+        const { width } = el.getBoundingClientRect();
+        if (width > most + 0.5) out.push({ selector, detail: `held: ${width}px wide, over ${token} (${most}px)` });
+      }
+    }
+  }
+  return out;
+}
+
+/** `wide`: the parts beside each other under a track's name ("Open terminal" and "Options") stand on two lines, or no track has two. */
+export function trackToolsLine(): Problem[] {
+  const selector = ".now-track-tools";
+  const rows = [...document.querySelectorAll(selector)].map((tools) => [...tools.children].map((part) => part.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0));
+  if (!rows.some((parts) => parts.length > 1)) return [{ selector, detail: "no track has two parts" }];
+  return rows.flatMap((parts) => {
+    const [top, bottom] = [Math.max(...parts.map((r) => r.top)), Math.min(...parts.map((r) => r.bottom))];
+    return parts.length < 2 || top < bottom ? [] : [{ selector, detail: "its parts stand on two lines" }];
+  });
+}
+
+/** `wide`: the open session's terminal is not as wide as the content of its column. */
+export function terminalWidth(): Problem[] {
+  const selector = ".terminal-screen";
+  const terminal = document.querySelector(selector);
+  const column = terminal?.closest(".k-list-detail-item");
+  if (terminal === null || column === null || column === undefined) return [{ selector, detail: "no terminal in a column" }];
+  const style = getComputedStyle(column);
+  const inset = (at: string) => (Number.parseFloat(style.getPropertyValue(`border-${at}-width`)) || 0) + (Number.parseFloat(style.getPropertyValue(`padding-${at}`)) || 0);
+  const [own, room] = [terminal.getBoundingClientRect(), column.getBoundingClientRect()];
+  const [left, right] = [room.left + inset("left"), room.right - inset("right")];
+  return Math.abs(own.left - left) <= 1 && Math.abs(own.right - right) <= 1 ? [] : [{ selector, detail: `${own.left} to ${own.right}px, not its column's ${left} to ${right}px` }];
+}
+
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */
 export interface ListDetailState {
   readonly listShown: boolean;

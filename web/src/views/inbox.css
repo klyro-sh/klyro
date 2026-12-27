@@ -54,6 +54,11 @@
 .inbox-need-head { margin: 0; font-weight: var(--weight-strong); }
 .inbox-need-reason { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); color: var(--muted); }
 
+/* A phone's item is as wide as the page. */
+@media (min-width: 721px) {
+  .inbox-decision, .inbox-need { max-width: var(--read-width); }
+}
+
 @media (max-width: 720px) {
   .inbox-options .k-button, .inbox-actions > .k-button, .inbox-actions > .session-terminal-link { width: 100%; }
   .inbox-need-head > a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
