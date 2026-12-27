@@ -579,6 +579,10 @@ export interface UpdatesView {
 /** Consecutive counted skips after which auto update warns (`klyro doctor`, Needs you, the Updates page). */
 export const AUTO_SKIP_THRESHOLD = 3;
 
+/** What an update moves to (`updates.channel`): the branch the clone tracks, or the newest release its owner signed. */
+export const UPDATE_CHANNELS = ["branch", "release"] as const;
+export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
+
 /** How often the `autoupdate` job runs its tick, in minutes (src/install.ts JOBS). */
 export const AUTO_TICK_MINUTES = 10;
 

@@ -157,6 +157,8 @@ export const LOOSENS: Readonly<Record<string, Loosening>> = {
   "gates.autoMerge": { to: SIGNED_SWITCHES.autoMerge },
   "gates.holdNewDependencies": { to: SIGNED_SWITCHES.holdNewDependencies },
   "gates.requireSignature": { to: SIGNED_SWITCHES.requireSignature },
+  // No signature is checked on a branch.
+  "updates.channel": { to: "branch" },
   "gates.acceptResults": { to: "auto" },
   "gates.messagePeople": { to: "decide" },
   "gates.breakingChanges": { to: "decide" },
