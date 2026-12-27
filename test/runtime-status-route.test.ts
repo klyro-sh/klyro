@@ -2,13 +2,12 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAdminService } from "../src/commands/admin.js";
-import type { PasskeyStore } from "../src/decisions/passkey.js";
+import { PasskeyStore } from "../src/decisions/passkey.js";
 import type { RunResult } from "../src/exec.js";
 import type { KlyroPaths } from "../src/paths.js";
 import type { AdminService } from "../src/web/admin.js";
 import { runtimesViewSchema } from "../src/web/schemas-admin.js";
 import { RUNTIME_STATES, runtimeBadge } from "../src/web/shared-runtime-status.js";
-import type { WebViews } from "../src/web/views.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
 /** What `GET /admin/runtimes` answers, without a port. Every program here is made up; the route itself is in admin.test.ts and remote-full.test.ts. */
@@ -48,7 +47,7 @@ beforeEach(async () => {
     if (answer instanceof Error) throw answer;
     return answer === undefined ? { code: 127, stdout: "", stderr: `not found for ${EMAIL}` } : { code: 0, stdout: answer, stderr: EMAIL };
   };
-  admin = createAdminService({ env: {}, paths, clock, run }, {} as WebViews, {} as PasskeyStore);
+  admin = createAdminService({ env: {}, paths, clock, run }, { checks: async () => [] }, new PasskeyStore(join(paths.stateDir, "passkey.json")));
 });
 
 async function configure(config: unknown): Promise<void> {

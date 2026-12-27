@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { z } from "zod";
-import { type KlyroConfig, loadConfig } from "../src/config.js";
+import { loadConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
@@ -139,11 +139,11 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const uninstall = { ok: true };
   const admin = {
     // The real rows; no program is there.
-    runtimes: (refresh: boolean) =>
-      new AdminService({
-        configFile,
-        runtimes: (config: KlyroConfig, force: boolean) => runtimeStatuses({ paths: { cacheDir: join(dir, "cache"), stateDir: dir }, run: async () => ({ code: 127, stdout: "", stderr: "" }), now: clock.now() }, config, { force }),
-      } as unknown as AdminDeps).runtimes(refresh),
+    runtimes: async (force: boolean) => {
+      const { config } = await loadConfig(configFile);
+      const deps = { paths: { cacheDir: join(dir, "cache"), stateDir: dir }, run: async () => ({ code: 127, stdout: "", stderr: "" }), now: clock.now() };
+      return { runtimes: await runtimeStatuses(deps, config, { force }) };
+    },
     health: async () => ({ checks: [] }),
     run: async (action: string) => {
       adminCalls.push(`run ${action}`);
