@@ -9,6 +9,8 @@ export interface SecretStore {
   list(): Promise<string[]>;
   /** The value under `name`, or undefined when there is none. */
   read(name: string): Promise<string | undefined>;
+  /** Every value by its name; empty when nothing is stored. */
+  readAll(): Promise<ReadonlyMap<string, string>>;
   /** Stores `value` under `name`, in the place of the one that was there. */
   write(name: string, value: string): Promise<{ readonly replaced: boolean }>;
   /** Whether there was one to remove. */

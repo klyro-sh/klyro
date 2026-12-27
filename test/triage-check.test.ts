@@ -200,7 +200,7 @@ describe("klyro check scan --change", () => {
     await other.klyro(OWNER, "scan", "--dir", await worktree(other));
     const byWorktree = JSON.parse((await savedScan(other)) ?? "") as ScanRecord;
     expect({ ...byChange, at: "" }).toEqual({ ...byWorktree, at: "" });
-    expect(byChange.tools.map((t) => t.status)).toEqual(["ran", "ran", "skipped", "ran"]);
+    expect(byChange.tools.map((t) => t.status)).toEqual(["ran", "ran", "skipped", "ran", "skipped"]);
   });
 
   it("says what to do about a head GitHub does not have, without naming the worker's push", async () => {

@@ -4,7 +4,7 @@ import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import type { CodeHost, LinkedPull } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
+import { type ContextDeps, createTrackService, secretStore, signInCodeHosts } from "../context.js";
 import { appKeyProblem, installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import type { GitHubClient } from "../github/codehost.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, changeFindingProblems, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
@@ -14,7 +14,7 @@ import { realProveQueue } from "../quality/prove-queue.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
-import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND } from "../quality/scan.js";
+import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ToolRun } from "../quality/scan.js";
 import { CHECK_CHANGE_TRIAGE_ONLY, refuseInSession } from "../owner-only.js";
 import { Refusal } from "../refusal.js";
 import { Workspaces } from "../sessions/git.js";
@@ -67,6 +67,21 @@ interface ReportHints {
 function changeHints(change: ChangeRef): ReportHints {
   const scanCommand = `${SCAN_COMMAND} --change ${formatChangeRef(change)}`;
   return { scanCommand, rescan: `run \`${scanCommand}\` again`, missing: HEAD_GONE };
+}
+
+/** What to do about the scan's check for stored secrets, one text per thing that blocks; none when it passed or had nothing to look for. */
+function storedSecretHelp({ status, detail, findings, cause }: ToolRun): string[] {
+  const found = findings.length > 0;
+  const texts = found
+    ? ["the pull request holds a stored secret. The owner has to revoke it where it was made and store the new one with `klyro secret set`; then scan and report this same head again. Neither a later commit nor a rewritten branch takes the value back."]
+    : [];
+  if (status !== "error") return texts;
+  const help = {
+    store: "The owner has to look at the secret store.",
+    commit: "Scan again.",
+    "commit-size": found ? "Do not rewrite the branch while it holds a stored secret." : "Rewrite the branch so that this commit is split into smaller ones, push it and scan again.",
+  }[cause ?? "store"];
+  return [...texts, `the check for stored secrets failed: ${detail}. ${help}`];
 }
 
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
@@ -136,7 +151,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
 
   check
     .command("scan")
-    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base; no model runs")
+    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .option("--base <ref>", "the branch the PR goes into, such as origin/main; the remote's default branch when omitted")
     .option("--change <change>", CHANGE_OPTION)
@@ -154,6 +169,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         ...(change !== undefined ? await changeToScan(change) : await worktree()),
         checked: (owner, repo) => checkedRepo(owner, repo, change !== undefined ? HEAD_GONE : undefined),
         semgrepConfig: config.qualityGate.semgrepConfig,
+        secretStore: secretStore(deps),
         now: (deps.clock ?? systemClock).now(),
       });
       const file = await saveScan(deps.paths.stateDir, record);
@@ -170,10 +186,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       }
       const required = config.qualityGate.requiredScanners;
       const missing = record.tools.filter((t) => (t.status === "not-installed" || t.status === "error") && (required as readonly string[]).includes(t.tool));
-      const blocking = record.tools.flatMap((t) => t.findings).filter(isBlocking);
+      const blocking = record.tools.flatMap((t) => t.findings).filter((f) => isBlocking(f) && f.tool !== "secret-store");
+      const stored = record.tools.flatMap((t) => (t.tool === "secret-store" ? storedSecretHelp(t) : []));
       if (missing.length > 0) print(`BLOCKING: required scanner ${missing.map((t) => `${t.tool} ${t.status}`).join(", ")}; \`klyro doctor\` shows how to install it.`);
       if (blocking.length > 0) print(`BLOCKING: ${blocking.length} high or critical finding${blocking.length === 1 ? "" : "s"}; fix and scan again, or record each in the security report.`);
-      if (missing.length > 0 || blocking.length > 0) io.fail();
+      for (const text of stored) print(`BLOCKING: ${safeText(text)}`);
+      if (missing.length > 0 || blocking.length > 0 || stored.length > 0) io.fail();
     });
 
   check
@@ -390,7 +408,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       history: [...(await scanCoverage(git, scan, base, head, hints.rescan)), ...(await historyProblems(git, findings, head, base))],
       ...(rollback !== undefined ? { rollback } : {}),
     });
-    await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement, findings.findings);
+    await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement, settlement.withheld === true ? [] : findings.findings);
   };
 
   /**

@@ -2,12 +2,18 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { repoAccess } from "../codehost/access.js";
-import { type Runner, type RunResult, tooMuchOutput } from "../exec.js";
+import type { Runner, RunResult } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
+import { LEFT_OUT } from "../secret-store/forms.js";
+import type { SecretStore } from "../secret-store/store.js";
 import { remoteDefaultBranch } from "../sessions/git.js";
 import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { safeText } from "../text.js";
 import type { CheckedRepo } from "./checked.js";
+import { DIFF_MAX_BYTES, DIFF_MAX_MB, diffPath, firstLine, overDiffLimit, PLAIN_DIFF, ScanError } from "./diff.js";
+import { cleanRun, openStoredSecrets, scanForStoredSecrets, type StoredSecrets } from "./stored-secrets.js";
+
+export { diffPath, ScanError } from "./diff.js";
 
 /** The deterministic scanners `klyro check scan` runs, when installed. */
 export const SCANNERS = ["gitleaks", "osv-scanner", "semgrep"] as const;
@@ -16,9 +22,9 @@ export type ScannerName = (typeof SCANNERS)[number];
 /**
  * Who reported a scan finding: a scanner, or Klyro itself for a diff that
  * changes what the scanners see (their config, ignore files, inline
- * suppressions).
+ * suppressions) or adds a value of the secret store.
  */
-export const SCAN_TOOLS = [...SCANNERS, "klyro"] as const;
+export const SCAN_TOOLS = [...SCANNERS, "klyro", "secret-store"] as const;
 export type ScanToolName = (typeof SCAN_TOOLS)[number];
 
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
@@ -41,6 +47,8 @@ const toolRunSchema = z.strictObject({
   status: z.enum(["ran", "not-installed", "error", "skipped"]),
   detail: z.string(),
   findings: z.array(scanFindingSchema),
+  /** Why the check for stored secrets is an error: the store, a commit git could not read, or one over the size limit. */
+  cause: z.enum(["store", "commit", "commit-size"]).optional(),
 });
 export type ToolRun = z.infer<typeof toolRunSchema>;
 
@@ -109,23 +117,14 @@ const SEMGREP_MAX_FILES = 500;
 /** semgrep's --timeout: seconds one rule may take on one file before semgrep gives up on it. */
 const SEMGREP_RULE_TIMEOUT_S = 180;
 
-const DIFF_MAX_MB = 128;
-/** The PR's diff holds both versions of every image. Counted after decoding as UTF-8, where image data counts almost double: about 70 MB of images. */
-const DIFF_MAX_BYTES = DIFF_MAX_MB * 1024 * 1024;
-
-export class ScanError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ScanError";
-  }
-}
-
 interface ScanSettings {
   readonly run: Runner;
   /** Klyro's copy of the repo (`openChecked`), which every scanned commit and file comes from. */
   readonly checked: (owner: string, repo: string) => CheckedRepo;
   /** Passed to semgrep as --config. */
   readonly semgrepConfig: string;
+  /** Its values are looked for in what the PR adds, and in every text of the record. */
+  readonly secretStore: SecretStore;
   readonly now: number;
 }
 
@@ -178,9 +177,23 @@ interface ScanTarget {
  * commit's as GitHub has it, whatever the worker's clone or worktree holds.
  * So the commit must be pushed first. No git call there, or in a scanner,
  * can start a program the repo names.
+ *
+ * The values of the secret store are looked for in every commit, and no text
+ * of the record holds one.
  */
 export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const { owner, name, head, baseIn } = "change" in options ? changeTarget(options) : await worktreeTarget(options);
+  const stored = await openStoredSecrets(options.secretStore);
+  try {
+    return await scanTarget(options, { owner, name, head, baseIn }, stored);
+  } catch (error) {
+    // Such as git naming a file: the error is printed, so it may not hold a value either.
+    if (stored.values?.holds((error as Error).message) === true) throw new ScanError(`the scan failed, and nothing was recorded; its error is ${LEFT_OUT}`);
+    throw error;
+  }
+}
+
+async function scanTarget(options: ScanOptions, { owner, name, head, baseIn }: ScanTarget, stored: StoredSecrets): Promise<ScanRecord> {
   const checked = options.checked(owner, name);
   const missing = await checked.fetch([head]);
   if (missing !== undefined) throw new ScanError(missing);
@@ -191,10 +204,11 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const diffArgs = ["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head];
   const diffed = await checked.git(diffArgs, 60_000, DIFF_MAX_BYTES);
   // Refused, never scanned in part: what the cut leaves out would go unseen.
-  if (diffed.code === 1 && diffed.stderr === tooMuchOutput("git", DIFF_MAX_BYTES)) {
+  if (overDiffLimit(diffed)) {
     throw new ScanError(`the PR's diff is larger than ${DIFF_MAX_MB} MB as text (images count about double), so it was not scanned and nothing was recorded; split the PR into smaller ones`);
   }
   const diff = stdoutOf(diffArgs, diffed);
+  const clean: Clean = (text) => stored.values?.clean(text) ?? text;
   const tools: ToolRun[] = [suppressions(diff, changed)];
   await checked.withFiles(head, async (dir) => {
     const at: ScanPlace = { dir, historyEnv: checked.historyEnv };
@@ -204,10 +218,11 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
         tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
         continue;
       }
-      tools.push(await runTool(tool, { ...options, ...at, head, mergeBase, changed, diff }));
+      tools.push(await runTool(tool, { ...options, ...at, head, mergeBase, changed, diff, clean }));
     }
   });
-  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
+  tools.push(await scanForStoredSecrets(checked.git, stored, mergeBase, head));
+  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at: new Date(options.now).toISOString(), tools: tools.map((run) => cleanRun(run, stored.values)) };
 }
 
 /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
@@ -299,12 +314,17 @@ async function defaultBranch(git: WorktreeGit, owner: string, repo: string): Pro
   return `origin/${asked.branch}`;
 }
 
+/** A text as it may be recorded; called on a scanner's own text before that is cut. */
+type Clean = (text: string) => string;
+const asItIs: Clean = (text) => text;
+
 interface ToolContext extends ScanSettings, ScanPlace {
   readonly head: string;
   readonly mergeBase: string;
   readonly changed: readonly string[];
   /** `git diff -U0` of the PR, in a fixed format whatever the user's git config. */
   readonly diff: string;
+  readonly clean: Clean;
 }
 
 /**
@@ -320,9 +340,6 @@ export async function filterHint(git: WorktreeGit): Promise<string> {
   if (!fields.some((value, i) => i % 3 === 2 && value !== "unspecified" && value !== "unset")) return "";
   return ". If `git status` shows no change, a git filter such as Git LFS is why: run `git status` again a few seconds after the last change, then retry";
 }
-
-/** A diff that user config, attributes and external tools cannot reshape. */
-const PLAIN_DIFF = [SUBMODULE_COMMITS, "--submodule=short", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "--src-prefix=a/", "--dst-prefix=b/"];
 
 /** Files that change what the scanners report; a PR touching them needs the owner's eye. */
 const SCANNER_CONFIG = new Set([".gitleaks.toml", ".gitleaksignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml", "osv-scanner.toml"]);
@@ -368,7 +385,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
   const failed = (code: number, stderr: string): ToolRun => ({
     tool,
     status: "error",
-    detail: code === 124 ? `timed out after ${TIMEOUT_MS[tool] / 60_000} minutes` : `exit ${code}: ${firstLine(stderr)}`,
+    detail: code === 124 ? `timed out after ${TIMEOUT_MS[tool] / 60_000} minutes` : `exit ${code}: ${firstLine(ctx.clean(stderr))}`,
     findings: [],
   });
   switch (tool) {
@@ -377,7 +394,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       const args = ["git", "--no-banner", "--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-", `--log-opts=${ctx.mergeBase}..${ctx.head}`, "."];
       const result = await run(args);
       if (result.code !== 0) return failed(result.code, result.stderr);
-      return parsed(tool, () => parseGitleaks(result.stdout));
+      return parsed(ctx, tool, result.stdout, parseGitleaks);
     }
     case "osv-scanner": {
       const lockfiles = ctx.changed.filter((f) => LOCKFILES.has(f.split("/").at(-1) ?? ""));
@@ -386,8 +403,8 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       const result = await run(args);
       // 0: nothing known; 1: vulnerabilities found. Anything else did not scan.
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
-      return parsed(tool, () => {
-        const findings = parseOsv(result.stdout, ctx.dir);
+      return parsed(ctx, tool, result.stdout, (stdout) => {
+        const findings = parseOsv(stdout, ctx.dir);
         if (result.code === 1 && findings.length === 0) throw new Error("it reported vulnerabilities but listed none");
         return findings;
       });
@@ -406,7 +423,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       const lines = changedLines(ctx.diff);
       const known = new Set(ctx.changed);
-      return parsedThen(tool, () => parseSemgrep(result.stdout), ({ findings, failed: unscanned }) => {
+      return parsedThen(ctx, tool, result.stdout, (stdout) => parseSemgrep(stdout, ctx.clean), ({ findings, failed: unscanned }) => {
         if (unscanned.length > 0) return { tool, status: "error", detail: semgrepFailure(unscanned), findings: [] };
         // A finding is dropped only when its file's changed lines are known and it is on none of them.
         return ran(tool, findings.filter((f) => f.line === undefined || !known.has(f.file) || !lines.has(f.file) || touches(lines, f.file, f.line)));
@@ -419,17 +436,19 @@ function ran(tool: ScannerName, findings: ScanFinding[]): ToolRun {
   return { tool, status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}`, findings };
 }
 
-function parsed(tool: ScannerName, parse: () => ScanFinding[]): ToolRun {
-  return parsedThen(tool, parse, (findings) => ran(tool, findings));
+function parsed(ctx: ToolContext, tool: ScannerName, stdout: string, parse: (stdout: string) => ScanFinding[]): ToolRun {
+  return parsedThen(ctx, tool, stdout, parse, (findings) => ran(tool, findings));
 }
 
 /** The run `use` makes of a scanner's parsed output; output that does not parse fails the scan. */
-function parsedThen<T>(tool: ScannerName, parse: () => T, use: (output: T) => ToolRun): ToolRun {
+function parsedThen<T>(ctx: ToolContext, tool: ScannerName, stdout: string, parse: (stdout: string) => T, use: (output: T) => ToolRun): ToolRun {
   let output: T;
   try {
-    output = parse();
+    output = parse(stdout);
   } catch (error) {
-    return { tool, status: "error", detail: `its output did not parse: ${(error as Error).message}`, findings: [] };
+    // The parser quotes the output, cut anywhere.
+    const why = ctx.clean(stdout) === stdout ? (error as Error).message : LEFT_OUT;
+    return { tool, status: "error", detail: `its output did not parse: ${why}`, findings: [] };
   }
   return use(output);
 }
@@ -575,9 +594,10 @@ export interface SemgrepOutput {
  * it missed, and code on one line can put the error on another. Any other
  * error that names a file (a rule that ran out of time or memory, a file it
  * could not parse at all) goes in `failed`, as do a partial parse of a file it
- * does not name and an error that stops the whole run.
+ * does not name and an error that stops the whole run. `clean` gets each text
+ * that is kept only in part, before the cut.
  */
-export function parseSemgrep(stdout: string): SemgrepOutput {
+export function parseSemgrep(stdout: string, clean = asItIs): SemgrepOutput {
   const data = semgrepSchema.parse(JSON.parse(stdout));
   const failed: SemgrepFailure[] = [];
   const partial = new Map<string, number[]>();
@@ -589,8 +609,8 @@ export function parseSemgrep(stdout: string): SemgrepOutput {
       continue;
     }
     if (e.path === undefined && kind !== "PartialParsing" && !atError) continue;
-    const message = e.message === undefined ? undefined : firstLine(e.message);
-    failed.push({ target: e.path || (kind === "PartialParsing" ? NO_FILE : "its rules"), kind, ...(e.rule_id !== undefined && { rule: e.rule_id }), ...(message !== undefined && message !== "" && { message }) });
+    const message = e.message === undefined ? undefined : firstLine(clean(e.message));
+    failed.push({ target: e.path || (kind === "PartialParsing" ? NO_FILE : "its rules"), kind, ...(e.rule_id !== undefined && { rule: clean(e.rule_id) }), ...(message !== undefined && message !== "" && { message }) });
   }
   const findings: ScanFinding[] = data.results.map((r) => ({
     tool: "semgrep",
@@ -598,7 +618,7 @@ export function parseSemgrep(stdout: string): SemgrepOutput {
     severity: semgrepSeverity(r.extra.severity),
     file: r.path,
     line: r.start.line,
-    message: firstLine(r.extra.message ?? r.check_id),
+    message: firstLine(clean(r.extra.message ?? r.check_id)),
   }));
   for (const [file, lines] of partial) findings.push({ tool: "semgrep", rule: "partial-parse", severity: "high", file, message: partialMessage(lines) });
   return { findings, failed };
@@ -692,40 +712,6 @@ export function changedLines(diff: string): Map<string, Array<readonly [number, 
 
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 
-/**
- * The path in a `+++ b/<path>` line: git ends a path holding a space with a
- * tab, and C-quotes one with a quote, backslash or control character (UTF-8
- * as octal escapes when core.quotePath is on).
- */
-export function diffPath(text: string): string | undefined {
-  const raw = text.replace(/\t$/, "");
-  if (raw === "/dev/null") return undefined;
-  const path = raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2 ? unquoteC(raw.slice(1, -1)) : raw;
-  return path.startsWith("b/") ? path.slice(2) : path;
-}
-
-function unquoteC(text: string): string {
-  const bytes: number[] = [];
-  const simple: Record<string, number> = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11, "\\": 92, '"': 34 };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i] ?? "";
-    if (c !== "\\") {
-      bytes.push(...Buffer.from(c, "utf8"));
-      continue;
-    }
-    const next = text[i + 1] ?? "";
-    const octal = /^[0-7]{3}/.exec(text.slice(i + 1));
-    if (octal) {
-      bytes.push(parseInt(octal[0], 8));
-      i += 3;
-    } else {
-      bytes.push(simple[next] ?? next.charCodeAt(0));
-      i += 1;
-    }
-  }
-  return Buffer.from(bytes).toString("utf8");
-}
-
 function touches(lines: Map<string, Array<readonly [number, number]>>, file: string, line: number): boolean {
   return (lines.get(file) ?? []).some(([from, to]) => line >= from && line <= to);
 }
@@ -777,8 +763,4 @@ export async function loadScan(stateDir: string, repo: string, head: string, com
 /** Scanner findings that block the security gate until settled. */
 export function isBlocking(finding: ScanFinding): boolean {
   return finding.severity === "critical" || finding.severity === "high";
-}
-
-function firstLine(text: string): string {
-  return (text.trim().split("\n")[0] ?? "").slice(0, 300);
 }
