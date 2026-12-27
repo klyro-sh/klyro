@@ -19,24 +19,25 @@ import { type Attempt, DONE, WRITTEN } from "./sandbox-check.js";
  */
 
 /**
- * What the program inside may do. Every file, network address and program
- * start this does not name is refused, but for the system's own programs and
- * libraries, which are always readable. The sandbox bounds files, network and
- * program starts, and nothing else: no memory, processor time or number of
- * processes.
+ * What the program inside may do. Every file, network address and, on macOS,
+ * program start this does not name is refused, but for the system's own
+ * programs and libraries, which are always readable. The sandbox bounds
+ * nothing else: no memory, processor time or number of processes.
  *
- * On Linux the program can also start anything in the system folders, since
- * bubblewrap has no rule for that, and Klyro's Node when `service` is set; it
- * can listen on any port of its own empty network, which nobody outside
- * reaches; and it can reach a Unix socket that lies in a `read` or `write`
- * folder.
+ * On Linux `execute` does not limit what starts, since bubblewrap has no rule
+ * for that. The program can start anything in the system folders and any file
+ * in a `read` or `write` folder, also one it wrote, and Klyro's Node when
+ * `service` is set. All of it stays in the same sandbox for files and
+ * network. The program can also listen on any port of its own empty network,
+ * which nobody outside reaches, and reach a Unix socket that lies in a `read`
+ * or `write` folder.
  */
 export interface SandboxPolicy {
   /** Files and folders the program may read, with what is in them. None may be or lie in a `write` folder. */
   readonly read: readonly string[];
   /** Folders it may read and write. One may lie in a `read` folder. */
   readonly write: readonly string[];
-  /** The program files it may start, itself included. */
+  /** The program files it may start, itself included. On Linux they are only made readable; see above. */
   readonly execute: readonly string[];
   /**
    * The one service of Klyro's it may connect to, always at 127.0.0.1 and
