@@ -414,7 +414,7 @@ export class Clerk {
           settleClosed(ticket, state.tickets[key], { finished: run.finished.has(formatTicketRef(ticket.ref)), pullsRead: run.pullsRead.has(key) });
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
-          run.keepOwnerMerge(ticket);
+          run.keepOwnerMerge(ticket, error);
           readAll = false;
           unfollowed = formatTicketRef(ticket.ref);
         }
@@ -1875,18 +1875,23 @@ export class TrackRun {
   /**
    * Keeps the ticket's owner-merge item when this run could not judge its PR:
    * it did not read the PR, or stopped before the item was decided and what it
-   * read of the PR, on the item's own head, does not speak against it.
+   * read of the PR, on the item's own head, does not speak against it. `error`
+   * is what following the ticket threw: a refused PR was read, and only one
+   * refused for reviews that could not all be read may still wait for the owner.
    */
-  keepOwnerMerge(ticket: Ticket): void {
+  keepOwnerMerge(ticket: Ticket, error?: unknown): void {
     if (ticket.closed || ticket.status !== "review") return;
+    const refused = error instanceof ChangeRefusedError ? error : undefined;
+    if (refused !== undefined && refused.code !== "too-many-reviews") return;
     const t = formatTicketRef(ticket.ref).toLowerCase();
     const read = this.unjudged.has(t);
     const pull = this.unjudged.get(t);
     if (read && (pull === undefined || mayWaitForOwner(pull, this.gateGaps(pull)) === "no")) return;
+    const seen = refused !== undefined ? { ref: refused.change, headSha: refused.headSha } : pull;
     const track = formatTicketRef(this.track).toLowerCase();
     for (const [key, entry] of Object.entries(this.state.escalated)) {
       if (!isOwnerMergeKey(key) || entry.track.toLowerCase() !== track || entry.ticket?.toLowerCase() !== t) continue;
-      if (pull === undefined || key === ownerMergeKey(formatChangeRef(pull.ref), pull.headSha)) this.ownerMerges.add(key);
+      if (seen === undefined || key === ownerMergeKey(formatChangeRef(seen.ref), seen.headSha)) this.ownerMerges.add(key);
     }
   }
 

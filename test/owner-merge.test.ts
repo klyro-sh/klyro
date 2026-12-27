@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ChangeRefusedError, type FindingComment, type FindingThread, type FindingThreadsRead, type LinkedPull } from "../src/codehost/codehost.js";
+import { type ChangeRefusal, ChangeRefusedError, type FindingComment, type FindingThread, type FindingThreadsRead, type LinkedPull } from "../src/codehost/codehost.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import type { Decision } from "../src/decisions/model.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
@@ -215,6 +215,7 @@ async function world() {
 }
 type World = Awaited<ReturnType<typeof world>>;
 const pull = (extra: Partial<LinkedPull>) => (w: World) => void (w.t.pulls = [pullOf(extra)]);
+const refused = (code: ChangeRefusal, head = HEAD) => (w: World) => void (w.t.fail.linked = new ChangeRefusedError(parseChangeRef(PR), head, code, "is refused"));
 const states = (...comments: FindingComment[]) => (w: World) => void (w.t.read = readOf(comments));
 const scenarioOn = (w: World) => {
   w.t.switches = { scenarioBeforeMerge: true };
@@ -253,7 +254,7 @@ describe("the item for the owner's own merge", () => {
     expect(JSON.stringify(item)).not.toContain(MARKER);
   });
 
-  const absent: ReadonlyArray<[string, (w: World) => void]> = [
+  const absent: ReadonlyArray<[string, (w: World) => void | Promise<void>]> = [
     ["a conflict", pull({ conflicting: true })],
     ["a dirty merge state", pull({ mergeState: "dirty" })],
     ["checks pending", pull({ checks: "pending" })],
@@ -305,11 +306,14 @@ describe("the item for the owner's own merge", () => {
     ["GitHub out of reach", (w) => void (w.t.fail.viewer = true)],
     ["merge state unknown", pull({ mergeState: "unknown" })],
     ["threads that could not be read", (w) => void (w.t.fail.threads = true)],
-    ["a brief that could not be read", (w) => void (w.t.fail.brief = true)],
+    ["a brief that could not be read", (w) => void (w.t.fail.brief = true)],    ["pull requests that could not be read", (w) => void (w.t.fail.linked = new Error("HTTP 502"))],
+    ["GitHub rate limited", (w) => void (w.t.fresh = false)],
+    ["a ticket whose follow throws", (w) => throwAfterRead(w)],
+    ["a ticket the budget guard skips", (w) => skipByBudget(w)],
   ];
   it.each(absent)("is not there with %s", async (_, set) => {
     const w = await world();
-    set(w);
+    await set(w);
     await w.run();
     expect(await w.items()).toEqual([]);
   });
@@ -437,6 +441,17 @@ describe("the text of the item", () => {
   });
 });
 
+/** Makes following the ticket throw right after its pull requests were read. */
+const throwAfterRead = (w: World) => {
+  const broken = pullOf({ state: "closed" });
+  Object.defineProperty(broken, "ref", {
+    get: () => {
+      throw new Error("the disk is full");
+    },
+  });
+  w.t.pulls = [...w.t.pulls, broken];
+};
+
 /** Makes GitHub's budget low, so the guard skips each ticket whose last read had no open PR. */
 const skipByBudget = async (w: World) => {
   const now = w.clock.now();
@@ -474,6 +489,8 @@ describe("when the item goes", () => {
       w.t.tracked = false;
       w.t.fail.viewer = true;
     }],
+    ...(["other-repo", "github-issue", "other-ticket", "not-alone"] as const).map((code): [string, (w: World) => void] => [`the pull request refused as ${code}`, refused(code)]),
+    ["a new head that Klyro refuses to follow", refused("too-many-reviews", NEXT)],
     ["a conflict while the merge state is unknown", pull({ conflicting: true, mergeState: "unknown" })],
     ["checks failed while the threads cannot be read", (w) => {
       pull({ checks: "failure" })(w);
@@ -511,7 +528,7 @@ describe("when the item goes", () => {
     ["GitHub is rate limited", (w) => void (w.t.fresh = false)],
     ["the track cannot be read", (w) => void (w.t.fail.track = true)],
     ["the ticket's pull requests cannot be read", (w) => void (w.t.fail.linked = new Error("HTTP 502"))],
-    ["Klyro refuses to follow the pull request", (w) => void (w.t.fail.linked = new ChangeRefusedError(parseChangeRef(PR), HEAD, "too-many-reviews", "has too many reviews"))],
+    ["Klyro refuses to follow the pull request", refused("too-many-reviews")],
     ["the threads cannot be read", (w) => void (w.t.fail.threads = true)],
     ["the brief cannot be read", (w) => void (w.t.fail.brief = true)],
     ["the threads were read for another head", (w) => void (w.t.read = readOf(undefined, { headSha: NEXT }))],
@@ -542,17 +559,6 @@ describe("when the item goes", () => {
     await w.run();
     expect(await w.items()).toEqual(before);
   });
-
-  /** Makes following the ticket throw right after its pull requests were read. */
-  const throwAfterRead = (w: World) => {
-    const broken = pullOf({ state: "closed" });
-    Object.defineProperty(broken, "ref", {
-      get: () => {
-        throw new Error("the disk is full");
-      },
-    });
-    w.t.pulls = [...w.t.pulls, broken];
-  };
 
   it("stays as it is when following the ticket throws after its pull request was read, unless that read speaks against it", async () => {
     const w = await world();
