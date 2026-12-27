@@ -326,4 +326,4 @@ export function setWords({ setting: key, value }: Extract<ReadCommand, { kind: "
 }
 
 /** The name of a role's prompt additions: "Worker: Prompt additions", "Track author: Prompt additions". */
-export const promptName = (role: string): string => `${isSessionRole(role) ? (role.charAt(0).toUpperCase() + role.slice(1)).replace("-", " ") : role}: Prompt additions`;
+export const promptName = (role: string): string => `${isSessionRole(role) ? (role.charAt(0).toUpperCase() + role.slice(1)).replaceAll("-", " ") : role}: Prompt additions`;
