@@ -116,8 +116,8 @@ function fetchFailure({ fetchFailed, fetchProblem, upstream = "the remote" }: Up
 }
 
 /** On `release`: the release that waits and who signed it, or that there is none. */
-function Release({ data: { target, none } }: { data: UpdatesView }) {
-  if (none !== undefined) return <p className="updates-line">{sentence(none)}</p>;
+function Release({ data: { target, noRelease } }: { data: UpdatesView }) {
+  if (noRelease !== undefined) return <p className="updates-line">{sentence(noRelease)}</p>;
   if (target === undefined || !("tag" in target)) return null;
   return (
     <p className="updates-line">

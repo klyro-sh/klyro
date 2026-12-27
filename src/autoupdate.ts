@@ -295,7 +295,7 @@ async function decide(deps: AutoUpdateDeps): Promise<Decision> {
   const stop = firstStop(survey);
   if (stop !== undefined) return { kind: "outcome", outcome: "skipped", message: stop.message, code: stop.code };
   if (target?.kind !== "target" || target.commit === survey.head) {
-    return { kind: "outcome", outcome: "current", message: view.none ?? `up to date with ${view.upstream ?? "the tracked branch"}` };
+    return { kind: "outcome", outcome: "current", message: view.noRelease ?? `up to date with ${view.upstream ?? "the tracked branch"}` };
   }
   const previous = join(deps.root, PREVIOUS_DIR);
   if ((await readdir(previous).catch(() => [])).length > 0) {

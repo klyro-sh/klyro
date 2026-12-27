@@ -9552,7 +9552,7 @@
               }
             ]
           },
-          "none": {
+          "noRelease": {
             "type": "string"
           },
           "commit": {

@@ -99,7 +99,7 @@ describe("what every reader says on the channel release", () => {
     const r = readers(root, await channelPaths("release"), "release");
     const sentence = `no signed release newer than ${w.commits.mid.slice(0, 7)}; wait for the next one, or follow origin/main, where Klyro checks no signatures: klyro config set updates.channel branch`;
     const view = await r.check();
-    expect(view).toMatchObject({ behind: 0, available: [], none: sentence });
+    expect(view).toMatchObject({ behind: 0, available: [], noRelease: sentence });
     for (const key of ["blocked", "target"]) expect(view).not.toHaveProperty(key);
     expect(await r.daily()).toBe(`updates: ${sentence}`);
     expect(await r.tick()).toEqual({ line: `auto update: ${sentence}`, outcome: "current" });

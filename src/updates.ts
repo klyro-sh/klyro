@@ -321,7 +321,7 @@ export class UpdatesService {
     if (upstream === undefined) return { view: here, survey };
     const fetchedAt = await this.fetchedAt();
     const tracked = { ...here, upstream, ...(fetchedAt !== undefined ? { fetchedAt } : {}) };
-    if (target?.kind === "none") return { view: { ...tracked, none: releaseSentence(target, { root: this.deps.root, head: commit, upstream }) }, survey };
+    if (target?.kind === "none") return { view: { ...tracked, noRelease: releaseSentence(target, { root: this.deps.root, head: commit, upstream }) }, survey };
     if (target?.kind !== "target") return { view: tracked, survey };
     const range = `HEAD..${target.commit}`;
     const behind = Number((await git("rev-list", "--count", "--first-parent", range)).stdout.trim()) || 0;

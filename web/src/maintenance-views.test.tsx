@@ -205,7 +205,7 @@ describe("Updates on the shared components", () => {
 
     it("says that no newer release is signed, which is no alert", async () => {
       at("/system?tab=updates");
-      routes["GET /api/updates"] = ok({ ...bare, behind: 0, available: [], none: "no signed release newer than aaaaaaa; wait for the next one" });
+      routes["GET /api/updates"] = ok({ ...bare, behind: 0, available: [], noRelease: "no signed release newer than aaaaaaa; wait for the next one" });
       render(<App />);
       expect(await screen.findByText("No signed release newer than aaaaaaa; wait for the next one")).toBeTruthy();
       expect([state(), buttons()]).toEqual(["Klyro is up to date", ["Check now"]]);

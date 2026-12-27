@@ -52,7 +52,7 @@ function releaseLine({ view, survey }: Examined, deps: ContextDeps): string {
   const stop = firstStop(survey);
   if (stop !== undefined) return stop.message;
   const { target, head = "" } = survey;
-  if (target?.kind !== "target" || target.tag === undefined) return view.none ?? "not checked";
+  if (target?.kind !== "target" || target.tag === undefined) return view.noRelease ?? "not checked";
   return releaseSentence(target, { root: deps.root ?? CLONE_ROOT, head, upstream: view.upstream ?? "" });
 }
 

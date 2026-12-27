@@ -567,7 +567,7 @@ export interface UpdatesView {
   /** What an update moves to; on `release` absent while nothing newer is signed or something blocks the update. */
   readonly target?: UpdateTargetView;
   /** On `release`, that no newer signed release exists and what to do next. */
-  readonly none?: string;
+  readonly noRelease?: string;
   /** The commit the clone is at, and the one dist/ was built from. */
   readonly commit?: string;
   readonly built?: string;
