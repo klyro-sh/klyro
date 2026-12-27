@@ -23,7 +23,6 @@ const CHANNEL = "updates.channel";
 const AUTO = "updates.auto";
 const FIXES = "selfImprovement.fixes";
 const REPO = "selfImprovement.repo";
-const TRACK = "selfImprovement.track";
 
 const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
 
@@ -197,7 +196,7 @@ describe("the passkey notice", () => {
   it("names exactly the rows that need one while none is registered", async () => {
     await openUnsigned();
     expect(part().querySelectorAll("p.notice")).toHaveLength(1);
-    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, REPO, TRACK].map((key) => settingLabel(key)));
+    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, REPO].map((key) => settingLabel(key)));
     expect(named()?.slice(0, 3)).toEqual(["Disposable ignored files", "What updates follow", "Auto update"]);
     for (const text of ["passkey", "Access on the localhost page", "terminal"]) expect(notice()).toContain(text);
   });
@@ -237,21 +236,17 @@ describe("the controls", () => {
     expect(optionsOf(field(FIXES)).map((o) => o.value)).toEqual(["issues", "prs"]);
   });
 
-  it.each([
-    [TRACK, '"o/r#1"'],
-    [FOLDER, '"/backups"'],
-  ])("shows an empty %s as Not set, and sends null when it is emptied", async (key, value) => {
-    await open(undefined, configView({ [key]: value }));
-    type(key, "");
-    expect(field(key).placeholder).toBe("Not set");
-    await press(key);
-    expect(sentTo("/api/admin/config")).toMatchObject([{ key, value: "null" }]);
-    expect(field(key).value).toBe("");
+  it("shows an empty folder as Not set, and sends null when it is emptied", async () => {
+    await open(undefined, configView({ [FOLDER]: '"/backups"' }));
+    type(FOLDER, "");
+    expect(field(FOLDER).placeholder).toBe("Not set");
+    await press(FOLDER);
+    expect(sentTo("/api/admin/config")).toMatchObject([{ key: FOLDER, value: "null" }]);
+    expect(field(FOLDER).value).toBe("");
   });
 
   it.each([
     [REPO, "klyro", "Must be owner/repo."],
-    [TRACK, "klyro-sh/klyro", "Must be owner/repo#number, such as klyro-sh/klyro#14."],
     ["memoryDigest.at", "9:00", "Must be a 24-hour time such as 23:00."],
     [FOLDER, "backups", "Must be an absolute folder path, such as /Users/me/backups."],
     [FOLDER, `/${"x".repeat(4000)}`, "At most 4000 characters."],
@@ -332,8 +327,6 @@ describe("the question before a change", () => {
     ["turning auto update on", AUTO, {}, () => flipKey(AUTO)],
     ["what the triage does", FIXES, {}, () => (type(FIXES, "prs"), press(FIXES))],
     ["the triage's repository", REPO, {}, () => (type(REPO, "o/r"), press(REPO))],
-    ["the triage's track", TRACK, {}, () => (type(TRACK, "o/r#1"), press(TRACK))],
-    ["an emptied track", TRACK, { [TRACK]: '"o/r#1"' }, () => (type(TRACK, ""), press(TRACK))],
     ["a longer list of disposable files", DISPOSABLE, {}, () => (add(DISPOSABLE, "tmp"), press(DISPOSABLE))],
   ] as ReadonlyArray<[string, string, Record<string, string>, () => Promise<unknown>]>)("sends nothing when the owner declines %s", async (_, key, values, change) => {
     agree = false;

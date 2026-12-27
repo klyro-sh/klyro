@@ -11,8 +11,6 @@ export function isRepoName(text: string): boolean {
   const repo = text.slice(text.indexOf("/") + 1);
   return repo !== "." && repo !== "..";
 }
-/** A track or ticket as owner/repo#number. */
-export const REPO_NUMBER = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]*$/;
 /** A 24-hour time as HH:MM. */
 export const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** A Linear team's prefix: the part of an issue's id before the dash. */

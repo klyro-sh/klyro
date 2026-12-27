@@ -99,8 +99,13 @@ export function classify(files: readonly ChangedFile[], tests: readonly string[]
   return { tests: sorted.filter((f) => isTest(f.path)), reverted: sorted.filter((f) => !isTest(f.path)) };
 }
 
-/** Why the proof is skipped, in the brief's order, or undefined when it runs. */
+/**
+ * Why the proof is skipped, in this order, or undefined when it runs. First: every path to revert is a test by
+ * `isTestPath` that the `tests` globs leave out, such as a suite the test command does not run. No product code
+ * changed then, so a run could show nothing. With any other file to revert, those suites are put back with it.
+ */
 export function skipReason(c: Classification): string | undefined {
+  if (c.reverted.length > 0 && c.reverted.every((f) => isTestPath(f.path))) return "the PR changes only test files, and the settings leave some of them out, so there is nothing to prove";
   if (!c.tests.some((f) => f.status !== "D")) return "the PR adds or changes no test file";
   if (c.reverted.length === 0) return "the PR changes only test files, so there is nothing to revert";
   return undefined;

@@ -147,7 +147,6 @@ describe("the Safety section's checks", () => {
 describe("the checks of the sections built on the config view", () => {
   const texts: Record<string, { good: string[]; bad: string[] }> = {
     "selfImprovement.repo": { good: ["klyro-sh/klyro", "o/my.repo_1"], bad: ["", "o", "o/r/s", "o_x/r", "o/r#1", "/r", "o/", "null", "123"] },
-    "selfImprovement.track": { good: ["klyro-sh/klyro#14", "o/r#1", "null"], bad: ["", "o/r", "o/r#0", "o/r#01", "o/r#x", "r#1", "o/r#1 ", "123"] },
     "memoryDigest.at": { good: ["00:00", "09:00", "23:59"], bad: ["", "24:00", "9:00", "07:60", "null", "0900"] },
     "snapshots.dir": { good: ["/backups", "/a b/c", `/${"x".repeat(299)}`, "null"], bad: ["", "backups", "~/backups", "./x", "123"] },
     "janitor.warnGb": { good: ["1", "2.5", "10000"], bad: ["0.5", "10001", "", "abc", "null", "-1"] },
@@ -197,7 +196,7 @@ describe("the checks of the sections built on the config view", () => {
 
   it("have a control for every key: the server lists none of them as an object", () => {
     const keys = HOUSEKEEPING_GROUPS.flatMap((group): readonly string[] => group.keys);
-    expect(keys).toHaveLength(26);
+    expect(keys).toHaveLength(25);
     expect(keys.filter((key) => (FIELDS.get(key)?.type ?? "object") === "object")).toEqual([]);
   });
 

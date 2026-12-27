@@ -11,6 +11,7 @@ import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
 import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, shortRef, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
+import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
@@ -70,7 +71,7 @@ export const COUNT_RETRY_MS = 60_000;
 const SHIPPED_DAYS = 7;
 
 /** What the clerk raised, and whether only the track's manager can clear it. */
-export type RaisedItem = Escalation & { readonly forManager?: boolean };
+export type RaisedItem = Escalation & { readonly key?: string; readonly forManager?: boolean };
 
 export interface WebViewDeps {
   readonly registry: Pick<TrackRegistry, "list">;
@@ -649,6 +650,19 @@ export class WebViews {
           ...names.stuckTriage(e, pull),
           ...(pull !== undefined ? { link: changeUrl(pull) } : {}),
           related: pull !== undefined ? [prLink(formatChangeRef(pull), "no PR named")] : [],
+        });
+        continue;
+      }
+      if (e.session === CLERK_SESSION && isOwnerMergeState(e.state)) {
+        // The owner merges on GitHub, under its rules: no button here merges or approves.
+        const pull = ownerMergePull(e.key ?? "");
+        const link = pull === undefined ? undefined : changeUrl(pull);
+        items.push({
+          kind: "ticket",
+          text: e.text,
+          ...names.ownerMerge(e, pull),
+          ...(link !== undefined ? { link } : {}),
+          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
         });
         continue;
       }

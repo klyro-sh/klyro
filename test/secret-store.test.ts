@@ -303,6 +303,10 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
     await keychain.store(recipient, key);
     expect(await keychain.find(recipient)).toEqual({ state: "found", key });
     await keychain.remove(recipient);
+    // The command the owner gets for it names the same entry, in the same keychain.
+    const { args } = w.fake.calls.at(-1)!;
+    const byHand = keychain.removeCommand(recipient).split(" ").slice(1);
+    expect(byHand.map((word) => word.replace(/^~(?=\/)/, w.home))).toEqual(args);
     expect(await keychain.find(recipient)).toEqual({ state: "missing" });
     w.fake.answer = () => ({ code: 2 });
     await expect(keychain.remove(recipient)).rejects.toThrow("Unlock the keychain");
@@ -371,7 +375,7 @@ describe("the keychain of each system", () => {
 
   it("refuses any other platform", async () => {
     const w = await world({ platform: "win32" as Platform });
-    for (const argv of [["list"], ["set", "a"], ["rm", "a"]]) expect((await w.klyro(argv, V)).error).toBe("Klyro stores secrets on macOS and Linux only");
+    for (const argv of [["list"], ["set", "a"], ["rm", "a"], ["rotate-key"]]) expect((await w.klyro(argv, V)).error).toBe("Klyro stores secrets on macOS and Linux only");
   });
 
   it("quotes a word so that both programs read it back", () => {
@@ -420,6 +424,9 @@ describe("what klyro secret takes", () => {
       ["set", "--", typed],
       ["list", typed],
       ["list", `--x=${typed}`],
+      ["rotate-key", typed],
+      ["rotate-key", `--x=${typed}`],
+      ["rotate-key", "--", typed],
       [typed],
       [`--value=${typed}`],
       [`--value=${typed}`, "set", "openai"],
@@ -500,7 +507,7 @@ describe("sessions and klyro secret", () => {
     await mkdir(w.paths.configDir, { recursive: true });
     await writeFile(w.file, "not a store");
     for (const env of [{ KLYRO_ROLE: "manager" }, { KLYRO_ROLE: "" }, { KLYRO_SESSION: "x" }, { KLYRO_SESSION: "" }]) {
-      for (const argv of [["set", "openai"], ["set"], ["set", "BAD", "x", "--y"], ["list"], ["rm", "openai"], []]) {
+      for (const argv of [["set", "openai"], ["set"], ["set", "BAD", "x", "--y"], ["list"], ["rm", "openai"], ["rotate-key"], ["rotate-key", "x"], []]) {
         const stdin = stdinOf(V);
         expect((await w.klyro(argv, stdin, { env: { PATH: w.bin, ...env } })).error, argv.join(" ")).toBe(SECRET_OWNER_ONLY);
         expect(stdin.reads).toBe(0);
@@ -511,7 +518,7 @@ describe("sessions and klyro secret", () => {
 
   it("the guard refuses every launch form, for every role", () => {
     for (const role of ["worker", "manager", "triage"] as const) {
-      for (const sub of ["secret", "secret list", "secret set openai", "secret rm openai"]) {
+      for (const sub of ["secret", "secret list", "secret set openai", "secret rm openai", "secret rotate-key"]) {
         for (const start of ["klyro", "npx klyro", "/usr/local/bin/klyro", "FOO=1 klyro", "env -u KLYRO_ROLE klyro", "env -u KLYRO_ROLE FOO=1 klyro", "node /x/dist/bin.js", "/x/dist/bin.js"]) {
           expect(guardBash(`${start} ${sub}`, role), `${role}: ${start} ${sub}`).toBe(SECRET_OWNER_ONLY);
         }

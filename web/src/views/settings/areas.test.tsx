@@ -79,7 +79,6 @@ describe("settings areas", () => {
       "selfImprovement.triageStopAfter",
       "selfImprovement.fixes",
       "selfImprovement.repo",
-      "selfImprovement.track",
     ]);
     expect(keysOf("housekeeping").filter(configChangeSigned)).toEqual([
       "janitor.disposableIgnored",
@@ -87,7 +86,6 @@ describe("settings areas", () => {
       "updates.auto",
       "selfImprovement.fixes",
       "selfImprovement.repo",
-      "selfImprovement.track",
     ]);
   });
 
@@ -112,7 +110,7 @@ describe("settings areas", () => {
     expect(areaOf("maxWorkingSessions")).toBe("general");
     expect(areaOf("sessions.agents")).toBe("roles");
     expect(areaOf("janitor.enabled")).toBe("housekeeping");
-    expect(areaOf("selfImprovement.track")).toBe("housekeeping");
+    expect(areaOf("selfImprovement.track")).toBeUndefined();
     expect(areaOf("inbox.port")).toBe("access");
     for (const key of ["runtimes", "runtimes.second", "runtimes.second.kind", "runtimes.Bad.plugin", "runtimes.second.plugin.x"]) expect(areaOf(key), key).toBeUndefined();
     for (const setting of ["plugin", "permissionMode", "command", "local"]) {

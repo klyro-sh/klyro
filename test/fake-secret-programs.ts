@@ -125,8 +125,8 @@ export class FakeSecretPrograms {
       if (name === "secret-tool") return this.secretTool(args, options.input);
       return { code: 127, stderr: `${program}: not found` };
     };
-    const { code = 0, stdout = "", stderr = "" } = this.answer(name, args, options.input) ?? (await own());
-    return { code, stdout, stderr };
+    const { code = 0, stdout = "", stderr = "", ...rest } = this.answer(name, args, options.input) ?? (await own());
+    return { code, stdout, stderr, ...rest };
   }
 
   private security(args: readonly string[], input: string | undefined): Partial<RunResult> {
@@ -152,7 +152,7 @@ export class FakeSecretPrograms {
         this.entries.set(id, input!);
         return {};
       case "lookup":
-        return key === undefined ? { code: 1 } : { stdout: key };
+        return key === undefined ? { code: 1, stderr: "the runner's own text", silentFailure: true } : { stdout: key };
       case "search":
         return key === undefined ? {} : { stdout: `[/1]\nsecret = ${key}\n` };
       default:

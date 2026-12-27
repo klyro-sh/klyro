@@ -867,32 +867,32 @@ describe("owner-reported friction", () => {
     expect(await k.starts()).toEqual([{ at: k.clock.now(), pending: 1, runtime: "claude-code" }]);
   });
 
-  it("tells the triage where Klyro's fixes go: issues, tickets on a track, PRs, or PRs from a fork", async () => {
-    const k = await setup({ selfImprovement: { repo: "o/klyro", track: "o/klyro#14", triageStopAfter: 0 } });
+  it.each([false, true])("tells the triage where Klyro's fixes go: issues, PRs, or PRs from a fork, whatever the old track key says (a track here: %s)", async (registered) => {
+    // The key of a setting that is gone: it changes no prompt and leaves no note.
+    const old = { repo: "o/klyro", track: "o/klyro#14", triageStopAfter: 0 };
+    const k = await setup({ selfImprovement: old });
+    if (registered) await new TrackRegistry(join(k.paths.configDir, "tracks.json")).add(parseTicketRef("o/klyro#14"), new Date(k.clock.now()));
     await k.log.add({ session: "w", what: "x", status: "open" });
     const again = async () => {
       k.tmux.live = false;
       return (await k.run("triage")).trim();
     };
-    // The default opens issues only, track or not, and asks GitHub nothing.
-    expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
+    const STARTED = "triage: started klyro-triage for 1 entry";
+    // The default opens issues only, and asks GitHub nothing.
+    expect(await k.daily()).toBe(STARTED);
     expect(k.ghCalls()).toBe(0);
     expect(k.prompt()).toContain("Fixes to Klyro itself are issues in o/klyro: open one per cause with its evidence and the fix you propose, and open no PR.");
-    await k.configure({ repo: "o/klyro", track: "o/klyro#14", fixes: "prs", triageStopAfter: 0 });
-    // Not a track here: PRs, and the line says why.
-    expect(await again()).toBe("triage: started klyro-triage for 1 entry; o/klyro#14 is not a track here, so fixes go as PRs");
+    await k.configure({ ...old, fixes: "prs" });
+    expect(await again()).toBe(STARTED);
     expect(k.prompt()).toContain("Fixes to Klyro itself go to o/klyro as PRs.");
-    await new TrackRegistry(join(k.paths.configDir, "tracks.json")).add(parseTicketRef("o/klyro#14"), new Date(k.clock.now()));
-    expect(await again()).toBe("triage: started klyro-triage for 1 entry");
-    expect(k.prompt()).toContain("become tickets in o/klyro on the track o/klyro#14: file each with `klyro ticket add o/klyro#14 --repo o/klyro`, and open no PR yourself.");
-    // An owner who cannot push to Klyro's repo: PRs from a fork, never tickets a worker could not push.
-    k.github.push = false;
-    expect(await again()).toBe("triage: started klyro-triage for 1 entry; you cannot push to o/klyro, so fixes go as PRs from a fork, not tickets on o/klyro#14");
-    expect(k.prompt()).toContain("Fork it with `gh repo fork o/klyro --clone=false`, push your branch to the fork, and open the PR on o/klyro from it.");
-    // When GitHub cannot say, the same: a fork always works, a push to the repo might not.
-    k.github.push = "fails";
-    expect(await again()).toBe("triage: started klyro-triage for 1 entry; you cannot push to o/klyro, so fixes go as PRs from a fork, not tickets on o/klyro#14");
-    expect(k.prompt()).toContain("Fork it with `gh repo fork o/klyro --clone=false`");
+    expect(k.prompt()).not.toMatch(/ticket|o\/klyro#14/);
+    // An owner who cannot push to Klyro's repo; when GitHub cannot say, the same: a fork always works, a push might not.
+    for (const push of [false, "fails"] as const) {
+      k.github.push = push;
+      expect(await again()).toBe(STARTED);
+      expect(k.prompt()).toContain("Fork it with `gh repo fork o/klyro --clone=false`, push your branch to the fork, and open the PR on o/klyro from it.");
+      expect(k.prompt()).not.toMatch(/ticket|o\/klyro#14/);
+    }
   });
 
   it.each([undefined, "Asia/Tokyo"])("forces a start only for an owner entry newer than the last one (TZ %s)", async (tz) => {
@@ -1087,9 +1087,9 @@ describe("owner-reported friction", () => {
       expect(k.tmux).toMatchObject({ kills: 1, starts: 2 });
     });
 
-    it("is replaced by `klyro triage` too, with the note on fixes last", async () => {
+    it("is replaced by `klyro triage` too, with no note on the old track key", async () => {
       const k = await nextDay({ repo: "o/klyro", track: "o/klyro#14", fixes: "prs" });
-      expect(await k.run("triage")).toBe(`${STARTED}; stopped the finished one; o/klyro#14 is not a track here, so fixes go as PRs\n`);
+      expect(await k.run("triage")).toBe(`${STARTED}; stopped the finished one\n`);
     });
 
     it("is replaced on the same day for an owner-reported entry, at most 3 times", async () => {

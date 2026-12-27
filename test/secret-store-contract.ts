@@ -16,7 +16,7 @@ import { MAX_SECRET_LENGTH, type SecretStore } from "../src/secret-store/store.j
 /** Something behind a store that can fail, such as a program or a service. */
 export interface SecretStorePart {
   readonly name: string;
-  /** Whether a `read` needs it; a `write` and a `delete` need every part. */
+  /** Whether a `read` needs it; a `write`, a `delete` and a `rotateKey` need every part. */
   readonly neededByRead: boolean;
 }
 
@@ -205,6 +205,34 @@ export const SECRET_STORE_CASES: readonly SecretStoreCase[] = [
         world.works();
         await expectSecrets(world, { a: A, b: B }, `after ${part.name} failed`);
       }
+    },
+  },
+  {
+    name: "rotating the key",
+    async run(world) {
+      const store = world.store();
+      expect(await store.rotateKey(), "nothing was ever stored").toEqual({ state: "empty" });
+      await store.write("a", A);
+      await store.write("b", B);
+      expect(await store.rotateKey()).toEqual({ state: "rotated" });
+      for (const [name, value] of [["a", A], ["b", B]] as const) expect(await store.read(name), name).toBe(value);
+      await expectSecrets(world, { a: A, b: B }, "after a rotation");
+
+      const said = [A, B, "made-up-marker-of-a-program"];
+      for (const part of world.parts) {
+        const what = `rotation while ${part.name} fails`;
+        world.failWith(part, said.join("\n"));
+        expectHoldsNone(await rejection(world.store().rotateKey(), what), said, what);
+        world.works();
+        await expectSecrets(world, { a: A, b: B }, `after a ${what}`);
+      }
+
+      expect(await store.write("a", C)).toEqual({ replaced: true });
+      expect(await store.delete("b")).toBe(true);
+      await expectSecrets(world, { a: C }, "after a later write and delete");
+      expect(await store.delete("a")).toBe(true);
+      expect(await world.store().rotateKey(), "no secret is left").toEqual({ state: "rotated" });
+      await expectSecrets(world, {});
     },
   },
 ];

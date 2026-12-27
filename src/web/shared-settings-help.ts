@@ -627,7 +627,7 @@ const CONFIG_HELP: SettingsHelp = {
     confirm: { text: "The triage will send fixes and issues about Klyro to this repository. Change it?" },
     takesEffect: "now",
     source: "src/commands/tracks.ts",
-    related: ["selfImprovement.fixes", "selfImprovement.track"],
+    related: ["selfImprovement.fixes"],
   },
   "selfImprovement.triageStopAfter": {
     title: "Triage stop rule",
@@ -654,18 +654,7 @@ const CONFIG_HELP: SettingsHelp = {
     confirm: { text: "With prs, the triage writes and pushes code changes to Klyro on its own; with issues, it only files an issue. Change what it does with fixes?" },
     takesEffect: "now",
     source: "src/commands/extras.ts",
-    related: ["selfImprovement.repo", "selfImprovement.track"],
-  },
-  "selfImprovement.track": {
-    title: "Triage track",
-    what: "A track, as owner/repo#n, that the triage files its Klyro fixes on as tickets, so they go through briefs, workers and the clerk under that track's switches.",
-    when: "Set it so the triage's fixes follow the same pipeline and switches as your other work.",
-    default: "null: the triage opens its own PRs or issues.",
-    risk: "high",
-    confirm: { text: "With prs, fixes become tickets on the saved track where Klyro can file them, and PRs where it cannot or no track is set. With issues, fixes become issues, whatever the track is. Change it?" },
-    takesEffect: "now",
-    source: "src/commands/extras.ts",
-    related: ["selfImprovement.fixes", "selfImprovement.repo"],
+    related: ["selfImprovement.repo"],
   },
 
   // ---- Memory digest ----

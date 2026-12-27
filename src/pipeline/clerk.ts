@@ -38,6 +38,7 @@ import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { acceptedOnly, isOwnerMergeKey, mayWaitForOwner, ownerMergeEntry, ownerMergeKey } from "./owner-merge.js";
 import { followTriageChanges } from "./triage-changes.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
@@ -171,7 +172,7 @@ export interface PullHost {
   defaultBranchCi?(at: TicketRef): Promise<DefaultBranchCiRun | undefined>;
   /** Re-runs a CI run's failed jobs, only for a macOS job that got no runner: up to MACOS_RERUNS times per PR head, and on the default branch. */
   rerunFailedJobs?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
-  /** The PR's review threads with their text, for held findings (src/pipeline/held-findings.ts). Without it and the two below, that flow is off. */
+  /** The PR's review threads with their text, for held findings (src/pipeline/held-findings.ts) and the owner's own merge (src/pipeline/owner-merge.ts). Without it and the two below, that flow is off. */
   findingThreads?(pull: ChangeRef): Promise<FindingThreadsRead>;
   /**
    * Posts a top-level comment on the PR from the owner's login: only the accept of a held finding the owner signed,
@@ -314,7 +315,13 @@ export class Clerk {
     const state = await this.deps.state.read();
     // This run rebuilds the clerk's own entries; the session watch keeps the workers' ones.
     // Those about the triage's pull requests stay until `trouble.raise` replaces them, since the page shows what a save in the middle of a run holds.
-    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION && !isTriageStuckKey(key)) delete state.escalated[key];
+    // An item for the owner's own merge stays until the tracks are read: it outlives a run that could not judge its PR.
+    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION && !isTriageStuckKey(key) && !isOwnerMergeKey(key)) delete state.escalated[key];
+    /** The keys of the owner-merge items this run wrote again, or keeps because it could not judge their PR. */
+    const ownerMerges = new Set<string>();
+    const keepOwnerMerges = (track: string) => {
+      for (const [key, entry] of Object.entries(state.escalated)) if (isOwnerMergeKey(key) && entry.track.toLowerCase() === track.toLowerCase()) ownerMerges.add(key);
+    };
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
     if (this.deps.dryRun !== true) await this.sendOutbox(state, report);
     const sessions = await this.deps.sessions.list();
@@ -328,6 +335,7 @@ export class Clerk {
     } catch (error) {
       // PRs wait for the next run; the session watch below needs no GitHub.
       report.notes.push(`GitHub could not be reached (${(error as Error).message}); PRs are followed next run`);
+      for (const entry of entries) keepOwnerMerges(formatTicketRef(entry.ref));
     }
     // The budget guard: below its share, a run reads only tickets that had an open PR; merges and the watches go on.
     const budgetNow = this.deps.clock.now();
@@ -367,11 +375,13 @@ export class Clerk {
         view = await this.deps.tracks.read(entry.ref);
       } catch (error) {
         report.notes.push(`${name}: could not be read (${(error as Error).message})`);
+        keepOwnerMerges(name);
         readAll = false;
         continue;
       }
       if (!view.fresh) {
         report.notes.push(`${name}: GitHub is rate limited; skipped until it answers`);
+        keepOwnerMerges(name);
         readAll = false;
         continue;
       }
@@ -406,6 +416,7 @@ export class Clerk {
           settleClosed(ticket, state.tickets[key], { finished: run.finished.has(formatTicketRef(ticket.ref)), pullsRead: run.pullsRead.has(key) });
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
+          run.keepOwnerMerge(ticket, error);
           readAll = false;
           unfollowed = formatTicketRef(ticket.ref);
         }
@@ -418,6 +429,7 @@ export class Clerk {
         if (!needsClerk(ticket) && !unfinished.has(key)) continue;
         if (low !== undefined && !withPull.has(key)) {
           // Not read until the budget resets; its review wait is kept, since this run did not read everything.
+          run.keepOwnerMerge(ticket);
           readAll = false;
           unfollowed = formatTicketRef(ticket.ref);
           continue;
@@ -428,6 +440,7 @@ export class Clerk {
       mergeStateWaits = await this.followMergeStateWaits(run, entry, report, follow, mergeStateWaits);
       run.noteMergeStateWaits();
       for (const key of run.reviewWaits) reviewWaits.add(key);
+      for (const key of run.ownerMerges) ownerMerges.add(key);
       for (const worker of workers) {
         const ref = parseTicketRef(worker.record.ref);
         const ticket = view.track.tickets.find((t) => sameTicket(t.ref, ref));
@@ -479,6 +492,7 @@ export class Clerk {
     await trouble.raise(state, CLERK_SESSION, act);
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
+    for (const key of Object.keys(state.escalated)) if (isOwnerMergeKey(key) && !ownerMerges.has(key)) delete state.escalated[key];
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:
     // its wait starts over when it comes back, so it is never reported at once.
     if (readAll) {
@@ -865,6 +879,14 @@ export class TrackRun {
   readonly finished = new Set<string>();
   /** The `<pr>#review` waits this run kept; the clerk drops every other one after a run that read everything. */
   readonly reviewWaits = new Set<string>();
+  /** The keys of the owner-merge items this run wrote, or keeps because it could not judge their PR; the clerk drops the others. */
+  readonly ownerMerges = new Set<string>();
+  /**
+   * How far this run got with the owner-merge item of each ticket, lowercased:
+   * its linked PRs were read and it has no open one, its open PR was read and
+   * the item is not decided yet, or the item is decided. No entry: not read.
+   */
+  private readonly ownerMergeProgress = new Map<string, { readonly state: "no-pull" | "decided" } | { readonly state: "read"; readonly pull: LinkedPull }>();
   /** The tickets, lowercased, whose linked PRs this run read and put on record (an open PR, or none). */
   readonly pullsRead = new Set<string>();
   /** The PR of each ticket this run finished for a merge, keyed by its lowercased ref; in a dry run, of each it would finish or merge. */
@@ -1135,6 +1157,8 @@ export class TrackRun {
     // Anyone can write "Closes owner/repo#n" in a PR, even in another repo.
     // Only the owner's own PRs speak for a ticket; the rest are ignored.
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
+    const undecided = pulls.find((p) => p.state === "open");
+    this.ownerMergeProgress.set(t.toLowerCase(), undecided === undefined ? { state: "no-pull" } : { state: "read", pull: undecided });
     for (const p of linked) {
       if (!pulls.includes(p) && p.state === "open") {
         this.note(`${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`);
@@ -1389,7 +1413,7 @@ export class TrackRun {
     }
 
     const green = isGreen(pull);
-    const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
+    const gateGaps = this.gateGaps(pull);
     // The brief is read only where the answer matters: the switch is on and the head is green.
     const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
     // Every condition but the merge state itself is in `unmet`: a new one added there or here is part of each check below.
@@ -1398,8 +1422,9 @@ export class TrackRun {
     // The worker runs the scenario after the quality gate, so its wait starts there.
     this.watchScenario(t, pr, pull, scenario, green && gateGaps.length === 0, workerBusy);
     const waitsOnReview = ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0;
-    // The owner's answer is awaited, not the manager: the wait starts over once it is there.
-    const waitsOnManager = waitsOnReview && !(await this.findingQuestionOpen(pr, pull.headSha));
+    const waitsOnOwner = await this.ownerMerge(ticket, pull, gateGaps, scenario);
+    // The owner's answer or merge is awaited, not the manager: the wait starts over once it is there.
+    const waitsOnManager = waitsOnReview && !waitsOnOwner && !(await this.findingQuestionOpen(pr, pull.headSha));
     this.watchReview(t, pr, pull, waitsOnManager, scenario, workerBusy);
 
     if (unmet.length > 0 || !mergeable) {
@@ -1849,6 +1874,85 @@ export class TrackRun {
     let since = this.state.gateMissingSince[key];
     if (since === undefined || since.head !== pull.headSha) since = this.state.gateMissingSince[key] = { head: pull.headSha, since: this.now };
     return !workerBusy || this.now - since.since >= GATE_REPORT_MS;
+  }
+
+  /** The gaps of the PR's quality gate, none on a track with the gate off. */
+  private gateGaps(pull: LinkedPull): readonly string[] {
+    return this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
+  }
+
+  /**
+   * Keeps the ticket's owner-merge item when this run could not judge its PR:
+   * it did not read the PR, or stopped before the item was decided and what it
+   * read of the PR, on the item's own head, does not speak against it. `error`
+   * is what following the ticket threw: a refused PR was read, and only one
+   * refused for reviews that could not all be read may still wait for the owner.
+   */
+  keepOwnerMerge(ticket: Ticket, error?: unknown): void {
+    if (ticket.closed || ticket.status !== "review") return;
+    const refused = error instanceof ChangeRefusedError ? error : undefined;
+    if (refused !== undefined && refused.code !== "too-many-reviews") return;
+    const t = formatTicketRef(ticket.ref).toLowerCase();
+    const progress = this.ownerMergeProgress.get(t);
+    if (progress !== undefined && progress.state !== "read") return;
+    const pull = progress?.pull;
+    if (pull !== undefined && mayWaitForOwner(pull, this.gateGaps(pull)) === "no") return;
+    const seen = refused !== undefined ? { ref: refused.change, headSha: refused.headSha } : pull;
+    const track = formatTicketRef(this.track).toLowerCase();
+    for (const [key, entry] of Object.entries(this.state.escalated)) {
+      if (!isOwnerMergeKey(key) || entry.track.toLowerCase() !== track || entry.ticket?.toLowerCase() !== t) continue;
+      if (seen === undefined || key === ownerMergeKey(formatChangeRef(seen.ref), seen.headSha)) this.ownerMerges.add(key);
+    }
+  }
+
+  /**
+   * Writes the owner's Inbox item for a PR that waits for nothing but their
+   * own merge on GitHub (owner-merge.ts), and returns whether it is there. The
+   * threads, and then the brief, are read only when all before them holds.
+   * What this run could not judge keeps an item that is there and makes none.
+   */
+  private async ownerMerge(ticket: Ticket, pull: LinkedPull, gateGaps: readonly string[], scenario: ScenarioCheck): Promise<boolean> {
+    const t = formatTicketRef(ticket.ref);
+    const pr = formatChangeRef(pull.ref);
+    const key = ownerMergeKey(pr, pull.headSha);
+    this.ownerMergeProgress.set(t.toLowerCase(), { state: "decided" });
+    const kept = (): boolean => {
+      if (this.state.escalated[key] === undefined) return false;
+      this.ownerMerges.add(key);
+      return true;
+    };
+    const may = mayWaitForOwner(pull, gateGaps);
+    if (ticket.status !== "review" || may === "no" || scenario.state === "missing") return false;
+    if (may === "unknown" || scenario.state === "unread") return kept();
+    const { findingThreads } = this.deps.pulls;
+    if (findingThreads === undefined) return false;
+    let read: FindingThreadsRead;
+    try {
+      read = await findingThreads.call(this.deps.pulls, pull.ref);
+    } catch (error) {
+      this.note(`${pr}: review threads could not be read (${errorReason(error)}); whether it waits for your own merge is checked next run`);
+      return kept();
+    }
+    if (read.headSha !== pull.headSha) return kept();
+    const accepted = acceptedOnly(pull, read);
+    if (accepted === undefined) return false;
+    try {
+      if ((await this.readBrief(ticket.ref)).brief?.ships === "none") return false;
+    } catch (error) {
+      this.note(`${pr}: could not read ${t}'s brief to check its ships: line (${errorReason(error)}); whether it waits for your own merge is checked next run`);
+      return kept();
+    }
+    const byOwner = await this.held.acceptedByOwner(pull.ref, accepted);
+    this.state.escalated[key] = {
+      track: formatTicketRef(this.track),
+      ticket: t,
+      session: CLERK_SESSION,
+      since: this.state.escalated[key]?.since ?? this.now,
+      at: this.now,
+      ...ownerMergeEntry(pull, { accepted, byOwner, mayBypass: read.viewerMayBypassRules === true }),
+    };
+    this.ownerMerges.add(key);
+    return true;
   }
 
   /** Whether a held-finding question about this head of the PR is open for the owner. A failed read counts as none, with a note. */
