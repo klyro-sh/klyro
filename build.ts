@@ -602,22 +602,26 @@ same_tag() {
 }`;
 
 /**
- * Fails unless the tag is the one that was checked and has no release or draft
- * yet. The runner's gh says so with a line of its own, "release not found";
- * other lines may stand beside it, and any other failure stops the job.
+ * What gh prints for each page of the list of releases: the line "page", then
+ * "tag <name>" for every release. An answer of another shape makes gh fail, and
+ * one without any page prints no "page".
+ */
+const LISTED_TAGS = 'if type == "array" then "page", (.[].tag_name | if type == "string" then "tag " + . else error("a release has no tag name") end) else error("not a list of releases") end';
+
+/**
+ * Fails unless the tag is the one that was checked and no release or draft has
+ * its name. GitHub lists drafts only to a token that may write contents, as
+ * this job's may.
  */
 const REFUSE_RELEASED_TAG = `${SAME_TAG}
 same_tag
-if found="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" 2>&1)"; then
-  refuse "The tag already has a release or a draft."
-fi
+listed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '${LISTED_TAGS}')" || refuse "The releases could not be listed."
 newline=$'\\n'
-none="\${newline}release not found$newline"
-lines="$newline$found$newline"
-if [ "\${lines#*$none}" = "$lines" ]; then
-  printf '%s\\n' "$found"
-  refuse "Whether the tag has a release could not be read."
-fi`;
+lines="$newline$listed$newline"
+page="\${newline}page$newline"
+tag="\${newline}tag $GITHUB_REF_NAME$newline"
+[ "\${lines#*$page}" != "$lines" ] || refuse "The releases could not be listed."
+[ "\${lines#*$tag}" = "$lines" ] || refuse "The tag already has a release or a draft."`;
 
 /** Publishes the release with its four files. gh uploads them to a draft and publishes it last. */
 const CREATE_RELEASE = `${SAME_TAG}

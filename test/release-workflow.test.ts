@@ -113,7 +113,7 @@ describe("release.yml", () => {
     expect(rest).toEqual([]);
     expect(download?.uses).toBe("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333");
     expect(download?.with).toEqual({ name: "release", path: "release" });
-    expect(refuse?.run).toContain("gh release view");
+    expect(refuse?.run).toContain('gh api --paginate "repos/$GITHUB_REPOSITORY/releases"');
     expect(attest?.uses).toBe("actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6");
     expect(attest?.with).toEqual({
       "subject-path": ["dist.sha256", "sbom.cdx.json", "cbom.cdx.json"].map((name) => `release/klyro-\${{ github.ref_name }}-${name}`).join("\n"),
@@ -147,13 +147,20 @@ const COMMIT = "c".repeat(40);
 /** What the fake gh answers: the object of each `gh api` path, and how each `gh release` command ends. */
 interface Answers {
   api: Record<string, { type: string; sha: string }>;
-  release: Record<string, { code: number; stderr?: string }>;
+  /** What GitHub answers for each page of the list of releases, or the message with which the call fails. */
+  releases: unknown[] | string;
+  create: { code: number; stderr?: string };
 }
+
+/** The filter of the refusal step's list of releases, as jq 1.7.1 was seen to apply it. */
+const LIST_FILTER =
+  'if type == "array" then "page", (.[].tag_name | if type == "string" then "tag " + . else error("a release has no tag name") end) else error("not a list of releases") end';
 
 /**
  * A `gh` that logs its arguments and answers from answers.json. It applies the
- * script's own `--jq` filter, of the form `.a.b + "text" + .c`, and fails a
- * `release` call that does not name the repository, as gh does outside a clone.
+ * script's own `--jq` filter, of the form `.a.b + "text" + .c`, does what the
+ * filter of the list of releases does, page by page with `--paginate`, and fails
+ * a `release` call that does not name the repository, as gh does outside a clone.
  */
 const FAKE_GH = `#!${process.execPath}
 const { appendFileSync, readFileSync } = require("node:fs");
@@ -162,7 +169,18 @@ const answers = JSON.parse(readFileSync(process.env.FAKE_GH + "/answers.json", "
 appendFileSync(process.env.FAKE_GH + "/calls", JSON.stringify(args) + "\\n");
 const end = (code, message) => { if (message) console.error(message); process.exit(code); };
 if (process.env.GH_TOKEN !== "fake-test-token") end(4, "no token");
-if (args[0] === "api") {
+if (args.includes("repos/${REPO}/releases")) {
+  if (typeof answers.releases === "string") end(1, answers.releases);
+  if (args[args.indexOf("--jq") + 1] !== ${JSON.stringify(LIST_FILTER)}) end(1, "another filter");
+  for (const page of args.includes("--paginate") ? answers.releases : answers.releases.slice(0, 1)) {
+    if (!Array.isArray(page)) end(1, "not a list of releases");
+    console.log("page");
+    for (const release of page) {
+      if (typeof release.tag_name !== "string") end(1, "a release has no tag name");
+      console.log("tag " + release.tag_name);
+    }
+  }
+} else if (args[0] === "api") {
   const object = answers.api[args[1]];
   if (!object || args[2] !== "--jq") end(1, "gh: Not Found (HTTP 404)");
   const read = (part) => part.startsWith('"') ? JSON.parse(part) : part.slice(1).split(".").reduce((value, key) => value[key], { object });
@@ -170,8 +188,8 @@ if (args[0] === "api") {
 } else {
   const repo = args.indexOf("--repo");
   if (repo === -1 || args[repo + 1] !== "${REPO}") end(1, "fatal: not a git repository");
-  const answer = answers.release[args[1]];
-  end(answer.code, answer.stderr);
+  if (args[1] !== "create") end(1, "unknown command");
+  end(answers.create.code, answers.create.stderr);
 }
 `;
 
@@ -181,7 +199,8 @@ const tagPath = (object: string): string => `repos/${REPO}/git/tags/${object}`;
 /** GitHub as it is when nothing changed since the check: the tag, its object, and no release. */
 const unchanged = (): Answers => ({
   api: { [refPath]: { type: "tag", sha: OBJECT }, [tagPath(OBJECT)]: { type: "commit", sha: COMMIT }, [tagPath(OTHER)]: { type: "commit", sha: COMMIT } },
-  release: { view: { code: 1, stderr: "release not found" }, create: { code: 0 } },
+  releases: [[]],
+  create: { code: 0 },
 });
 
 let dir: string;
@@ -244,7 +263,7 @@ describe("the refusal step", () => {
     expect(calls.map((c) => c.slice(0, 3))).toEqual([
       ["api", refPath, "--jq"],
       ["api", tagPath(OBJECT), "--jq"],
-      ["release", "view", TAG],
+      ["api", "--paginate", `repos/${REPO}/releases`],
     ]);
   });
 
@@ -256,29 +275,35 @@ describe("the refusal step", () => {
     expect(output).toContain(reason);
   });
 
-  it("fails when the tag has a release or a draft", async () => {
-    const { code, output } = await runStep(REFUSE, { ...unchanged(), release: { view: { code: 0 } } });
+  const release = (tag_name: string, draft = false): unknown => ({ tag_name, draft });
+
+  it("passes when only other tags have a release, one whose name holds this one included", async () => {
+    const releases = [[release(`${TAG}0`), release(`x${TAG}`)], [release(`${TAG}-rc.1`, true), release("page")]];
+    const { code, output } = await runStep(REFUSE, { ...unchanged(), releases });
+    expect({ code, output }).toEqual({ code: 0, output: "" });
+  });
+
+  it.each([
+    ["a release", [[release("v0.0.1"), release(TAG)]]],
+    ["a draft", [[release(TAG, true)]]],
+    ["a release on the second page", [[release("v0.0.1")], [release(TAG)]]],
+  ])("fails when the tag has %s", async (_, releases) => {
+    const { code, output } = await runStep(REFUSE, { ...unchanged(), releases });
     expect(code).toBe(1);
     expect(output).toContain("already has a release or a draft");
   });
 
   it.each([
-    ["after", "a new version of gh is out\nrelease not found"],
-    ["before", "release not found\na new version of gh is out"],
-  ])("passes when gh's line comes %s another line", async (_, stderr) => {
-    const { code, output } = await runStep(REFUSE, { ...unchanged(), release: { view: { code: 1, stderr } } });
-    expect({ code, output }).toEqual({ code: 0, output: "" });
-  });
-
-  it.each([
-    ["another failure", "HTTP 502: Bad Gateway"],
-    ["the words inside a longer line", "HTTP 502: release not found in the cache"],
-    ["no message", ""],
-  ])("fails when the release cannot be read, and shows why: %s", async (_, stderr) => {
-    const { code, output } = await runStep(REFUSE, { ...unchanged(), release: { view: { code: 1, stderr } } });
+    ["the call fails", "HTTP 502: Bad Gateway", "HTTP 502: Bad Gateway"],
+    ["the answer is no list", [{ message: "x" }], "not a list of releases"],
+    ["a later page is no list", [[release("v0.0.1")], {}], "not a list of releases"],
+    ["a release has no tag name", [[{ draft: true }]], "a release has no tag name"],
+    ["the answer is empty", [], "could not be listed"],
+  ])("fails when %s", async (_, releases, reason) => {
+    const { code, output } = await runStep(REFUSE, { ...unchanged(), releases });
     expect(code).toBe(1);
-    expect(output).toContain(stderr);
-    expect(output).toContain("could not be read");
+    expect(output).toContain(reason);
+    expect(output).toContain("The releases could not be listed");
   });
 });
 
@@ -322,7 +347,7 @@ describe("the create step", () => {
   });
 
   it("fails when gh cannot create the release", async () => {
-    const { code, calls } = await runStep(CREATE, { ...unchanged(), release: { create: { code: 1, stderr: "HTTP 422" } } });
+    const { code, calls } = await runStep(CREATE, { ...unchanged(), create: { code: 1, stderr: "HTTP 422" } });
     expect(code).toBe(1);
     expect(creates(calls)).toHaveLength(1);
   });

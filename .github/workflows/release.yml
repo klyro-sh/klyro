@@ -85,16 +85,13 @@ jobs:
             [ "$target" = "commit $GITHUB_SHA" ] || refuse "The tag object does not name the commit of this run."
           }
           same_tag
-          if found="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" 2>&1)"; then
-            refuse "The tag already has a release or a draft."
-          fi
+          listed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq 'if type == "array" then "page", (.[].tag_name | if type == "string" then "tag " + . else error("a release has no tag name") end) else error("not a list of releases") end')" || refuse "The releases could not be listed."
           newline=$'\n'
-          none="${newline}release not found$newline"
-          lines="$newline$found$newline"
-          if [ "${lines#*$none}" = "$lines" ]; then
-            printf '%s\n' "$found"
-            refuse "Whether the tag has a release could not be read."
-          fi
+          lines="$newline$listed$newline"
+          page="${newline}page$newline"
+          tag="${newline}tag $GITHUB_REF_NAME$newline"
+          [ "${lines#*$page}" != "$lines" ] || refuse "The releases could not be listed."
+          [ "${lines#*$tag}" = "$lines" ] || refuse "The tag already has a release or a draft."
         env:
           GH_TOKEN: "${{ github.token }}"
           TAG_OBJECT: "${{ needs.check.outputs.tagObject }}"
