@@ -69,12 +69,13 @@ export async function scanForStoredSecrets(git: WorktreeGit, stored: StoredSecre
   if (stored.values === undefined) return stored.run;
   const { values } = stored;
   const findings = new Map<string, ScanFinding>();
-  let failure: { readonly error: unknown } | undefined;
+  let failure: CommitError | undefined;
   const reads = async (work: () => Promise<void>) => {
     try {
       await work();
     } catch (error) {
-      failure ??= { error };
+      // Any other error is not the store's either: that was read before. Its own text could hold anything.
+      failure ??= error instanceof CommitError ? error : new CommitError("commit", "a commit could not be read");
     }
   };
   await reads(async () => {
@@ -105,7 +106,7 @@ export async function scanForStoredSecrets(git: WorktreeGit, stored: StoredSecre
     }
   });
   const found = [...findings.values()];
-  if (failure !== undefined) return failed(failure.error, found);
+  if (failure !== undefined) return failed(failure, found);
   return { tool: TOOL, status: "ran", detail: `${found.length} finding${found.length === 1 ? "" : "s"}`, findings: found };
 }
 

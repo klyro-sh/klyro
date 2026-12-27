@@ -280,6 +280,14 @@ describe("the scan for stored secrets on real commits", () => {
     });
   });
 
+  it("does not blame the store for an unexpected error while commits are read", async () => {
+    const gitAnswer: Answer = (_, args) => {
+      if (args.includes("rev-list")) throw new Error(`odd: ${V}`);
+      return undefined;
+    };
+    expect(await storedRun(base, { gitAnswer })).toEqual({ tool: "secret-store", status: "error", detail: "a commit could not be read", findings: [], cause: "commit" });
+  });
+
   it("lets no other tool's text show a value, in any form", async () => {
     const allow = ["gitleaks", "allow"].join(":");
     for (const text of spellings(V).filter((s) => !s.includes("/"))) {
