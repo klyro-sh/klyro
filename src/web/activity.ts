@@ -1,10 +1,9 @@
 import type { IncomingMessage } from "node:http";
 import type { z } from "zod";
-import { type ActivityLog, MAX_SUBJECT } from "../activity-log.js";
+import { type ActivityLog, idsThatFit } from "../activity-log.js";
 import { noticeSignature } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
-import { safeText } from "../text.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
@@ -196,15 +195,4 @@ async function callersDevice({ identity, page, signInConfig }: Recording, req: I
   } catch {
     return null;
   }
-}
-
-/** As many whole ids as a subject holds, then how many it leaves out. */
-function idsThatFit(ids: readonly string[]): string {
-  // Counted as the log writes them, so that no id is cut there.
-  const escaped = ids.map(safeText);
-  for (let kept = escaped.length; kept > 0; kept--) {
-    const text = escaped.slice(0, kept).join(" ") + (kept < escaped.length ? ` +${escaped.length - kept} more` : "");
-    if (text.length <= MAX_SUBJECT) return text;
-  }
-  return `+${escaped.length} more`;
 }

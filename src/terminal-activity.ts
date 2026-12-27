@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { idsThatFit, MAX_SUBJECT } from "./activity-log.js";
 import { activityLog, type ContextDeps } from "./context.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { inSession } from "./owner-only.js";
@@ -41,8 +42,12 @@ interface RecordedCommand {
 const PLAIN = /^[A-Za-z0-9._:-]{1,200}$/;
 
 const plain = (value: unknown): Part => ({ text: typeof value === "string" && PLAIN.test(value) ? value : undefined, known: false });
-/** Each value of a list argument, once. */
-const plainEach = (value: unknown): Part[] => [...new Set<unknown>(Array.isArray(value) ? value : [value])].map(plain);
+/** The ids of a list argument, once each: as many whole ones as fit in a subject beside `other`, then how many more. */
+function plainIds(value: unknown, other?: Part): Part {
+  const ids = [...new Set<unknown>(Array.isArray(value) ? value : [value])].map((id) => plain(id).text);
+  const whole = ids.filter((id) => id !== undefined);
+  return { text: whole.length === ids.length ? idsThatFit(whole, MAX_SUBJECT - (other?.text === undefined ? 0 : other.text.length + 1)) : undefined, known: false };
+}
 /** As Klyro writes a ref: what was typed may be a URL with anything in its query. */
 const ref = (value: unknown): Part => ({ text: formatTicketRef(parseTicketRef(String(value))), known: true });
 /** A pull request, by its short form or its link. */
@@ -96,10 +101,20 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "role prompt": onPlain,
   "runtime sign-in": onPlain,
   "finding add": onRepo,
-  "finding dismiss": { subject: ({ args }) => plainEach(args[0]) },
-  "finding take": { subject: ({ args }) => [ref(args[0]), ...plainEach(args[1])] },
+  "finding dismiss": { subject: ({ args }) => [plainIds(args[0])] },
+  "finding take": {
+    subject: ({ args }) => {
+      const ticket = ref(args[0]);
+      return [ticket, plainIds(args[1], ticket)];
+    },
+  },
   "finding release": onPlain,
-  "finding promote": { subject: ({ args, options }) => [...plainEach(args[0]), ref(options.track)] },
+  "finding promote": {
+    subject: ({ args, options }) => {
+      const track = ref(options.track);
+      return [plainIds(args[0], track), track];
+    },
+  },
   remember: onRepo,
   forget: { subject: ({ args }) => [repo(args[0]), plain(args[1])] },
   "overlaps accept": { subject: ({ args }) => [ref(args[0]), ref(args[1])] },

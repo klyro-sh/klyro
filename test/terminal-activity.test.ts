@@ -261,6 +261,27 @@ describe("a line's subject", () => {
   });
 });
 
+describe("a command on more findings than a subject holds", () => {
+  const ids = Array.from({ length: 30 }, (_, i) => `N-0000${String(i).padStart(2, "0")}`);
+  const track = "acme-corp/backend-service#12";
+
+  it.each([
+    ["finding dismiss", [ids], (text: string) => text],
+    ["finding promote", [ids], (text: string) => `${text} ${track}`],
+    ["finding take", [track, ids], (text: string) => `${track} ${text}`],
+  ] as const)("%s names whole ids, how many more, and the whole ref", (action, args, line) => {
+    const subject = terminalLine({ action, args, options: { track } }, true)?.subject ?? "";
+    const kept = ids.filter((id) => subject.includes(id));
+    expect(subject).toBe(line(`${kept.join(" ")} +${30 - kept.length} more`));
+    expect(subject.length).toBeLessThanOrEqual(200);
+    expect(line(`${ids.slice(0, kept.length + 1).join(" ")} +${29 - kept.length} more`).length).toBeGreaterThan(200);
+  });
+
+  it("holds all 20 ids of a promote beside a short track", () => {
+    expect(terminalLine({ action: "finding promote", args: [ids.slice(0, 20)], options: { track: "o/r#1" } }, true)?.subject).toBe(`${ids.slice(0, 20).join(" ")} o/r#1`);
+  });
+});
+
 describe("the options that leave no line", () => {
   it.each([
     ["runner", ["--peek"], ["--scheduled"]],
