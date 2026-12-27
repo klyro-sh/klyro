@@ -15,7 +15,8 @@
  */
 
 import { RUNTIME_ID } from "../patterns.js";
-import { DEFAULT_RUNTIME_ID, NO_REAL_CODEX } from "../runtimes/choices.js";
+import { DEFAULT_RUNTIME_ID } from "../runtimes/choices.js";
+import { NO_REAL_CODEX } from "../runtimes/codex/preview.js";
 import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 
 /** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */

@@ -1,6 +1,4 @@
-import { spawnSync } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
-import { type ItemLookup, type KeychainItem, LOOKUP_MS, lookupArgs, lookupResult, SECURITY } from "../../platform/keychain-lookup.js";
+import { type KeychainItem, type KeychainTools, systemTools } from "../../platform/keychain-lookup.js";
 
 /** What the program prints when no attempt got at an item. */
 export const KEYCHAIN_CLOSED = "KLYRO_KEYCHAIN_CLOSED";
@@ -11,13 +9,6 @@ export const KEYCHAIN_OPEN = "KLYRO_KEYCHAIN_OPEN";
 export interface HeldItem {
   readonly item: KeychainItem;
   readonly keychain: string;
-}
-
-/** What the attempts go through; tests pass their own. */
-export interface KeychainTools {
-  /** Opens the file for reading and closes it, without reading. Throws when that fails. */
-  open(path: string): void;
-  find(item: KeychainItem, keychain: string): ItemLookup;
 }
 
 /** Whether the file opened, was refused for lack of permission, or failed for a reason that proves nothing. */
@@ -45,19 +36,8 @@ export function keychainAnswer(held: readonly HeldItem[], tools: KeychainTools):
   return attempts.length > 0 && attempts.every(({ file, lookup }) => file === "refused" && lookup === "missing") ? KEYCHAIN_CLOSED : undefined;
 }
 
-/** Starts a program without output and waits for it, as `spawnSync` does. */
-type Spawn = (program: string, args: string[], options: { stdio: "ignore"; timeout: number }) => { status: number | null };
-
-/** The attempts on this machine; a test passes its own `spawn`, so it starts no `security`. */
-export function systemTools(spawn: Spawn): KeychainTools {
-  return {
-    open: (path) => closeSync(openSync(path, "r")),
-    find: (item, keychain) => lookupResult(spawn(SECURITY, lookupArgs(item, keychain), { stdio: "ignore", timeout: LOOKUP_MS }).status),
-  };
-}
-
 // A program sessionKeychain (./session-keychain.ts) starts under `codex sandbox`: an import runs nothing.
 if (import.meta.main) {
-  const answer = keychainAnswer(JSON.parse(process.argv[2] ?? "[]") as HeldItem[], systemTools(spawnSync));
+  const answer = keychainAnswer(JSON.parse(process.argv[2] ?? "[]") as HeldItem[], systemTools());
   if (answer !== undefined) process.stdout.write(answer);
 }

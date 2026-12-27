@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import type { Runner } from "../exec.js";
 
 /**
@@ -41,4 +43,22 @@ export async function listKeychains(run: Runner, env: NodeJS.ProcessEnv): Promis
 export async function findItem(run: Runner, item: KeychainItem, keychain: string, env: NodeJS.ProcessEnv): Promise<ItemLookup> {
   const { code } = await run("/bin/sh", ["-c", 'exec "$@" >/dev/null 2>&1', "sh", SECURITY, ...lookupArgs(item, keychain)], { env, timeoutMs: LOOKUP_MS });
   return lookupResult(code);
+}
+
+/** What a program inside a session's sandbox tries a keychain with (src/runtimes/codex/keychain-check.ts); tests pass their own. */
+export interface KeychainTools {
+  /** Opens the file for reading and closes it, without reading. Throws when that fails. */
+  open(path: string): void;
+  find(item: KeychainItem, keychain: string): ItemLookup;
+}
+
+/** Starts a program without output and waits for it, as `spawnSync` does. */
+type Spawn = (program: string, args: string[], options: { stdio: "ignore"; timeout: number }) => { status: number | null };
+
+/** The tools on this machine. They wait for `security`, since that program does nothing else, and take no Runner, which would load more than the sandbox may let it read; a test passes its own `spawn`, so it starts no `security`. */
+export function systemTools(spawn: Spawn = spawnSync): KeychainTools {
+  return {
+    open: (path) => closeSync(openSync(path, "r")),
+    find: (item, keychain) => lookupResult(spawn(SECURITY, lookupArgs(item, keychain), { stdio: "ignore", timeout: LOOKUP_MS }).status),
+  };
 }

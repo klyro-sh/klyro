@@ -5,7 +5,7 @@ import { parseConfig } from "../src/config.js";
 import { CLAUDE_CODE_DEFAULTS, PERMISSION_MODES } from "../src/runtimes/claude-code/index.js";
 import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS } from "../src/runtimes/claude-code/probe.js";
 import { MIN_CLAUDE_VERSION } from "../src/runtimes/claude-code/sandbox.js";
-import { NO_REAL_CODEX } from "../src/runtimes/choices.js";
+import { NO_REAL_CODEX } from "../src/runtimes/codex/preview.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, RUNTIME_CAPABILITIES, RUNTIME_KINDS } from "../src/runtimes/index.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
