@@ -15,7 +15,7 @@
  */
 
 import { RUNTIME_ID } from "../patterns.js";
-import { DEFAULT_RUNTIME_ID } from "../runtimes/choices.js";
+import { DEFAULT_RUNTIME_ID, NO_REAL_CODEX } from "../runtimes/choices.js";
 import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 
 /** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
@@ -108,9 +108,7 @@ const onOff = (on: string, off: string): readonly SettingOption[] => [
   { value: "false", text: off },
 ];
 
-/** What the texts that offer a worker on Codex say of it. */
-const NO_REAL_CODEX = "no real Codex has run a worker";
-/** The setting a worker on a preview runtime needs, as those texts name it. */
+/** The setting a worker on a preview runtime needs, as the texts that offer one name it. */
 const PREVIEW_SWITCH = "sessions.worker.allowPreviewRuntime";
 /** What the owner accepts with it. */
 const PREVIEW_RISK =

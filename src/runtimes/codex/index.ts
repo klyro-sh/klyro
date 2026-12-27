@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
-import type { SessionRole } from "../choices.js";
+import { NO_REAL_CODEX, type SessionRole } from "../choices.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
@@ -77,7 +77,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
     sessionRoles: CODEX_SESSION_ROLES,
-    workerPreview: "no real Codex has run a worker or Klyro's hooks",
+    workerPreview: `${NO_REAL_CODEX} or Klyro's hooks`,
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).

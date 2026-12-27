@@ -5,7 +5,10 @@ import { parseConfig } from "../src/config.js";
 import { CLAUDE_CODE_DEFAULTS, PERMISSION_MODES } from "../src/runtimes/claude-code/index.js";
 import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS } from "../src/runtimes/claude-code/probe.js";
 import { MIN_CLAUDE_VERSION } from "../src/runtimes/claude-code/sandbox.js";
+import { NO_REAL_CODEX } from "../src/runtimes/choices.js";
+import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, RUNTIME_CAPABILITIES, RUNTIME_KINDS } from "../src/runtimes/index.js";
+import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { RUNTIME_CASES } from "./runtime-contract.js";
 
 /**
@@ -325,4 +328,11 @@ describe("the values in docs/runtimes/claude-code.md", () => {
   it("fails without the install link", () => {
     expect(claudePageProblems(change(claudePage, INSTALL_LINK, "https://docs.example/setup"))).toEqual([INSTALL_LINK]);
   });
+});
+
+it("quotes in SPEC.md why a worker on Codex is a preview as the runtime says it, and the settings help says the same", () => {
+  const { workerPreview } = codexRuntime("cx", { command: "codex" });
+  expect(workerPreview).toBe(`${NO_REAL_CODEX} or Klyro's hooks`);
+  expect(read("SPEC.md")).toContain(`Only \`codex\` has the member, with \`${workerPreview}\``);
+  expect(SETTINGS_HELP["sessions.worker.allowPreviewRuntime"]?.what).toContain(NO_REAL_CODEX);
 });

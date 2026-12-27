@@ -20,6 +20,9 @@ export function rolesText(roles: readonly SessionRole[]): string {
   return SESSION_ROLES.filter((role) => roles.includes(role)).join(" and ");
 }
 
+/** What every text says of a worker on Codex: the settings help, and the refusal of a start (`workerPreview` in src/runtimes/codex/index.ts). */
+export const NO_REAL_CODEX = "no real Codex has run a worker";
+
 /** What the pages offer a role, from the runtime it runs on (src/runtimes/catalog.ts builds it; src/web/shared.ts re-exports it for the pages). */
 export interface RoleChoices {
   /** The runtime id. */
