@@ -98,6 +98,9 @@ export type StallFixCause = (typeof STALL_FIX_CAUSES)[number];
 /** The stall watchdog fixes the Health page gets, at most: as many as the log keeps (STALL_FIXES_KEPT in src/pipeline/state.ts). */
 export const STALL_FIX_ROWS = 100;
 
+/** How many days the log keeps a settled fix (STALL_FIX_RETENTION_MS in src/pipeline/state.ts), which the Health page names when it has none. */
+export const STALL_FIX_DAYS = 7;
+
 /** One entry of the stall watchdog's log: a message, report, raise or restart. The Health page groups them into rows. */
 export interface StallFixRow {
   readonly at: string;

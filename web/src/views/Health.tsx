@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
 import { movedPage } from "../../../src/web/pages";
-import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS } from "../../../src/web/shared-admin";
+import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_DAYS } from "../../../src/web/shared-admin";
 import { terminalLink } from "../../../src/web/shared-actions";
 import { useActions } from "../action-dialog";
 import { ago, api, read } from "../api";
@@ -202,7 +202,7 @@ function Fixes({ fixes, unread }: { fixes: readonly StallFixRow[]; unread: boole
       {unread ? (
         <p>Klyro could not read its record of fixes.</p>
       ) : rows.length === 0 ? (
-        <p className="muted">Klyro made no automatic fix in the last 7 days.</p>
+        <p className="muted">Klyro made no automatic fix in the last {STALL_FIX_DAYS} days.</p>
       ) : (
         <>
           <p className="health-fix-summary">{fixSummary(rows, Date.now())}</p>
