@@ -1421,12 +1421,12 @@ describe("doctor's verify check", () => {
     expect(calls.map((call) => call.program).filter((program) => program === "npm" || program === "tar")).toEqual([]);
   });
 
-  it("takes verifyRoot as the clone when it is set, and adds no check of root's", async () => {
-    const { d, root } = await setUp({});
-    const { root: _root, ...rest } = d;
-    const results = await runDoctor({ ...rest, verifyRoot: root });
+  it("reads the result for root, and runs no git, with checkFreshness off", async () => {
+    const { d, calls } = await setUp({});
+    const results = await runDoctor({ ...d, checkFreshness: false });
     expect(results.find((r) => r.name === "verify")?.detail).toBe(`the run at ${AT} passed`);
-    expect(results.map((r) => r.name)).not.toContain("klyro");
+    expect(results.map((r) => r.name).filter((name) => name.startsWith("klyro"))).toEqual([]);
+    expect(calls.filter((call) => call.program === "git").map((call) => call.args)).toEqual([["--version"]]);
   });
 
   /** `klyro doctor --json`, signed in to a fake GitHub, so that no other check fails. */

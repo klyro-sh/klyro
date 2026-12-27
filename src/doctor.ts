@@ -84,10 +84,10 @@ export interface DoctorDeps {
   readonly now?: number;
   /** The clock the sign-in store takes; tests pass a fake. */
   readonly clock?: Clock;
-  /** The clone Klyro runs from; with it, doctor checks the clone and its build are current. */
+  /** The clone Klyro runs from. The verify check takes CLONE_ROOT without it. */
   readonly root?: string;
-  /** The clone the verify check is about, for a caller that sets no `root`; defaults to `root`, then CLONE_ROOT. */
-  readonly verifyRoot?: string;
+  /** Whether to check that the clone at `root` and its build are current, which runs git fetch; true unless set to false. */
+  readonly checkFreshness?: boolean;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Lets tests reach a fake Linear. */
@@ -196,7 +196,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("scanners", () => checkScanners(deps)),
     guard("verify", () => checkVerify(deps)),
     guard("snapshots", () => checkSnapshots(deps)),
-    ...(deps.root !== undefined
+    ...(deps.root !== undefined && deps.checkFreshness !== false
       ? [guard("klyro", () => checkFreshness(deps, deps.root as string)), guard("klyro command", () => checkEntry(deps.root as string))]
       : []),
     guard("auto update", () => checkAutoUpdate(deps)),
@@ -430,7 +430,7 @@ async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   const last = await readLastVerify(deps.paths.stateDir);
   if (last === "none") return { status: "ok", detail: "never run; `klyro verify` checks the installed packages" };
   if (last === "unreadable") return { status: "warn", detail: "the last result cannot be read", fixes: [VERIFY_FIX] };
-  const root = deps.verifyRoot ?? deps.root ?? CLONE_ROOT;
+  const root = deps.root ?? CLONE_ROOT;
   if (last.root !== root) return { status: "ok", detail: "the last run checked another clone; `klyro verify` checks this one" };
   const failed = last.checks.filter((check) => check.status === "fail").map((check) => check.name);
   const outcome = failed.length > 0 ? `the run at ${last.at} failed: ${failed.join(", ")}` : `the run at ${last.at} passed`;
