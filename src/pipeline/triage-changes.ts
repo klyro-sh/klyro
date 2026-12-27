@@ -345,10 +345,11 @@ const asksForChanges = (pull: LinkedPull): boolean => pull.reviewDecision === "c
 /** What a full read shows of each cause. Checks that still run, and a merge state GitHub still works out, show nothing. */
 function troubleOf(pull: LinkedPull): TroubleRead {
   const conflict = hasConflicts(pull);
+  const conflictKnown = conflict || pull.mergeState !== "unknown";
   return {
     checks: pull.checks === "failure" ? true : pull.checks === "pending" ? undefined : false,
     changes: asksForChanges(pull),
-    conflict: conflict || pull.mergeState !== "unknown" ? conflict : undefined,
+    conflict: conflictKnown ? conflict : undefined,
   };
 }
 
