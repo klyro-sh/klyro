@@ -36,49 +36,52 @@ export interface DecisionIo extends BriefIo {
   readonly err: (text: string) => void;
 }
 
-/**
- * Whether this process is the manager session Klyro started for `track`, on
- * the config and state folders Klyro started it with. Any doubt means no; it
- * never throws. It does not say that the track is registered: `managesTrack` does.
- */
-async function startedAsManager(deps: Pick<ContextDeps, "env" | "paths">, track: string): Promise<boolean> {
+/** Whether Klyro's launch record of this session confirms its name, its role, and its config and state folders. Any doubt means no; it never throws. */
+async function launchConfirmed(deps: Pick<ContextDeps, "env" | "paths">): Promise<boolean> {
   try {
-    const { KLYRO_ROLE: role, KLYRO_SESSION: session, KLYRO_REF: ref } = deps.env;
-    if (role !== "manager" || session === undefined || !SAFE_NAME.test(session) || ref === undefined) return false;
+    const { KLYRO_ROLE: role, KLYRO_SESSION: session } = deps.env;
+    if (role === undefined || session === undefined || !SAFE_NAME.test(session)) return false;
 
     const { configDir, stateDir } = deps.paths;
     const launched = launchRecordSchema.parse(JSON.parse(await readFile(launchRecordFile(stateDir, session), "utf8"))).env;
     const own = { KLYRO_SESSION: session, KLYRO_ROLE: role, KLYRO_CONFIG_DIR: configDir, KLYRO_STATE_DIR: stateDir };
-    if (Object.entries(own).some(([name, value]) => launched[name] !== value)) return false;
-
-    return sameTicket(parseTicketRef(track), parseTicketRef(ref));
+    return Object.entries(own).every(([name, value]) => launched[name] === value);
   } catch {
     return false;
+  }
+}
+
+/**
+ * What this process is to `track`; it never throws, and only `manager` allows
+ * anything:
+ * - `manager`: the manager session Klyro started for it, and it is registered;
+ * - `unregistered`: that session, but the track is not registered, or the registry cannot be read;
+ * - `unconfirmed`: it says it is that session, but its launch record does not confirm it;
+ * - `other`: any other session.
+ */
+async function standingOn(deps: Pick<ContextDeps, "env" | "paths">, track: string): Promise<"manager" | "unregistered" | "unconfirmed" | "other"> {
+  try {
+    const { KLYRO_ROLE: role, KLYRO_REF: ref } = deps.env;
+    if (role !== "manager" || ref === undefined || !sameTicket(parseTicketRef(track), parseTicketRef(ref))) return "other";
+  } catch {
+    return "other";
+  }
+  if (!(await launchConfirmed(deps))) return "unconfirmed";
+  try {
+    const managed = parseTicketRef(track);
+    return (await trackRegistry(deps.paths).list()).some((entry) => sameTicket(entry.ref, managed)) ? "manager" : "unregistered";
+  } catch {
+    return "unregistered";
   }
 }
 
 /**
  * Whether this process is the manager session Klyro started for `track`, a
- * registered one. Any doubt means no; it never throws. It is for cooperative
- * sessions (SPEC "Gates").
+ * registered one, on the config and state folders Klyro started it with. Any
+ * doubt means no; it never throws. It is for cooperative sessions (SPEC "Gates").
  */
 async function managesTrack(deps: Pick<ContextDeps, "env" | "paths">, track: string): Promise<boolean> {
-  try {
-    if (!(await startedAsManager(deps, track))) return false;
-    const managed = parseTicketRef(track);
-    return (await trackRegistry(deps.paths).list()).some((entry) => sameTicket(entry.ref, managed));
-  } catch {
-    return false;
-  }
-}
-
-/** Whether this process says it is the manager of `track`. It proves nothing: it only picks the words of a refusal. */
-function saysItManages(env: ContextDeps["env"], track: string): boolean {
-  try {
-    return env.KLYRO_ROLE === "manager" && sameTicket(parseTicketRef(env.KLYRO_REF ?? ""), parseTicketRef(track));
-  } catch {
-    return false;
-  }
+  return (await standingOn(deps, track)) === "manager";
 }
 
 /**
@@ -216,10 +219,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .action(async (id: string, options: { reason: string }) => {
       const box = await inbox();
       const asked = await box.store.get(id);
-      if (inSession(deps.env) && !(await managesTrack(deps, asked.posted.track))) {
-        // A track that is no longer registered is refused too, and there the record of the start is not the cause.
-        const unconfirmed = saysItManages(deps.env, asked.posted.track) && !(await startedAsManager(deps, asked.posted.track));
-        throw new Refusal(unconfirmed ? `${ASK_AGAIN_MANAGER_ONLY} ${MANAGER_NOT_CONFIRMED}` : ASK_AGAIN_MANAGER_ONLY);
+      if (inSession(deps.env)) {
+        const standing = await standingOn(deps, asked.posted.track);
+        if (standing !== "manager") throw new Refusal(standing === "unconfirmed" ? `${ASK_AGAIN_MANAGER_ONLY} ${MANAGER_NOT_CONFIRMED}` : ASK_AGAIN_MANAGER_ONLY);
       }
       print((await askAgain(askAgainDeps(deps, box), asked, options.reason)).posted.id);
     });
