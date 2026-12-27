@@ -862,6 +862,7 @@ export const config = {
       set: true,
       signed: true,
     },
+    { key: "sessions.network.egressProxy", group: "sessions", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     {
       key: "runtimes",
       group: "general",

@@ -535,6 +535,16 @@ describe("runDoctor", () => {
     expect(formatReport(results)).toContain("runner, clerk, inbox, daily, autoupdate not scheduled; run `klyro install`");
   });
 
+  it("counts the egress job only while its setting is on", async () => {
+    const d = await deps();
+    const jobs = async () => (await runDoctor({ ...d, home: dirname(d.paths.configDir) })).find((r) => r.name === "jobs")?.detail;
+    await mkdir(d.paths.configDir, { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ sessions: { network: { egressProxy: true } } }));
+    expect(await jobs()).toBe("runner, clerk, inbox, daily, autoupdate, egress not scheduled");
+    await writeFile(d.paths.configFile, JSON.stringify({ sessions: { network: { egressProxy: false } } }));
+    expect(await jobs()).toBe("runner, clerk, inbox, daily, autoupdate not scheduled");
+  });
+
   it("checks Klyro's tailscale serve route only while remote access is on", async () => {
     const host = "mac.tail1234.ts.net";
     let serve: unknown = {};

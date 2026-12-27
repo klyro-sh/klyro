@@ -190,7 +190,7 @@ export interface SandboxPolicy {
   readonly outsideCommands: readonly string[];
   /** The session refuses to start when the sandbox cannot run. */
   readonly failIfUnavailable: boolean;
-  /** The port of the session's egress proxy on 127.0.0.1; set only for a runtime with `egressProxy`. Nothing sets it until klyro-sh/klyro#838. */
+  /** The port of the session's egress proxy on 127.0.0.1; set only for a worker on a runtime with `egressProxy`, while `sessions.network.egressProxy` is on. */
   readonly egressPort?: number;
 }
 

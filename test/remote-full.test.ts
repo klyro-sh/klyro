@@ -1117,6 +1117,7 @@ describe("what stays on the Mac", () => {
     ["sessions.sandbox.whenUnavailable", "run"],
     ["sessions.sandbox.writable", "[]"],
     ["sessions.network.allow", '["example.com"]'],
+    ["sessions.network.egressProxy", "true"],
     ["runtimes.claude-code", '{"kind":"claude-code"}'],
     ["runtimes.new", '{"kind":"codex"}'],
     ["runtimes.new", "null"],

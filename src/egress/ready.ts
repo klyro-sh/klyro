@@ -4,7 +4,8 @@ import type { Clock } from "../clock.js";
 /**
  * Whether a session's egress proxy answers on its port (SPEC.md "The egress
  * proxy"). Another program could hold the port, so nothing here gets or sends
- * the session's token. Nothing calls it until klyro-sh/klyro#838.
+ * the session's token. A worker's start, restore and restart wait for it
+ * (src/sessions/service.ts).
  */
 
 const TRY_MS = 1_000;

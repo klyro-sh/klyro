@@ -9,7 +9,7 @@ import { buildProgram } from "../src/cli.js";
 import { systemClock } from "../src/clock.js";
 import { type EgressCommandDeps, registerEgressCommands } from "../src/commands/egress.js";
 import { egressFile } from "../src/egress/session-file.js";
-import { JOBS } from "../src/install.js";
+import { EGRESS_JOB, JOBS } from "../src/install.js";
 import { EGRESS_KLYRO_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
@@ -220,7 +220,7 @@ describe("klyro egress serve", () => {
     }
   });
 
-  it("is a command that the help does not list, that leaves no line in the activity log, and that no job runs", async () => {
+  it("is a command that the help does not list, that leaves no line in the activity log, and that only the egress job runs", async () => {
     const paths = await tempPaths();
     await mkdir(paths.stateDir, { recursive: true });
     const program = buildProgram({ env: { KLYRO_ROLE: "worker" }, paths, run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 });
@@ -230,6 +230,7 @@ describe("klyro egress serve", () => {
     await expect(program.parseAsync(["egress", "serve"], { from: "user" })).rejects.toThrow(EGRESS_KLYRO_ONLY);
     expect(UNRECORDED_COMMANDS).toContain("egress serve");
     expect(JOBS.flatMap(({ args }) => args)).not.toContain("egress");
+    expect(EGRESS_JOB.args).toEqual(["egress", "serve"]);
     expect(WORKER_DENY.filter((entry) => entry.includes("egress"))).toEqual([]);
   });
 });

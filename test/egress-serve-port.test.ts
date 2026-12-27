@@ -1,14 +1,18 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
 import { EGRESS_USER } from "../src/egress/proxy.js";
 import { EgressServer } from "../src/egress/serve.js";
 import { egressFile } from "../src/egress/session-file.js";
+import { parseTicketRef } from "../src/refs.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
+import { SessionService } from "../src/sessions/service.js";
 import { content, put, tokenOf } from "./egress-serve-fakes.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
@@ -140,6 +144,45 @@ describe("klyro egress serve on real ports", () => {
     await once(holder, "close");
     await server.scan();
     expect(lines.slice(1)).toEqual([`a: port ${port} opened\n`]);
+  });
+
+  it("answers a worker's start, takes only that worker's token, and closes its port at the scan after its stop", async () => {
+    const stateDir = await tempDir();
+    const { server } = serverOn(stateDir);
+    // The next scan comes while a start waits, as it does with the job running.
+    const clock = Object.assign(new FakeClock(), { sleep: () => server.scan() });
+    const live = new Set<string>();
+    const svc = new SessionService({
+      tmux: {
+        newSession: async ({ name }) => void live.add(name),
+        list: async () => [...live].map((name) => ({ name, alive: true, createdAt: "" })),
+        send: async () => {},
+        capture: async () => "",
+        kill: async (name) => live.delete(name),
+        attachCommand: () => [],
+      },
+      workspaces: { ensureWorktree: async () => ({ repoDir: "/r", path: "/w", branch: "klyro/1" }), removeWorktree: async () => {} },
+      registry: new SessionRegistry(join(stateDir, "sessions.json")),
+      config: parseConfig({ sessions: { network: { allow: [await target()], egressProxy: true } } }),
+      stateDir,
+      clock,
+      sandbox: { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) },
+    });
+    const workers = [];
+    for (const ref of ["o/r#1", "o/r#2"]) {
+      const { record } = await svc.startWorker(parseTicketRef(ref));
+      const { port, token, hosts } = JSON.parse(await readFile(egressFile(stateDir, record.name), "utf8")) as { port: number; token: string; hosts: string[] };
+      workers.push({ name: record.name, port, token, host: hosts.at(-1)! });
+    }
+    const [first, second] = [workers[0]!, workers[1]!];
+    expect((await tunnel(first.port, first.host, first.token)).status).toBe(200);
+    // The second worker on the first one's port, with its own token.
+    expect((await tunnel(first.port, first.host, second.token)).status).toBe(407);
+
+    await svc.stop(first.name);
+    await server.scan();
+    expect(await refusesConnections(first.port)).toBe(true);
+    expect((await tunnel(second.port, second.host, second.token)).status).toBe(200);
   });
 
   it("exits 0 within 5 seconds of SIGTERM with an open tunnel, and removes its lock", async () => {

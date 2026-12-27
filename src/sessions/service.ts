@@ -9,6 +9,8 @@ import type { KlyroConfig } from "../config.js";
 import { agentOverrides, checkAdditions, readAdditions, readAgents, RoleError, sessionParams, sessionSystemText } from "../roles.js";
 import { READ_ONLY_HELPERS, routedHelpers } from "../runtimes/catalog.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
+import { proxyAnswers, waitForProxy } from "../egress/ready.js";
+import { createEgressFile, portFree, readEgressFile, removeEgressFile, renewEgressFile } from "../egress/session-file.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
 import {
@@ -28,7 +30,7 @@ import { capabilitySettings } from "../runtimes/catalog.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
 import { safeText } from "../text.js";
-import { type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
+import { type EgressUse, type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
@@ -141,6 +143,11 @@ export interface SessionServiceDeps {
    * for a worker the Bash sandbox (src/sessions/sandbox.ts).
    */
   readonly sandbox?: SandboxHost;
+  /** How the egress proxy's ports are looked at; default the real ones. Tests pass stubs, which bind and ask no port. */
+  readonly egressPorts?: {
+    readonly free: (port: number) => Promise<boolean>;
+    readonly answers: (port: number) => Promise<boolean>;
+  };
   /**
    * Runs once a worker is stopped, inside the sessions lock: the janitor's
    * cleanup of what the session left (its files, and its Docker resources
@@ -212,13 +219,15 @@ export interface ResumeStart {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly prompt: string;
+  /** Set for a session that uses the egress proxy (`LaunchCurrent.egress`). */
+  readonly egress?: EgressUse;
 }
 
 export type ResumeOutcome =
   | { readonly kind: "started"; readonly startedAt: string }
   /** The record is gone or another run, or tmux has a session of that name: nothing started. */
   | { readonly kind: "not-gone" }
-  /** The runtime no longer resolves or could not prepare the session; nothing was stopped or started and the record is as it was. */
+  /** The runtime no longer resolves or could not prepare the session, or its egress proxy is not usable; nothing was stopped or started and the record is as it was. */
   | { readonly kind: "prepare-failed"; readonly message: string }
   /** tmux refused; nothing started and the record is as it was. */
   | { readonly kind: "tmux-failed"; readonly message: string }
@@ -332,6 +341,11 @@ export class SessionService {
     const runtime = this.runtimeOf(roleRuntime(this.deps.config, "worker", options.size));
     // Before the worktree: a worker refused for its runtime or a missing sandbox leaves nothing behind.
     const settings = await writeSessionSettings(this.deps, name, "worker", runtime);
+    const rest = () => this.startInWorktree(ref, options, name, runtime, settings);
+    return settings.egress ? orDropEgressFile(this.deps, name, rest) : rest();
+  }
+
+  private async startInWorktree(ref: TicketRef, options: StartOptions, name: string, runtime: KnownRuntime, settings: WrittenSettings): Promise<SessionView> {
     const worktree = await this.deps.workspaces.ensureWorktree(ref);
     const playbook = runtime.delivery.playbookInText === true ? "Follow the worker playbook in this session's instructions" : "Load the klyro:worker skill and follow it";
     const prompt =
@@ -753,6 +767,8 @@ export class SessionService {
   private async stopLocked(nameOrRef: string, options: StopOptions): Promise<SessionView> {
     const session = await this.find(nameOrRef);
     await this.deps.tmux.kill(session.record.name);
+    // Here, not with the folder below: the port and the token end also when git refuses. The janitor removes what this leaves.
+    await removeEgressFile(this.deps.stateDir, session.record.name).catch(() => undefined);
     const { worktree } = session.record;
     if (worktree !== undefined && options.keepWorktree !== true) {
       await this.deps.workspaces.removeWorktree(worktree, options.force === true);
@@ -864,7 +880,8 @@ export class SessionService {
    * What a restore compares a launch record with (`checkLaunchRecord`): what
    * a start of this session would use now, from the same deps. Writes
    * nothing. Throws when the owner's additions are not valid, the role's
-   * runtime lacks a capability it needs, or a worker's sandbox is refused.
+   * runtime lacks a capability it needs, a worker's sandbox is refused, or a
+   * session that should use the egress proxy has no good egress file.
    */
   async launchCurrent(registryRecord: SessionRecord): Promise<LaunchCurrent> {
     const deps = this.deps;
@@ -873,7 +890,8 @@ export class SessionService {
     const runtimeId = roleRuntime(config, role);
     const runtime = this.runtimeOf(runtimeId);
     const policy = await sessionSecurityPolicy(deps, role, runtime);
-    const settings = runtime.security.render(policy);
+    const egress = await egressNow(deps, registryRecord.name, policy, runtime);
+    const settings = runtime.security.render(egress === undefined ? policy : withEgressPort(policy, egress.port));
     const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
     const shipped = deps.pluginDir;
     const plugin = shipped === undefined ? null : (await runtime.delivery.plan(() => this.deliveryInput(shipped, role, runtime))).pluginDir;
@@ -899,6 +917,7 @@ export class SessionService {
       appendSystemPrompt: this.systemText(role, additions, plugin, runtime),
       stateDir,
       configDir: deps.roles?.configDir ?? null,
+      ...(egress !== undefined ? { egress } : {}),
     };
   }
 
@@ -909,9 +928,10 @@ export class SessionService {
    * record is the run the scan saw and that tmux has no session of that name;
    * otherwise it starts nothing and returns `not-gone`. A resumed session is a
    * new run: its record gets a new `startedAt` and no `leftTrustAt`, written
-   * only once tmux started it. The runtime prepares the session first; when
-   * it cannot, or no longer resolves, nothing has changed and it returns
-   * `prepare-failed`. Throws `LockTimeoutError` when the lock wait ends.
+   * only once tmux started it. Its egress file is renewed and the runtime
+   * prepares the session first; when either fails, or the runtime no longer
+   * resolves, nothing was started and it returns `prepare-failed`. Throws
+   * `LockTimeoutError` when the lock wait ends.
    */
   resume(name: string, startedAt: string, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
@@ -921,6 +941,7 @@ export class SessionService {
       let runtime: KnownRuntime;
       try {
         runtime = this.resumeRuntime(start);
+        await this.renewEgress(name, start);
         await this.prepareAgain(runtime, record, start);
       } catch (error) {
         return { kind: "prepare-failed", message: (error as Error).message };
@@ -934,11 +955,12 @@ export class SessionService {
    * conversation, for the stall watchdog (src/pipeline/watchdog.ts): under the
    * sessions lock it checks that the record is the run the scan saw and that
    * the activity record is still the stop-failure of the run of failures
-   * starting at `expectRunAt`, resolves the runtime and lets it prepare the
-   * session, kills the tmux session, waits until tmux no longer lists it, and
-   * starts it again as `resume` does. A session whose runtime does not resolve
-   * or cannot prepare it is not killed, and returns `prepare-failed`; an error
-   * in the checks or the kill returns `kill-failed`, and one after the kill
+   * starting at `expectRunAt`, resolves the runtime, renews the session's
+   * egress file and lets the runtime prepare the session, kills the tmux
+   * session, waits until tmux no longer lists it, and starts it again as
+   * `resume` does. A session whose runtime does not resolve or cannot prepare
+   * it, or whose egress proxy does not answer, is not killed, and returns
+   * `prepare-failed`; an error in the checks or the kill returns `kill-failed`, and one after the kill
    * `tmux-failed`. It never removes the worktree, the record, the activity
    * folder or `failures.json`. Throws only from the sessions
    * lock: `LockTimeoutError` when its wait ends, or another error taking it
@@ -961,12 +983,13 @@ export class SessionService {
       let prepared: boolean;
       try {
         runtime = this.resumeRuntime(start);
-        prepared = await this.prepareAgain(runtime, record, start);
+        const waited = await this.renewEgress(name, start);
+        prepared = (await this.prepareAgain(runtime, record, start)) || waited;
       } catch (error) {
         return { kind: "prepare-failed", message: (error as Error).message };
       }
       try {
-        // The preparation can take a while, and the session may have gone on meanwhile.
+        // The preparation and the wait for the proxy can take a while, and the session may have gone on meanwhile.
         if (prepared && !(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
         await this.deps.tmux.kill(name);
       } catch (error) {
@@ -1018,6 +1041,20 @@ export class SessionService {
     const bytes = await readFile(settingsFile(this.deps.stateDir, record.name)).catch(() => undefined);
     if (bytes === undefined || sha256(bytes) !== start.settingsSha256) throw new SessionError(SETTINGS_CHANGED);
     await this.prepare(runtime, { name: record.name, role: record.role, cwd: start.cwd, argv: start.launchArgv, settings: bytes.toString("utf8") });
+    return true;
+  }
+
+  /**
+   * Brings the egress file of a session that starts again up to date and waits
+   * for its proxy; false, with nothing done, for a session without one. Throws
+   * with the reason nothing may start.
+   */
+  private async renewEgress(name: string, { egress }: ResumeStart): Promise<boolean> {
+    if (egress === undefined) return false;
+    const { stateDir, clock } = this.deps;
+    const { port } = await renewEgressFile({ stateDir, session: name, hosts: egress.hosts, clock });
+    if (port !== egress.port) throw new SessionError("its egress file names another port than its settings; start it again");
+    await egressAnswers(this.deps, port);
     return true;
   }
 
@@ -1377,17 +1414,77 @@ interface WrittenSettings {
   readonly bytes: string;
   readonly sha256: string;
   readonly sandbox: boolean;
+  /** Whether the session uses the egress proxy, so that its egress file is there. */
+  readonly egress: boolean;
 }
 
+/** The hosts a session with this policy reaches through the egress proxy, or undefined when it does not use it: only a sandboxed worker does, on a runtime that can. */
+function egressHosts({ config }: SessionServiceDeps, policy: SecurityPolicy, runtime: KnownRuntime): readonly string[] | undefined {
+  if (!config.sessions.network.egressProxy || policy.role !== "worker" || runtime.security.egressProxy !== true) return undefined;
+  return policy.sandbox?.allowedHosts;
+}
+
+function withEgressPort(policy: SecurityPolicy, egressPort: number): SecurityPolicy {
+  return policy.sandbox === null ? policy : { ...policy, sandbox: { ...policy.sandbox, egressPort } };
+}
+
+/** What a restore of this session needs of the egress proxy, read from its file, or undefined when it does not use it. Throws when the file is missing or bad. */
+async function egressNow(deps: SessionServiceDeps, name: string, policy: SecurityPolicy, runtime: KnownRuntime): Promise<EgressUse | undefined> {
+  const hosts = egressHosts(deps, policy, runtime);
+  if (hosts === undefined) return undefined;
+  const read = await readEgressFile(deps.stateDir, name);
+  if (read.kind !== "ok") {
+    throw new SessionError(`the egress proxy is on and this session has no usable egress file (${read.kind === "bad" ? read.reason : "missing"}); start it again`);
+  }
+  return { port: read.port, hosts };
+}
+
+/** Waits until the egress proxy answers on a session's port; throws with what to do when it does not. */
+async function egressAnswers({ clock, stateDir, egressPorts }: SessionServiceDeps, port: number): Promise<void> {
+  if (await waitForProxy({ port, clock, answers: egressPorts?.answers ?? proxyAnswers })) return;
+  throw new SessionError(`Klyro's egress proxy does not answer on port ${port}; run \`klyro install\`, and see ${join(stateDir, "logs", "egress.out.log")}`);
+}
+
+/** Runs the rest of a start whose egress file is made. When it fails and tmux has no session of that name, the file goes too, and with it the port and the token. */
+async function orDropEgressFile<T>(deps: SessionServiceDeps, name: string, rest: () => Promise<T>): Promise<T> {
+  try {
+    return await rest();
+  } catch (error) {
+    const live = await deps.tmux.list().catch(() => []);
+    if (!live.some((s) => s.name === name)) await removeEgressFile(deps.stateDir, name).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Writes the settings a session starts with. For one that uses the egress
+ * proxy it first makes the egress file and waits for its port; for any other
+ * it removes the egress file an earlier run left.
+ */
 async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: Role, runtime: KnownRuntime): Promise<WrittenSettings> {
   // Before the policy, and with the deny rules off too: the guard and `klyro check report` read the record.
   await recordCredentialFiles(deps.stateDir, deps.env ?? {}, deps.clock);
   const policy = await sessionSecurityPolicy(deps, role, runtime);
-  const bytes = settingsBytes(runtime.security.render(policy));
-  const file = settingsFile(deps.stateDir, name);
-  await ensurePrivateDir(dirname(file));
-  await writeFileAtomic(file, bytes);
-  return { file, bytes, sha256: sha256(bytes), sandbox: policy.sandbox !== null };
+  const write = async (rendered: SecurityPolicy, egress: boolean): Promise<WrittenSettings> => {
+    const bytes = settingsBytes(runtime.security.render(rendered));
+    const file = settingsFile(deps.stateDir, name);
+    await ensurePrivateDir(dirname(file));
+    await writeFileAtomic(file, bytes);
+    return { file, bytes, sha256: sha256(bytes), sandbox: policy.sandbox !== null, egress };
+  };
+  const hosts = egressHosts(deps, policy, runtime);
+  if (hosts === undefined) {
+    await removeEgressFile(deps.stateDir, name);
+    return write(policy, false);
+  }
+  const { stateDir, clock, egressPorts } = deps;
+  const { port } = await createEgressFile({ stateDir, session: name, hosts, clock, portFree: egressPorts?.free ?? portFree }).catch((error: unknown) => {
+    throw new SessionError(`no egress proxy for ${name}: ${(error as Error).message}`, { cause: error });
+  });
+  return orDropEgressFile(deps, name, async () => {
+    await egressAnswers(deps, port);
+    return write(withEgressPort(policy, port), true);
+  });
 }
 
 /**

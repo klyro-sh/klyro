@@ -283,6 +283,7 @@ describe("what stays on the Mac", () => {
       "sessions.sandbox.whenUnavailable",
       "sessions.sandbox.writable",
       "sessions.network.allow",
+      "sessions.network.egressProxy",
       "runtimes.claude-code.plugin",
       "runtimes.claude-code.permissionMode",
       "runtimes.claude-code.command",
