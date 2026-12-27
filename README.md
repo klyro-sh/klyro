@@ -85,7 +85,18 @@ GitHub tracks always work, and `providers.tracker` set to `linear` turns on Line
 
 ### Linear tracker adapter
 
-For one team, put a mapping like the following in `config.json` in the Klyro config directory. Then set the Linear API key under Settings > General > Providers on Klyro's Mac, signed with your passkey, or with `klyro linear key set`, which asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
+Set the Linear API key, then connect one team and the GitHub repo its tickets are worked on in:
+
+```sh
+klyro linear key set
+klyro linear connect APP owner/app
+```
+
+`klyro linear teams` lists the teams the key can read. `connect` takes a team's prefix or id, tests it, and saves the mapping and the tracker together. It asks first when that replaces another mapping or stops a registered track. `klyro linear disconnect` turns the tracker back to `github`; the mapping and the key stay.
+
+You can also set the key under Settings > General > Providers on Klyro's Mac, signed with your passkey, and `klyro linear key set` asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
+
+To write the mapping by hand instead, put one like the following in `config.json` in the Klyro config directory:
 
 ```json
 {"providers":{"tracker":"linear","linear":{"workspace":"example","prefix":"APP","team":"11111111-1111-4111-8111-111111111111","repo":"owner/app"}}}

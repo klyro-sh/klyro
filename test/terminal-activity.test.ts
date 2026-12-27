@@ -124,6 +124,8 @@ const SAMPLES: readonly Sample[] = [
   { argv: ["overlaps", "accept", URL_OF(2), URL_OF(3), "--reason", M], subject: "O/r#2 O/r#3", failed: "O/r#2 O/r#3" },
   bare("linear key set"),
   bare("linear key remove", "--yes"),
+  bare("linear connect", M, M, "--yes"),
+  bare("linear disconnect", "--yes"),
   { argv: ["repo-trust", "ask", "O/r", "--track", URL_OF(1)], subject: "o/r", failed: "o/r" },
   { argv: ["repo-trust", "revoke", "O/r"], subject: "o/r", failed: "o/r" },
   bare("friction add", "--what", M, "--workaround", M, "--cause", M, "--status", M, "--detail", M),

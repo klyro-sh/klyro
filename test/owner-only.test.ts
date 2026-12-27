@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
@@ -37,6 +37,9 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["linear key status", LINEAR_KEY_OWNER_ONLY],
   ["linear key set", LINEAR_KEY_OWNER_ONLY],
   ["linear key remove --yes", LINEAR_KEY_OWNER_ONLY],
+  ["linear teams", LINEAR_CONNECT_OWNER_ONLY],
+  ["linear connect app o/r --yes", LINEAR_CONNECT_OWNER_ONLY],
+  ["linear disconnect --yes", LINEAR_CONNECT_OWNER_ONLY],
 ];
 
 /**

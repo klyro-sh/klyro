@@ -1,5 +1,6 @@
 /** Every GraphQL operation Klyro sends to Linear, each with the variables it takes and the shape of its answer. */
 import { z } from "zod";
+import { UUID } from "../patterns.js";
 import { type LinearOperation, pageOf } from "./client.js";
 
 const nonEmpty = z.string().min(1);
@@ -182,6 +183,14 @@ export const operations = {
   workspaceTeam: operation<ById>()(
     z.object({ viewer: viewerSchema, team: z.object({ id: z.string(), key: z.string() }) }),
     "query KlyroLinearDoctor($id: String!) { viewer { organization { urlKey } } team(id: $id) { id key } }",
+  ),
+  /** The teams the key can read. */
+  teams: operation<{ readonly after: string | null }>()(
+    z.object({ viewer: viewerSchema, teams: pageOf(z.object({ id: z.string().regex(UUID), key: nonEmpty, name: z.string() })) }),
+    `query KlyroTeams($after: String) {
+      viewer { organization { urlKey } }
+      teams(first: 100, after: $after) { nodes { id key name } ${PAGE_INFO} }
+    }`,
   ),
   updateIssue: operation<ById & Input<IssueChange>>()(
     z.object({ issueUpdate: z.object({ success: z.literal(true), issue: issueDetailSchema }) }),
