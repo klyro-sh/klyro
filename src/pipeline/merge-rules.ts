@@ -18,7 +18,7 @@ import type { ClerkState } from "./state.js";
 export const SETTLE_MS = 120_000;
 
 /** The key of a PR in the clerk's state. */
-const pullKey = (ref: ChangeRef): string => formatChangeRef(ref).toLowerCase();
+export const pullKey = (ref: ChangeRef): string => formatChangeRef(ref).toLowerCase();
 
 /** In `state.sent` while a PR's settle time must count from the clerk's own clock. */
 const settleAfreshKey = (ref: ChangeRef): string => `settle-afresh:${pullKey(ref)}`;

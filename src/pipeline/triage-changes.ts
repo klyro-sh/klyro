@@ -15,7 +15,7 @@ import { safeText } from "../text.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { triageQuestionId } from "./merge-hold.js";
-import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, pullKey, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import type { ClerkState } from "./state.js";
 
 /** The gate results a triage pull request needs: it is asked for no proof and no scenario. */
@@ -215,7 +215,7 @@ class TriageChanges {
     if (!this.dry) {
       await forgetTriageChange(this.deps, change);
       const { readySince, pullFiles, dependencies } = this.run.state;
-      for (const kept of [readySince, pullFiles, dependencies]) delete kept[pr.toLowerCase()];
+      for (const kept of [readySince, pullFiles, dependencies]) delete kept[pullKey(change)];
     }
     this.run.act(`take ${pr} off the triage's record: it is ${origin.state}`);
   }
@@ -226,7 +226,7 @@ class TriageChanges {
     // GitHub gives no time for all of these, so the next settle time counts from when the clerk sees it ready again.
     const { state } = this.run;
     settleAfresh(state, change, this.deps.clock.now());
-    delete state.readySince[formatChangeRef(change).toLowerCase()];
+    delete state.readySince[pullKey(change)];
     await this.takeBack(live, `${why} (at ${headSha.slice(0, 7)})`);
   }
 
@@ -238,7 +238,7 @@ class TriageChanges {
     const ownedBy = (ticket: TicketRef): string | undefined => {
       const own = tracks.find((track) => ticketIdentity(track) === ticketIdentity(ticket));
       if (own !== undefined) return formatTicketRef(own);
-      const known = this.run.state.tickets[formatTicketRef(ticket).toLowerCase()]?.track.toLowerCase();
+      const known = this.run.state.tickets[ticketIdentity(ticket)]?.track.toLowerCase();
       return tracks.map(formatTicketRef).find((track) => track.toLowerCase() === known);
     };
     for (const ticket of tickets) {
