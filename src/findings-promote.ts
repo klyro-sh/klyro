@@ -146,7 +146,8 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   }
   if (typed.length > 0) {
     refuseClosed(known);
-    othersFor(all, known, track, typed);
+    // Only for what it refuses: the plan itself is made again under the lock.
+    planPromotion(all, known, track, typed);
   }
   const again = `run klyro finding promote ${[id, ...typed].join(" ")} --track ${trackName} again`;
   let trackers: Trackers;
@@ -196,6 +197,7 @@ function refuseUnsafe({ id, what, file }: LoggedFinding): void {
 /** Throws when the finding cannot go into a ticket of `track` with another one: `klyro finding take` would not link it, or its text cannot be quoted. */
 function refuseAsOther(finding: LoggedFinding, track: TicketRef): void {
   const { id, dismissed, promoted } = finding;
+  // `refuseUntakable` refuses this too; it is checked first only to name the command that finishes the promotion.
   if (dismissed === undefined && promoted !== undefined && promoted.at === undefined) {
     throw new Error(`${id} has an unfinished promotion; run klyro finding promote ${id} --track ${promoted.track}`);
   }
@@ -213,13 +215,15 @@ function fitsAsOther(finding: LoggedFinding, track: TicketRef): boolean {
   }
 }
 
+/** What a promotion goes on with: the unfinished record there is, as it is, or a new one that covers `others` too. */
+type Plan = { readonly kind: "finish"; readonly record: Promotion } | { readonly kind: "new"; readonly others: readonly LoggedFinding[] };
+
 /**
- * The other findings a new record of `finding` on `track` covers, or undefined
- * when its unfinished one is to be finished as it is. Throws, naming one, when
- * a typed one does not fit. Without any typed, a record that is replaced hands
- * on those of its others that still fit.
+ * The plan for `finding` on `track`. Throws, naming one, when a typed one does
+ * not fit. Without any typed, a record that is replaced hands on those of its
+ * others that still fit.
  */
-function othersFor(findings: readonly LoggedFinding[], finding: LoggedFinding, track: TicketRef, typed: readonly string[]): LoggedFinding[] | undefined {
+function planPromotion(findings: readonly LoggedFinding[], finding: LoggedFinding, track: TicketRef, typed: readonly string[]): Plan {
   const { id, promoted: current } = finding;
   if (current !== undefined) {
     const same = sameTicket(parseTicketRef(current.track), track);
@@ -229,11 +233,13 @@ function othersFor(findings: readonly LoggedFinding[], finding: LoggedFinding, t
       const recorded = otherIds(current.body);
       const stray = typed.find((other) => !recorded.includes(other));
       if (stray !== undefined) throw new Error(`${stray} is not part of the unfinished promotion of ${id}; ${finishing} to finish that first; nothing was changed`);
-      return undefined;
+      return { kind: "finish", record: { ...current } };
     }
-    if (typed.length === 0) return otherIds(current.body).flatMap((other) => findings.find((f) => f.id === other && fitsAsOther(f, track)) ?? []);
+    if (typed.length === 0) {
+      return { kind: "new", others: otherIds(current.body).flatMap((other) => findings.find((f) => f.id === other && fitsAsOther(f, track)) ?? []) };
+    }
   }
-  return typed.map((other) =>
+  const others = typed.map((other) =>
     allOrNone(() => {
       const found = findings.find((f) => f.id === other);
       if (found === undefined) throw notListed(other);
@@ -241,6 +247,7 @@ function othersFor(findings: readonly LoggedFinding[], finding: LoggedFinding, t
       return found;
     }),
   );
+  return { kind: "new", others };
 }
 
 /** Steps 3 to 6, under the per-finding promote lock. */
@@ -261,9 +268,9 @@ async function promoteLocked(
     // Again, under the lock: it may have been closed, or taken into a ticket, since the read above.
     refuseUnpromotable(finding);
     refuseUnsafe(finding);
-    const others = othersFor(findings, finding, track, typed);
-    if (others === undefined && finding.promoted !== undefined) return { ...finding.promoted };
-    const body = promotedBody(finding, others);
+    const plan = planPromotion(findings, finding, track, typed);
+    if (plan.kind === "finish") return plan.record;
+    const body = promotedBody(finding, plan.others);
     const fresh: Promotion = { track: trackName, by: deps.by, startedAt: new Date(deps.clock.now()).toISOString(), body, bodyHash: sha256(body) };
     finding.promoted = fresh;
     return { ...fresh };
