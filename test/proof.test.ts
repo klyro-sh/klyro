@@ -30,6 +30,9 @@ import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { proofExcludeArgs, readLocalPortSuites } from "./local-port-suites.js";
 
+/** Why a PR of test files only is skipped when the settings' globs leave some of them out. */
+const LEFT_OUT = "the PR changes only test files, and the settings leave some of them out, so there is nothing to prove";
+
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
 /**
@@ -227,6 +230,24 @@ describe("klyro prove", () => {
       expect(h.lines).toEqual([`Skipped: ${reason}.`]);
       expect(await readResult()).toMatchObject({ outcome: "skipped", reason });
     }
+  });
+
+  it("skips a PR that changes only tests when the globs leave one out, and the report takes only that result", async () => {
+    const settings = JSON.stringify({ version: 1, command: ["node", "check.mjs"], tests: ["test/!(port.test.ts)"] });
+    const base = await pr({ ...baseFiles(settings), "test/port.test.ts": "old\n" }, { "test/port.test.ts": "new\n", "test/other.test.ts": "a\n" });
+    const h = harness({ spawn: (() => expect.unreachable("the command must not run")) as never });
+    expect((await prove({ dir: repo, base, out: out() }, h.deps)).code).toBe(0);
+    expect(h.lines).toEqual([`Skipped: ${LEFT_OUT}.`]);
+    expect(await readResult()).toMatchObject({ outcome: "skipped", reason: LEFT_OUT });
+
+    const parsed = parseProofResult(await readFile(out(), "utf8"));
+    if (!("result" in parsed)) throw new Error(parsed.problems.join("; "));
+    const plan = await proofPlan((args) => runProcess("git", ["-C", repo, ...args], { env: gitEnv }), (await git(repo, "merge-base", base, "HEAD")).trim(), "HEAD");
+    expect(plan).toMatchObject({ kind: "skipped", reason: LEFT_OUT });
+    expect(proofRefusal(parsed.result, plan)).toBeUndefined();
+    const run = { code: 0, timedOut: false, seconds: 1 };
+    const notProved: ProofResult = { ...parsed.result, outcome: "not-proved", tests: ["test/other.test.ts"], reverted: ["test/port.test.ts"], runs: { head: run, reverted: run } };
+    expect(proofRefusal(notProved, plan)).toEqual(expect.any(String));
   });
 
   it("fails, rather than skipping, when git cannot read the merge base for the settings", async () => {
@@ -792,6 +813,35 @@ describe("Klyro's own proof settings", () => {
     const server = { path: "src/web/server.ts", status: "M" as const };
     expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }], tests))).toBe("the PR adds or changes no test file");
     expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }, { path: "test/pipeline.test.ts", status: "M" }], tests))).toBeUndefined();
+  });
+
+  it("skips a PR that changes only tests, listed suites among them, and runs once any other file changed", () => {
+    const file = (path: string, status: "A" | "D" | "M" = "M") => ({ path, status });
+    const suite = file("test/remote-full.test.ts");
+    const other = file("test/notices.test.ts");
+    const reasonOf = (...files: ReturnType<typeof file>[]) => skipReason(classify(files, tests));
+
+    expect(reasonOf(suite)).toBe(LEFT_OUT);
+    expect(reasonOf(suite, other, file("changes/x.md", "A"))).toBe(LEFT_OUT);
+    expect(reasonOf(suite, file("test/notices.test.ts", "D"))).toBe(LEFT_OUT);
+    expect(reasonOf(file("test/remote-full.test.ts", "D"))).toBe(LEFT_OUT);
+
+    const server = file("src/web/server.ts");
+    expect(reasonOf(server, suite)).toBe("the PR adds or changes no test file");
+    expect(reasonOf(server, suite, other)).toBeUndefined();
+    expect(classify([server, suite, other], tests).reverted).toEqual([server, suite]);
+    expect(reasonOf(file("README.md"), suite, other)).toBeUndefined();
+
+    expect(reasonOf(file("test/notices.test.ts", "D"))).toBe("the PR adds or changes no test file");
+    expect(reasonOf(other)).toBe("the PR changes only test files, so there is nothing to revert");
+  });
+
+  it("calls no file that Klyro ships a test, so product code cannot pass without a proof", async () => {
+    for (const dir of ["src", "plugin", "api", "website", "web/public"]) {
+      const files = await filesUnder(dir);
+      expect(files, dir).not.toEqual([]);
+      expect(files.filter(isTestPath), dir).toEqual([]);
+    }
   });
 
   it("excludes the listed suites in the proof target", async () => {

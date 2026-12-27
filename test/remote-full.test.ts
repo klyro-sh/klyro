@@ -3321,6 +3321,8 @@ describe("the activity log", () => {
 
     const assertion = await assertionFor("prod");
     const digests = [await digestOf(r, "prod"), await digestOf(r, "plain-2")];
+    // Two answers may wait for one lock of the decision store: a sleep must not use up its limit.
+    r.clock.standStill();
     const both = await Promise.all([
       r.phone("/decisions/prod/answer", { ...answer, digest: digests[0], assertion }),
       r.phone("/decisions/plain-2/answer", { ...answer, digest: digests[1] }),
