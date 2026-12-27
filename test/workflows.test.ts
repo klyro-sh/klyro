@@ -15,7 +15,7 @@ import { readYamlSubset, scalar, type YamlMap, type YamlNode, YamlSubsetError } 
 // The rules
 // ---------------------------------------------------------------------------
 
-/** The events the zuke-build/zuke action lets pass a `ref` (its action.yml:98-112). */
+/** The events the zuke-build/zuke action lets pass a `ref` (its action.yml:106-120). */
 const SAFE_EVENTS = new Set(["pull_request", "push", "merge_group", "workflow_dispatch", "schedule", "release"]);
 
 /**
