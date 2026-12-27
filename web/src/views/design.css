@@ -317,11 +317,13 @@
 /* A tenth of the token, so that the table gets no wider. */
 .sample--read-width {
   width: calc(var(--read-width) / 10);
+  max-width: 100%;
   height: 0.75rem;
 }
 
 .sample--row-width {
   width: calc(var(--row-width) / 10);
+  max-width: 100%;
   height: 0.75rem;
 }
 
