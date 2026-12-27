@@ -87,6 +87,11 @@ export interface NotReady {
   readonly unmet: readonly UnmetReason[];
 }
 
+/** Whether the PR's checks passed on its head. */
+export function isGreen(pull: LinkedPull): boolean {
+  return pull.checks === "success";
+}
+
 /** Whether the PR has conflicts with its base branch. */
 export function hasConflicts(pull: LinkedPull): boolean {
   return !isMergeable(pull) && (pull.conflicting || pull.mergeState === "dirty");
@@ -100,7 +105,7 @@ export function hasConflicts(pull: LinkedPull): boolean {
  */
 export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: readonly UnmetReason[] = []): NotReady {
   const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
-  const green = pull.checks === "success";
+  const green = isGreen(pull);
   return {
     approved,
     green,

@@ -6,8 +6,9 @@
  * the rules a ticket's pull request goes through (./merge-rules.ts). It writes
  * no event, since no manager listens, and calls no model.
  */
+import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
-import { type Decision, isTriageQuestion, TRIAGE_QUESTION_PREFIX } from "../decisions/model.js";
+import { type Decision, isTriageQuestion, type postSchema, TRIAGE_QUESTION_PREFIX } from "../decisions/model.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
@@ -281,10 +282,13 @@ class TriageChanges {
     const pr = formatChangeRef(pull.ref);
     const { id } = answered.posted;
     const { store } = this.deps.inbox;
-    const origin = await this.deps.origin(pull.ref);
+    const origin = await this.deps.origin(pull.ref, { closes: true });
     if (origin === undefined || origin.state !== "open" || origin.draft || origin.headSha !== pull.headSha || origin.baseRef !== pull.baseRef) {
       return this.run.note(`${pr}: changed right before the merge; read again next run`);
     }
+    // A closing line can be added without a new head.
+    const closing = await this.closing(origin);
+    if (closing !== undefined) return this.run.note(`${pr}: ${closing.why}; not merged this run`);
     // The answer last, since the owner can change it at any moment.
     const now = await store.get(id);
     if (now.acted !== undefined || now.digest !== answered.digest || now.answer?.at !== answered.answer?.at || (await this.chosen(now)) !== "merge") {
@@ -318,7 +322,7 @@ const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">
 
 const isAboutHead = (question: Question, headSha: string): boolean => question.about.startsWith(headPart(headSha));
 
-function mergeQuestion(pull: LinkedPull, files: FileChecks): Record<string, unknown> {
+function mergeQuestion(pull: LinkedPull, files: FileChecks): z.input<typeof postSchema> {
   const pr = formatChangeRef(pull.ref);
   const fixed = [
     { fact: aboutFact(pull), source: pull.url },

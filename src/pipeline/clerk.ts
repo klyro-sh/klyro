@@ -37,7 +37,7 @@ import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
-import { decisiveCheckRun, type FileChecks, filesHold, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { followTriageChanges } from "./triage-changes.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
@@ -1384,7 +1384,7 @@ export class TrackRun {
       this.note(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
     }
 
-    const green = pull.checks === "success";
+    const green = isGreen(pull);
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
     const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };

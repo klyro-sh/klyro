@@ -479,6 +479,18 @@ describe("only this signed answer merges", () => {
     expect(w.gh.merges).toEqual([]);
   });
 
+  it("not when a track ticket's closing line is added right before the merge", async () => {
+    const w = await asked("merge", { ticket: "new" });
+    let seen = 0;
+    w.hook.before = (op) => {
+      if (op === "GET /repos/o/k/pulls/7" && ++seen === 2) w.pull.closes = ["o/k#2"];
+    };
+    expect((await w.run()).notes).toContain(`${PR}: closes o/k#2, which belongs to the track o/k#1`);
+    expect(w.gh.merges).toEqual([]);
+    await w.run();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk"]);
+  });
+
   it.each([["the two reads", "KlyroPullDetails", 1], ["them and the merge", "GET /repos/o/k/pulls/7", 2]])("not when it is retargeted between %s", async (_, at, nth) => {
     const w = await asked("merge");
     let seen = 0;
