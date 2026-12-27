@@ -479,16 +479,34 @@ describe("only this signed answer merges", () => {
     expect(w.gh.merges).toEqual([]);
   });
 
-  it("not when a track ticket's closing line is added right before the merge", async () => {
+  it.each<[string, (w: World) => unknown, (w: World) => unknown, string]>([
+    ["a track ticket's closing line", (w) => (w.pull.closes = ["o/k#2"]), (w) => (w.pull.closes = []), "closes o/k#2, which belongs to the track o/k#1"],
+    ["another base branch", (w) => (w.pull.baseRefName = "next"), (w) => (w.pull.baseRefName = "main"), "its head or base branch changed"],
+    ["another head", (w) => w.push(B), (w) => w.push(A), "its head or base branch changed"],
+    ["a draft on another head", (w) => Object.assign(w.push(B), { isDraft: true }), (w) => Object.assign(w.push(A), { isDraft: false }), "its head or base branch changed"],
+  ])("not when the read right before the merge shows %s, nor once that is undone", async (_, away, back, why) => {
     const w = await asked("merge", { ticket: "new" });
     let seen = 0;
     w.hook.before = (op) => {
-      if (op === "GET /repos/o/k/pulls/7" && ++seen === 2) w.pull.closes = ["o/k#2"];
+      if (op === "GET /repos/o/k/pulls/7" && ++seen === 2) away(w);
     };
-    expect((await w.run()).notes).toContain(`${PR}: closes o/k#2, which belongs to the track o/k#1`);
-    expect(w.gh.merges).toEqual([]);
-    await w.run();
+    expect((await w.run()).notes).toContain(why);
     expect(await w.questions()).toEqual(["withdrawn merge by clerk"]);
+    back(w);
+    await w.settle();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk", "open"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("not when GitHub does not name every issue it closes right before the merge, and the answer stands", async () => {
+    const w = await asked("merge");
+    let seen = 0;
+    w.hook.before = (op) => {
+      if (op === "KlyroClosedIssues" && ++seen === 2) w.pull.closedIssues = null;
+    };
+    expect((await w.run()).notes).toContain("did not name every issue it closes; not merged this run");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    expect(w.gh.merges).toEqual([]);
   });
 
   it.each([["the two reads", "KlyroPullDetails", 1], ["them and the merge", "GET /repos/o/k/pulls/7", 2]])("not when it is retargeted between %s", async (_, at, nth) => {

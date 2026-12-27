@@ -124,7 +124,7 @@ class TriageChanges {
     const question = current.at(-1);
     if (question === undefined) return this.ask(pull);
     const { id } = question.decision.posted;
-    if (question.chosen === "merge") return this.merge(pull, question.decision);
+    if (question.chosen === "merge") return this.merge(pull, question);
     this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
   }
 
@@ -278,16 +278,23 @@ class TriageChanges {
   }
 
   /** Merges on this signed answer, once it and the pull request are read again and are unchanged. */
-  private async merge(pull: LinkedPull, answered: Decision): Promise<void> {
+  private async merge(pull: LinkedPull, question: Question): Promise<void> {
     const pr = formatChangeRef(pull.ref);
+    const answered = question.decision;
     const { id } = answered.posted;
     const { store } = this.deps.inbox;
     const origin = await this.deps.origin(pull.ref, { closes: true });
-    if (origin === undefined || origin.state !== "open" || origin.draft || origin.headSha !== pull.headSha || origin.baseRef !== pull.baseRef) {
-      return this.run.note(`${pr}: changed right before the merge; read again next run`);
+    if (origin === undefined || origin.state !== "open") return this.run.note(`${pr}: changed right before the merge; read again next run`);
+    // What this read shows ends the answer as the first read would, so it stays dead when the change is undone before the next run.
+    if (question.about !== aboutFact(origin)) {
+      this.run.note(`${pr}: its head or base branch changed right before the merge; read again next run`);
+      await this.takeBack([question], `${pr} has another head or base branch now: ${origin.headSha.slice(0, 7)} into ${safeText(origin.baseRef)}`);
+      return;
     }
+    if (origin.draft) return this.run.note(`${pr}: made a draft right before the merge; followed once it is ready for review`);
     // A closing line can be added without a new head.
     const closing = await this.closing(origin);
+    if (closing?.track === true) return this.leave(pull.ref, origin.headSha, [question], `${pr} ${closing.why}`);
     if (closing !== undefined) return this.run.note(`${pr}: ${closing.why}; not merged this run`);
     // The answer last, since the owner can change it at any moment.
     const now = await store.get(id);
