@@ -60,8 +60,6 @@ import { IdentityStore } from "./identity/store.js";
 import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
 import { settingHelp } from "./web/shared-settings-help.js";
 
-export { RUNTIME_PROBE_CACHE_MS } from "./runtimes/probes.js";
-
 export type CheckStatus = "ok" | "warn" | "fail";
 
 export interface CheckResult {

@@ -4,7 +4,7 @@ import type { ContextDeps } from "../context.js";
 import { CLONE_ROOT } from "../root.js";
 import { safeText } from "../text.js";
 import { messageOf, packTarballs, recordVerify, runVerify, type VerifyDeps } from "../verify.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 /** `klyro verify`. Tests replace any of its dependencies with `verify`. */
 export function registerVerifyCommands(program: Command, deps: ContextDeps, io: CommandIo, verify: Partial<VerifyDeps> = {}): void {

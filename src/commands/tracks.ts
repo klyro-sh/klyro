@@ -27,8 +27,6 @@ import { priorityText } from "../tickets/priority-text.js";
 import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { CommandIo } from "./io.js";
 
-export type { CommandIo };
-
 /**
  * The body file's real path, when it lies in the folder the command runs in,
  * where the triage writes it. This keeps a mistyped path from posting some
