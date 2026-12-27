@@ -9,9 +9,8 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
 
 import type { Runner } from "../exec.js";
 import type { Env, KlyroPaths } from "../paths.js";
-import type { Role } from "../sessions/registry.js";
 import type { SandboxSupport } from "../sessions/os-sandbox.js";
-import type { RuntimeKind, SessionRole } from "./choices.js";
+import type { RuntimeKind, SessionRole, StartedRole } from "./choices.js";
 import type { RemoteControl } from "../web/shared.js";
 
 export { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./choices.js";
@@ -95,7 +94,7 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
 export interface SessionPrepareInput {
   /** The launch command line without the prompt, never a resumed one. */
   readonly argv: readonly string[];
-  readonly role: Role;
+  readonly role: StartedRole;
   readonly cwd: string;
   /** The parsed settings file (`RuntimeSecurity.render`). */
   readonly settings: Record<string, unknown>;
@@ -204,7 +203,7 @@ export type McpAddress = { readonly kind: "localhost"; readonly port: number } |
 
 /** Klyro's security policy for one session (src/sessions/sandbox.ts builds it); each runtime renders it in its own settings. */
 export interface SecurityPolicy {
-  readonly role: Role;
+  readonly role: StartedRole;
   /** `sessions.<role>.autoCompactPercent`; null leaves the runtime's own threshold. */
   readonly autoCompactPercent: number | null;
   /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own setting. */
