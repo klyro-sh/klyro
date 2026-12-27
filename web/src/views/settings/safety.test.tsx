@@ -7,6 +7,7 @@ import { type ConfigView, configCommand, type RemoteView } from "../../../../src
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
+import { chosen, fill, optionsOf } from "../../test-select";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { CHANGED, expectRow } from "./test-row";
@@ -109,10 +110,10 @@ const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.statu
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const press = saveKey;
 const field = (key: string) => screen.getByLabelText(settingLabel(key)) as HTMLInputElement;
-const type = (key: string, value: string) => fireEvent.change(field(key), { target: { value } });
+const type = (key: string, value: string) => fill(field(key), value);
 const addField = (key: string) => screen.getByLabelText(`Add to ${settingLabel(key)}`) as HTMLInputElement;
 function add(key: string, item: string) {
-  fireEvent.change(addField(key), { target: { value: item } });
+  fill(addField(key), item);
   fireEvent.click(button(key, "Add"));
 }
 const items = (key: string) => [...rowOf(key).querySelectorAll(".k-list-text")].map((e) => e.textContent);
@@ -137,6 +138,12 @@ async function open(path = "/settings?section=safety", view?: ConfigView) {
 
 /** A stream or a timer is not needed to read again: the page reads as its tab shows while the stream is down. */
 const readAgain = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+/** The error stands above the tabs, and the section has none. */
+function expectErrorAbove(error: HTMLElement) {
+  expect(error.compareDocumentPosition(screen.getByRole("tablist", { name: "Settings" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(safety().querySelector("[role=alert]")).toBeNull();
+}
 
 describe("the Safety section", () => {
   it("comes after Tracks and before Housekeeping, with a row per key", async () => {
@@ -189,7 +196,7 @@ describe("reading the config", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Safety" });
     expect(within(safety()).getByText("Loading…")).toBeTruthy();
-    expect(safety().querySelector("input, select, button")).toBeNull();
+    expect(safety().querySelector("input, .k-select, button")).toBeNull();
     await answer(configView());
     expect(findRow(SANDBOX)).not.toBeNull();
     expect(within(safety()).queryByText("Loading…")).toBeNull();
@@ -200,17 +207,16 @@ describe("reading the config", () => {
     at("/settings?section=safety");
     render(<App />);
     await screen.findByRole("heading", { name: "Safety" });
-    expect(await within(safety()).findByText("config.json is broken")).toBeTruthy();
-    expect(safety().querySelector("input, select, button")).toBeNull();
+    expectErrorAbove(await screen.findByText("config.json is broken"));
+    expect(safety().querySelector("input, .k-select, button")).toBeNull();
   });
 
   it("keeps the rows under the error when a later read fails", async () => {
     await open(undefined, configView({ [HOSTS]: '["a.example"]' }));
     routes["GET /api/admin/config"] = fail(500, "config.json is broken");
     await readAgain();
-    const error = await within(safety()).findByText("config.json is broken");
+    expectErrorAbove(await screen.findByText("config.json is broken"));
     expect(items(HOSTS)).toEqual(["a.example"]);
-    expect(error.compareDocumentPosition(rowOf(SANDBOX)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("gives a key the answer does not hold no row", async () => {
@@ -298,8 +304,7 @@ describe("checking what is typed", () => {
 
   it("offers the scanners not yet in the list, each with what it finds", async () => {
     await open();
-    const select = addField(SCANNERS) as unknown as HTMLSelectElement;
-    expect([...select.options].map((o) => o.text)).toEqual(["Choose…", "osv-scanner: Finds known vulnerabilities in dependencies.", "semgrep: Finds unsafe code patterns."]);
+    expect(optionsOf(addField(SCANNERS)).map((o) => o.label)).toEqual(["Choose…", "osv-scanner: Finds known vulnerabilities in dependencies.", "semgrep: Finds unsafe code patterns."]);
     expect(rowOf(SCANNERS).querySelector("input")).toBeNull();
     add(SCANNERS, "semgrep");
     expect(barCommand()).toBe(`klyro config set ${SCANNERS} '["gitleaks","semgrep"]'`);
@@ -403,9 +408,9 @@ describe("the Claude Code rows", () => {
 
   it("shows an unset permission mode as Not set, with nothing to save", async () => {
     await open();
-    const select = field(MODE) as unknown as HTMLSelectElement;
-    expect(select.selectedOptions[0]?.text).toBe("Not set");
-    expect([...select.options].map((o) => o.value)).toEqual(["", "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"]);
+    const select = field(MODE);
+    expect(optionsOf(select).find((o) => o.value === chosen(select))?.label).toBe("Not set");
+    expect(optionsOf(select).map((o) => o.value)).toEqual(["", "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"]);
     expect(saveOf(MODE)).toBeNull();
   });
 
@@ -684,7 +689,7 @@ describe("a change that is refused", () => {
     await press(NO_SANDBOX);
     expect(resultOf(NO_SANDBOX)?.textContent).toBe("Not changed: the server says no");
     expect(within(rowOf(NO_SANDBOX)).queryByText("changed")).toBeNull();
-    expect(field(NO_SANDBOX).value).toBe("guard-only");
+    expect(chosen(field(NO_SANDBOX))).toBe("guard-only");
   });
 
   it("sends the owner to the localhost page over Tailscale, and shows the refusal", async () => {

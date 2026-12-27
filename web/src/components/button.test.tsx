@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Button, IconButton } from "./index";
+import { Button, IconButton, LinkButton } from "./index";
 
 afterEach(cleanup);
 
@@ -90,6 +90,44 @@ describe("Button", () => {
     const button = screen.getByRole("button", { name: "Focus me" });
     button.focus();
     expect(document.activeElement).toBe(button);
+  });
+});
+
+describe("LinkButton", () => {
+  it("opens another https site in a new tab, and says so with an arrow and in its name", () => {
+    render(
+      <LinkButton to="https://example.com/pull/12" size="sm" className="extra" title="The change">
+        Pull request
+      </LinkButton>,
+    );
+    const link = screen.getByRole("link", { name: "Pull request (opens in a new tab)" });
+    expect(link.className).toBe("k-button k-button-secondary k-link-button k-button-sm extra");
+    expect(["href", "target", "rel", "title"].map((name) => link.getAttribute(name))).toEqual(["https://example.com/pull/12", "_blank", "noopener noreferrer", "The change"]);
+    expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("opens a page of the app in the same tab, with no arrow and no hidden text", () => {
+    render(<LinkButton to="/board">Board</LinkButton>);
+    const link = screen.getByRole("link", { name: "Board" });
+    expect(link.className).toBe("k-button k-button-secondary k-link-button");
+    expect(["href", "target", "rel"].map((name) => link.getAttribute(name))).toEqual(["/board", null, null]);
+    expect(link.innerHTML).toBe("Board");
+  });
+
+  it.each(["javascript:alert(1)", "http://example.com/", "//example.com/", "https://github.com@evil.example/", "/api/v1/sessions", ""])("shows nothing for the unsafe address %j", (to) => {
+    const { container } = render(<LinkButton to={to}>Pull request</LinkButton>);
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("lets no attribute of the caller replace the checked address or where it opens", () => {
+    const own = { href: "javascript:alert(1)", target: "_self", rel: "opener" };
+    render(
+      <LinkButton {...own} to="https://example.com/">
+        Out
+      </LinkButton>,
+    );
+    const link = screen.getByRole("link");
+    expect(["href", "target", "rel"].map((name) => link.getAttribute(name))).toEqual(["https://example.com/", "_blank", "noopener noreferrer"]);
   });
 });
 

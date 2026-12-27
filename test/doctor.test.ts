@@ -1235,8 +1235,9 @@ describe("formatReport", () => {
 describe("doctor's klyro check", () => {
   const HEAD = "a".repeat(40);
   const OLD = "b".repeat(40);
+  const TARGET = "c".repeat(40);
 
-  async function freshness(answers: { behind?: string; upstream?: boolean; fetch?: boolean; git?: boolean; stamp?: object | undefined }) {
+  async function freshness(answers: { behind?: string; target?: boolean; upstream?: boolean; fetch?: boolean; git?: boolean; stamp?: object | undefined }) {
     const root = dirname((await tempPaths()).configDir);
     if (answers.stamp !== undefined) {
       await mkdir(join(root, "dist"), { recursive: true });
@@ -1250,7 +1251,8 @@ describe("doctor's klyro check", () => {
       if (command === "rev-parse HEAD") return { code: 0, stdout: `${HEAD}\n` };
       if (command.startsWith("rev-parse --abbrev-ref")) return answers.upstream === false ? { code: 128, stderr: "no upstream" } : { code: 0, stdout: "origin/main\n" };
       if (command === "fetch --quiet") return answers.fetch === false ? { code: 128, stderr: "offline" } : { code: 0 };
-      if (command === "rev-list --count HEAD..@{u}") return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
+      if (command.endsWith("rev-parse --verify @{u}^{commit}")) return answers.target === false ? { code: 128, stderr: "fatal: bad object" } : { code: 0, stdout: `${TARGET}\n` };
+      if (command === `rev-list --count HEAD..${TARGET}`) return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
       return allToolsWork(program, args);
     }).run;
     const results = await runDoctor(await deps({ run, root }));
@@ -1278,6 +1280,11 @@ describe("doctor's klyro check", () => {
   it("says a behind count may be stale when the fetch failed", async () => {
     const { check } = await freshness({ behind: "1", fetch: false, stamp: { commit: HEAD, dirty: false } });
     expect(check?.detail).toBe("1 commit behind origin/main as last fetched (could not fetch it now)");
+  });
+
+  it("gives no count when the target cannot be read, and is otherwise the same", async () => {
+    const { root, check } = await freshness({ behind: "3", target: false, stamp: { commit: HEAD, dirty: false } });
+    expect(check).toEqual({ name: "klyro", status: "ok", detail: `aaaaaaa in ${root}, tracking origin/main` });
   });
 
   it("skips a folder that is not a git checkout and a branch with no upstream", async () => {
@@ -2048,9 +2055,9 @@ describe("the github check's token reads of track repos", () => {
     });
 
     it.each([
-      ["no key file", {}, "Put the Linear API key in"],
-      ["an empty key", { key: "\n" }, "Put the Linear API key in"],
-      ["a key others can read", { key: "fake", mode: 0o644 }, "chmod 600"],
+      ["no key file", {}, "klyro linear key set"],
+      ["an empty key", { key: "\n" }, "klyro linear key set"],
+      ["a key others can read", { key: "fake", mode: 0o644 }, "only you can read. Set the key again with `klyro linear key set`"],
       ["a key of two lines", { key: "fake\nsecond" }, "on one line"],
     ])("fails on %s and asks Linear nothing", async (_, options, detail) => {
       const { check, asked } = await linearCheck(options);
@@ -2064,8 +2071,8 @@ describe("the github check's token reads of track repos", () => {
       ["another team", () => Response.json({ data: { ...signedIn, team: { id: linear.team, key: "ENG" } } }), "fail", "the team's prefix ENG", true],
       ["another team's id", () => Response.json({ data: { ...signedIn, team: { id: "22222222-2222-4222-8222-222222222222", key: "APP" } } }), "fail", "Check workspace, team and prefix in providers.linear", true],
       ["a used up rate limit", () => new Response("", { status: 429 }), "warn", "not checked: Linear's rate limit is used up", false],
-      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "check the key in linear.key", false],
-      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "check the key in linear.key", false],
+      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "or set another key with `klyro linear key set`", false],
+      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "or set another key with `klyro linear key set`", false],
       ["HTTP 500", () => new Response("", { status: 500 }), "fail", "Could not read the Linear team", false],
     ])("reports %s, with a link to the mapping only where Linear answers with another one", async (_, answer, status, detail, linked) => {
       const { check } = await linearCheck({ key: "fake", answer });

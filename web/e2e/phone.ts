@@ -12,6 +12,7 @@ import type { ActionRequest } from "../../src/web/shared-actions.ts";
 import { LONG_REF, LONG_TITLE, NEW_DEVICE, OPEN_SESSION, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
 import { dialogProblems, escapes, hiddenFieldText, lowTargets, navigationProblems, pageScroll, type Problem, smallFieldText } from "./page-checks.ts";
 import type { Theme } from "./screenshots.ts";
+import { chooseOption } from "./select.ts";
 
 export const PHONE_WIDTH = 390;
 export const PHONE_HEIGHT = 844;
@@ -78,8 +79,12 @@ const section = (id: string, name: string, details?: string): PhoneItem => ({
   back: SECTION_BACK,
   ...(details === undefined ? {} : { details }),
 });
-/** What a section holds one press away: its tracks or roles, and More of each row. */
+/** The closed part at the end of General. */
+const CONFIG_FILE = '.settings-body > div:not([hidden]) .setting-config > summary:text-is("Config file")';
+/** What a section holds one press away: its tracks or roles, General's part Config file with the file in it, and More of each row. */
 const SECTION_DETAILS = ".settings-body > div:not([hidden]) details";
+
+const withConfigFile = (item: PhoneItem): PhoneItem => ({ ...item, shows: [...item.shows, CONFIG_FILE] });
 
 const BAR = ".setting-bar";
 
@@ -168,14 +173,13 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
     content: [LAST_SECTION],
     search: { field: ".setting-search input", word: "merge", shows: ".setting-results a" },
     items: [
-      { ...section("general", "General", SECTION_DETAILS), changes: TWO_CHANGES },
+      { ...withConfigFile(section("general", "General", SECTION_DETAILS)), changes: TWO_CHANGES },
       section("roles", "Roles", SECTION_DETAILS),
       section("tracks", "Tracks", SECTION_DETAILS),
       section("safety", "Safety", SECTION_DETAILS),
       { ...section("housekeeping", "Housekeeping", SECTION_DETAILS), changes: PRESSED_SWITCH },
       section("access", "Access", SECTION_DETAILS),
-      section("advanced", "Config file", SECTION_DETAILS),
-      section("history", "History"),
+      section("history", "History", SECTION_DETAILS),
     ],
   },
 ];
@@ -229,7 +233,7 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
   // The track with no manager.
   "session-start": { place: "/board", steps: [{ track: LONG_REF }, { tap: "Start manager" }], title: "Start the manager for " },
   "ticket-claim": { place: "/board", steps: [...TICKET, { tap: "Start worker" }], title: "Claim " },
-  "session-stop": { place: "/sessions", steps: [{ item: SESSION_ITEM }, { tap: "Stop" }], title: `Stop ${OPEN_SESSION}` },
+  "session-stop": { place: "/sessions", steps: [{ item: SESSION_ITEM }, { tap: "Stop session" }], title: `Stop ${OPEN_SESSION}` },
   "session-send": { place: "/sessions", steps: [...SESSION_MENU, { tap: "Send a message" }], title: "Send a message to " },
   "session-choose": {
     place: "/sessions",
@@ -241,8 +245,8 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
   // It runs as it opens, so there is nothing left to cancel.
   "session-peek": {
     place: "/sessions",
-    steps: [...SESSION_MENU, { tap: "Peek" }],
-    title: "Peek at ",
+    steps: [...SESSION_MENU, { tap: "Show the last lines" }],
+    title: "The last lines of ",
     shows: '.action-result[aria-label="Result"] pre',
     sends: { path: "/api/sessions/peek", body: { session: OPEN_SESSION, lines: 40 } },
     closes: "Close",
@@ -523,10 +527,10 @@ async function openTab(run: Run, place: PhonePlace, tab: PhoneScreen & { readonl
   await arrive(run, tab, markOf(place), `the tab ${tab.name}`);
 }
 
-const PICKER = ".now-picker select";
+const PICKER = ".now-picker .k-select";
 const pickTrack = (page: Page, ref: string) =>
   step(PICKER, `the track ${ref === "" ? "All tracks" : ref} cannot be picked`, async () => {
-    await page.locator(PICKER).selectOption(ref, { timeout: STEP_MS });
+    await chooseOption(page.locator(PICKER), ref, { timeout: STEP_MS });
     // Its options show only with a track picked, and Add a track only with none.
     await page.getByRole("button", { name: ref === "" ? "Add a track" : "Remove track", exact: true }).waitFor({ timeout: STEP_MS });
   });
@@ -751,7 +755,7 @@ const BARE_MORE: PhonePlace = { from: "load", path: "/more", content: [".more-pl
 const BARE_SESSIONS: PhonePlace = { from: "load", path: "/sessions", content: [".sessions-workspace .k-row"] };
 const BARE_BOARD: PhonePlace = { from: "load", path: "/board", content: [".now-phone .now-ticket"] };
 
-/** A table of actions that is wrong on purpose, beside BROKEN_PLACES: a button that is not there, a dialog wider than the window, Peek with nothing allowed for it, and the runner's dialog with only the real run allowed. */
+/** A table of actions that is wrong on purpose, beside BROKEN_PLACES: a button that is not there, a dialog wider than the window, a session's last lines with nothing allowed for it, and the runner's dialog with only the real run allowed. */
 export const BROKEN_ACTIONS: readonly BrokenAction[] = [
   { place: BARE_MORE, action: { name: "a missing button", place: "/more", steps: [{ tap: "Turn it all off" }], title: "Turn" }, check: "step", detail: '"Turn it all off" cannot be tapped' },
   { place: BARE_MORE, action: { ...rightAction("away"), name: "a wide dialog" }, style: "dialog[open] { width: 500px !important; max-width: none !important; }", check: "dialog", detail: "from " },

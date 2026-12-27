@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     // Web app tests name their DOM environment in a comment at the top.
-    include: ["test/**/*.test.ts", "web/src/**/*.test.tsx"],
+    include: ["test/**/*.test.ts", "web/src/**/*.test.{ts,tsx}"],
     environment: "node",
     maxWorkers: 2,
     // Many suites start real git and klyro processes, which pass vitest's 5 s default on a busy machine or CI runner

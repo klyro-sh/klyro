@@ -117,6 +117,20 @@ describe("Menu", () => {
     expect(item("Stop").className).toBe("k-menu-item");
   });
 
+  it("shows an item's hint as its description, not in its name, and moves over it as before", () => {
+    render(<Menu label="Actions" items={items({ 0: { hint: "Starts no new worker." }, 2: { hint: "Ends it." } })} />);
+    openMenu();
+    const described = (name: string) => document.getElementById(item(name).getAttribute("aria-describedby") ?? "")?.textContent;
+    expect([described("Pause"), described("Stop")]).toEqual(["Starts no new worker.", "Ends it."]);
+    expect(item("Pause").querySelector(".k-menu-item-hint")?.textContent).toBe("Starts no new worker.");
+    expect(item("Resume").outerHTML).toBe('<button type="button" role="menuitem" class="k-menu-item">Resume</button>');
+    expect(document.activeElement).toBe(item("Pause"));
+    for (const [key, name] of [["ArrowDown", "Resume"], ["ArrowDown", "Stop"], ["End", "Remove"], ["ArrowDown", "Pause"], ["ArrowUp", "Remove"], ["Home", "Pause"]] as const) {
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key });
+      expect(document.activeElement, key).toBe(item(name));
+    }
+  });
+
   it("places the panel inside the window from the trigger's and the panel's rectangles", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const w = window.innerWidth;

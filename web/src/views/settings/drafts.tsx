@@ -20,7 +20,7 @@ export function useResult(save: (value: string) => Promise<SettingResult>): [Set
 
 /** Where the focus goes in a row: its first enabled field, else its first enabled button. */
 export function firstControl(row: HTMLElement): HTMLElement | null {
-  return row.querySelector<HTMLElement>(["input", "select", "textarea"].map((tag) => `${tag}:not([disabled])`).join()) ?? row.querySelector<HTMLElement>("button:not([disabled])");
+  return row.querySelector<HTMLElement>(["input", ".k-select", "textarea"].map((field) => `${field}:not([disabled])`).join()) ?? row.querySelector<HTMLElement>("button:not([disabled])");
 }
 
 /** Whether a row is on the page and in no hidden section and no closed track or role. */

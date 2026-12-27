@@ -7,6 +7,7 @@ import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { changeUrl } from "./refs.js";
+import { resolveUpdateTarget } from "./release.js";
 import { readBuildStamp, short } from "./update.js";
 import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateStatus, UpdatesView } from "./web/shared.js";
 
@@ -176,6 +177,7 @@ export class UpdateRefused extends Error {
 }
 
 const INSTALLED_SHOWN = 15;
+const GIT_TIMEOUT_MS = 30_000;
 
 /** A changelog entry's link: its PR when `prUrl` is set, its commit for a direct push (no PR); none when origin is not GitHub's repo, for a PR without `prUrl`, or for an id or repo name GitHub would refuse. `access` is the code host whose commit page it links, GitHub's unless a caller names another. */
 export function changeRelated(entry: ChangeEntry, origin: { readonly owner: string; readonly repo: string } | undefined, access: RepoAccess = repoAccess.github): RelatedLink[] {
@@ -223,9 +225,13 @@ export class UpdatesService {
     const upstream = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
     if (upstream.code !== 0) return { ...here, blocked: "the checked-out branch tracks no remote branch; check out main" };
     const fetchedAt = await this.fetchedAt();
-    const behind = Number((await git("rev-list", "--count", "--first-parent", "HEAD..@{u}")).stdout.trim()) || 0;
+    const target = await resolveUpdateTarget({ root: this.deps.root, run: this.deps.run, env: QUIET_GIT_ENV, timeoutMs: GIT_TIMEOUT_MS });
+    if (target.kind === "unavailable") throw new Error(`could not read ${upstream.stdout.trim()}: ${target.reason}`);
+    const range = `HEAD..${target.commit}`;
+    const behind = Number((await git("rev-list", "--count", "--first-parent", range)).stdout.trim()) || 0;
+    // Against the tracked branch on purpose, not the target: these are the commits the upstream lacks.
     const ahead = Number((await git("rev-list", "--count", "@{u}..HEAD")).stdout.trim()) || 0;
-    const available = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range: "HEAD..@{u}" }));
+    const available = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range }));
     const unlisted = Math.max(0, behind - new Set(available.map((c) => c.commit)).size);
     const dirty = (await git("status", "--porcelain")).stdout.trim() !== "";
     const blocked = dirty
@@ -279,7 +285,7 @@ export class UpdatesService {
   }
 
   private git(args: readonly string[]) {
-    return this.deps.run("git", ["-C", this.deps.root, ...args], { timeoutMs: 30_000, env: QUIET_GIT_ENV });
+    return this.deps.run("git", ["-C", this.deps.root, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: QUIET_GIT_ENV });
   }
 
   private async fetchedAt(): Promise<string | undefined> {

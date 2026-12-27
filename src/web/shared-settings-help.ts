@@ -864,7 +864,7 @@ const CONFIG_HELP: SettingsHelp = {
   "providers.linear": {
     title: "Linear team mapping",
     what: "Workspace URL key, team prefix, team UUID and GitHub repository for Linear issues.",
-    when: "Set workspace, prefix, team and repo before selecting Linear. Keep the API key only in linear.key.",
+    when: "Set workspace, prefix, team and repo before selecting Linear. Set the API key with klyro linear key set; it is kept only in linear.key.",
     default: "null: no Linear team configured.",
     risk: "high",
     confirm: { text: "Changing the team mapping changes which issues Klyro can manage. Change it?" },
@@ -886,7 +886,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "providers.repoCodeHosts": {
     title: "Code host per repo",
-    what: "A repo's own code host, keyed by lowercase owner/repo, so one track may hold repos on different code hosts; GitHub is the only code host today.",
+    what: "The code host of single repos, where it is not the default one. A repo is named owner/repo in lower case; GitHub is the only code host today.",
     when: "Add a repo only when it lives on a code host other than providers.codeHost.",
     default: "{}: every repo uses providers.codeHost.",
     risk: "high",

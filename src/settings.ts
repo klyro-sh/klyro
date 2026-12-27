@@ -11,6 +11,7 @@ import { configRuntimeOf, helperAgentChoices, sessionRoleRuntime } from "./runti
 import { DEFAULT_RUNTIME_ID } from "./runtimes/types.js";
 import type { SwitchName, TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { actionCommand } from "./web/shared-actions.js";
+import type { LoggedChange, SettingsHistoryEntry, SettingsHistoryView } from "./web/shared-admin.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
@@ -33,19 +34,8 @@ export interface SettingsDeps {
   readonly pluginDir?: string;
 }
 
-/** What a change did to one setting: JSON values as Klyro uses them, defaults filled in. A side with no value is left out; null is a value. */
-export interface SettingsChange {
-  /** The config key, or `track.<switch>` or `track.name` with `track`. */
-  readonly setting: string;
-  readonly track?: string;
-  readonly before?: unknown;
-  readonly after?: unknown;
-}
-
-/** A line as written to settings.log. `change` stays in the file: `recent`, which a phone may read, leaves it out. */
-export interface SettingsLogLine extends SettingsLogEntry {
-  readonly change?: SettingsChange;
-}
+/** A line as written to settings.log. `recent`, which a phone may read, leaves `change` out; `history` gives it. */
+export type SettingsLogLine = SettingsHistoryEntry;
 
 /** Where a change came from. */
 export type ChangeSource = "page" | "cli" | "remote";
@@ -230,8 +220,19 @@ export class SettingsService {
     return next;
   }
 
-  /** The newest changes first, without their `change`. A line that does not parse is skipped. */
+  /** The newest changes first, without their `change`. */
   async recent(limit = 30): Promise<SettingsLogEntry[]> {
+    return (await this.newest(limit)).map(({ change: _, ...entry }) => entry);
+  }
+
+  /** The newest changes first, each with its `change` where the line holds one, and whether the log has more. A line whose time is no date is skipped: the page puts each under its day. */
+  async history(limit: number): Promise<SettingsHistoryView> {
+    const lines = await this.newest(limit + 1, ({ at }) => !Number.isNaN(Date.parse(at)));
+    return { entries: lines.slice(0, limit), more: lines.length > limit };
+  }
+
+  /** The newest `limit` lines that `keep` takes, the newest first. A line that does not parse is skipped. */
+  private async newest(limit: number, keep: (line: SettingsLogLine) => boolean = () => true): Promise<SettingsLogLine[]> {
     let text: string;
     try {
       text = await readFile(this.deps.logFile, "utf8");
@@ -239,19 +240,13 @@ export class SettingsService {
       if (isNotFound(error)) return [];
       throw error;
     }
-    const entries: SettingsLogEntry[] = [];
-    for (const line of text.split("\n").reverse()) {
-      if (entries.length >= limit) break;
-      try {
-        const parsed = JSON.parse(line) as Partial<SettingsLogEntry>;
-        if (typeof parsed.at === "string" && typeof parsed.command === "string" && (parsed.by === "page" || parsed.by === "cli" || parsed.by === "remote")) {
-          entries.push({ at: parsed.at, by: parsed.by, command: parsed.command, ...(typeof parsed.note === "string" ? { note: parsed.note } : {}) });
-        }
-      } catch {
-        // an empty or torn line
-      }
+    const lines: SettingsLogLine[] = [];
+    for (const written of text.split("\n").reverse()) {
+      if (lines.length >= limit) break;
+      const line = readLine(written);
+      if (line !== undefined && keep(line)) lines.push(line);
     }
-    return entries;
+    return lines;
   }
 
   /** Writes the log line of a change made outside this service, such as uninstalling the jobs from a phone. Call it after the change succeeded. */
@@ -266,8 +261,36 @@ export class SettingsService {
   }
 }
 
+/** One line of the log with only the fields Klyro knows; undefined for an empty, torn or foreign one. */
+function readLine(text: string): SettingsLogLine | undefined {
+  let line: unknown;
+  try {
+    line = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(line)) return undefined;
+  const { at, by, command, note } = line;
+  if (typeof at !== "string" || typeof command !== "string" || (by !== "page" && by !== "cli" && by !== "remote")) return undefined;
+  const change = readChange(line.change);
+  return { at, by, command, ...(typeof note === "string" ? { note } : {}), ...(change !== undefined ? { change } : {}) };
+}
+
+/** A line's `change`, or undefined when it has none or a broken one. A side that is left out stays out, and null stays null. */
+function readChange(change: unknown): LoggedChange | undefined {
+  if (!isRecord(change)) return undefined;
+  const { setting, track } = change;
+  if (typeof setting !== "string" || (track !== undefined && typeof track !== "string")) return undefined;
+  return {
+    setting,
+    ...(track !== undefined ? { track } : {}),
+    ...(change.before !== undefined ? { before: change.before } : {}),
+    ...(change.after !== undefined ? { after: change.after } : {}),
+  };
+}
+
 /** The change of one config key, from the config before and after it. */
-function configChange(setting: string, before: KlyroConfig, after: KlyroConfig): SettingsChange {
+function configChange(setting: string, before: KlyroConfig, after: KlyroConfig): LoggedChange {
   return { setting, before: valueInUse(before, setting), after: valueInUse(after, setting) };
 }
 

@@ -30,7 +30,7 @@ function OpenDialog({ title, onClose, children, actions, className }: Omit<Dialo
       if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
       else dialog.setAttribute("open", "");
       // A field before a button: a NumberField starts with its minus button.
-      const first = dialog.querySelector<HTMLElement>("input, textarea, select") ?? dialog.querySelector<HTMLElement>("button");
+      const first = dialog.querySelector<HTMLElement>("input, textarea, .k-select") ?? dialog.querySelector<HTMLElement>("button");
       first?.focus();
     }
     return () => before?.focus();

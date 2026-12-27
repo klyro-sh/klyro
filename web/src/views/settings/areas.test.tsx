@@ -95,8 +95,8 @@ describe("settings areas", () => {
     for (const key of [...keysOf("access"), ...keysOf("general")]) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
-  it("only shows these four, each in the group that names it", () => {
-    expect([...SHOWN_ONLY.keys()]).toEqual(["providers.codeHost", "providers.repoCodeHosts", "remote.enabled", "remote.login"]);
+  it("only shows these three, each in the group that names it", () => {
+    expect([...SHOWN_ONLY.keys()]).toEqual(["providers.codeHost", "remote.enabled", "remote.login"]);
     for (const group of [...ACCESS_GROUPS, ...GENERAL_GROUPS] as readonly SettingGroup[]) for (const key of Object.keys(group.shown ?? {})) expect(group.keys).toContain(key);
   });
 
@@ -122,7 +122,7 @@ describe("settings areas", () => {
 });
 
 describe("settingHref", () => {
-  it("names the setting and its scope, encoded, and Config file for a key with no area", () => {
+  it("names the setting and its scope, encoded, and General's part Config file for a key with no area", () => {
     expect(settingHref("track.autoMerge", "o/r#1")).toBe("/settings?setting=track.autoMerge&in=o%2Fr%231");
     expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
     expect(settingHref("runtimes.claude-code.plugin")).toBe("/settings?setting=runtimes.claude-code.plugin");

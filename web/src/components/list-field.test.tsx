@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ListField, type ListFieldProps } from "./index";
+import { choose, optionsOf } from "../test-select";
 
 afterEach(cleanup);
 
@@ -256,11 +257,11 @@ describe("focus", () => {
 });
 
 describe("choices", () => {
-  const select = () => screen.getByRole("combobox", { name: ADD }) as HTMLSelectElement;
+  const select = () => screen.getByRole("combobox", { name: ADD });
 
   it("offers the choices not yet listed, and no textbox", () => {
     renderList({ items: ["a"], choices: CHOICES });
-    expect([...select().options].map((o) => o.textContent)).toEqual(["Choose…", "B", "C"]);
+    expect(optionsOf(select()).map((o) => o.label)).toEqual(["Choose…", "B", "C"]);
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
@@ -271,7 +272,7 @@ describe("choices", () => {
     expect(select().getAttribute("aria-invalid")).toBe("true");
     expect(describedBy(select())).toEqual(["Choose an item."]);
     expect(status()).toBe("Choose an item.");
-    fireEvent.change(select(), { target: { value: "b" } });
+    choose(select(), "b");
     fireEvent.click(addButton());
     expect(onChange).toHaveBeenCalledWith(["a", "b"]);
   });
@@ -284,16 +285,16 @@ describe("choices", () => {
 
   it("moves focus to the last Remove when the last choice is added", () => {
     render(<Stateful initial={["a", "b"]} choices={CHOICES} />);
-    fireEvent.change(select(), { target: { value: "c" } });
+    choose(select(), "c");
     fireEvent.click(addButton());
-    expect(select().disabled).toBe(true);
+    expect(select()).toHaveProperty("disabled", true);
     expect(addButton()).toHaveProperty("disabled", true);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove C" }));
   });
 
   it("disables the Select and Add with every choice listed", () => {
     renderList({ items: ["a", "b", "c"], choices: CHOICES });
-    expect(select().disabled).toBe(true);
+    expect(select()).toHaveProperty("disabled", true);
     expect(addButton()).toHaveProperty("disabled", true);
   });
 });
@@ -302,7 +303,7 @@ describe("disabled", () => {
   for (const choices of [undefined, CHOICES]) {
     it(`disables every control${choices ? " with choices" : ""}`, () => {
       const { container } = renderList({ items: ["a", "b"], disabled: true, choices });
-      const controls = [...container.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select")];
+      const controls = [...container.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input, .k-select")];
       expect(controls.length).toBeGreaterThanOrEqual(4);
       for (const c of controls) expect(c.disabled, c.outerHTML).toBe(true);
     });

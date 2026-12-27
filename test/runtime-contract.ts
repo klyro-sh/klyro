@@ -434,6 +434,9 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
         expect(denied, "rules denied by a policy without rules").toEqual([]);
       }
       expect(() => runtime.security.render({ ...sandboxed, rules: null }), "a sandbox without deny rules").toThrow();
+      const throughProxy = () => runtime.security.render({ ...sandboxed, sandbox: { ...(sandboxed.sandbox ?? expect.fail("no sandbox")), egressPort: 26_123 } });
+      if (runtime.security.egressProxy === true) expect(JSON.stringify(throughProxy()), "the egress proxy's port").toContain("26123");
+      else expect(throughProxy, "an egress proxy the runtime cannot use").toThrow();
     },
   },
   {

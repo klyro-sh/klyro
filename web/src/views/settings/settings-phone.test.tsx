@@ -6,7 +6,7 @@ import type { RolesView, SettingsView } from "../../../../src/web/shared";
 import type { ConfigField, DeviceRow, RemoteView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
 import { storeToken } from "../../session";
-import { at, type Call, stubFetch } from "../../test-fetch";
+import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { stubWidth } from "../../test-media";
 import { removePasskey, stubPasskey, stubStorage } from "../../test-passkey";
 import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
@@ -22,7 +22,6 @@ const SECTIONS = [
   ["Safety", "safety", "Sandbox, AI runtimes, what Klyro asks you first"],
   ["Housekeeping", "housekeeping", "Clean-up, snapshots, updates, daily triage"],
   ["Access", "access", "Passkey, remote access, signed-in devices"],
-  ["Config file", "advanced", "The file as Klyro reads it"],
   ["History", "history", "What changed, and from where"],
 ] as const;
 
@@ -167,7 +166,7 @@ const expectSection = (name: string) => {
 };
 
 describe("Settings on a phone", () => {
-  it.each(["/settings", "/settings?section=nope", "/settings?setting=nope"])("lists the eight sections at %s, and shows no tab and no setting", async (address) => {
+  it.each(["/settings", "/settings?section=nope", "/settings?setting=nope"])("lists the seven sections at %s, and shows no tab and no setting", async (address) => {
     await load(address);
     expectList();
     const links = [...document.querySelectorAll(".setting-sections > a")];
@@ -389,11 +388,88 @@ describe("Settings on a phone", () => {
     changedNothing();
   });
 
-  it("focuses Back for a result with no row, and for Forward to a track that is gone", async () => {
+  /** General shows with its part Config file open, scrolled to and focused, and the file in it closed. */
+  const expectPart = () => {
+    expectSection("General");
+    const summary = screen.getByText("Config file", { selector: "summary" });
+    const part = summary.parentElement as HTMLDetailsElement;
+    expect(part.open).toBe(true);
+    expect([...part.querySelectorAll("details")].map((d) => d.open)).toEqual([false, false]);
+    expect(focused()).toBe(summary);
+    expect(scrolledTo.at(-1)).toBe(summary);
+  };
+  const expectBackOnGeneral = () => {
+    expectList();
+    expect(focused()).toBe(row("General"));
+    expect(scrolledTo.at(-1)).toBe(row("General"));
+    changedNothing();
+  };
+
+  it.each([
+    ["the page's Back", press],
+    ["the browser's", () => travelled(-1)],
+  ])("opens the part Config file of General from a search result, and leads to the list with %s", async (_, goBack) => {
     await load("/settings");
     await tap(result("runtimes", "Runtimes"));
-    expectSection("Config file");
-    expect(focused()).toBe(backButton());
+    expectPart();
+    expect(here()).toBe("/settings?section=advanced");
+    await goBack();
+    expectBackOnGeneral();
+    // Forward, and once more in the next frame.
+    scrolledTo = [];
+    await travelled(1);
+    expectPart();
+    await waitFor(() => expect(scrolledTo).toHaveLength(2));
+    expect(new Set(scrolledTo).size).toBe(1);
+  });
+
+  it("opens the part at its address, and Back puts the list in its place", async () => {
+    await load("/settings?section=advanced");
+    expectPart();
+    await press();
+    expectBackOnGeneral();
+    expect(here()).toBe("/settings");
+  });
+
+  it("opens the part at the address a link from Health has, which loads the page", async () => {
+    const fix = { kind: "page", page: "/settings", setting: "runtimes", label: "Open runtimes", command: "klyro config explain runtimes" };
+    const health = { at: new Date().toISOString(), passkey: false, checks: [{ name: "disk", status: "warn", detail: "d", fixes: [fix] }], fixes: [] };
+    Object.assign(routes, { "GET /api/health": health, "GET /api/health?refresh=1": health, "GET /api/health/jobs": {} });
+    resize = stubWidth(true);
+    entries = [{ address: "/system?tab=health", state: null }];
+    current = 0;
+    at("/system?tab=health");
+    render(<App />);
+    const href = (await screen.findByRole("link", { name: "Open runtimes", hidden: true })).getAttribute("href")!;
+    cleanup();
+    await load(href);
+    expectPart();
+    await press();
+    expectBackOnGeneral();
+  });
+
+  it("shows an error of the config once, above the list, in a section and over the results of a search", async () => {
+    await load("/settings");
+    routes["GET /api/admin/config"] = fail(500, "config.json is broken");
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    const error = () => screen.getByText("Could not load the settings").closest<HTMLElement>("[role=alert]")!;
+    const once = () => expect(error().textContent).toBe("Could not load the settingsconfig.json is broken");
+    once();
+    expectList();
+    expect(error().compareDocumentPosition(row("General")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    result("merge", "Auto merge");
+    once();
+    fireEvent.change(search(), { target: { value: "" } });
+    for (const [name] of SECTIONS) {
+      await tap(row(name));
+      once();
+      await press();
+    }
+  });
+
+  it("focuses Back for Forward to a track that is gone", async () => {
+    await load("/settings");
+    await tap(row("General"));
     await press();
     entries.push({ address: "/settings?setting=track.autoMerge&in=o%2Fr%239", state: null });
     current = entries.length - 2;

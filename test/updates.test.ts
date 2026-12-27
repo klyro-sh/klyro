@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChangeEntryError, isEntryFile, parseChange, prNumber, readChanges } from "../src/changelog.js";
 import { repoAccess } from "../src/codehost/access.js";
-import { runProcess } from "../src/exec.js";
+import { runProcess, type Runner } from "../src/exec.js";
 import { changeUrl, parseChangeRef } from "../src/refs.js";
 import { systemdRunArgs } from "../src/platform/index.js";
 import { changeRelated, readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
@@ -149,6 +149,38 @@ describe("the Updates page's service", () => {
     expect([...view.available, ...view.installed].filter((c) => c.prUrl !== undefined)).toEqual([]);
     for (const c of [...view.available, ...view.installed]) expect(c.related).toEqual([]);
     expect(JSON.stringify([...view.available, ...view.installed].map((c) => c.related))).not.toContain(remote);
+  });
+
+  /** The service with `read` in place of the read of the update's target. */
+  async function serviceReading(read: (...call: Parameters<Runner>) => ReturnType<Runner>) {
+    const run: Runner = (program, args, options) => (args.includes("@{u}^{commit}") ? read : runProcess)(program, args, options);
+    return new UpdatesService({ root, stateDir: await tempDir(), run, node: "n", launch: async () => {} });
+  }
+
+  it("counts and lists up to the commit it read first when the tracked ref moves", async () => {
+    const still = await (await service()).view();
+    const tip = await git(root, "rev-parse", "origin/main");
+    let moved = 0;
+    const svc = await serviceReading(async (...call) => {
+      const result = await runProcess(...call);
+      await git(root, "update-ref", "refs/remotes/origin/main", `${tip}~2`);
+      moved += 1;
+      return result;
+    });
+    try {
+      const view = await svc.view();
+      expect(moved).toBe(1);
+      expect(view.behind).toBe(4);
+      expect(view.available).toEqual(still.available);
+      expect(view.unlisted).toBe(1);
+    } finally {
+      await git(root, "update-ref", "refs/remotes/origin/main", tip);
+    }
+  });
+
+  it("gives no view when the target cannot be read", async () => {
+    const svc = await serviceReading(async () => ({ code: 128, stdout: "", stderr: "fatal: bad object\n" }));
+    await expect(svc.view()).rejects.toThrow("fatal: bad object");
   });
 
   /** The view with the clone's origin set to `origin`, put back to the local remote afterwards. */

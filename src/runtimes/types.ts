@@ -190,6 +190,8 @@ export interface SandboxPolicy {
   readonly outsideCommands: readonly string[];
   /** The session refuses to start when the sandbox cannot run. */
   readonly failIfUnavailable: boolean;
+  /** The port of the session's egress proxy on 127.0.0.1; set only for a runtime with `egressProxy`. Nothing sets it until klyro-sh/klyro#838. */
+  readonly egressPort?: number;
 }
 
 /**
@@ -232,6 +234,8 @@ export interface RuntimeSecurity {
   render(policy: SecurityPolicy): Record<string, unknown>;
   /** Set where the sandbox holds the deny rules too: no worker starts without it, whatever `sessions.sandbox.whenUnavailable` says. */
   readonly sandboxRequired?: boolean;
+  /** Set where the runtime can send its sandbox's network to a proxy on a local port. Without it, `render` throws on a policy with `egressPort`. */
+  readonly egressProxy?: true;
   /** Whether this runtime can get the OS sandbox here. */
   sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
 }

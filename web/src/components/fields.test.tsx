@@ -29,14 +29,14 @@ describe("labels and wrappers", () => {
     );
     const cases: Array<[string, string, string, string]> = [
       ["Name", "INPUT", "k-input", "one"],
-      ["Pick", "SELECT", "k-input", "two"],
+      ["Pick", "SELECT", "k-input k-select", "two"],
       ["Agree", "INPUT", "k-checkbox", "three"],
       ["Enabled", "INPUT", "k-toggle", "four"],
     ];
     for (const [label, tag, cls, extra] of cases) {
       const control = screen.getByLabelText(label);
       expect(control.tagName).toBe(tag);
-      expect(control.classList.contains(cls)).toBe(true);
+      expect([...control.classList]).toEqual(cls.split(" "));
       const wrapper = control.closest(".k-field");
       expect(wrapper?.className).toBe(`k-field ${extra}`);
     }

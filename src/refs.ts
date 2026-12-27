@@ -22,6 +22,7 @@ export type ProviderId = (typeof PROVIDER_IDS)[number];
 /** The id of each provider that can hold tickets. */
 export const TRACKER_IDS = [...PROVIDER_IDS, "linear"] as const;
 export type TrackerId = (typeof TRACKER_IDS)[number];
+const TRACKER_NAMES: Readonly<Record<TrackerId, string>> = { github: "GitHub", linear: "Linear" };
 
 /** A ticket: an issue, for GitHub. */
 export interface TicketRef {
@@ -84,9 +85,19 @@ export function parseRepoText(text: string): string {
   return repo;
 }
 
+/** The tracker a ref's text belongs to, by its prefix alone. */
+function trackerOf(text: string): TrackerId {
+  return text.startsWith("linear:") ? "linear" : "github";
+}
+
+/** The name, for a person, of the tracker a ref's text belongs to. It does not parse the text, which may be no ticket, such as the triage session's. */
+export function trackerName(text: string): string {
+  return TRACKER_NAMES[trackerOf(text)];
+}
+
 /** Reads an explicit Linear key, a GitHub owner/repo#123 key or a GitHub issue link. */
 export function parseTicketRef(text: string): TicketRef {
-  if (text.startsWith("linear:")) return { kind: "ticket", provider: "linear", key: linearRefs.parseTicket(text) };
+  if (trackerOf(text) === "linear") return { kind: "ticket", provider: "linear", key: linearRefs.parseTicket(text) };
   return { kind: "ticket", provider: "github", key: githubRefs.parseTicket(text) };
 }
 

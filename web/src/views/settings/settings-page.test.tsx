@@ -3,7 +3,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RolesView, SettingsView } from "../../../../src/web/shared";
-import type { ConfigField, RemoteView } from "../../../../src/web/shared-admin";
+import type { ConfigField, ConfigView, RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { areaOf, AREAS, settingHref, SHOWN_ONLY } from "./areas";
@@ -559,15 +559,84 @@ describe("Settings links and search", () => {
     changedNothing();
   });
 
-  it("opens Config file for a result with no area, and focuses its tab", async () => {
+  it("opens the part Config file of General for a result with no area, and focuses its line", async () => {
     await open("/settings");
     type("runtimes");
     const link = within(results()).getByRole("link", { name: settingLabel("runtimes") });
     expect(link.getAttribute("href")).toBe("/settings?section=advanced");
-    expect(within(link.closest("li")!).getByText("Config file")).toBeTruthy();
+    expect(within(link.closest("li")!).getByText("General")).toBeTruthy();
     fireEvent.click(link);
-    expect(section()).toBe("Config file");
-    expect(focused()).toBe(sectionTab("Config file"));
+    expectPart();
+    // Again, once the owner closed it and went elsewhere.
+    part().open = false;
+    act(() => search().focus());
+    type("runtimes");
+    fireEvent.click(within(results()).getByRole("link", { name: settingLabel("runtimes") }));
+    expectPart(2);
+    changedNothing();
+  });
+
+  const part = () => screen.getByText("Config file", { selector: "summary" }).parentElement as HTMLDetailsElement;
+  /** General shows with the part open, scrolled to and focused, and the file in it closed. */
+  const expectPart = (times = 1) => {
+    expect(section()).toBe("General");
+    expect(part().open).toBe(true);
+    expect([...part().querySelectorAll("details")].map((d) => d.open)).toEqual([false, false]);
+    expect(focused()).toBe(part().querySelector("summary"));
+    expect(scrolled.mock.contexts).toEqual(Array.from({ length: times }, () => part().querySelector("summary")));
+    expect(scrolled).toHaveBeenLastCalledWith({ block: "center" });
+  };
+
+  it("opens the part Config file at its old address, and with Back to it", async () => {
+    await open(settingHref("runtimes"));
+    expectPart();
+    fireEvent.click(sectionTab("Roles"));
+    act(() => (focused() as HTMLElement).blur());
+    history.replaceState(null, "", "/settings?section=advanced");
+    act(() => void dispatchEvent(new PopStateEvent("popstate")));
+    expectPart(2);
+    changedNothing();
+  });
+
+  describe("the part Config file before the config is read", () => {
+    async function openHeld() {
+      let settle: (answer: ConfigView | Promise<never>) => void = () => {};
+      const held = new Promise<ConfigView>((resolve) => (settle = resolve));
+      routes["GET /api/admin/config"] = () => held;
+      at("/settings?section=advanced");
+      render(<App />);
+      await screen.findByLabelText("klyro-lookup Model");
+      expect(section()).toBe("General");
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(focused()).toBe(document.body);
+      return (answer: ConfigView | Promise<never>) => act(async () => settle(answer));
+    }
+
+    it("is scrolled to after the answer, once the rows above it are there", async () => {
+      const settle = await openHeld();
+      scrolled.mockImplementation(() => expect(document.querySelector('[data-setting="runner.intervalMinutes"]')).not.toBeNull());
+      await settle(configView());
+      expectPart();
+      changedNothing();
+    });
+
+    it("is scrolled to once the read failed", async () => {
+      const settle = await openHeld();
+      await settle(Promise.reject(new Error("config.json is broken")));
+      await screen.findByText("Could not load the settings");
+      expect(part().open).toBe(true);
+      expect(focused()).toBe(part().querySelector("summary"));
+      expect(scrolled).toHaveBeenCalledOnce();
+    });
+
+    it("is left alone after the owner did something", async () => {
+      const settle = await openHeld();
+      fireEvent.wheel(document.body);
+      await settle(configView());
+      expect(part().open).toBe(false);
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(focused()).toBe(document.body);
+    });
   });
 
   it("opens General at the Linear mapping's own address, and focuses its row", async () => {
@@ -625,7 +694,6 @@ describe("Settings tabs", () => {
     ["Safety", "safety"],
     ["Housekeeping", "housekeeping"],
     ["Access", "access"],
-    ["Config file", "advanced"],
     ["History", "history"],
   ] as const;
   let confirm: ReturnType<typeof vi.fn>;
@@ -669,7 +737,7 @@ describe("Settings tabs", () => {
     expect(confirm).not.toHaveBeenCalled();
   };
 
-  it.each(TABS)("shows the eight tabs in order, and %s at ?section=%s", async (name, id) => {
+  it.each(TABS)("shows the seven tabs in order, and %s at ?section=%s", async (name, id) => {
     await open(`/settings?section=${id}`);
     expect(within(list()).getAllByRole("tab").map((t) => t.textContent)).toEqual(TABS.map(([label]) => label));
     expectOpen(name);
@@ -742,7 +810,7 @@ describe("Settings tabs", () => {
     await open("/settings");
     const names = new Set<string>(TABS.map(([name]) => name));
     const headings = [...document.querySelectorAll<HTMLElement>(".settings-body h2")];
-    expect(headings.filter((h) => h.classList.contains("k-sr-only")).map((h) => h.textContent)).toEqual(["General", "Roles", "Tracks", "Safety", "Housekeeping", "Config file", "History"]);
+    expect(headings.filter((h) => h.classList.contains("k-sr-only")).map((h) => h.textContent)).toEqual(["General", "Roles", "Tracks", "Safety", "Housekeeping", "History"]);
     const others = headings.filter((h) => !h.classList.contains("k-sr-only")).map((h) => h.textContent ?? "");
     expect(others).toEqual(expect.arrayContaining(["Passkey", "Remote access", "Access settings"]));
     expect(others.filter((name) => names.has(name))).toEqual([]);

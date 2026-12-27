@@ -6,6 +6,7 @@ import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
+import { resolveUpdateTarget } from "./release.js";
 import { firstLine, PREVIOUS_DIR, short, UpdateError } from "./update.js";
 import type { Assert, Matches } from "./web/schema-checks.js";
 import { AUTO_OUTCOMES, AUTO_TICK_MINUTES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
@@ -238,7 +239,7 @@ type Decision =
 /**
  * Decides one tick: an outcome, or the commit to update to. It checks, in order, for an update
  * already running, a blocked clone, a failed fetch, a clone that is current with its upstream and
- * files left in .klyro-previous/, and then reads the commit @{u} points at.
+ * files left in .klyro-previous/, and then reads the commit an update moves to.
  */
 async function decide(deps: AutoUpdateDeps): Promise<Decision> {
   const alive = deps.alive;
@@ -261,9 +262,9 @@ async function decide(deps: AutoUpdateDeps): Promise<Decision> {
   if ((await readdir(previous).catch(() => [])).length > 0) {
     return { kind: "outcome", outcome: "skipped", message: `${previous} holds what an interrupted update left; see README "Update"` };
   }
-  const target = await deps.run("git", ["-C", deps.root, "rev-parse", "@{u}"], { timeoutMs: 30_000 });
-  if (target.code !== 0) return { kind: "outcome", outcome: "skipped", message: `could not read ${upstream}: ${firstLine(target.stderr)}` };
-  return { kind: "target", target: target.stdout.trim() };
+  const target = await resolveUpdateTarget({ root: deps.root, run: deps.run, env: process.env, timeoutMs: 30_000 });
+  if (target.kind === "unavailable") return { kind: "outcome", outcome: "skipped", message: `could not read ${upstream}: ${target.reason}` };
+  return { kind: "target", target: target.commit };
 }
 
 /** Whether status.json holds a run that started at or after `since`, or an update is running now. */
