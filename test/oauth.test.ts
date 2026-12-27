@@ -40,12 +40,12 @@ async function world() {
   const file = join(s.dir, "identity", "oauth.json");
   const resource = `${s.origin}/mcp`;
 
-  /** A request as sent, with any Host, method and body. */
+  /** A request as sent, with any Host, method and body, on a connection of its own: a kept one may be closed by `restart` just as the next request takes it. */
   const raw = (method: string, path: string, headers: Changes = {}, body?: string) =>
     new Promise<{ status: number; text: string; body: Json; headers: Record<string, string | string[] | undefined> }>((resolve, reject) => {
       const all = { Host: `localhost:${s.server.port}`, ...headers };
       const sent = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)) as Record<string, string>;
-      const req = request({ host: "127.0.0.1", port: s.server.port, path, method, headers: sent }, (res) => {
+      const req = request({ host: "127.0.0.1", port: s.server.port, path, method, headers: sent, agent: false }, (res) => {
         let text = "";
         res.on("data", (c) => (text += c));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, text, body: text.startsWith("{") ? (JSON.parse(text) as Json) : {}, headers: res.headers }));
