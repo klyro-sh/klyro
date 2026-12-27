@@ -7,6 +7,11 @@ import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 /** An empty lock file older than this was left by a holder that died before writing its pid. */
 export const EMPTY_LOCK_STALE_MS = 10_000;
 
+/**
+ * The lock was not free in time. `holder` is who the caller waited for last:
+ * the lock's own holder or, while another process takes a dead lock over, that
+ * process, since it is the one to look at and the lock's holder is gone.
+ */
 export class LockTimeoutError extends Error {
   constructor(file: string, holder: string) {
     super(`another klyro (${holder}) still holds ${file}; try again when it finishes`);
