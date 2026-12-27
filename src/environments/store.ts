@@ -72,6 +72,9 @@ function without<T>(record: Readonly<Record<string, T>>, key: string): Record<st
   return Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 }
 
+/** A binding as the file holds it, its signature not checked yet. */
+type StoredBinding = BindingTarget & { readonly environment: string | null; readonly at?: string; readonly signature?: unknown };
+
 const describe = ({ kind, target }: BindingTarget): string => `${kind} ${target}`;
 
 const noEnvironment = (name: string): Refusal => new Refusal(`no environment is named ${name}; \`klyro env list\` prints the names`);
@@ -238,19 +241,19 @@ export class EnvironmentStore {
     if (why !== undefined) throw new SignatureError(`${why}; nothing was changed`);
   }
 
-  private bindings(file: EnvironmentsFile): (BindingTarget & { readonly environment: string | null; readonly at?: string; readonly signature?: unknown })[] {
+  private bindings(file: EnvironmentsFile): StoredBinding[] {
     return [
       ...Object.entries(file.tracks).map(([target, stored]) => ({ kind: "track" as const, target, ...stored })),
       ...Object.entries(file.repos).map(([target, stored]) => ({ kind: "repo" as const, target, ...stored })),
     ];
   }
 
-  private bindingOf(file: EnvironmentsFile, { kind, target }: BindingTarget) {
+  private bindingOf(file: EnvironmentsFile, { kind, target }: BindingTarget): StoredBinding | undefined {
     return this.bindings(file).find((binding) => binding.kind === kind && binding.target === target);
   }
 
   /** Why a binding does not count; undefined when it does, also for none on purpose. */
-  private async bindingProblem(file: EnvironmentsFile, { kind, target, environment, at = "", signature }: ReturnType<EnvironmentStore["bindings"]>[number]): Promise<string | undefined> {
+  private async bindingProblem(file: EnvironmentsFile, { kind, target, environment, at = "", signature }: StoredBinding): Promise<string | undefined> {
     if (environment === null) return undefined;
     const why = whyNot(await checkSignedEnvironmentBinding({ kind, target, environment, at, signature }, this.deps.passkeys));
     if (why !== undefined) return why;
