@@ -3457,8 +3457,12 @@ describe("the playbooks on recording a wait (#350)", () => {
   it("tells the manager when a ticket wait is reported, and that a message would end it", async () => {
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     const line = manager.split("\n").find((l) => l.startsWith("- **A worker that must wait for another ticket**")) ?? "";
-    expect(line).toContain(`After ${TICKET_SLEEP_MS / (60 * 60_000)} hours it is reported once as \`worker-idle\`, but the wait still stands`);
-    expect(line).toContain("send the worker nothing, since any message ends the wait");
+    expect(line).toContain(`After ${TICKET_SLEEP_MS / (60 * 60_000)} hours it is reported as \`worker-idle\`, with the usual reminder, but the wait still stands`);
+    expect(line).toContain("when that ticket still moves, send the worker nothing, since any message ends the wait");
+    expect(line).toContain("When nothing moves that ticket, get it moving or give the worker its next step.");
+    // Where a manager looks the event up, the exception is named too.
+    expect(manager.split("\n").find((l) => l.startsWith("| `worker-idle` |"))).toContain("not when it waits for another ticket");
+    expect(manager).toContain("(`worker-idle`, but for a wait on another ticket, above)");
   });
 
   it("has the worker record what it waits on, listed in the klyro skill's command table and in SPEC.md", async () => {
