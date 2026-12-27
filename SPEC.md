@@ -783,7 +783,7 @@ These rules hold across the whole section.
 | Ticket | Implements |
 | --- | --- |
 | klyro-sh/klyro#323 | [The secret store](#the-secret-store) with SOPS and age, `klyro secret set`, and the shortest value it takes in [Redaction and leak detection](#redaction-and-leak-detection) |
-| klyro-sh/klyro#832 | `klyro secret rotate-key`: a new age key for [The secret store](#the-secret-store) |
+| klyro-sh/klyro#832 | [The secret store](#the-secret-store): `klyro secret rotate-key`, which replaces its age key |
 | klyro-sh/klyro#324 | [Environments](#environments): their entries, bindings and signatures |
 | klyro-sh/klyro#325 | [The egress proxy](#the-egress-proxy): its filter |
 | klyro-sh/klyro#839 | [The egress proxy](#the-egress-proxy): the process that runs one instance per session from its session file, and its log |
@@ -797,7 +797,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
-| klyro-sh/klyro#335 | A contract test suite that every store of [The secret store](#the-secret-store) passes, and an in-memory store for other tests |
+| klyro-sh/klyro#335 | [The secret store](#the-secret-store): the contract test suite that every store passes (`test/secret-store-contract.ts`), and an in-memory store for other tests (`test/fake-secret-store.ts`) |
 | klyro-sh/klyro#336 | Tests with a hostile worker against every heading, from [The secret store](#the-secret-store) to [Audit](#audit), and what they add to [Known limits](#known-limits) |
 | klyro-sh/klyro#337 | The owner's documentation of the whole section, from [The secret store](#the-secret-store) to [Known limits](#known-limits), once the feature ships |
 
@@ -807,15 +807,25 @@ A secret store keeps the values, each under a name. It is an interface with a re
 
 It is built (`src/secret-store/`). Nothing reads a value from it yet: the proxy and the broker will.
 
-- **The commands.** `klyro secret set <name>` stores a value or replaces one, `klyro secret list` prints the names, and `klyro secret rm <name>` removes one. `set` asks at a prompt that shows nothing, or reads standard input when it is not a terminal. Only the owner runs them: the command itself, the guard and the workers' deny rules each refuse a Klyro session.
+- **The commands.** `klyro secret set <name>` stores a value or replaces one, `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them. `set` asks at a prompt that shows nothing, or reads standard input when it is not a terminal. Only the owner runs them: the command itself, the guard and the workers' deny rules each refuse a Klyro session.
 - **Names and values.** A name matches `^[a-z][a-z0-9-]{0,62}$`, since it becomes part of a placeholder. A value is one line of printable ASCII, 12 to 8192 characters, with no space at either end; one line end after it is dropped. A refusal names the rule, never the value or its length. It does not repeat a bad name, an unknown option or an extra argument either, since the owner may have typed the value there.
 - **SOPS with age is the first store:** one encrypted file, `secrets.sops.json` in Klyro's config folder, with mode 0600. SOPS encrypts values, not names, so whoever reads the file or a backup of it reads the names. `list` needs no key and does not check the file's integrity; every read of a value does.
 - **Writing.** Klyro decrypts into memory, changes the values there and pipes them to `sops encrypt`. Before the result replaces the file, Klyro checks that every value is encrypted, that the names are the expected ones, that its own age key is the only key, and that the result decrypts to what was written. If a check fails, the old file stays. A store file that does not pass the same checks is refused, and nothing is changed.
 - **The age key** is an X25519 key `age-keygen` makes at the first `klyro secret set`, also with a release of age that makes post-quantum keys by default. It is in the login keychain on macOS and in the Secret Service on Linux, under the service `klyro-secret-store` with its public recipient as the account, and never in a plain file, not even as a fallback. SOPS reads it itself, through `SOPS_AGE_KEY_CMD`. A Linux machine without a Secret Service or `secret-tool` is refused, and so is any other platform.
 - **A missing key and a locked keychain are told apart.** When the keychain gives no clear answer, Klyro says to unlock it and changes nothing. When the key of an existing file is not there, Klyro says how to start over, and never makes a second key by itself.
+- **Rotating the key.** `klyro secret rotate-key` replaces the age key; names and values stay the same. It works in this order, under the store's lock:
+  1. It decrypts the values with the old key.
+  2. It makes a new key, stores it in the keychain under its own recipient, reads it back and, on macOS, flushes the login keychain and its folder to the disk.
+  3. It encrypts the values to the new key, with the checks of "Writing", replaces the store file and flushes the config folder to the disk.
+  4. It reads the store file again: the file names the new key, the keychain has it, and the file decrypts with it to the same names and values.
+  5. Only then it removes the old key, and looks it up to see that it is gone.
+- **When a rotation fails.** While the file still names the old key, the new one is removed and nothing changed. If the keychain has lost the new key at step 4, the values are encrypted to the old key again. If Klyro cannot make sure at step 4 that the new key opens the file, it removes neither key and says so. If the old key may still be there after step 5, the command says how to remove it. In the last two cases it ends with an error, since the rotation is not finished.
+- **When a rotation is stopped.** At any point, the store file has its key in the keychain. A stop before the file is replaced can leave a new key that opens nothing; a stop after it leaves the old key, which still opens old copies of the file. The next rotation removes the key then in use, not a left one.
+- **Removing a key that was left.** First run `klyro secret rotate-key` until it ends without an error. Then list the entries of the service `klyro-secret-store`: in Keychain Access on macOS, by a search for that name; on Linux with `secret-tool search --all service klyro-secret-store`, which also prints the keys, so not where others can see the screen. **Keep the entry whose account is the `recipient` in `secrets.sops.json`: without it every secret is lost.** Remove any other one with `security delete-generic-password -s klyro-secret-store -a <account> ~/Library/Keychains/login.keychain-db` on macOS, or `secret-tool clear service klyro-secret-store account <account>` on Linux, always with the account.
+- **What a rotation does not do.** Whoever has the old key and an old copy of the file can still read the old values, so after a leak the secrets themselves need replacing too. A power loss at the wrong moment can still cost the new key, and with it every value, where Klyro cannot flush the keychain: on Linux, whose Secret Service keeps its own file, and on a disk that does not keep what was flushed.
 - **The programs.** SOPS 3.10.0 or newer, `age-keygen` and, on Linux, `secret-tool` run only from folders no session can write. A value or the key reaches them on standard input, never in an argument or the environment, and their own error text is never printed. SOPS gets an environment Klyro builds from nothing, a new, empty folder in the config folder as its home and working folder, and `--config /dev/null`, so that no key file, `SOPS_*` variable or `.sops.yaml` of the machine changes who can decrypt, or what is encrypted.
 - **Kept from sessions.** The deny rules close the whole config folder to every session, so they cover the store file. No key file exists.
-- **Other stores,** such as OpenBao or Infisical, are named here only as examples of what the interface makes possible.
+- **Other stores,** such as OpenBao or Infisical, are named here only as examples of what the interface makes possible. `test/secret-store-contract.ts` is what every store passes, the rotation of its key included.
 
 ### Environments
 

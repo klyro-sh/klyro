@@ -76,9 +76,9 @@ const RUNS: Readonly<Record<SecretStoreId, readonly [Run, ...Run[]]>> = {
 };
 
 describe("the secret store contract", () => {
-  it("has 8 cases with distinct names", () => {
-    expect(SECRET_STORE_CASES).toHaveLength(8);
-    expect(new Set(SECRET_STORE_CASES.map((c) => c.name)).size).toBe(8);
+  it("has 9 cases with distinct names", () => {
+    expect(SECRET_STORE_CASES).toHaveLength(9);
+    expect(new Set(SECRET_STORE_CASES.map((c) => c.name)).size).toBe(9);
   });
 });
 
@@ -170,6 +170,16 @@ class ReadsNothing extends FakeSecretStore {
   }
 }
 
+/** Loses the last value when the key is rotated. */
+class RotationLosesValue extends FakeSecretStore {
+  override async rotateKey() {
+    const rotation = await super.rotateKey();
+    const last = [...this.data.values.keys()].at(-1);
+    if (last !== undefined) this.data.values.delete(last);
+    return rotation;
+  }
+}
+
 describe("FakeSecretStore with the network off", () => {
   beforeAll(() => {
     vi.stubGlobal("fetch", () => {
@@ -200,6 +210,7 @@ describe("FakeSecretStore with the network off", () => {
       { broken: "writes all back without a lock", Store: NoLock, fails: "writes at the same time" },
       { broken: "puts the failing part's text into the cause", Store: TextInCause, fails: "failures" },
       { broken: "read gives undefined while its part fails", Store: ReadsNothing, fails: "failures" },
+      { broken: "loses a value when the key is rotated", Store: RotationLosesValue, fails: "rotating the key" },
     ];
     for (const { broken, Store, fails } of mutations) {
       it(`${broken}: "${fails}" fails`, async () => {

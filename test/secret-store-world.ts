@@ -95,12 +95,14 @@ export const REAL = ((): { readonly path?: string; readonly why: string } => {
   }
 })();
 
-/** A `secret-tool` that keeps its one key in a file of the test's: the key command SOPS starts. */
+/** The real tools, with a `secret-tool` that keeps one file per account in the folder `keys`. */
 export async function realWorld(run: Runner = runProcess) {
   const root = await tempDir();
   const tool = join(root, "secret-tool");
-  const key = join(root, "test-key");
-  await writeFile(tool, `#!/bin/sh\ncase "$1" in\n  store) cat > '${key}' ;;\n  lookup) [ -f '${key}' ] || exit 1; cat '${key}' ;;\n  search) [ ! -f '${key}' ] || echo found ;;\nesac\n`);
+  const keys = join(root, "keys");
+  await mkdir(keys);
+  // The account is the last word of every call.
+  await writeFile(tool, `#!/bin/sh\nfor account; do :; done\nkey='${keys}'/"$account"\ncase "$1" in\n  store) cat > "$key" ;;\n  lookup) [ -f "$key" ] || exit 1; cat "$key" ;;\n  search) [ ! -f "$key" ] || echo found ;;\n  clear) rm -f "$key" ;;\nesac\n`);
   await chmod(tool, 0o755);
-  return world({ platform: "linux", run, env: { PATH: [root, REAL.path, "/usr/bin", "/bin"].join(delimiter) } });
+  return { ...(await world({ platform: "linux", run, env: { PATH: [root, REAL.path, "/usr/bin", "/bin"].join(delimiter) } })), keys };
 }

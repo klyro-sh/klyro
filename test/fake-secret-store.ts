@@ -1,9 +1,11 @@
 import { Refusal } from "../src/refusal.js";
-import { checkSecretName, checkSecretValue, type SecretStore } from "../src/secret-store/store.js";
+import { checkSecretName, checkSecretValue, type KeyRotation, type SecretStore } from "../src/secret-store/store.js";
 
 /** What the instances of one FakeSecretStore share. */
 export class FakeSecretData {
   readonly values = new Map<string, string>();
+  /** How many keys the store had: the first write makes one, and each rotation another. */
+  keys = 0;
   /** What the part behind the store says while it fails; undefined while it works. */
   failure: string | undefined;
 }
@@ -33,6 +35,7 @@ export class FakeSecretStore implements SecretStore {
     this.checkPart();
     const replaced = this.data.values.has(name);
     this.data.values.set(name, value);
+    this.data.keys ||= 1;
     return { replaced };
   }
 
@@ -40,6 +43,13 @@ export class FakeSecretStore implements SecretStore {
     checkSecretName(name);
     this.checkPart();
     return this.data.values.delete(name);
+  }
+
+  async rotateKey(): Promise<KeyRotation> {
+    if (this.data.keys === 0) return { state: "empty" };
+    this.checkPart();
+    this.data.keys += 1;
+    return { state: "rotated" };
   }
 
   /** Refuses while the part behind the store fails, without what it said. */

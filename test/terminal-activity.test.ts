@@ -144,6 +144,7 @@ const SAMPLES: readonly Sample[] = [
   bare("passkey remove"),
   onId("secret set", "openai"),
   onId("secret rm", "openai"),
+  bare("secret rotate-key"),
   bare("identity code"),
   bare("identity reset"),
   onId("identity clients revoke", "client-1"),

@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
-import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { flushToDisk, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "../runtime-command.js";
 import { AGE_PRIVATE_KEY, cannotTell, type Keychain, KEYCHAIN_TIMEOUT_MS, openKeychain } from "./keychain.js";
-import { checkSecretName, checkSecretValue, isSecretValue, SECRET_NAME, type SecretStore } from "./store.js";
+import { checkSecretName, checkSecretValue, isSecretValue, type KeyRotation, SECRET_NAME, type SecretStore } from "./store.js";
 
 /**
  * The first secret store (SPEC "The secret store"): one file SOPS encrypts to
@@ -88,6 +88,9 @@ function parseStore(text: string): StoreFile | undefined {
 
 const sameNames = (a: readonly string[], b: Iterable<string>): boolean => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
+const sameValues = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean =>
+  sameNames([...a.keys()], b.keys()) && [...b].every(([name, value]) => a.get(name) === value);
+
 /** Whether a value is in the text, as it is or as JSON writes it. */
 function holdsValue(text: string, values: Iterable<string>): boolean {
   // Written again, the text has one spelling: SOPS may write a character as an escape.
@@ -150,6 +153,66 @@ export class SopsAgeStore implements SecretStore {
       await this.save(tools, current.recipient, values);
       return true;
     });
+  }
+
+  /**
+   * The old key is removed last, once the file on the disk was read again and
+   * decrypted with the new one. So a stop at any point leaves a store file
+   * whose key is in the keychain.
+   */
+  async rotateKey(): Promise<KeyRotation> {
+    return this.locked(async () => {
+      const old = await this.current();
+      if (old === undefined) return { state: "empty" };
+      const tools = await this.tools();
+      const values = await this.open(tools, old);
+      const recipient = await this.makeKey(tools, old.recipient);
+      await this.saveToNewKey(tools, { old: old.recipient, recipient }, values);
+      const kept = await this.confirmNewKey(tools, recipient, values).catch(() => "unknown" as const);
+      if (kept === "missing" && (await this.putBack(tools, old.recipient, values))) {
+        throw new Refusal("The key was not rotated: the keychain did not keep the new key. The secrets are the same.");
+      }
+      if (kept !== "confirmed") return { state: "unconfirmed" };
+      // The look-up alone decides, whatever the removal said.
+      await tools.keychain.remove(old.recipient).catch(() => {});
+      const left = await tools.keychain.find(old.recipient).catch(() => undefined);
+      return left?.state === "missing" ? { state: "rotated" } : { state: "old-key-left", how: tools.keychain.removeCommand(old.recipient) };
+    });
+  }
+
+  /** Saves the values to the new key. When that fails, the new key goes again, but only while the file still names the old one. */
+  private async saveToNewKey(tools: Tools, keys: { readonly old: string; readonly recipient: string }, values: ReadonlyMap<string, string>): Promise<void> {
+    try {
+      await this.save(tools, keys.recipient, values);
+    } catch (error) {
+      const now = await this.current().catch(() => undefined);
+      // The file was replaced, and only what came after it failed.
+      if (now?.recipient === keys.recipient) return;
+      if (now?.recipient === keys.old) await tools.keychain.remove(keys.recipient).catch(() => {});
+      throw error;
+    }
+  }
+
+  /** Whether the store file, once it is on the disk, opens with the new key to these values. Any error means that nobody can tell. */
+  private async confirmNewKey(tools: Tools, recipient: string, values: ReadonlyMap<string, string>): Promise<"confirmed" | "missing" | "unknown"> {
+    // Else a power loss could bring the old file back once its key is gone.
+    await flushToDisk(this.deps.configDir);
+    if ((await this.current())?.recipient !== recipient) return "unknown";
+    const { state } = await tools.keychain.find(recipient);
+    if (state !== "found") return state;
+    const back = await this.decrypt(tools, this.file, recipient);
+    return back !== undefined && sameValues(back, values) ? "confirmed" : "unknown";
+  }
+
+  /** Encrypts the values to the old key again; whether that worked. */
+  private async putBack(tools: Tools, recipient: string, values: ReadonlyMap<string, string>): Promise<boolean> {
+    try {
+      await this.save(tools, recipient, values);
+      await flushToDisk(this.deps.configDir);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async locked<T>(work: () => Promise<T>): Promise<T> {
@@ -247,8 +310,12 @@ export class SopsAgeStore implements SecretStore {
     return this.isolated(tools.sops, ["--config", "/dev/null", ...args], tools.path, options);
   }
 
-  /** Makes the age key and puts it in the keychain; returns its recipient once it was read back. */
-  private async makeKey({ path, roots, keychain }: Tools): Promise<string> {
+  /**
+   * Makes an age key and puts it in the keychain; returns its recipient once
+   * it was read back. With `old`, the recipient in use, the new key replaces
+   * that one: it must differ, reach the disk, and not stay after a failure.
+   */
+  private async makeKey({ path, roots, keychain }: Tools, old?: string): Promise<string> {
     const keygen = await this.program("age-keygen", path, roots, "Install age, such as with `brew install age`");
     // Newer releases of age make a post-quantum key unless asked not to; older ones do not know the flag and make an X25519 key.
     const classic = await this.isolated(keygen, ["-pq=false"], path);
@@ -257,11 +324,22 @@ export class SopsAgeStore implements SecretStore {
     const key = lines.find((line) => AGE_PRIVATE_KEY.test(line));
     const recipient = lines.map((line) => line.replace(/^# public key: /, "")).find((line) => RECIPIENT.test(line));
     if (code !== 0 || key === undefined || recipient === undefined) throw new Refusal("age-keygen did not make a key; nothing was stored");
+    if (recipient === old) throw new Refusal("age-keygen made no new key, but named the one in use; nothing was changed");
+    try {
+      await this.keepKey(keychain, recipient, key);
+      if (old !== undefined) await keychain.flush();
+    } catch (error) {
+      if (old !== undefined) await keychain.remove(recipient).catch(() => {});
+      throw error;
+    }
+    return recipient;
+  }
+
+  private async keepKey(keychain: Keychain, recipient: string, key: string): Promise<void> {
     await keychain.store(recipient, key);
     const back = await keychain.find(recipient);
     if (back.state === "unknown") throw cannotTell();
     if (back.state === "missing" || back.key !== key) throw new Refusal("the keychain did not keep the key of the secret store; nothing was stored");
-    return recipient;
   }
 
   /** The values of the store file, once its key is known to be there. */
@@ -293,7 +371,7 @@ export class SopsAgeStore implements SecretStore {
     try {
       await writeFileAtomic(candidate, text);
       const back = await this.decrypt(tools, candidate, recipient);
-      if (back === undefined || !sameNames([...back.keys()], values.keys()) || [...values].some(([name, value]) => back.get(name) !== value)) throw failed();
+      if (back === undefined || !sameValues(back, values)) throw failed();
       await writeFileAtomic(this.file, text);
     } finally {
       await rm(candidate, { force: true });

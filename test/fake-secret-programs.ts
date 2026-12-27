@@ -152,7 +152,8 @@ export class FakeSecretPrograms {
         this.entries.set(id, input!);
         return {};
       case "lookup":
-        return key === undefined ? { code: 1 } : { stdout: key };
+        // The runner's own text, as `runProcess` gives it for a program that fails and says nothing.
+        return key === undefined ? { code: 1, stderr: `Command failed: secret-tool ${args.join(" ")}\n` } : { stdout: key };
       case "search":
         return key === undefined ? {} : { stdout: `[/1]\nsecret = ${key}\n` };
       default:

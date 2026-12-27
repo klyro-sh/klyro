@@ -13,7 +13,22 @@ export interface SecretStore {
   write(name: string, value: string): Promise<{ readonly replaced: boolean }>;
   /** Whether there was one to remove. */
   delete(name: string): Promise<boolean>;
+  /**
+   * Replaces the key that opens the store; names and values stay the same.
+   * It rejects when the store stays on the key it had.
+   */
+  rotateKey(): Promise<KeyRotation>;
 }
+
+/** How a rotation of the store's key ended. */
+export type KeyRotation =
+  /** Nothing was ever stored, so there is no key. */
+  | { readonly state: "empty" }
+  | { readonly state: "rotated" }
+  /** Rotated, but the old key may still be there; `how` is the command that removes it by hand. */
+  | { readonly state: "old-key-left"; readonly how: string }
+  /** The store could not make sure that the new key opens it, and removed no key. */
+  | { readonly state: "unconfirmed" };
 
 /** A secret's name, which becomes part of a placeholder. */
 export const SECRET_NAME = /^[a-z][a-z0-9-]{0,62}$/;

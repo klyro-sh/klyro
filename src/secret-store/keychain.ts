@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Runner, RunResult } from "../exec.js";
+import { flushToDisk } from "../fsutil.js";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
 
@@ -35,8 +36,12 @@ export interface Keychain {
   find(recipient: string): Promise<KeyLookup>;
   /** Stores the key; the caller reads it back, since no exit code here proves that it is there. */
   store(recipient: string, key: string): Promise<void>;
-  /** Removes the entry; for the rotation of the key (klyro-sh/klyro#832). */
+  /** Removes the entry. */
   remove(recipient: string): Promise<void>;
+  /** Flushes the keychain to the disk where Klyro can: the Secret Service keeps a file of its own. */
+  flush(): Promise<void>;
+  /** The command the owner removes the entry with by hand. */
+  removeCommand(recipient: string): string;
   /** The command that prints the key, as SOPS splits it into words (`SOPS_AGE_KEY_CMD`). */
   readCommand(recipient: string): string;
 }
@@ -90,6 +95,12 @@ async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain
       const { code } = await security(["delete-generic-password", ...entry(recipient), file]);
       if (code !== 0 && code !== ITEM_NOT_FOUND) throw cannotTell();
     },
+    flush: async () => {
+      await flushToDisk(file);
+      // The keychain may replace its file, so the folder's names count too.
+      await flushToDisk(dirname(file));
+    },
+    removeCommand: (recipient) => ["security", "delete-generic-password", ...entry(recipient), "~/Library/Keychains/login.keychain-db"].join(" "),
     readCommand: (recipient) => [SECURITY, "find-generic-password", ...entry(recipient), "-w", quotedWord(file)].join(" "),
   };
 }
@@ -100,12 +111,15 @@ const NO_SERVICE = /org\.freedesktop\.secrets\b|ServiceUnknown|Could not connect
 export const NO_SECRET_SERVICE =
   "Klyro keeps the key of its secret store only in a Secret Service, such as GNOME Keyring or KWallet, and none can be reached. Start one in this login session and try again; nothing was changed";
 
+/** What the runner puts in the place of an empty standard error when a program fails (src/exec.ts); the program itself said nothing. */
+const NOTHING_SAID = /^Command failed: [^\n]*\n?$/;
+
 function secretService({ run, env }: KeychainDeps, program: string): Keychain {
   const entry = (recipient: string) => ["service", SERVICE, "account", recipient];
   const tool = async (args: readonly string[], input?: string): Promise<RunResult> => {
     const result = await run(program, args, { env, cwd: "/", timeoutMs: KEYCHAIN_TIMEOUT_MS, ...(input !== undefined ? { input } : {}) });
     if (result.code !== 0 && NO_SERVICE.test(result.stderr)) throw new Refusal(NO_SECRET_SERVICE);
-    return result;
+    return NOTHING_SAID.test(result.stderr) ? { ...result, stderr: "" } : result;
   };
   const silent = (result: RunResult) => result.stdout === "" && result.stderr === "";
   return {
@@ -127,6 +141,8 @@ function secretService({ run, env }: KeychainDeps, program: string): Keychain {
       const { code } = await tool(["clear", ...entry(recipient)]);
       if (code !== 0) throw cannotTell();
     },
+    flush: async () => {},
+    removeCommand: (recipient) => ["secret-tool", "clear", ...entry(recipient)].join(" "),
     readCommand: (recipient) => [quotedWord(program), "lookup", ...entry(recipient)].join(" "),
   };
 }

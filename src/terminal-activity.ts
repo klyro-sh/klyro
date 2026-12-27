@@ -126,6 +126,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "passkey remove": NO_SUBJECT,
   "secret set": onSecret,
   "secret rm": onSecret,
+  "secret rotate-key": NO_SUBJECT,
   "identity code": NO_SUBJECT,
   "identity reset": NO_SUBJECT,
   "identity clients revoke": onPlain,
