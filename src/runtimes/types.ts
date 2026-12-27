@@ -584,11 +584,11 @@ export interface RuntimeReadiness {
    */
   sessionSignInPlace?(stateDir: string): { readonly env: Readonly<Record<string, string>>; readonly folder: string };
   /**
-   * Only on a runtime whose own sign-in a variable moves: what the owner
-   * should know before they sign in from `env`, or undefined for nothing.
-   * Throws a `Refusal` when a sign-in there must not be made.
+   * Only on a runtime whose own sign-in a variable moves: throws a `Refusal`
+   * when none may be made from `env`, and otherwise returns what the owner
+   * should know before they sign in, or undefined for nothing.
    */
-  ownSignInNote?(env: Env, stateDir: string): string | undefined;
+  refuseOrNoteOwnSignIn?(env: Env, stateDir: string): string | undefined;
   /** The oldest version its sessions run on, as `x.y.z`, where they need a newer one than the probe asks for. */
   readonly minSessionVersion?: string;
   /**

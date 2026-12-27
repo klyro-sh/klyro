@@ -49,7 +49,7 @@ export async function signInPlan(deps: SignInDeps, config: KlyroConfig, id: stri
 type Place = Pick<SignInPlan, "env" | "folder" | "sentence">;
 
 function ownPlace(runtime: KnownRuntime, { env, paths }: SignInDeps): Place {
-  const note = runtime.ownSignInNote?.(env, paths.stateDir);
+  const note = runtime.refuseOrNoteOwnSignIn?.(env, paths.stateDir);
   return { env: {}, folder: null, sentence: `This signs you in to ${runtime.displayName}.${note === undefined ? "" : ` ${note}`}` };
 }
 

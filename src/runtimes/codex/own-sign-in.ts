@@ -7,12 +7,12 @@ import { safeText } from "../../text.js";
 import { codexHomeProblem } from "./sandbox.js";
 
 /**
- * What the owner should know before they run Codex's own sign-in with
- * `CODEX_HOME` set; undefined without it. Refuses a folder no deny rule can
- * name, and the one of Klyro's own Codex sessions, whose sign-in the owner's
- * must not replace.
+ * Refuses Codex's own sign-in where `CODEX_HOME` names a folder no deny rule
+ * can name, or the one of Klyro's own Codex sessions, whose sign-in the
+ * owner's must not replace. Otherwise returns what the owner should know
+ * before they sign in there; undefined without `CODEX_HOME`.
  */
-export function codexOwnSignInNote(env: Env, stateDir: string): string | undefined {
+export function refuseOrNoteCodexOwnSignIn(env: Env, stateDir: string): string | undefined {
   const folder = env.CODEX_HOME;
   if (!folder) return undefined;
   const problem = codexHomeProblem(env);
