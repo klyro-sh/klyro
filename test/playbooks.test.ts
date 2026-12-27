@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { commandStart, CREDENTIAL_TOOL_REASON, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
@@ -3453,6 +3454,13 @@ describe("the playbooks on a hook that asks for /compact", () => {
 });
 
 describe("the playbooks on recording a wait (#350)", () => {
+  it("tells the manager when a ticket wait is reported, and that a message would end it", async () => {
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const line = manager.split("\n").find((l) => l.startsWith("- **A worker that must wait for another ticket**")) ?? "";
+    expect(line).toContain(`After ${TICKET_SLEEP_MS / (60 * 60_000)} hours it is reported once as \`worker-idle\`, but the wait still stands`);
+    expect(line).toContain("send the worker nothing, since any message ends the wait");
+  });
+
   it("has the worker record what it waits on, listed in the klyro skill's command table and in SPEC.md", async () => {
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
     expect(worker).toContain("run `klyro worker waiting ci`, `review` or `compact`");
