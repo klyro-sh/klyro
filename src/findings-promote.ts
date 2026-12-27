@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Clock } from "./clock.js";
-import { allOrNone, FINDING_ID, FINDINGS_LOCK, type FindingStore, findingState, type LoggedFinding, notListed, promoteLockFile, refuseExpired, refuseFixed, refuseTaken, refuseUntakable } from "./findings.js";
+import { allOrNone, FINDING_ID, FINDING_ID_PATTERN, FINDINGS_LOCK, type FindingStore, findingState, type LoggedFinding, notListed, promoteLockFile, refuseExpired, refuseFixed, refuseTaken, refuseUntakable } from "./findings.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
@@ -26,7 +26,7 @@ const TITLE_CHARS = 80;
 /** The most findings one ticket is made from: with 20, the body stays under GitHub's 65,536 characters. */
 const MAX_FINDINGS = 20;
 /** A line at the start of the body that names a finding of the ticket. */
-const MARKER = new RegExp(`^<!-- klyro:finding (${FINDING_ID.source.slice(1, -1)}) -->$`);
+const MARKER = new RegExp(`^<!-- klyro:finding (${FINDING_ID_PATTERN}) -->$`);
 
 export function seenTimes(finding: LoggedFinding): string {
   return finding.seen.length === 1 ? "seen once" : `seen ${finding.seen.length} times`;
@@ -188,8 +188,13 @@ function refuseClosed(finding: LoggedFinding): void {
   if (promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${promoted.issue ?? promoted.track}`);
 }
 
-function refuseUnsafe({ id, what, file }: LoggedFinding): void {
-  if (hasUnsafeChar(what) || hasUnsafeChar(file)) {
+function holdsUnsafe({ what, file }: LoggedFinding): boolean {
+  return hasUnsafeChar(what) || hasUnsafeChar(file);
+}
+
+function refuseUnsafe(finding: LoggedFinding): void {
+  const { id } = finding;
+  if (holdsUnsafe(finding)) {
     throw new Error(`${id}'s text holds a control or hidden character, so it cannot be promoted; dismiss it with klyro finding dismiss ${id} --reason '…' and open the ticket by hand`);
   }
 }
@@ -206,13 +211,9 @@ function refuseAsOther(finding: LoggedFinding, track: TicketRef): void {
   refuseUnsafe(finding);
 }
 
-function fitsAsOther(finding: LoggedFinding, track: TicketRef): boolean {
-  try {
-    refuseAsOther(finding, track);
-    return true;
-  } catch {
-    return false;
-  }
+/** Open, in no ticket and with no promotion, finished or not: one that a ticket can still take. */
+function isFree(finding: LoggedFinding): boolean {
+  return findingState(finding) === "open" && finding.taken === undefined && finding.promoted === undefined;
 }
 
 /** What a promotion goes on with: the unfinished record there is, as it is, or a new one that covers `others` too. */
@@ -236,7 +237,7 @@ function planPromotion(findings: readonly LoggedFinding[], finding: LoggedFindin
       return { kind: "finish", record: { ...current } };
     }
     if (typed.length === 0) {
-      return { kind: "new", others: otherIds(current.body).flatMap((other) => findings.find((f) => f.id === other && fitsAsOther(f, track)) ?? []) };
+      return { kind: "new", others: otherIds(current.body).flatMap((other) => findings.find((f) => f.id === other && isFree(f) && !holdsUnsafe(f)) ?? []) };
     }
   }
   const others = typed.map((other) =>
@@ -354,7 +355,7 @@ async function finish(
     const left: string[] = [];
     for (const otherId of otherIds(record.body)) {
       const other = findings.find((f) => f.id === otherId);
-      if (other === undefined || findingState(other) !== "open" || other.taken !== undefined || other.promoted !== undefined) {
+      if (other === undefined || !isFree(other)) {
         left.push(otherId);
         continue;
       }

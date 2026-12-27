@@ -87,8 +87,10 @@ export function findingsFile(stateDir: string): string {
 /** The lock options of `findings.lock`, shared by the per-finding promote lock. */
 export const FINDINGS_LOCK = { waitMs: 60_000, retryMs: 100 } as const;
 
+/** The pattern of a finding id, for a regular expression that holds one. */
+export const FINDING_ID_PATTERN = "N-[0-9a-f]{6}";
 /** A finding id; it names a lock file, so nothing else passes. */
-export const FINDING_ID = /^N-[0-9a-f]{6}$/;
+export const FINDING_ID = new RegExp(`^${FINDING_ID_PATTERN}$`);
 
 /** The lock a promotion holds for its whole run, and a dismiss of an unfinished one waits for. */
 export function promoteLockFile(stateDir: string, id: string): string {
