@@ -51,8 +51,9 @@ async function world(config: unknown = {}) {
   const file = join(paths.configDir, "linear.key");
   const clock = new FakeClock();
   const all: string[] = [];
-  const klyro = async (argv: readonly string[], input: { piped?: string; typed?: string; env?: Record<string, string> } = {}) => {
+  const klyro = async (argv: readonly string[], input: { piped?: string; typed?: string; later?: string; env?: Record<string, string> } = {}) => {
     const terminal = input.typed === undefined ? undefined : new FakeTerminal();
+    if (terminal !== undefined && input.later !== undefined) terminal.later = [input.later];
     terminal?.write(input.typed);
     const result = { out: "", err: "", code: 0, terminal };
     const stdin = vi.fn(async (maxBytes = Infinity) => Buffer.from(input.piped ?? "").subarray(0, maxBytes).toString());
@@ -143,6 +144,15 @@ describe("klyro linear key", () => {
     expect(stopped.err).not.toContain(SECOND);
     expect(stopped.terminal?.isRaw).toBe(false);
     expect(linearKey(w.paths.configDir)).toBe(FIRST);
+  });
+
+  it("stores nothing of two pasted lines, also when the second arrives on its own", async () => {
+    const w = await world();
+    const pasted = await w.key("set", { typed: `${FIRST}\r`, later: `${SECOND}\r` });
+    expect(pasted).toMatchObject({ code: 1, out: "", err: expect.stringContaining(LINEAR_KEY_RULE) });
+    expect(pasted.terminal?.readableLength).toBe(0);
+    expect(linearKey(w.paths.configDir)).toBeUndefined();
+    expect(w.all.join("")).not.toMatch(/fixture/);
   });
 
   it.each([

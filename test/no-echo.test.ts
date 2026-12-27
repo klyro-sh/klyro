@@ -39,6 +39,27 @@ describe("a prompt that shows nothing typed", () => {
     expect((await ask(typed)).answer).toBe(expected);
   });
 
+  it("returns lines that arrive after the first one's end with it, and leaves none of them waiting", async () => {
+    const terminal = new FakeTerminal();
+    terminal.later = ["def\r", "ghi\r"];
+    terminal.write("abc\r");
+    expect(await askWithoutEcho(terminal, () => {}, "Value: ")).toBe("abc\ndef\rghi\r");
+    expect([terminal.readableLength, terminal.raws, terminal.listenerCount("data")]).toEqual([0, [true, false], 0]);
+  });
+
+  it("takes a line end that arrives in two parts as one", async () => {
+    const terminal = new FakeTerminal();
+    terminal.later = ["\n"];
+    terminal.write("abc\r");
+    expect(await askWithoutEcho(terminal, () => {}, "Value: ")).toBe("abc");
+  });
+
+  it("returns the line when the input ends right after it", async () => {
+    const terminal = new FakeTerminal();
+    terminal.end("abc\r");
+    expect(await askWithoutEcho(terminal, () => {}, "Value: ")).toBe("abc");
+  });
+
   it("reads a character that arrives in two parts as one", async () => {
     const bytes = Buffer.from("é\r");
     expect((await ask(bytes.subarray(0, 1), bytes.subarray(1))).answer).toBe("é");
