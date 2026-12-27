@@ -122,6 +122,8 @@ export interface SeedChange {
   lastCommitSha?: string | undefined;
   /** When the last commit was made; not known by default. */
   lastCommitAt?: string | undefined;
+  /** The signed-in account may merge the change past the branch rules; false by default. */
+  viewerMayBypassRules?: boolean | undefined;
   /** Each reviewer's newest verdict; none by default. */
   reviews?: readonly SeedReview[] | undefined;
   /**
@@ -977,7 +979,9 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
     async run(world) {
       const t100 = world.seedTicket("Zed/App#100");
       const c110 = world.seedChange("Zed/App#110", { closes: [t100], author: "mallory", headSha: B, lastCommitAt: at(1) });
-      expect(await world.host.findingThreads(c110)).toEqual({ author: "mallory", headSha: B, headCommittedAt: at(1), changesReviews: [], threads: [], comments: [] });
+      expect(await world.host.findingThreads(c110)).toEqual({ author: "mallory", headSha: B, headCommittedAt: at(1), changesReviews: [], threads: [], comments: [], moreComments: false, viewerMayBypassRules: false });
+      const c111 = world.seedChange("Zed/App#111", { closes: [t100], viewerMayBypassRules: true });
+      expect((await world.host.findingThreads(c111)).viewerMayBypassRules).toBe(true);
     },
   },
   {
@@ -1076,6 +1080,12 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       ];
       expect(comments).toEqual(expected);
       for (const field of ["editedAt", "editedBy", "editedByBot"]) expect(comments[1]).not.toHaveProperty(field);
+      for (let n = 4; n <= 100; n += 1) world.addComment(c110, { by: "rita", text: `${n}`, at: at(7) });
+      const full = await world.host.findingThreads(c110);
+      expect([full.comments.length, full.moreComments]).toEqual([100, false]);
+      world.addComment(c110, { by: "rita", text: "one more", at: at(8) });
+      const cut = await world.host.findingThreads(c110);
+      expect([cut.comments.length, cut.moreComments]).toEqual([100, true]);
     },
   },
   {

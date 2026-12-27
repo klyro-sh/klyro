@@ -198,6 +198,10 @@ export interface FindingThreadsRead {
   readonly threads: readonly FindingThread[];
   /** The PR's conversation comments (its last 100), oldest first. */
   readonly comments: readonly FindingComment[];
+  /** Whether the PR has older conversation comments than `comments`; unset when the host did not say. */
+  readonly moreComments?: boolean;
+  /** Whether the host lets the signed-in account merge the PR past its branch rules; unset when the host did not say. */
+  readonly viewerMayBypassRules?: boolean;
 }
 
 /** How many comments of one thread `reviewThreads` gives: its first ones. */

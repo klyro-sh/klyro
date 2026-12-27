@@ -150,6 +150,7 @@ interface FakeChange {
   readonly files: readonly PullFile[];
   lastCommitSha: string;
   lastCommitAt: string | undefined;
+  readonly viewerMayBypassRules: boolean;
   /** The head's combined checks. */
   checks: ChecksState;
   /** The head's checks one by one. */
@@ -320,6 +321,7 @@ export class FakeCodeHost implements CodeHost {
       files: structuredClone(seed.files ?? []),
       lastCommitSha: seed.lastCommitSha ?? headSha,
       lastCommitAt: seed.lastCommitAt,
+      viewerMayBypassRules: seed.viewerMayBypassRules === true,
       checks: seed.checks ?? "none",
       verdicts: (seed.reviews ?? []).map((r) => ({
         id: `verdict-${this.nextId++}`,
@@ -577,6 +579,8 @@ export class FakeCodeHost implements CodeHost {
         at,
         ...(edited !== undefined ? { editedAt: edited.at, editedBy: edited.by, editedByBot: edited.bot } : {}),
       })),
+      moreComments: change.comments.length > CONVERSATION_COMMENTS,
+      viewerMayBypassRules: change.viewerMayBypassRules,
     };
   }
 
@@ -941,6 +945,7 @@ export class FakeCodeHost implements CodeHost {
       files: [],
       lastCommitSha: HEAD,
       lastCommitAt: undefined,
+      viewerMayBypassRules: false,
       checks: "none",
       headChecks: { checks: [] },
       verdicts: [],

@@ -210,6 +210,7 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
         checks: CHECKS[c.checks ?? "none"],
         ...(c.lastCommitSha !== undefined ? { lastCommitOid: c.lastCommitSha } : {}),
         ...(c.lastCommitAt !== undefined ? { lastCommittedAt: c.lastCommitAt } : {}),
+        ...(c.viewerMayBypassRules === true ? { viewerCanMergeAsAdmin: true } : {}),
         reviewDecision: c.decision === undefined || c.decision === "none" ? null : c.decision.toUpperCase(),
         reviews: (c.reviews ?? []).map((r) => ({ state: r.state, oid: r.commit, by: r.by, writer: r.writer ?? true, type: userType(r.bot) })),
         moreReviews: c.moreReviewers === "with-write-access",
@@ -581,6 +582,16 @@ const REVIEW_MUTATIONS: readonly Mutation[] = [
     broken: "findingThreads leaves out who edited a comment",
     make: misreading("findingThreads", (read) => ({ ...read, comments: read.comments.map(({ author, bot, body, at }) => ({ author, bot, body, at })) })),
     fails: "findingThreads: conversation",
+  },
+  {
+    broken: "findingThreads does not say that older comments were left out",
+    make: misreading("findingThreads", (read) => ({ ...read, moreComments: false })),
+    fails: "findingThreads: conversation",
+  },
+  {
+    broken: "findingThreads always lets the owner merge past the rules",
+    make: misreading("findingThreads", (read) => ({ ...read, viewerMayBypassRules: true })),
+    fails: "findingThreads: author, head and its time",
   },
   {
     broken: "findingThreads gives other ids than reviewThreads",

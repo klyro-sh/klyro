@@ -10,6 +10,7 @@ import { EventBus } from "../src/events/bus.js";
 import { JOBS } from "../src/install.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
+import { ownerMergeEntry } from "../src/pipeline/owner-merge.js";
 import { type ClerkState, escalationsOf, managerKey, type MergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
@@ -2342,6 +2343,40 @@ describe("GET /now/waiting: the count", () => {
     const after = (await w.views.now()).needsYou;
     expect(after).toEqual(items);
     expect(after.map((n) => n.id)).toEqual(expect.arrayContaining(["finding:o/r#10", "merge-question:o/r#10"]));
+  });
+
+  it.each([
+    ["the owner can merge", true, "Merge Ticket 2 on GitHub?"],
+    ["GitHub asks for an approval first", false, "Get an approval for Ticket 2?"],
+  ])("shows and counts once a pull request that waits for the owner's own merge, when %s", async (_, mayBypass, title) => {
+    const w = await countWorld();
+    w.setNext(() => trackView([ticket(2, "review", { title: "Ticket 2" })]));
+    const before = await w.count();
+    const at = w.clock.now() - 60_000;
+    const pull = { ref: parseChangeRef("O/r#10"), headSha: "a".repeat(40), mergeState: "blocked" as const };
+    const entry = ownerMergeEntry(pull, { accepted: [{ findingId: "abc", mention: "@bee" }], byOwner: true, mayBypass });
+    const raised = { track: "o/r#1", ticket: "o/r#2", session: "clerk", since: at, at, ...entry };
+    w.setEscalations([raised]);
+    expect(await w.count()).toBe(before + 1);
+    const items = (await w.views.now()).needsYou.filter((n) => n.id?.startsWith("owner-merge:"));
+    expect(items).toEqual([
+      {
+        kind: "ticket",
+        id: "owner-merge:o/r#10",
+        label: "Merge",
+        title,
+        text: entry.text,
+        since: new Date(at).toISOString(),
+        track: "o/r#1",
+        ticket: "o/r#2",
+        link: "https://github.com/O/r/pull/10",
+        related: expect.arrayContaining([expect.objectContaining({ kind: "change", href: "https://github.com/O/r/pull/10" })]),
+      },
+    ]);
+    // A text that is not the clerk's gives no link.
+    w.setEscalations([{ ...raised, text: "https://evil.example/o#1 is ready on aaaaaaa" }]);
+    const [odd] = (await w.views.now()).needsYou.filter((n) => n.id?.startsWith("owner-merge:"));
+    expect(odd).not.toHaveProperty("link");
   });
 
   it("is 0 when nothing waits, and answers the time", async () => {

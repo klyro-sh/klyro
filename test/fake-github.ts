@@ -115,6 +115,8 @@ export interface FakePull {
   moreReviewers?: boolean;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
+  /** GitHub's `viewerCanMergeAsAdmin`; false when missing. */
+  viewerCanMergeAsAdmin?: boolean;
   /** When the last commit was made; null in the answer when missing. */
   lastCommittedAt?: string;
   /**
@@ -663,8 +665,12 @@ export class FakeGitHub {
       .slice(-lastOf(query, "reviews"));
   }
 
+  private commentsOf(p: FakePull): FakeComment[] {
+    return this.issues.get(`${p.owner}/${p.repo}#${p.number}`.toLowerCase())?.comments ?? [];
+  }
+
   private conversation(p: FakePull, query: string): FakeComment[] {
-    return (this.issues.get(`${p.owner}/${p.repo}#${p.number}`.toLowerCase())?.comments ?? []).slice(-lastOf(query, "comments"));
+    return this.commentsOf(p).slice(-lastOf(query, "comments"));
   }
 
   /** The answer to the review wait's read. */
@@ -718,7 +724,9 @@ export class FakeGitHub {
           createdAt: c.at ?? this.now,
           lastEditedAt: c.editedBy === undefined ? null : (c.editedAt ?? "2026-12-10T10:00:00Z"),
         })),
+        pageInfo: { hasPreviousPage: this.commentsOf(p).length > lastOf(query, "comments") },
       },
+      viewerCanMergeAsAdmin: p.viewerCanMergeAsAdmin === true,
     };
   }
 
@@ -1542,7 +1550,7 @@ const FINDING_THREADS_NAMES = new Set([
   "query", "KlyroFindingThreads", "owner", "repo", "number", "String", "Int", "name",
   "repository", "pullRequest", "author", "__typename", "login", "headRefOid", "commits", "last", "nodes", "commit", "oid", "committedDate",
   "reviews", "states", "CHANGES_REQUESTED", "submittedAt", "reviewThreads", "first", "id", "path", "line", "comments", "totalCount",
-  "body", "createdAt", "editor", "lastEditedAt",
+  "body", "createdAt", "editor", "lastEditedAt", "pageInfo", "hasPreviousPage", "viewerCanMergeAsAdmin",
 ]);
 
 /** How many items a query's `last` asks of a connection. */

@@ -870,6 +870,8 @@ query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
       reviews(last: 50, states: [CHANGES_REQUESTED]) { nodes { author { __typename login } commit { oid } submittedAt } }
       reviewThreads(first: ${FINDING_THREADS}) { nodes { id path line comments(first: ${FINDING_COMMENTS}) { totalCount nodes { author { __typename login } body createdAt } } } }
       comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }
+      comments(last: ${FINDING_PR_COMMENTS}) { pageInfo { hasPreviousPage } }
+      viewerCanMergeAsAdmin
     }
   }
 }`;
@@ -893,7 +895,9 @@ interface GqlFindingThreads {
       } | null;
       comments: {
         nodes: Array<{ author: GqlAuthor; editor: GqlAuthor; body: string | null; createdAt: string; lastEditedAt: string | null } | null> | null;
+        pageInfo?: { hasPreviousPage?: boolean } | null;
       } | null;
+      viewerCanMergeAsAdmin?: boolean | null;
     } | null;
   } | null;
 }
@@ -902,8 +906,9 @@ interface GqlFindingThreads {
  * A PR's review threads with their comments, its head and that commit's
  * date (only when the last commit read is the head), its
  * CHANGES_REQUESTED reviews and its newest conversation comments (with
- * their editor, so a Bot comment a person edited can be told apart), in one
- * GraphQL read. The comment text is data
+ * their editor, so a Bot comment a person edited can be told apart, and
+ * whether there are older ones), and whether the owner may merge it past the
+ * branch rules, in one GraphQL read. The comment text is data
  * for the held-finding check only. A thread with an unsafe id, or more
  * comments than one read takes (a later one could change its outcome), is
  * dropped.
@@ -926,6 +931,7 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
     });
   }
   const last = pull.commits?.nodes?.at(-1)?.commit;
+  const moreComments = pull.comments?.pageInfo?.hasPreviousPage;
   return {
     author: pull.author?.login ?? "",
     headSha: pull.headRefOid,
@@ -943,6 +949,8 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
         ...(typeof c.lastEditedAt === "string" ? { editedAt: c.lastEditedAt } : {}),
         ...(c.editor !== null && c.editor !== undefined ? { editedBy: c.editor.login, editedByBot: c.editor.__typename === "Bot" } : {}),
       })),
+    ...(typeof moreComments === "boolean" ? { moreComments } : {}),
+    ...(typeof pull.viewerCanMergeAsAdmin === "boolean" ? { viewerMayBypassRules: pull.viewerCanMergeAsAdmin } : {}),
   };
 }
 

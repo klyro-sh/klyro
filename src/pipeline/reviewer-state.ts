@@ -51,6 +51,7 @@ export interface ReviewerState {
 
 /** The reviewer comment's marker, the whole first line (hosts/types.js:64-80 of `@zuke/ai`). */
 const REVIEW_MARKER = /^<!-- zuke-ai-review:([^\n]{1,100}) -->$/;
+const MARKER_START = "<!-- zuke-ai-review:";
 /** A state block, untagged or tagged with base64 of a reviewer's name (state.js:111-114 of `@zuke/ai`). */
 const STATE_BLOCK = /<!-- zuke-ai-state(?:@([A-Za-z0-9+\/=]+))?:([A-Za-z0-9+\/=]+) -->/g;
 const COMMANDS_START = "<details><summary>Commands</summary>";
@@ -89,8 +90,8 @@ function commandsMention(text: readonly string[]): string | undefined {
   return mention;
 }
 
-/** The findings of one state block, validated field by field; undefined when the block does not decode. */
-function stateFindings(block: string): StateFinding[] | undefined {
+/** The findings of one state block, validated field by field, and how many it lists; undefined when the block does not decode. */
+function stateFindings(block: string): { findings: StateFinding[]; listed: number } | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(utf8(Buffer.from(block, "base64")));
@@ -118,17 +119,60 @@ function stateFindings(block: string): StateFinding[] | undefined {
       ...(typeof rationale === "string" ? { rationale } : {}),
     });
   }
-  return out;
+  return { findings: out, listed: list.length };
 }
 
 /** A panel's marker name: `panel:` and its members' names, joined by ` + ` (panel.js `panelHas` of `@zuke/ai`). */
 const PANEL_PREFIX = "panel:";
 const PANEL_SEPARATOR = " + ";
 
+/** The comment a reviewer's state is read from. */
+interface NewestComment {
+  readonly comment: FindingComment;
+  /** When it was last edited, or else posted. */
+  readonly at: string;
+  /** It is a panel's comment, so only a block tagged with the reviewer's name counts. */
+  readonly panel: boolean;
+}
+
 /** Whether no one but its own Bot author edited the comment; an edit whose editor GitHub does not name counts as someone else's. */
 function editedOnlyByAuthor(comment: FindingComment): boolean {
   if (comment.editedAt === undefined && comment.editedBy === undefined) return true;
   return comment.editedBy !== undefined && comment.editedByBot === true && sameLogin(comment.editedBy, comment.author);
+}
+
+/**
+ * The newest Bot comment of each reviewer name, across its own marker and any
+ * panel it sits on: a newer panel comment without a member's block means that
+ * member has no state, not a reason to look further back.
+ */
+function newestComments(read: FindingThreadsRead): Map<string, NewestComment> {
+  const newestByReviewer = new Map<string, NewestComment>();
+  for (const comment of read.comments) {
+    if (!comment.bot) continue;
+    const name = REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1];
+    if (name === undefined) continue;
+    const panel = name.startsWith(PANEL_PREFIX);
+    const at = comment.editedAt ?? comment.at;
+    for (const reviewer of panel ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : [name]) {
+      const seen = newestByReviewer.get(reviewer);
+      if (seen === undefined || time(at) >= time(seen.at)) newestByReviewer.set(reviewer, { comment, at, panel });
+    }
+  }
+  return newestByReviewer;
+}
+
+/** One reviewer's state from its newest comment, with how many findings its block lists; undefined when the comment gives no state. */
+function stateIn(reviewer: string, { comment, at, panel }: NewestComment): { state: ReviewerState; listed: number } | undefined {
+  // A panel's marker may name an empty member, which is no reviewer.
+  if (reviewer === "") return undefined;
+  // A newest comment someone else edited gives no state: falling back to an older one could revive a stale ruling.
+  if (!editedOnlyByAuthor(comment)) return undefined;
+  const block = [...comment.body.matchAll(STATE_BLOCK)].filter((m) => (m[1] === undefined ? !panel : tagName(m[1]) === reviewer)).at(-1);
+  const stored = block === undefined ? undefined : stateFindings(block[2] ?? "");
+  if (stored === undefined) return undefined;
+  const mention = commandsMention(rawLines(comment.body));
+  return { state: { reviewer, by: comment.author, at, ...(mention !== undefined ? { mention } : {}), findings: stored.findings }, listed: stored.listed };
 }
 
 /**
@@ -141,30 +185,24 @@ function editedOnlyByAuthor(comment: FindingComment): boolean {
  * is left out. Pure.
  */
 export function reviewerStates(read: FindingThreadsRead): ReviewerState[] {
-  // One newest comment per reviewer name, across its own marker and any panel it sits on: a newer panel
-  // comment without a member's block means that member has no state, not a reason to look further back.
-  const newestByReviewer = new Map<string, { comment: FindingComment; at: string; panel: boolean }>();
-  for (const comment of read.comments) {
-    if (!comment.bot) continue;
-    const name = REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1];
-    if (name === undefined) continue;
-    const panel = name.startsWith(PANEL_PREFIX);
-    const at = comment.editedAt ?? comment.at;
-    for (const reviewer of panel ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : [name]) {
-      if (reviewer === "") continue;
-      const seen = newestByReviewer.get(reviewer);
-      if (seen === undefined || time(at) >= time(seen.at)) newestByReviewer.set(reviewer, { comment, at, panel });
-    }
-  }
+  return [...newestComments(read)].flatMap(([reviewer, newest]) => stateIn(reviewer, newest)?.state ?? []);
+}
+
+/**
+ * The same states, but undefined when anything that could hold one was not
+ * read or does not validate, where `reviewerStates` leaves it out: the PR has
+ * (or may have) more comments than were read, a reviewer's or a panel member's
+ * newest comment gives no state, or a stored finding was dropped. Pure.
+ */
+export function completeReviewerStates(read: FindingThreadsRead): ReviewerState[] | undefined {
+  if (read.moreComments !== false) return undefined;
+  // A marker line that does not parse names a reviewer nobody can tell.
+  if (read.comments.some((c) => c.bot && c.body.startsWith(MARKER_START) && !REVIEW_MARKER.test(rawLines(c.body)[0] ?? ""))) return undefined;
   const states: ReviewerState[] = [];
-  for (const [reviewer, { comment, at, panel }] of newestByReviewer) {
-    // A newest comment someone else edited gives no state: falling back to an older one could revive a stale ruling.
-    if (!editedOnlyByAuthor(comment)) continue;
-    const block = [...comment.body.matchAll(STATE_BLOCK)].filter((m) => (m[1] === undefined ? !panel : tagName(m[1]) === reviewer)).at(-1);
-    const findings = block === undefined ? undefined : stateFindings(block[2] ?? "");
-    if (findings === undefined) continue;
-    const mention = commandsMention(rawLines(comment.body));
-    states.push({ reviewer, by: comment.author, at, ...(mention !== undefined ? { mention } : {}), findings });
+  for (const [reviewer, newest] of newestComments(read)) {
+    const found = stateIn(reviewer, newest);
+    if (found === undefined || found.listed !== found.state.findings.length) return undefined;
+    states.push(found.state);
   }
   return states;
 }
