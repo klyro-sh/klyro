@@ -90,6 +90,49 @@ export class UpdateRecorder {
   }
 }
 
+/**
+ * An `UpdateRecorder` that starts later: until then the last run's status and
+ * output stay as they are, and the lines of this run are kept for its log.
+ */
+export class DeferredRecorder {
+  private readonly early: string[] = [];
+  private recorder: Promise<UpdateRecorder> | undefined;
+
+  constructor(
+    private readonly stateDir: string,
+    private readonly by: UpdateStatus["by"],
+    private readonly clock: Clock,
+  ) {}
+
+  /** Starts the record with the lines so far; a second call changes nothing. */
+  async start(): Promise<void> {
+    await this.started();
+  }
+
+  line(text: string): void {
+    if (this.recorder === undefined) this.early.push(text);
+    // A record that could not start is reported by `start` and `finish`.
+    else void this.recorder.then((recorder) => recorder.line(text)).catch(() => {});
+  }
+
+  /** Records how the run ended, and starts the record first when nothing has. */
+  async finish(...args: Parameters<UpdateRecorder["finish"]>): Promise<void> {
+    const recorder = await this.started();
+    await recorder.finish(...args);
+  }
+
+  private started(): Promise<UpdateRecorder> {
+    this.recorder ??= this.begin();
+    return this.recorder;
+  }
+
+  private async begin(): Promise<UpdateRecorder> {
+    const recorder = await UpdateRecorder.start(this.stateDir, this.by, this.clock);
+    await Promise.all(this.early.map((text) => recorder.line(text)));
+    return recorder;
+  }
+}
+
 export interface StatusReadOptions {
   readonly alive?: IsAlive;
   /** Now, in ms; a run the page asked for is judged against it. */

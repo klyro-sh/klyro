@@ -8,7 +8,7 @@ import { repoAccess } from "../src/codehost/access.js";
 import { runProcess, type Runner } from "../src/exec.js";
 import { changeUrl, parseChangeRef } from "../src/refs.js";
 import { systemdRunArgs } from "../src/platform/index.js";
-import { changeRelated, readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
+import { changeRelated, readUpdateLog, readUpdateStatus, DeferredRecorder, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
 import { updatesSchema } from "../src/web/schemas.js";
 import { safeHref } from "../src/web/views.js";
 import { REJECTED_TAG_FILE } from "../src/update-survey.js";
@@ -347,6 +347,56 @@ describe("update status", () => {
 
   it("has no status before the first run", async () => {
     expect(await readUpdateStatus(await tempDir())).toBeUndefined();
+  });
+});
+
+describe("an update's record that starts later", () => {
+  const files = async (stateDir: string) => Promise.all(["status.json", "update.log"].map((name) => readFile(join(updateDir(stateDir), name), "utf8").catch(() => undefined)));
+
+  it("keeps the lines from before its start, and writes them all in order before it finishes", async () => {
+    const stateDir = await tempDir();
+    const record = new DeferredRecorder(stateDir, "cli", new FakeClock());
+    record.line("fetching");
+    record.line("release v0.2.0");
+    expect(await files(stateDir)).toEqual([undefined, undefined]);
+    const started = record.start();
+    // While it starts, and after.
+    record.line("building");
+    await started;
+    record.line("switching");
+    await record.finish("succeeded", { tag: "v0.2.0" });
+    expect(await readUpdateLog(stateDir)).toEqual(["fetching", "release v0.2.0", "building", "switching"]);
+    expect(await readUpdateStatus(stateDir)).toMatchObject({ state: "succeeded", by: "cli", tag: "v0.2.0" });
+  });
+
+  it("leaves the last run's record while it never starts, as when the owner refuses the keys", async () => {
+    const stateDir = await tempDir();
+    const last = await UpdateRecorder.start(stateDir, "page", new FakeClock());
+    await last.line("the last run");
+    await last.finish("succeeded", {});
+    const before = await files(stateDir);
+    new DeferredRecorder(stateDir, "cli", new FakeClock()).line("fetching");
+    expect(await files(stateDir)).toEqual(before);
+  });
+
+  it("starts once, also when it finishes without a start", async () => {
+    const stateDir = await tempDir();
+    const clock = new FakeClock();
+    const record = new DeferredRecorder(stateDir, "cli", clock);
+    record.line("fetching");
+    await Promise.all([record.start(), record.start()]);
+    const startedAt = (JSON.parse((await files(stateDir))[0] ?? "") as { startedAt: string }).startedAt;
+    clock.advance(1000);
+    await record.start();
+    await record.finish("failed", { message: "no" });
+    expect(await readUpdateStatus(stateDir)).toMatchObject({ state: "failed", startedAt, message: "no" });
+    expect(await readUpdateLog(stateDir)).toEqual(["fetching"]);
+
+    const unstarted = new DeferredRecorder(stateDir, "cli", clock);
+    unstarted.line("git failed");
+    await unstarted.finish("failed", { message: "git failed" });
+    expect(await readUpdateStatus(stateDir)).toMatchObject({ state: "failed", message: "git failed" });
+    expect(await readUpdateLog(stateDir)).toEqual(["git failed"]);
   });
 });
 

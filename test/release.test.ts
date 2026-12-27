@@ -888,13 +888,19 @@ describe("releaseSentence", () => {
   it.each<[RefusedCode, RegExp]>([
     ["bad-tag", /; a higher good release takes its place; or compare it with the releases on GitHub, and if it is gone or differs there, run `git tag -d v1\.0\.0` in \/k and check again$/],
     ["unlisted-key", /; this install may have skipped the release that brought the key: docs\/releasing\.md says how to catch up by hand$/],
-    ["not-on-branch", /; the clone must track `main` of klyro-sh\/klyro: check out that branch, then check again$/],
+    ["not-on-branch", /; the clone tracks origin\/main, and must track the branch the releases are cut from: check out that branch, then check again$/],
     ["not-ahead", /; wait for a higher release$/],
   ])("gives a refused tag its next step: %s", (code, step) => {
     const text = releaseSentence({ kind: "refused", tag: "v1.0.0", code, reason: "why" }, context);
     expect(text).toMatch(/^the release v1\.0\.0 is refused: why; /);
     expect(text).toMatch(step);
     expect(text.includes("tag -d")).toBe(code === "bad-tag");
+  });
+
+  it("names the branch the clone tracks, escaped, for a tag that is not on it", () => {
+    const text = (upstream: string) => releaseSentence({ kind: "refused", tag: "v1.0.0", code: "not-on-branch", reason: "why" }, { ...context, upstream });
+    expect(text("fork/next")).toContain("; the clone tracks fork/next, and must track");
+    expect(text("fork/\u001b[31mnext")).not.toContain("\u001b");
   });
 
   it.each<[UnavailableCode, string]>([

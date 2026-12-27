@@ -54,7 +54,7 @@ function refusedStep({ tag, code }: Extract<ReleaseResult, { readonly kind: "ref
     case "unlisted-key":
       return "this install may have skipped the release that brought the key: docs/releasing.md says how to catch up by hand";
     case "not-on-branch":
-      return "the clone must track `main` of klyro-sh/klyro: check out that branch, then check again";
+      return `the clone tracks ${quoted(context.upstream)}, and must track the branch the releases are cut from: check out that branch, then check again`;
     case "not-ahead":
       return "wait for a higher release";
   }
