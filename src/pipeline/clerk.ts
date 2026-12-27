@@ -969,9 +969,14 @@ export class TrackRun {
 
   /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
   private emit(key: string, event: NewEvent): boolean {
-    if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return false;
+    if (this.keyTaken(key)) return false;
     this.pending.push({ key, event });
     return true;
+  }
+
+  /** Whether an event was sent, or waits to be, under this key. */
+  private keyTaken(key: string): boolean {
+    return this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key);
   }
 
   /**
@@ -2124,20 +2129,11 @@ export class TrackRun {
     }
     this.finished.add(t);
     this.merged.set(t.toLowerCase(), pr);
-    const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track));
-    if (key === undefined) return;
-    const event: NewEvent = { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` };
-    // A pull request merged by hand can close several tickets: when another one took the key, this one still gets its event.
-    if (!this.emit(key, event) && !(await this.mergeTold(t, pr))) this.emit(`${key}:${t.toLowerCase()}`, event);
-  }
-
-  /**
-   * Whether the `merged` event of `pr` for this ticket is queued, in the outbox or in the track's log. A log that cannot
-   * be read tells nothing: no later run follows a ticket that is done, so an event told twice is better than one lost.
-   */
-  private async mergeTold(t: string, pr: string): Promise<boolean> {
-    const tells = (e: { readonly type?: unknown; readonly ticket?: unknown; readonly pr?: unknown }) => e.type === "merged" && e.ticket === t && e.pr === pr;
-    return this.pending.some((p) => tells(p.event)) || this.state.outbox.some((o) => tells(o.event)) || (await this.deps.events.read(this.track).catch(() => [])).some(tells);
+    const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track), {
+      keyTaken: (k) => this.keyTaken(k),
+      queued: [...this.pending, ...this.state.outbox].map((queued) => queued.event),
+    });
+    if (key !== undefined) this.emit(key, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
 
   private workerSeen(t: string): void {
