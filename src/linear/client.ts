@@ -47,11 +47,14 @@ export async function readPages<T>(read: (after: string | null) => Promise<Page<
   }
 }
 
-/** Whether Linear's answer says the key used up its request budget: HTTP 429, or `RATELIMITED` in the errors. */
-function rateLimited(status: number, body: unknown): boolean {
-  if (status === 429) return true;
-  const read = z.object({ errors: z.array(z.object({ extensions: z.object({ code: z.string() }) })) }).safeParse(body);
-  return read.success && read.data.errors.some((e) => e.extensions.code === "RATELIMITED");
+const errorsSchema = z.object({ errors: z.array(z.unknown()) });
+const errorCodeSchema = z.object({ extensions: z.object({ code: z.string() }) });
+
+/** The codes of the errors in Linear's answer. */
+function errorCodes(body: unknown): string[] {
+  const read = errorsSchema.safeParse(body);
+  if (!read.success) return [];
+  return read.data.errors.flatMap((error) => errorCodeSchema.safeParse(error).data?.extensions.code ?? []);
 }
 
 /** A failed request's error with a fixed text: fetch can quote a header, and so the key, in its own. */
@@ -73,10 +76,14 @@ export async function linearQuery<T, V>(key: string, { query, schema }: LinearOp
     throw unreachable(error);
   });
   const body: unknown = await response.json().catch(() => undefined);
-  if (rateLimited(response.status, body)) {
+  const codes = errorCodes(body);
+  // The key used up its request budget.
+  if (response.status === 429 || codes.includes("RATELIMITED")) {
     const seconds = Number(response.headers.get("retry-after") ?? "");
     throw new RateLimitedError(`Linear's rate limit is used up; try again ${Number.isInteger(seconds) && seconds > 0 ? `in ${seconds} seconds` : "later"}`);
   }
+  // Linear can refuse a key with another status than 401.
+  if (codes.includes("AUTHENTICATION_ERROR")) throw new LinearHttpError(401);
   if (!response.ok) throw new LinearHttpError(response.status);
   const answer = z.object({ data: schema, errors: z.array(z.unknown()).max(0).optional() }).safeParse(body);
   if (answer.success) return answer.data.data;

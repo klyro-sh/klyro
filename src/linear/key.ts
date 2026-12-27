@@ -6,7 +6,7 @@ import { writeFileAtomic } from "../fsutil.js";
 import type { KlyroPaths } from "../paths.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
-import type { ChangeSource, SettingsService } from "../settings.js";
+import { type ChangeSource, type SettingsService, unloggedWarning } from "../settings.js";
 import { linearKeyRemovalStops, type LinearKeyStatus, type LinearKeyView, readLinearKey } from "../web/shared-linear-key.js";
 import { HOW_TO_SET, linearKey, linearKeyFile } from "./config.js";
 
@@ -108,7 +108,7 @@ export class LinearKey {
       await this.deps.settings.record(by, command);
       return {};
     } catch (error) {
-      return { warning: `The change is made, but settings.log has no line for it: ${(error as Error).message}` };
+      return { warning: unloggedWarning(error) };
     }
   }
 }
