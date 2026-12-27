@@ -18,6 +18,8 @@ type Values = Readonly<Record<string, string | number | boolean>>;
 /** What a dialog asks before an action runs, and what it shows first. */
 export interface ActionSpec {
   readonly title: string;
+  /** What the action is about, on a line of its own before `text`: others may have written it. */
+  readonly about?: string;
   readonly text?: string;
   readonly fields?: readonly Field[];
   /** The request for the values typed; undefined while they are not complete. */
@@ -142,6 +144,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
         </>
       }
     >
+      {spec.about !== undefined && <p>{spec.about}</p>}
       {spec.text !== undefined && <p>{spec.text}</p>}
       {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
       {outcome === undefined && passkey === true && <p>{spec.signed?.note}</p>}

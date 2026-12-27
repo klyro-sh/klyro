@@ -1831,10 +1831,10 @@ async function actionDialogProblems(browser: Browser, shoot: boolean): Promise<s
 const IMPROVE_DETAILS = [".improve-more", ".improve-handled", ".improve-runs", ".improve-scorecard", ".improve-digest"] as const;
 
 /**
- * `improve-open`: /system?tab=improve at 360px with every `details` open must not scroll sideways, let nothing past its
- * edge, and break no axe rule; each kind of `details` is there, its buttons and summaries are THUMB high, and Start
- * triage is as wide as the tab. The view's own check sees them closed. Not in CHECKS, so known-issues.json cannot
- * allowlist it.
+ * `improve-open`: /system?tab=improve at 360px with "Show more" pressed and every `details` open must not scroll
+ * sideways, let nothing past its edge, and break no axe rule; each kind of `details` is there, its buttons, summaries
+ * and filters are THUMB high, and Start triage is as wide as the tab. The view's own check sees them closed. Not in
+ * CHECKS, so known-issues.json cannot allowlist it.
  */
 async function improveOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -1848,12 +1848,16 @@ async function improveOpenProblems(browser: Browser): Promise<string[]> {
       } catch {
         // Reported below, as any other kind that is missing.
       }
+      const more = page.getByRole("button", { name: /^Show more/ });
+      found.push(...(await lowControls(page, "[role=tabpanel] button")));
+      if ((await more.count()) === 0) found.push({ selector: "button", detail: "Show more does not show" });
+      else await more.click({ timeout: STEP_MS });
       await page.evaluate(() => {
         for (const details of document.querySelectorAll<HTMLDetailsElement>("[role=tabpanel] details")) details.open = true;
       });
       await settle(page);
       for (const selector of IMPROVE_DETAILS) if ((await page.locator(`${selector}[open]`).count()) === 0) found.push({ selector, detail: "details: the page has none" });
-      found.push(...(await lowControls(page, "[role=tabpanel] button")), ...(await lowControls(page, "[role=tabpanel] summary")));
+      for (const selector of ["[role=tabpanel] button", "[role=tabpanel] summary", ".improve-filters .k-select", ".improve-filters input"]) found.push(...(await lowControls(page, selector)));
       const start = await page.getByRole("button", { name: "Start triage" }).boundingBox();
       const tab = await page.locator("[role=tabpanel] > .view").boundingBox();
       if (start === null || tab === null) found.push({ selector: ".improve-start", detail: "width: Start triage does not show" });
