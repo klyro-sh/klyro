@@ -141,13 +141,11 @@ export class EnvironmentsService {
   async challenge(change: SignedChange, version: string, signer: EnvironmentSigner): Promise<EnvironmentChallenge> {
     const at = new Date(this.deps.clock.now()).toISOString();
     // The rules come first: they need nothing but what was sent.
-    const asked = change.kind === "secret" ? { ...change, hosts: normalHosts(change.hosts), at } : { ...change, name: targetOf(change.target, change.name).target, at };
-    if (asked.kind === "secret") checkEntry(asked);
-    if (asked.kind === "bind") checkName(asked.environment, "an environment");
+    const against = askedOf(change, at);
     const now = await this.deps.store.snapshot();
     await this.needPasskey();
     if (now.version !== version) throw new Refusal(ENVIRONMENTS_CHANGED);
-    const { content, ...rest } = asked.kind === "secret" ? secretNow(asked, now) : asked.kind === "bind" ? bindNow(asked, now) : unbindNow(asked, now);
+    const { content, ...rest } = against(now);
     return { options: await signer.environmentOptions(changeOf(content), now.version), content, ...rest };
   }
 
@@ -175,12 +173,14 @@ export class EnvironmentsService {
     return this.viewAfter();
   }
 
-  /** The view after a write. No refusal may come out of it: one says that nothing was changed. */
+  /** The view after a write. No refusal may come out of it: one says that nothing was changed. The `cause` is a text for Klyro's log. */
   private async viewAfter(): Promise<EnvironmentsView> {
     try {
       return await this.view();
-    } catch {
-      throw new Error("the change was made, but the environments cannot be read again; look again to see why");
+    } catch (error) {
+      // A refusal's text repeats nothing of the file; another error's may, so only its code or name is kept.
+      const cause = error instanceof Refusal ? error.message.replace("; nothing was changed", "") : ((error as NodeJS.ErrnoException).code ?? (error as Error).name);
+      throw new Error("the change was made, but the environments cannot be read again; look again to see why", { cause });
     }
   }
 
@@ -200,6 +200,26 @@ export class EnvironmentsService {
 
 type Now = Omit<EnvironmentChallenge, "options">;
 type At = { readonly at: string };
+
+/** Checks `change` against the rules, in the form it is stored in, and gives what checks it against the environments as they stand. */
+function askedOf(change: SignedChange, at: string): (now: EnvironmentsSnapshot) => Now {
+  switch (change.kind) {
+    case "secret": {
+      const content = { ...change, hosts: normalHosts(change.hosts), at };
+      checkEntry(content);
+      return (now) => secretNow(content, now);
+    }
+    case "bind": {
+      const content = { ...change, name: targetOf(change.target, change.name).target, at };
+      checkName(content.environment, "an environment");
+      return (now) => bindNow(content, now);
+    }
+    case "unbind": {
+      const asked = { ...change, name: targetOf(change.target, change.name).target, at };
+      return (now) => unbindNow(asked, now);
+    }
+  }
+}
 
 function secretNow(content: Secret & At, now: EnvironmentsSnapshot): Now {
   const entries = now.environments.find(({ name }) => name === content.environment)?.entries;

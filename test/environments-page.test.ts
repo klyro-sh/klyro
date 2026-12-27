@@ -383,8 +383,11 @@ describe("the activity log", () => {
     const { options, content } = await w.asked(SECRET);
     const { EnvironmentStore } = await import("../src/environments/store.js");
     const { Refusal } = await import("../src/refusal.js");
-    vi.spyOn(EnvironmentStore.prototype, "snapshot").mockRejectedValue(new Refusal("nothing was changed"));
+    vi.spyOn(EnvironmentStore.prototype, "snapshot").mockRejectedValueOnce(new Refusal("the file is broken; nothing was changed")).mockRejectedValueOnce(new Error(MARKER));
     for (const answer of [await w.sign(content, w.key.sign(options as { challenge: string })), await w.change({ kind: "create", environment: "test" })]) expect(answer).toMatchObject({ status: 500, body: { error: expect.stringContaining("the change was made") } });
+    // The log says why, without the text of an error that may repeat the file.
+    expect(w.said.filter((line) => line.startsWith("The environments"))).toEqual(["the file is broken", "Error"].map((why) => `The environments were changed, but they cannot be read again: ${why}`));
+    expect(w.said.join("\n")).not.toContain("MARKER");
     vi.restoreAllMocks();
     expect((await w.get()).environments.map(({ name, secrets }) => [name, secrets.length])).toEqual([["prod", 1], ["test", 0]]);
     expect((await w.lines()).map(({ signed, ok }) => [signed, ok])).toEqual([[false, true], [true, false], [false, false]]);

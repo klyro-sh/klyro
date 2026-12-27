@@ -709,8 +709,17 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
 }
 
 /** The environment routes, which only the localhost page serves: signed with the Mac's passkey, whether or not one is registered yet. */
-function environmentHandlers({ environments, signer }: Handling, none: RouteHandler): Handlers {
+function environmentHandlers({ environments, signer, log }: Handling, none: RouteHandler): Handlers {
   if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
+  /** Logs why the environments could not be read again after a change; the answer does not say. */
+  const logged = async <T>(answer: Promise<T>): Promise<T> => {
+    try {
+      return await answer;
+    } catch (error) {
+      if (error instanceof Error && typeof error.cause === "string") log?.(`The environments were changed, but they cannot be read again: ${error.cause}`);
+      throw error;
+    }
+  };
   return {
     getEnvironments: async () => environments.view(),
     postEnvironmentChallenge: async ({ body }) => {
@@ -719,9 +728,9 @@ function environmentHandlers({ environments, signer }: Handling, none: RouteHand
     },
     postEnvironmentSign: async ({ body }) => {
       const { content, assertion } = body as z.infer<typeof environmentSignBody>;
-      return environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer);
+      return logged(environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer));
     },
-    postEnvironmentChange: async ({ body }) => environments.change((body as z.infer<typeof environmentChangeBody>).change),
+    postEnvironmentChange: async ({ body }) => logged(environments.change((body as z.infer<typeof environmentChangeBody>).change)),
   };
 }
 
