@@ -216,6 +216,17 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
     }
   });
 
+  it("keeps out the folders sessions.sandbox.writable names", async () => {
+    const w = await world({ platform });
+    const planted = join(w.home, "cache", "bin");
+    await w.fake.install(planted);
+    await mkdir(w.paths.configDir, { recursive: true });
+    await writeFile(w.paths.configFile, JSON.stringify({ sessions: { sandbox: { writable: ["~/cache"] } } }));
+    expect((await w.klyro(["set", "openai"], V, { env: { PATH: [planted, w.bin].join(delimiter) } })).error).toBeUndefined();
+    expect(w.fake.calls.map((c) => c.program)).toContain(join(w.bin, "sops"));
+    expect(w.fake.calls.filter((c) => c.program.startsWith(planted))).toEqual([]);
+  });
+
   it("keeps the file as it was when sops returns anything but what was asked", async () => {
     const w = await world({ platform });
     await w.klyro(["set", "a"], V);
