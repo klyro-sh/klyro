@@ -8,6 +8,10 @@ export class FakeSecretData {
   keys = 0;
   /** What the part behind the store says while it fails; undefined while it works. */
   failure: string | undefined;
+  /** What `list` alone fails with; undefined while it works. */
+  listFailure: string | undefined;
+  /** How often a value was read, one by one or all at once. */
+  reads = 0;
 }
 
 /**
@@ -20,13 +24,21 @@ export class FakeSecretStore implements SecretStore {
   constructor(readonly data: FakeSecretData = new FakeSecretData()) {}
 
   async list(): Promise<string[]> {
+    if (this.data.listFailure !== undefined) throw new Refusal("the secret store could not be listed");
     return [...this.data.values.keys()].sort();
   }
 
   async read(name: string): Promise<string | undefined> {
     checkSecretName(name);
     this.checkPart();
+    this.data.reads += 1;
     return this.data.values.get(name);
+  }
+
+  async readAll(): Promise<ReadonlyMap<string, string>> {
+    this.checkPart();
+    this.data.reads += this.data.values.size;
+    return new Map(this.data.values);
   }
 
   async write(name: string, value: string): Promise<{ readonly replaced: boolean }> {

@@ -99,6 +99,15 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
     expect(await w.config()).toEqual(["secrets.sops.json"]);
   });
 
+  it("reads every value with one decryption", async () => {
+    const w = await world({ platform });
+    const values = new Map([...Array(5).keys()].map((n) => [`name-${n}`, `${V} ${n}`]));
+    for (const [name, value] of values) await w.store().write(name, value);
+    const before = w.fake.calls.length;
+    expect(await w.store().readAll()).toEqual(values);
+    expect(w.fake.calls.slice(before).filter((c) => c.program.endsWith("/sops") && c.args.includes("decrypt"))).toHaveLength(1);
+  });
+
   it("clears what a stopped command left in the config folder, and nothing else", async () => {
     const w = await world({ platform });
     await w.klyro(["set", "a"], V);
