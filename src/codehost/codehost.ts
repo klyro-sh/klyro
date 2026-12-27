@@ -186,6 +186,14 @@ export interface FindingThread {
   readonly comments: readonly FindingComment[];
 }
 
+/** One review of a PR in `FindingThreadsRead`: login, Bot or not, the commit it is on, submittedAt. */
+export interface FindingReview {
+  readonly author: string;
+  readonly bot: boolean;
+  readonly commit: string;
+  readonly at: string;
+}
+
 /** What one read of a PR's review threads returns, for the held-finding check (src/pipeline/held-findings.ts). */
 export interface FindingThreadsRead {
   /** The PR author's login. */
@@ -193,11 +201,17 @@ export interface FindingThreadsRead {
   readonly headSha: string;
   /** The head commit's committer date, set by whoever made the commit; unset when the read did not give the head's own. */
   readonly headCommittedAt?: string;
-  /** CHANGES_REQUESTED reviews, newest last: login, Bot or not, the commit, submittedAt. */
-  readonly changesReviews: readonly { readonly author: string; readonly bot: boolean; readonly commit: string; readonly at: string }[];
+  /** CHANGES_REQUESTED reviews, newest last. */
+  readonly changesReviews: readonly FindingReview[];
+  /** CHANGES_REQUESTED and DISMISSED reviews (the last 50), newest last: who ever asked for changes, also where that was dismissed since. Unset when the host did not say. */
+  readonly changesOrDismissed?: readonly FindingReview[];
   readonly threads: readonly FindingThread[];
   /** The PR's conversation comments (its last 100), oldest first. */
   readonly comments: readonly FindingComment[];
+  /** Whether the PR has older conversation comments than `comments`; unset when the host did not say. */
+  readonly moreComments?: boolean;
+  /** Whether the host lets the signed-in account merge the PR past its branch rules; unset when the host did not say. */
+  readonly viewerMayBypassRules?: boolean;
 }
 
 /** How many comments of one thread `reviewThreads` gives: its first ones. */

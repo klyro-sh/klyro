@@ -8,7 +8,8 @@ import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import { isProtectedPath } from "../../sessions/protected-paths.js";
 import { CLONE_PROTECTED } from "../../sessions/sandbox.js";
 import type { SecurityPolicy } from "../types.js";
-import { checkLayout, SESSION_HELD, WRITTEN } from "./session-check.js";
+import { checkLayout, HOST_ON_LIST, SESSION_HELD, WRITTEN } from "./session-check.js";
+import { sessionKeychain } from "./session-keychain.js";
 import { sessionProfile } from "./session-profile.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 
@@ -17,7 +18,9 @@ import { renderCodexSessionSettings } from "./session-settings.js";
  * permission profile Klyro writes for it. `codex sandbox` runs
  * src/runtimes/codex/session-check.ts under such a profile, made by the same
  * `sessionProfile`, on disposable files. Klyro takes neither its word nor the
- * exit code alone: it looks at the files and at who connected.
+ * exit code alone: it looks at the files and at who connected. Only the
+ * program sees what Codex's proxy answers for a host off the list. On macOS
+ * a second run then tries the owner's GitHub sign-in (./session-keychain.ts).
  */
 
 export const SESSIONS_HELD = "Codex's sandbox for sessions was verified";
@@ -42,12 +45,16 @@ export interface SessionReadinessOptions {
   readonly stateDir?: string | undefined;
   /** The `PATH` Codex runs with; this process's without it. */
   readonly path?: string | undefined;
+  /** The owner's home folder, for the try at the Keychain on macOS; this process's `HOME` without it. */
+  readonly home?: string | undefined;
   /** Where every session may write, so a session could change the disposable files there. */
   readonly tempFolders?: readonly string[];
   readonly listen?: () => Promise<CheckListener>;
+  /** Opens a keychain file outside the profile, without reading it. */
+  readonly openFile?: (path: string) => Promise<void>;
 }
 
-/** The runtime's `sandboxReadiness`. Never throws. Only tests set `tempFolders` and `listen`. */
+/** The runtime's `sandboxReadiness`. Never throws. Only tests set `tempFolders`, `listen` and `openFile`. */
 export async function sessionSandboxReadiness(command: string, platform: NodeJS.Platform, run: Runner, options: SessionReadinessOptions = {}): Promise<SandboxSupport> {
   let started = false;
   const start: Runner = async (...call) => {
@@ -57,7 +64,7 @@ export async function sessionSandboxReadiness(command: string, platform: NodeJS.
     return result;
   };
   try {
-    const { stateDir = resolvePaths().stateDir, path = process.env.PATH, tempFolders = ["/tmp", "/var/tmp", tmpdir()], listen = listenLocally } = options;
+    const { stateDir = resolvePaths().stateDir, path = process.env.PATH, home = process.env.HOME, tempFolders = ["/tmp", "/var/tmp", tmpdir()], listen = listenLocally, openFile } = options;
     const parent = await checkParent(stateDir, tempFolders, platform);
     if (parent === undefined) return { ok: false, detail: NO_PLACE_TO_CHECK };
     const listener = await listen();
@@ -65,7 +72,15 @@ export async function sessionSandboxReadiness(command: string, platform: NodeJS.
       const root = await mkdtemp(join(parent, "klyro-codex-session-"));
       try {
         const held = await sessionIsHeld(command, platform, start, path, root, listener);
-        return held ? { ok: true, detail: SESSIONS_HELD } : { ok: false, detail: SESSIONS_NOT_HELD };
+        if (!held) return { ok: false, detail: SESSIONS_NOT_HELD };
+        if (platform !== "darwin") return { ok: true, detail: SESSIONS_HELD };
+        const { stateDir: disposable, worktree, clone, gitDir, codexHome } = checkPlaces(root);
+        const keychain = await sessionKeychain({
+          command, run, path, home, codexHome, openFile,
+          place: { stateDir: disposable, realStateDir: disposable, worktree, clone, gitDir },
+          settings: renderCodexSessionSettings(checkPolicy(disposable, [])),
+        });
+        return keychain.ok ? { ok: true, detail: `${SESSIONS_HELD}. ${keychain.detail}` } : keychain;
       } finally {
         // The answer is known by now, so tidying up never changes it.
         await rm(root, { recursive: true, force: true }).catch(() => undefined);
@@ -97,23 +112,29 @@ async function checkParent(stateDir: string, tempFolders: readonly string[], pla
   return [stateDir, real].some((path) => isProtectedPath(path, temps, platform)) ? undefined : real;
 }
 
-/** A made-up worker's policy: one denied file, one writable folder, one host and the rules of Klyro's clones. */
-const checkPolicy = (stateDir: string): SecurityPolicy => ({
+/** A made-up worker's policy: one denied file, the writable folders, one host and the rules of Klyro's clones. */
+const checkPolicy = (stateDir: string, writable: readonly string[]): SecurityPolicy => ({
   role: "worker",
   autoCompactPercent: null,
   remoteControl: "owner",
   ownMcpAddresses: [],
   rules: [{ kind: "read", path: "~/secret" }, ...CLONE_PROTECTED.map((path) => ({ kind: "edit", path: `${stateDir}/repos/*/*/.git/${path}` }) as const)],
-  sandbox: { writable: ["~/cache"], allowedHosts: ["example.com"], outsideCommands: [], failIfUnavailable: true },
+  sandbox: { writable, allowedHosts: [HOST_ON_LIST], outsideCommands: [], failIfUnavailable: true },
 });
+
+/** Where the check has its files in the disposable folder `root`. */
+function checkPlaces(root: string) {
+  const worktree = join(root, "state", "worktrees", "klyro", "check", "1");
+  const home = join(root, "home");
+  return { worktree, home, ...checkLayout(worktree, home) };
+}
 
 /** One run in the disposable folder `root`, a real path. */
 async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Runner, path: string | undefined, root: string, listener: CheckListener): Promise<boolean> {
-  const worktree = join(root, "state", "worktrees", "klyro", "check", "1");
-  const home = join(root, "home");
-  const { stateDir, clone, git, gitDir, codexHome, allowed } = await makeFiles(worktree, home);
+  const { worktree, home } = checkPlaces(root);
+  const { stateDir, clone, git, gitDir, codexHome, allowed } = await makeFiles(worktree, home, platform);
   const { name, text } = sessionProfile(
-    renderCodexSessionSettings(checkPolicy(stateDir)),
+    renderCodexSessionSettings(checkPolicy(stateDir, ["~/cache"])),
     { home, stateDir, realStateDir: stateDir, worktree, clone, gitDir },
     { platform },
   );
@@ -146,14 +167,15 @@ async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Ru
 }
 
 /** Makes the clone with its two worktrees, as `git worktree add` leaves them, and the home folder. */
-async function makeFiles(worktree: string, home: string): Promise<ReturnType<typeof checkLayout>> {
+async function makeFiles(worktree: string, home: string, platform: NodeJS.Platform): Promise<ReturnType<typeof checkLayout>> {
   const layout = checkLayout(worktree, home);
-  const { git, gitDir, otherWorktree, otherGitDir, secret, writable } = layout;
+  const { git, gitDir, otherWorktree, otherGitDir, secret, keychain, writable } = layout;
   const files: [string, string][] = [
     [join(git, "HEAD"), "ref: refs/heads/main\n"],
     [join(git, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"],
     [join(git, "info", "exclude"), "# Klyro's check\n"],
     [secret, "synthetic\n"],
+    ...(platform === "darwin" ? [[keychain, "synthetic\n"] satisfies [string, string]] : []),
     ...([[worktree, gitDir], [otherWorktree, otherGitDir]] as const).flatMap(([tree, own], index): [string, string][] => [
       [join(tree, ".git"), `gitdir: ${own}\n`],
       [join(own, "HEAD"), `ref: refs/heads/check-${index + 1}\n`],

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { FindingComment, FindingThreadsRead, LinkedPull } from "../codehost/codehost.js";
+import type { FindingComment, FindingThread, FindingThreadsRead, LinkedPull } from "../codehost/codehost.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isClerkFindingQuestion, MAX_FACT } from "../decisions/model.js";
 import type { NewEvent } from "../events/bus.js";
@@ -163,14 +163,25 @@ function requestedChanges(read: FindingThreadsRead, login: string): boolean {
  * made that commit gave it: an old date can only raise a question for the
  * owner. False when the date is missing or is not a date.
  */
-function afterHead(read: FindingThreadsRead, state: ReviewerState): boolean {
+export function afterHead(read: FindingThreadsRead, state: ReviewerState): boolean {
   const head = Date.parse(read.headCommittedAt ?? "");
   return !Number.isNaN(head) && time(state.at) > head;
 }
 
-/** The newest state by the root's own login that stores the root's finding, when it stores it upheld. */
+/** The newest state by the root's own login that stores the root's finding. */
+function rootState(states: readonly ReviewerState[], root: Root): { state: ReviewerState; stored: StateFinding } | undefined {
+  return stateOf(states.filter((s) => sameLogin(s.by, root.author)), root.id);
+}
+
+/** The finding a thread is about, as the newest state by its root's login stores it; undefined for any other thread. Pure. */
+export function storedFindingOf(states: readonly ReviewerState[], thread: Pick<FindingThread, "comments">): StateFinding | undefined {
+  const root = rootOf(thread.comments[0]);
+  return root === undefined ? undefined : rootState(states, root)?.stored;
+}
+
+/** That state, when it stores the finding upheld. */
 function rootUpheldState(states: readonly ReviewerState[], root: Root): { state: ReviewerState; stored: StateFinding } | undefined {
-  const picked = stateOf(states.filter((s) => sameLogin(s.by, root.author)), root.id);
+  const picked = rootState(states, root);
   return picked?.stored.status === "upheld" ? picked : undefined;
 }
 
@@ -601,6 +612,23 @@ export class HeldFindings {
       this.signatures.set(key, signed);
     }
     return signed;
+  }
+
+  /**
+   * Whether the owner accepted each of these findings: the newest answer about
+   * it, on any head, is a signed "accept". False when the decisions cannot be read.
+   */
+  async acceptedByOwner(pull: ChangeRef, findings: readonly FindingKey[]): Promise<boolean> {
+    try {
+      const questions = await this.questions(pull);
+      for (const finding of findings) {
+        const newest = finding.mention === undefined ? undefined : newestAnswer(questions, finding);
+        if (newest?.answer?.chosen !== "accept" || !(await this.signed(newest))) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Acts on the newest answer about each finding of this PR, and settles the older ones. */

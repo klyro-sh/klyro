@@ -5,8 +5,7 @@ import { tomlString } from "./toml.js";
 
 /**
  * The command lines of a session on Codex, written from Codex's source at tag
- * `rust-v0.180.0`. No session runs on Codex yet (klyro-sh/klyro#265), and
- * nothing has tried them with a real one.
+ * `rust-v0.180.0`. No real Codex has run them.
  *
  * What holds the session is on the command line, not only in its settings file
  * (src/runtimes/codex/session-file.ts): a project's own Codex config outranks

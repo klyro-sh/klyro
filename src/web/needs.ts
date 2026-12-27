@@ -1,6 +1,7 @@
 import { type Decision, isTriageQuestion } from "../decisions/model.js";
 import type { Notice } from "../identity/notices.js";
 import { isAnyClerkMergeQuestion } from "../pipeline/merge-hold.js";
+import { OWNER_APPROVAL } from "../pipeline/owner-merge.js";
 import type { Escalation } from "../pipeline/state.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
 import { shown } from "../shown.js";
@@ -69,6 +70,13 @@ export class NeedNames {
   failedQuestion(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
     const { subject, ticket, fields } = this.raised(e, pull);
     return { id: `merge-question:${subject}`, label: "Merge", title: `Klyro could not ask you to merge ${ticket}`, ...fields };
+  }
+
+  /** A pull request that waits for nothing but the owner's own merge on GitHub, or for an approval GitHub asks for first. */
+  ownerMerge(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
+    const { subject, ticket, fields } = this.raised(e, pull);
+    const title = e.state === OWNER_APPROVAL ? `Get an approval for ${ticket}?` : `Merge ${ticket} on GitHub?`;
+    return { id: `owner-merge:${subject}`, label: "Merge", title, ...fields, ...sinceField(e.since) };
   }
 
   /** A stuck or stalled session. `track` is the one the clerk recorded, for a worker whose own record names none. */
