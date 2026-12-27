@@ -55,7 +55,10 @@ export interface SandboxedCall {
   readonly args: readonly string[];
   /** Inside a folder of `read` or `write`. */
   readonly cwd: string;
-  /** All the program gets, but for `PWD`, which `bwrap` sets on Linux. */
+  /**
+   * All the program gets, but for `PWD`, which `bwrap` sets on Linux. The sandbox's own program starts with it too,
+   * so a name for the loader is refused: `LD_…` on Linux, and `DYLD_…` on macOS, which the system would drop.
+   */
   readonly env: Readonly<Record<string, string>>;
   /** Written to standard input, which is then closed; closed from the start without it. */
   readonly input?: string;
@@ -130,6 +133,8 @@ interface Checked {
 async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: SandboxDeps): Promise<Checked> {
   const { platform = process.platform, home = homedir() } = deps;
   if (platform !== "darwin" && platform !== "linux") throw new Error(`Klyro has no sandbox for ${platform}`);
+  const loader = Object.keys(call.env).find((name) => name.startsWith(platform === "darwin" ? "DYLD_" : "LD_"));
+  if (loader !== undefined) throw new Error(`The sandbox's env may not set ${safeText(loader)}`);
   const bad = (setting: string, path: string, why: string) => new Error(`The sandbox's ${setting} ${safeText(path)} ${why}`);
   // It ignores letter case and the data volume's name on macOS, as the disk does.
   const within = (path: string, folders: readonly string[]) => isProtectedPath(path, folders, platform);

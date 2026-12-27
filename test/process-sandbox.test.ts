@@ -261,6 +261,16 @@ it.each([
   expect(fake.calls).toEqual([]);
 });
 
+it.each([
+  ["linux", "LD_PRELOAD"],
+  ["darwin", "DYLD_INSERT_LIBRARIES"],
+] as const)("on %s refuses %s in the environment, and never shows its value", async (platform, name) => {
+  const fake = scripted();
+  const run = runSandboxed(w.policy, { ...w.call, env: { ...w.call.env, [name]: "hidden-value" } }, { ...w.deps, ...fake, platform });
+  await expect(run).rejects.toThrow(new Error(`The sandbox's env may not set ${name}`));
+  expect(fake.calls).toEqual([]);
+});
+
 it("throws for a bwrap that the program could replace, and gives 127 without one", async () => {
   const fake = scripted();
   const deps = { ...w.deps, ...fake, platform: "linux" as const };
