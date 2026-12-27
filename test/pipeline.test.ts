@@ -1944,11 +1944,26 @@ describe("clerk", () => {
     expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
     expect((await w.log()).map((e) => e.type)).toEqual(["merged", "gate-skipped"]);
 
-    // Nothing took over: the bot's review came before the cancel, or the later one is a person's, or by a bot without write access.
-    const early = { state: "APPROVED", oid: HEAD, type: "Bot" as const, at: "2026-12-13T10:00:30Z" };
+    // The cancelled run had approved the head seconds before; the command's run skips an approved head and posts nothing.
+    const done = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+    done.gh.addPull("o/r#10", {
+      closes: ["o/r#2"],
+      checks: "FAILURE",
+      mergeStateStatus: "UNSTABLE",
+      rollupContexts: [reviewRun("CANCELLED", "2026-12-13T10:01:00Z")],
+      reviews: [{ state: "APPROVED", oid: HEAD, type: "Bot", at: "2026-12-13T10:00:55Z" }],
+    });
+    await done.clerk().run();
+    done.clock.advance(SETTLE_MS);
+    await done.clerk().run();
+    expect(done.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+
+    // Nothing took over: the bot approved before the run started or only commented during it, or the later review is a person's, or by a bot without write access.
+    const early = { state: "APPROVED", oid: HEAD, type: "Bot" as const, at: "2026-12-13T09:59:30Z" };
     const late = "2026-12-13T10:05:00Z";
     for (const reviews of [
       [early],
+      [early, { state: "COMMENTED", oid: HEAD, type: "Bot" as const, at: "2026-12-13T10:00:30Z" }],
       [early, { state: "APPROVED", oid: HEAD, by: "writer", at: late }],
       [early, { state: "APPROVED", oid: HEAD, by: "outsider", writer: false, at: late }],
       [early, { state: "APPROVED", oid: HEAD, by: "outside-app", type: "Bot" as const, writer: false, at: late }],
