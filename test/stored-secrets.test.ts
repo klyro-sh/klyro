@@ -26,7 +26,7 @@ const spellings = (value: string) => [value, JSON.stringify(value).slice(1, -1),
 const PLANTED: ReadonlyArray<readonly [what: string, form: string, text: string]> = [
   ["as it is", "plain", `key = ${V}`],
   ["inside a JSON string", "json", `{"key": ${JSON.stringify(V)}}`],
-  ["inside a JSON string with & and / escaped", "json", `{"key": ${JSON.stringify(V).replace("&", "\\u0026").replace("/", "\\/")}}`],
+  ["inside a JSON string with & and / escaped", "json", `{"key": ${JSON.stringify(V).replaceAll("&", "\\u0026").replaceAll("/", "\\/")}}`],
   ["percent-encoded in lower case", "url", `k=${percent(V)}`],
   ["percent-encoded in upper case", "url", `k=${percent(V).toUpperCase()}`],
   ["percent-encoded beside a stray percent sign", "url", `100% %ff ${encodeURIComponent(V)} %`],
@@ -312,9 +312,12 @@ describe("the scan for stored secrets on real commits", () => {
   });
 
   it("throws no error that shows a value", async () => {
-    const gitAnswer: Answer = (_, args) => (args.includes("-U0") && args.includes("diff") ? { code: 1, stderr: `fatal: ${V}` } : undefined);
-    const error = await record(base, { gitAnswer }).then(() => undefined, (e: Error) => e);
-    expect(error?.message).toBe(`the scan failed, and nothing was recorded; its error is ${LEFT_OUT}`);
-    expect(`${error?.stack} ${String(error?.cause)}`).not.toContain(V);
+    // The second value stands across the 300th character: git's text is not cut before it is checked.
+    for (const stderr of [`fatal: ${V}`, `${"x".repeat(290)}${V}`]) {
+      const gitAnswer: Answer = (_, args) => (args.includes("-U0") && args.includes("diff") ? { code: 1, stderr } : undefined);
+      const error = await record(base, { gitAnswer }).then(() => undefined, (e: Error) => e);
+      expect(error?.message).toBe(`the scan failed, and nothing was recorded; its error is ${LEFT_OUT}`);
+      expect(`${error?.stack} ${String(error?.cause)}`).not.toContain(V.slice(0, 9));
+    }
   });
 });
