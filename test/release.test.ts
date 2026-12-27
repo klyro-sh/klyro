@@ -196,7 +196,7 @@ describe("resolveUpdateTarget", () => {
     ["was not found", { code: 127, stdout: "", stderr: "git: not found" }, "git rev-parse did not run: git: not found", false],
     ["failed without a word", { code: 128, stdout: "", stderr: "" }, "exit code 128", true],
   ])("gives a line and does not throw when git %s", async (_name, answer, reason, ran) => {
-    expect(await targetOf(await cloneAt(), { run: answering("git", () => answer) })).toEqual({ kind: "unavailable", ran, reason });
+    expect(await targetOf(await cloneAt(), { run: answering("git", () => answer) })).toEqual({ kind: "unreadable", ran, reason });
   });
 });
 
