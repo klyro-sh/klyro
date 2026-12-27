@@ -10,7 +10,8 @@
 /* The findings: the filters above them, and a path over the findings in it. */
 .improve-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); max-width: 40rem; margin: var(--space-6) 0; }
 .improve-path { max-width: var(--row-width); margin: var(--space-6) 0 var(--space-3); font-size: var(--text-md); font-weight: var(--weight-strong); overflow-wrap: anywhere; }
-.improve-list > li:focus-visible, #improve-findings:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* On :focus, since focus that a press of the mouse moves here may not match :focus-visible. */
+.improve-list > li:focus, #improve-findings:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .improve-row { max-width: var(--row-width); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-7); }
 .improve-text { min-width: 0; }
