@@ -551,13 +551,10 @@ export interface UpdateStatus {
   readonly message?: string;
 }
 
-/** What an update moves to; a signed release with its tag and who signed it, a tracked branch with its commit alone. */
-export interface UpdateTargetView {
-  readonly commit: string;
-  readonly tag?: string;
-  readonly principal?: string;
-  readonly fingerprint?: string;
-}
+/** What an update moves to: a tracked branch's commit alone, or a signed release with its tag and who signed it, never one without the other. */
+export type UpdateTargetView =
+  | { readonly commit: string }
+  | { readonly commit: string; readonly tag: string; readonly principal: string; readonly fingerprint: string };
 
 /** Why a fetch failed: the remote gave no answer, it holds another tag under a name the clone has, or anything else git reports. */
 export const FETCH_PROBLEMS = ["offline", "rejected-tag", "other"] as const;

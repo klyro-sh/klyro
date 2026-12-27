@@ -118,7 +118,7 @@ function fetchFailure({ fetchFailed, fetchProblem, upstream = "the remote" }: Up
 /** On `release`: the release that waits and who signed it, or that there is none. */
 function Release({ data: { target, none } }: { data: UpdatesView }) {
   if (none !== undefined) return <p className="updates-line">{sentence(none)}</p>;
-  if (target?.tag === undefined) return null;
+  if (target === undefined || !("tag" in target)) return null;
   return (
     <p className="updates-line">
       Release {target.tag} (<code>{short(target.commit)}</code>), signed by {target.principal} with <code>{target.fingerprint}</code>
@@ -140,7 +140,7 @@ function notRebuilt(data: UpdatesView): boolean {
 function stateOf(data: UpdatesView): { heading: string; action?: "Update" | "Rebuild" } {
   if (data.blocked !== undefined) return { heading: "Klyro cannot update from here" };
   if (data.update?.state === "running") return { heading: "Klyro is updating" };
-  if (data.target?.tag !== undefined) return { heading: `${data.target.tag} is ready`, action: "Update" };
+  if (data.target !== undefined && "tag" in data.target) return { heading: `${data.target.tag} is ready`, action: "Update" };
   if (data.behind > 0) return { heading: data.behind === 1 ? "One change is ready" : `${data.behind} changes are ready`, action: "Update" };
   if (notRebuilt(data)) return { heading: "Klyro needs a rebuild", action: "Rebuild" };
   return { heading: "Klyro is up to date" };

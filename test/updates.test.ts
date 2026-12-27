@@ -522,3 +522,14 @@ describe("the record of a rejected tag", () => {
     expect(await exists(r.file)).toBe(false);
   }, 60_000);
 });
+
+it("gives a target as a commit alone, or as a release with all that says who signed it", () => {
+  const target = updatesSchema.shape.target;
+  const release = { commit: "c", tag: "v0.2.0", principal: "owner", fingerprint: "SHA256:abc" };
+  expect(target.safeParse({ commit: "c" }).success).toBe(true);
+  expect(target.safeParse(release).success).toBe(true);
+  for (const field of ["tag", "principal", "fingerprint"] as const) {
+    const { [field]: _, ...rest } = release;
+    expect(target.safeParse(rest).success, `without ${field}`).toBe(false);
+  }
+});

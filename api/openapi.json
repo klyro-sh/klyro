@@ -9240,25 +9240,44 @@
             ]
           },
           "target": {
-            "type": "object",
-            "properties": {
-              "commit": {
-                "type": "string"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "commit": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "commit"
+                ],
+                "additionalProperties": false
               },
-              "tag": {
-                "type": "string"
-              },
-              "principal": {
-                "type": "string"
-              },
-              "fingerprint": {
-                "type": "string"
+              {
+                "type": "object",
+                "properties": {
+                  "commit": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "principal": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "commit",
+                  "tag",
+                  "principal",
+                  "fingerprint"
+                ],
+                "additionalProperties": false
               }
-            },
-            "required": [
-              "commit"
-            ],
-            "additionalProperties": false
+            ]
           },
           "none": {
             "type": "string"

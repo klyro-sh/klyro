@@ -31,6 +31,7 @@ import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { fetchReleaseTags, resolveUpdateTarget } from "./release.js";
+import type { ReleaseDeps } from "./release-git.js";
 import { releaseSentence } from "./release-text.js";
 import { firstBlock, isClone, type StopCode, surveyClone } from "./update-survey.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
@@ -490,7 +491,7 @@ async function staleBuild(root: string, commit: string): Promise<string | undefi
 }
 
 /** On `release`: warns when a signed release waits, or a reason keeps the clone from one, or dist/ was built from another commit. */
-async function checkRelease(access: Parameters<typeof surveyClone>[0]): Promise<Omit<CheckResult, "name">> {
+async function checkRelease(access: ReleaseDeps): Promise<Omit<CheckResult, "name">> {
   const { root } = access;
   // Its own fetch, which it goes by: the record of a rejected tag is the page's and the run's.
   if (!(await isClone(access))) return { status: "ok", detail: `${root} is not a git checkout; not checked` };

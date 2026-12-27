@@ -4,7 +4,7 @@ import type { Runner, RunResult } from "./exec.js";
 import { fetchReleaseTags, type FetchResult } from "./release.js";
 import type { ReleaseDeps } from "./release-git.js";
 import { releaseName, releaseSentence } from "./release-text.js";
-import { firstStop, type StopCode, surveyClone, type UpdateStop } from "./update-survey.js";
+import { firstStop, type StopCode, type Survey, surveyClone, type UpdateStop } from "./update-survey.js";
 import { SWAP_DIR } from "./reload.js";
 import type { UpdateChannel } from "./web/shared.js";
 
@@ -238,7 +238,7 @@ function localCommits(upstream: string): string {
 }
 
 /** The words `klyro update` has for a reason on `branch`, where they differ from the page's. */
-function branchText(stop: UpdateStop, { upstream = "", target }: Awaited<ReturnType<typeof surveyClone>>): string {
+function branchText(stop: UpdateStop, { upstream = "", target }: Survey): string {
   if (stop.code === "no-upstream") return `${stop.message} first`;
   if (stop.code === "local-commits") return localCommits(upstream);
   if (target?.kind === "unreadable") return target.ran ? `git rev-parse failed: ${target.reason}` : target.reason;

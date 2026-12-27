@@ -282,7 +282,7 @@ const updateStatus = z
 export const updatesSchema = z
   .strictObject({
     channel: z.enum(UPDATE_CHANNELS),
-    target: z.strictObject({ commit: z.string(), tag: z.string().optional(), principal: z.string().optional(), fingerprint: z.string().optional() }).optional(),
+    target: z.union([z.strictObject({ commit: z.string() }), z.strictObject({ commit: z.string(), tag: z.string(), principal: z.string(), fingerprint: z.string() })]).optional(),
     none: z.string().optional(),
     commit: z.string().optional(),
     built: z.string().optional(),
