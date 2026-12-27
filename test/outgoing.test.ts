@@ -281,6 +281,16 @@ describe("a write that was not sent", () => {
     const { client, sent } = github(s.outgoing, [{ status: 204, body: null }]);
     await revokeInstallationToken(client);
     expect(sent).toEqual([{ method: "DELETE", path: "/installation/token" }]);
+    // Only that request, with nothing in it.
+    await refusal(client.request("DELETE /installation/token", { note: "x" }));
+    await refusal(client.request("DELETE /repos/o/r/labels/x"));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("is refused for a value that is only in the address, with no parameters", async () => {
+    const { client, sent } = github(fakeStore({ openai: "made-up-value-0001" }).outgoing);
+    expect((await refusal(client.request("DELETE /repos/o/r/labels/made-up-value-0001"))).message).toContain("openai (plain)");
+    expect(sent).toEqual([]);
   });
 
   it.each(["listError", "readError"] as const)("stops a merge, a status change and a close while the store fails (%s)", async (part) => {

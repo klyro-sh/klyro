@@ -75,8 +75,9 @@ function checkRequests(client: GitHubClient, outgoing: OutgoingCheck): void {
     const { headers, request, mediaType, baseUrl, url, method, ...parameters } = options as typeof options & { readonly query?: unknown };
     if (method === "GET" || method === "HEAD") return;
     if (url === "/graphql" && typeof parameters.query === "string" && onlyReads(parameters.query)) return;
-    // Without parameters it carries no text, such as the one that ends the App's token, which must go out in any case.
-    if (Object.keys(parameters).length === 0) return;
+    // It ends the App's token and carries no text, so it goes out also while the store cannot be read. No other
+    // route is left out: a write can hold a text in its address alone.
+    if (method === "DELETE" && url === "/installation/token" && Object.keys(parameters).length === 0) return;
     // The route is a fixed text that is long enough for the check to ask the store, so while the store cannot be
     // read, a write with only short texts, such as a label or a close, is not sent either.
     await outgoing.check("GitHub", { url, ...parameters });
