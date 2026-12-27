@@ -1663,7 +1663,7 @@ These rules come from [docs/security/crypto-policy.md](docs/security/crypto-poli
 
 ## Platform layer
 
-Everything that differs between macOS and Linux sits behind `src/platform/`. The rest of the code never calls an OS-specific tool directly.
+Everything that differs between macOS and Linux sits behind `src/platform/`. The rest of the code never calls an OS-specific tool directly, with one exception: [the secret store](#the-secret-store) calls the OS keychain's programs itself (`src/secret-store/keychain.ts`), since only the store may use its key.
 
 | Concern | macOS | Linux |
 | --- | --- | --- |

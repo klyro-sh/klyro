@@ -9,6 +9,10 @@ import { Refusal } from "../refusal.js";
  * Secret Service (SPEC "The secret store"). The key goes to a program on its
  * standard input and comes back on its standard output, never in an argument
  * or the environment, and no program's own text is repeated.
+ *
+ * It calls `security` and `secret-tool` itself, not through `src/platform/`:
+ * how the key gets in and out is part of the store's own format and safety
+ * rules, and only the store may use it.
  */
 
 /** The entry's service; its account is the key's public recipient. */

@@ -7,6 +7,9 @@ import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearKey } from "./linear/key.js";
+import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
+import type { SopsAgeDeps } from "./secret-store/sops-age.js";
+import type { SecretStore } from "./secret-store/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -210,6 +213,23 @@ export function linearKeyService(deps: Pick<ContextDeps, "paths" | "clock" | "pl
     tracks: async () => (await new TrackRegistry(tracksFile(deps.paths.configDir)).list()).map((entry) => entry.ref),
     settings: settingsService(deps),
   });
+}
+
+/** The store of the owner's API keys, on the machine the caller names. */
+export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine: Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">): SecretStore {
+  return secretStoreFor(
+    createSecretStores({
+      configDir: deps.paths.configDir,
+      stateDir: deps.paths.stateDir,
+      env: deps.env,
+      run: deps.run,
+      clock: deps.clock ?? systemClock,
+      platform: machine.platform,
+      home: machine.home,
+      tempRoots: machine.tempRoots,
+      writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
+    }),
+  );
 }
 
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */

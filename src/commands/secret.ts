@@ -1,13 +1,10 @@
 import { userInfo } from "node:os";
 import type { Command } from "commander";
-import { systemClock } from "../clock.js";
-import { loadConfig } from "../config.js";
-import type { ContextDeps } from "../context.js";
+import { type ContextDeps, secretStore } from "../context.js";
 import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
 import { refuseInSession, SECRET_OWNER_ONLY } from "../owner-only.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
-import { createSecretStores, secretStoreFor } from "../secret-store/registry.js";
-import { checkSecretName, MAX_SECRET_LENGTH, type SecretStore } from "../secret-store/store.js";
+import { checkSecretName, MAX_SECRET_LENGTH } from "../secret-store/store.js";
 import { readUpTo } from "../stdin.js";
 
 /** Where a value is typed or piped. */
@@ -41,20 +38,6 @@ const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform:
  * commander's own errors repeat what was typed, which may be the value.
  */
 export function registerSecretCommands(program: Command, deps: ContextDeps, io: SecretIo): void {
-  const store = (machine: SecretMachine): SecretStore =>
-    secretStoreFor(
-      createSecretStores({
-        configDir: deps.paths.configDir,
-        stateDir: deps.paths.stateDir,
-        env: deps.env,
-        run: deps.run,
-        clock: deps.clock ?? systemClock,
-        platform: machine.platform,
-        home: machine.home,
-        tempRoots: machine.tempRoots,
-        writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
-      }),
-    );
   /** Registers an action that gets the words typed after the command, once no session runs it. */
   const act = (command: Command, action: (words: readonly string[], machine: SecretMachine) => Promise<void> | void) =>
     command
@@ -81,20 +64,20 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     async (words, machine) => {
       const name = onlyName(words, "klyro secret set <name>");
       const value = machine.stdin.isTTY === true ? await typedValue(machine.stdin, io.err, name) : await pipedValue(machine.stdin);
-      const { replaced } = await store(machine).write(name, value);
+      const { replaced } = await secretStore(deps, machine).write(name, value);
       io.out(replaced ? `Replaced the value of ${name}.\n` : `Stored ${name}.\n`);
     },
   );
 
   act(group.command("list").description("List the names of the stored secrets"), async (words, machine) => {
     if (words.length > 0) throw new InvalidRequest("use `klyro secret list`, with nothing after it");
-    const names = await store(machine).list();
+    const names = await secretStore(deps, machine).list();
     io.out(names.length === 0 ? "No secrets are stored.\n" : names.map((name) => `${name}\n`).join(""));
   });
 
   act(group.command("rm").argument("[name]").usage("<name>").description("Remove a stored secret"), async (words, machine) => {
     const name = onlyName(words, "klyro secret rm <name>");
-    if (!(await store(machine).delete(name))) throw new Refusal(`no secret is named ${name}; \`klyro secret list\` prints the names`);
+    if (!(await secretStore(deps, machine).delete(name))) throw new Refusal(`no secret is named ${name}; \`klyro secret list\` prints the names`);
     io.out(`Removed ${name}.\n`);
   });
 }
