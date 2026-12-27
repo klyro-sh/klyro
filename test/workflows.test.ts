@@ -49,10 +49,23 @@ const PUBLISHING_SCOPES = ["contents", "attestations"];
 const PUBLISHING_ACTIONS = new Set([DOWNLOAD_ARTIFACT, "actions/attest"]);
 
 /** The only commands a script of a publishing job may call, beside its own functions: `gh`, `cp` and the shell's own. */
-const PUBLISHING_COMMANDS = new Set(["gh", "cp", "echo", "printf", "[", "set", "local", "exit"]);
+const PUBLISHING_COMMANDS = new Set(["gh api", "gh release", "cp", "echo", "printf", "[", "set", "local", "exit"]);
 
 /** The only variables a step of a publishing job may set: another, such as BASH_ENV, can make it run other code. */
 const PUBLISHING_VARIABLES = new Set(["GH_TOKEN", "TAG_OBJECT", "BUNDLE"]);
+
+/**
+ * What a script of a publishing job may not hold, wherever it stands: the files
+ * with which a step sets variables, the search path or outputs of later steps,
+ * an expression, whose value would be read as shell text, and an assignment to
+ * a variable in capitals, such as PATH.
+ */
+const PUBLISHING_REFUSED = [
+  /GITHUB_(?:ENV|PATH|OUTPUT)/g,
+  /\$\{\{/g,
+  /(?<![\w$])[A-Z_][A-Z0-9_]*\+?=/g,
+  /\bprintf\s+-v/g,
+];
 
 /** Words before a command that are not its name. */
 const SHELL_KEYWORDS = new Set(["if", "then", "elif", "else", "fi", "!", "{", "}"]);
@@ -156,6 +169,7 @@ function checkDownload(at: string, step: YamlMap, on: YamlNode | undefined, erro
  * The first word of every command in a shell script, those in `$(...)` too,
  * without the functions the script defines. A quoted part of a word reads as
  * `""`, so a command named by a string or a variable is never an allowed one.
+ * `gh` comes with its subcommand, and a redirection to a file as `>`.
  * It reads the plain scripts the workflows have and is no shell parser: what
  * it does not know, such as a backtick, a comment or a `case`, comes out as a command
  * that no list allows.
@@ -173,8 +187,10 @@ function commandsIn(script: string): string[] {
   /** The commands being read, the innermost last; `quoted` while inside its double quotes. */
   const open = [{ words: "", quoted: false }];
   const end = (words: string): void => {
-    const name = words.split(/\s+/).find((word) => word !== "" && !SHELL_KEYWORDS.has(word) && !/^\w+=/.test(word));
-    if (name !== undefined && !own.has(name)) commands.push(name);
+    const all = words.split(/\s+/).filter((word) => word !== "");
+    const at = all.findIndex((word) => !SHELL_KEYWORDS.has(word) && !/^\w+=/.test(word));
+    const name = all[at];
+    if (name !== undefined && !own.has(name)) commands.push(name === "gh" ? `gh ${all[at + 1] ?? ""}` : name);
   };
   for (let i = 0; i < text.length; i++) {
     const c = text[i] ?? "";
@@ -201,6 +217,9 @@ function commandsIn(script: string): string[] {
       if (close === -1) commands.push("an unclosed quote");
       current.words += '""';
       i = close === -1 ? text.length : close;
+    } else if (c === ">") {
+      commands.push(c);
+      current.words += " ";
     } else if (";&|()\n".includes(c)) {
       end(current.words);
       current.words = "";
@@ -233,8 +252,12 @@ function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: str
     const at = `${where} step ${index + 1}`;
     const action = actionName(step)?.toLowerCase();
     if (action !== undefined && !PUBLISHING_ACTIONS.has(action)) errors.push(`${at}: (g) a job with ${scope}: write uses ${action}`);
-    for (const command of commandsIn(scalarValue(step.entries.get("run")) ?? "")) {
+    const script = scalarValue(step.entries.get("run")) ?? "";
+    for (const command of commandsIn(script)) {
       if (!PUBLISHING_COMMANDS.has(command)) errors.push(`${at}: (g) a job with ${scope}: write runs ${command}`);
+    }
+    for (const text of new Set(PUBLISHING_REFUSED.flatMap((refused) => script.match(refused) ?? []))) {
+      errors.push(`${at}: (g) a job with ${scope}: write has ${text} in a script`);
     }
     if (step.entries.has("env") && asMap(step.entries.get("env")) === undefined) {
       errors.push(`${at}: (g) a job with ${scope}: write has an env that is not a map`);
@@ -925,7 +948,16 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       ["a script given to bash", "run: bash ./script.sh", "runs bash"],
       ["another package runner", "run: gh release list | pnpm dlx x", "runs pnpm"],
       ["a command in a substitution", `run: 'x="$(python3 "$(echo a)" b)"'`, "runs python3"],
-      ["a command after an assignment", "run: A=b make", "runs make"],
+      ["a command after an assignment", "run: a=b make", "runs make"],
+      ["another subcommand of gh", "run: gh extension install x/y", "runs gh extension"],
+      ["gh with an option first", "run: gh --repo x/y api z", "runs gh --repo"],
+      ["GITHUB_ENV", `run: 'cp release/x "$GITHUB_ENV"'`, "has GITHUB_ENV in a script"],
+      ["GITHUB_PATH", `run: 'echo release >> "$GITHUB_PATH"'`, "runs >", "has GITHUB_PATH in a script"],
+      ["GITHUB_OUTPUT", `run: 'cp release/x "$GITHUB_OUTPUT"'`, "has GITHUB_OUTPUT in a script"],
+      ["a file written under another name", `run: 'echo x > "$BUNDLE"'`, "runs >"],
+      ["PATH set in the script", "run: PATH=release gh api x", "has PATH= in a script"],
+      ["PATH set by printf", "run: printf -v PATH release", "has printf -v in a script"],
+      ["an expression in the script", "run: gh api ${{ github.ref_name }}", "has ${{ in a script"],
       ["a command in a condition", "run: if ! deno run x; then exit 1; fi", "runs deno"],
       ["a command a variable names", "run: $TOOL x", "runs $TOOL"],
       ["a command a string names", `run: '"$HOME/x" y'`, 'runs ""'],
