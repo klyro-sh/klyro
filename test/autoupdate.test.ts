@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type AutoState,
@@ -34,6 +34,7 @@ import { updatesSchema } from "../src/web/schemas.js";
 import { WebViews } from "../src/web/views.js";
 import { redactUrl } from "../src/text.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { channelPaths, git as gitIn, releaseWorld, type ReleaseWorld, updateCli } from "./release-world.js";
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const result = await runProcess("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args]);
@@ -767,4 +768,65 @@ describe("klyro update --scheduled and --auto", () => {
     expect(locked.failed).toBe(false);
     expect(await readJson(join(paths.stateDir, "update", "status.json"))).toMatchObject({ by: "auto", state: "succeeded" });
   });
+});
+
+describe("auto update on the channel release", () => {
+  let w: ReleaseWorld;
+  beforeAll(async () => {
+    w = await releaseWorld();
+  });
+  afterAll(() => w.end());
+
+  it.each<[string, (repos: { root: string; remote: string }, paths: KlyroPaths) => Promise<unknown>]>([
+    ["a newer release", ({ remote }) => w.sign(remote, "v0.3.0", w.commits.top)],
+    ["a deleted tag", async ({ root, remote }) => { for (const repo of [root, remote]) await gitIn(repo, "tag", "-d", "v0.2.0"); }],
+    ["another channel", (_repos, paths) => writeFile(paths.configFile, JSON.stringify({ updates: { channel: "branch", auto: true } }))],
+  ])("builds nothing when its commit is no longer the answer: %s", async (_name, change) => {
+    const repos = await w.make();
+    const paths = await channelPaths("release");
+    for (const repo of [repos.remote, repos.root]) await w.sign(repo, "v0.2.0", w.commits.next);
+    await gitIn(repos.root, "tag", "-d", "v0.2.0");
+    await gitIn(repos.root, "fetch", "--quiet", "origin", "refs/tags/v0.2.0:refs/tags/v0.2.0");
+    await change(repos, paths);
+    const run = await updateCli(repos.root, paths, ["--auto", w.commits.next]);
+    expect(run).toMatchObject({ builds: 0, failed: true });
+    const state = await readAutoState(paths.stateDir);
+    expect(state).toMatchObject({ skips: 1, last: { outcome: "skipped" } });
+    expect(state).not.toHaveProperty("failed");
+  });
+
+  it("forgets a failed commit once a check finds nothing or another target, and names both while the check is refused", async () => {
+    const { root, remote } = await w.make();
+    const paths = await channelPaths("release");
+    const failed = { commit: w.commits.top, at: "2026-12-10T09:00:00.000Z", message: "the build failed" };
+    const clock = new FakeClock();
+    const fail = async () => {
+      await mkdir(dirname(autoFile(paths.stateDir)), { recursive: true });
+      await writeFile(autoFile(paths.stateDir), JSON.stringify({ skips: 0, failed }));
+    };
+    const check = () => {
+      clock.advance(60 * 60_000);
+      return updateCli(root, paths, ["--scheduled"], { clock });
+    };
+    await fail();
+    expect(await readAutoState(paths.stateDir)).toMatchObject({ failed });
+    await check();
+    expect(await readAutoState(paths.stateDir)).toMatchObject({ last: { outcome: "current" } });
+    expect(await readAutoState(paths.stateDir)).not.toHaveProperty("failed");
+
+    await fail();
+    await gitIn(remote, "tag", "-a", "-m", "m", "v0.3.0", w.commits.top);
+    await check();
+    expect(await readAutoState(paths.stateDir)).toMatchObject({ failed, skips: 1, skipCode: "refused" });
+    const doctor = await checkAutoUpdate({ paths });
+    expect(doctor).toMatchObject({ status: "warn", detail: expect.stringMatching(/^the update to \w{7} failed: the build failed; the newest check was skipped: the release v0\.3\.0 is refused: it is not signed/) as string });
+    expect(doctor).not.toHaveProperty("fixes");
+
+    for (const repo of [remote, root]) await gitIn(repo, "tag", "-d", "v0.3.0");
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    expect(await readAutoState(paths.stateDir)).toMatchObject({ failed });
+    const run = await check();
+    expect(run.launched).toEqual([`update --auto ${w.commits.next}`]);
+    expect(await readAutoState(paths.stateDir)).not.toHaveProperty("failed");
+  }, 60_000);
 });

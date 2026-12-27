@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
-import { checkReleaseTag, fetchReleaseTags, readSigners, type ReleaseDeps, type ReleaseResult, resolveRelease, resolveUpdateTarget, SIGNERS_FILE, TOOLS_MESSAGE } from "../src/release.js";
+import { checkReleaseTag, fetchReleaseTags, readSigners, type ReleaseDeps, type ReleaseResult, resolveRelease, type RefusedCode, releaseSentence, resolveUpdateTarget, SIGNERS_FILE, TOOLS_MESSAGE, type UnavailableCode } from "../src/release.js";
 
 /** Holds the keys, the repos and the clones; nothing outside it is read or written. */
 let home: string;
@@ -595,6 +595,18 @@ describe("fetchReleaseTags", () => {
     expect(await git(root, "rev-parse", "refs/tags/v0.1.0")).toBe(object);
   });
 
+  it("names the first of two rejected tags, and the other once that one is gone", async () => {
+    const { root, remote } = await pair();
+    await sign(root, "v0.2.0", commits.top);
+    for (const tag of ["v0.1.0", "v0.2.0"]) {
+      await git(remote, "tag", "-f", "-a", "-m", "moved", tag, commits.top);
+    }
+    const first = await fetchIn(root);
+    expect(first).toMatchObject({ fetched: false, rejectedTag: "v0.1.0" });
+    await git(root, "tag", "-d", "v0.1.0");
+    expect(await fetchIn(root)).toMatchObject({ fetched: false, rejectedTag: "v0.2.0" });
+  });
+
   it("never deletes a tag only the clone has", async () => {
     const { root } = await pair();
     await git(root, "config", "fetch.prune", "true");
@@ -866,4 +878,45 @@ it("gives every command the caller's environment and limit, with its own locale"
     expect(options?.env).toMatchObject({ LC_ALL: "C", GIT_SSH_COMMAND: "ssh -o BatchMode=yes", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" });
     if (program === "git") expect(args).toContain("advice.graftFileDeprecated=false");
   }
+});
+
+describe("releaseSentence", () => {
+  const context = { root: "/k", head: "a".repeat(40), upstream: "origin/main" };
+
+  it.each<[RefusedCode, RegExp]>([
+    ["bad-tag", /; a higher good release takes its place; or compare it with the releases on GitHub, and if it is gone or differs there, run `git tag -d v1\.0\.0` in \/k and check again$/],
+    ["unlisted-key", /; this install may have skipped the release that brought the key: docs\/releasing\.md says how to catch up by hand$/],
+    ["not-on-branch", /; the clone must track `main` of klyro-sh\/klyro: check out that branch, then check again$/],
+    ["not-ahead", /; wait for a higher release$/],
+  ])("gives a refused tag its next step: %s", (code, step) => {
+    const text = releaseSentence({ kind: "refused", tag: "v1.0.0", code, reason: "why" }, context);
+    expect(text).toMatch(/^the release v1\.0\.0 is refused: why; /);
+    expect(text).toMatch(step);
+    expect(text.includes("tag -d")).toBe(code === "bad-tag");
+  });
+
+  it.each<[UnavailableCode, string]>([
+    ["tools", "install or update both"],
+    ["no-answer", "see that this program runs"],
+    ["shallow", "then check again"],
+    ["no-upstream", "check out main"],
+    ["installed-signers", "docs/releasing.md says how to move by hand"],
+    ["release-signers", "wait for a higher release"],
+    ["temp-file", "make room in the temp folder"],
+    ["git-failed", "run `git fsck` in the clone"],
+  ])("gives a check that could not be made its next step: %s", (code, step) => {
+    expect(releaseSentence({ kind: "unavailable", code, reason: "why" }, context)).toContain(`the releases cannot be checked: why; ${step}`);
+  });
+
+  it.each(["x;y", "-f", "a$(b)", "a b"])("shows no command for the tag %s", (rejectedTag) => {
+    const text = releaseSentence({ fetched: false, reason: "why", rejectedTag }, context);
+    expect(text).toContain(`the tag ${rejectedTag} in this clone differs`);
+    expect(text).not.toContain("`");
+  });
+
+  it("says that no signatures are checked where it names the branch", () => {
+    expect(releaseSentence({ kind: "none" }, context)).toBe(
+      "no signed release newer than aaaaaaa; wait for the next one, or follow origin/main, where Klyro checks no signatures: klyro config set updates.channel branch",
+    );
+  });
 });

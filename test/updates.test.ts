@@ -11,7 +11,10 @@ import { systemdRunArgs } from "../src/platform/index.js";
 import { changeRelated, readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
 import { updatesSchema } from "../src/web/schemas.js";
 import { safeHref } from "../src/web/views.js";
+import { REJECTED_TAG_FILE } from "../src/release.js";
+import { updateDir } from "../src/updates.js";
 import { FakeClock, tempDir } from "./helpers.js";
+import { channelPaths, doctorLine, git as gitIn, releaseWorld, type ReleaseWorld, updateCli } from "./release-world.js";
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const result = await runProcess("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args]);
@@ -456,4 +459,66 @@ describe("Updates: related links", () => {
       await rm(base, { recursive: true, force: true });
     }
   });
+});
+
+describe("the record of a rejected tag", () => {
+  let w: ReleaseWorld;
+  beforeAll(async () => {
+    w = await releaseWorld();
+  });
+  afterAll(() => w.end());
+
+  /** A clone with a good v0.2.0, and a v0.3.0 that the remote has another one of. */
+  async function rejected() {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    await gitIn(root, "fetch", "--quiet", "origin", "refs/tags/v0.2.0:refs/tags/v0.2.0");
+    await w.sign(root, "v0.3.0", w.commits.top);
+    await gitIn(remote, "tag", "-a", "-m", "another", "v0.3.0", w.commits.top);
+    const paths = await channelPaths("release");
+    const launched: string[] = [];
+    const service = (channel: "branch" | "release") =>
+      new UpdatesService({ root, stateDir: paths.stateDir, run: runProcess, channel: async () => channel, node: "n", launch: async (argv) => void launched.push(argv.join(" ")), alive: () => false });
+    return { remote, root, paths, launched, service, release: service("release"), file: join(updateDir(paths.stateDir), REJECTED_TAG_FILE) };
+  }
+  const exists = (file: string) => readFile(file).then(() => true, () => false);
+
+  it("blocks the view and the start on release alone, until the clone's tag is gone", async () => {
+    const r = await rejected();
+    // Before a check the view cannot know.
+    expect(await r.release.view()).toMatchObject({ target: { tag: "v0.3.0" } });
+    expect(await r.release.check()).toMatchObject({ blocked: expect.stringContaining("the tag v0.3.0 in this clone differs") as string, fetchProblem: { kind: "rejected-tag" } });
+    expect((await r.release.view()).blocked).toContain("the tag v0.3.0 in this clone differs");
+    await expect(r.release.start()).rejects.toThrow(UpdateRefused);
+    expect(r.launched).toEqual([]);
+    const branch = await r.service("branch").view();
+    expect(branch).toMatchObject({ channel: "branch", behind: 2, target: { commit: w.commits.top } });
+    expect(branch).not.toHaveProperty("blocked");
+    // Doctor goes by its own fetch and leaves the record.
+    const recorded = await readFile(r.file, "utf8");
+    expect((await doctorLine(r.root, r.paths)).detail).toContain("the tag v0.3.0 in this clone differs");
+    expect(await readFile(r.file, "utf8")).toBe(recorded);
+
+    await gitIn(r.root, "tag", "-d", "v0.3.0");
+    const free = await r.release.view();
+    expect(free).toMatchObject({ target: { tag: "v0.2.0", commit: w.commits.next } });
+    expect(free).not.toHaveProperty("blocked");
+    expect(updatesSchema.parse(free)).toEqual(free);
+  }, 60_000);
+
+  it("is none when it is no JSON, and goes only after a fetch that works", async () => {
+    const r = await rejected();
+    await r.release.check();
+    await gitIn(r.remote, "tag", "-d", "v0.3.0");
+    await gitIn(r.root, "tag", "-d", "v0.3.0");
+    // A doctor run fetches too, but keeps it.
+    await doctorLine(r.root, r.paths);
+    expect(await exists(r.file)).toBe(true);
+    await r.release.check();
+    expect(await exists(r.file)).toBe(false);
+    await writeFile(r.file, "{ not json");
+    expect(await r.release.view()).toMatchObject({ target: { tag: "v0.2.0" } });
+    expect(await updateCli(r.root, r.paths)).toMatchObject({ builds: 1, failed: false });
+    expect(await exists(r.file)).toBe(false);
+  }, 60_000);
 });
