@@ -3,11 +3,13 @@ import type { z } from "zod";
 import { type ActivityLog, idsThatFit } from "../activity-log.js";
 import { noticeSignature } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
-import { formatTicketRef, parseTicketRef } from "../refs.js";
+import { parseRepoName } from "../github/refs.js";
+import { formatTicketRef, parseTicketRef, ticketIdentity } from "../refs.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
 import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
+import type { environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
 
 /**
@@ -36,6 +38,26 @@ const fact: RecordedRoute = {
     return `${repo} ${id}`;
   },
 };
+
+/** A track or a repo as `environments.json` names it, never as typed. */
+const boundName = (target: "track" | "repo", name: string): string => (target === "track" ? ticketIdentity(parseTicketRef(name)) : parseRepoName(name));
+
+/** The names alone: never a host, header, prefix or variable. */
+function environmentSubject(change: z.infer<typeof environmentSignBody>["content"] | z.infer<typeof environmentChangeBody>["change"]): string {
+  switch (change.kind) {
+    case "secret":
+    case "remove-secret":
+      return `${change.kind} ${change.environment} ${change.secret}`;
+    case "bind":
+      return `bind ${change.target} ${boundName(change.target, change.name)} ${change.environment}`;
+    case "unbind":
+      return `unbind ${change.target} ${boundName(change.target, change.name)}`;
+    case "bind-none":
+      return `bind-none ${boundName("track", change.track)}`;
+    default:
+      return `${change.kind} ${change.environment}`;
+  }
+}
 
 export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postDecisionAnswer: decision,
@@ -105,6 +127,8 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postUpdatesRun: {},
   postPasskeyReplace: {},
   postRemoteEnroll: {},
+  postEnvironmentSign: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentSignBody>).content) },
+  postEnvironmentChange: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentChangeBody>).change) },
   postLinearKey: { subject: ({ body }) => (body as z.infer<typeof linearKeyBody>).action },
 };
 
@@ -118,6 +142,7 @@ export const UNRECORDED_ROUTES: readonly string[] = [
   "postMemoryForgetChallenge",
   "postMemoryRulingChallenge",
   "postAdminChallenge",
+  "postEnvironmentChallenge",
   "postPasskeyOptions",
   "postSignInOptions",
   "postOAuthRequest",

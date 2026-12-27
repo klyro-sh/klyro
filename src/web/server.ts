@@ -40,6 +40,7 @@ import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
+import type { EnvironmentsService } from "../environments/service.js";
 import { type Recording, recorded } from "./activity.js";
 import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
@@ -77,6 +78,7 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
+import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
@@ -126,6 +128,8 @@ export interface InboxServerDeps {
   readonly priority?: TicketPriority;
   /** Health, Improve and the admin sections of Settings; absent, their routes answer 404. */
   readonly admin?: AdminService;
+  /** The environments; absent, their routes answer 404. */
+  readonly environments?: EnvironmentsService;
   /** Sign-in devices and sessions. */
   readonly identity: IdentityStore;
   /** Takes the codes `klyro identity code` makes. */
@@ -698,9 +702,27 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       }
       return { registered: true };
     },
+    ...environmentHandlers(deps, none),
     ...adminHandlers(deps, mode),
   };
   return handlers;
+}
+
+/** The environment routes, which only the localhost page serves: signed with the Mac's passkey, whether or not one is registered yet. */
+function environmentHandlers({ environments, signer }: Handling, none: RouteHandler): Handlers {
+  if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
+  return {
+    getEnvironments: async () => environments.view(),
+    postEnvironmentChallenge: async ({ body }) => {
+      const { change, version } = body as z.infer<typeof environmentChallengeBody>;
+      return environments.challenge(change, version, signer);
+    },
+    postEnvironmentSign: async ({ body }) => {
+      const { content, assertion } = body as z.infer<typeof environmentSignBody>;
+      return environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer);
+    },
+    postEnvironmentChange: async ({ body }) => environments.change((body as z.infer<typeof environmentChangeBody>).change),
+  };
 }
 
 /** The handlers of the localhost-only action routes, each calling the same service its `klyro` command does. Only approving a merge is `signed`. */

@@ -3027,6 +3027,156 @@
           }
         }
       }
+    },
+    "/environments": {
+      "get": {
+        "operationId": "getEnvironments",
+        "summary": "The environments with their secrets' entries and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environments"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/environments/challenge": {
+      "post": {
+        "operationId": "postEnvironmentChallenge",
+        "summary": "Passkey options to sign one change that gives a worker more, the exact content signed, and what stands now; 409 when the environments are not as the page read them",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentChallengeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentChallenge"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/environments/sign": {
+      "post": {
+        "operationId": "postEnvironmentSign",
+        "summary": "Make one change signed with the Mac's passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentSignRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environments"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/environments/change": {
+      "post": {
+        "operationId": "postEnvironmentChange",
+        "summary": "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret from one, give a track none on purpose, or remove a binding",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentChangeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environments"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5126,6 +5276,604 @@
           "expires",
           "url",
           "remote"
+        ],
+        "additionalProperties": false
+      },
+      "EnvironmentBinding": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "track",
+              "repo"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "environment": {
+            "description": "null for none on purpose",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "counts": {
+            "description": "There when it counts; else `why` is",
+            "type": "boolean",
+            "const": true
+          },
+          "why": {
+            "description": "Why it does not count",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "EnvironmentChallenge": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/WebAuthnOptions"
+          },
+          "content": {
+            "$ref": "#/components/schemas/EnvironmentSignedContent"
+          },
+          "before": {
+            "description": "The entry or the binding that stands now",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnvironmentSecret"
+              },
+              {
+                "$ref": "#/components/schemas/EnvironmentBinding"
+              }
+            ]
+          },
+          "repos": {
+            "description": "For the removal of a track's binding: each bound repo with its environment",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string"
+                },
+                "environment": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "repo",
+                "environment"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "options",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "EnvironmentChallengeRequest": {
+        "type": "object",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/EnvironmentSignedChange"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "The version of GET /environments the page shows"
+          }
+        },
+        "required": [
+          "change",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "EnvironmentChangeRequest": {
+        "type": "object",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/EnvironmentUnsignedChange"
+          }
+        },
+        "required": [
+          "change"
+        ],
+        "additionalProperties": false
+      },
+      "EnvironmentSecret": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "wildcard": {
+            "type": "boolean"
+          },
+          "header": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "variable": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was signed"
+          },
+          "counts": {
+            "description": "There when it counts; else `why` is",
+            "type": "boolean",
+            "const": true
+          },
+          "why": {
+            "description": "Why it does not count",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret",
+          "hosts",
+          "wildcard",
+          "header",
+          "prefix",
+          "variable",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "EnvironmentSignRequest": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/EnvironmentSignedContent"
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "EnvironmentSignedChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "secret"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "secret": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "hosts": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "wildcard": {
+                "type": "boolean"
+              },
+              "header": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "prefix": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "variable": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "environment",
+              "secret",
+              "hosts",
+              "wildcard",
+              "header",
+              "prefix",
+              "variable"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "bind"
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "track",
+                  "repo"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "name",
+              "environment"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "unbind"
+              },
+              "target": {
+                "type": "string",
+                "const": "track"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "A change that needs the passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment"
+      },
+      "EnvironmentSignedContent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "secret"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "secret": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "hosts": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "wildcard": {
+                "type": "boolean"
+              },
+              "header": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "prefix": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "variable": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "at": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "kind",
+              "environment",
+              "secret",
+              "hosts",
+              "wildcard",
+              "header",
+              "prefix",
+              "variable",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "bind"
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "track",
+                  "repo"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "at": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "name",
+              "environment",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "unbind"
+              },
+              "target": {
+                "type": "string",
+                "const": "track"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "environment": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the track is bound to now; null for none on purpose"
+              },
+              "at": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "name",
+              "environment",
+              "at"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Exactly what the passkey signs, in the form it is stored in"
+      },
+      "EnvironmentUnsignedChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "create"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "environment"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "remove-secret"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "secret": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "environment",
+              "secret"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "remove-environment"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "environment"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "bind-none"
+              },
+              "track": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "track"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "unbind"
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "track",
+                  "repo"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "A change that needs no signature"
+      },
+      "Environments": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The SHA-256 of the environments file, or of nothing when there is none"
+          },
+          "passkey": {
+            "type": "string",
+            "enum": [
+              "registered",
+              "missing",
+              "unreadable"
+            ],
+            "description": "The Mac's passkey"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "secrets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EnvironmentSecret"
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "secrets"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBinding"
+            }
+          },
+          "stored": {
+            "description": "The names the secret store has a value for; absent when it cannot be listed",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "passkey",
+          "environments",
+          "bindings"
         ],
         "additionalProperties": false
       },

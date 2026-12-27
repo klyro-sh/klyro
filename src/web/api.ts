@@ -104,6 +104,7 @@ import {
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
+import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 
 /**
@@ -161,6 +162,9 @@ const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, o
 
 /** What Tailscale serves on the three routes of an OAuth client's authorization request. */
 const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.";
+
+/** What a body of an environment route that does not fit is refused with. */
+const NO_ENVIRONMENT_CHANGE = "the body is not a change of an environment; nothing was changed";
 
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read", appScope: "read" },
@@ -308,6 +312,38 @@ export const API_ROUTES: readonly ApiRoute[] = [
     body: linearKeyBody,
     bodyRefusal: "the body is not a change of the Linear API key; nothing was changed",
     response: linearKeyResultSchema,
+    remote: "local-always",
+  },
+  // The environments (src/environments/service.ts): who may use a secret is decided on the Mac alone.
+  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
+  {
+    id: "postEnvironmentChallenge",
+    method: "POST",
+    path: "/environments/challenge",
+    summary: "Passkey options to sign one change that gives a worker more, the exact content signed, and what stands now; 409 when the environments are not as the page read them",
+    body: environmentChallengeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentChallengeSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentSign",
+    method: "POST",
+    path: "/environments/sign",
+    summary: "Make one change signed with the Mac's passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+    body: environmentSignBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentChange",
+    method: "POST",
+    path: "/environments/change",
+    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret from one, give a track none on purpose, or remove a binding",
+    body: environmentChangeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
     remote: "local-always",
   },
 ];

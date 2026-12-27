@@ -65,6 +65,20 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
+  postEnvironmentSign: [
+    { body: { content: { kind: "secret", environment: "prod", secret: "openai", hosts: [M], wildcard: false, header: M, prefix: M, variable: M, at: M }, assertion: ASSERTION }, subject: "secret prod openai" },
+    { body: { content: { kind: "bind", target: "track", name: URL_OF(1), environment: "prod", at: M }, assertion: ASSERTION }, subject: "bind track o/r#1 prod" },
+    { body: { content: { kind: "bind", target: "repo", name: "O/r", environment: "prod", at: M }, assertion: ASSERTION }, subject: "bind repo o/r prod" },
+    { body: { content: { kind: "unbind", target: "track", name: "o/r#1", environment: M, at: M }, assertion: ASSERTION }, subject: "unbind track o/r#1" },
+  ],
+  postEnvironmentChange: [
+    { body: { change: { kind: "create", environment: "prod" } }, subject: "create prod" },
+    { body: { change: { kind: "remove-secret", environment: "prod", secret: "openai" } }, subject: "remove-secret prod openai" },
+    { body: { change: { kind: "remove-environment", environment: "prod" } }, subject: "remove-environment prod" },
+    { body: { change: { kind: "bind-none", track: URL_OF(1) } }, subject: "bind-none o/r#1" },
+    { body: { change: { kind: "unbind", target: "track", name: URL_OF(1) } }, subject: "unbind track o/r#1" },
+    { body: { change: { kind: "unbind", target: "repo", name: "O/r" } }, subject: "unbind repo o/r" },
+  ],
   postLinearKey: [
     { body: { action: "linear-key-set", value: M, assertion: ASSERTION }, subject: "linear-key-set" },
     { body: { action: "linear-key-remove", assertion: ASSERTION }, subject: "linear-key-remove" },

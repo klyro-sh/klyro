@@ -371,6 +371,41 @@ export function environmentBindingChallenge(nonce: Uint8Array, content: Environm
   return boundChallenge(nonce, "klyro-environment-binding", { kind, target, environment, at });
 }
 
+/** What the owner signs to remove a track's binding while a repo has an environment: the track's `ticketIdentity`, and what it is bound to now, null for none on purpose. */
+export interface EnvironmentUnbindingContent {
+  readonly track: string;
+  readonly environment: string | null;
+  readonly at: string;
+}
+
+/** The bytes the owner signs to remove a track's binding. Its prefix differs from every other challenge's. */
+export function environmentUnbindingChallenge(nonce: Uint8Array, content: EnvironmentUnbindingContent): Uint8Array<ArrayBuffer> {
+  const { track, environment, at } = content;
+  return boundChallenge(nonce, "klyro-environment-unbinding", { track, environment, at });
+}
+
+/** A change of the environments that the owner signs (SPEC "What needs the owner's signature"). */
+export type EnvironmentChange =
+  | { readonly kind: "environment-secret"; readonly content: EnvironmentSecretContent }
+  | { readonly kind: "environment-binding"; readonly content: EnvironmentBindingContent }
+  | { readonly kind: "environment-unbinding"; readonly content: EnvironmentUnbindingContent };
+
+function environmentChallenge(change: EnvironmentChange, nonce: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (change.kind === "environment-secret") return environmentSecretChallenge(nonce, change.content);
+  if (change.kind === "environment-binding") return environmentBindingChallenge(nonce, change.content);
+  return environmentUnbindingChallenge(nonce, change.content);
+}
+
+/** Why a change of the environments cannot be signed on a Tailscale page. */
+export const ENVIRONMENT_LOCAL_ONLY = "an environment is changed only on the localhost page, with the Mac's passkey; open that page on Klyro's machine";
+/** Why no such change is signed before a passkey exists. */
+export const ENVIRONMENT_NEEDS_PASSKEY = "this change of an environment needs your passkey; register one under Passkey in Settings on the localhost page first";
+/** Why no such change is signed while `passkey.json` cannot be read. */
+export const ENVIRONMENT_PASSKEY_UNREADABLE =
+  "the Mac's passkey cannot be read, so no change of an environment is signed; remove it with `klyro passkey remove` in a terminal there, then register a new one under Passkey in Settings on the localhost page";
+/** Why a signature no longer counts once the environments file has another version than the one it was asked for. */
+export const ENVIRONMENTS_CHANGED = "the environments changed since you looked; look again and sign again";
+
 /** Why a draft cannot be approved on a Tailscale page. */
 export const DRAFT_APPROVAL_LOCAL_ONLY = "a draft is approved only on the localhost page, with the Mac's passkey; open that page on Klyro's machine";
 /** Why a draft cannot be approved before a passkey exists. */
@@ -470,7 +505,17 @@ export function clientApprovalChallenge(nonce: Uint8Array, origin: string, appro
 }
 
 /** What `ownerOptions` issues a challenge for and `verifyOwner` checks. */
-type OwnerKind = "ruling" | "ruling-retire" | "draft-approval";
+type OwnerKind = "ruling" | "ruling-retire" | "draft-approval" | EnvironmentChange["kind"];
+
+/** Why a signature made for other content of the same kind is refused. */
+const ANOTHER: Readonly<Record<OwnerKind, string>> = {
+  ruling: "the signature is for another ruling",
+  "ruling-retire": "the signature is for another ruling",
+  "draft-approval": "the signature is for another draft approval, or the draft was sent back since; read the draft and approve it again",
+  "environment-secret": `the signature is for another change, or ${ENVIRONMENTS_CHANGED}`,
+  "environment-binding": `the signature is for another change, or ${ENVIRONMENTS_CHANGED}`,
+  "environment-unbinding": `the signature is for another change, or ${ENVIRONMENTS_CHANGED}`,
+};
 
 type Issued =
   /**
@@ -492,7 +537,7 @@ type Issued =
   | { readonly kind: "action"; readonly expires: number; readonly action: string }
   /** `content`: the canonical JSON of the client's approval. */
   | { readonly kind: "client-approval"; readonly expires: number; readonly content: string }
-  /** `content`: the canonical JSON of the signed ruling, retirement or draft approval. */
+  /** `content`: the canonical JSON of the signed ruling, retirement, draft approval or change of the environments. */
   | { readonly kind: OwnerKind; readonly expires: number; readonly content: string; readonly nonce: string }
   | { readonly kind: "batch"; readonly expires: number; readonly list: readonly BatchEntry[]; readonly nonce: string };
 
@@ -1060,21 +1105,41 @@ export class Signer {
     return this.verifyOwner("draft-approval", { draft, revision, hash, at, returns }, (nonce) => draftApprovalChallenge(nonce, content), assertion);
   }
 
-  /** The Mac's key, which alone approves drafts. */
-  private async draftSigners(): Promise<SigningKey[]> {
-    if (!this.local) throw new SignatureError(DRAFT_APPROVAL_LOCAL_ONLY);
+  /**
+   * Options to sign one change of the environments: exactly its content. Only
+   * on the localhost page. `seen` is the version of the environments file the
+   * owner looked at: it is not signed, but `verifyEnvironment` must be given
+   * the same, so a signature is worth nothing once anything in the file changed.
+   */
+  environmentOptions(change: EnvironmentChange, seen: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    return this.ownerOptions(change.kind, { content: change.content, seen }, (nonce) => environmentChallenge(change, nonce));
+  }
+
+  /** Checks a signed change of the environments against the challenge issued for exactly this content and `seen`; returns what an entry or a binding stores. */
+  verifyEnvironment(change: EnvironmentChange, assertion: AuthenticationResponseJSON | undefined, seen: string): Promise<OwnerSignature> {
+    return this.verifyOwner(change.kind, { content: change.content, seen }, (nonce) => environmentChallenge(change, nonce), assertion);
+  }
+
+  /** The Mac's key, which alone approves drafts and changes environments. `why` says what each refusal answers. */
+  private async macSigners(why: { readonly localOnly: string; readonly unreadable: string; readonly missing: string }): Promise<SigningKey[]> {
+    if (!this.local) throw new SignatureError(why.localOnly);
     let keys: SigningKey[];
     try {
       keys = await this.keys();
     } catch {
-      throw new SignatureError(DRAFT_APPROVAL_PASSKEY_UNREADABLE);
+      throw new SignatureError(why.unreadable);
     }
-    if (keys.length === 0) throw new SignatureError(DRAFT_APPROVAL_NEEDS_PASSKEY);
+    if (keys.length === 0) throw new SignatureError(why.missing);
     return keys;
   }
 
   private ownerSigners(kind: OwnerKind): Promise<SigningKey[]> {
-    return kind === "draft-approval" ? this.draftSigners() : this.rulingSigners();
+    if (kind === "ruling" || kind === "ruling-retire") return this.rulingSigners();
+    return this.macSigners(
+      kind === "draft-approval"
+        ? { localOnly: DRAFT_APPROVAL_LOCAL_ONLY, unreadable: DRAFT_APPROVAL_PASSKEY_UNREADABLE, missing: DRAFT_APPROVAL_NEEDS_PASSKEY }
+        : { localOnly: ENVIRONMENT_LOCAL_ONLY, unreadable: ENVIRONMENT_PASSKEY_UNREADABLE, missing: ENVIRONMENT_NEEDS_PASSKEY },
+    );
   }
 
   /** This page's keys, which sign rulings: the Mac's on localhost, over Tailscale those enrolled for exactly this origin. */
@@ -1101,12 +1166,12 @@ export class Signer {
     kind: OwnerKind,
     content: object,
     challengeOf: (nonce: Uint8Array) => Uint8Array<ArrayBuffer>,
-    assertion: AuthenticationResponseJSON,
+    assertion: AuthenticationResponseJSON | undefined,
   ): Promise<OwnerSignature> {
-    const another =
-      kind === "draft-approval" ? "the signature is for another draft approval, or the draft was sent back since; read the draft and approve it again" : "the signature is for another ruling";
+    const another = ANOTHER[kind];
     return this.serial(async () => {
       await this.ownerSigners(kind);
+      if (assertion === undefined) throw new SignatureError("this needs your passkey's signature");
       const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, kind);
       if (issued.kind !== kind || issued.content !== canonicalJson(content)) throw new SignatureError(another);
@@ -1400,6 +1465,11 @@ export function checkSignedEnvironmentSecret(entry: EnvironmentSecretContent & {
 /** Checks a stored binding of an environment, as `checkMacSignature` says: one with any changed part no longer verifies. */
 export function checkSignedEnvironmentBinding(binding: EnvironmentBindingContent & { readonly signature?: unknown }, passkeys: PasskeyStore): Promise<SignatureCheck> {
   return checkMacSignature(binding.signature, (nonce) => environmentBindingChallenge(nonce, binding), "binding", passkeys);
+}
+
+/** Checks a signature over the removal of a track's binding, as `checkMacSignature` says. */
+export function checkSignedEnvironmentUnbinding(unbinding: EnvironmentUnbindingContent & { readonly signature?: unknown }, passkeys: PasskeyStore): Promise<SignatureCheck> {
+  return checkMacSignature(unbinding.signature, (nonce) => environmentUnbindingChallenge(nonce, unbinding), "removal", passkeys);
 }
 
 /**
