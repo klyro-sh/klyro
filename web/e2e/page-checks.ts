@@ -753,22 +753,31 @@ export const HELD = {
 } as const;
 export type HeldSelector = (typeof HELD)[keyof typeof HELD][number];
 
+/** A part that is as wide as the content of what it stands in: its parent, or the nearest `within` around it. */
+export interface FilledPart {
+  readonly part: string;
+  readonly within?: string;
+}
+
+/** The parts that fill what they stand in on every view but `/design`. */
+export const FILLED: readonly FilledPart[] = [{ part: ".k-tabpanel" }, { part: ".k-list-detail" }, { part: ".now-tracks" }, { part: ".k-table-wrap" }];
+
 /** How `viewWidth` reads a view. */
 export interface ViewWidth {
   /** HELD, passed in because the function runs in the page. */
   readonly held: Readonly<Record<string, readonly string[]>>;
-  /** The held elements that must show, so that no view passes for lack of them. */
+  /** The elements that must show, so that no view passes for lack of them. */
   readonly expected: readonly string[];
   /** False where the view has a limit of its own (`/more`). */
   readonly fills: boolean;
-  /** False where a part may stand in a narrower place (`/design`). */
-  readonly parts: boolean;
+  /** The parts that must fill what they stand in. */
+  readonly parts: readonly FilledPart[];
 }
 
 /**
  * `wide`: the view's column does not reach from the sidebar to the window's edge or has unequal paddings, the view or
- * a part of it (a tab's panel, a list with its item, the Board's tracks, a table) is not as wide as what it stands in,
- * or an element a width token holds is wider than the token or, when expected, does not show.
+ * one of `parts` is not as wide as what it stands in,
+ * or an element a width token holds is wider than the token, or an expected one does not show.
  */
 export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[] {
   const main = document.querySelector(".app > main");
@@ -796,11 +805,14 @@ export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[
   const view = [...main.children].findLast((el) => el.checkVisibility());
   if (view === undefined) out.push({ selector: ".app > main", detail: "view: none shows" });
   else if (fills) filled(view, main, [view.tagName.toLowerCase(), ...view.classList].join("."));
-  if (parts) {
-    for (const selector of [".k-tabpanel", ".k-list-detail", ".now-tracks", ".k-table-wrap"]) {
-      for (const el of main.querySelectorAll(selector)) if (el.parentElement !== null && el.checkVisibility()) filled(el, el.parentElement, selector);
+  for (const { part, within } of parts) {
+    for (const el of main.querySelectorAll(part)) {
+      const around = within === undefined ? el.parentElement : el.closest(within);
+      if (around === null) out.push({ selector: part, detail: `fill: not in ${within ?? "an element"}` });
+      else if (el.checkVisibility()) filled(el, around, part);
     }
   }
+  for (const selector of expected) if (![...main.querySelectorAll(selector)].some((el) => el.checkVisibility())) out.push({ selector, detail: "expected: none shows" });
 
   const root = getComputedStyle(document.documentElement);
   for (const [token, selectors] of Object.entries(held)) {
@@ -808,10 +820,9 @@ export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[
     const most = /^[\d.]+rem$/.test(value) ? Number.parseFloat(value) * px(root.fontSize) : 0;
     if (most === 0) out.push({ selector: ":root", detail: `${token} is "${value}", not a width in rem` });
     for (const selector of selectors) {
-      const shown = [...main.querySelectorAll(selector)].filter((el) => el.checkVisibility());
-      if (shown.length === 0 && expected.includes(selector)) out.push({ selector, detail: "held: none shows" });
       if (most === 0) continue;
-      for (const el of shown) {
+      for (const el of main.querySelectorAll(selector)) {
+        if (!el.checkVisibility()) continue;
         const { width } = el.getBoundingClientRect();
         if (width > most + 0.5) out.push({ selector, detail: `held: ${width}px wide, over ${token} (${most}px)` });
       }
@@ -829,19 +840,6 @@ export function trackToolsLine(): Problem[] {
     const [top, bottom] = [Math.max(...parts.map((r) => r.top)), Math.min(...parts.map((r) => r.bottom))];
     return parts.length < 2 || top < bottom ? [] : [{ selector, detail: "its parts stand on two lines" }];
   });
-}
-
-/** `wide`: the open session's terminal is not as wide as the content of its column. */
-export function terminalWidth(): Problem[] {
-  const selector = ".terminal-screen";
-  const terminal = document.querySelector(selector);
-  const column = terminal?.closest(".k-list-detail-item");
-  if (terminal === null || column === null || column === undefined) return [{ selector, detail: "no terminal in a column" }];
-  const style = getComputedStyle(column);
-  const inset = (at: string) => (Number.parseFloat(style.getPropertyValue(`border-${at}-width`)) || 0) + (Number.parseFloat(style.getPropertyValue(`padding-${at}`)) || 0);
-  const [own, room] = [terminal.getBoundingClientRect(), column.getBoundingClientRect()];
-  const [left, right] = [room.left + inset("left"), room.right - inset("right")];
-  return Math.abs(own.left - left) <= 1 && Math.abs(own.right - right) <= 1 ? [] : [{ selector, detail: `${own.left} to ${own.right}px, not its column's ${left} to ${right}px` }];
 }
 
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */

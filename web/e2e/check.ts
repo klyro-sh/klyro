@@ -77,6 +77,7 @@ import {
   boardPanelTop,
   boardStages,
   boardTools,
+  FILLED,
   fontMissing,
   HELD,
   type HeldSelector,
@@ -99,7 +100,6 @@ import {
   terminalCutOff,
   terminalFrame,
   terminalSpace,
-  terminalWidth,
   type TabBox,
   tabBoxes,
   tabProblems,
@@ -1320,7 +1320,7 @@ async function wideBoard(page: Page, width: number): Promise<Problem[]> {
     return [...found, { selector: ".k-side-panel", detail: `${BOARD_TICKET} does not open` }];
   }
   await settle(page);
-  found.push(...(await page.evaluate(boardInside, tools)), ...(await page.evaluate(viewWidth, { held: HELD, expected: [], fills: true, parts: true })), ...(await wideLayout(page)));
+  found.push(...(await page.evaluate(boardInside, tools)), ...(await page.evaluate(viewWidth, { held: HELD, expected: [], fills: true, parts: FILLED })), ...(await wideLayout(page)));
   const own = (await panel.boundingBox())?.width ?? 0;
   if (width >= ROOMY_WIDTH && own <= PANEL_WIDTH) found.push({ selector: ".k-side-panel", detail: `${own}px wide, not over ${PANEL_WIDTH}px` });
   return found;
@@ -1333,7 +1333,8 @@ async function wideSession(browser: Browser): Promise<Problem[]> {
     const view = SESSION_VIEWS.full;
     if ((await showSession(context, page, view, `${view} light ${ROOMY_WIDTH} (wide)`)) === undefined) return [{ selector: ".terminal", detail: "no session opened" }];
     await settle(page);
-    return [...(await page.evaluate(viewWidth, { held: HELD, expected: [], fills: true, parts: true })), ...(await page.evaluate(terminalWidth))];
+    const terminal = ".terminal-screen";
+    return await page.evaluate(viewWidth, { held: HELD, expected: [terminal], fills: true, parts: [...FILLED, { part: terminal, within: ".k-list-detail-item" }] });
   } finally {
     await context.close();
   }
@@ -1362,7 +1363,7 @@ async function wideProblems(browser: Browser, paths: readonly string[]): Promise
           found.push({ selector: ".app > main", detail: "cannot be made ready to read" });
         }
         await settle(page);
-        found.push(...(await page.evaluate(viewWidth, { held: HELD, expected: holds, fills: path !== "/more", parts: path !== "/design" })), ...(await wideLayout(page)));
+        found.push(...(await page.evaluate(viewWidth, { held: HELD, expected: holds, fills: path !== "/more", parts: path === "/design" ? [] : FILLED })), ...(await wideLayout(page)));
         if (path === "/board") found.push(...(await wideBoard(page, width)));
         return found;
       });

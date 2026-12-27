@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, terminalWidth, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
+import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, FILLED, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -525,7 +525,7 @@ describe("wide's checks", () => {
         <p hidden data-box="0,0,0,0"></p>
       </main></div>`,
     );
-  const found = (over: Partial<ViewWidth> = {}) => viewWidth({ held: HELD, expected: [".setting-row"], fills: true, parts: true, ...over }).map((p) => `${p.selector} ${p.detail.split(":")[0]}`);
+  const found = (over: Partial<ViewWidth> = {}) => viewWidth({ held: HELD, expected: [".setting-row"], fills: true, parts: FILLED, ...over }).map((p) => `${p.selector} ${p.detail.split(":")[0]}`);
 
   beforeEach(() => {
     Element.prototype.checkVisibility = function (this: Element) {
@@ -557,7 +557,7 @@ describe("wide's checks", () => {
     expect(found({ fills: false })).toEqual([]);
     page({ part: "228,20,1160,800" });
     expect(found()).toEqual([".k-tabpanel fill"]);
-    expect(found({ parts: false })).toEqual([]);
+    expect(found({ parts: [] })).toEqual([]);
   });
 
   it("viewWidth names a held element that is too wide, by its own token, and one that is missing", () => {
@@ -568,13 +568,13 @@ describe("wide's checks", () => {
     page({ held: "inbox-need", row: "228,60,660,40" });
     expect(found({ expected: [".inbox-need"] })).toEqual([".inbox-need held"]);
     page();
-    expect(found({ expected: [".health-row"] })).toEqual([".health-row held"]);
+    expect(found({ expected: [".health-row"] })).toEqual([".health-row expected"]);
   });
 
   it("viewWidth names a token that is not there, a page with no view, and one with no sidebar", () => {
     page();
     document.documentElement.style.removeProperty("--row-width");
-    expect(viewWidth({ held: HELD, expected: [], fills: true, parts: true })).toEqual([{ selector: ":root", detail: '--row-width is "", not a width in rem' }]);
+    expect(viewWidth({ held: HELD, expected: [], fills: true, parts: FILLED })).toEqual([{ selector: ":root", detail: '--row-width is "", not a width in rem' }]);
     document.documentElement.style.setProperty("--row-width", "80rem");
     document.querySelector(".view")?.setAttribute("hidden", "");
     expect(found({ expected: [] })).toEqual([".app > main view"]);
@@ -592,14 +592,20 @@ describe("wide's checks", () => {
     expect(trackToolsLine().map((p) => p.detail)).toEqual(["no track has two parts"]);
   });
 
-  it("terminalWidth passes a terminal as wide as its column's content, and names a narrower one and a missing one", () => {
-    const session = (terminal: string) => layOut(`<div class="k-list-detail-item" style="padding-left: 20px; padding-right: 20px" data-box="600,0,1000,800"><div class="terminal"><div class="terminal-screen" data-box="${terminal}"></div></div></div>`);
+  it("viewWidth takes a part in the nearest place it names, as the terminal in its column, and names a narrower and a missing one", () => {
+    const terminal = { expected: [".terminal-screen"], parts: [{ part: ".terminal-screen", within: ".k-list-detail-item" }] };
+    const session = (box: string, column = "k-list-detail-item") => {
+      page();
+      document.querySelector(".k-tabpanel")?.insertAdjacentHTML("beforeend", `<div class="${column}" style="padding-left: 20px; padding-right: 20px" data-box="600,0,1000,800"><div><div class="terminal-screen" data-box="${box}"></div></div></div>`);
+    };
     session("620,0,960,700");
-    expect(terminalWidth()).toEqual([]);
+    expect(found(terminal)).toEqual([]);
     session("620,0,800,700");
-    expect(terminalWidth()).toEqual([{ selector: ".terminal-screen", detail: "620 to 1420px, not its column's 620 to 1580px" }]);
-    layOut("<main></main>");
-    expect(terminalWidth()).toHaveLength(1);
+    expect(found(terminal)).toEqual([".terminal-screen fill"]);
+    session("620,0,960,700", "other");
+    expect(found(terminal)).toEqual([".terminal-screen fill"]);
+    page();
+    expect(found(terminal)).toEqual([".terminal-screen expected"]);
   });
 });
 
