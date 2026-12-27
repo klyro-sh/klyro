@@ -2,13 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import { ChangeRefusedError, type CheckRunSummary, type CiRun, type DefaultBranchCiRun, type FindingThreadsRead, type LinkedPull, type ReviewDecision } from "../codehost/codehost.js";
+import { ChangeRefusedError, type CiRun, type DefaultBranchCiRun, type FindingThreadsRead, type LinkedPull, type ReviewDecision } from "../codehost/codehost.js";
 import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import { decisionOpen } from "./decision-wait.js";
-import { sleepsOnWait } from "./sleeping-waits.js";
+import { sleepsOnWait, type TracksRead } from "./sleeping-waits.js";
 import { isOver } from "./ticket-wait.js";
 import { checksDoneLine, decisionOverLine, nudgeLine, readWait, reviewLine, sendOnce, ticketDoneLine, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
@@ -19,25 +19,26 @@ import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChan
 import { DEFAULT_SWITCHES, type GateSources, type TrackEntry, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, isClerkFindingQuestion, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
-import { safeText } from "../text.js";
+import { type Decision, isClerkFindingQuestion } from "../decisions/model.js";
 import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
 import { errorReason } from "./errors.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, type GateRecord, managerKey, mergeQuestionKey, SENT_RETENTION_MS } from "./state.js";
-import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
+import { dependencyCount, type PullFile } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
-import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
+import { MAX_PULL_FILES } from "./sensitive-paths.js";
 import { type TrackFacts, endedTurnOn, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
+import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, isMergeable, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
+import { decisiveCheckRun, type FileChecks, filesHold, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, settleAfresh, settled, type UnmetReason } from "./merge-rules.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
 import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
@@ -46,9 +47,7 @@ import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
-
-/** A PR must be ready on the same head this long before it merges, so a quick follow-up push or a late review is not raced. */
-export const SETTLE_MS = 120_000;
+export { dependencyFacts, mergeEvidence, qualityGateGaps, sensitiveFacts, SETTLE_MS } from "./merge-rules.js";
 
 /** How long the clerk waits before it reads again the PRs that lack only GitHub's merge state, which GitHub works out after a read asks for it. */
 export const MERGE_STATE_WAIT_MS = 5_000;
@@ -56,22 +55,6 @@ export const MERGE_STATE_WAIT_MS = 5_000;
 export const MERGE_STATE_READS = 3;
 /** How many of these waits one run makes over all its tracks: 60 seconds in total. */
 export const MERGE_STATE_WAITS_PER_RUN = 12;
-
-/** In `state.sent` while a PR's settle time must count from the clerk's own clock. `pr`: its ref, lowercased. */
-const settleAfreshKey = (pr: string): string => `settle-afresh:${pr}`;
-
-/**
- * When a PR's settle time starts. `hostTime` is the code host's own time of the
- * last change, undefined when it was not read or is ahead of this machine's
- * clock; `seenSince` is when the clerk first saw this head ready.
- */
-function settleStart(hostTime: number | undefined, seenSince: number, afresh: boolean): number {
-  if (hostTime === undefined) return seenSince;
-  // Something the code host gives no time for kept the PR back, so its time may be too old, but a newer one still counts.
-  if (afresh) return Math.max(hostTime, seenSince);
-  // It alone decides, so a PR ready long before this run does not wait for another one.
-  return hostTime;
-}
 
 /** An approved, green PR that GitHub still blocks this long is reported: a required check that never ran, say. */
 export const BLOCKED_REPORT_MS = 30 * 60_000;
@@ -136,7 +119,7 @@ const REVIEW_WORDS: Readonly<Record<ReviewDecision, string>> = {
 };
 
 export { errorReason } from "./errors.js";
-export { isClerkMergeQuestion, mergeQuestionId } from "./merge-hold.js";
+export { isAnyClerkMergeQuestion, isTicketMergeQuestion, mergeQuestionId } from "./merge-hold.js";
 
 /**
  * Activity states in which a manager will act on events. A quiet one may be in
@@ -239,23 +222,6 @@ export interface ClerkDeps {
   readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust">;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
-}
-
-/** What the clerk read from a PR's files on its head: the files that make it ask the owner. */
-interface FileChecks {
-  /** Each dependency it adds or changes; empty with hold_new_dependencies off. */
-  readonly dependencies: readonly string[];
-  /** Its files on the sensitive-path list, by the running build's list and the owner's config. */
-  readonly sensitive: readonly string[];
-  /** How many of its files would be in `sensitive` but for `gates.sensitiveExcept`. */
-  readonly excepted: number;
-  /** GitHub listed MAX_PULL_FILES files or more, so the list may be cut off. */
-  readonly capped: boolean;
-}
-
-/** Whether these file checks keep the PR for the owner's go-ahead. */
-function filesHold(files: FileChecks): boolean {
-  return files.dependencies.length > 0 || files.sensitive.length > 0 || files.capped;
 }
 
 export interface ClerkReport {
@@ -383,6 +349,8 @@ export class Clerk {
     const note = (line: string) => void report.notes.push(line);
     /** The tracks this run closed, lowercased: nothing below follows them. */
     const closedTracks = new Set<string>();
+    const taken = new TakenFindings({ stateDir: this.deps.stateDir, clock: this.deps.clock, events: this.deps.events, dryRun: this.deps.dryRun === true, act, note });
+    const links = viewer === undefined ? [] : await taken.links();
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
@@ -477,6 +445,8 @@ export class Clerk {
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
       await run.dropPostedRecords();
+      const needed = (ticket: Ticket) => needsClerk(ticket) || unfinished.has(formatTicketRef(ticket.ref).toLowerCase());
+      await taken.settle(links, { ref: entry.ref, tickets: view.track.tickets, merged: run.merged, unmerged: run.unmerged, needed, outbox: state.outbox });
       ciRuns.push(...run.ciRunsFound);
       if (finished === undefined) continue;
       try {
@@ -514,7 +484,7 @@ export class Clerk {
     const trackNames = kept.map((e) => formatTicketRef(e.ref));
     const active = new Set(kept.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
     const resumed = await resumeSignedIn(this.deps, state, report, left, active);
-    const told = await this.watchSessions(state, report, left, trackNames, resumed);
+    const told = await this.watchSessions(state, report, left, trackNames, resumed, facts);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
@@ -639,7 +609,7 @@ export class Clerk {
    * (`managerKey`), so an outage never loops between the manager and the
    * worker. A worker question is already an event (`klyro worker ask`).
    */
-  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>): Promise<Set<string>> {
+  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>, read: TracksRead): Promise<Set<string>> {
     const now = this.deps.clock.now();
     /** Workers that got a carry-on line or a nudge this run: no event, no escalation, and no watchdog message for them this run. */
     const lined = new Set<string>(resumed);
@@ -658,7 +628,7 @@ export class Clerk {
         continue;
       }
       // Asleep until another ticket ends or the owner answers a decision, which this clerk follows: nothing for its manager to clear.
-      if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, state.tickets, this.deps.inbox?.store, worker.record.name, now))) continue;
+      if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, worker.record.name, { tickets: state.tickets, decisions: this.deps.inbox?.store, now, tracks, read }))) continue;
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
       const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);
@@ -885,6 +855,10 @@ export class TrackRun {
   readonly reviewWaits = new Set<string>();
   /** The tickets, lowercased, whose linked PRs this run read and put on record (an open PR, or none). */
   readonly pullsRead = new Set<string>();
+  /** The PR of each ticket this run finished for a merge, keyed by its lowercased ref; in a dry run, of each it would finish or merge. */
+  readonly merged = new Map<string, string>();
+  /** The tickets, lowercased, whose linked PRs this run read and found neither open nor merged. */
+  readonly unmerged = new Set<string>();
   /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
   readonly ciRunsFound: CiRunFound[] = [];
   /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket. */
@@ -995,9 +969,14 @@ export class TrackRun {
 
   /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
   private emit(key: string, event: NewEvent): boolean {
-    if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return false;
+    if (this.keyTaken(key)) return false;
     this.pending.push({ key, event });
     return true;
+  }
+
+  /** Whether an event was sent, or waits to be, under this key. */
+  private keyTaken(key: string): boolean {
+    return this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key);
   }
 
   /**
@@ -1154,6 +1133,8 @@ export class TrackRun {
     if (pulls.length > 0) this.state.pullHeads[t.toLowerCase()] = { at: this.now, heads: pulls.map((p) => p.headSha) };
     const open = pulls.find((p) => p.state === "open");
     const merged = pulls.find((p) => p.state === "merged");
+    if (open === undefined && merged === undefined) this.unmerged.add(t.toLowerCase());
+    else this.unmerged.delete(t.toLowerCase());
     // This run read the ticket's PRs and none is open: a closed PR's head and review must not outlive it.
     // Clerk.run already rebuilds a read track's tickets without a pull; this keeps TrackRun right on its own.
     if (open === undefined) {
@@ -1322,7 +1303,7 @@ export class TrackRun {
     // A blocked PR sends no ci-failed and has no macOS re-run, so a worker's ci wait on it is due once its checks failed.
     const blocked = () => {
       if (pull.checks === "failure") this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
-      this.settleAfresh(key);
+      settleAfresh(this.state, pull.ref, this.now);
       return this.notReady(key);
     };
     if (pull.closesCount === undefined || pull.closesCount > 1) {
@@ -1410,27 +1391,21 @@ export class TrackRun {
     this.watchReview(t, pr, pull, waitsOnManager, scenario, workerBusy);
 
     // Every condition but the merge state itself, in one list: a new one added here is part of each check below.
-    // `timed`: `changedAt` says when it was put right. Set it only for an approval, a check or a gate's status.
-    const unmet: Array<{ why: string; timed?: true }> = [
+    const unmet: UnmetReason[] = [
       ...(approved ? [] : [{ why: "not approved", timed: true as const }]),
       ...(green ? [] : [{ why: `checks ${pull.checks}`, timed: true as const }]),
       ...(!mergeable && (pull.conflicting || pull.mergeState === "dirty") ? [{ why: "conflicts" }] : []),
       ...(gateGaps.length > 0 ? [{ why: "quality gate not passed", timed: true as const }] : []),
       ...(scenario.state === "missing" ? [{ why: "scenario not passed" }] : []),
     ];
-    // Only GitHub's answer is missing: it works the merge state out again for every open PR after the base branch moves.
-    // Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.
-    // `scenario()` has already noted a failed read, and that PR waits for the next run.
-    // A settle time of another head goes, or a branch set back to that head would merge with no new one.
-    if (unmet.length === 0 && pull.mergeState === "unknown") {
-      if (this.state.readySince[key] !== undefined && this.state.readySince[key].head !== pull.headSha) {
-        delete this.state.readySince[key];
-        this.settleAfresh(key);
-      }
-      if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket });
-      return;
-    }
     if (unmet.length > 0 || !mergeable) {
+      const wasReady = this.state.readySince[key]?.head === pull.headSha;
+      // Only GitHub's merge state is missing. Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.
+      // `scenario()` has already noted a failed read, and that PR waits for the next run.
+      if (notReadyTimer(this.state, pull, { approved, green, mergeable, unmet }, this.now) === "kept") {
+        if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket });
+        return;
+      }
       // Blocked while green, or blocked with checks pending: a required check
       // that never reports shows as expected, which reads as pending. A PR that lacks
       // only the gate or the scenario is never stuck: it is green (so its checks are not
@@ -1438,31 +1413,18 @@ export class TrackRun {
       const stuck =
         approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
       this.watchStuck(t, pr, pull, stuck);
-      if (this.state.readySince[key]?.head === pull.headSha) {
-        this.note(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
-      }
-      // The code host does not say why it blocks a merge: a missing approval or check explains it, and nothing else does.
-      const explained = mergeable || pull.mergeState === "unknown" || !approved || !green;
-      if (!explained || !unmet.every((u) => u.timed === true)) this.settleAfresh(key);
+      if (wasReady) this.note(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
       return this.notReady(key, stuck);
     }
     delete this.state.blockedSince[key];
     // Not read this run, so nothing is known: wait for the next one.
     if (scenario.state === "unread") return;
 
-    // Settle: ready on this head for SETTLE_MS before anything merges.
-    const seen = this.state.readySince[key];
-    if (seen !== undefined && seen.head !== pull.headSha) this.settleAfresh(key);
-    const first = seen === undefined || seen.head !== pull.headSha;
-    const seenSince = first ? this.now : seen.since;
-    if (first) this.state.readySince[key] = { head: pull.headSha, since: this.now };
-    const hostTime = pull.changedAt !== undefined && pull.changedAt <= this.now ? pull.changedAt : undefined;
-    const afresh = this.state.sent[settleAfreshKey(key)] !== undefined;
-    if (this.now - settleStart(hostTime, seenSince, afresh) < SETTLE_MS) {
-      this.note(first ? `${pr}: ready; merges after it settles for ${SETTLE_MS / 1000}s` : `${pr}: ready; settling`);
+    const settle = settled(this.state, pull, this.now);
+    if (!settle.settled) {
+      this.note(settle.note);
       return;
     }
-    delete this.state.sent[settleAfreshKey(key)];
 
     // A ticket that ships nothing never merges a PR, whatever path it would take.
     let shipsRead;
@@ -1479,7 +1441,7 @@ export class TrackRun {
         pr,
         detail: `${pr} is open for ${t}, whose brief says ships: none; Klyro does not merge it. Close the PR, or remove the line with klyro brief write`,
       });
-      this.settleAfresh(key);
+      settleAfresh(this.state, pull.ref, this.now);
       return this.notReady(key);
     }
 
@@ -1527,53 +1489,17 @@ export class TrackRun {
     return question !== undefined && question.status !== "withdrawn";
   }
 
-  /**
-   * The PR's sensitive files and, with hold_new_dependencies on, the
-   * dependencies it adds or changes. Its files are read once per head: the
-   * names are kept in the clerk's state and matched against the current list
-   * on every run, so a new glob or a Klyro upgrade applies to a PR already
-   * read. Undefined when the files could not be read, or the clerk has no way
-   * to read them: the PR then waits instead of merging unread.
-   */
+  /** What the PR's files hold for this track (`pullFileChecks`); undefined, with a note, when they could not be read. */
   private async fileChecks(ticket: Ticket, pull: LinkedPull): Promise<FileChecks | undefined> {
-    const pr = formatChangeRef(pull.ref);
-    const read = this.deps.pulls.files;
-    if (read === undefined) {
-      this.note(`${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run`);
-      return undefined;
-    }
-    const key = pr.toLowerCase();
-    const holdDependencies = this.switches.holdNewDependencies;
-    let kept = this.state.pullFiles[key];
-    let changes = this.state.dependencies[key];
-    if (kept?.head !== pull.headSha || (holdDependencies && changes?.head !== pull.headSha)) {
-      let files: PullFile[];
-      try {
-        files = await read.call(this.deps.pulls, pull.ref);
-      } catch (error) {
-        this.note(`${pr}: could not read its files to check dependencies and sensitive paths (${(error as Error).message}); not merged this run`);
-        return undefined;
-      }
-      kept = { head: pull.headSha, at: this.now, names: fileNames(files), capped: files.length >= MAX_PULL_FILES };
-      this.state.pullFiles[key] = kept;
-      if (holdDependencies) {
-        changes = { head: pull.headSha, at: this.now, changes: dependencyChanges(files) };
-        this.state.dependencies[key] = changes;
-      }
-    }
-    // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
-    const extra = this.deps.sensitivePaths ?? [];
-    const repos = new Set([changeRepo(pull.ref).toLowerCase(), ticketRepo(ticket.ref).toLowerCase()]);
-    const except = this.deps.gates?.sensitiveExcept ?? [];
-    const listed = [...repos].flatMap((repo) => sensitiveFiles(repo, kept.names, extra).map((name) => ({ name, excepted: isExcepted(repo, name, extra, except) })));
-    // Sensitive for one of the two repos with no exception there is enough to ask.
-    const sensitive = new Set(listed.filter((f) => !f.excepted).map((f) => f.name));
-    return {
-      dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
-      sensitive: kept.names.filter((name) => sensitive.has(name)),
-      excepted: new Set(listed.map((f) => f.name)).size - sensitive.size,
-      capped: kept.capped,
-    };
+    const read = await pullFileChecks(this.deps.pulls, this.state, pull, this.now, {
+      // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
+      repos: [changeRepo(pull.ref), ticketRepo(ticket.ref)],
+      holdDependencies: this.switches.holdNewDependencies,
+      sensitivePaths: this.deps.sensitivePaths ?? [],
+      sensitiveExcept: this.deps.gates?.sensitiveExcept ?? [],
+    });
+    if (read.files === undefined) this.note(read.note);
+    return read.files;
   }
 
   /**
@@ -1628,7 +1554,7 @@ export class TrackRun {
     if (scenario.state === "missing") {
       const pr = formatChangeRef(pull.ref);
       this.watchScenario(formatTicketRef(ticket.ref), pr, pull, scenario, true, workerBusy);
-      this.settleAfresh(pr.toLowerCase());
+      settleAfresh(this.state, pull.ref, this.now);
       this.notReady(pr.toLowerCase());
     }
     return scenario;
@@ -1812,9 +1738,7 @@ export class TrackRun {
           : [{ fact: `The brief's risk is unknown: ${risk.unknown}`, source: ticket.url }];
     // Every fact that is not a dependency fact goes here; the dependency facts get the room left.
     const fixed = [
-      { fact: `Checks passed on the head commit ${pull.headSha.slice(0, 7)}`, source: pull.url },
-      { fact: "A reviewer with write access approved this head, and no change request stands", source: `${pull.url}/files` },
-      { fact: `GitHub reports the merge as ${pull.mergeState}, into the default branch ${pull.baseRef}`, source: pull.url },
+      ...pullFacts(pull),
       ...(this.switches.qualityGate
         ? [{ fact: "Klyro's security gate, code review and proof passed on this head (klyro/security, klyro/review, klyro/proof)", source: `${pull.url}#security-and-review` }]
         : []),
@@ -2054,11 +1978,6 @@ export class TrackRun {
     return result;
   }
 
-  /** The PR was kept back by something the code host gives no time for: its next settle counts from when the clerk sees it ready again. */
-  private settleAfresh(key: string): void {
-    this.state.sent[settleAfreshKey(key)] = this.now;
-  }
-
   private notReady(key: string, keepBlocked = false): void {
     delete this.state.readySince[key];
     if (!keepBlocked) delete this.state.blockedSince[key];
@@ -2146,7 +2065,10 @@ export class TrackRun {
       }
     }
     this.act(`squash-merge ${pr} at ${pull.headSha.slice(0, 7)}`);
-    if (this.dry) return;
+    if (this.dry) {
+      this.merged.set(t.toLowerCase(), pr);
+      return;
+    }
     try {
       await this.deps.pulls.merge(pull.ref, pull.headSha);
     } catch (error) {
@@ -2206,9 +2128,12 @@ export class TrackRun {
       delete this.state.scenarioTold[pr.toLowerCase()];
     }
     this.finished.add(t);
-    const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track));
-    if (key === undefined) return;
-    this.emit(key, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
+    this.merged.set(t.toLowerCase(), pr);
+    const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track), {
+      keyTaken: (k) => this.keyTaken(k),
+      queued: [...this.pending, ...this.state.outbox].map((queued) => queued.event),
+    });
+    if (key !== undefined) this.emit(key, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
 
   private workerSeen(t: string): void {
@@ -2326,176 +2251,6 @@ function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: strin
       return `${name} (${ticket}) is ${text} (${tried}); ${next}`;
     }
   }
-}
-
-/** The commit statuses the quality gate needs on a PR's head (SPEC "Quality gate"). */
-export const QUALITY_CONTEXTS = ["klyro/security", "klyro/review", "klyro/proof"] as const;
-
-/**
- * The check run that decides `context` on a PR's head: the one with the
- * highest id among the runs named `context` from the App `checksApp`, whatever
- * order GitHub returned them in. Runs from any other App, or from GitHub
- * Actions, never count; with `checksApp` null, none does.
- */
-export function decisiveCheckRun(pull: Pick<LinkedPull, "checkRuns">, context: string, checksApp: number | null): CheckRunSummary | undefined {
-  if (checksApp === null) return undefined;
-  let decisive: CheckRunSummary | undefined;
-  for (const run of pull.checkRuns) {
-    if (run.appId !== checksApp || run.name !== context) continue;
-    if (decisive === undefined || run.id > decisive.id) decisive = run;
-  }
-  return decisive;
-}
-
-/**
- * What keeps a PR from passing the quality gate, one line per context. With
- * `checksApp` set, the newest check run from that App for a context decides
- * it alone, and passes only completed with success. Otherwise only a status
- * the owner's login set counts: anyone with write access, or an app, could set
- * one with the same name.
- */
-export function qualityGateGaps(
-  pull: Pick<LinkedPull, "statuses" | "checkRuns" | "checkRunsTruncated">,
-  viewer: string,
-  checksApp: number | null = null,
-): string[] {
-  // Without the owner's login no creator can be checked, so nothing passes.
-  if (viewer.trim() === "") return QUALITY_CONTEXTS.map((context) => `${context} cannot be checked: the GitHub login is unknown`);
-  // An unread App run may be newer than every run read, and would decide: nothing passes until all can be read.
-  if (checksApp !== null && pull.checkRunsTruncated) {
-    return QUALITY_CONTEXTS.map((context) => `${context} cannot be checked: the head has more check suites or runs from the App than Klyro reads`);
-  }
-  const gaps: string[] = [];
-  for (const context of QUALITY_CONTEXTS) {
-    const run = decisiveCheckRun(pull, context, checksApp);
-    if (run !== undefined) {
-      // The App's run decides alone: an owner status for the same context is not read.
-      if (run.status !== "completed" || run.conclusion !== "success") {
-        if (run.status !== "completed") gaps.push(`${context} check run is ${run.status}`);
-        else if (run.conclusion === null) gaps.push(`${context} check run completed without a conclusion`);
-        else gaps.push(`${context} check run is ${run.conclusion}`);
-      }
-      continue;
-    }
-    const status = pull.statuses.find((s) => s.context === context);
-    if (status === undefined) gaps.push(`${context} not reported`);
-    else if (status.creator.toLowerCase() !== viewer.toLowerCase()) gaps.push(`${context} was set by ${status.creator || "an unknown account"}, not ${viewer}`);
-    else if (status.state !== "success") gaps.push(`${context} is ${status.state}`);
-  }
-  return gaps;
-}
-
-
-/** The most of a marked line's tail a cut fact keeps after its `…`. */
-const MAX_MARKER_TAIL = 300;
-
-const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
-const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
-
-/**
- * One line as its own fact, cut with `…` when it is longer than a fact may
- * be. A marked line keeps its marker tail (the hand check, or the hosts it
- * resolves from) after the `…`, so a long name cannot hide it.
- */
-function singleFact(line: string): string {
-  const fact = `Dependency: ${line}`;
-  if (fact.length <= MAX_FACT) return fact;
-  let tail = markerTail(line) ?? "";
-  if (tail.length > MAX_MARKER_TAIL) {
-    tail = tail.slice(-MAX_MARKER_TAIL);
-    if (isLowSurrogate(tail.charCodeAt(0))) tail = tail.slice(1);
-  }
-  let cut = fact.slice(0, MAX_FACT - 1 - tail.length);
-  // Never leave half of a surrogate pair at the end.
-  if (isHighSurrogate(cut.charCodeAt(cut.length - 1))) cut = cut.slice(0, -1);
-  return `${cut}…${tail}`;
-}
-
-/** The last fact: whole lines in order, then how many are not shown. */
-function listFact(lines: readonly string[], notShown: number): string {
-  return `Dependencies: ${[...lines, ...(notShown > 0 ? [moreLine(notShown)] : [])].join("; ")}`;
-}
-
-/**
- * The merge question's dependency facts, at most `room` of them, each within
- * `MAX_FACT`. Each line is its own fact while they all fit; otherwise the
- * last fact lists as many more whole lines as fit and how many are not
- * shown. With dependencies and no room it throws, so the clerk never posts
- * a question that hides them.
- */
-export function dependencyFacts(changes: readonly string[], room: number): string[] {
-  const split = splitChanges(changes);
-  // Lines marked for a look come first, so they get their own fact; the rest keep their order.
-  const lines = markedFirst(split.lines).map(safeText);
-  const more = split.more;
-  if (lines.length + more === 0) return [];
-  if (room < 1) throw new Error("no room in the merge question for the dependency facts");
-  if (more === 0 && lines.length <= room) return lines.map(singleFact);
-  const singles = Math.min(room - 1, lines.length);
-  const facts = lines.slice(0, singles).map(singleFact);
-  let listed = 0;
-  for (let i = singles; i < lines.length; i++) {
-    const notShown = lines.length - i - 1 + more;
-    if (listFact(lines.slice(singles, i + 1), notShown).length > MAX_FACT) break;
-    listed += 1;
-  }
-  facts.push(listFact(lines.slice(singles, singles + listed), lines.length - singles - listed + more));
-  return facts;
-}
-
-/** One text cut with `…` to fit a fact, never leaving half a surrogate pair. */
-function cutFact(fact: string): string {
-  if (fact.length <= MAX_FACT) return fact;
-  let cut = fact.slice(0, MAX_FACT - 1);
-  if (isHighSurrogate(cut.charCodeAt(cut.length - 1))) cut = cut.slice(0, -1);
-  return `${cut}…`;
-}
-
-/**
- * The merge question's sensitive-path facts, at most `room` of them: first
- * that the file list may be cut off, then each sensitive file as its own fact
- * while they fit, else a last fact listing as many more as fit and how many
- * are not shown. With something to say and no room it throws, so the clerk
- * never posts a question that hides them.
- */
-export function sensitiveFacts(files: readonly string[], capped: boolean, room: number): string[] {
-  const names = files.map(safeText);
-  const facts = capped ? [`GitHub lists ${MAX_PULL_FILES} files or more for this PR, so its file list may be cut off and a sensitive file may not be shown`] : [];
-  if (facts.length + names.length === 0) return [];
-  if (room < facts.length + (names.length > 0 ? 1 : 0)) throw new Error("no room in the merge question for the sensitive-path facts");
-  const left = room - facts.length;
-  if (names.length <= left) return [...facts, ...names.map((name) => cutFact(`Sensitive file: ${name}`))];
-  const singles = left - 1;
-  facts.push(...names.slice(0, singles).map((name) => cutFact(`Sensitive file: ${name}`)));
-  const rest = names.slice(singles);
-  const list = (n: number) => `Sensitive files: ${[...rest.slice(0, n), ...(rest.length - n > 0 ? [moreLine(rest.length - n)] : [])].join("; ")}`;
-  let listed = 0;
-  while (listed < rest.length && list(listed + 1).length <= MAX_FACT) listed += 1;
-  facts.push(cutFact(list(listed)));
-  return facts;
-}
-
-/**
- * The merge question's evidence: the fixed facts, then the sensitive-path
- * facts, then the dependency facts in the room left (one kept for them when
- * there are any). It refuses evidence the inbox would refuse, so a fact added
- * outside the fixed ones fails here rather than in the store.
- */
-export function mergeEvidence(
-  fixed: readonly { fact: string; source: string }[],
-  dependencies: readonly string[],
-  source: string,
-  sensitive: { readonly files: readonly string[]; readonly capped: boolean } = { files: [], capped: false },
-): Array<{ fact: string; source: string }> {
-  const keptForDependencies = dependencies.length > 0 ? 1 : 0;
-  const paths = sensitiveFacts(sensitive.files, sensitive.capped, MAX_EVIDENCE - fixed.length - keptForDependencies);
-  const evidence = [
-    ...fixed,
-    ...paths.map((fact) => ({ fact, source })),
-    ...dependencyFacts(dependencies, MAX_EVIDENCE - fixed.length - paths.length).map((fact) => ({ fact, source })),
-  ];
-  if (evidence.length > MAX_EVIDENCE) throw new Error(`merge question has ${evidence.length} facts; the inbox allows ${MAX_EVIDENCE}`);
-  return evidence;
 }
 
 /** The `sent` key that marks a PR head's checks done, which a worker's ci wait on that head waits for. */

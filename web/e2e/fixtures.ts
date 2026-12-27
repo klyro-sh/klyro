@@ -9,6 +9,7 @@
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
 
+import type { LinearKeyView } from "../../src/web/shared-linear-key.ts";
 import type { AwayView, CommandResult } from "../../src/web/shared-actions.ts";
 import type {
   DecisionsResponse,
@@ -25,7 +26,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
+import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -209,14 +210,18 @@ export const now = {
     { name: "Scheduled jobs", status: "ok", detail: "runner, clerk, daily and inbox serve are installed" },
     { name: "Clerk", status: "warn", detail: LONG_TITLE },
   ],
+  jobs: { runnerMinutes: 15, clerkMinutes: 10 },
 } satisfies NowView;
 
 /** A track of the Board's own fixtures that could not be read, with no earlier copy. */
 const UNREAD_TRACK = "klyro-sh/klyro#148";
+/** One with no ticket, and one with a few. */
+const EMPTY_TRACK = "klyro-sh/klyro#149";
+const SMALL_TRACK = "klyro-sh/klyro#150";
 const short = (n: number, title: string, extra: Partial<TicketCard> = {}): TicketCard => ({ ...card(`klyro-sh/klyro#${n}`, title, `https://github.com/klyro-sh/klyro/issues/${n}`), ...extra });
 const noColumns = { new: [], ready: [], working: [], review: [], held: [], done: [] };
 
-/** The Board's own answer (`/board` in check.ts): a stage with more than five cards, blocked and held tickets, a track GitHub's limit held back and one that could not be read. */
+/** The Board's own answer (`/board` in check.ts): a stage with more than five cards, blocked and held tickets, a track GitHub's limit held back, one that could not be read, an empty one and a small one. */
 const boardNow = {
   ...now,
   tracks: [
@@ -252,6 +257,17 @@ const boardNow = {
       fresh: false,
       fetchedAt: EARLIER,
       columns: { ...noColumns, ready: [short(302, "Read the limit from the answer")], review: [short(304, "Say when a copy is old")], done: [short(306, "Keep the last good copy")] },
+    },
+    { ref: EMPTY_TRACK, title: "A track with no ticket yet", url: "https://github.com/klyro-sh/klyro/issues/149", paused: false, requireSignature: true, fresh: true, fetchedAt: AT, columns: noColumns },
+    {
+      ref: SMALL_TRACK,
+      title: "A track with a few tickets",
+      url: "https://github.com/klyro-sh/klyro/issues/150",
+      paused: false,
+      requireSignature: true,
+      fresh: true,
+      fetchedAt: AT,
+      columns: { ...noColumns, ready: [short(402, "Sort the memory by when it was seen")], working: [short(403, "Read a fact back by its id")], review: [short(404, "Say which session wrote a fact")] },
     },
   ],
 } satisfies NowView;
@@ -498,9 +514,17 @@ export const settings = {
   },
 } satisfies SettingsView;
 
+/** A helper agent as its file ships it, bound to no runtime of its own. */
+const shippedHelper = (name: string, shippedModel: string, tools: string) =>
+  ({ name, kind: "agent", model: null, shippedModel, tools, choices: { ...choices, effortLevels: [], autoCompact: false, remoteControl: false }, shipped: "Does one job.", additions: "" }) as const;
+const READS = "Read, Grep, Glob";
+
 export const roles = {
   roles: [
     { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices, shipped: LONG_TITLE, additions: "" },
+    { name: "worker", kind: "session", model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices, shipped: "Builds one ticket.", additions: "" },
+    { name: "triage", kind: "session", model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices, shipped: "Finds causes.", additions: "" },
+    { ...shippedHelper("klyro-brief-reviewer", "opus", READS), runtime: null },
     {
       name: "klyro-code-reviewer",
       kind: "agent",
@@ -512,6 +536,11 @@ export const roles = {
       shipped: "Reviews one diff.",
       additions: `Name the file and line, such as ${LONG_BRANCH}.`,
     },
+    shippedHelper("klyro-editor", "sonnet", `${READS}, Bash, Edit, Write`),
+    shippedHelper("klyro-gatherer", "sonnet", `${READS}, Bash`),
+    shippedHelper("klyro-lookup", "haiku", `${READS}, Bash`),
+    { ...shippedHelper("klyro-premise-checker", "opus", READS), runtime: null },
+    { ...shippedHelper("klyro-security-reviewer", "opus", READS), runtime: null },
   ],
   maxAdditions: 4000,
   passkey: true,
@@ -520,13 +549,30 @@ export const roles = {
 /** The session the `session-open` check opens. */
 export const OPEN_SESSION = `klyro-worker-${TOKEN}`;
 
-/** Only the first worker runs: the navigation counts the running ones on every view. */
+/** A session that has ended, so that the navigation does not count it. */
+const endedSession = (role: "manager" | "worker", n: number, track: string, extra: { readonly title?: string } = {}) => {
+  const name = `klyro-${role}-klyro-sh-klyro-${n}`;
+  return { name, role, ref: `klyro-sh/klyro#${n}`, state: "exited", startedAt: EARLIER, attach: `klyro session attach ${name}`, track, ...extra } as const;
+};
+
+/** Five tracks and "No track". Only the first worker runs: the navigation counts the running ones on every view. */
 export const sessionsList = {
   sessions: [
-    { ...sessions[0], title: LONG_TITLE, activity: { ...sessions[0].activity, detail: `${LONG_TITLE}? ${LONG_REF} ${LONG_TITLE}` } },
+    {
+      ...sessions[0],
+      title: LONG_TITLE,
+      activity: { ...sessions[0].activity, detail: `${LONG_TITLE}? ${LONG_REF} ${LONG_TITLE}` },
+      // With a pull request, so its header has every button it can have.
+      related: [...sessions[0].related.filter((r) => r.kind !== "change"), { kind: "change", label: "klyro-sh/klyro#4243", href: "https://github.com/klyro-sh/klyro/pull/4243" }],
+    },
     sessions[1],
     { name: "klyro-worker-klyro-sh-klyro-168", role: "worker", ref: "klyro-sh/klyro#168", state: "exited", startedAt: EARLIER, attach: "klyro session attach klyro-worker-klyro-sh-klyro-168", track: TRACK, title: "Add a short ticket" },
     { name: `klyro-worker-${TOKEN}-2`, role: "worker", ref: LONG_REF, state: "exited", startedAt: EARLIER, attach: `klyro session attach klyro-worker-${TOKEN}-2`, track: LONG_REF },
+    endedSession("manager", 148, UNREAD_TRACK),
+    endedSession("manager", 149, EMPTY_TRACK),
+    endedSession("manager", 150, SMALL_TRACK),
+    endedSession("worker", 403, SMALL_TRACK, { title: "Read a fact back by its id" }),
+    endedSession("worker", 404, SMALL_TRACK, { title: "Say which session wrote a fact" }),
     { name: "klyro-triage", role: "triage", ref: "friction", state: "running", startedAt: EARLIER, attach: "klyro session attach klyro-triage", activity: { state: "stalled", since: EARLIER } },
   ],
   workers: { taken: 5, limit: 8, asleep: 2 },
@@ -544,6 +590,8 @@ const change = (n: number, text: string) =>
   ({ type: "change", text, file: `changes/${n === 1 ? TOKEN : "short"}.md`, commit: `${n}`.repeat(40), date: AT, pr: 200 + n, prUrl: `https://github.com/klyro-sh/klyro/pull/${200 + n}` }) as const;
 
 export const updates = {
+  channel: "release",
+  target: { commit: "b".repeat(40), tag: "v1.12.0", principal: "owner@example.com", fingerprint: `SHA256:${"a1B2".repeat(11).slice(0, 43)}` },
   commit: "a".repeat(40),
   built: "a".repeat(40),
   upstream: "origin/main",
@@ -556,6 +604,57 @@ export const updates = {
   log: [`fetched ${LONG_BRANCH}`, "done"],
   auto: { enabled: true, intervalMinutes: 30, lastCheckAt: AT, nextCheckAt: AT, last: { outcome: "current", message: `up to date with ${LONG_BRANCH}` }, skips: 0 },
 } satisfies UpdatesView;
+
+/** An entry of the stall watchdog's log on a ticket of its own, `hoursAgo` before AT. */
+function stallFix(hoursAgo: number, over: Partial<StallFixRow>): StallFixRow {
+  const n = 300 + hoursAgo;
+  return {
+    at: new Date(Date.parse(AT) - hoursAgo * 60 * 60_000).toISOString(),
+    session: `klyro-worker-klyro-sh-klyro-${n}`,
+    track: TRACK,
+    ticket: `klyro-sh/klyro#${n}`,
+    title: `Say what the check on ticket ${n} found`,
+    pr: `klyro-sh/klyro#${n + 400}`,
+    head: "0123456789abcdef0123456789abcdef01234567",
+    cause: "review-finding",
+    action: "message",
+    what: `sent klyro-worker-klyro-sh-klyro-${n} a message to settle the review findings on klyro-sh/klyro#${n + 400} at 0123456`,
+    outcome: "cleared",
+    ...over,
+  };
+}
+/** An entry on the ticket and the session with the longest names. */
+const longFix = (hoursAgo: number, over: Partial<StallFixRow>) => stallFix(hoursAgo, { session: `klyro-worker-${TOKEN}`, track: LONG_REF, ticket: LONG_REF, title: LONG_TITLE, pr: LONG_REF, what: LONG_BRANCH, ...over });
+/** An entry with no ticket and no pull request, as a short track's is. */
+function shortTrack(hoursAgo: number): StallFixRow {
+  const { ticket: _ticket, title: _title, pr: _pr, head: _head, ...rest } = stallFix(hoursAgo, { session: "klyro-manager-klyro-sh-klyro-147", cause: "ready-short", action: "report", what: `told the manager of ${TRACK} to brief`, outcome: "reported" });
+  return rest;
+}
+/** An entry on a ticket whose title no kept read has, with no pull request. */
+function untitled(hoursAgo: number, over: Partial<StallFixRow>): StallFixRow {
+  const { title: _title, pr: _pr, ...rest } = stallFix(hoursAgo, { ticket: LONG_REF, ...over });
+  return rest;
+}
+
+/** 14 rows on the page, more than it shows at first, with every outcome. */
+const stallFixes: readonly StallFixRow[] = [
+  longFix(0, { action: "raise", outcome: "raised", count: 2 }),
+  longFix(1, { outcome: "not-cleared" }),
+  stallFix(2, { outcome: "pending" }),
+  stallFix(3, { action: "report", outcome: "reported" }),
+  shortTrack(4),
+  untitled(5, { cause: "api-error", action: "restart", head: "1765700000000", outcome: "not-cleared" }),
+  untitled(6, { cause: "unclassified", head: "1765700000001" }),
+  stallFix(7, { outcome: "ended" }),
+  stallFix(8, {}),
+  stallFix(9, {}),
+  shortTrack(20),
+  stallFix(21, {}),
+  stallFix(22, {}),
+  stallFix(45, {}),
+  untitled(46, { cause: "unsent-prompt", action: "report", outcome: "reported" }),
+  stallFix(70, {}),
+];
 
 export const health = {
   at: AT,
@@ -589,18 +688,7 @@ export const health = {
     },
   ],
   passkey: true,
-  fixes: [
-    {
-      at: AT,
-      session: `klyro-worker-${TOKEN}`,
-      track: LONG_REPO,
-      ticket: LONG_REF,
-      cause: "review-finding",
-      what: LONG_TITLE,
-      outcome: "pending",
-    },
-    { at: EARLIER, session: "klyro-worker-klyro-sh-klyro-147", track: "klyro-sh/klyro", cause: "unsent-prompt", what: "told the manager", outcome: "reported" },
-  ],
+  fixes: stallFixes,
 } satisfies HealthView;
 
 export const healthJobs = {} satisfies { run?: JobsRun };
@@ -671,6 +759,30 @@ export const activity = {
   // A label is at most 80 characters.
   devices: [{ id: PHONE_DEVICE, label: "Phone" }, { id: LONG_DEVICE, label: "b".repeat(80) }, { id: "c41e55aa-1111-4222-8333-444455556666" }],
 } satisfies ActivityView;
+
+/** Each kind of row of Settings > History, with a long value and an unbroken one, and a fold of three. */
+export const settingsHistory = {
+  entries: [
+    { at: AT, by: "page", command: "klyro config set maxWorkingSessions 8", change: { setting: "maxWorkingSessions", before: 3, after: 8 } },
+    { at: AT, by: "remote", command: `klyro track set ${LONG_REF} autoMerge true`, change: { setting: "track.autoMerge", track: LONG_REF, before: false, after: true } },
+    { at: AT, by: "cli", command: `klyro config set sessions.network.allow '["${TOKEN}.example"]'`, change: { setting: "sessions.network.allow", before: ["registry.example"], after: [`${TOKEN}.example`] } },
+    { at: AT, by: "cli", command: `klyro config set runtimes.second.command ${LONG_COMMAND}`, change: { setting: "runtimes.second.command", before: "claude", after: LONG_COMMAND } },
+    // Three changes that fold into one row, from one long value to another.
+    { at: "2026-12-14T09:28:00.000Z", by: "page", command: `klyro config set snapshots.dir ${LONG_COMMAND}`, change: { setting: "snapshots.dir", before: "/tmp/snapshots", after: LONG_COMMAND } },
+    { at: "2026-12-14T09:24:00.000Z", by: "page", command: "klyro config set snapshots.dir /tmp/snapshots", change: { setting: "snapshots.dir", before: "/srv/snapshots", after: "/tmp/snapshots" } },
+    { at: "2026-12-14T09:20:00.000Z", by: "page", command: "klyro config set snapshots.dir /srv/snapshots", change: { setting: "snapshots.dir", before: "/backups", after: "/srv/snapshots" } },
+    { at: EARLIER, by: "page", command: "klyro role set klyro-editor model opus", change: { setting: "sessions.agents.klyro-editor", after: "opus" } },
+    { at: EARLIER, by: "page", command: `klyro track name ${TRACK} Portal`, change: { setting: "track.name", track: TRACK, after: "Portal" } },
+    { at: EARLIER, by: "page", command: `klyro config set selfImprovement.track ${LONG_REF}`, change: { setting: "selfImprovement.track", before: null, after: TOKEN } },
+    { at: EARLIER, by: "cli", command: "klyro config set gates '{\"autoMerge\":true}'", change: { setting: "gates", before: { autoMerge: false }, after: { autoMerge: true } } },
+    { at: DAY_BEFORE, by: "page", command: "klyro role prompt worker --file <file>", note: "+120/-4 characters; applies to sessions started from now on" },
+    { at: DAY_BEFORE, by: "cli", command: "klyro config set janitor.intervalMinutes 120" },
+    { at: DAY_BEFORE, by: "remote", command: "klyro uninstall" },
+    { at: DAY_BEFORE, by: "remote", command: `The page over Tailscale: revoking device 1f2e3d4c (${TOKEN})` },
+    { at: DAY_BEFORE, by: "cli", command: `klyro some-new command ${TOKEN}` },
+  ],
+  more: true,
+} satisfies SettingsHistoryView;
 
 export const memoryDigest = {
   enabled: true,
@@ -754,6 +866,7 @@ export const config = {
       set: true,
       signed: true,
     },
+    { key: "sessions.network.egressProxy", group: "sessions", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     {
       key: "runtimes",
       group: "general",
@@ -803,6 +916,7 @@ export const config = {
     { key: "janitor.disposableIgnored", group: "janitor", type: "list", nullable: false, value: JSON.stringify(["node_modules", TOKEN]), default: '["node_modules"]', set: true, signed: true },
     { key: "janitor.reportKeptAfterDays", group: "janitor", type: "integer", nullable: false, min: 1, max: 365, value: "7", default: "7", set: false, signed: false },
     { key: "janitor.warnGb", group: "janitor", type: "number", nullable: false, min: 1, max: 10000, value: "20", default: "20", set: false, signed: false },
+    { key: "janitor.findingDays", group: "janitor", type: "integer", nullable: false, min: 0, max: 365, value: "30", default: "30", set: false, signed: false },
     { key: "memoryDigest.enabled", group: "memoryDigest", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
     { key: "memoryDigest.at", group: "memoryDigest", type: "string", nullable: false, value: '"09:00"', default: '"09:00"', set: false, signed: false },
     { key: "memoryDigest.minActivity", group: "memoryDigest", type: "integer", nullable: false, min: 1, max: 1000, value: "3", default: "3", set: false, signed: false },
@@ -833,7 +947,7 @@ export const config = {
     { key: "providers.tracker", group: "providers", type: "enum", nullable: false, choices: ["github", "linear"], value: '"github"', default: '"github"', set: false, signed: true },
     { key: "providers.linear", group: "providers", type: "object", nullable: true, value: JSON.stringify(LONG_MAPPING), default: "null", set: true, signed: true },
     { key: "providers.codeHost", group: "providers", type: "enum", nullable: false, choices: ["github"], value: '"github"', default: '"github"', set: false, signed: true },
-    { key: "providers.repoCodeHosts", group: "providers", type: "object", nullable: false, value: JSON.stringify({ [LONG_REPO]: "github", "klyro-sh/klyro": "github" }), default: "{}", set: true, signed: true },
+    { key: "providers.repoCodeHosts", group: "providers", type: "object", nullable: false, value: JSON.stringify({ [LONG_REPO]: "elsewhere", "klyro-sh/klyro": "github" }), default: "{}", set: true, signed: true },
     {
       key: "sessions.manager.model",
       group: "sessions",
@@ -884,8 +998,18 @@ const trackNames = {
   names: [
     { ref: TRACK, name: "PortalRedesignWithOneLongUnbrokenNameXYZ", set: true },
     { ref: LONG_REF, name: "Make the settings page explain every sw…", set: false },
+    { ref: UNREAD_TRACK, name: "Provider errors", set: true },
+    { ref: EMPTY_TRACK, name: "Release notes", set: true },
+    { ref: SMALL_TRACK, name: "Repo memory", set: true },
   ],
 } satisfies TrackNamesView;
+
+/** A key file others can read: the longest of the row's three states. */
+const linearKey = {
+  status: { state: "problem", message: `/Users/owner/${TOKEN}/klyro/linear.key must be a regular file only you can read. Set the key again with \`klyro linear key set\` or under Settings > General > Providers` },
+  tracker: "linear",
+  tracks: ["linear:example:owner/app:APP-1"],
+} satisfies LinearKeyView;
 
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
@@ -908,8 +1032,10 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/improve/memory-digest": memoryDigest,
   "/api/memory": memory,
   "/api/admin/activity": activity,
+  "/api/admin/settings-history": settingsHistory,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
+  "/api/admin/linear-key": linearKey,
 };
 
 /** The shared answers with the Inbox's own decisions. */
@@ -923,11 +1049,10 @@ export const INBOX_EMPTY_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/decisions": { decisions: [], passkey: true } satisfies DecisionsResponse,
 };
 
-/** The shared answers with the Board's own tracks, their names and what they merged. */
+/** The shared answers with the Board's own tracks and what they merged. */
 export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {
   ...FIXTURES,
   "/api/now": boardNow,
-  "/api/tracks/names": { names: [...trackNames.names, { ref: UNREAD_TRACK, name: "Provider errors", set: true }] } satisfies TrackNamesView,
   // Every track's events were read, so each says when it last merged.
   "/api/shipped": { ...shipped, unread: [] } satisfies ShippedView,
 };
@@ -1056,7 +1181,7 @@ const phoneNow = {
   ],
 } satisfies NowView;
 
-/** What a dialog's preview shows, and Peek: lines wider than a phone. phone.ts allows each only with the body that changes nothing. */
+/** What a dialog's preview shows, and a session's last lines: lines wider than a phone. phone.ts allows each only with the body that changes nothing. */
 const runnerPeek = {
   command: "klyro runner --peek",
   text: "What the runner would claim now; nothing changed.",

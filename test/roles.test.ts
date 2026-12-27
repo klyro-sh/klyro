@@ -14,6 +14,7 @@ import { buildSecurityPolicy, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, TRIAGE_SESSION, type TmuxHost } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
+import { ACCESS_TEXT, ROLE_HELP } from "../src/web/shared-role-help.js";
 import { SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -425,7 +426,11 @@ describe("the CLI", () => {
     out.length = 0;
     await program(["role", "show", "worker"]);
     expect(out.join("")).toContain("## Claude Code");
+    expect(out.join("").startsWith(`${ROLE_HELP.worker?.does}\nWho starts it: `)).toBe(true);
     expect(out.join("").trimEnd().endsWith("Keep PRs under 300 lines.")).toBe(true);
+    out.length = 0;
+    await program(["role", "show", "blind-pick"]);
+    expect(out.join("").startsWith(`${ROLE_HELP["blind-pick"]?.does}\n`)).toBe(true);
     await writeFile(paths.configFile, "{}");
     out.length = 0;
     await program(["role", "list"]);
@@ -471,6 +476,81 @@ function cli(paths: Awaited<ReturnType<typeof tempPaths>>) {
     buildProgram({ env: {}, paths, run: fakeRunner(() => undefined).run, out: (t) => out.push(t), fail: () => {}, interactive: async () => 0, clock: new FakeClock() }).parseAsync(["node", "klyro", ...args]);
   return { out, run };
 }
+
+describe("what each role does, in the CLI", () => {
+  const help = (role: string) => ROLE_HELP[role] ?? expect.fail(`no help for ${role}`);
+
+  it("lists each role with what it does under it, the small worker's sentence and the blind pick", async () => {
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ runtimes: { second: { kind: "claude-code" } }, inbox: { blindPickRuntime: "second", blindPickModel: "opus" } }));
+    const { out, run } = cli(paths);
+    await run(["role", "list"]);
+    const lines = out.join("").trimEnd().split("\n");
+    const under = (name: string) => lines[lines.findIndex((l) => l.startsWith(`${name}  `)) + 1];
+    for (const role of Object.keys(ROLE_HELP)) expect(under(role), role).toBe(`  ${help(role).does}`);
+    expect(under("worker.small")).toBe(`  ${help("worker").small}`);
+    expect(lines.at(-2)).toBe("blind-pick  one-shot  runtime second  model opus");
+  });
+
+  it("shows a role's help, then its prompt with the owner's additions last", async () => {
+    const paths = await tempPaths();
+    await mkdir(join(paths.configDir, "prompts"), { recursive: true });
+    await writeFile(join(paths.configDir, "prompts", "klyro-gatherer.md"), "Name each source.");
+    const { out, run } = cli(paths);
+    await run(["role", "show", "klyro-gatherer"]);
+    const { does, starts, model, prompt } = help("klyro-gatherer");
+    const text = out.join("");
+    const before = [does, `Who starts it: ${starts}`, `What it may do: ${ACCESS_TEXT["runs-commands"]}`, `Model: ${model}`, `Prompt additions: ${prompt}`, "", "Effective prompt:", "---\nname: klyro-gatherer"];
+    expect(text.startsWith(before.join("\n"))).toBe(true);
+    expect(text.trimEnd().endsWith("Name each source.")).toBe(true);
+    out.length = 0;
+    await run(["role", "show", "worker"]);
+    expect(out.join("")).toContain(` Example: "${help("worker").example}"\nSmall tickets: ${help("worker").small}\n\nEffective prompt:\n# Klyro rules`);
+  });
+
+  it("prints a helper with no entry as before", async () => {
+    const plugin = await tempDir();
+    await mkdir(join(plugin, "agents"));
+    const file = "---\nname: constructor\nmodel: opus\n---\n\nTry things.";
+    await writeFile(join(plugin, "agents", "constructor.md"), file);
+    const out: string[] = [];
+    const paths = await tempPaths();
+    const run = (args: string[]) =>
+      buildProgram({ env: {}, paths, pluginDir: plugin, run: fakeRunner(() => undefined).run, out: (t) => out.push(t), fail: () => {}, interactive: async () => 0, clock: new FakeClock() }).parseAsync(["node", "klyro", ...args]);
+    await run(["role", "show", "constructor"]);
+    expect(out.join("")).toBe(`${file}\n`);
+  });
+
+  it("prints only the blind pick's help, and refuses to set it or add to its prompt, writing nothing", async () => {
+    const paths = await tempPaths();
+    const prompts = join(paths.configDir, "prompts");
+    await mkdir(prompts, { recursive: true });
+    await writeFile(paths.configFile, "{}");
+    // A file by that name is never read or removed.
+    await writeFile(join(prompts, "blind-pick.md"), "Stay.");
+    const { out, run } = cli(paths);
+    await run(["role", "show", "blind-pick"]);
+    const { does, starts, model, prompt } = help("blind-pick");
+    const entry = ROLE_HELP["blind-pick"];
+    const may = entry !== undefined && "may" in entry ? entry.may : "";
+    expect(out.join("")).toBe(`${[does, `Who starts it: ${starts}`, `What it may do: ${may}`, `Model: ${model}`, `Prompt additions: ${prompt}`].join("\n")}\n`);
+    for (const args of [["set", "blind-pick", "model", "opus"], ["prompt", "blind-pick", "--clear"]]) {
+      await expect(run(["role", ...args])).rejects.toThrow(/klyro config set inbox\.blindPickModel .*klyro config set inbox\.blindPickRuntime /);
+    }
+    expect(await readFile(paths.configFile, "utf8")).toBe("{}");
+    expect(await readdir(prompts)).toEqual(["blind-pick.md"]);
+    expect(await readFile(join(prompts, "blind-pick.md"), "utf8")).toBe("Stay.");
+    await expect(stat(join(paths.stateDir, "settings.log"))).rejects.toThrow("ENOENT");
+  });
+
+  it("says in the help of `role list` and `role show` that they print what each role does", async () => {
+    const program = buildProgram({ env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0, clock: new FakeClock() });
+    const role = program.commands.find((c) => c.name() === "role");
+    expect(role?.commands.find((c) => c.name() === "list")?.description()).toContain("what each one does");
+    expect(role?.commands.find((c) => c.name() === "show")?.description()).toContain("what a role does");
+  });
+});
 
 describe("worker.small", () => {
   async function settings(config?: unknown) {
@@ -538,12 +618,12 @@ describe("worker.small", () => {
     expect(await readFile(join(prompts, "worker.md"), "utf8")).toBe("Keep it short.");
   });
 
-  it("lists worker.small right after the worker", async () => {
+  it("lists worker.small right after the worker and what the worker does", async () => {
     const paths = await tempPaths();
     const { out, run } = cli(paths);
     const after = () => {
       const lines = out.join("").split("\n");
-      return lines[lines.findIndex((l) => l.startsWith("worker  ")) + 1];
+      return lines[lines.findIndex((l) => l.startsWith("worker  ")) + 2];
     };
     await run(["role", "list"]);
     expect(after()).toBe("worker.small  variant  model worker's  effort worker's");

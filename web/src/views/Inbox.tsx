@@ -290,7 +290,7 @@ export function Inbox() {
       <li key={id}>
         <ListRow
           title={v.decision.posted.question}
-          meta={`${kindOf(v)}, ${nameOf(v.decision.posted.track)}`}
+          meta={`${kindOf(v)}, ${v.decision.posted.triage === true ? "Triage" : nameOf(v.decision.posted.track)}`}
           status={selected.has(id) ? `Selected, ${age}` : age}
           chosen={id === openId}
           onClick={() => show(id)}

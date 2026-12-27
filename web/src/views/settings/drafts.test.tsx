@@ -10,6 +10,7 @@ import { changed } from "../../live";
 import { at, fail } from "../../test-fetch";
 import { stubWidth } from "../../test-media";
 import { dismissed, stubPasskey } from "../../test-passkey";
+import { choose, chosen, fill } from "../../test-select";
 import { settingLabel } from "./SettingRow";
 import { barButton, barCommand, barError, barLine, barList, barRan, barSpoken } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
@@ -56,7 +57,7 @@ async function open(path = "/settings", { values = {}, remote = false, narrow = 
 }
 
 const field = (key: string, scope?: string) => screen.getByLabelText(settingLabel(key, scope)) as HTMLInputElement;
-const type = (key: string, value: string) => fireEvent.change(field(key), { target: { value } });
+const type = (key: string, value: string) => fill(field(key), value);
 const undoOf = (key: string) => rowOf(key).querySelector<HTMLButtonElement>(".pending button");
 const resultOf = (key: string) => rowOf(key).querySelector("p.status");
 const posted = () => server.calls.filter((c) => c.body !== undefined).map(({ path, body }) => [path, body]);
@@ -320,7 +321,7 @@ describe("one press", () => {
     await open("/settings?section=roles");
     const role = ROLES.roles.find((r) => r.kind === "agent")!;
     server.routes["POST /api/roles"] = { command: "klyro role set x", roles: { ...ROLES, roles: ROLES.roles.map((r) => (r === role ? { ...r, model: "opus" } : r)) } };
-    fireEvent.change(field("sessions.agents", role.name), { target: { value: "opus" } });
+    choose(field("sessions.agents", role.name), "opus");
     await click(barButton("Save"));
     expect(posted()).toEqual([["/api/roles", { kind: "set", role: role.name, key: "model", value: "opus" }]]);
     expect(passkey.get).not.toHaveBeenCalled();
@@ -408,12 +409,12 @@ describe("an accepted runtime of a role", () => {
     expect(resultOf(MANAGER)?.textContent).toMatch(/^Ran: /);
     expect(barLine()).toBeUndefined();
     expect(rowOf(MANAGER).querySelector(".pending")).toBeNull();
-    expect(field(MANAGER).value).toBe("second");
+    expect(chosen(field(MANAGER))).toBe("second");
     expect(document.activeElement).toBe(field(MANAGER));
     type(MANAGER, "");
     expect(barLine()).toBe("Manager runtime: second to Default (claude-code)");
     await click(barButton("Undo"));
-    expect(field(MANAGER).value).toBe("second");
+    expect(chosen(field(MANAGER))).toBe("second");
   });
 });
 

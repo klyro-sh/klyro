@@ -3,6 +3,7 @@
  * Selectors on a component's class name the row's class too: components.css loads after this file.
  */
 .setting-list { display: grid; }
+.setting-row, .setting-bar, form.setting-form, .setting-prompt, .setting-history, .setting-note { max-width: var(--row-width); }
 .setting-list > h3 { margin: var(--space-6) 0 var(--space-2); }
 .setting-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(20rem, 45%)); gap: var(--space-3) var(--space-6); align-items: start; padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
 .setting-row > * { grid-column: 1 / -1; }
@@ -31,7 +32,7 @@
 .setting-row > .pending { margin: 0; }
 .setting-row > .pending > p { flex: 1 0 100%; margin: 0; font-size: var(--text-sm); }
 /* What is one press away. */
-.setting-more > summary { width: fit-content; min-height: var(--control-height); align-content: center; cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
+.setting-more > summary, .setting-fold > summary { width: fit-content; min-height: var(--control-height); align-content: center; cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
 .setting-about { display: grid; gap: var(--space-3); color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .setting-about > p { margin: 0; }
 .setting-about > ul { margin: 0; padding-left: var(--space-7); }
@@ -51,15 +52,20 @@
 .setting-facts a { display: inline-flex; align-items: center; min-height: var(--control-height); }
 .setting-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; margin: var(--space-4) 0; }
 .setting-prompt { display: grid; gap: var(--space-3); margin: var(--space-4) 0 var(--space-6); }
-/* A track, a role or a helper agent: a line that opens to its rows. */
-.setting-track, .setting-role { border-bottom: 1px solid var(--line); }
-.setting-track > summary, .setting-role > summary, .setting-role > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--control-height); padding: var(--space-3) 0; }
+/* A track, a role, a helper agent or General's config file: a line that opens to what it holds. */
+.setting-track, .setting-role, .setting-config { border-bottom: 1px solid var(--line); }
+.setting-track > summary, .setting-role > summary, .setting-config > summary, .setting-role > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--control-height); padding: var(--space-3) 0; }
 .setting-track > summary > *, .setting-role > summary > * { min-width: 0; overflow-wrap: anywhere; }
+/* What a role does, on a line of its own. */
+.setting-role > summary > .setting-does { flex: 1 0 100%; }
 .setting-role > details { margin: var(--space-4) 0; }
-/* History: an entry per line, as long as it is. */
-.setting-history { margin: 0; padding: 0; list-style: none; }
-.setting-history > li { display: grid; gap: var(--space-1); padding: var(--space-4) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
-.setting-history > li + li { border-top: 1px solid var(--line); }
+/* History: a row per change, under its day. */
+.setting-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); max-width: 40rem; margin: var(--space-6) 0; }
+.setting-history, .setting-fold-lines { margin: 0; padding: 0; list-style: none; }
+.setting-history > li, .setting-fold-lines > li { display: grid; gap: var(--space-1); padding: var(--space-4) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+/* The changes one row folds, inside it. */
+.setting-fold-lines { padding-left: var(--space-6); border-left: 1px solid var(--line); }
+.setting-history > li + li, .setting-fold-lines > li + li { border-top: 1px solid var(--line); }
 .setting-note { overflow-wrap: anywhere; }
 .setting-row .status { min-height: 0; margin: 0; overflow-wrap: anywhere; }
 /* The empty live region under a result that the bar has said takes no gap of its own. */
@@ -68,6 +74,7 @@
 .setting-page > .view-head { margin-bottom: var(--space-6); }
 .k-field.setting-search { flex: 0 1 18rem; }
 @media (max-width: 720px) {
+  .setting-filters { grid-template-columns: minmax(0, 1fr); }
   .k-field.setting-search { flex-basis: 100%; }
   /* Only a switch, a number and a short value stay beside the text. */
   .setting-row.setting-row-field > .setting-text, .setting-row.setting-row-field > .setting-control { grid-column: 1 / -1; }
@@ -81,6 +88,7 @@
   .setting-row-number .k-field > .k-error { grid-column: 1 / -1; }
   /* What a thumb must hit. */
   .setting-row .k-list-item .k-button { min-height: var(--control-height); }
+  .setting-history .setting-name > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
   .setting-results a { display: inline-flex; align-items: center; min-height: var(--control-height); }
 }
 /* On a phone: the sections, a row each. */
@@ -94,9 +102,14 @@
 .setting-bar-list > ul { max-height: 40vh; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 .setting-bar-list .k-button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .setting-bar-list .k-button[aria-current="true"] { font-weight: var(--weight-strong); }
-/* A value longer than its field shows that it is cut. */
-.setting-form input { text-overflow: ellipsis; }
-/* Config file: the file's own line breaks, and a long value wraps. */
+/* A value longer than its field shows that it is cut. In every section, not in forms alone: a row's field, such as a runtime's command, holds long values too. */
+.settings-body input { text-overflow: ellipsis; }
+/* General's config file, below the last group. */
+.setting-config { margin-top: var(--space-6); border-top: 1px solid var(--line); }
+.setting-paths > .k-fact { align-items: baseline; }
+.setting-paths dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-5); }
+.setting-paths code { min-width: 0; }
+/* The file's own line breaks, and a long value wraps. */
 .setting-file { margin: var(--space-6) 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-sm); }
 /* Safety's runtimes: each under its id, then the form that adds one. */
 .setting-runtime { padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
@@ -107,4 +120,6 @@
 .setting-remove .status, .setting-form .status { overflow-wrap: anywhere; }
 .setting-remove .pending code, .setting-form .pending code { min-width: 0; overflow-wrap: anywhere; }
 .setting-form { display: grid; gap: var(--space-4); }
+.setting-form .k-label { min-width: 0; overflow-wrap: anywhere; }
+.setting-hosts { margin: 0; }
 form.setting-form > h4 { margin: var(--space-5) 0 0; }

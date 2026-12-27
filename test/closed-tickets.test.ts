@@ -45,19 +45,38 @@ describe("settleClosed", () => {
 });
 
 describe("mergedEventKey", () => {
+  const none = { keyTaken: () => false, queued: [] };
+  const baseTaken = { keyTaken: (key: string) => key === "merged:owner/app#81", queued: [] };
+  const unread = async (): Promise<KlyroEvent[]> => { throw new Error("read"); };
   const sent = { id: 1, at: "", type: "merged", ticket: LINEAR, pr: "Owner/app#81", detail: "" } as KlyroEvent;
 
   it("names the ticket too, since one pull request can close several Linear tickets", async () => {
     const other = { ...sent, ticket: "linear:example:owner/app:APP-7" };
-    expect(await mergedEventKey(ticketOf(LINEAR, true), "Owner/app#81", async () => [other])).toBe(`merged:owner/app#81:${LINEAR.toLowerCase()}`);
+    expect(await mergedEventKey(ticketOf(LINEAR, true), "Owner/app#81", async () => [other], none)).toBe(`merged:owner/app#81:${LINEAR.toLowerCase()}`);
   });
 
   it("gives none when the log already has the event", async () => {
-    expect(await mergedEventKey(ticketOf(LINEAR, true), "Owner/app#81", async () => [sent])).toBeUndefined();
+    expect(await mergedEventKey(ticketOf(LINEAR, true), "Owner/app#81", async () => [sent], none)).toBeUndefined();
   });
 
-  it("does not read the log for a GitHub ticket", async () => {
-    const events = async (): Promise<KlyroEvent[]> => { throw new Error("read"); };
-    expect(await mergedEventKey(ticketOf(GITHUB, true), "Owner/app#81", events)).toBe("merged:owner/app#81");
+  it("does not read the log for the first GitHub ticket of a pull request", async () => {
+    expect(await mergedEventKey(ticketOf(GITHUB, true), "Owner/app#81", unread, none)).toBe("merged:owner/app#81");
+  });
+
+  it("names a GitHub ticket too when another one took the pull request's key, also when the log cannot be read", async () => {
+    const other = { ...sent, ticket: "owner/app#7" };
+    const own = "merged:owner/app#81:owner/app#42";
+    expect(await mergedEventKey(ticketOf(GITHUB, true), "Owner/app#81", async () => [other], baseTaken)).toBe(own);
+    expect(await mergedEventKey(ticketOf(GITHUB, true), "Owner/app#81", unread, baseTaken)).toBe(own);
+  });
+
+  it("gives none when a GitHub ticket's own event took the key, in the log or still queued", async () => {
+    const mine = { ...sent, ticket: GITHUB };
+    expect(await mergedEventKey(ticketOf(GITHUB, true), "Owner/app#81", async () => [mine], baseTaken)).toBeUndefined();
+    expect(await mergedEventKey(ticketOf(GITHUB, true), "Owner/app#81", unread, { ...baseTaken, queued: [mine] })).toBeUndefined();
+  });
+
+  it("fails for a Linear ticket when the log cannot be read, since a later run reads the ticket again", async () => {
+    await expect(mergedEventKey(ticketOf(LINEAR, true), "Owner/app#81", unread, none)).rejects.toThrow("read");
   });
 });

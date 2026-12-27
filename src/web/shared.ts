@@ -193,6 +193,8 @@ export interface NowView {
   readonly sessions: readonly SessionRow[];
   readonly sessionsError?: string;
   readonly health: readonly HealthItem[];
+  /** How often the runner and the clerk run by themselves, in minutes; absent when the config could not be read. */
+  readonly jobs?: { readonly runnerMinutes: number; readonly clerkMinutes: number };
 }
 
 export interface ShippedItem {
@@ -450,6 +452,8 @@ export interface DecisionJson {
     readonly meanwhile: string;
     readonly askFirst?: string;
     readonly important: boolean;
+    /** Set on the merge question for a pull request of the triage, which is on no track: `track` is then the pull request's ref. */
+    readonly triage?: true;
   };
   readonly blindPick?:
     | { readonly state: "pending" }
@@ -543,17 +547,33 @@ export interface UpdateStatus {
   readonly pid: number;
   readonly from?: string;
   readonly to?: string;
+  /** The release it moved to, when it followed signed releases. */
+  readonly tag?: string;
   /** Why it failed, or what it did. */
   readonly message?: string;
 }
 
+/** What an update moves to: a tracked branch's commit alone, or a signed release with its tag and who signed it, never one without the other. */
+export type UpdateTargetView =
+  | { readonly commit: string }
+  | { readonly commit: string; readonly tag: string; readonly principal: string; readonly fingerprint: string };
+
+/** Why a fetch failed: the remote gave no answer, it holds another tag under a name the clone has, or anything else git reports. */
+export const FETCH_PROBLEMS = ["offline", "rejected-tag", "other"] as const;
+
 export interface UpdatesView {
+  /** What an update follows (`updates.channel`). */
+  readonly channel: UpdateChannel;
+  /** What an update moves to; on `release` absent while nothing newer is signed or something blocks the update. */
+  readonly target?: UpdateTargetView;
+  /** On `release`, that no newer signed release exists and what to do next. */
+  readonly noRelease?: string;
   /** The commit the clone is at, and the one dist/ was built from. */
   readonly commit?: string;
   readonly built?: string;
   /** The remote branch the clone follows, e.g. `origin/main`. */
   readonly upstream?: string;
-  /** How many PRs (commits on the branch itself) the clone is behind it, as last fetched. */
+  /** How many PRs (commits on the branch itself) the clone is behind the target, as last fetched. */
   readonly behind: number;
   /** When the clone last fetched, ISO 8601. */
   readonly fetchedAt?: string;
@@ -568,6 +588,8 @@ export interface UpdatesView {
   readonly update?: UpdateStatus;
   /** Set when "Check now" could not fetch, so the list may be out of date. */
   readonly fetchFailed?: boolean;
+  /** On `release`, why "Check now" could not fetch. */
+  readonly fetchProblem?: { readonly kind: (typeof FETCH_PROBLEMS)[number]; readonly message: string };
   /** The last lines of the last update's output. */
   readonly log: readonly string[];
   /** Auto update (updates.*) and what its last check found. */
@@ -577,11 +599,18 @@ export interface UpdatesView {
 /** Consecutive counted skips after which auto update warns (`klyro doctor`, Needs you, the Updates page). */
 export const AUTO_SKIP_THRESHOLD = 3;
 
+/** What an update moves to (`updates.channel`): the branch the clone tracks, or the newest release its owner signed. */
+export const UPDATE_CHANNELS = ["branch", "release"] as const;
+export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
+
 /** How often the `autoupdate` job runs its tick, in minutes (src/install.ts JOBS). */
 export const AUTO_TICK_MINUTES = 10;
 
 /** How often the `runner` job runs its tick, in minutes (src/install.ts JOBS), and the least `runner.intervalMinutes`. A run starts at the first tick that long after the last one, so a new interval needs no `klyro install`. */
 export const RUNNER_TICK_MINUTES = 5;
+
+/** How often the `clerk` job runs, in minutes (src/install.ts JOBS). */
+export const CLERK_TICK_MINUTES = 10;
 
 /** What one auto update check found (update/auto.json `last.outcome`). */
 export const AUTO_OUTCOMES = ["current", "started", "skipped", "waiting"] as const;

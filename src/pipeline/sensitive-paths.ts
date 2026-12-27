@@ -55,6 +55,14 @@ export const KLYRO_REPO = "klyro-sh/klyro";
  */
 export const KLYRO_EXTRAS: readonly string[] = [
   "src/update.ts",
+  // Which tag is a release: the signature check and the keys it trusts.
+  "src/release.ts",
+  // How the release check and the survey run git: the environment, the time limit and what counts as no answer.
+  "src/release-git.ts",
+  // What stops an update, in which order, before the release check is asked.
+  "src/update-survey.ts",
+  // What the owner is told about a release, with the commands it names.
+  "src/release-text.ts",
   "src/plugin/**",
   "src/sessions/sandbox.ts",
   // The credential paths and Klyro's own secrets that every session is denied.

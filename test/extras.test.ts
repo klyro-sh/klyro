@@ -1,6 +1,6 @@
-import { appendFileSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { appendFileSync, statSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
@@ -15,12 +15,12 @@ import { runDoctor } from "../src/doctor.js";
 import type { KlyroEvent } from "../src/events/bus.js";
 import { FindingStore, findingsFile } from "../src/findings.js";
 import { type FrictionEntry, FrictionLog } from "../src/friction.js";
-import { type Runner, runProcess } from "../src/exec.js";
+import { type RunOptions, type Runner, runProcess } from "../src/exec.js";
 import { createMcpServer } from "../src/mcp/server.js";
 import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate } from "../src/local-time.js";
-import { snapshotDir, takeSnapshot } from "../src/snapshot.js";
+import { EGRESS_FILE_PATTERNS, snapshotDir, takeSnapshot } from "../src/snapshot.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { recordTriageStart } from "../src/triage-cost.js";
@@ -334,7 +334,7 @@ describe("scorecard", () => {
     const dismissed = (ms: number) => ({ at: ago(ms), by: "owner", reason: "r" });
     const finding = (n: number, rest: object) => ({ id: `N-00000${n}`, repo: "o/r", priority: "low", file: "a.ts", what: `thing ${n}`, ...rest });
 
-    it("counts findings added, promoted and dismissed in each period, and the open ones", async () => {
+    it("counts findings added, promoted, dismissed, fixed and expired in each period, and the open ones", async () => {
       const findings = [
         finding(1, { seen: seen(2 * DAY, DAY) }),
         finding(2, { seen: seen(10 * DAY, DAY) }),
@@ -345,9 +345,13 @@ describe("scorecard", () => {
         finding(6, { seen: seen(30 * DAY), promoted: promoted({ at: 10 * DAY, startedAt: 3 * DAY }) }),
         // The start of this period is inclusive.
         finding(7, { seen: seen(30 * DAY), dismissed: dismissed(7 * DAY) }),
+        finding(8, { seen: seen(40 * DAY), expired: { at: ago(2 * DAY), days: 30 } }),
+        finding(9, { seen: seen(50 * DAY), expired: { at: ago(9 * DAY), days: 30 } }),
+        ...[1, 2, 8].map((days, i) => finding(i, { id: `N-10000${i}`, seen: seen(40 * DAY), fixed: { ticket: "o/r#2", pr: "o/r#9", at: ago(days * DAY) } })),
+        finding(3, { id: "N-100003", seen: seen(40 * DAY), taken: { ticket: "o/r#2", by: "m1", at: ago(DAY) } }),
       ];
       const { text, written } = await scorecard(JSON.stringify({ version: 1, findings }));
-      const section = "## Findings\n\n- Added: 1 (before: 1); promoted: 1 (before: 1); dismissed: 2 (before: 0); open now: 3.\n\n## Triage cost";
+      const section = "## Findings\n\n- Added: 1 (before: 1); promoted: 1 (before: 1); dismissed: 2 (before: 0); fixed: 2 (before: 1); expired: 1 (before: 1); open now: 4.\n\n## Triage cost";
       expect(text).toContain(section);
       expect(written).toContain(section);
       expect(text.indexOf("## Fixes that did not hold")).toBeLessThan(text.indexOf("## Findings"));
@@ -355,12 +359,17 @@ describe("scorecard", () => {
 
     it("counts a finding as added only by its first sighting", async () => {
       const { text } = await scorecard(JSON.stringify({ version: 1, findings: [finding(1, { seen: seen(20 * DAY, DAY) })] }));
-      expect(text).toContain("- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); open now: 1.");
+      expect(text).toContain("- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); fixed: 0 (before: 0); expired: 0 (before: 0); open now: 1.");
+    });
+
+    it("does not count a repeat by the same session as added", async () => {
+      const { text } = await scorecard(JSON.stringify({ version: 1, findings: [finding(1, { seen: [{ at: ago(20 * DAY), session: "s0", last: ago(DAY) }] })] }));
+      expect(text).toContain("- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); fixed: 0 (before: 0); expired: 0 (before: 0); open now: 1.");
     });
 
     it("reports zeros with no findings.json", async () => {
       const { text } = await scorecard();
-      expect(text).toContain("## Findings\n\n- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); open now: 0.\n");
+      expect(text).toContain("## Findings\n\n- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); fixed: 0 (before: 0); expired: 0 (before: 0); open now: 0.\n");
     });
 
     it.each([
@@ -433,6 +442,222 @@ describe("snapshots", () => {
     await expect(at(join(deps.paths.stateDir, "..x"))).rejects.toThrow("inside");
     await expect(at(join(deps.home, "snaps"))).resolves.toBe(join(deps.home, "snaps"));
     expect(localDate(Date.parse("2026-12-10T23:30:00Z"), "Europe/Sofia")).toBe("2026-12-11");
+  });
+
+  const TODAY = "klyro-snapshot-2026-12-10.tar.gz";
+
+  async function put(stateDir: string, ...files: string[]) {
+    for (const file of files) {
+      await mkdir(dirname(join(stateDir, file)), { recursive: true });
+      await writeFile(join(stateDir, file), "x");
+    }
+  }
+
+  /** The archive's entries, one per line of `tar -t`. */
+  async function entries(file: string | undefined): Promise<string[]> {
+    const listing = await runProcess("tar", ["-tzf", file ?? ""]);
+    expect(listing).toMatchObject({ code: 0, stderr: "" });
+    return listing.stdout.split("\n").filter(Boolean);
+  }
+
+  /** Each value of `--exclude` but the fixed ones, for lock files and the egress proxy's session files. */
+  function excludes(args: readonly string[]): string[] {
+    return args.filter((arg, i) => args[i - 1] === "--exclude" && !arg.endsWith(".lock") && !EGRESS_FILE_PATTERNS.includes(arg));
+  }
+
+  /** The temporary archive and the staging folder a `tar` call names. */
+  function ownPaths(args: readonly string[]): { tmp: string; staging: string } {
+    return { tmp: args[args.indexOf("-czf") + 1] ?? "", staging: args[args.indexOf("-C") + 1] ?? "" };
+  }
+
+  /** The real `tar`, with its calls recorded. */
+  function recordingRun() {
+    const calls: { args: readonly string[]; options: RunOptions | undefined }[] = [];
+    const run: Runner = (program, args, options) => {
+      calls.push({ args, options });
+      return runProcess(program, args, options);
+    };
+    return { run, calls };
+  }
+
+  it("leaves out copies of scanned repositories and managers' checkouts, and keeps what a manager wrote", async () => {
+    const { deps } = await setup();
+    await put(
+      deps.paths.stateDir,
+      "checked/o/r.git/HEAD",
+      "managers/o/r/1/code-12/.git/HEAD",
+      "managers/o/r/1/code-12/src/a.ts",
+      "managers/o/r/1/current-state.md",
+      "managers/o/r/1/code-notes.md",
+      "managers/o/r/1/code-plan/a.md",
+      "managers/o/r/1/notes/code-14/.git/HEAD",
+      "managers/o/r/1/notes/b.md",
+    );
+    const listed = await entries((await takeSnapshot(deps)).file);
+    expect(listed.filter((name) => /checked|code-12|code-14/.test(name))).toEqual([]);
+    expect(listed.filter((name) => name.startsWith("state/managers/") && !name.endsWith("/")).sort()).toEqual([
+      "state/managers/o/r/1/code-notes.md",
+      "state/managers/o/r/1/code-plan/a.md",
+      "state/managers/o/r/1/current-state.md",
+      "state/managers/o/r/1/notes/b.md",
+    ]);
+  });
+
+  it("leaves out the egress proxy's session files and their temporary files, and nothing beside them", async () => {
+    const { deps } = await setup();
+    const kept = [
+      "egress.json",
+      "managers/o/r/1/egress.json",
+      "sessions/a/.egress.json.tmp",
+      "sessions/a/egress.json.md",
+      "sessions/a/launch.json",
+      "sessions/a/my-egress.json",
+    ];
+    await put(deps.paths.stateDir, "sessions/a/egress.json", "sessions/a/.egress.json.0a1b2c3d4e5f.tmp", ...kept);
+    const listed = await entries((await takeSnapshot(deps)).file);
+    expect(listed.filter((name) => /egress|launch/.test(name)).sort()).toEqual(kept.map((name) => `state/${name}`));
+  });
+
+  it.each(["code-*", "code-?lan", "code-[p]lan", "code-a\\b", "code-x$"])("leaves out a checkout named %s and nothing beside it", async (name) => {
+    const { deps } = await setup();
+    await put(deps.paths.stateDir, `managers/o/r/1/${name}/.git/HEAD`, "managers/o/r/1/code-plan/a.md");
+    const listed = await entries((await takeSnapshot(deps)).file);
+    expect(listed.filter((entry) => entry.startsWith("state/managers/o/r/1/")).sort()).toEqual([
+      "state/managers/o/r/1/",
+      "state/managers/o/r/1/code-plan/",
+      "state/managers/o/r/1/code-plan/a.md",
+    ]);
+  });
+
+  it("stores a link in a manager's folder as a link, and does not look for checkouts behind one", async () => {
+    const { deps } = await setup();
+    const outside = await tempDir();
+    await put(outside, "repo/.git/HEAD", "code-15/.git/HEAD");
+    const manager = join(deps.paths.stateDir, "managers/o/r/1");
+    await mkdir(manager, { recursive: true });
+    await symlink(join(outside, "repo"), join(manager, "code-13"));
+    await symlink(outside, join(manager, "out"));
+    const { run, calls } = recordingRun();
+    const { file } = await takeSnapshot({ ...deps, run });
+    expect(calls.map((call) => excludes(call.args))).toEqual([[]]);
+    const listing = await runProcess("tar", ["-tvzf", file ?? ""]);
+    const lines = listing.stdout.split("\n").filter((line) => /code-1|\/out/.test(line));
+    expect(lines).toHaveLength(2);
+    expect(lines.every((line) => line.startsWith("l"))).toBe(true);
+  });
+
+  it("does not look for checkouts behind a link in the place of managers/", async () => {
+    const { deps } = await setup();
+    const outside = await tempDir();
+    await put(outside, "code-15/.git/HEAD");
+    await symlink(outside, join(deps.paths.stateDir, "managers"));
+    const { run, calls } = recordingRun();
+    await takeSnapshot({ ...deps, run });
+    expect(calls.map((call) => excludes(call.args))).toEqual([[]]);
+  });
+
+  // Root reads every folder, whatever its mode.
+  it.skipIf(process.getuid?.() === 0)("starts tar without an exclude for a folder it cannot read", async () => {
+    const { deps } = await setup();
+    const closed = join(deps.paths.stateDir, "managers/o/r/1");
+    await put(deps.paths.stateDir, "managers/o/r/1/code-12/.git/HEAD", "managers/o/r/2/code-13/.git/HEAD");
+    await chmod(closed, 0o000);
+    try {
+      const { run, calls } = fakeRunner((_program, args) => {
+        writeFileSync(ownPaths(args).tmp, "archive");
+        return {};
+      });
+      await takeSnapshot({ ...deps, run });
+      expect(calls.map((call) => excludes(call.args))).toEqual([["state/managers/o/r/2/code-13"]]);
+    } finally {
+      await chmod(closed, 0o700);
+    }
+  });
+
+  it.each([1, 124])("leaves nothing of its own when tar exits with %i, and keeps today's archive", async (code) => {
+    const { deps, dir } = await setup();
+    const { run, calls } = fakeRunner((_program, args) => {
+      writeFileSync(ownPaths(args).tmp, "half");
+      return { code, stderr: "tar: stopped" };
+    });
+    await expect(takeSnapshot({ ...deps, run })).rejects.toThrow("tar failed: tar: stopped");
+    expect(calls).toHaveLength(1);
+    expect(await readdir(dir)).toEqual([]);
+
+    await writeFile(join(dir, TODAY), "earlier");
+    await expect(takeSnapshot({ ...deps, run })).rejects.toThrow("tar failed");
+    expect(await readdir(dir)).toEqual([TODAY]);
+    expect(await readFile(join(dir, TODAY), "utf8")).toBe("earlier");
+  });
+
+  it("removes its own temporary archive when the last rename fails", async () => {
+    const { deps, dir } = await setup();
+    // A folder in the archive's place refuses the rename.
+    await mkdir(join(dir, TODAY), { recursive: true });
+    await expect(takeSnapshot(deps)).rejects.toThrow();
+    expect(await readdir(dir)).toEqual([TODAY]);
+  });
+
+  it("lets two runs overlap, each with files of its own", async () => {
+    const { deps, dir } = await setup();
+    let started = 0;
+    let bothStarted = () => {};
+    const both = new Promise<void>((done) => {
+      bothStarted = done;
+    });
+    const seen: string[] = [];
+    const run: Runner = async (program, args, options) => {
+      const own = ownPaths(args);
+      seen.push(own.tmp, own.staging);
+      if (++started === 2) bothStarted();
+      await both;
+      return runProcess(program, args, options);
+    };
+    const results = await Promise.all([takeSnapshot({ ...deps, run }), takeSnapshot({ ...deps, run })]);
+    expect(results.map((result) => result.file)).toEqual([join(dir, TODAY), join(dir, TODAY)]);
+    expect(new Set(seen).size).toBe(4);
+    expect((await entries(join(dir, TODAY))).sort()).toEqual(["config/config.json", "state/decisions/", "state/decisions/a.json"]);
+    expect(await readdir(dir)).toEqual([TODAY]);
+  });
+
+  it("gives tar 10 minutes", async () => {
+    const { deps } = await setup();
+    const { run, calls } = recordingRun();
+    await takeSnapshot({ ...deps, run });
+    expect(calls.map((call) => call.options?.timeoutMs)).toEqual([600_000]);
+  });
+
+  it("keeps the archive owner-only while tar writes it", async () => {
+    const { deps } = await setup();
+    const modes: number[] = [];
+    const run: Runner = async (program, args, options) => {
+      const result = await runProcess(program, args, options);
+      modes.push(statSync(ownPaths(args).tmp).mode & 0o777);
+      return result;
+    };
+    await takeSnapshot({ ...deps, run });
+    expect(modes).toEqual([0o600]);
+  });
+
+  it("removes what a run that died left once it is over an hour old", async () => {
+    const { deps, dir, clock } = await setup();
+    const { run, calls } = recordingRun();
+    await takeSnapshot({ ...deps, run });
+    const { tmp, staging } = ownPaths(calls[0]?.args ?? []);
+    const left = [basename(staging), basename(tmp)].sort();
+    await mkdir(staging);
+    await writeFile(tmp, "half");
+    const age = async (ms: number) => {
+      const at = new Date(clock.now() - ms);
+      await utimes(staging, at, at);
+      await utimes(tmp, at, at);
+    };
+    await age(HOUR - 60_000);
+    expect((await takeSnapshot(deps)).removed).toEqual([]);
+    expect((await readdir(dir)).sort()).toEqual([...left, TODAY].sort());
+    await age(HOUR + 60_000);
+    expect([...(await takeSnapshot(deps)).removed].sort()).toEqual(left);
+    expect(await readdir(dir)).toEqual([TODAY]);
   });
 
   it("warns in doctor when the newest snapshot is over 2 days old", async () => {
@@ -526,6 +751,8 @@ describe("owner-reported friction", () => {
     const github: { push: boolean | "fails" } = { push: true };
     const runner = fakeRunner((program, args) => {
       if (program === "gh" && args[0] === "api") return github.push === "fails" ? { code: 1, stderr: "HTTP 502" } : { stdout: `${github.push}\n` };
+      // A snapshot step that failed each day would file a friction entry of its own.
+      if (program === "tar") return { code: 0 };
       if (program !== "tmux") return undefined;
       if (args.includes("new-session")) {
         if (tmux.startFails) return { code: 1, stderr: "no space for a new pane" };

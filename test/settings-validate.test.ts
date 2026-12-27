@@ -166,7 +166,7 @@ describe("the checks of the sections built on the config view", () => {
   });
 
   it("covers each whole-number key", () => {
-    expect(numbers).toHaveLength(15);
+    expect(numbers).toHaveLength(16);
     expect(numbers).toEqual(expect.arrayContaining(["remote.port", "remote.httpsPort", "inbox.port", "runner.intervalMinutes"]));
   });
 
@@ -183,13 +183,21 @@ describe("the checks of the sections built on the config view", () => {
     expect(FIELDS.get("providers.codeHost")?.choices).toEqual(["github"]);
   });
 
+  it("refuse exactly the repos the server refuses for providers.repoCodeHosts", () => {
+    const good = ["o/r", "my-org/my.repo_1", "o_x/r", "o/.."];
+    for (const repo of [...good, "", "o", "O/r", "o/R", "o/r/s", "/r", "o/", "o/r#1", "o r/x", "o/r\u0007", "o/r\n", "<img src=x>"]) {
+      expect(invalidItem("providers.repoCodeHosts", repo) === undefined, repo).toBe(good.includes(repo));
+      expect(stores("providers.repoCodeHosts", JSON.stringify({ [repo]: "github" })), repo).toBe(good.includes(repo));
+    }
+  });
+
   it("are told that snapshots.dir is a text that can be unset", () => {
     expect(FIELDS.get("snapshots.dir")).toMatchObject({ type: "string", nullable: true });
   });
 
   it("have a control for every key: the server lists none of them as an object", () => {
     const keys = HOUSEKEEPING_GROUPS.flatMap((group): readonly string[] => group.keys);
-    expect(keys).toHaveLength(24);
+    expect(keys).toHaveLength(26);
     expect(keys.filter((key) => (FIELDS.get(key)?.type ?? "object") === "object")).toEqual([]);
   });
 

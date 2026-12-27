@@ -6,9 +6,18 @@ import { githubRepoAccess } from "../github/repo-access.js";
 export type PushAccess = "yes" | "no" | "not-found" | "unknown";
 
 /**
+ * Whether the owner's sign-in may read a repo, in the words of `PushAccess`, and who else can see it. `private` is
+ * everything short of public. What the host's CLI could not say is `unknown`.
+ */
+export interface ReadAccess {
+  readonly access: PushAccess;
+  readonly visibility: "public" | "private" | "unknown";
+}
+
+/**
  * How Klyro reaches a code host's repos outside its API: the host's CLI, the
- * git credentials and URLs for clones and fetches, the push-access check and
- * the CLI's sign-in. Unlike `CodeHost`, it needs no sign-in to build.
+ * git credentials and URLs for clones and fetches, the push- and read-access
+ * checks and the CLI's sign-in. Unlike `CodeHost`, it needs no sign-in to build.
  */
 export interface RepoAccess {
   readonly provider: ProviderId;
@@ -37,6 +46,8 @@ export interface RepoAccess {
   checkout(run: Runner, owner: string, repo: string, dir: string): Promise<RunResult>;
   /** What the host's CLI says about the owner's push access to `repo` (`owner/repo`). */
   pushAccess(run: Runner, repo: string): Promise<PushAccess>;
+  /** What the host's CLI says, in one call, about the owner's read access to `repo` (`owner/repo`) and its visibility. */
+  readAccess(run: Runner, repo: string): Promise<ReadAccess>;
   /** Whether `pushAccess` is `yes`; false when the CLI cannot say. */
   canPush(run: Runner, repo: string): Promise<boolean>;
   /** Whether the host's CLI is signed in. */

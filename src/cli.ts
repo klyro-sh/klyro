@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, Option } from "commander";
-import { getConfigValue, loadConfig, parseConfig, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, loadConfig, parseConfig, readUpdateChannel, saveConfig, setConfigValue } from "./config.js";
 import { formatReport, runDoctor } from "./doctor.js";
 import { registerBriefCommands } from "./commands/briefs.js";
 import { registerChangeCommands } from "./commands/changes.js";
@@ -13,6 +13,7 @@ import { registerRepoTrustCommands } from "./commands/repo-trust.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
 import { registerSessionCommands, registerWorkerCommands } from "./commands/sessions.js";
 import { registerTrackCommands } from "./commands/tracks.js";
+import type { Interactive } from "./commands/io.js";
 import { type ContextDeps, settingsService } from "./context.js";
 import { registerExtraCommands } from "./commands/extras.js";
 import { registerFindingCommands } from "./commands/findings.js";
@@ -20,26 +21,36 @@ import { registerMemoryCommands } from "./commands/memory.js";
 import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
+import { registerRuntimeCommands } from "./commands/runtimes.js";
 import { helperCommandDeps, registerHelperCommand } from "./commands/helper.js";
 import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-commands.js";
+import { egressCommandDeps, registerEgressCommands } from "./commands/egress.js";
+import { registerLinearCommands } from "./commands/linear.js";
 import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
+import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
+import { registerSecretCommands, type SecretMachine } from "./commands/secret.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
+import { JobRun } from "./job-failures.js";
 import { resolvePaths } from "./paths.js";
 import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { type Clock, systemClock } from "./clock.js";
-import { runUpdate, short, UpdateError, type UpdateResult } from "./update.js";
-import { QUIET_GIT_ENV, UpdateRecorder } from "./updates.js";
+import { recordFetch } from "./update-survey.js";
+import { KeysNotTrusted, runUpdate, short, updatedLine, UpdateError, type UpdateResult } from "./update.js";
+import { DeferredRecorder, QUIET_GIT_ENV, updateDir } from "./updates.js";
 import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
-import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { GATE_OWNER_ONLY, ownerTypes, refuseInSession } from "./owner-only.js";
+import type { TerminalInput } from "./no-echo.js";
+import { confirm } from "./confirm.js";
+import { readUpTo } from "./stdin.js";
 import { atTerminal, TerminalActivity } from "./terminal-activity.js";
 import { KLYRO_VERSION } from "./version.js";
 
@@ -52,14 +63,17 @@ export interface ProgramDeps extends ContextDeps {
   readonly err?: (text: string) => void;
   /** Marks the run as failed (exit code 1) without stopping it. */
   readonly fail: () => void;
-  /** Runs a program attached to this terminal and resolves with its exit code. */
-  readonly interactive: (argv: readonly string[]) => Promise<number>;
+  readonly interactive: Interactive;
   /** What `klyro install` schedules with; tests pass a fake scheduler. */
   readonly install?: InstallDeps;
-  /** Reads standard input; tests pass the text. */
-  readonly stdin?: () => Promise<string>;
+  /** Reads standard input, to its end or at most `maxBytes` of it; tests pass the text. */
+  readonly stdin?: (maxBytes?: number) => Promise<string>;
+  /** Standard input while it is a terminal, to ask the owner on; tests pass a fake one. Defaults to the process's. */
+  readonly terminalInput?: () => TerminalInput | undefined;
   /** Where `klyro mcp` serves and how it exits; tests pass streams and a fake exit. Defaults to the process's. */
   readonly mcpStdio?: McpStdio;
+  /** The terminal, platform and home folder of `klyro secret`; tests pass their own. Defaults to the process's. */
+  readonly secretMachine?: SecretMachine;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
   /** Whether the command runs at a terminal, so that the owner's changes leave a line in the activity log. Absent, none does. */
@@ -75,10 +89,10 @@ export function defaultDeps(): ProgramDeps {
     fail: () => {
       process.exitCode = 1;
     },
-    interactive: ([program = "", ...args]) =>
+    interactive: ([program = "", ...args], extra = {}) =>
       new Promise((resolve) => {
         // Without TMUX, attaching from inside the owner's own tmux is not refused as nesting.
-        const env = { ...process.env };
+        const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
         delete env.TMUX;
         const child = spawn(program, args, { stdio: "inherit", env });
         child.on("error", () => resolve(127));
@@ -98,6 +112,7 @@ function commandPath(command: Command): string {
 
 export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   const { paths } = given;
+  const terminalInput = given.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined));
   const err = given.err ?? ((text: string) => process.stderr.write(text));
   const activity = new TerminalActivity({ ...given, err });
   const deps: ProgramDeps = {
@@ -208,15 +223,15 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     node: process.execPath,
     bin: fileURLToPath(new URL("./bin.js", import.meta.url)),
   };
-  registerPipelineCommands(program, deps, { out: deps.out, fail: deps.fail, install });
+  registerPipelineCommands(program, deps, { out: deps.out, err, fail: deps.fail, install });
   registerJanitorCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   program
     .command("update")
-    .description("Pull the branch this clone tracks, build it, swap it in and re-install the jobs")
+    .description("Pull what updates.channel follows (the tracked branch, or the newest signed release), build it, swap it in and re-install the jobs")
     .option("--force", "rebuild even when the clone and its build are current")
     .addOption(new Option("--from-page", "started by the web page's Update button").hideHelp())
-    .addOption(new Option("--scheduled", "the auto update job's tick: check the tracked branch when due").hideHelp())
+    .addOption(new Option("--scheduled", "the auto update job's tick: check for an update when due").hideHelp())
     .addOption(new Option("--auto <sha>", "started by auto update, to update to this commit").hideHelp())
     .action(async (options: { force?: boolean; fromPage?: boolean; scheduled?: boolean; auto?: string }) => {
       const clock = deps.clock ?? systemClock;
@@ -228,7 +243,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         deps.out("klyro update: pick one of --scheduled, --auto, --from-page, and use --force without --scheduled or --auto\n");
         return deps.fail();
       }
-      // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse @{u}` prints it.
+      // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse` prints it.
       if (auto && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.auto ?? "")) {
         deps.out("klyro update: --auto needs a commit sha\n");
         return deps.fail();
@@ -252,14 +267,32 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         const result = await withLock(join(paths.stateDir, "update.lock"), { clock: systemClock, waitMs: 0 }, async () => {
           held = true;
           // Recorded only once the lock is held, so a refused second run never overwrites the running one's status.
-          const record = await UpdateRecorder.start(paths.stateDir, by, clock);
+          // At a terminal it waits until the commit is settled: a first trust the owner refuses leaves the last run's record.
+          const mayAsk = by === "cli" && ownerTypes(deps);
+          const record = new DeferredRecorder(paths.stateDir, by, clock);
+          if (!mayAsk) await record.start();
+          const out = (line: string) => {
+            deps.out(`${line}\n`);
+            record.line(line);
+          };
+          const { channel, problem } = await readUpdateChannel(paths.configFile);
+          if (problem !== undefined) out(`the config cannot be read, so this update follows signed releases (updates.channel release); repair ${paths.configFile}: ${problem}`);
           const updated = await runUpdate({
             root,
             run: deps.run,
-            out: (line) => {
-              deps.out(`${line}\n`);
-              void record.line(line);
-            },
+            channel,
+            // Only the owner at a terminal can compare the fingerprints it prints.
+            ...(mayAsk
+              ? {
+                  askTrust: async (question: string) => {
+                    const terminal = terminalInput();
+                    return terminal !== undefined && (await confirm(terminal, deps.out, question)) === true;
+                  },
+                }
+              : {}),
+            settled: () => record.start(),
+            noteFetch: (result) => recordFetch({ root, run: deps.run, env: QUIET_GIT_ENV, timeoutMs: 30_000 }, updateDir(paths.stateDir), result),
+            out,
             build: (dir) => deps.run(join(dir, "zuke"), ["smoke"], { cwd: dir, timeoutMs: 30 * 60_000 }),
             klyro,
             // The runner and clerk skip a run while these are held, and an update waits for a run in progress.
@@ -277,7 +310,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
             ...(autoSha !== undefined ? { env: QUIET_GIT_ENV, expect: autoSha } : {}),
           }).catch(async (error: unknown) => {
             // Recorded while the lock is held, so a run that starts next never has its status overwritten.
-            await record.finish("failed", { message: (error as Error).message });
+            if (!(error instanceof KeysNotTrusted)) await record.finish("failed", { message: (error as Error).message });
             throw error;
           });
           await record.finish("succeeded", { ...pick(updated), message: describeUpdate(updated) });
@@ -312,9 +345,18 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     });
   registerCheckCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRoleCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerRuntimeCommands(program, deps, { out: deps.out, fail: deps.fail, interactive: deps.interactive });
   registerHelperCommand(program, helperCommandDeps(deps, install));
   registerOutsideCommands(program, outsideCommandDeps(deps, install));
+  registerEgressCommands(program, egressCommandDeps(deps));
   registerLocalAskCommand(program, deps, { out: deps.out, stdin: deps.stdin ?? readStdin });
+  registerLinearCommands(program, deps, {
+    out: deps.out,
+    err,
+    fail: deps.fail,
+    stdin: deps.stdin ?? readStdin,
+    terminal: terminalInput,
+  });
   registerDecisionCommands(program, deps, {
     out: deps.out,
     err,
@@ -323,6 +365,8 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
+  registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
+  registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   return program;
 }
@@ -330,6 +374,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
 /** `klyro update --scheduled`: one auto update tick, printed as one line. */
 async function runScheduledTick(deps: ProgramDeps, root: string, clock: Clock, node: string): Promise<void> {
   const { paths } = deps;
+  const counted = new JobRun({ stateDir: paths.stateDir, clock });
   try {
     const { config: current } = await loadConfig(paths.configFile);
     const tick = await autoUpdateTick({
@@ -343,25 +388,27 @@ async function runScheduledTick(deps: ProgramDeps, root: string, clock: Clock, n
         (deps.detach ?? detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).detach)(argv, launchOptions),
     });
     deps.out(`${tick.line}\n`);
+    // Without an outcome auto update is off or the check was not due.
+    if (tick.outcome !== undefined) await counted.succeeded("autoupdate/tick");
   } catch (error) {
     deps.out(`klyro update: ${(error as Error).message}\n`);
     deps.fail();
+    await counted.failed("autoupdate/tick", error);
   }
+  if (counted.problem !== undefined) deps.out(`${counted.problem}\n`);
 }
 
-function pick(result: UpdateResult): { from?: string; to?: string } {
-  return { ...(result.from !== undefined ? { from: result.from } : {}), ...(result.to !== undefined ? { to: result.to } : {}) };
+function pick(result: UpdateResult): { from?: string; to?: string; tag?: string } {
+  return { ...(result.from !== undefined ? { from: result.from } : {}), ...(result.to !== undefined ? { to: result.to } : {}), ...(result.tag !== undefined ? { tag: result.tag } : {}) };
 }
 
 function describeUpdate(result: UpdateResult): string {
   if (result.doctorFailed) return "done, but `klyro doctor` found a failure afterwards; see the output";
   if (!result.updated) return "already up to date";
-  return result.from !== result.to ? `updated ${short(result.from ?? "")} to ${short(result.to ?? "")}` : `rebuilt ${short(result.to ?? "")}`;
+  return result.from !== result.to ? updatedLine(result.from ?? "", result.to ?? "", result.tag) : `rebuilt ${short(result.to ?? "")}`;
 }
 
-async function readStdin(): Promise<string> {
+async function readStdin(maxBytes = Infinity): Promise<string> {
   if (process.stdin.isTTY) return "";
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
+  return (await readUpTo(process.stdin, maxBytes)).toString("utf8");
 }

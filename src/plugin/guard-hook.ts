@@ -8,7 +8,7 @@ import type { HookAdapter } from "../runtimes/types.js";
 import { questionReason } from "./chat-question.js";
 import { EVERY_TOOL_HOOK, NO_HOOK_KIND } from "./hook-arguments.js";
 import type { Realpath } from "./helper-guard.js";
-import { type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
+import { GIT_LONG_VALUE_OPTIONS, type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
 /** What the budget step needs, loaded only for a command with a gh read. */
 export interface BudgetGuardModule {
@@ -213,13 +213,16 @@ function recordGhCalls(command: string, env: Env, stateDir: string, now: () => n
   }
 }
 
+const LONG_VALUE_OPTIONS = GIT_LONG_VALUE_OPTIONS.join("|");
 /**
  * `git`, its global options (`-C dir`, `-c k=v`, `--git-dir dir` and the other
  * long options that take the next word, `--flag`) and the first word after them. Each option matches one alternative only, and everything after
  * `git` is optional, so a match never backtracks through the options.
  */
-const GIT_SUBCOMMAND =
-  /(?:^|[\s;&|(`])git(?:\s+-[Cc]\s+\S+|\s+-[ABD-Zabd-z][\w-]*(?:=\S+)?|\s+--(?:git-dir|work-tree|namespace|config-env|attr-source)\s+\S+|\s+--(?!(?:git-dir|work-tree|namespace|config-env|attr-source)\s)[A-Za-z][\w-]*(?:=\S+)?)*(?:\s+(?!git\s)([^\s;&|)`]+))?/g;
+const GIT_SUBCOMMAND = new RegExp(
+  String.raw`(?:^|[\s;&|(\x60])git(?:\s+-[Cc]\s+\S+|\s+-[ABD-Zabd-z][\w-]*(?:=\S+)?|\s+--(?:${LONG_VALUE_OPTIONS})\s+\S+|\s+--(?!(?:${LONG_VALUE_OPTIONS})\s)[A-Za-z][\w-]*(?:=\S+)?)*(?:\s+(?!git\s)([^\s;&|)\x60]+))?`,
+  "g",
+);
 
 const WORKTREE_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull",

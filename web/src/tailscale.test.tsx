@@ -4,12 +4,14 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RolesView } from "../../src/web/shared";
+import { ROLE_HELP, roleHelpParts } from "../../src/web/shared-role-help";
 import { type ConfigField, type ConfigView, configStaysOnMac, type HealthView, type RemoteView } from "../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { App } from "./App";
 import { api, ApiError } from "./api";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
+import { fill } from "./test-select";
 import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
@@ -94,6 +96,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   removePasskey();
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  Reflect.deleteProperty(navigator, "clipboard");
 });
 
 const sent = () => calls.filter((c) => c.body !== undefined).map(({ path, body }) => ({ path, body }));
@@ -106,7 +109,7 @@ function rowOf(key: string): HTMLElement {
 }
 const card = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("section") as HTMLElement;
 const button = (within_: HTMLElement, name: string) => within(within_).getByRole("button", { name, hidden: true });
-const controls = (row: HTMLElement) => row.querySelectorAll("input, select, textarea, button, [role=switch]").length;
+const controls = (row: HTMLElement) => row.querySelectorAll("input, .k-select, textarea, button, [role=switch]").length;
 
 /** Opens a page and waits until every read it makes on load is in. */
 async function open(path: string, remote = true) {
@@ -121,7 +124,7 @@ async function open(path: string, remote = true) {
 }
 
 const save = async (label: string, value: string) => {
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fill(screen.getByLabelText(label), value);
   await saveLabel(label);
 };
 const MAPPING = { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "o/r" };
@@ -280,6 +283,7 @@ describe("what stays on the Mac", () => {
       "sessions.sandbox.whenUnavailable",
       "sessions.sandbox.writable",
       "sessions.network.allow",
+      "sessions.network.egressProxy",
       "runtimes.claude-code.plugin",
       "runtimes.claude-code.permissionMode",
       "runtimes.claude-code.command",
@@ -310,15 +314,19 @@ describe("what stays on the Mac", () => {
     expect(value("sessions.triage.runtime")?.textContent).toBe("The manager's (claude-code)");
   });
 
-  it.each([true, false])("shows the config file as the Mac's page does, with no control (a passkey on the Mac: %s)", async (registered) => {
+  it.each([true, false])("shows the config file as the Mac's page does, with no control but Copy (a passkey on the Mac: %s)", async (registered) => {
     const view = configView({ runtimes: '{"second":{"kind":"codex"}}', timeZone: '"UTC"' }, registered);
     serve(registered, view);
     routes["GET /api/identity"] = { signIn: false, passkey: true, signedIn: false, recovery: "" };
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn() }, configurable: true });
     const shown: string[] = [];
     for (const remote of [false, true]) {
       await open("/settings?section=advanced", remote);
-      const file = card("Config file");
-      expect(controls(file)).toBe(0);
+      const file = screen.getByText("Config file", { selector: "summary" }).parentElement as HTMLDetailsElement;
+      expect(file.open).toBe(true);
+      expect([...file.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Copy", "Copy"]);
+      expect(controls(file)).toBe(2);
+      expect(file.textContent).toContain(`${view.configFile}Copy`);
       expect(file.textContent?.includes("on Klyro's Mac. A key")).toBe(remote);
       shown.push(file.querySelector("pre")?.textContent ?? "");
       cleanup();
@@ -344,6 +352,21 @@ describe("what stays on the Mac", () => {
     expect(document.querySelector("form.setting-form")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Remove the runtime/, hidden: true })).toBeNull();
     expect(sent()).toEqual([]);
+  });
+
+  it("shows what each role does and when to change it, as the Mac does", async () => {
+    serve(true);
+    const view = rolesView(true);
+    const listed = new Set(view.roles.map((r) => r.name));
+    const others = Object.keys(ROLE_HELP).filter((name) => name.startsWith("klyro-") && !listed.has(name));
+    routes["GET /api/roles"] = { ...view, roles: [...view.roles, ...others.map((name) => ({ name, kind: "agent", model: null, choices: CHOICES, shipped: "Helps.", additions: "" }))] };
+    await open("/settings?section=roles");
+    await waitFor(() => expect(document.querySelectorAll(".setting-role")).toHaveLength(Object.keys(ROLE_HELP).length));
+    const text = [...document.querySelectorAll(".setting-role")].map((role) => role.textContent).join("\n");
+    for (const [name, help] of Object.entries(ROLE_HELP)) {
+      for (const part of [help.does, ...roleHelpParts(help).flatMap((p) => [p.label, p.text, ...(p.example === undefined ? [] : [p.example])])]) expect(text, name).toContain(part);
+    }
+    expect(text).toContain(`${ROLE_HELP.worker?.small} Empty uses the worker's.`);
   });
 
   it("changes the blind pick's model with the device's own passkey", async () => {
@@ -517,7 +540,7 @@ describe("the passkey notice", () => {
     expect(named("Safety")).toEqual(
       labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
     );
-    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"])]);
+    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"])]);
     for (const name of ["Safety", "Housekeeping"]) {
       expect(notice(name)).toContain("Register one on Klyro's Mac first.");
       expect(notice(name)).not.toContain("terminal");

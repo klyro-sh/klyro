@@ -6,9 +6,9 @@ import type { Clock } from "../clock.js";
 import type { Notice } from "../identity/notices.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
-import { needsSignature, optionLabel, type Decision } from "../decisions/model.js";
+import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
-import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isClerkMergeQuestion } from "../pipeline/clerk.js";
+import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
 import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
@@ -31,6 +31,7 @@ import { namedTracks } from "../tracks/names.js";
 import { keptTicketTitles, type TrackService, type TrackView } from "../tracks/service.js";
 import {
   activityText,
+  CLERK_TICK_MINUTES,
   type DecisionSetting,
   duration,
   type HealthItem,
@@ -164,7 +165,7 @@ export class WebViews {
 
   private async read(mode: ReadMode): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holdsRead, pulls, runs] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead, pulls, runs, jobs] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, mode))),
       this.listSessions(),
       this.readChecks(mode).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
@@ -172,6 +173,7 @@ export class WebViews {
       this.mergeHolds(),
       this.relatedPulls(entries),
       this.ciRunLinks(),
+      this.jobMinutes(),
     ]);
     const holds = holdsRead.map;
     // Read after the boards, so a track read just now gives its name too.
@@ -210,7 +212,7 @@ export class WebViews {
 
     const needsYou: NeedDraft[] = [];
     for (const d of waitingDecisions) {
-      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", ...names.decision(d), related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", ...names.decision(d), related: [...(isTriageQuestion(d) ? decisionRelated(d.posted) : ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr)), decisionLink(d.posted.id)] });
     }
     for (const notice of await (this.deps.notices?.() ?? Promise.resolve([]))) needsYou.push(noticeNeed(notice));
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
@@ -319,7 +321,18 @@ export class WebViews {
       sessions: withSessionRelated(sessions.rows, pulls),
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
+      ...(jobs !== undefined ? { jobs } : {}),
     };
+  }
+
+  /** How often the runner and the clerk run; undefined when the config cannot be read, which must fail neither the board nor the count. */
+  private async jobMinutes(): Promise<NowView["jobs"]> {
+    try {
+      const { runner } = await this.deps.config();
+      return { runnerMinutes: runner.intervalMinutes, clerkMinutes: CLERK_TICK_MINUTES };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Each registered track's name, the one `klyro track list` prints. It calls no GitHub. */
@@ -420,13 +433,14 @@ export class WebViews {
   /**
    * When the owner answered `merge` to the clerk's newest question about this
    * PR that the clerk acted on; it acts only after it checked the answer and
-   * its signature. Undefined says nothing about who merged the PR.
+   * its signature. A question about a PR of the triage is no ticket's approval.
+   * Undefined says nothing about who merged the PR.
    */
   private async mergeApproval(pr: ChangeRef): Promise<string | undefined> {
     const decisions = await this.deps.store.list().catch((): Decision[] => []);
     const approved = decisions.filter((d) => {
       const about = changeOf(d.posted.pr);
-      return isClerkMergeQuestion(d) && d.acted?.chosen === "merge" && about !== undefined && sameChange(about, pr);
+      return isTicketMergeQuestion(d) && d.acted?.chosen === "merge" && about !== undefined && sameChange(about, pr);
     });
     return approved.reduce<Decision | undefined>((a, b) => (a === undefined || b.postedAt >= a.postedAt ? b : a), undefined)?.answer?.at;
   }
@@ -1004,8 +1018,9 @@ export function decisionLink(id: string): RelatedLink {
   return link("decision", id, decisionHref(id));
 }
 
-/** A decision's links: its track, ticket and PR, or why each is missing; built from the decision alone. */
-export function decisionRelated(posted: { readonly track: string; readonly ticket?: string | undefined; readonly pr?: string | undefined }): RelatedLink[] {
+/** A decision's links: its track, ticket and PR, or why each is missing; one about a PR of the triage has no track and no ticket entry. Built from the decision alone. */
+export function decisionRelated(posted: { readonly track: string; readonly ticket?: string | undefined; readonly pr?: string | undefined; readonly triage?: true | undefined }): RelatedLink[] {
+  if (posted.triage === true) return [{ kind: "track", label: "Triage", missing: "on no track" }, prLink(posted.pr, "no PR named")];
   return [
     refLink("track", posted.track, "Track"),
     posted.ticket !== undefined ? refLink("ticket", posted.ticket, "Ticket") : { kind: "ticket", label: "Ticket", missing: "no ticket named" },
@@ -1027,7 +1042,9 @@ const managerGates: { readonly [K in DecidableAskFirst]: `gates.${(typeof ASK_FI
  */
 export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSetting[] {
   const { askFirst, track, trust } = decision.posted;
-  if (isClerkMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
+  // Always asked and always signed; the settings below are about tracks' tickets.
+  if (isTriageQuestion(decision)) return [];
+  if (isTicketMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];
   if (askFirst === "message-people" || askFirst === "breaking-changes") return [{ key: managerGates[askFirst] }];
   // The gate covers worker folders only: a manager's folder always asks.
@@ -1048,8 +1065,9 @@ export function findingLink(id: string): RelatedLink {
   return link("finding", id, `/system?tab=improve&finding=${encodeURIComponent(id)}`);
 }
 
-/** A finding's links: its row, and an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */
-export function findingRelated(id: string, promotion: { readonly track: string; readonly issue?: string | undefined } | undefined): RelatedLink[] {
+/** A finding's links: its row, and the ticket that took it in, or an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */
+export function findingRelated(id: string, promotion: { readonly track: string; readonly issue?: string | undefined } | undefined, taken?: string): RelatedLink[] {
+  if (taken !== undefined) return [findingLink(id), refLink("ticket", taken, "Ticket")];
   if (promotion === undefined) return [findingLink(id), { kind: "ticket", label: "Ticket", missing: "not promoted" }];
   return [
     findingLink(id),
@@ -1059,12 +1077,12 @@ export function findingRelated(id: string, promotion: { readonly track: string; 
 }
 
 /** A title that came from a read, or undefined when it is no text or blank. */
-function titleText(title: unknown): string | undefined {
+export function titleText(title: unknown): string | undefined {
   return typeof title === "string" && title.trim() !== "" ? title : undefined;
 }
 
 /** A track's or ticket's ref in canonical lowercase form, or undefined when it does not parse. */
-function refKey(ref: string): string | undefined {
+export function refKey(ref: string): string | undefined {
   try {
     return formatTicketRef(parseTicketRef(ref)).toLowerCase();
   } catch {

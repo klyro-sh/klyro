@@ -1,6 +1,7 @@
 /** The only place that calls Linear. No error from here holds the API key or the body of an answer. */
 import { z } from "zod";
 import { RateLimitedError } from "../tracker/tracker.js";
+import { HOW_TO_SET } from "./config.js";
 
 /** How long one request to Linear may take. */
 const TIMEOUT_SECONDS = 20;
@@ -16,7 +17,7 @@ export interface LinearOperation<T, V = Readonly<Record<string, unknown>>> {
 /** Linear refused the request with an HTTP status. */
 export class LinearHttpError extends Error {
   constructor(readonly status: number) {
-    super(`Linear HTTP ${status}${status === 401 || status === 403 ? ": check the key in linear.key and its access to the team" : ""}`);
+    super(`Linear HTTP ${status}${status === 401 || status === 403 ? `: check the key's access to the team, or set another key ${HOW_TO_SET}` : ""}`);
     this.name = "LinearHttpError";
   }
 }

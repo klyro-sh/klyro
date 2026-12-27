@@ -453,7 +453,7 @@ async function world(read: (pr: ChangeRef, ticket: TicketRef | undefined) => Pro
     return added?.at ?? "";
   };
   /** The clerk's merge question about o/r#10, answered and acted on as asked. */
-  const question = async (id: string, options: { answer?: "merge" | "hold"; acted?: boolean; withdraw?: boolean; pr?: string } = {}) => {
+  const question = async (id: string, options: { answer?: "merge" | "hold"; acted?: boolean; withdraw?: boolean; pr?: string; triage?: boolean } = {}) => {
     await store.post(
       sampleDecision({
         id,
@@ -466,6 +466,7 @@ async function world(read: (pr: ChangeRef, ticket: TicketRef | undefined) => Pro
           { id: "hold", label: "Hold", effect: "It stays", example: "x" },
         ],
         recommended: "merge",
+        ...(options.triage === true ? { triage: true, track: "o/r#10", ticket: undefined } : {}),
       }),
     );
     clock.advance(1000);
@@ -581,6 +582,7 @@ describe("WebViews.shippedDetails", () => {
         await w.question("merge-1", { answer: "merge", acted: true });
         newest = await w.question("merge-2", { answer: "merge", acted: true });
         await w.question("merge-3", { answer: "merge", acted: true, pr: "o/r#11" });
+        await w.question("merge-triage-10-x", { answer: "merge", acted: true, triage: true });
       });
       expect(owner).toEqual({ approvedAt: newest });
     });

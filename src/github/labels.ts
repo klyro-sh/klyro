@@ -6,6 +6,7 @@ export const STATUS_PREFIX = "klyro:";
 export const TRACK_LABEL = "klyro:track";
 export const ASK_BEFORE_MERGE_LABEL = "klyro:ask-before-merge";
 export const URGENT_LABEL = "klyro:urgent";
+export const TRIAGE_LABEL = "klyro:triage";
 
 export interface LabelSpec {
   readonly name: string;
@@ -28,7 +29,9 @@ export function statusLabel(status: TicketStatus): string {
 }
 /** The urgent label, which only the owner's `klyro ticket priority` or the page sets (src/github/issues.ts). */
 export const URGENT_SPEC: LabelSpec = { name: URGENT_LABEL, color: "b60205", description: "Klyro: brief and claim it before other tickets" };
-/** Every label Klyro uses, so a repo can be given them all at once. */
+/** The label of what the triage opened, for people to see: Klyro reads its own record (src/sessions/triage-change.ts). Created only where it is about to be set, so not in KLYRO_LABELS. */
+export const TRIAGE_SPEC: LabelSpec = { name: TRIAGE_LABEL, color: "c5def5", description: "Klyro: opened by the daily triage" };
+/** Every label a track's repo is given at once. */
 export const KLYRO_LABELS: readonly LabelSpec[] = [
   ...STATUSES.map((status) => ({ name: statusLabel(status), ...STATUS_SPECS[status] })),
   { name: TRACK_LABEL, color: "000000", description: "Klyro: a track; its sub-issues are the tickets" },
@@ -59,6 +62,7 @@ export const GITHUB_MARKS: TrackerMarks = {
   track: TRACK_LABEL,
   askBeforeMerge: ASK_BEFORE_MERGE_LABEL,
   urgent: URGENT_LABEL,
+  triage: TRIAGE_LABEL,
   status: statusLabel,
   marked: (ticket) => STATUSES.filter((status) => ticket.labels.some((label) => label.toLowerCase() === statusLabel(status))),
 };

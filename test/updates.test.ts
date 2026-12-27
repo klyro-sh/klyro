@@ -5,13 +5,16 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChangeEntryError, isEntryFile, parseChange, prNumber, readChanges } from "../src/changelog.js";
 import { repoAccess } from "../src/codehost/access.js";
-import { runProcess } from "../src/exec.js";
+import { runProcess, type Runner } from "../src/exec.js";
 import { changeUrl, parseChangeRef } from "../src/refs.js";
 import { systemdRunArgs } from "../src/platform/index.js";
-import { changeRelated, readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
+import { changeRelated, readUpdateLog, readUpdateStatus, DeferredRecorder, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
 import { updatesSchema } from "../src/web/schemas.js";
 import { safeHref } from "../src/web/views.js";
+import { REJECTED_TAG_FILE } from "../src/update-survey.js";
+import { updateDir } from "../src/updates.js";
 import { FakeClock, tempDir } from "./helpers.js";
+import { channelPaths, doctorLine, git as gitIn, releaseWorld, type ReleaseWorld, updateCli } from "./release-world.js";
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const result = await runProcess("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args]);
@@ -126,6 +129,7 @@ describe("the Updates page's service", () => {
       stateDir: stateDir ?? (await tempDir()),
       run: runProcess,
       node: "/usr/bin/node",
+      channel: async () => "branch",
       launch: async (argv) => {
         launched.push([...argv]);
       },
@@ -149,6 +153,38 @@ describe("the Updates page's service", () => {
     expect([...view.available, ...view.installed].filter((c) => c.prUrl !== undefined)).toEqual([]);
     for (const c of [...view.available, ...view.installed]) expect(c.related).toEqual([]);
     expect(JSON.stringify([...view.available, ...view.installed].map((c) => c.related))).not.toContain(remote);
+  });
+
+  /** The service with `read` in place of the read of the update's target. */
+  async function serviceReading(read: (...call: Parameters<Runner>) => ReturnType<Runner>) {
+    const run: Runner = (program, args, options) => (args.includes("@{u}^{commit}") ? read : runProcess)(program, args, options);
+    return new UpdatesService({ root, stateDir: await tempDir(), run, node: "n", channel: async () => "branch", launch: async () => {} });
+  }
+
+  it("counts and lists up to the commit it read first when the tracked ref moves", async () => {
+    const still = await (await service()).view();
+    const tip = await git(root, "rev-parse", "origin/main");
+    let moved = 0;
+    const svc = await serviceReading(async (...call) => {
+      const result = await runProcess(...call);
+      await git(root, "update-ref", "refs/remotes/origin/main", `${tip}~2`);
+      moved += 1;
+      return result;
+    });
+    try {
+      const view = await svc.view();
+      expect(moved).toBe(1);
+      expect(view.behind).toBe(4);
+      expect(view.available).toEqual(still.available);
+      expect(view.unlisted).toBe(1);
+    } finally {
+      await git(root, "update-ref", "refs/remotes/origin/main", tip);
+    }
+  });
+
+  it("gives no view when the target cannot be read", async () => {
+    const svc = await serviceReading(async () => ({ code: 128, stdout: "", stderr: "fatal: bad object\n" }));
+    await expect(svc.view()).rejects.toThrow("fatal: bad object");
   });
 
   /** The view with the clone's origin set to `origin`, put back to the local remote afterwards. */
@@ -214,6 +250,7 @@ describe("the Updates page's service", () => {
       stateDir,
       run: runProcess,
       node: "/usr/bin/node",
+      channel: async () => "branch",
       launch: async (_argv, { log }) => {
         logs.push(log);
         await writeFile(log, "Error: Cannot find module dist/bin.js\n", { flag: "a" });
@@ -242,6 +279,7 @@ describe("the Updates page's service", () => {
         return runProcess(p, a, o);
       },
       node: "n",
+      channel: async () => "branch",
       launch: async () => {},
       alive: () => true,
     });
@@ -253,6 +291,7 @@ describe("the Updates page's service", () => {
       stateDir: await tempDir(),
       run: async (p, a, o) => (a.includes("fetch") ? { code: 128, stdout: "", stderr: "offline" } : runProcess(p, a, o)),
       node: "n",
+      channel: async () => "branch",
       launch: async () => {},
     });
     expect(await failing.check()).toMatchObject({ fetchFailed: true, behind: 4 });
@@ -270,7 +309,7 @@ describe("the Updates page's service", () => {
   });
 
   it("finds nothing to read where the clone is not a git checkout", async () => {
-    const svc = new UpdatesService({ root: await tempDir(), stateDir: await tempDir(), run: runProcess, node: "n", launch: async () => {} });
+    const svc = new UpdatesService({ root: await tempDir(), stateDir: await tempDir(), run: runProcess, node: "n", channel: async () => "branch", launch: async () => {} });
     const view = await svc.view();
     expect(view.blocked).toMatch(/not a git checkout/);
     expect(view.available).toEqual([]);
@@ -308,6 +347,56 @@ describe("update status", () => {
 
   it("has no status before the first run", async () => {
     expect(await readUpdateStatus(await tempDir())).toBeUndefined();
+  });
+});
+
+describe("an update's record that starts later", () => {
+  const files = async (stateDir: string) => Promise.all(["status.json", "update.log"].map((name) => readFile(join(updateDir(stateDir), name), "utf8").catch(() => undefined)));
+
+  it("keeps the lines from before its start, and writes them all in order before it finishes", async () => {
+    const stateDir = await tempDir();
+    const record = new DeferredRecorder(stateDir, "cli", new FakeClock());
+    record.line("fetching");
+    record.line("release v0.2.0");
+    expect(await files(stateDir)).toEqual([undefined, undefined]);
+    const started = record.start();
+    // While it starts, and after.
+    record.line("building");
+    await started;
+    record.line("switching");
+    await record.finish("succeeded", { tag: "v0.2.0" });
+    expect(await readUpdateLog(stateDir)).toEqual(["fetching", "release v0.2.0", "building", "switching"]);
+    expect(await readUpdateStatus(stateDir)).toMatchObject({ state: "succeeded", by: "cli", tag: "v0.2.0" });
+  });
+
+  it("leaves the last run's record while it never starts, as when the owner refuses the keys", async () => {
+    const stateDir = await tempDir();
+    const last = await UpdateRecorder.start(stateDir, "page", new FakeClock());
+    await last.line("the last run");
+    await last.finish("succeeded", {});
+    const before = await files(stateDir);
+    new DeferredRecorder(stateDir, "cli", new FakeClock()).line("fetching");
+    expect(await files(stateDir)).toEqual(before);
+  });
+
+  it("starts once, also when it finishes without a start", async () => {
+    const stateDir = await tempDir();
+    const clock = new FakeClock();
+    const record = new DeferredRecorder(stateDir, "cli", clock);
+    record.line("fetching");
+    await Promise.all([record.start(), record.start()]);
+    const startedAt = (JSON.parse((await files(stateDir))[0] ?? "") as { startedAt: string }).startedAt;
+    clock.advance(1000);
+    await record.start();
+    await record.finish("failed", { message: "no" });
+    expect(await readUpdateStatus(stateDir)).toMatchObject({ state: "failed", startedAt, message: "no" });
+    expect(await readUpdateLog(stateDir)).toEqual(["fetching"]);
+
+    const unstarted = new DeferredRecorder(stateDir, "cli", clock);
+    unstarted.line("git failed");
+    await unstarted.finish("failed", { message: "git failed" });
+    expect(await readUpdateStatus(stateDir)).toMatchObject({ state: "failed", message: "git failed" });
+    expect(await readUpdateLog(stateDir)).toEqual(["git failed"]);
   });
 });
 
@@ -406,6 +495,7 @@ describe("Updates: related links", () => {
         stateDir: await tempDir(),
         run: runProcess,
         node: "/usr/bin/node",
+        channel: async () => "branch",
         launch: async () => {},
         alive: () => false,
       }).view();
@@ -420,3 +510,93 @@ describe("Updates: related links", () => {
     }
   });
 });
+
+describe("the record of a rejected tag", () => {
+  let w: ReleaseWorld;
+  beforeAll(async () => {
+    w = await releaseWorld();
+  });
+  afterAll(() => w.end());
+
+  /** A clone with a good v0.2.0, and a v0.3.0 that the remote has another one of. */
+  async function rejected() {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    await gitIn(root, "fetch", "--quiet", "origin", "refs/tags/v0.2.0:refs/tags/v0.2.0");
+    await w.sign(root, "v0.3.0", w.commits.top);
+    await gitIn(remote, "tag", "-a", "-m", "another", "v0.3.0", w.commits.top);
+    const paths = await channelPaths("release");
+    const launched: string[] = [];
+    const service = (channel: "branch" | "release") =>
+      new UpdatesService({ root, stateDir: paths.stateDir, run: runProcess, channel: async () => channel, node: "n", launch: async (argv) => void launched.push(argv.join(" ")), alive: () => false });
+    return { remote, root, paths, launched, service, release: service("release"), file: join(updateDir(paths.stateDir), REJECTED_TAG_FILE) };
+  }
+  const exists = (file: string) => readFile(file).then(() => true, () => false);
+
+  it("blocks the view and the start on release alone, until the clone's tag is gone", async () => {
+    const r = await rejected();
+    // Before a check the view cannot know.
+    expect(await r.release.view()).toMatchObject({ target: { tag: "v0.3.0" } });
+    expect(await r.release.check()).toMatchObject({ blocked: expect.stringContaining("the tag v0.3.0 in this clone differs") as string, fetchProblem: { kind: "rejected-tag" } });
+    expect((await r.release.view()).blocked).toContain("the tag v0.3.0 in this clone differs");
+    await expect(r.release.start()).rejects.toThrow(UpdateRefused);
+    expect(r.launched).toEqual([]);
+    const branch = await r.service("branch").view();
+    expect(branch).toMatchObject({ channel: "branch", behind: 2, target: { commit: w.commits.top } });
+    expect(branch).not.toHaveProperty("blocked");
+    // Doctor goes by its own fetch and leaves the record.
+    const recorded = await readFile(r.file, "utf8");
+    expect((await doctorLine(r.root, r.paths)).detail).toContain("the tag v0.3.0 in this clone differs");
+    expect(await readFile(r.file, "utf8")).toBe(recorded);
+
+    await gitIn(r.root, "tag", "-d", "v0.3.0");
+    const free = await r.release.view();
+    expect(free).toMatchObject({ target: { tag: "v0.2.0", commit: w.commits.next } });
+    expect(free).not.toHaveProperty("blocked");
+    expect(updatesSchema.parse(free)).toEqual(free);
+  }, 60_000);
+
+  it("is none when it is no JSON, and goes only after a fetch that works", async () => {
+    const r = await rejected();
+    await r.release.check();
+    await gitIn(r.remote, "tag", "-d", "v0.3.0");
+    await gitIn(r.root, "tag", "-d", "v0.3.0");
+    // A doctor run fetches too, but keeps it.
+    await doctorLine(r.root, r.paths);
+    expect(await exists(r.file)).toBe(true);
+    await r.release.check();
+    expect(await exists(r.file)).toBe(false);
+    await writeFile(r.file, "{ not json");
+    expect(await r.release.view()).toMatchObject({ target: { tag: "v0.2.0" } });
+    expect(await updateCli(r.root, r.paths)).toMatchObject({ builds: 1, failed: false });
+    expect(await exists(r.file)).toBe(false);
+  }, 60_000);
+});
+
+it("gives a target as a commit alone, or as a release with all that says who signed it", () => {
+  const target = updatesSchema.shape.target;
+  const release = { commit: "c", tag: "v0.2.0", principal: "owner", fingerprint: "SHA256:abc" };
+  expect(target.safeParse({ commit: "c" }).success).toBe(true);
+  expect(target.safeParse(release).success).toBe(true);
+  for (const field of ["tag", "principal", "fingerprint"] as const) {
+    const { [field]: _, ...rest } = release;
+    expect(target.safeParse(rest).success, `without ${field}`).toBe(false);
+  }
+});
+
+it("judges the clone for the channel it fetched for, when the setting changes during the check", async () => {
+  const w = await releaseWorld();
+  try {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const paths = await channelPaths("release");
+    for (const [first, then] of [["branch", "release"], ["release", "branch"]] as const) {
+      let reads = 0;
+      const service = new UpdatesService({ root, stateDir: paths.stateDir, run: runProcess, channel: async () => (reads++ === 0 ? first : then), node: "n", launch: async () => {}, alive: () => false });
+      expect((await service.check()).channel, first).toBe(first);
+      expect((await service.view()).channel, then).toBe(then);
+    }
+  } finally {
+    await w.end();
+  }
+}, 60_000);

@@ -31,6 +31,7 @@ class FakeSocket {
   sent: Array<{ cols: number; rows: number }> = [];
   onopen?: () => void;
   onmessage?: (event: { data: unknown }) => void;
+  onclose?: (event: { code: number }) => void;
   constructor() {
     sockets.push(this);
   }
@@ -91,19 +92,19 @@ async function open(name: string) {
 }
 
 describe("the open session's header and its live terminal", () => {
-  it("opens the terminal's find field with Find and moves the focus there, again while it is open", async () => {
+  it("opens the terminal's find field with Search terminal and moves the focus there, again while it is open", async () => {
     const pane = await open("m1");
     const field = () => pane.queryByRole("searchbox", { name: "Find in the terminal" });
     expect(field()).toBeNull();
-    fireEvent.click(pane.getByRole("button", { name: "Find" }));
+    fireEvent.click(pane.getByRole("button", { name: "Search terminal" }));
     expect(field()).toBeTruthy();
     expect(document.activeElement).toBe(field());
     (document.activeElement as HTMLElement).blur();
-    fireEvent.click(pane.getByRole("button", { name: "Find" }));
+    fireEvent.click(pane.getByRole("button", { name: "Search terminal" }));
     expect(document.activeElement).toBe(field());
     fireEvent.click(pane.getByRole("button", { name: "Close" }));
     expect(field()).toBeNull();
-    fireEvent.click(pane.getByRole("button", { name: "Find" }));
+    fireEvent.click(pane.getByRole("button", { name: "Search terminal" }));
     expect(document.activeElement).toBe(field());
     // Another session's terminal starts without it.
     fireEvent.click(screen.getByRole("button", { name: /^Manager/, pressed: false }));
@@ -121,22 +122,51 @@ describe("the open session's header and its live terminal", () => {
       cleanup();
     }
     expect(lines).toEqual(
-      ["Manager (Portal)", "Manager (Runtimes)", "Fix it o/r#5 (Portal)", "Fix it o/r#6 (Portal)"].map((label) => `Click the terminal to type into ${label}. Cmd/Ctrl+F finds text.`),
+      ["Manager (Portal)", "Manager (Runtimes)", "Fix it o/r#5 (Portal)", "Fix it o/r#6 (Portal)"].map((label) => `Click the terminal to type into ${label}; Cmd/Ctrl+Escape stops. Cmd/Ctrl+F finds text.`),
     );
   });
 
   it.each([
     ["Copied", "good", async () => {}],
     ["Could not copy", "bad", async () => Promise.reject(new Error("refused"))],
-  ] as const)("copies the attach command and says %s", async (message, tone, write) => {
+  ] as const)("copies the terminal command and says %s", async (message, tone, write) => {
     const writeText = vi.fn(write);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const pane = await open("w5");
     fireEvent.click(pane.getByRole("button", { name: "More" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy attach command" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy terminal command" }));
     await flush();
     expect(writeText).toHaveBeenCalledWith("klyro session attach w5");
     expect(screen.getByText(message).closest(".k-toast")?.classList.contains(`k-toast-${tone}`)).toBe(true);
+  });
+});
+
+describe("the live terminal's frame", () => {
+  const typing = () => [".terminal-screen", ".terminal-status"].map((selector) => document.querySelector(selector)?.classList.contains("typing"));
+  const live = () => act(() => sockets.at(-1)?.onmessage?.({ data: new Uint8Array([65]).buffer }));
+
+  it("shows that keys go to the session only with the focus and a live stream", () => {
+    render(<LiveTerminal name="m1" />);
+    const area = made[0]?.textarea;
+    act(() => area?.focus());
+    // The focus alone: the stream has not come.
+    expect(typing()).toEqual([false, false]);
+    live();
+    expect(typing()).toEqual([true, true]);
+    act(() => sockets[0]?.onclose?.({ code: 1011 }));
+    expect(document.activeElement).toBe(area);
+    expect(document.querySelector(".terminal-status")?.textContent).toMatch(/^Not connected/);
+    expect(typing()).toEqual([false, false]);
+  });
+
+  it("does not show it while the stream is live without the focus", () => {
+    render(<LiveTerminal name="m1" />);
+    live();
+    expect(typing()).toEqual([false, false]);
+    act(() => made[0]?.textarea.focus());
+    expect(typing()).toEqual([true, true]);
+    act(() => made[0]?.textarea.blur());
+    expect(typing()).toEqual([false, false]);
   });
 });
 

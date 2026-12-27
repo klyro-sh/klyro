@@ -11,7 +11,7 @@ import { addFinding } from "./findings.js";
 import { refuseInSession } from "../owner-only.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { serveOrigin } from "../remote/serve.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 const SESSION_REFUSAL = "klyro mcp is for the owner's own MCP client; a Klyro session reads with the klyro CLI";
 

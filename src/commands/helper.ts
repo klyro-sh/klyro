@@ -14,6 +14,7 @@ import { Refusal } from "../refusal.js";
 import { HELPER_FILES_DIR } from "../roles.js";
 import { helperRuntime } from "../runtimes/catalog.js";
 import { protectedReadPathsFor, readNamedFile } from "../sessions/protected-paths.js";
+import { readUpTo } from "../stdin.js";
 import { safeText } from "../text.js";
 
 /** `runHelperAgent`'s deps, with the config read only once the folders are checked, and the process's own ends. */
@@ -55,15 +56,7 @@ export function helperCommandDeps(deps: ContextDeps & Pick<HelperCommandDeps, "o
       },
       read: async (maxBytes) => {
         reading = true;
-        const chunks: Buffer[] = [];
-        let length = 0;
-        // Leaving the loop closes standard input, so an endless one is not read further.
-        for await (const chunk of process.stdin) {
-          chunks.push(chunk as Buffer);
-          length += (chunk as Buffer).length;
-          if (length >= maxBytes) break;
-        }
-        return Buffer.concat(chunks).subarray(0, maxBytes);
+        return readUpTo(process.stdin, maxBytes);
       },
     },
     onSignal: (handler) => {

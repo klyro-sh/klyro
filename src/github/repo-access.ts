@@ -1,4 +1,5 @@
-import type { RepoAccess } from "../codehost/access.js";
+import type { PushAccess, RepoAccess } from "../codehost/access.js";
+import type { Runner } from "../exec.js";
 import { driverOff, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv } from "../sessions/safe-git.js";
 import { changeFromParts, parseRepo } from "./refs.js";
 
@@ -13,6 +14,16 @@ export function printableOrigin(origin: string): string {
   const shown = hidden.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, "?");
   return shown.length > 200 ? `${shown.slice(0, 200)}\u2026` : shown;
 }
+
+/** The lines `gh api` prints for `filter` over `repo`, or why there are none. */
+async function askRepo(run: Runner, repo: string, filter: string): Promise<string[] | "not-found" | "unknown"> {
+  const result = await run("gh", ["api", `repos/${repo}`, "--jq", filter], { timeoutMs: 30_000 });
+  // gh ends its error for a refused request with the status, as in "gh: Not Found (HTTP 404)". Worded otherwise, it counts as unknown.
+  if (result.code !== 0) return result.stderr.includes("HTTP 404") ? "not-found" : "unknown";
+  return result.stdout.split("\n").map((line) => line.trim());
+}
+
+const permission = (answer: string | undefined): PushAccess => (answer === "true" ? "yes" : answer === "false" ? "no" : "unknown");
 
 /** GitHub's repo access: `gh` for clones, the push check and sign-in; git over HTTPS with gh's credentials. */
 export const githubRepoAccess: RepoAccess = {
@@ -55,11 +66,16 @@ export const githubRepoAccess: RepoAccess = {
     return run("git", [...options, "clone", ...shape, ...noSymlinks, "--", githubRepoAccess.remoteUrl(checked.owner, checked.repo), dir], { env: safeGitEnv(), timeoutMs: 600_000 });
   },
   async pushAccess(run, repo) {
-    const result = await run("gh", ["api", `repos/${repo}`, "--jq", ".permissions.push"], { timeoutMs: 30_000 });
-    // gh ends its error for a refused request with the status, as in "gh: Not Found (HTTP 404)". Worded otherwise, it counts as unknown.
-    if (result.code !== 0) return result.stderr.includes("HTTP 404") ? "not-found" : "unknown";
-    const answer = result.stdout.trim();
-    return answer === "true" ? "yes" : answer === "false" ? "no" : "unknown";
+    const answer = await askRepo(run, repo, ".permissions.push");
+    return typeof answer === "string" ? answer : permission(answer[0]);
+  },
+  async readAccess(run, repo) {
+    // One line each, in this order; gh prints an empty line for a null.
+    const answer = await askRepo(run, repo, ".permissions.pull, .visibility");
+    if (typeof answer === "string") return { access: answer, visibility: "unknown" };
+    const [pull, visibility] = answer;
+    // An internal repo is open to its enterprise only.
+    return { access: permission(pull), visibility: visibility === "public" ? "public" : visibility === "private" || visibility === "internal" ? "private" : "unknown" };
   },
   async canPush(run, repo) {
     return (await githubRepoAccess.pushAccess(run, repo)) === "yes";

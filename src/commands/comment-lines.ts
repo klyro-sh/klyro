@@ -1,6 +1,6 @@
 import type { ThreadComment } from "../comments.js";
 import { markedLines, OTHERS_MARK, othersLines, safeText } from "../text.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 /** How `klyro change threads`, `klyro change comments`, `klyro worker issue` and `klyro ticket text` print what other people wrote. */
 

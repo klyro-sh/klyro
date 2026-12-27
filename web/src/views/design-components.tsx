@@ -11,6 +11,7 @@ import {
   ErrorState,
   FactList,
   IconButton,
+  LinkButton,
   LinkRow,
   ListDetail,
   ListField,
@@ -122,13 +123,13 @@ function DialogDemo() {
   );
 }
 
-function MenuDemo({ label, icon }: { label: string; icon?: ReactNode }) {
+function MenuDemo({ label, icon, hints = false }: { label: string; icon?: ReactNode; hints?: boolean }) {
   const toast = useToast();
   const choose = (item: string) => () => toast.show(`${item} chosen`);
   const items = [
-    { label: "Pause", onSelect: choose("Pause") },
-    { label: "Resume", onSelect: choose("Resume"), disabled: true },
-    { label: "Remove", onSelect: choose("Remove"), tone: "danger" as const },
+    { label: "Pause", hint: hints ? "Starts no new worker until you resume it." : undefined, onSelect: choose("Pause") },
+    { label: "Resume", hint: hints ? "Starts workers again." : undefined, onSelect: choose("Resume"), disabled: true },
+    { label: "Remove", hint: hints ? "Klyro stops following it. Its issue stays." : undefined, onSelect: choose("Remove"), tone: "danger" as const },
   ];
   return icon === undefined ? <Menu label={label} items={items} /> : <Menu label={label} icon={icon} items={items} />;
 }
@@ -410,6 +411,20 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     },
     { state: "not valid", wide: true, Example: () => <SaveBarDemo change="Workers at once: not valid" error="Must be a whole number from 1 to 20." canSave={false} /> },
   ],
+  LinkButton: [
+    { state: "new tab", Example: () => <LinkButton to="https://example.com/pull/12">Pull request</LinkButton> },
+    {
+      state: "small",
+      Example: () => (
+        <LinkButton size="sm" to="https://example.com/pull/12">
+          Pull request
+        </LinkButton>
+      ),
+    },
+    { state: "app", Example: () => <LinkButton to="/board">Board</LinkButton> },
+    { state: "hover", force: "hover", Example: () => <LinkButton to="/board">Board</LinkButton> },
+    { state: "focus", force: "focus", Example: () => <LinkButton to="/board">Board</LinkButton> },
+  ],
   LinkRow: [
     { state: "app", Example: () => <LinkRow label={LONG_REF} value={LONG_REF} to="/board" /> },
     { state: "new tab", Example: () => <LinkRow label="Pull request" value="#12" to="https://example.com/pull/12" /> },
@@ -456,6 +471,7 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
   Menu: [
     { state: "default", Example: () => <MenuDemo label="Actions" /> },
     { state: "icon", Example: () => <MenuDemo label="More actions" icon="⋯" /> },
+    { state: "hints", Example: () => <MenuDemo label="Actions (hints)" hints /> },
     { state: "focus", force: "focus", Example: () => <MenuDemo label="Actions (focus)" /> },
   ],
   Tabs: [

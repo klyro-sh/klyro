@@ -2,8 +2,9 @@ import type { Clock } from "../clock.js";
 import { sha256 } from "../findings-promote.js";
 import { formatTicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
-import { LINE_END } from "../text.js";
-import { type ListedTicket, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
+import { LINE_END, safeText } from "../text.js";
+import { marksFor } from "../tracker/marks.js";
+import { type ListedTicket, type OpenedFollowUp, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
 import type { TicketHome, TrackService } from "../tracks/service.js";
 import { checkFileText, checkPlainTitle } from "./own-change.js";
 import { readWorkerFile, workerSelf, type WorkerSelfDeps } from "./worker-self.js";
@@ -38,6 +39,8 @@ export interface IssueToOpen {
   readonly mark: string;
   /** The line that says who wrote the text. */
   readonly origin: string;
+  /** Marks the issue as the triage's; only triage-issue.ts asks for it. */
+  readonly triage?: boolean;
 }
 
 /** The mark `name` for an issue with this title and text; `where` is what else tells two issues apart. */
@@ -69,14 +72,20 @@ async function findOpened(tracks: Pick<TrackService, "openedByOwner">, { at, mar
   return listed.find((issue) => Date.parse(issue.createdAt) >= since && issue.body.split(LINE_END).includes(mark));
 }
 
+/** What the line on a new issue says of its labels. */
+function labelled({ ref, triage }: OpenedFollowUp): string {
+  if (triage === undefined) return "has no klyro label.";
+  return triage.marked ? `has the label ${marksFor(ref.provider).triage}.` : `has no klyro label: ${safeText(triage.why)}`;
+}
+
 /** Opens the issue, unless an earlier run of the same command did. Signs in, so its caller checks the title and text first. Returns the line to print. */
 export async function openIssueOnce(deps: OpenIssueDeps, issue: IssueToOpen): Promise<string> {
   const tracks = await deps.tracks();
   const open = await findOpened(tracks, issue, deps.clock.now() - FOUND_FOR_MS);
   if (open !== undefined) return `${formatTicketRef(open.ref)} is open already with this title and text, from an earlier run: ${open.url}. Nothing was opened.`;
   try {
-    const { ref, url } = await tracks.createFollowUp(issue.at, issue.title, followUpBody(issue));
-    return `Opened ${formatTicketRef(ref)}: ${url}. It is on no track and has no klyro label.`;
+    const opened = await tracks.createFollowUp(issue.at, issue.title, followUpBody(issue), issue.triage === true ? { triage: true } : undefined);
+    return `Opened ${formatTicketRef(opened.ref)}: ${opened.url}. It is on no track and ${labelled(opened)}`;
   } catch (error) {
     if (!(error instanceof TicketWriteUnconfirmedError)) throw error;
     throw new Error(`${error.message}. The issue may have been opened: run the same command again, and it names the issue if there is one.`, { cause: error });

@@ -3,13 +3,14 @@ import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
 import { STATUSES, type TicketStatus } from "../tickets/status.js";
-import { ASK_BEFORE_MERGE_LABEL, KLYRO_LABELS, type LabelSpec, readStatus, statusLabel, TRACK_LABEL, URGENT_LABEL, URGENT_SPEC } from "./labels.js";
+import { ASK_BEFORE_MERGE_LABEL, KLYRO_LABELS, type LabelSpec, readStatus, statusLabel, TRACK_LABEL, TRIAGE_SPEC, URGENT_LABEL, URGENT_SPEC } from "./labels.js";
+import { createLabel, hasLabel, labelNames as restLabelNames, labelOf } from "./repo-labels.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, PER_PAGE, readEveryPage, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers.js";
-import { type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
+import { type FollowUpOptions, type OpenedFollowUp, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
@@ -200,23 +201,6 @@ export async function ensureKlyroLabels(client: GitHubClient, owner: string, rep
   return created;
 }
 
-/** Creates one label; false when another run created it meanwhile. */
-async function createLabel(client: GitHubClient, owner: string, repo: string, spec: LabelSpec): Promise<boolean> {
-  try {
-    await client.rest.issues.createLabel({ owner, repo, ...spec });
-    return true;
-  } catch (error) {
-    if (!isAlreadyExists(error)) throw error;
-    return false;
-  }
-}
-
-/** A 422 from createLabel because another run created the label meanwhile. */
-function isAlreadyExists(error: unknown): boolean {
-  const e = error as { status?: number; response?: { data?: { errors?: Array<{ code?: string }> } } };
-  return e.status === 422 && (e.response?.data?.errors ?? []).some((item) => item.code === "already_exists");
-}
-
 /**
  * Gives a ticket exactly one status label: adds the new one, then removes
  * every other `klyro:<status>` label. A failure between the two leaves both,
@@ -260,24 +244,11 @@ export async function setTicketStatus(
   }
 }
 
-/** The repo's urgent label as it is written there, found ignoring case so no second one is created; a missing one is created. */
-async function urgentLabelOf(client: GitHubClient, ref: TicketRef): Promise<string> {
-  const { owner, repo } = githubParts(ref);
-  try {
-    // GitHub looks a label up ignoring case, so one request finds it without listing the repo's labels.
-    return (await client.rest.issues.getLabel({ owner, repo, name: URGENT_LABEL })).data.name;
-  } catch (error) {
-    if ((error as { status?: number }).status !== 404) throw error;
-  }
-  await createLabel(client, owner, repo, URGENT_SPEC);
-  return URGENT_LABEL;
-}
-
 const isUrgentName = (name: string): boolean => name.toLowerCase() === URGENT_LABEL;
 
 /** Adds or removes the urgent label, and no other; `labels` are the issue's, as the caller just read them. */
 export async function setUrgentLabel(client: GitHubClient, { ref, labels }: Pick<Ticket, "ref" | "labels">, on: boolean): Promise<void> {
-  if (on) await client.rest.issues.addLabels({ ...issueParams(ref), labels: [await urgentLabelOf(client, ref)] });
+  if (on) await client.rest.issues.addLabels({ ...issueParams(ref), labels: [await labelOf(client, githubParts(ref), URGENT_SPEC)] });
   else for (const name of labels.filter(isUrgentName)) await removeLabel(client, ref, name);
 }
 
@@ -546,23 +517,42 @@ export async function createNewIssue(client: GitHubClient, repo: { owner: string
   return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: data.number }), url: data.html_url };
 }
 
-/** Opens an issue with no label and no parent. */
-export function createFollowUpIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
-  return createIssueOnce(client, { ...repo, title, body });
+/**
+ * Opens an issue with no parent and no label, or with `triage` the triage's
+ * label. A label that cannot be found or created does not stop the issue. What
+ * is said of the label follows GitHub's answer: it leaves out the labels of a
+ * sign-in that cannot push to the repo, without an error.
+ */
+export async function createFollowUpIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string, options: FollowUpOptions = {}): Promise<OpenedFollowUp> {
+  if (options.triage !== true) {
+    const { ref, url } = await createIssueOnce(client, { ...repo, title, body });
+    return { ref, url };
+  }
+  let label: string | undefined;
+  let why = "GitHub opened the issue without it; your sign-in may not be allowed to push to the repository";
+  try {
+    label = await labelOf(client, repo, TRIAGE_SPEC);
+  } catch (error) {
+    why = error instanceof Error ? error.message : String(error);
+  }
+  const { ref, url, labels } = await createIssueOnce(client, { ...repo, title, body, ...(label !== undefined ? { labels: [label] } : {}) });
+  return { ref, url, triage: hasLabel(labels, TRIAGE_SPEC) ? { marked: true } : { marked: false, why } };
 }
 
 /** Opens an issue labelled as a track, with no status and no parent. */
 export async function createTrackIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
   await ensureKlyroLabels(client, repo.owner, repo.repo);
-  return createIssueOnce(client, { ...repo, title, body, labels: [TRACK_LABEL] });
+  const { ref, url } = await createIssueOnce(client, { ...repo, title, body, labels: [TRACK_LABEL] });
+  return { ref, url };
 }
 
 /**
  * Opens an issue with one request, sent without the client's retries. Only a
  * 4xx says GitHub refused it; the client gives a lost connection the status 500.
+ * `labels` are those of its answer.
  */
-async function createIssueOnce(client: GitHubClient, issue: { owner: string; repo: string; title: string; body: string; labels?: string[] }): Promise<{ ref: TicketRef; url: string }> {
-  let made: { number?: unknown; html_url?: unknown } | undefined;
+async function createIssueOnce(client: GitHubClient, issue: { owner: string; repo: string; title: string; body: string; labels?: string[] }): Promise<{ ref: TicketRef; url: string; labels: string[] }> {
+  let made: { number?: unknown; html_url?: unknown; labels?: unknown } | undefined;
   try {
     made = (await client.rest.issues.create({ ...issue, request: { retries: 0 } })).data;
   } catch (error) {
@@ -572,7 +562,7 @@ async function createIssueOnce(client: GitHubClient, issue: { owner: string; rep
   }
   const { number, html_url: url } = made ?? {};
   if (!Number.isSafeInteger(number) || typeof url !== "string" || url === "") throw new TicketWriteUnconfirmedError("the answer was cut short");
-  return { ref: ticketFromParts({ owner: issue.owner, repo: issue.repo, number: number as number }), url };
+  return { ref: ticketFromParts({ owner: issue.owner, repo: issue.repo, number: number as number }), url, labels: restLabelNames(made?.labels) };
 }
 
 /** Makes an issue a sub-issue of the track. The REST `id` it needs is not the issue number, so it is read first. */

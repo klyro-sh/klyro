@@ -60,6 +60,7 @@ const content = (title: string): DraftContent => ({
   nonGoals: [],
   assumptions: [],
   repositories: [],
+  references: [],
   decisions: [],
   risks: [],
   openQuestions: [],

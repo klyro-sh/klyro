@@ -48,10 +48,10 @@ const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 /** The dialogs behind each kind of button. */
 export const specs = {
   peek: (session: string): ActionSpec => ({
-    title: `Peek at ${session}`,
+    title: `The last lines of ${session}`,
     fields: [{ name: "lines", label: "Lines", type: "number", initial: 40, min: 1, max: 500 }],
     build: (v) => (typeof v.lines === "number" ? { kind: "session-peek", session, lines: v.lines } : undefined),
-    runLabel: "Peek",
+    runLabel: "Show",
     auto: true,
   }),
   send: (session: string): ActionSpec => ({
@@ -81,7 +81,7 @@ export const specs = {
         ]
       : [],
     build: (v) => ({ kind: "session-stop", session, keepWorktree: v.keep === true, force: v.keep !== true && v.force === true }),
-    runLabel: "Stop",
+    runLabel: "Stop session",
   }),
   start: (role: "manager" | "worker", issue: string, track?: string): ActionSpec => ({
     title: `Start the ${role} for ${issue}`,

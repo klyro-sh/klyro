@@ -57,7 +57,7 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook.
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token, the signed digest of a Linear API key.
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
@@ -68,10 +68,12 @@ export const CRYPTO_INVENTORY = [
       "src/decisions/model.ts",
       "src/decisions/passkey.ts",
       "src/decisions/remote-keys.ts",
+      "src/egress/proxy.ts",
       "src/findings-promote.ts",
       "src/github/linked-cache.ts",
       "src/github/search-cache.ts",
       "src/identity/common.ts",
+      "src/linear/key.ts",
       "src/linear/tracker.ts",
       "src/pipeline/acceptance.ts",
       "src/pipeline/finished-track.ts",
@@ -88,6 +90,7 @@ export const CRYPTO_INVENTORY = [
       "src/sessions/service.ts",
       "src/tickets/brief.ts",
       "src/tracks/service.ts",
+      "web/src/views/settings/LinearKey.tsx",
       "web/src/views/settings/SigningKey.tsx",
     ],
   },
@@ -101,6 +104,7 @@ export const CRYPTO_INVENTORY = [
       "src/decisions/remote-keys.ts",
       "src/doctor.ts",
       "src/drafts/store.ts",
+      "src/egress/session-file.ts",
       "src/findings.ts",
       "src/friction.ts",
       "src/fsutil.ts",
@@ -113,14 +117,15 @@ export const CRYPTO_INVENTORY = [
       "src/runtimes/claude-code/plugin.ts",
       "src/runtimes/codex/sandbox.ts",
       "src/sessions/tmux.ts",
+      "src/snapshot.ts",
     ],
   },
   {
-    // Constant-time comparison of an enrollment code's, a sign-in token's or an OAuth token's hash.
+    // Constant-time comparison of the hash of an enrollment code, a sign-in token, an OAuth token or the egress proxy's credentials.
     name: "timingSafeEqual",
     primitive: "other",
     quantumSafe: true,
-    usedIn: ["src/decisions/remote-keys.ts", "src/identity/common.ts"],
+    usedIn: ["src/decisions/remote-keys.ts", "src/egress/proxy.ts", "src/identity/common.ts"],
   },
   {
     // The passkey algorithms Klyro offers and accepts, verified only: an authenticator signs.
@@ -169,6 +174,14 @@ export const CRYPTO_INVENTORY = [
     primitive: "kem",
     quantumSafe: true,
     usedIn: ["src/remote/key-exchange.ts"],
+  },
+  {
+    // npm's lockfile integrity is SHA-512; `klyro verify` compares tarballs with it, and keeps the hash of package-lock.json with its result.
+    name: "sha512",
+    primitive: "hash",
+    oid: "2.16.840.1.101.3.4.2.3",
+    quantumSafe: true,
+    usedIn: ["src/verify.ts"],
   },
 ] as const satisfies readonly CryptoAlgorithm[];
 

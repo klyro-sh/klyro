@@ -20,6 +20,8 @@ import {
   type TicketText,
   type TicketWithParent,
   type Tracker,
+  type FollowUpOptions,
+  type OpenedFollowUp,
 } from "../src/tracker/tracker.js";
 import type { SeedTicket } from "./tracker-contract.js";
 
@@ -234,9 +236,9 @@ export class FakeTracker implements Tracker {
     return { ref, url: ticketUrl(ref) };
   }
 
-  async createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
-    const ref = this.create(repo, title, body, []);
-    return { ref, url: ticketUrl(ref) };
+  async createFollowUp(repo: { owner: string; repo: string }, title: string, body: string, options: FollowUpOptions = {}): Promise<OpenedFollowUp> {
+    const ref = this.create(repo, title, body, options.triage === true ? [MARKS.triage] : []);
+    return { ref, url: ticketUrl(ref), ...(options.triage === true ? { triage: { marked: true } } : {}) };
   }
 
   async createTrack(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {

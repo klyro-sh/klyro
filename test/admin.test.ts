@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,24 +14,27 @@ import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
-import { clerkStateStore } from "../src/context.js";
+import { createAdminService } from "../src/commands/admin.js";
+import { type ContextDeps, clerkStateStore, createInbox, createWebViews, settingsService } from "../src/context.js";
 import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
-import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState, type StallFix } from "../src/pipeline/state.js";
 import { reportsDir } from "../src/scorecard.js";
+import { LinearKey } from "../src/linear/key.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import { SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
-import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
+import { nowSchema } from "../src/web/schemas.js";
+import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { appWithKey } from "./app-keys.js";
-import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
@@ -94,6 +98,17 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     if (name === "snapshot") throw new Error("snapshots.dir is inside Klyro's state");
     return [`${name} done`];
   };
+  /** The reads the track cache keeps, by key, and the keys the page asked for. */
+  const kept = new Map<string, unknown>();
+  const peeked: string[] = [];
+  const cache = {
+    peek: async <T>(key: string) => {
+      peeked.push(key);
+      const value = kept.get(key);
+      if (value instanceof Error) throw value;
+      return value as T | undefined;
+    },
+  };
   const admin = new AdminService({
     clock,
     configFile,
@@ -137,7 +152,9 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     remoteKeys,
     identity: new IdentityStore(stateDir, clock),
     enrollment,
+    linearKey: new LinearKey({ paths: { configDir: dir, configFile }, tracks: async () => [], settings }),
     passkeys,
+    cache,
     memory: new MemoryStore({ stateDir, clock }),
   });
   const serverDeps = {
@@ -172,12 +189,12 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     expect(options.status).toBe(200);
     return key.sign(options.body as { challenge: string });
   };
-  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, startAgain: () => startInboxServer(serverDeps).then((again) => (servers.push(again), again)) };
+  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, kept, peeked, startAgain: () => startInboxServer(serverDeps).then((again) => (servers.push(again), again)) };
 }
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getDevices", "postDevices", "getActivity"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getDevices", "postDevices", "getActivity", "getSettingsHistory"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -187,6 +204,18 @@ describe("admin routes", () => {
     expect((await s.api("/api/health/run", { action: "triage" }, { Origin: "http://evil.example" })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "maxWorkingSessions", value: "4" }, { "X-Klyro": "0" })).status).toBe(403);
     expect(s.ran).toEqual([]);
+  });
+});
+
+describe("Settings > History", () => {
+  it("answers the newest 1000 lines of a longer log, and says that it has more", async () => {
+    const s = await serve();
+    const lines = Array.from({ length: 1001 }, (_, i) => JSON.stringify({ at: "2026-12-10T12:00:00.000Z", by: "cli", command: `klyro x ${i}` }));
+    await writeFile(join(s.stateDir, "settings.log"), `${lines.join("\n")}\n`);
+    const { status, body } = await s.api("/api/admin/settings-history");
+    expect(status).toBe(200);
+    const { entries, more } = settingsHistorySchema.parse(body);
+    expect([entries.length, more, entries[0]?.command, entries.at(-1)?.command]).toEqual([1000, true, "klyro x 1000", "klyro x 1"]);
   });
 });
 
@@ -203,22 +232,97 @@ describe("Health", () => {
     expect((await s.api("/api/health/run", { action: "rm -rf" })).status).toBe(400);
   });
 
-  it("lists the stall watchdog's last 20 fixes, newest first, and none when clerk.json is missing or cannot be read", async () => {
-    const s = await serve();
-    expect(healthSchema.parse((await s.api("/api/health")).body).fixes).toEqual([]);
-    // A folder where the file should be: the read throws, and the page still answers.
-    await mkdir(join(s.stateDir, "clerk.json"));
-    expect(healthSchema.parse((await s.api("/api/health?refresh=1")).body).fixes).toEqual([]);
-    await rm(join(s.stateDir, "clerk.json"), { recursive: true });
-    const state = emptyState();
-    for (let i = 0; i < 25; i += 1) {
-      state.stallFixes.push({ at: s.clock.now() - (25 - i) * 60_000, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", pr: "o/r#9", head: "c".repeat(40), cause: "review-finding", action: "message", what: `fix ${i}`, outcome: "pending" });
-    }
-    await new ClerkStateStore(join(s.stateDir, "clerk.json")).write(state, s.clock.now());
-    const fixes = healthSchema.parse((await s.api("/api/health?refresh=1")).body).fixes;
-    expect(fixes).toHaveLength(20);
-    expect(fixes.map((f) => f.what)).toEqual(Array.from({ length: 20 }, (_, i) => `fix ${24 - i}`));
-    expect(fixes[0]).toEqual({ at: new Date(s.clock.now() - 60_000).toISOString(), session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding", what: "fix 24", outcome: "pending" });
+  describe("the stall watchdog's fixes", () => {
+    const fix = (s: { clock: FakeClock }, minutesAgo: number, over: Partial<StallFix> = {}): StallFix => ({
+      at: s.clock.now() - minutesAgo * 60_000,
+      session: "klyro-worker-o-r-2",
+      track: "o/r#1",
+      ticket: "o/r#2",
+      cause: "review-finding",
+      action: "message",
+      what: `fix ${minutesAgo}`,
+      outcome: "pending",
+      ...over,
+    });
+    const keep = async (s: { stateDir: string; clock: FakeClock }, ...fixes: StallFix[]) => {
+      const state = emptyState();
+      state.stallFixes.push(...fixes);
+      await new ClerkStateStore(join(s.stateDir, "clerk.json")).write(state, s.clock.now());
+    };
+    const read = async (s: Awaited<ReturnType<typeof serve>>) => healthSchema.parse((await s.api("/api/health?refresh=1")).body);
+
+    it("are the log's last 100, newest first, each with what the log has of it", async () => {
+      const s = await serve();
+      const head = "c".repeat(40);
+      await keep(s, ...Array.from({ length: 105 }, (_, i) => fix(s, 110 - i)), fix(s, 2, { pr: "o/r#9", head }), fix(s, 1, { pr: "o/r#9", head, action: "raise", outcome: "raised", count: 2 }));
+      const { fixes, fixesUnread } = await read(s);
+      expect(fixesUnread).toBeUndefined();
+      expect(fixes).toHaveLength(100);
+      const row = { session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding" };
+      const at = (minutesAgo: number) => new Date(s.clock.now() - minutesAgo * 60_000).toISOString();
+      expect(fixes.slice(0, 3)).toEqual([
+        { ...row, at: at(1), pr: "o/r#9", head, action: "raise", what: "fix 1", outcome: "raised", count: 2 },
+        { ...row, at: at(2), pr: "o/r#9", head, action: "message", what: "fix 2", outcome: "pending" },
+        { ...row, at: at(6), action: "message", what: "fix 6", outcome: "pending" },
+      ]);
+      expect(fixes.map((f) => Date.parse(f.at))).toEqual(fixes.map((f) => Date.parse(f.at)).sort((a, b) => b - a));
+    });
+
+    it("have the title a kept read of their track holds, each track read once and nothing asked of GitHub", async () => {
+      const s = await serve();
+      s.kept.set("track:o/r#1", {
+        tickets: [
+          { ref: { owner: "o", repo: "r", number: 2 }, title: "<b>Fix</b> the build" },
+          { ref: { owner: "o", repo: "r", number: 3 }, title: "  " },
+        ],
+      });
+      const managers: Partial<StallFix> = { session: "klyro-manager-o-r-1", cause: "ready-short", action: "report", outcome: "reported" };
+      const { ticket: _, ...noTicket } = fix(s, 1, managers);
+      await keep(
+        s,
+        fix(s, 7),
+        fix(s, 6, { ticket: "O/R#2", track: "O/R#1" }),
+        fix(s, 5, { ticket: "o/r#3" }),
+        fix(s, 4, { track: "o/other#1", ticket: "o/other#2" }),
+        fix(s, 3, { ticket: "not a ref" }),
+        fix(s, 2, { track: "not a ref" }),
+        noTicket,
+      );
+      const { fixes } = await read(s);
+      expect(fixes.map((f) => [f.what, f.title])).toEqual([
+        ["fix 1", undefined],
+        ["fix 2", undefined],
+        ["fix 3", undefined],
+        ["fix 4", undefined],
+        ["fix 5", undefined],
+        ["fix 6", "<b>Fix</b> the build"],
+        ["fix 7", "<b>Fix</b> the build"],
+      ]);
+      // The cache is asked with `peek` alone, which calls no tracker, and the views' own track reads throw here.
+      expect(s.peeked.sort()).toEqual(["track:o/other#1", "track:o/r#1"]);
+    });
+
+    it("are there with no title when the kept read cannot be opened, and so are the checks", async () => {
+      const s = await serve();
+      s.kept.set("track:o/r#1", new Error("EACCES"));
+      await keep(s, fix(s, 1));
+      const { fixes, checks } = await read(s);
+      expect(fixes.map((f) => [f.what, f.title])).toEqual([["fix 1", undefined]]);
+      expect(checks.length).toBeGreaterThan(0);
+    });
+
+    it("are none with no clerk.json, and say so when it is there and cannot be opened", async () => {
+      const s = await serve();
+      const none = await read(s);
+      expect(none.fixes).toEqual([]);
+      expect(none).not.toHaveProperty("fixesUnread");
+      // A folder where the file should be: the read throws, and the page still answers.
+      await mkdir(join(s.stateDir, "clerk.json"));
+      const unread = await read(s);
+      expect([unread.fixes, unread.fixesUnread]).toEqual([[], true]);
+      expect(unread.checks.map((c) => c.name)).toEqual(none.checks.map((c) => c.name));
+      expect(unread.checks.length).toBeGreaterThan(0);
+    });
   });
 
   it("starts install apart from the server and shows its output", async () => {
@@ -331,6 +435,41 @@ describe("Improve: findings", () => {
       },
     ]);
     for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+  });
+
+  it("shows a finding a ticket took in with its ticket and no track, and leaves a fixed one out", async () => {
+    const s = await serve();
+    await s.registry.add(parseTicketRef("O/R#7"), new Date(0));
+    await store(s.stateDir, [
+      finding("N-aaaaaa", { taken: { ticket: "o/r#2", by: "m1", at: AT } }),
+      finding("N-bbbbbb", { fixed: { ticket: "o/r#2", pr: "o/r#9", at: AT } }),
+    ]);
+    const { findings } = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ id: "N-aaaaaa", taken: { ticket: "o/r#2" }, tracks: [] });
+    expect(findings[0]?.related).toEqual([
+      { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
+      { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+    ]);
+  });
+
+  it("counts the findings that expired in the last 30 days, and lists none of them", async () => {
+    const s = await serve();
+    const expired = (id: string, daysAgo: number) =>
+      finding(id, { seen: [{ at: "2026-10-01T12:00:00.000Z", session: "w1" }], expired: { at: new Date(new FakeClock().now() - daysAgo * 24 * 60 * 60_000).toISOString(), days: 30 } });
+    const view = async (findings: LoggedFinding[]) => {
+      await store(s.stateDir, findings);
+      return improveSchema.parse((await s.api("/api/improve")).body);
+    };
+    expect(await view([finding("N-aaaaaa"), expired("N-bbbbbb", 31)])).not.toHaveProperty("expired");
+    expect((await view([expired("N-bbbbbb", 30)])).expired).toEqual({ count: 1 });
+    const several = await view([finding("N-aaaaaa"), expired("N-bbbbbb", 1), expired("N-cccccc", 2)]);
+    expect(several.expired).toEqual({ count: 2 });
+    expect(several.findings.map((f) => f.id)).toEqual(["N-aaaaaa"]);
+    await writeFile(findingsFile(s.stateDir), "{ broken");
+    const broken = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(broken.findingsError).toBeDefined();
+    expect(broken).not.toHaveProperty("expired");
   });
 
   it("writes a hidden or bidi character in a finding as its escape", async () => {
@@ -474,6 +613,7 @@ describe("the config keys", () => {
     expect(byKey.get("watchdog.autoFix")).toMatchObject({ type: "boolean", set: false, value: "true" });
     expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });
     expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
+    expect(byKey.get("updates.channel")).toMatchObject({ type: "enum", group: "updates", choices: ["branch", "release"], default: '"branch"', signed: true });
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
     const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));
@@ -759,6 +899,15 @@ describe("the config keys", () => {
     expect(await settings.setConfig("runtimes.new", "null", "page")).toEqual({ value: undefined, command: "klyro config set runtimes.new null", removed: true });
   });
 
+  it("are changed at once without a wait at the lock, whose limit a slow disk could pass", async () => {
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    const settings = new SettingsService({ configFile: paths.configFile, logFile: join(paths.stateDir, "settings.log"), clock, registry: undefined as never });
+    await Promise.all([settings.setConfig("maxWorkingSessions", "7", "page"), settings.setConfig("runner.intervalMinutes", "20", "page")]);
+    expect(clock.sleeps).toEqual([]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toMatchObject({ maxWorkingSessions: 7, runner: { intervalMinutes: 20 } });
+  });
+
   it("marks the keys that weaken a safety check", () => {
     for (const key of [
       "remote.enabled",
@@ -925,6 +1074,17 @@ describe("the config keys", () => {
     const assertion = await s.sign(key, { kind: "config", key: "updates.auto", value: "true" });
     expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true", assertion })).status).toBe(200);
     expect(JSON.parse(await readFile(s.configFile, "utf8")).updates).toEqual({ intervalMinutes: 60, auto: true });
+  });
+
+  it("signs a change of what updates follow", async () => {
+    const s = await serve();
+    const change = { key: "updates.channel", value: "release" };
+    expect((await s.api("/api/admin/config", change)).status).toBe(409);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", change)).status).toBe(403);
+    const assertion = await s.sign(key, { kind: "config", ...change });
+    expect((await s.api("/api/admin/config", { ...change, assertion })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).updates).toEqual({ channel: "release" });
   });
 
   it("signs changing a provider key", async () => {
@@ -1733,4 +1893,35 @@ describe("owner ruling routes", () => {
     expect((await s.api("/api/memory/ruling/challenge", { repo: "o/r", text: "A ruling" })).status).toBe(409);
     await expect(readFile(copy, "utf8")).rejects.toThrow("ENOENT");
   });
+});
+
+it("shows a failed klyro verify of its own clone on Health and under what needs the owner", async () => {
+  const paths = await tempPaths();
+  const root = await tempDir();
+  const lock = "{}\n";
+  await writeFile(join(root, "package-lock.json"), lock);
+  await mkdir(paths.stateDir, { recursive: true });
+  const checks = [{ name: "dependencies", status: "fail", detail: "x" }, { name: "signatures", status: "pass", detail: "x" }];
+  await writeFile(join(paths.stateDir, "verify.json"), JSON.stringify({ at: "2026-12-26T09:30:00.000Z", root, lock: createHash("sha512").update(lock).digest("hex"), checks }));
+  const clock = new FakeClock();
+  const { run, calls } = fakeRunner(() => undefined);
+  const deps: ContextDeps = { env: {}, paths, run, root, clock, localFetch: async () => Promise.reject(new Error("off")) };
+  const { inbox, passkeys } = await createInbox(deps);
+  const views = createWebViews(deps, inbox);
+  const identity = new IdentityStore(paths.stateDir, clock);
+  const signInConfig = { signInOn: async () => false };
+  const server = await startInboxServer({
+    inbox, passkeys, clock, port: 0, views, settings: settingsService(deps), admin: createAdminService(deps, views, passkeys), log: () => {},
+    identity, signInConfig,
+    identityCodes: new EnrollmentStore(join(paths.stateDir, "identity", "enroll.json"), clock),
+    openSessions: new OpenSessions({ identity, signInConfig, clock }),
+  });
+  servers.push(server);
+  const get = async (path: string): Promise<unknown> => (await fetch(`http://localhost:${server.port}/api${path}`, { headers: { "X-Klyro": "1" } })).json();
+  const health = healthSchema.parse(await get("/health"));
+  const detail = "the run at 2026-12-26T09:30:00.000Z failed: dependencies";
+  expect(health.checks.find((check) => check.name === "verify")).toMatchObject({ status: "fail", detail, fixes: [{ kind: "command", command: "klyro verify" }] });
+  expect(health.checks.map((check) => check.name).filter((name) => name.startsWith("klyro"))).toEqual([]);
+  expect(nowSchema.parse(await get("/now")).needsYou).toContainEqual(expect.objectContaining({ kind: "health", text: `verify: ${detail}` }));
+  expect(calls.filter((call) => call.program === "npm" || call.args.includes("fetch"))).toEqual([]);
 });

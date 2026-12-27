@@ -22,13 +22,14 @@ describe("settings areas", () => {
     expect(areaOf("sessions.agentRuntimes.klyro-code-reviewer")).toBe("roles");
   });
 
-  it("holds exactly the twenty signed keys of Safety", () => {
+  it("holds exactly the twenty-one signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
       "sessions.sandbox.enabled",
       "sessions.sandbox.whenUnavailable",
       "sessions.sandbox.writable",
       "sessions.network.allow",
+      "sessions.network.egressProxy",
       "runtimes.claude-code.plugin",
       "runtimes.claude-code.permissionMode",
       "runtimes.claude-code.command",
@@ -50,7 +51,7 @@ describe("settings areas", () => {
     for (const key of safety) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
-  it("holds exactly the twenty-four keys of Housekeeping, the daily triage's last, five of them signed", () => {
+  it("holds exactly the twenty-five keys of Housekeeping, the daily triage's last, five of them signed", () => {
     const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
     expect(keysOf("housekeeping")).toEqual([
       "janitor.enabled",
@@ -59,11 +60,13 @@ describe("settings areas", () => {
       "janitor.disposableIgnored",
       "janitor.reportKeptAfterDays",
       "janitor.warnGb",
+      "janitor.findingDays",
       "memoryDigest.enabled",
       "memoryDigest.at",
       "memoryDigest.minActivity",
       "snapshots.dir",
       "snapshots.keepDays",
+      "updates.channel",
       "updates.auto",
       "updates.intervalMinutes",
       "watchdog.autoFix",
@@ -80,6 +83,7 @@ describe("settings areas", () => {
     ]);
     expect(keysOf("housekeeping").filter(configChangeSigned)).toEqual([
       "janitor.disposableIgnored",
+      "updates.channel",
       "updates.auto",
       "selfImprovement.fixes",
       "selfImprovement.repo",
@@ -94,8 +98,8 @@ describe("settings areas", () => {
     for (const key of [...keysOf("access"), ...keysOf("general")]) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
-  it("only shows these four, each in the group that names it", () => {
-    expect([...SHOWN_ONLY.keys()]).toEqual(["providers.codeHost", "providers.repoCodeHosts", "remote.enabled", "remote.login"]);
+  it("only shows these three, each in the group that names it", () => {
+    expect([...SHOWN_ONLY.keys()]).toEqual(["providers.codeHost", "remote.enabled", "remote.login"]);
     for (const group of [...ACCESS_GROUPS, ...GENERAL_GROUPS] as readonly SettingGroup[]) for (const key of Object.keys(group.shown ?? {})) expect(group.keys).toContain(key);
   });
 
@@ -121,7 +125,7 @@ describe("settings areas", () => {
 });
 
 describe("settingHref", () => {
-  it("names the setting and its scope, encoded, and Config file for a key with no area", () => {
+  it("names the setting and its scope, encoded, and General's part Config file for a key with no area", () => {
     expect(settingHref("track.autoMerge", "o/r#1")).toBe("/settings?setting=track.autoMerge&in=o%2Fr%231");
     expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
     expect(settingHref("runtimes.claude-code.plugin")).toBe("/settings?setting=runtimes.claude-code.plugin");

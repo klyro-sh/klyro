@@ -1,1 +1,1 @@
-{"at":"2026-12-10T12:00:00.000Z","by":"page","command":"klyro track set Zed/App#1 paused true"}
+{"at":"2026-12-10T12:00:00.000Z","by":"page","command":"klyro track set Zed/App#1 paused true","change":{"setting":"track.paused","track":"Zed/App#1","before":false,"after":true}}

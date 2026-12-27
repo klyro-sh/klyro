@@ -151,25 +151,27 @@ export class TrackRegistry {
     return true;
   }
 
-  /** Sets one switch. `value` is read as JSON (true, false, 3); exactly `default` removes the track's own value. */
-  setSwitch(ref: TicketRef, name: string, value: string): Promise<TrackSwitches> {
+  /** Sets one switch. `value` is read as JSON (true, false, 3); exactly `default` removes the track's own value. `before` is the switch's value in use until now. */
+  setSwitch(ref: TicketRef, name: string, value: string): Promise<{ switches: TrackSwitches; before: boolean | number }> {
     return this.locked(() => this.setSwitchLocked(ref, name, value));
   }
 
   /**
-   * Sets the track's short name and returns it as stored. An empty name
-   * removes it, so the derived one shows, and returns undefined.
+   * Sets the track's short name and returns it as stored, with the one it had
+   * before. An empty name removes it, so the derived one shows; undefined is no
+   * name of its own.
    */
-  async setName(ref: TicketRef, name: string): Promise<string | undefined> {
+  async setName(ref: TicketRef, name: string): Promise<{ name: string | undefined; before: string | undefined }> {
     const checked = checkTrackName(name);
     if (!checked.ok) throw new RegistryError(checked.why);
     return this.locked(async () => {
       const data = await this.read();
       const entry = needTrack(data, ref);
+      const before = entry.name;
       if (checked.name === "") delete entry.name;
       else entry.name = checked.name;
       await this.write(data);
-      return entry.name;
+      return { name: entry.name, before };
     });
   }
 
@@ -178,7 +180,7 @@ export class TrackRegistry {
     return withLock(`${this.file}.lock`, { clock: this.clock, waitMs: 30_000, retryMs: 50 }, fn);
   }
 
-  private async setSwitchLocked(ref: TicketRef, name: string, value: string): Promise<TrackSwitches> {
+  private async setSwitchLocked(ref: TicketRef, name: string, value: string): Promise<{ switches: TrackSwitches; before: boolean | number }> {
     if (!(SWITCH_NAMES as string[]).includes(name)) {
       throw new RegistryError(`"${name}" is not a track switch; use one of ${SWITCH_NAMES.join(", ")}`);
     }
@@ -189,9 +191,12 @@ export class TrackRegistry {
     else switches[name] = parseSwitch(value);
     const checked = storedSwitchesSchema.safeParse(switches);
     if (!checked.success) throw new RegistryError(`${name}: ${z.prettifyError(checked.error)}`);
+    // Read once, so both sides of the change are over the same gates.
+    const gates = await this.gates?.();
+    const before = withDefaults(entry.switches, gates).switches[name as SwitchName];
     entry.switches = checked.data;
     await this.write(data);
-    return withDefaults(checked.data, await this.gates?.()).switches;
+    return { switches: withDefaults(checked.data, gates).switches, before };
   }
 
   private async read(): Promise<RegistryFile> {

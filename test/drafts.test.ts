@@ -54,6 +54,7 @@ const EMPTY: DraftContent = {
   nonGoals: [],
   assumptions: [],
   repositories: [],
+  references: [],
   decisions: [],
   risks: [],
   openQuestions: [],
@@ -75,6 +76,7 @@ const FULL: DraftContent = {
   nonGoals: ["full-non-goal", "full-non-goal-2"],
   assumptions: ["full-assumption", "full-assumption-2"],
   repositories: ["full-owner/full-repo", "full-owner/full-repo-2"],
+  references: ["full-owner/full-reference", "full-owner/full-reference-2"],
   decisions: [{ decision: "full-decision", reason: "full-reason", alternatives: [{ option: "full-option", whyNot: "full-why-not" }] }],
   risks: [{ risk: "full-risk", mitigation: "full-mitigation" }],
   openQuestions: [{ question: "full-question", blocking: true }],
@@ -504,6 +506,8 @@ describe("a draft's content", () => {
     ["assumptions", 50, (n) => content({ assumptions: times(n, () => "t") })],
     ["assumptions.0", 1_000, (n) => content({ assumptions: [x(n)] })],
     ["repositories", 20, (n) => content({ repositories: times(n, (i) => `o/r${i}`) })],
+    ["references", 20, (n) => content({ references: times(n, (i) => `o/r${i}`) })],
+    ["references", 20, (n) => content({ repositories: times(12, (i) => `o/r${i}`), references: times(n - 12, (i) => `o/s${i}`) })],
     ["decisions", 50, (n) => content({ decisions: times(n, () => decision()) })],
     ["decisions.0.decision", 1_000, (n) => content({ decisions: [decision({ decision: x(n) })] })],
     ["decisions.0.reason", 1_000, (n) => content({ decisions: [decision({ reason: x(n) })] })],
@@ -601,6 +605,18 @@ describe("a draft's content", () => {
     for (const bad of [null, 5, "x", [], undefined]) expect(problems(bad)).toHaveLength(1);
   });
 
+  it("refuses a repository twice across both lists, a bad reference and no list of references, each at its field and without the value", () => {
+    const twice = "must not name a repository twice, in any letter case";
+    expect(problems(content({ references: ["owner/.."] }))).toEqual(["references.0: must be a repository as owner/repo"]);
+    expect(problems(content({ references: ["Owner/Repo", "owner/repo"] }))).toEqual([`references: ${twice}`]);
+    expect(problems(content({ repositories: ["Owner/Repo"], references: ["o/other", "owner/repo"] }))).toEqual(["references: must not name one of repositories, in any letter case"]);
+    // What is wrong within `repositories` alone is not said of the references too.
+    expect(problems(content({ repositories: ["Owner/Repo", "owner/repo"], references: ["o/other"] }))).toEqual([`repositories: ${twice}`]);
+    expect(problems(content({ repositories: times(21, (i) => `o/r${i}`), references: ["o/other"] })).map((p) => p.split(":")[0])).toEqual(["repositories"]);
+    const { references: _references, ...without } = EMPTY;
+    expect(problems(without).map((p) => p.split(":")[0])).toEqual(["references"]);
+  });
+
   it("leaves repeated ids, unknown ids and empty lists to the checks before a review", () => {
     expect(problems(EMPTY)).toEqual([]);
     expect(problems(content({ tickets: [ticket({ dependsOn: ["nowhere"], covers: ["nothing"] }), ticket()] }))).toEqual([]);
@@ -664,8 +680,10 @@ describe("draftMarkdown", () => {
     for (const s of [revision.draft, revision.hash, revision.at, "revision 1", "4711", "Blocking: yes"]) expect(outside.join("\n")).toContain(s);
     // Outside the blocks stand Klyro's words, ids, numbers and the revision's record only.
     expect(outside.join("\n")).not.toContain("full-");
-    for (const field of ["Title", "Objective", "Background", "Approach", "Requirements", "Non-goals", "Assumptions", "Repositories", "Decisions", "Risks", "Open questions", "Evidence", "Tickets"]) expect(outside).toContain(`## ${field}`);
-    expect((await print(EMPTY, "s", OWNER)).text).toContain("Author: the owner");
+    for (const field of ["Title", "Objective", "Background", "Approach", "Requirements", "Non-goals", "Assumptions", "Repositories", "Repositories only read", "Decisions", "Risks", "Open questions", "Evidence", "Tickets"]) expect(outside).toContain(`## ${field}`);
+    const empty = (await print(EMPTY, "s", OWNER)).text;
+    expect(empty).toContain("Author: the owner");
+    expect(empty).toContain("## Repositories only read\n\nNone.\n");
   });
 
   it("keeps a text that poses as Markdown in a block it cannot close, and shows hidden characters", async () => {
@@ -696,6 +714,7 @@ describe("draftDiff", () => {
     nonGoals: ["new"],
     assumptions: ["new"],
     repositories: ["new/new"],
+    references: ["new/read"],
     decisions: [{ ...FULL.decisions[0]!, alternatives: [{ option: "full-option", whyNot: "new" }] }],
     risks: [{ risk: "full-risk", mitigation: "new" }],
     openQuestions: [{ question: "full-question", blocking: false }],
@@ -713,6 +732,11 @@ describe("draftDiff", () => {
     }
     expect(draftDiff(FULL, { ...FULL, approach: "full-approach\nnew" })).toEqual(["approach", "- full-approach", "- full-approach-2", "+ full-approach", "+ new"]);
     expect(draftDiff(FULL, { ...FULL, nonGoals: ["full-non-goal", "new"] })).toEqual(["nonGoals", "- * full-non-goal-2", "+ * new"]);
+  });
+
+  it("shows a repository that moved from one list to the other", () => {
+    const [moved, ...kept] = FULL.references as [string, ...string[]];
+    expect(draftDiff(FULL, { ...FULL, repositories: [...FULL.repositories, moved], references: kept })).toEqual(["repositories", `+ * ${moved}`, "references", `- * ${moved}`]);
   });
 
   it("says when only a list's order changed, and when it changed too", () => {

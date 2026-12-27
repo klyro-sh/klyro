@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { LinkedPull } from "../codehost/codehost.js";
 import type { Inbox } from "../decisions/inbox.js";
-import type { Decision } from "../decisions/model.js";
+import { type Decision, isTriageQuestion } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef } from "../refs.js";
 import type { Ticket } from "../tickets/model.js";
@@ -99,11 +99,11 @@ export class MergeHoldKeeper {
     return undefined;
   }
 
-  /** The clerk's merge questions about this PR, at any head and in any status. */
+  /** The clerk's merge questions about this PR for its ticket, at any head and in any status; the triage's question about it is none of them. */
   async questions(pull: LinkedPull): Promise<Decision[]> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return [];
-    return (await inbox.store.list({ pr: formatChangeRef(pull.ref) })).filter(isClerkMergeQuestion);
+    return (await inbox.store.list({ pr: formatChangeRef(pull.ref) })).filter(isTicketMergeQuestion);
   }
 
   /**
@@ -133,9 +133,14 @@ export class MergeHoldKeeper {
   }
 }
 
-/** Whether the clerk asked this decision: may a PR merge? */
-export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
+/** Whether the clerk asked this decision: may a PR merge? Any PR, one of the triage too: a ticket's approval, hold or settings are read with `isTicketMergeQuestion`. */
+export function isAnyClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
+}
+
+/** Whether the clerk asked this decision about the PR of a ticket: the only merge questions whose answer approves or holds a ticket's merge. */
+export function isTicketMergeQuestion(decision: Pick<Decision, "posted">): boolean {
+  return isAnyClerkMergeQuestion(decision) && !isTriageQuestion(decision);
 }
 
 /** Whether GitHub's merge state lets the clerk merge this PR. */

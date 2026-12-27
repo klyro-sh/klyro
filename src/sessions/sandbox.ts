@@ -212,8 +212,12 @@ export const WORKER_DENY: readonly string[] = [
   "klyro decision *",
   "klyro finding dismiss*",
   "klyro finding promote*",
+  "klyro finding take*",
+  "klyro finding release*",
   "klyro passkey *",
   "klyro ticket *",
+  // Starting the triage and recording its pull requests are the owner's and the triage's.
+  "klyro triage*",
   "klyro session *",
   "klyro runner*",
   // The whole command: options before `accept` would slip past a narrower rule, and a worker needs neither.
@@ -231,6 +235,14 @@ export const WORKER_DENY: readonly string[] = [
   "klyro identity*",
   "*dist/bin.js identity*",
   "env * klyro identity*",
+  // The secret store is the owner's, in their own terminal.
+  "klyro secret*",
+  "*dist/bin.js secret*",
+  "env * klyro secret*",
+  // The Linear API key is the owner's, in their own terminal.
+  "klyro linear*",
+  "*dist/bin.js linear*",
+  "env * klyro linear*",
   // Claude Code runs the plugin's hooks itself, not through Bash: only a worker writing another session's activity matches.
   "klyro hook*",
 ];
@@ -296,6 +308,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...PROTECTED_WRITES.map(edit),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => edit(`${d}/overlaps.json`)),
+    // The triage's pull requests are recorded only through `klyro triage follow`, which checks each one.
+    ...states.map((d) => edit(`${d}/triage-changes.json`)),
     // The runner's waits change only through a runner run.
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.

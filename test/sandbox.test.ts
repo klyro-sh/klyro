@@ -102,6 +102,15 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("keeps every role's file tools from editing the triage's pull requests, by both names, and a worker from the triage's commands", () => {
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const worker = role === "worker";
+      const { deny } = buildSessionSettings({ ...base, role, sandbox: worker, failIfUnavailable: worker, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
+      expect(deny.filter((rule) => rule.includes("triage-changes"))).toEqual([base.stateDir.slice(1), "private/state"].map((dir) => `Edit(//${dir}/triage-changes.json)`));
+      expect(deny.includes("Bash(klyro triage*)")).toBe(worker);
+    }
+  });
+
   it("keeps every role's file tools from editing the repo memory, by both names, and leaves it readable", () => {
     const state = base.stateDir.slice(1);
     for (const role of ["manager", "worker", "triage"] as const) {
@@ -292,6 +301,8 @@ describe("buildSessionSettings", () => {
     // Nor promotes one: that writes the finding's text to GitHub.
     expect(WORKER_DENY).toContain("klyro finding promote*");
     expect(EXCLUDED_COMMANDS.some((c) => c.includes("finding promote"))).toBe(false);
+    // Nor links one to a ticket or releases it: its merge would close the finding.
+    for (const rule of ["klyro finding take*", "klyro finding release*"]) expect(WORKER_DENY).toContain(rule);
     // The whole overlaps command: options before `accept` would slip past a narrower rule.
     expect(WORKER_DENY).toContain("klyro overlaps*");
     // Asking for or revoking a standing folder-trust approval is the owner's and the manager's.

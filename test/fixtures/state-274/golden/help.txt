@@ -49,6 +49,10 @@ Commands:
   list [options] [repo]        Print open findings, of every repo or the one
                                named
   dismiss [options] <id>       Close a finding that needs no work
+  take <ticket> <id...>        Link findings to the ticket whose brief takes
+                               them in; its merge closes them
+  release <id>                 Remove a finding's link to its ticket, so it is
+                               open for others again
   promote [options] <id>       Turn a finding into a klyro:new ticket on a track
                                of its repo
   help [command]               display help for command

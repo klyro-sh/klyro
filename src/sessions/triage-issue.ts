@@ -16,7 +16,8 @@ import { MAX_WORKER_FILE_BYTES } from "./worker-self.js";
  * go to, for the triage session and the owner. That repo is usually public
  * and the owner's sign-in opens the issue, so the file must lie in the folder
  * the command runs in and be none a session may not read, and the text goes
- * through the checks of `klyro worker follow-up`.
+ * through the checks of `klyro worker follow-up`. The triage's issue gets the
+ * triage's label, for people to see; the owner's gets none.
  */
 
 const COMMAND = "klyro ticket issue";
@@ -63,11 +64,13 @@ async function readIssueFile(deps: TriageIssueDeps, file: string): Promise<strin
 export async function openTriageIssue(deps: TriageIssueDeps, input: { readonly title: string; readonly bodyFile: string }): Promise<string> {
   const title = checkPlainTitle(input.title);
   const text = checkIssueText(await readIssueFile(deps, input.bodyFile), input.bodyFile);
+  const byTriage = inSession(deps.env);
   return openIssueOnce(deps, {
     at: parseRepo(deps.repo),
     title,
     text,
     mark: issueMark("klyro:triage-issue", deps.repo.toLowerCase(), title, text),
-    origin: inSession(deps.env) ? FROM_TRIAGE : FROM_OWNER,
+    origin: byTriage ? FROM_TRIAGE : FROM_OWNER,
+    triage: byTriage,
   });
 }

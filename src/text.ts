@@ -20,6 +20,16 @@ export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** Replaces the credentials in every URL (`https://user:token@host`), so a remote URL with a token is never written. */
+export function redactUrl(text: string): string {
+  return text.replace(/:\/\/[^\s/@]+@/g, "://***@");
+}
+
+/** Paths on Klyro's machine stay there: an error sent over Tailscale names none. */
+export function withoutPaths(message: string): string {
+  return message.replace(/(?:~|\/(?:Users|home|private|var|tmp|root|opt))\/[^\s:'"`,)]*/g, "<path>");
+}
+
 /** Where a line ends, for any program that may show or read the text. */
 export const LINE_END = /\r\n|[\n\r\u2028\u2029]/;
 
@@ -92,4 +102,15 @@ export function anyOf(names: readonly string[], none: string): string {
   const last = names.at(-1);
   if (last === undefined) return none;
   return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
+}
+
+/** One word of a printed command: safe in the owner's shell, then safe on the terminal. */
+export function commandWord(word: string): string {
+  return safeText(shellQuote(word));
+}
+
+/** A command as Klyro prints it for the owner, with the variables it sets in front. */
+export function commandText(argv: readonly string[], env: Readonly<Record<string, string>> = {}): string {
+  const variables = Object.entries(env).map(([name, value]) => `${name}=${commandWord(value)}`);
+  return [...variables, ...argv.map(commandWord)].join(" ");
 }

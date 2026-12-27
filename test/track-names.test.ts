@@ -98,10 +98,10 @@ describe("tracks.json", () => {
     const w = await world();
     const ref = parseTicketRef("O/R#1");
     for (const empty of ["", "   "]) {
-      expect(await w.registry.setName(ref, " My   portal ")).toBe("My portal");
+      expect(await w.registry.setName(ref, " My   portal ")).toEqual({ name: "My portal", before: undefined });
       expect((await w.entry()).name).toBe("My portal");
       expect((await w.registry.get(ref))?.name).toBe("My portal");
-      expect(await w.registry.setName(ref, empty)).toBeUndefined();
+      expect(await w.registry.setName(ref, empty)).toEqual({ name: undefined, before: "My portal" });
       expect(await w.entry()).not.toHaveProperty("name");
       expect(await w.registry.get(ref)).not.toHaveProperty("name");
     }

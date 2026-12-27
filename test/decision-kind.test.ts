@@ -17,6 +17,7 @@ const mergeId = mergeQuestionId(pull);
 it.each([
   ["Merge", "the clerk's merge question", { id: mergeId, session: "clerk", kind: "approval" }],
   ["Merge", "one it asked again", { id: `${mergeId}-2`, session: "clerk", kind: "approval" }],
+  ["Merge", "its question about a pull request of the triage", { id: "merge-triage-7-x", session: "clerk", kind: "approval", pr: "acme/app#1", triage: true }],
   ["Folder trust", "a folder trust", { id: "trust-worker-7", session: "clerk", kind: "approval", askFirst: "trust-folder", trust: {} }],
   ["Folder trust", "a standing folder trust", { id: repoTrustDecisionId("acme/app"), session: "clerk", kind: "approval", askFirst: "loosen-access", repoTrust: {} }],
   ["Decision", "another session's, with an id like the clerk's", { id: mergeId, session: "klyro-manager-app", kind: "approval" }],

@@ -71,6 +71,7 @@ export function draftMarkdown(revision: DraftRevision): string {
     ...section("Non-goals", content.nonGoals, block),
     ...section("Assumptions", content.assumptions, block),
     ...section("Repositories", content.repositories, block),
+    ...section("Repositories only read", content.references, block),
     ...section("Decisions", content.decisions, (d, i) => [
       `### Decision ${i + 1}`,
       "",

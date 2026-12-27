@@ -6,6 +6,7 @@ import type { MemoryFactRow, MemoryView } from "../../src/web/shared-admin";
 import { App } from "./App";
 import { dayOf, fullDay } from "./day";
 import { factLine } from "./views/Memory";
+import { choose, chosen } from "./test-select";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -79,6 +80,10 @@ const rowOf = (id: string) => screen.getByText(id).closest("li") as HTMLElement;
 const groups = () => [...document.querySelectorAll("main h2")].map((h) => h.textContent);
 const idsIn = (group: string) => within(screen.getByRole("list", { name: group })).getAllByRole("listitem").map((li) => li.querySelector("dd code")?.textContent);
 const search = () => screen.getByLabelText<HTMLInputElement>("Search facts");
+const pickRepo = async (repo: string) => {
+  choose(screen.getByLabelText("Repo"), repo);
+  await act(async () => {});
+};
 const type = (text: string) => fireEvent.change(search(), { target: { value: text } });
 const enter = () => act(async () => void fireEvent.submit(search().form as HTMLFormElement));
 const addButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Add a ruling" });
@@ -143,7 +148,7 @@ describe("the Memory page", () => {
     await show(view([fact("M-000001")]));
     await screen.findByText("M-000001");
     routes["GET /api/memory?repo=a%2Fb"] = ok(view([fact("M-00000a")], { repo: "a/b" }));
-    await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "a/b" } }));
+    await pickRepo("a/b");
     expect(await screen.findByText("M-00000a")).toBeTruthy();
     expect(gets()).toContain("/api/memory?repo=a%2Fb");
     routes["GET /api/memory?repo=a%2Fb&words=zuke+test"] = ok(view([], { repo: "a/b" }));
@@ -167,7 +172,7 @@ describe("the Memory page", () => {
     await screen.findByText("M-000001");
     type(" run ");
     routes["GET /api/memory?repo=a%2Fb&words=run"] = ok(view([], { repo: "a/b" }));
-    await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "a/b" } }));
+    await pickRepo("a/b");
     expect(gets().at(-1)).toBe("/api/memory?repo=a%2Fb&words=run");
     type("zuke");
     routes["GET /api/memory?repo=a%2Fb&words=zuke&all=1"] = ok(view([], { repo: "a/b" }));
@@ -331,8 +336,8 @@ describe("the Memory page", () => {
     routes["GET /api/memory?repo=a%2Fb"] = other.answer;
     const disabled = () => ["Add a ruling", /^Make ruling/, /^Retire M/].map((name) => screen.getByRole<HTMLButtonElement>("button", { name }).disabled);
     expect(disabled()).toEqual([false, false, false]);
-    await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "a/b" } }));
-    expect(screen.getByLabelText<HTMLSelectElement>("Repo").value).toBe("a/b");
+    await pickRepo("a/b");
+    expect(chosen(screen.getByLabelText("Repo"))).toBe("a/b");
     expect(screen.getByText("M-000001")).toBeTruthy();
     expect(disabled()).toEqual([true, true, true]);
     await other.open();
@@ -477,7 +482,7 @@ describe("owner rulings on the Memory page", () => {
     routes["GET /api/memory?repo=a%2Fb"] = ok(view([fact("M-00000a")], { repo: "a/b" }));
     routes["POST /api/memory/ruling/challenge"] = ok({ options: { challenge: "abc" }, ruling: { ...ruling, repo: "a/b" } });
     openForm("for o/r");
-    await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "a/b" } }));
+    await pickRepo("a/b");
     await screen.findByText("M-00000a");
     expect(screen.queryByLabelText(FIELD)).toBeNull();
     openForm("for a/b");
@@ -489,11 +494,11 @@ describe("owner rulings on the Memory page", () => {
     await show(view([fact("M-000001")]));
     await screen.findByText("M-000001");
     routes["GET /api/memory?repo=a%2Fb"] = ok(view([fact("M-00000a")], { repo: "a/b" }));
-    const pickOther = () => act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "a/b" } }));
+    const pickOther = () => pickRepo("a/b");
     const makeRuling = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Make ruling M-000001" })));
     const thereAndBack = async () => {
       await pickOther();
-      await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "o/r" } }));
+      await pickRepo("o/r");
       await screen.findByText("M-000001");
     };
     // Opened again: the answer belongs to the form that closed, not to the new one.
@@ -513,7 +518,7 @@ describe("owner rulings on the Memory page", () => {
       [viaForm, reopen],
     ] as const) {
       routes["GET /api/memory?repo=o%2Fr"] = ok(view([fact("M-000001")]));
-      await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "o/r" } }));
+      await pickRepo("o/r");
       await screen.findByText("M-000001");
       const late = gate(ok({ options: { challenge: "abc" }, ruling }));
       routes["POST /api/memory/ruling/challenge"] = late.answer;

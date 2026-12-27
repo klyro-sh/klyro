@@ -9,6 +9,9 @@ export const DECISION_ANSWER_OWNER_ONLY = "Only the owner answers decisions, in 
 export const GATE_OWNER_ONLY = "Only the owner changes a gate, in a terminal or on the Settings page; a Klyro session never does.";
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
+export const SECRET_OWNER_ONLY = "Only the owner stores, lists and removes secrets, in a terminal; a Klyro session never does.";
+export const LINEAR_KEY_OWNER_ONLY = "Only the owner checks, sets or removes the Linear API key, in a terminal; a Klyro session never does.";
+export const RUNTIME_SIGN_IN_OWNER_ONLY = "Only the owner signs an AI runtime in, in a terminal on Klyro's machine; a Klyro session or a script never does.";
 export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager closes a ticket; no other Klyro session does.";
 export const TICKET_BLOCK_MANAGER_ONLY = "Only the owner or a track's manager makes one ticket block another; no other Klyro session does.";
 export const TICKET_ISSUE_TRIAGE_ONLY =
@@ -16,12 +19,16 @@ export const TICKET_ISSUE_TRIAGE_ONLY =
 /** Follows a refusal of a session that says it manages the track, when its launch record does not bear that out: a manager an older Klyro started lacks the folders there. */
 export const MANAGER_NOT_CONFIRMED =
   "This session says it is that manager, but Klyro's record of its start does not confirm it, as for a manager that an older Klyro started. Ask the owner to stop this session and start it again.";
+export const TRIAGE_FOLLOW_TRIAGE_ONLY = "Only the owner or the triage records a pull request as the triage's; no other Klyro session does.";
+export const CHECK_CHANGE_TRIAGE_ONLY =
+  "Only the owner or the triage names a pull request with `klyro check --change`; no other Klyro session does. A worker runs `klyro check` in its ticket's worktree, without --change.";
 export const ASK_AGAIN_MANAGER_ONLY = "Only the owner or the track's manager asks again about a held finding; no other Klyro session does.";
 export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager makes a checkout for a brief; no other Klyro session does.";
 
 export const TICKET_TEXT_MANAGER_ONLY = "Only the owner, a track's manager or the triage runs `klyro ticket text`; no other Klyro session does. A worker reads an issue with `klyro worker issue`.";
 export const REPO_CHANGES_MANAGER_ONLY =
   "Only the owner, a track's manager or the triage lists a repo's open changes; no other Klyro session does. `klyro change list <ticket>` prints the changes that close a ticket.";
+export const EGRESS_KLYRO_ONLY = "Klyro runs the egress proxy itself; a session never starts it.";
 
 /** Whether a command runs inside a Klyro session. An empty value counts as set: a session never unsets its way past this. */
 export function inSession(env: Env): boolean {
@@ -38,8 +45,20 @@ export function refuseInSession(env: Env, reason: string, ...allowed: readonly R
   if (inSession(env) && !allowed.some((role) => role === env.KLYRO_ROLE)) throw new Refusal(reason);
 }
 
-/** Refuses a command unless the owner types it: outside every Klyro session, and in a terminal, never from a script. */
-export function refuseUnlessOwnerTypes(deps: { readonly env: Env; readonly isTerminal?: (() => boolean) | undefined }, reason: string): void {
+type TypedDeps = { readonly env: Env; readonly isTerminal?: (() => boolean) | undefined };
+
+/** Whether standard input and output are both terminals. */
+function atBothTerminals(deps: TypedDeps): boolean {
+  return (deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))();
+}
+
+/** Whether the owner types this command: outside every Klyro session, and in a terminal, never from a script. */
+export function ownerTypes(deps: TypedDeps): boolean {
+  return !inSession(deps.env) && atBothTerminals(deps);
+}
+
+/** Refuses a command unless the owner types it, as `ownerTypes` says. */
+export function refuseUnlessOwnerTypes(deps: TypedDeps, reason: string): void {
   refuseInSession(deps.env, reason);
-  if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(reason);
+  if (!atBothTerminals(deps)) throw new Refusal(reason);
 }

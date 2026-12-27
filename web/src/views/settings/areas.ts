@@ -24,7 +24,7 @@ export const RUNTIMES_GROUP = "Runtimes";
 
 /** The Safety section's keys, in the groups it shows them in. */
 export const SAFETY_GROUPS = [
-  { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
+  { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow", "sessions.network.egressProxy"] },
   { title: RUNTIMES_GROUP, keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
   {
     title: "What Klyro asks you first",
@@ -35,10 +35,10 @@ export const SAFETY_GROUPS = [
 
 /** The Housekeeping section's keys: what Klyro cleans, keeps, updates and watches on its own, and what the daily triage does with logged friction. */
 export const HOUSEKEEPING_GROUPS = [
-  { title: "Janitor", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb"] },
+  { title: "Janitor", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb", "janitor.findingDays"] },
   { title: "Memory digest", keys: ["memoryDigest.enabled", "memoryDigest.at", "memoryDigest.minActivity"] },
   { title: "Snapshots", keys: ["snapshots.dir", "snapshots.keepDays"] },
-  { title: "Updates", keys: ["updates.auto", "updates.intervalMinutes"] },
+  { title: "Updates", keys: ["updates.channel", "updates.auto", "updates.intervalMinutes"] },
   { title: "Stalled sessions", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
   { title: "GitHub reads", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },
   { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"] },
@@ -63,7 +63,6 @@ const PROVIDERS_SHOWN = {
     // A saved value that is not the one choice keeps its control, so that it can be reset.
     when: ({ choices, value }) => choices?.length === 1 && value === JSON.stringify(choices[0]),
   },
-  "providers.repoCodeHosts": { how: () => "Change the whole list in a terminal on Klyro's Mac:", command: '{"<owner/repo>":"<code host>"}' },
 } as const satisfies Readonly<Record<string, ShownOnly>>;
 
 /** The groups of Access, below its cards: remote access, and the two pages' own port and sign-in. */
@@ -110,13 +109,13 @@ export const AREAS = [
   { id: "access", label: "Access", holds: "Passkey, remote access, signed-in devices", groups: ACCESS_GROUPS, keys: keysOf(ACCESS_GROUPS) },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; holds: string; keys: readonly string[]; groups?: readonly SettingGroup[] }>;
 
-/** The section a key with no row leads to. */
-export const CONFIG_FILE = "Config file";
+/** The part at the end of General that a key with no row leads to, and the `?section=` that opens it. */
+export const CONFIG_FILE_PART = "config-file";
+export const CONFIG_FILE_ADDRESS = "advanced";
 
 /** The page shows one section at a time, under its tab or on a phone as a screen of its own, named in its address (`?section=`, or by the setting `?setting=` names). */
 export const SECTIONS = [
   ...AREAS.map(({ id, label, holds }) => ({ id, label, holds })),
-  { id: "advanced", label: CONFIG_FILE, holds: "The file as Klyro reads it" },
   { id: "history", label: "History", holds: "What changed, and from where" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
@@ -134,7 +133,7 @@ export function shownOnly(field: ConfigField): ShownOnly | undefined {
   return shown?.when === undefined || shown.when(field) ? shown : undefined;
 }
 
-/** Every config key with no row on the page, and how each is changed: Config file lists them. */
+/** Every config key with no row on the page, and how each is changed: the config file part of General lists them. */
 export const WITHOUT_ROW: Readonly<Record<string, ShownOnly>> = {
   runtimes: {
     how: () => "Safety has a row for each setting of each runtime, and adds and removes a runtime. To set them all at once, run this in a terminal on Klyro's Mac:",
@@ -152,15 +151,21 @@ export function namesRuntime(key: string): boolean {
   return /(?:^defaultRuntime|\.runtime|\.blindPickRuntime|\.agentRuntimes\.[^.]+)$/.test(key);
 }
 
+/** The section with the config file part, which lists the keys with no row. */
+export const CONFIG_FILE_SECTION: AreaId = "general";
+
 /** The area a setting belongs to, or undefined when no area on this page shows it. */
 export function areaOf(key: string): AreaId | undefined {
   if (ofOtherRuntime(key)) return "safety";
   return AREAS.find((area) => (area.keys as readonly string[]).includes(key))?.id;
 }
 
-/** A setting's own address, or Config file for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
+/** The name of the section a setting's address opens. */
+export const sectionLabelOf = (key: string): string | undefined => AREAS.find((area) => area.id === (areaOf(key) ?? CONFIG_FILE_SECTION))?.label;
+
+/** A setting's own address, or that of General's config file part for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
 export function settingHref(key: string, scope?: string): string {
-  if (areaOf(key) === undefined) return sectionHref("advanced");
+  if (areaOf(key) === undefined) return sectionHref(CONFIG_FILE_ADDRESS);
   return `/settings?setting=${encodeURIComponent(key)}${scope === undefined ? "" : `&in=${encodeURIComponent(scope)}`}`;
 }
 

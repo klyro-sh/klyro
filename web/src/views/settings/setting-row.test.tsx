@@ -6,6 +6,7 @@ import type { RolesView, SettingsView } from "../../../../src/web/shared";
 import { RUNTIME_SETTINGS, settingHelp, SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at } from "../../test-fetch";
+import { fill } from "../../test-select";
 import { settingLabel, splitHelp } from "./SettingRow";
 import { saveKey } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
@@ -18,7 +19,7 @@ const MERGE = "track.autoMerge";
 const GATE = "gates.autoMerge";
 const WORKERS = "maxWorkingSessions";
 const sentence = (key: string) => splitHelp(settingHelp(key)!.what)[0];
-const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const type = (label: string, value: string) => fill(screen.getByLabelText(label), value);
 const posted = () => server.calls.filter((c) => c.body !== undefined);
 const roles: RolesView = { roles: helperRoles(), maxAdditions: 4000, passkey: true };
 
@@ -96,7 +97,7 @@ describe("what shows without a press", () => {
   it("is the text of a value that is a choice, on a row that only shows it", async () => {
     await reopen("/settings?section=safety", { remote: true });
     const key = "sessions.sandbox.whenUnavailable";
-    expect(rowOf(key).querySelector("select")).toBeNull();
+    expect(rowOf(key).querySelector(".k-select")).toBeNull();
     expect(outside(rowOf(key))).toContain(SETTINGS_HELP[key]!.options!.find((o) => o.value === "refuse")!.text);
   });
 
@@ -168,7 +169,7 @@ describe("the descriptions and names of controls", () => {
   it.each([["sessions.sandbox.writable", "safety"], ["providers.linear", "general"]])("describe the group of %s with its sentence, and none of its fields", async (key, section) => {
     await server.open(`/settings?section=${section}`);
     expect(describedBy(within(rowOf(key)).getByRole("group", { name: settingLabel(key) }))[0]).toBe(sentence(key));
-    const fields = [...rowOf(key).querySelectorAll("input, select")];
+    const fields = [...rowOf(key).querySelectorAll("input, .k-select")];
     expect(fields.length).toBeGreaterThan(0);
     for (const field of fields) expect(describedBy(field)).not.toContain(sentence(key));
   });

@@ -24,7 +24,7 @@ import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES, type TrackEntry } from "../src/tracks/registry.js";
 import type { TrackService } from "../src/tracks/service.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTriageDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const RLO = "\u202e";
@@ -294,6 +294,26 @@ describe("the MCP server's tools", () => {
     const text = JSON.stringify(result);
     for (const secret of ["cred-secret-id", "nonce-secret", "assertion-secret"]) expect(text).not.toContain(secret);
     for (const key of ["credentialId", "assertion", "digest", "rawPosted"]) expect(text).not.toContain(`"${key}"`);
+  });
+
+  it("answers for a question about a pull request of the triage in the shape of any other, with its ref as the track", async () => {
+    const store = new DecisionStore({ dir: join(await tempDir(), "decisions"), clock: new FakeClock() });
+    const { decision: triage } = await store.post(sampleTriageDecision());
+    const { decision: plain } = await store.post(sampleDecision({ id: "plain", ticket: undefined }));
+    const client = await connect(fakes({ store, views: { [triage.posted.id]: view(triage), plain: view(plain) } }).services);
+    const shown = async (id: string) => (await call(client, "decision_show", { id })).structuredContent as Record<string, unknown>;
+    expect(await shown(triage.posted.id)).toMatchObject({ track: "o/r#10", ticket: null });
+    expect(Object.keys(await shown(triage.posted.id))).toEqual(Object.keys(await shown("plain")));
+    expect((await call(client, "decisions_list", {})).structuredContent?.decisions).toContainEqual({
+      id: triage.posted.id,
+      status: "open",
+      question: "Merge o/r#10 of the triage?",
+      track: "o/r#10",
+      ticket: null,
+      postedAt: triage.postedAt,
+      answered: null,
+      acted: false,
+    });
   });
 
   it("decisions_list filters as `klyro decision list` does, over a real store", async () => {

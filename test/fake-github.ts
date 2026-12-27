@@ -99,7 +99,9 @@ export interface FakePull {
   checkSuitesTotal?: number;
   /** The repo (`owner/repo`) the head branch is in; the PR's own when missing, null when GitHub no longer has it. */
   headRepo?: string | null;
-  /** Its author's account is deleted, for the REST list and create answers. */
+  /** Its labels; none when missing. */
+  labels?: string[];
+  /** Its author's account is deleted, for the REST list, read and create answers. */
   authorGone?: boolean;
   /** ISO time GitHub gives as `created_at`; the fake's `now` when missing. */
   createdAt?: string;
@@ -304,6 +306,8 @@ export class FakeGitHub {
    * does not retry: a 500 would be retried with real waits.
    */
   failAddLabels = false;
+  /** When true, an issue is opened without the labels asked for, and with no error, as GitHub does for a sign-in that cannot push. */
+  dropNewLabels = false;
   /** When true, making an issue a sub-issue fails as GitHub does at its limit of sub-issues per parent. */
   subIssueLimit = false;
   /** The owner's Klyro GitHub App: its installation id and the token it hands out. */
@@ -1258,16 +1262,16 @@ export class FakeGitHub {
       if (pull === undefined) return json(404, { message: "Not Found" });
       if (method === "PATCH" && typeof body?.body === "string") pull.body = body.body;
       if (method === "PATCH" && typeof body?.title === "string") pull.title = body.title;
-      return json(200, { number: pull.number, node_id: FakeGitHub.nodeIdOf(pull), draft: pull.isDraft, title: pull.title, body: pull.body, state: pull.state === "OPEN" ? "open" : "closed", merged: pull.state === "MERGED", head: { sha: pull.headRefOid }, base: { ref: pull.baseRefName } });
+      return json(200, { ...this.restPull(pull), node_id: FakeGitHub.nodeIdOf(pull), body: pull.body, merged: pull.state === "MERGED", labels: (pull.labels ?? []).map((name) => ({ name })) });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues$/.exec(path);
     if (m && method === "POST") {
       const repo = `${m[1]}/${m[2]}`;
       for (const name of (body?.labels as string[]) ?? []) if (!this.labelsOf(repo).has(name)) return json(422, { message: `label ${name} does not exist` });
       const number = Math.max(0, ...[...this.issues.values()].filter((i) => `${i.owner}/${i.repo}`.toLowerCase() === repo.toLowerCase()).map((i) => i.number)) + 1;
-      const issue = this.addIssue(`${repo}#${number}`, { title: String(body?.title), body: String(body?.body ?? ""), labels: [...((body?.labels as string[]) ?? [])], author: this.viewer });
+      const issue = this.addIssue(`${repo}#${number}`, { title: String(body?.title), body: String(body?.body ?? ""), labels: this.dropNewLabels ? [] : [...((body?.labels as string[]) ?? [])], author: this.viewer });
       this.created += 1;
-      return json(201, { id: FakeGitHub.idOf(issue), number, html_url: htmlUrl(issue) });
+      return json(201, { id: FakeGitHub.idOf(issue), number, html_url: htmlUrl(issue), labels: issue.labels.map((name) => ({ name })) });
     }
     if (m && method === "GET") {
       // Pull requests are issues too in this list, as on GitHub, with `pull_request` set.
@@ -1378,7 +1382,11 @@ export class FakeGitHub {
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(path);
     if (m) {
-      const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
+      const wanted = `${m[1]}/${m[2]}#${m[3]}`.toLowerCase();
+      // A pull request is an issue too on this route.
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === wanted);
+      if (pull !== undefined) pull.labels ??= [];
+      const issue = (pull as (FakePull & { labels: string[] }) | undefined) ?? this.issues.get(wanted);
       if (issue === undefined) return json(404, { message: "Not Found" });
       const asLabels = () => issue.labels.map((name) => ({ name }));
       if (method === "GET") return json(200, asLabels());

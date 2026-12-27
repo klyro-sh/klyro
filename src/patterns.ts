@@ -31,3 +31,6 @@ const LOCAL_ADDRESS = /^http:\/\/(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}\/v1$/;
 export function isLocalAddress(text: string): boolean {
   return LOCAL_ADDRESS.test(text) && URL.canParse(text);
 }
+
+/** A host a session may reach: an entry of `sessions.network.allow` and of an egress proxy's list, `*.` for subdomains and `:port` for one port. */
+export const HOST_ENTRY = /^(\*\.)?[A-Za-z0-9.-]+(:\d+)?$/;

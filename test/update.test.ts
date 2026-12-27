@@ -2,12 +2,14 @@ import { existsSync } from "node:fs";
 import type * as fsp from "node:fs/promises";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runProcess, type RunResult } from "../src/exec.js";
 import { PREVIOUS_DIR, readBuildStamp, runUpdate, STAGING_DIR, UpdateError, type UpdateDeps } from "../src/update.js";
 import { buildProgram } from "../src/cli.js";
 import { readUpdateStatus } from "../src/updates.js";
+import { FakeTerminal } from "./fake-terminal.js";
 import { tempDir, tempPaths } from "./helpers.js";
+import { channelPaths, installed, releaseWorld, type ReleaseWorld, type Repos, git as gitIn, updateCli } from "./release-world.js";
 
 /** A fault armed by one test: when set, chmod rejects with it instead of running. */
 const fault = vi.hoisted(() => ({ chmod: undefined as Error | undefined }));
@@ -91,6 +93,7 @@ describe("klyro update", () => {
     return {
       root,
       run: runProcess,
+      channel: "branch",
       out: (line) => lines.push(line),
       build: async (dir) => {
         builds += 1;
@@ -192,6 +195,18 @@ describe("klyro update", () => {
     await git(root, "commit", "--quiet", "-am", "local");
     await expect(runUpdate(deps())).rejects.toThrow(/has commits origin\/main does not/);
     expect(builds).toBe(0);
+  });
+
+  it.each([
+    [128, "fatal: bad object\nmore\n", "git rev-parse failed: fatal: bad object"],
+    [124, "git: timed out after 1 ms", "git rev-parse did not run: git: timed out after 1 ms"],
+  ])("stops with git's error line and builds nothing when the read of the target gives code %i", async (code, stderr, message) => {
+    await pushNewCommit();
+    const run: UpdateDeps["run"] = async (program, args, options) =>
+      args.includes("@{u}^{commit}") ? { code, stdout: "", stderr } : runProcess(program, args, options);
+    await expect(runUpdate(deps({ run }))).rejects.toThrow(new UpdateError(message, { stop: "unavailable" }));
+    expect(builds).toBe(0);
+    expectUnchanged();
   });
 
   it("changes nothing when the build fails", async () => {
@@ -421,5 +436,138 @@ describe("klyro update command", () => {
     });
     expect(result.failed).toBe(true);
     expect(result.out).toMatch(/^klyro update: another klyro \(pid \d+\) still holds .*update\.lock/);
+  });
+});
+
+describe("klyro update on the channel release", () => {
+  let w: ReleaseWorld;
+  beforeAll(async () => {
+    w = await releaseWorld();
+  });
+  afterAll(() => w.end());
+  const short = (commit: string) => commit.slice(0, 7);
+  /** The lines printed before the build started. */
+  const beforeBuild = (out: string) => out.slice(0, out.indexOf("<building>"));
+
+  it("builds the newest signed release and not the branch's later commit, and says who signed it first", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const paths = await channelPaths("release");
+    const run = await updateCli(root, paths);
+    expect(run).toMatchObject({ builds: 1, failed: false });
+    for (const part of ["v0.2.0", w.commits.next, "owner", w.alice.fingerprint]) expect(beforeBuild(run.out)).toContain(part);
+    expect(run.out).toContain(`updated ${short(w.commits.mid)} to v0.2.0 (${short(w.commits.next)})`);
+    expect((await installed(root))[0]).toBe(w.commits.next);
+    expect(await readUpdateStatus(paths.stateDir)).toMatchObject({ state: "succeeded", from: w.commits.mid, to: w.commits.next, tag: "v0.2.0" });
+  });
+
+  it.each<[string, RegExp, (r: Repos) => Promise<unknown>, string?]>([
+    ["an unsigned newest tag", /it is not signed/, ({ remote }) => gitIn(remote, "tag", "-a", "-m", "m", "v0.3.0", w.commits.top)],
+    ["a tag by an unlisted key", /does not list/, ({ remote }) => w.sign(remote, "v0.3.0", w.commits.top, w.bob)],
+    ["a rejected tag", /in this clone differs from the remote's/, async ({ root, remote }) => { await w.sign(root, "v0.2.0", w.commits.next); await w.sign(remote, "v0.2.0", w.commits.top); }],
+    ["no connection", /Could not resolve host/, async () => {}, "fetch"],
+    ["no ssh-keygen", /needs git 2\.34\+/, async () => {}, "ssh-keygen"],
+  ])("changes nothing with %s", async (_name, says, prepare, broken) => {
+    const repos = await w.make();
+    await w.sign(repos.remote, "v0.2.0", w.commits.next);
+    await prepare(repos);
+    const before = await installed(repos.root);
+    const answer = (program: string, args: readonly string[]) =>
+      broken !== undefined && (program === broken || args.includes(broken)) ? { code: broken === "fetch" ? 128 : 127, stdout: "", stderr: broken === "fetch" ? "fatal: Could not resolve host: example.com" : "not found" } : undefined;
+    const run = await updateCli(repos.root, await channelPaths("release"), [], { answer });
+    expect(run.out).toMatch(says);
+    expect(run).toMatchObject({ builds: 0, failed: true });
+    expect(await installed(repos.root)).toEqual(before);
+  });
+
+  it("changes nothing without a newer release, but rebuilds a stale build and with --force", async () => {
+    const { root } = await w.make();
+    const paths = await channelPaths("release");
+    expect(await updateCli(root, paths)).toMatchObject({ builds: 0, failed: false, out: expect.stringContaining("no signed release newer than") as string });
+    expect(await updateCli(root, paths, ["--force"])).toMatchObject({ builds: 1, failed: false, out: expect.stringContaining(`rebuilt ${short(w.commits.mid)}`) as string });
+    await writeFile(join(root, "dist", "build.json"), JSON.stringify({ commit: "0".repeat(40), dirty: false }));
+    expect(await updateCli(root, paths)).toMatchObject({ builds: 1, failed: false });
+    expect((await installed(root))[0]).toBe(w.commits.mid);
+  }, 60_000);
+
+  it("trusts the keys of a first release only for the owner at a terminal", async () => {
+    const { remote, root } = await w.make(w.commits.bare);
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const paths = await channelPaths("release");
+    const before = await installed(root);
+    const refused = [
+      await updateCli(root, paths, ["--from-page"], { isTerminal: true }),
+      await updateCli(root, paths, ["--auto", w.commits.next], { isTerminal: true }),
+      await updateCli(root, paths, [], { isTerminal: true, env: { KLYRO_SESSION: "klyro-worker-x" } }),
+      await updateCli(root, paths, [], { isTerminal: false }),
+    ];
+    for (const run of refused) {
+      expect(run.out).toContain("run `klyro update` in a terminal");
+      expect(run.builds).toBe(0);
+    }
+    expect(await installed(root)).toEqual(before);
+    const shown = [`owner ssh-ed25519 ${w.alice.fingerprint}`, "release v0.2.0", w.commits.next, "gave you another way", "[y/N] "];
+    const inOrder = (out: string) => shown.map((text) => out.indexOf(text));
+    const files = ["status.json", "update.log"].map((name) => join(paths.stateDir, "update", name));
+    for (const file of files) await writeFile(file, "of the last run");
+    const no: readonly (readonly [string, string[], (terminal: FakeTerminal) => void])[] = [
+      ["no", [], (terminal) => void terminal.write("n\r")],
+      ["Enter, with --force", ["--force"], (terminal) => void terminal.write("\r")],
+      ["Ctrl-C", [], (terminal) => void terminal.write("\u0003")],
+      ["the end of input", [], (terminal) => void terminal.end()],
+    ];
+    for (const [name, args, type] of no) {
+      const run = await updateCli(root, paths, args, {
+        isTerminal: true,
+        terminal: () => {
+          const terminal = new FakeTerminal();
+          setImmediate(() => type(terminal));
+          return terminal;
+        },
+      });
+      expect(run, name).toMatchObject({ builds: 0, failed: true });
+      expect(inOrder(run.out), name).toEqual(inOrder(run.out).toSorted((a, b) => a - b));
+      expect(inOrder(run.out), name).not.toContain(-1);
+      expect(run.out.trimEnd().split("\n").at(-1), name).toBe("klyro update: the keys were not trusted, so nothing changed");
+      expect(await installed(root), name).toEqual(before);
+      expect(await Promise.all(files.map((file) => readFile(file, "utf8"))), name).toEqual(["of the last run", "of the last run"]);
+    }
+
+    // It installs the commit it showed, wherever the refs point by the time of the answer.
+    const run = await updateCli(root, paths, [], {
+      isTerminal: true,
+      terminal: () => {
+        const terminal = new FakeTerminal();
+        void (async () => {
+          await gitIn(root, "tag", "-d", "v0.2.0");
+          await gitIn(root, "update-ref", "refs/remotes/origin/main", w.commits.bare);
+          terminal.write("y\r");
+        })();
+        return terminal;
+      },
+    });
+    expect(run).toMatchObject({ builds: 1, failed: false });
+    expect(beforeBuild(run.out)).toContain("Trust these keys and install this release?");
+    expect((await installed(root))[0]).toBe(w.commits.next);
+    expect(JSON.parse(await readFile(files[0] ?? "", "utf8"))).toMatchObject({ state: "succeeded", by: "cli", tag: "v0.2.0" });
+    expect(await readFile(files[1] ?? "", "utf8")).toContain(w.alice.fingerprint);
+  }, 60_000);
+
+  it("asks nothing at a terminal when the installed version lists the key", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    // Without a terminal to ask on, a question fails the run.
+    expect(await updateCli(root, await channelPaths("release"), [], { isTerminal: true })).toMatchObject({ builds: 1, failed: false });
+    expect((await installed(root))[0]).toBe(w.commits.next);
+  }, 60_000);
+
+  it("follows releases when the config cannot be read, and says so", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const paths = await channelPaths("branch");
+    await writeFile(paths.configFile, "{ not json");
+    const run = await updateCli(root, paths);
+    expect(run.out).toMatch(/the config cannot be read, so this update follows signed releases .*; repair .*config\.json/);
+    expect((await installed(root))[0]).toBe(w.commits.next);
   });
 });

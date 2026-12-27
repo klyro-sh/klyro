@@ -1,5 +1,5 @@
 import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
-import { isClerkMergeQuestion } from "../pipeline/clerk.js";
+import { isAnyClerkMergeQuestion } from "../pipeline/clerk.js";
 
 /**
  * Starts a clerk run when the owner answers the clerk's merge question, a
@@ -27,7 +27,7 @@ export function clerkAfterMergeAnswer(run: () => Promise<unknown>, log: (line: s
     }
   };
   return (decision) => {
-    if (!isClerkMergeQuestion(decision) && !isTrustDecision(decision) && !isClerkFindingQuestion(decision) && !isClerkCloseQuestion(decision)) return;
+    if (!isAnyClerkMergeQuestion(decision) && !isTrustDecision(decision) && !isClerkFindingQuestion(decision) && !isClerkCloseQuestion(decision)) return;
     if (running) again = true;
     else void start();
   };

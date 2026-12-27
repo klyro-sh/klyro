@@ -193,7 +193,7 @@ function labelOf(view: DecisionViewJson, id: string | undefined): string | undef
   return view.decision.posted.options.find((o) => o.id === id)?.label ?? id;
 }
 
-/** What the decision is about: its kind, and the Related bar, which names the track, ticket and PR. Without the bar, this line does. */
+/** What the decision is about: its kind, and the Related bar, which names the track (or the triage), ticket and PR. Without the bar, this line does. */
 function About({ view }: { view: DecisionViewJson }) {
   const p = view.decision.posted;
   const { nameOf } = useTrackNames();
@@ -205,9 +205,13 @@ function About({ view }: { view: DecisionViewJson }) {
         {!related && (
           <>
             {" · "}
-            <span className="inbox-track" title={p.track}>
-              {nameOf(p.track)}
-            </span>
+            {p.triage === true ? (
+              "Triage"
+            ) : (
+              <span className="inbox-track" title={p.track}>
+                {nameOf(p.track)}
+              </span>
+            )}
             {p.ticket !== undefined && ` · ${p.ticket}`}
             {p.pr !== undefined && ` · PR ${p.pr}`}
           </>

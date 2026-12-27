@@ -49,7 +49,7 @@ async function world(options: Options = {}) {
   await writeFile(paths.configFile, options.config ?? JSON.stringify({ selfImprovement: { repo: "O/Klyro" } }));
   const env = Object.fromEntries(Object.entries({ GITHUB_TOKEN: TOKEN, ...IN_TRIAGE, ...options.env }).filter((e): e is [string, string] => e[1] !== undefined));
   /** Answers in place of the fake, by the kind of request. */
-  const answers: { create?: Answer | undefined; list?: Answer | undefined; owner?: Answer | undefined } = {};
+  const answers: { create?: Answer | undefined; list?: Answer | undefined; owner?: Answer | undefined; label?: Answer | undefined } = {};
   let creates = 0;
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
@@ -59,6 +59,7 @@ async function world(options: Options = {}) {
       if (init?.method === "POST") creates += 1;
       answer = init?.method === "POST" ? answers.create : answers.list;
     } else if (path === "/graphql") answer = answers.owner;
+    else if (path === "/repos/O/Klyro/labels") answer = answers.label;
     return answer === undefined ? pass() : answer(pass);
   }) as typeof globalThis.fetch;
   const runner = fakeRunner(() => undefined);
@@ -100,7 +101,8 @@ async function failure(run: Promise<unknown>): Promise<string> {
   return (error as Error).message;
 }
 
-const opened = (n: number) => `Opened O/Klyro#${n}: https://github.com/O/Klyro/issues/${n}. It is on no track and has no klyro label.\n`;
+const openedWith = (n: number, label: string) => `Opened O/Klyro#${n}: https://github.com/O/Klyro/issues/${n}. It is on no track and ${label}\n`;
+const opened = (n: number) => openedWith(n, "has the label klyro:triage.");
 const found = (n: number) => `O/Klyro#${n} is open already with this title and text, from an earlier run: https://github.com/O/Klyro/issues/${n}. Nothing was opened.\n`;
 const json = (status: number, body: unknown) => async () => Response.json(body, { status });
 
@@ -108,13 +110,45 @@ describe("klyro ticket issue", () => {
   it.each<[string, Record<string, string | undefined>, string]>([
     ["in a triage session", {}, TRIAGE],
     ["outside a session", { KLYRO_ROLE: undefined, KLYRO_SESSION: undefined }, OWNER],
-  ])("opens one issue %s, with the three-part body, no label, no parent and no other write", async (_, env, origin) => {
+  ])("opens one issue %s, with the three-part body, the triage's label only from a session, no parent and no second write to it", async (_, env, origin) => {
     const w = await world({ env });
-    expect(await w.open(`  ${TITLE} `)).toBe(opened(3));
+    const labels = origin === TRIAGE ? { labels: ["klyro:triage"] } : {};
+    expect(await w.open(`  ${TITLE} `)).toBe(origin === TRIAGE ? opened(3) : openedWith(3, "has no klyro label."));
     const writes = w.gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql");
-    expect(writes.map((r) => ({ method: r.method, path: r.path, body: r.body }))).toEqual([{ method: "POST", path: "/repos/O/Klyro/issues", body: { title: TITLE, body: bodyOf(origin) } }]);
-    expect(w.gh.requests.some((r) => /labels|sub_issues|comments/.test(r.path))).toBe(false);
+    expect(writes.map((r) => ({ method: r.method, path: r.path, body: r.body }))).toEqual([
+      ...(origin === TRIAGE ? [{ method: "POST", path: "/repos/O/Klyro/labels", body: { name: "klyro:triage", color: "c5def5", description: "Klyro: opened by the daily triage" } }] : []),
+      { method: "POST", path: "/repos/O/Klyro/issues", body: { title: TITLE, body: bodyOf(origin), ...labels } },
+    ]);
+    if (origin === OWNER) expect(w.gh.requests.some((r) => r.path.includes("labels"))).toBe(false);
+    expect(w.gh.requests.some((r) => /sub_issues|comments|issues\/3/.test(r.path))).toBe(false);
+    expect(w.gh.issue("O/Klyro#3").labels).toEqual(labels.labels ?? []);
+  });
+
+  it("uses the repo's own label whatever its letter case, and creates none", async () => {
+    const w = await world();
+    w.gh.repoLabels.set("o/klyro", new Set(["Klyro:Triage"]));
+    expect(await w.open()).toBe(opened(3));
+    expect(w.gh.issue("O/Klyro#3").labels).toEqual(["Klyro:Triage"]);
+    expect([...(w.gh.repoLabels.get("o/klyro") ?? [])]).toEqual(["Klyro:Triage"]);
+  });
+
+  it("opens the issue once without the label when it cannot be created, and says why, escaped", async () => {
+    const w = await world();
+    w.answers.label = json(403, { message: "zz-no\u001b[2Jright" });
+    const out = await w.open();
+    expect(out).toMatch(/^Opened O\/Klyro#3: .* It is on no track and has no klyro label: .*zz-no\\u001b\[2Jright/);
+    expect(out).not.toContain("\u001b");
+    expect(w.creates()).toBe(1);
     expect(w.gh.issue("O/Klyro#3").labels).toEqual([]);
+  });
+
+  it("goes by GitHub's answer when it opens the issue without the label it was sent", async () => {
+    const w = await world();
+    w.gh.dropNewLabels = true;
+    w.gh.repoLabels.set("o/klyro", new Set(["klyro:triage"]));
+    expect(await w.open()).toBe(openedWith(3, "has no klyro label: GitHub opened the issue without it; your sign-in may not be allowed to push to the repository"));
+    expect(w.creates()).toBe(1);
+    expect(w.gh.requests.some((r) => r.path.includes("issues/3"))).toBe(false);
   });
 
   it("stays on GitHub when the owner's tracker is Linear", async () => {
@@ -134,7 +168,9 @@ describe("klyro ticket issue", () => {
   it("names the first issue when run again, and opens one for another title or text", async () => {
     const w = await world();
     await w.open();
+    const before = w.gh.requests.length;
     expect(await w.open()).toBe(found(3));
+    expect(w.gh.requests.slice(before).some((r) => r.path.includes("labels"))).toBe(false);
     expect(w.creates()).toBe(1);
     expect(await w.open("Another title")).toBe(opened(4));
     await w.write("Another text.");

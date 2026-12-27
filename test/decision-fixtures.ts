@@ -35,3 +35,24 @@ export function sampleTrustDecision(overrides: Record<string, unknown> = {}) {
     ...overrides,
   });
 }
+
+/** The merge question about a pull request of the triage, as Klyro's clerk posts it; override any field. */
+export function sampleTriageDecision(overrides: Record<string, unknown> = {}) {
+  return sampleDecision({
+    id: "merge-triage-10-x",
+    track: "o/r#10",
+    ticket: undefined,
+    pr: "o/r#10",
+    session: "clerk",
+    kind: "approval",
+    askFirst: "merge",
+    triage: true,
+    question: "Merge o/r#10 of the triage?",
+    options: [
+      { id: "merge", label: "Merge it", effect: "The clerk merges o/r#10", example: "It is merged within ten minutes" },
+      { id: "hold", label: "Hold it", effect: "o/r#10 stays open", example: "You look at it yourself first" },
+    ],
+    recommended: "merge",
+    ...overrides,
+  });
+}

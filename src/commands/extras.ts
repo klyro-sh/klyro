@@ -4,13 +4,20 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
+import { codeHostFor } from "../codehost/registry.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
-import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, trackRegistry, updatesService } from "../context.js";
+import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, signInCodeHosts, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
+import { JobRun, type JobStep } from "../job-failures.js";
 import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
+import { inSession, refuseInSession, TRIAGE_FOLLOW_TRIAGE_ONLY } from "../owner-only.js";
+import { releaseSentence } from "../release-text.js";
+import { firstStop } from "../update-survey.js";
+import { CLONE_ROOT } from "../root.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
+import { followTriageChange } from "../sessions/triage-change.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { roleRuntime, transcriptSources } from "../runtimes/index.js";
 import { forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
@@ -19,22 +26,34 @@ import { InvalidRequest } from "../refusal.js";
 import { localDate } from "../local-time.js";
 import { takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
-import { parseTicketRef } from "../refs.js";
+import { type ChangeRef, parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
-import type { CommandIo } from "./tracks.js";
+import { type Examined, shownView } from "../updates.js";
+import type { CommandIo } from "./io.js";
 
 function friction(deps: ContextDeps): FrictionLog {
   return new FrictionLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** Takes today's snapshot unless one exists; returns what it did, for the log. */
-/** Fetches the clone's branch, so System > Updates lists what an update brings. Code only: no model runs. */
+/** Fetches what updates follow, so System > Updates lists what one brings. Code only: no model runs. */
 export async function checkForUpdates(deps: ContextDeps): Promise<string> {
-  const view = await updatesService(deps).check();
+  const examined = await updatesService(deps).checkClone();
+  const view = shownView(examined);
+  if (view.channel === "release") return `updates: ${releaseLine(examined, deps)}`;
   if (view.upstream === undefined) return `updates: not checked (${view.blocked ?? "no tracked branch"})`;
   if (view.fetchFailed === true) return `updates: could not fetch ${view.upstream}; ${view.behind} change${view.behind === 1 ? "" : "s"} as last fetched`;
   if (view.behind === 0) return `updates: up to date with ${view.upstream}`;
   return `updates: ${view.behind} change${view.behind === 1 ? "" : "s"} on ${view.upstream}; see System > Updates`;
+}
+
+/** The first reason that stops an update to a release, or the sentence for what the check found. */
+function releaseLine({ view, survey }: Examined, deps: ContextDeps): string {
+  const stop = firstStop(survey);
+  if (stop !== undefined) return stop.message;
+  const { target, head = "" } = survey;
+  if (target?.kind !== "target" || target.tag === undefined) return view.noRelease ?? "not checked";
+  return releaseSentence(target, { root: deps.root ?? CLONE_ROOT, head, upstream: view.upstream ?? "" });
 }
 
 export async function snapshotIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {
@@ -337,13 +356,24 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
       print(await friction(deps).handle(id, options.outcome as Outcome, options.detail, deps.env.KLYRO_SESSION ?? "owner"));
     });
 
-  program
+  const triage = program
     .command("triage")
     .description("Start the triage session for the friction log entries that wait")
     .option("--if-due", "at most once a day, or sooner for a new owner-reported entry")
     .option("--resume", "turn the triage back on after its stop rule paused it, then start it now (with --if-due, only if it has not run today)")
     .action(async (options: { ifDue?: boolean; resume?: boolean }) => {
       for (const line of await triageNow(deps, { resume: options.resume === true, ifDue: options.ifDue === true })) print(line);
+    });
+  triage
+    .command("follow <change>")
+    .description("Record an open pull request as the triage's and label it, for the triage session and the owner")
+    .allowExcessArguments(false)
+    .action(async (change: string) => {
+      refuseInSession(deps.env, TRIAGE_FOLLOW_TRIAGE_ONLY, "triage");
+      const { repo } = (await loadConfig(deps.paths.configFile)).config.selfImprovement;
+      const by = inSession(deps.env) ? "triage" : "owner";
+      const host = async (ref: ChangeRef) => codeHostFor(await signInCodeHosts(deps), ref);
+      print(await followTriageChange({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock, repo, by, host }, change));
     });
 
   program
@@ -385,14 +415,25 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     .description("What the hourly job runs: today's snapshot, the triage, the weekly scorecard and the memory digest, each only when due")
     .action(async () => {
       let failed = false;
-      for (const step of [() => snapshotIfDue(deps, true), () => triageIfDue(deps, true), async () => (await scorecardIfDue(deps, true)).line, () => checkForUpdates(deps), async () => (await memoryDigestIfDue(deps, true)).line]) {
+      const counted = new JobRun({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+      const steps: ReadonlyArray<readonly [JobStep, () => Promise<string>]> = [
+        ["daily/snapshot", () => snapshotIfDue(deps, true)],
+        ["daily/triage", () => triageIfDue(deps, true)],
+        ["daily/scorecard", async () => (await scorecardIfDue(deps, true)).line],
+        ["daily/updates", () => checkForUpdates(deps)],
+        ["daily/memory-digest", async () => (await memoryDigestIfDue(deps, true)).line],
+      ];
+      for (const [id, step] of steps) {
         try {
           print(await step());
+          await counted.succeeded(id);
         } catch (error) {
           failed = true;
           print(`failed: ${(error as Error).message}`);
+          await counted.failed(id, error);
         }
       }
+      if (counted.problem !== undefined) print(counted.problem);
       if (failed) io.fail();
     });
 }

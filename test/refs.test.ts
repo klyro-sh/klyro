@@ -20,7 +20,7 @@ import {
   ticketShortId,
   ticketUrl,
 } from "../src/refs.js";
-import { TicketRefError } from "../src/refs.js";
+import { TicketRefError, trackerName } from "../src/refs.js";
 import { TicketRefError as GitHubTicketRefError } from "../src/github/refs.js";
 
 const message = (text: string) => `"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`;
@@ -106,6 +106,12 @@ describe("ticket and change refs", () => {
     const ticket = parseTicketRef("Octo/App#12");
     expect(ticketUrl(ticket)).toBe("https://github.com/Octo/App/issues/12");
     expect(changeUrl(parseChangeRef("Octo/App#30"))).toBe("https://github.com/Octo/App/pull/30");
+  });
+});
+
+describe("trackerName", () => {
+  it("names the tracker from the text's prefix, also of a text that is no ticket", () => {
+    expect(["o/r#5", "linear:example:o/r:APP-5", "friction", ""].map(trackerName)).toEqual(["GitHub", "Linear", "GitHub", "GitHub"]);
   });
 });
 

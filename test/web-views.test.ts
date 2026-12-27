@@ -7,6 +7,7 @@ import { buildProgram } from "../src/cli.js";
 import { gatesReader, parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { JOBS } from "../src/install.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
 import { type ClerkState, escalationsOf, managerKey, type MergeHolds, type StallEntry } from "../src/pipeline/state.js";
@@ -30,7 +31,7 @@ import { shellQuote } from "../src/text.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { uniqueIds } from "../src/web/needs.js";
 import type { Decision } from "../src/decisions/model.js";
-import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTriageDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 /** A laid-out item's `text`: its header, then its reason, joined by spaces. */
@@ -431,6 +432,16 @@ describe("Now view", () => {
     const now = await w.views.now();
     expect(now.needsYou.filter((n) => n.kind === "health").map((n) => [n.text, n.link])).toEqual([["gh: gh is not signed in", "/system?tab=health"]]);
     expect(now.health.filter((h) => h.status === "warn").map((h) => h.name)).toEqual(["jobs", "scanners"]);
+  });
+
+  it("lists job steps that no triage will settle once in Needs you, and none while a triage still may", async () => {
+    const w = await world();
+    const items = async (status: "warn" | "fail") => {
+      w.setExtraChecks([{ name: "job steps", status, detail: "daily/triage failed 3 times in a row" }]);
+      return (await w.views.now({ refresh: true })).needsYou.filter((n) => n.text.startsWith("job steps: "));
+    };
+    expect(await items("fail")).toMatchObject([{ kind: "health", text: "job steps: daily/triage failed 3 times in a row", link: "/system?tab=health" }]);
+    expect(await items("warn")).toEqual([]);
   });
 
   it("lists the github budget check with the setup checks, and a budget that is not ok in Needs you", async () => {
@@ -1575,6 +1586,13 @@ describe("Decisions: related links", () => {
     expect(decisionRelated({ track: "o/r#1" })).toEqual([TRACK, { kind: "ticket", label: "Ticket", missing: "no ticket named" }, NO_PR]);
   });
 
+  it("links a question about a pull request of the triage to that PR alone", () => {
+    expect(decisionRelated({ track: "o/r#10", pr: "o/r#10", triage: true })).toEqual([
+      { kind: "track", label: "Triage", missing: "on no track" },
+      { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
+    ]);
+  });
+
   it("never turns a hostile track, ticket or PR into a link", () => {
     const related = decisionRelated({ track: "javascript:alert(1)", ticket: "https://evil.example/o/r/issues/2", pr: "https://evil.example/o/r/pull/1" });
     expect(related).toEqual([
@@ -1899,6 +1917,7 @@ describe("the Inbox: what each item is called", () => {
       [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
       [clerk("finding-4-x", "merge"), undefined],
       [clerk("close-track-1-x", "merge"), undefined],
+      [sampleTriageDecision(), undefined],
       ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),
       [sampleDecision({ id: "merge-own", kind: "approval", askFirst: "merge", ...text }), undefined],
       [sampleDecision({ id: "accept-own", kind: "approval", ...text }), undefined],
@@ -1930,6 +1949,32 @@ describe("the Inbox: what each item is called", () => {
         { id: "merge-look", label: "Decision", title: "Merge the two caches?", ticket: "o/r#2", since },
       ]),
     );
+  });
+
+  it("names a question about a pull request of the triage a Merge on no track and no ticket, also when a track has its ref", async () => {
+    const w = await world();
+    const since = iso(w.clock.now());
+    await w.store.post(sampleTriageDecision());
+    await w.store.post(sampleTriageDecision({ id: "merge-triage-1-x", track: "o/r#1", pr: "o/r#1" }));
+    const now = await w.views.now();
+    nowSchema.parse(now);
+    const item = (id: string) => now.needsYou.find((n) => n.id === id);
+    expect(item("merge-triage-10-x")).toEqual({
+      kind: "decision",
+      text: "Decision: Merge o/r#10 of the triage?",
+      link: "/inbox",
+      id: "merge-triage-10-x",
+      label: "Merge",
+      title: "Merge o/r#10 of the triage?",
+      since,
+      related: [
+        { kind: "track", label: "Triage", missing: "on no track" },
+        { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
+        { kind: "decision", label: "merge-triage-10-x", href: "/inbox?id=merge-triage-10-x" },
+      ],
+    });
+    expect(item("merge-triage-1-x")).toBeDefined();
+    expect(item("merge-triage-1-x")).not.toHaveProperty("track");
   });
 
   it("sends a question of 300 characters whole, with its control characters escaped", async () => {
@@ -2431,6 +2476,22 @@ describe("GET /now/waiting: the count", () => {
     w.setNext(() => broken(3));
     await w.count();
     expect(w.reads()).toBe(2);
+  });
+
+  it("says how often the runner and the clerk run, and answers without it when the config cannot be read", async () => {
+    const clerkMinutes = (JOBS.find((j) => j.name === "clerk")?.intervalSeconds ?? 0) / 60;
+    expect(clerkMinutes).toBeGreaterThan(0);
+    expect((await (await world()).views.now()).jobs).toEqual({ runnerMinutes: 15, clerkMinutes });
+    const w = await world({ config: { runner: { intervalMinutes: 60 } } });
+    const read = await w.views.now();
+    expect(read.jobs).toEqual({ runnerMinutes: 60, clerkMinutes });
+    expect(nowSchema.parse(read)).toEqual(read);
+    const { waiting } = await w.views.waiting();
+    w.failConfig();
+    const unread = await w.views.now();
+    expect(unread).not.toHaveProperty("jobs");
+    expect(unread.tracks).toHaveLength(1);
+    expect(await w.views.waiting()).toMatchObject({ waiting });
   });
 
   it("does not keep the read a drop let go of, when it ends before the next count", async () => {

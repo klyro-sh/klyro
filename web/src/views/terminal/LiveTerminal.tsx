@@ -7,6 +7,7 @@ import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 
 import { FINAL_TERMINAL_CLOSE, type SessionScreen, TERMINAL_CLOSE } from "../../../../src/web/shared";
 import { api } from "../../api";
 import { Button } from "../../components";
+import { useNarrow } from "../../narrow";
 import { askIdentity, storedToken } from "../../session";
 import { onThemeChange } from "../../theme";
 import { MIN_COLS } from "./min-cols";
@@ -52,6 +53,7 @@ export function LiveTerminal({
   const findInput = useRef<HTMLInputElement>(null);
   /** Types one key over the open stream, and nothing while there is none. */
   const pressKey = useRef<(key: SessionKey) => void>(() => {});
+  const narrow = useNarrow();
   const [focused, setFocused] = useState(false);
   const [link, setLink] = useState<Link>({ kind: "connecting" });
   const [finding, setFinding] = useState(false);
@@ -271,6 +273,9 @@ export function LiveTerminal({
     }
   };
 
+  // What the keyboard types goes to the session only with the focus and an open stream.
+  const typing = focused && link.kind === "live";
+
   return (
     <div className="terminal">
       {finding && (
@@ -287,11 +292,11 @@ export function LiveTerminal({
           </Button>
         </form>
       )}
-      <div className="terminal-screen" ref={box} role="region" tabIndex={0} aria-label={`Terminal of ${label}`}>
+      <div className={`terminal-screen${typing ? " typing" : ""}`} ref={box} role="region" tabIndex={0} aria-label={`Terminal of ${label}`}>
         <div className="terminal-fit" ref={inner} />
       </div>
-      <p className={`terminal-status${focused ? " typing" : ""}`} role="status">
-        {statusText(label, focused, link)}
+      <p className={`terminal-status${typing ? " typing" : ""}`} role="status">
+        {statusText(label, link, { focused, narrow })}
       </p>
       {keys && <SessionKeys live={link.kind === "live"} onPress={(key) => pressKey.current(key)} />}
     </div>
@@ -315,10 +320,14 @@ function terminalFont(element: HTMLElement): { fontFamily?: string; fontSize?: n
   return { ...(family !== "" ? { fontFamily: family } : {}), ...(Number.isFinite(size) ? { fontSize: size } : {}) };
 }
 
-export function statusText(label: string, focused: boolean, link: Link): string {
+/**
+ * The line under the terminal. At rest it names the key that stops typing, but not on a `narrow` window: a phone has no such key.
+ * While typing it names the key at every width: a narrow window on a computer has the key, and a phone has the click outside that the same line names.
+ */
+export function statusText(label: string, link: Link, { focused, narrow }: { focused: boolean; narrow: boolean }): string {
   if (link.kind === "retrying") return `Not connected${link.why !== undefined ? ` (${link.why})` : ""}; showing the screen every second and trying again in ${link.inSeconds} s.`;
   if (link.kind === "stopped") return `Not connected: ${link.why}. Reload the page to try again.`;
   if (link.kind === "connecting") return `Connecting to ${label}…`;
   if (focused) return `Typing into ${label}: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.`;
-  return `Click the terminal to type into ${label}. Cmd/Ctrl+F finds text.`;
+  return `Click the terminal to type into ${label}${narrow ? "" : "; Cmd/Ctrl+Escape stops"}. Cmd/Ctrl+F finds text.`;
 }

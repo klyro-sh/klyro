@@ -43,7 +43,7 @@ import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTriageDecision } from "./decision-fixtures.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
@@ -4471,6 +4471,39 @@ describe("clerk", () => {
         });
       });
 
+      it.each(["open", "merge", "hold"] as const)("takes no question of the triage about the same PR and head for its own (%s)", async (state) => {
+        const w = await stale();
+        const post = async (sha: string) => {
+          const id = `merge-triage-10-${sha.slice(0, 12)}`;
+          await w.inbox.post(sampleTriageDecision({ id }), { clerk: true });
+          if (state !== "open") await w.answer(id, state);
+          return w.question(id);
+        };
+        const first = await post(HEAD);
+        await w.run();
+        await expectHeld(w);
+        expect(w.gh.merges).toEqual([]);
+        // Its "hold" does not keep the ticket's hold, which ends with the conflict.
+        conflict(w);
+        await w.run();
+        await expectEnded(w);
+        // The next head has the triage's question before the ticket's own is asked.
+        const second = await post(NEW_HEAD);
+        clean(w);
+        push(w);
+        await w.run();
+        await w.run();
+        await expectHeld(w);
+        expect((await w.hold())?.question).toBe(SECOND);
+        expect((await w.question(SECOND)).status).toBe("open");
+        expect(w.gh.merges).toEqual([]);
+        await w.answer(SECOND, "merge");
+        await w.run();
+        expect(w.gh.merges).toHaveLength(1);
+        await w.run();
+        for (const asked of [first, second]) expect(await w.question(asked.posted.id)).toEqual(asked);
+      });
+
       it("ends a new hold after the owner set a Hold it ticket back to review", async () => {
         const w = await stale();
         await w.answer(FIRST, "hold");
@@ -7251,7 +7284,8 @@ describe("install", () => {
   it("gives the jobs CODEX_HOME, and records its sign-in file for every session", async () => {
     const paths = await tempPaths();
     const jobs: JobSpec[] = [];
-    const scheduler = { kind: "launchd", install: async (job: JobSpec) => void jobs.push(job) } as unknown as Scheduler;
+    const status = async (name: string) => ({ name, installed: false, loaded: false, running: false });
+    const scheduler = { kind: "launchd", install: async (job: JobSpec) => void jobs.push(job), status } as unknown as Scheduler;
     await installJobs({ scheduler: () => scheduler, env: { PATH: "/usr/bin", CODEX_HOME: "/klyro-test/codex" }, paths, node: "/n", bin: "/b" });
     expect(jobs.length).toBeGreaterThan(0);
     for (const job of jobs) expect(job.env).toEqual({ PATH: "/usr/bin", CODEX_HOME: "/klyro-test/codex" });
@@ -7537,6 +7571,25 @@ describe("clerk: carry-on lines and the nudge", () => {
       w.typing.sendError = undefined;
       await w.clerk().run();
       expect(w.typing.sent.at(-1)).toEqual([W, DONE]);
+    });
+
+    it("lets the worker sleep on a stale or missing record until a run reads the tracks again", async () => {
+      for (const known of ["klyro:ready", undefined]) {
+        const w = await asleep(known ?? "klyro:working");
+        // The clerk's last run came before the runner's claim, or before the ticket was on the track.
+        const state = await saved(w);
+        state.tickets["o/r#2"] = { track: TRACK, status: "working", closed: false, ciPending: false };
+        if (known !== undefined) state.tickets["o/r#3"] = { track: TRACK, status: "ready", closed: false, ciPending: false };
+        await new ClerkStateStore(join(w.dir, "clerk.json")).write(state, w.clock.now());
+        w.setGithubDown(true);
+        await w.clerk().run();
+        expect(await idleEvents(w), String(known)).toEqual([]);
+        w.setGithubDown(false);
+        await w.clerk().run();
+        // Read now: still in the queue is reported, under way is not.
+        expect(await idleEvents(w), String(known)).toHaveLength(known === undefined ? 0 : 1);
+        expect(w.typing.sent).toEqual([]);
+      }
     });
 
     it("reports the worker again when that ticket goes back to the queue or is not known", async () => {
