@@ -135,12 +135,12 @@ class TriageChanges {
     if (refused !== undefined) return void (await this.leave(change, headSha, live, `${pr} ${refused}`));
     const closing = await this.closing(origin);
     if (closing?.track === true) return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
-    if (closing !== undefined) return this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
+    if (closing !== undefined) return void this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
 
     const stale = live.filter((q) => q.about !== aboutFact(origin));
     if (!(await this.takeBack(stale, `${pr} has another head or base branch now: ${headSha.slice(0, 7)} into ${safeText(baseRef)}`))) return;
     const current = live.filter((q) => !stale.includes(q));
-    if (origin.draft) return this.run.note(`${pr}: a draft; followed once it is ready for review`);
+    if (origin.draft) return void this.run.note(`${pr}: a draft; followed once it is ready for review`);
     return { questions, current, held };
   }
 
@@ -305,7 +305,7 @@ class TriageChanges {
     const standing = await this.standing(pull.ref, origin);
     if (standing === undefined) return;
     const now = standing.current.find((q) => q.decision.posted.id === id);
-    if (now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
+    if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
     }
     if (!this.dry) {
