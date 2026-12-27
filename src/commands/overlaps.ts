@@ -5,7 +5,7 @@ import { briefFiles, overlapLines, type OverlapReport } from "../pipeline/overla
 import { parseBrief } from "../tickets/brief.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 /** `safeText` that keeps the line breaks Klyro or commander wrote. */
 function safeLines(text: string): string {

@@ -21,7 +21,7 @@ import { ticketRefJson } from "../github/ref-json.js";
 /**
  * One runner run, or with `peek` what it would claim, as the lines
  * `klyro runner` prints, and as the value its `--json` prints; the web page's
- * "Run runner now" shows the lines. `failed` says a ticket was not claimed.
+ * "Start ready tickets" on the Board shows the lines. `failed` says a ticket was not claimed.
  * A run first restores the sessions a reboot or a tmux crash ended; what it
  * did comes first in the lines and under `restore` in the JSON, and never
  * sets `failed`. `outcome` is how a run ended; a peek has none.

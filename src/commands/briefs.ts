@@ -24,7 +24,7 @@ import type { SessionRecord } from "../sessions/registry.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
 import type { BriefReview } from "../tracks/service.js";
 import { parseReviewRecord } from "../tickets/review.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 export interface BriefIo extends CommandIo {
   /** Reads all of standard input; hooks get their JSON there. */

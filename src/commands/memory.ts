@@ -4,7 +4,7 @@ import { type Fact, lastSeen, MAX_FACTS, rulingChecks, rulingsFirst, searchTerms
 import { parseRepoName } from "../github/refs.js";
 import { parseTicketRef, ticketRepoKey } from "../refs.js";
 import { safeText } from "../text.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 /** `safeText` that keeps the line breaks Klyro or commander wrote. */
 function safeLines(text: string): string {

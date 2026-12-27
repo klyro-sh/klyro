@@ -9,7 +9,7 @@ import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "..
 import { safeText } from "../text.js";
 import { APPROVE_MERGE_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import { takeRunnerTick } from "../pipeline/runner-tick.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 export interface PipelineIo extends CommandIo {
   readonly install: InstallDeps;

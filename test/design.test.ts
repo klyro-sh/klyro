@@ -794,9 +794,18 @@ describe("a track's block", () => {
     const both = (css: string, block: string) => rules(css).filter((r) => r.selectors.includes(block)).flatMap((r) => Object.keys(r.decls)).filter((p) => /^(background|border|margin)/.test(p));
     expect(both(now, ".now-board")).toEqual([]);
     expect(both(terminal, ".session-group")).toEqual([]);
-    // The list, not the block, keeps the first block off the page's head.
-    expect(declsFor(now, ".now-tracks")["margin-top"]).toBe("var(--space-6)");
+    // The list, not the block, keeps the first block off the page's head; the Board's space is the next test's.
     expect(declsFor(terminal, ".session-groups")["margin-top"]).toBe("var(--space-6)");
+  });
+
+  it("has its space above it under the jobs' strip, or under a wide window's head without one, so that the open ticket has it too", async () => {
+    const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    const HEAD = ".now > .view-head:not(:has(+ .now-jobs))";
+    const wide = now.slice(0, now.indexOf("@media (max-width: 720px) {"));
+    expect(Object.keys(declsFor(now, ".now-tracks")).filter((p) => p.startsWith("margin"))).toEqual([]);
+    expect(declsFor(wide, ".now > .now-jobs").margin).toBe("var(--space-5) 0 var(--space-6)");
+    expect(declsFor(wide, HEAD)).toEqual({ "margin-bottom": "var(--space-6)" });
+    expect(declsFor(mediaBody(now, "max-width: 720px"), HEAD)).toEqual({ "margin-bottom": "0" });
   });
 
   it("underlines its name's link under the pointer and on focus alone", async () => {

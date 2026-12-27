@@ -87,6 +87,7 @@ Settings > Access shows the algorithm of each passkey and signed-in device, and 
 | Device keys of the mobile app | ES256 only: Klyro cannot rely on phones' secure hardware to offer ML-DSA. A key records its algorithm, so it can be replaced once it can. |
 | WireGuard inside Tailscale | Curve25519 key exchange; Tailscale controls it. |
 | Release signing (klyro-sh/klyro#164) | Release tags carry SSH signatures by a classical key: the owner's is RSA, 4096 bits, on a hardware card. `ssh-keygen` checks them, not Klyro's own crypto. |
+| Build provenance of a release | Sigstore signs it with classical keys, a short-lived one per run; `actions/attest` and Sigstore choose the algorithm. |
 | GitHub's TLS and tokens | GitHub controls them. |
 | Claude Code's connections to Anthropic | Claude Code makes them in its own process; Klyro does not configure them. |
 
