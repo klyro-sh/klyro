@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { installationClient, postCheckRun } from "../src/github/app.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
+import { KLYRO_LABELS } from "../src/github/labels.js";
 import { operations } from "../src/linear/operations.js";
 import { Refusal } from "../src/refusal.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
@@ -13,6 +14,7 @@ import { SECRET_FORMS } from "../src/secret-store/forms.js";
 import { createOutgoingCheck, NotSentError, onlyReads, type OutgoingCheck } from "../src/secret-store/outgoing.js";
 import type { SecretStore } from "../src/secret-store/store.js";
 import { createTrackers } from "../src/tracker/registry.js";
+import { FakeGitHub } from "./fake-github.js";
 import { FakeClock } from "./helpers.js";
 
 const VALUE = 'made-up "value" 0001';
@@ -276,14 +278,21 @@ describe("a write that was not sent", () => {
   it.each(["listError", "readError"] as const)("stops a merge, a status change and a close while the store fails (%s)", async (part) => {
     const s = fakeStore();
     s.state[part] = new Refusal("the keychain is locked");
-    const issue = { number: 2, state: "OPEN", labels: { nodes: [{ name: "klyro:review" }], pageInfo: { hasNextPage: false } } };
-    const { client, sent } = github(s.outgoing, [{ body: { ...READ, state: "open", labels: [{ name: "klyro:review" }], title: "t", body: "", data: { repository: { issue } } } }]);
+    // The repo has every label and short names, so no text of the status change or the close is long enough to hold a value.
+    const gh = new FakeGitHub();
+    gh.repoLabels.set("o/r", new Set(KLYRO_LABELS.map((label) => label.name)));
+    gh.addIssue("o/r#2", { labels: ["klyro:review"] });
+    gh.addPull("o/r#7");
+    const client = createGitHubClient({ outgoing: s.outgoing, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
     const tracker = createTrackers(client).github;
     const locked = /the keychain is locked/;
     await expect(new GitHubCodeHost(client).merge(pull, "a".repeat(40))).rejects.toThrow(locked);
     await expect(tracker.setStatus(ticket, "held")).rejects.toThrow(locked);
-    await expect(tracker.closeTicket(parseTicketRef("a-long-owner/a-long-repo#2"))).rejects.toThrow(locked);
-    expect(sent.filter((r) => r.method !== "GET" && r.path !== "/graphql")).toEqual([]);
+    await expect(tracker.setStatus(ticket, "done")).rejects.toThrow(locked);
+    await expect(tracker.closeTicket(ticket)).rejects.toThrow(locked);
+    expect(gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql")).toEqual([]);
+    expect([...gh.issue("o/r#2").labels]).toEqual(["klyro:review"]);
+    expect(gh.issue("o/r#2").state).toBe("OPEN");
   });
 });
 
