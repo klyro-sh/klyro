@@ -17,6 +17,7 @@ import {
   fetchLinkedChanges,
   fetchLinkedPulls,
   fetchPullFiles,
+  fetchPullInFull,
   listOpenPulls,
   listOpenPullsFrom,
   markPullReady,
@@ -123,8 +124,12 @@ export class GitHubCodeHost implements CodeHost {
     return readPull(this.client, change);
   }
 
-  changeOrigin(change: ChangeRef): Promise<ChangeOrigin | undefined> {
-    return readPullOrigin(this.client, change);
+  changeOrigin(change: ChangeRef, options?: { closes?: boolean }): Promise<ChangeOrigin | undefined> {
+    return readPullOrigin(this.client, change, options);
+  }
+
+  changeInFull(change: ChangeRef, options?: { checksApp?: number | null }): Promise<LinkedPull> {
+    return fetchPullInFull(this.client, change, options);
   }
 
   markTriageChange(change: ChangeRef): Promise<void> {

@@ -2,8 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import { ChangeRefusedError, type CiRun, type DefaultBranchCiRun, type FindingThreadsRead, type LinkedPull, type ReviewDecision } from "../codehost/codehost.js";
-import { reviewsAllowMerge } from "../codehost/verdicts.js";
+import { ChangeRefusedError, type ChangeOrigin, type CiRun, type DefaultBranchCiRun, type FindingThreadsRead, type LinkedPull, type ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
@@ -37,8 +36,9 @@ import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
 import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
-import { asksAboutHead, isMergeable, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
-import { decisiveCheckRun, type FileChecks, filesHold, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, settleAfresh, settled, type UnmetReason } from "./merge-rules.js";
+import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
+import { decisiveCheckRun, type FileChecks, filesHold, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { followTriageChanges } from "./triage-changes.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
 import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
@@ -158,6 +158,10 @@ export interface PullHost {
    * without it, no PR merges.
    */
   files?(pull: ChangeRef): Promise<PullFile[]>;
+  /** Who opened a PR, from which branch into which, and what it closes, read fresh by its number. Without it and `inFull`, no PR of the triage is followed. */
+  origin?(pull: ChangeRef, options?: { closes?: boolean }): Promise<ChangeOrigin | undefined>;
+  /** One PR by its number, with the read `linked` makes of an open one. */
+  inFull?(pull: ChangeRef): Promise<LinkedPull>;
   /** The PR's body, read fresh; the merge question says whether it has a `## Rollback` section. */
   body(pull: ChangeRef): Promise<string>;
   /** The newest `ci.yml` run on headSha with its jobs, read only for a PR whose checks failed; undefined when there is none. */
@@ -220,6 +224,8 @@ export interface ClerkDeps {
   readonly sensitivePaths?: readonly string[];
   /** The config's gates with no track switch that the clerk uses, as this run read them; missing means their defaults. */
   readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust">;
+  /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
+  readonly triageRepo?: string;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -465,6 +471,8 @@ export class Clerk {
     } catch (error) {
       note(`the questions about finished tracks could not be read (${errorReason(error)}); tried again next run`);
     }
+    // Also under the budget guard, as tickets with an open PR are, and also with no track registered.
+    if (viewer !== undefined) await followTriageChanges(this.deps, { state, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:
@@ -1376,12 +1384,12 @@ export class TrackRun {
       this.note(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
     }
 
-    const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
     const green = pull.checks === "success";
-    const mergeable = isMergeable(pull);
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
     const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
+    // Every condition but the merge state itself is in `unmet`: a new one added there or here is part of each check below.
+    const { approved, mergeable, unmet } = readiness(pull, gateGaps, scenario.state === "missing" ? [{ why: "scenario not passed" }] : []);
     this.watchGate(t, pr, pull, gateGaps, green, workerBusy);
     // The worker runs the scenario after the quality gate, so its wait starts there.
     this.watchScenario(t, pr, pull, scenario, green && gateGaps.length === 0, workerBusy);
@@ -1390,14 +1398,6 @@ export class TrackRun {
     const waitsOnManager = waitsOnReview && !(await this.findingQuestionOpen(pr, pull.headSha));
     this.watchReview(t, pr, pull, waitsOnManager, scenario, workerBusy);
 
-    // Every condition but the merge state itself, in one list: a new one added here is part of each check below.
-    const unmet: UnmetReason[] = [
-      ...(approved ? [] : [{ why: "not approved", timed: true as const }]),
-      ...(green ? [] : [{ why: `checks ${pull.checks}`, timed: true as const }]),
-      ...(!mergeable && (pull.conflicting || pull.mergeState === "dirty") ? [{ why: "conflicts" }] : []),
-      ...(gateGaps.length > 0 ? [{ why: "quality gate not passed", timed: true as const }] : []),
-      ...(scenario.state === "missing" ? [{ why: "scenario not passed" }] : []),
-    ];
     if (unmet.length > 0 || !mergeable) {
       const wasReady = this.state.readySince[key]?.head === pull.headSha;
       // Only GitHub's merge state is missing. Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.

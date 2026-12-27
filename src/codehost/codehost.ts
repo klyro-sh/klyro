@@ -482,8 +482,18 @@ export interface ChangeOrigin {
   readonly headSha: string;
   readonly baseRef: string;
   readonly defaultBranch: string;
+  readonly draft: boolean;
   /** It has the triage's mark (`marksFor(…).triage`), found ignoring case. */
   readonly triageMark: boolean;
+  /** The tickets of the host itself it closes on merge. Unset when not asked for, and when the host's answer lacks them: never read that as none. */
+  readonly closes?: ClosedTickets;
+}
+
+/** What a change closes on merge. `tickets` can be shorter than `count`: the host then named only some. */
+export interface ClosedTickets {
+  readonly tickets: readonly TicketRef[];
+  /** How many there are, by the host's own count. */
+  readonly count: number;
 }
 
 /** An open change from one branch, and who opened it. */
@@ -591,8 +601,14 @@ export interface CodeHost {
    */
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
-  /** Read fresh with one request; undefined when the host has no change with this number there, such as a ticket's. Fails when its answer lacks a part. */
-  changeOrigin(change: ChangeRef): Promise<ChangeOrigin | undefined>;
+  /**
+   * Read fresh with one request; undefined when the host has no change with this number there, such as a ticket's.
+   * Fails when its answer lacks a part. With `closes`, a second request reads what the change closes; only a part
+   * missing there leaves `closes` unset.
+   */
+  changeOrigin(change: ChangeRef, options?: { closes?: boolean }): Promise<ChangeOrigin | undefined>;
+  /** One change by its number, as `changesClosing` reads an open one: its checks, reviews and merge state in full, with checksApp also that App's check runs. */
+  changeInFull(change: ChangeRef, options?: { checksApp?: number | null }): Promise<LinkedPull>;
   /** Sets the triage's mark on the change, and touches no other. A mark the repo has is found ignoring case; a missing one is created. Fails when the host's answer does not show it. */
   markTriageChange(change: ChangeRef): Promise<void>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;

@@ -1,14 +1,17 @@
 /**
  * The clerk's merge rules that depend only on the pull request, not on a
- * ticket or a track: its settle time, what its files hold, the quality gate
- * and the evidence of the merge question (SPEC.md "Pipeline"). The clerk
- * (src/pipeline/clerk.ts) is their only caller.
+ * ticket or a track: whether it is ready, its settle time, what its files hold,
+ * the quality gate and the evidence of the merge question (SPEC.md "Pipeline").
+ * The clerk calls them for a ticket's pull request (src/pipeline/clerk.ts) and
+ * for the triage's (src/pipeline/triage-changes.ts).
  */
 import { type ChangeRef, formatChangeRef } from "../refs.js";
 import type { CheckRunSummary, LinkedPull } from "../codehost/codehost.js";
+import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { dependencyChanges, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
+import { isMergeable } from "./merge-hold.js";
 import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
@@ -82,6 +85,34 @@ export interface NotReady {
   readonly mergeable: boolean;
   /** Every reason it is not ready but the merge state itself. */
   readonly unmet: readonly UnmetReason[];
+}
+
+/** Whether the PR has conflicts with its base branch. */
+export function hasConflicts(pull: LinkedPull): boolean {
+  return !isMergeable(pull) && (pull.conflicting || pull.mergeState === "dirty");
+}
+
+/**
+ * What the clerk reads of a PR before it settles: whether it is approved,
+ * green and mergeable, and every reason it is not ready. `gateGaps` is what
+ * `qualityGateGaps` gave, empty where no gate is asked for; `more` holds the
+ * caller's own reasons, which come last.
+ */
+export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: readonly UnmetReason[] = []): NotReady {
+  const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
+  const green = pull.checks === "success";
+  return {
+    approved,
+    green,
+    mergeable: isMergeable(pull),
+    unmet: [
+      ...(approved ? [] : [{ why: "not approved", timed: true as const }]),
+      ...(green ? [] : [{ why: `checks ${pull.checks}`, timed: true as const }]),
+      ...(hasConflicts(pull) ? [{ why: "conflicts" }] : []),
+      ...(gateGaps.length > 0 ? [{ why: "quality gate not passed", timed: true as const }] : []),
+      ...more,
+    ],
+  };
 }
 
 /**

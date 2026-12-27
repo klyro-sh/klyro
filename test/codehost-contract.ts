@@ -710,10 +710,10 @@ const READ_CASES: readonly CodeHostCase[] = [
     async run(world) {
       const t100 = world.seedTicket("Zed/App#100");
       const seed = (n: number, fields: Partial<SeedChange> = {}) => world.seedChange(`Zed/App#${n}`, { closes: [], headRef: "fix/x", headSha: B, ...fields });
-      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", triageMark: false };
+      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false };
       const cases: Array<[Partial<SeedChange>, object]> = [
         [{}, {}],
-        [{ draft: true }, {}],
+        [{ draft: true }, { draft: true }],
         [{ state: "closed" }, { state: "closed" }],
         [{ state: "merged" }, { state: "merged" }],
         [{ author: "mallory", fork: true }, { author: "mallory", head: "fork" }],
@@ -721,10 +721,25 @@ const READ_CASES: readonly CodeHostCase[] = [
         [{ baseRef: "next" }, { baseRef: "next" }],
       ];
       for (const [i, [fields, expected]] of cases.entries()) expect(await world.host.changeOrigin(seed(110 + i, fields))).toEqual({ ...usual, ...expected });
+      // What it closes comes only when asked for, with the count.
+      const t101 = world.seedTicket("Zed/App#101");
+      const closing = seed(131, { closes: [t100, t101] });
+      expect((await world.host.changeOrigin(closing))?.closes).toBeUndefined();
+      expect((await world.host.changeOrigin(closing, { closes: true }))?.closes).toEqual({ tickets: [t100, t101], count: 2 });
+      expect((await world.host.changeOrigin(seed(132), { closes: true }))?.closes).toEqual({ tickets: [], count: 0 });
       const noAuthor = seed(130, { authorGone: true });
       await expect(world.host.changeOrigin(noAuthor)).rejects.toThrow();
       // Another number of the repo, that of a ticket.
       expect(await world.host.changeOrigin({ ...noAuthor, key: t100.key })).toBeUndefined();
+    },
+  },
+  {
+    name: "changeInFull",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const change = world.seedChange("Zed/App#110", { closes: [t100], headSha: B });
+      expect(await world.host.changeInFull(change)).toEqual((await world.host.changesClosing(t100))[0]);
+      await expect(world.host.changeInFull({ ...change, key: "Zed/App#199" })).rejects.toThrow();
     },
   },
   {
