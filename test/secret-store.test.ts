@@ -378,6 +378,10 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
       w.fake.version = version;
       expect((await w.klyro(["set", "a"], V)).error).toBeUndefined();
     }
+    w.fake.version = "3.9.4";
+    const { error } = await w.klyro(["rm", "a"]);
+    expect(error).toMatch(/nothing was changed$/);
+    w.fake.version = "3.11.0";
     const versionCalls = w.fake.calls.filter((c) => c.args.includes("--version"));
     expect(versionCalls.every((c) => c.args.includes("--disable-version-check"))).toBe(true);
     const bare = await world({ platform });

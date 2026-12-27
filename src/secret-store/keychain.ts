@@ -68,7 +68,7 @@ export async function openKeychain(deps: KeychainDeps): Promise<Keychain> {
 async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain> {
   const file = join(home, "Library", "Keychains", "login.keychain-db");
   if (!(await stat(file).then((s) => s.isFile(), () => false))) {
-    throw new Refusal("your login keychain (~/Library/Keychains/login.keychain-db) was not found, and Klyro keeps the key of its secret store only there; nothing was stored");
+    throw new Refusal("your login keychain (~/Library/Keychains/login.keychain-db) was not found, and Klyro keeps the key of its secret store only there; nothing was changed");
   }
   const entry = (recipient: string) => ["-s", SERVICE, "-a", recipient];
   const security = (args: readonly string[], input?: string) => run(SECURITY, args, { env, cwd: "/", timeoutMs: KEYCHAIN_TIMEOUT_MS, ...(input !== undefined ? { input } : {}) });
@@ -79,7 +79,7 @@ async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain
     },
     store: async (recipient, key) => {
       const line = ["add-generic-password", ...entry(recipient), "-l", quotedWord(LABEL), "-w", key, quotedWord(file)].join(" ");
-      if (Buffer.byteLength(line) >= MAX_SECURITY_LINE) throw new Refusal("the path to your login keychain is too long for the security program; nothing was stored");
+      if (Buffer.byteLength(line) >= MAX_SECURITY_LINE) throw new Refusal("the path to your login keychain is too long for the security program; nothing was changed");
       await security(["-i"], `${line}\n`);
     },
     remove: async (recipient) => {
@@ -94,7 +94,7 @@ async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain
 const NO_SERVICE = /org\.freedesktop\.secrets\b|ServiceUnknown|Could not connect|Cannot (?:autolaunch|spawn a message bus|determine session bus address)/i;
 
 export const NO_SECRET_SERVICE =
-  "Klyro keeps the key of its secret store only in a Secret Service, such as GNOME Keyring or KWallet, and none can be reached. Start one in this login session and try again; nothing was stored";
+  "Klyro keeps the key of its secret store only in a Secret Service, such as GNOME Keyring or KWallet, and none can be reached. Start one in this login session and try again; nothing was changed";
 
 function secretService({ run, env }: KeychainDeps, program: string): Keychain {
   const entry = (recipient: string) => ["service", SERVICE, "account", recipient];

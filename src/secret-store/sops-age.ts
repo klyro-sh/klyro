@@ -204,7 +204,7 @@ export class SopsAgeStore implements SecretStore {
   /** The file to start for a program that gets a value or the key. The refusal is Klyro's own: safeCommand's names a runtime's setting. */
   private async program(name: string, path: string, roots: readonly string[], install: string): Promise<string> {
     const found = await safeCommand(name, path, roots, "");
-    if ("reason" in found) throw new Refusal(`${name} was not found on PATH outside the folders a session can write. ${install}, and try again; nothing was stored`);
+    if ("reason" in found) throw new Refusal(`${name} was not found on PATH outside the folders a session can write. ${install}, and try again; nothing was changed`);
     return found.file;
   }
 
@@ -212,7 +212,7 @@ export class SopsAgeStore implements SecretStore {
     const { code, stdout } = await this.isolated(sops, ["--disable-version-check", "--version"], path);
     const [, major, minor] = /^sops v?(\d{1,6})\.(\d{1,6})\./.exec(stdout) ?? [];
     const recent = Number(major) > 3 || (Number(major) === 3 && Number(minor) >= 10);
-    if (code !== 0 || !recent) throw new Refusal(`the sops on PATH is older than ${MIN_SOPS}, or does not say its version. Install SOPS ${MIN_SOPS} or newer, such as with \`brew upgrade sops\`, and try again; nothing was stored`);
+    if (code !== 0 || !recent) throw new Refusal(`the sops on PATH is older than ${MIN_SOPS}, or does not say its version. Install SOPS ${MIN_SOPS} or newer, such as with \`brew upgrade sops\`, and try again; nothing was changed`);
   }
 
   /** What every program gets of the owner's environment. */
