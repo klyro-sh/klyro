@@ -1018,7 +1018,15 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (deps.activity === undefined) throw new HttpError(404, "not found");
       return activityView({ log: deps.activity, identity: deps.identity, report: deps.log ?? toStandardError }, activityFilter(query), mode.by === "remote");
     },
-    getSettingsHistory: async () => deps.settings.history(SETTINGS_HISTORY_SHOWN),
+    getSettingsHistory: async () => {
+      try {
+        return await deps.settings.history(SETTINGS_HISTORY_SHOWN);
+      } catch (error) {
+        // The reason names a local path, so it goes to Klyro's log only.
+        (deps.log ?? toStandardError)(`The settings log could not be read: ${(error as Error).message}`);
+        throw new HttpError(500, "the settings log could not be read; Klyro's log has the reason");
+      }
+    },
     getMemoryDigest: async () => admin.memoryDigest(),
     getMemory: async ({ query }) => {
       const repo = query.get("repo");

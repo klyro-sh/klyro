@@ -3037,6 +3037,22 @@ describe("the activity log", () => {
     expect(refused.body).toContain(NOT_SERVED);
   });
 
+  it.each([
+    ["a folder", (file: string) => mkdir(file)],
+    // Its error names the path, which a folder's does not.
+    ["a link to itself", (file: string) => symlink(file, file)],
+  ])("answers Settings > History with 500 and no path on both pages when settings.log is %s", async (_what, breakLog) => {
+    const r = await activityRig({ macPasskey: false });
+    await breakLog(join(r.dir, "settings.log"));
+    for (const init of [{ port: r.local.port, headers: r.macAuth }, { headers: r.phoneAuth }]) {
+      const broken = await r.call("/api/v1/admin/settings-history", init);
+      expect([broken.status, broken.json()]).toEqual([500, { error: "the settings log could not be read; Klyro's log has the reason" }]);
+      expect(broken.body).not.toContain(r.dir);
+    }
+    // The localhost server makes the handlers of both pages, so its log has both reasons.
+    expect(r.localLog.filter((l) => l.startsWith("The settings log could not be read: "))).toHaveLength(2);
+  });
+
   it("answers the Activity tab with 500 and no path for a log it cannot read, and with 404 on a server with no log", async () => {
     const r = await serve();
     await symlink(join(r.dir, "elsewhere"), r.activity.file);
