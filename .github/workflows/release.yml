@@ -1,0 +1,138 @@
+name: Release
+"on":
+  push:
+    tags:
+      - "v*"
+permissions:
+  contents: read
+concurrency:
+  group: "release-${{ github.ref }}"
+  cancel-in-progress: false
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    if: "github.repository == 'klyro-sh/klyro'"
+    timeout-minutes: 15
+    outputs:
+      tagObject: "${{ steps.tag.outputs.tagObject }}"
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1
+        with:
+          egress-policy: audit
+          persist-credentials: "false"
+          fetch-depth: "0"
+      - name: Check the tag
+        id: tag
+        run: ./zuke releaseCheck
+  build:
+    name: "Build the release's files"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    needs:
+      - check
+    timeout-minutes: 15
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1
+        with:
+          egress-policy: audit
+          persist-credentials: "false"
+      - name: Build the files
+        run: ./zuke releaseAssets
+      - name: Hand the files to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/release/
+          if-no-files-found: error
+          overwrite: "true"
+  publish:
+    name: Publish the release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    needs:
+      - check
+      - build
+    timeout-minutes: 10
+    steps:
+      - name: Take the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Refuse a changed tag or a second release
+        shell: bash
+        run: |
+          set -euo pipefail
+          refuse() {
+            echo "::error::$1"
+            exit 1
+          }
+          same_tag() {
+            local ref target
+            [ -n "$TAG_OBJECT" ] || refuse "The check job named no tag object."
+            ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')" || refuse "The tag could not be read."
+            [ "$ref" = "tag $TAG_OBJECT" ] || refuse "The tag is not the tag object that was checked."
+            target="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_OBJECT" --jq '.object.type + " " + .object.sha')" || refuse "The tag object could not be read."
+            [ "$target" = "commit $GITHUB_SHA" ] || refuse "The tag object does not name the commit of this run."
+          }
+          same_tag
+          listed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq 'if type == "array" then "page", (.[].tag_name | if type == "string" then "tag " + . else error("a release has no tag name") end) else error("not a list of releases") end')" || refuse "The releases could not be listed."
+          newline=$'\n'
+          lines="$newline$listed$newline"
+          page="${newline}page$newline"
+          tag="${newline}tag $GITHUB_REF_NAME$newline"
+          [ "${lines#*$page}" != "$lines" ] || refuse "The releases could not be listed."
+          [ "${lines#*$tag}" = "$lines" ] || refuse "The tag already has a release or a draft."
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          TAG_OBJECT: "${{ needs.check.outputs.tagObject }}"
+      - name: Sign the build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            release/klyro-${{ github.ref_name }}-dist.sha256
+            release/klyro-${{ github.ref_name }}-sbom.cdx.json
+            release/klyro-${{ github.ref_name }}-cbom.cdx.json
+      - name: Create the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          refuse() {
+            echo "::error::$1"
+            exit 1
+          }
+          same_tag() {
+            local ref target
+            [ -n "$TAG_OBJECT" ] || refuse "The check job named no tag object."
+            ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')" || refuse "The tag could not be read."
+            [ "$ref" = "tag $TAG_OBJECT" ] || refuse "The tag is not the tag object that was checked."
+            target="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_OBJECT" --jq '.object.type + " " + .object.sha')" || refuse "The tag object could not be read."
+            [ "$target" = "commit $GITHUB_SHA" ] || refuse "The tag object does not name the commit of this run."
+          }
+          files="release/klyro-$GITHUB_REF_NAME"
+          [ -s "$BUNDLE" ] || refuse "The provenance bundle is missing."
+          cp "$BUNDLE" "$files-provenance.sigstore.json"
+          same_tag
+          gh release create "$GITHUB_REF_NAME" \
+            "$files-dist.sha256" \
+            "$files-sbom.cdx.json" \
+            "$files-cbom.cdx.json" \
+            "$files-provenance.sigstore.json" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Klyro $GITHUB_REF_NAME" \
+            --notes "How to check this release: https://github.com/klyro-sh/klyro/blob/main/docs/releasing.md#check-a-release"
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          TAG_OBJECT: "${{ needs.check.outputs.tagObject }}"
+          BUNDLE: "${{ steps.attest.outputs.bundle-path }}"

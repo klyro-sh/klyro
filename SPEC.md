@@ -1769,6 +1769,8 @@ The web terminal types into sessions, so it is served on the loopback listener, 
 
 klyro.sh's docs and reference follow `main`. Each push to it runs `./zuke syncWebsite`, which renders them from this repository and opens a pull request in klyro-sh/klyro-sh.github.io as the same App, with a token for that repository alone. The pull request merges by itself once that repository's required build passes, and the sync fails when no such check is required. The job runs only code already merged into `main`, in a workflow no pull request starts. This is Klyro's own repository's CI; no installed Klyro publishes anything.
 
+A release of Klyro is a tag `vX.Y.Z` on `main` that the owner signed. Pushing it starts `.github/workflows/release.yml`, which checks the tag (`./zuke releaseCheck`), builds its commit (`./zuke releaseAssets`) and publishes a GitHub release with the SHA-256 of every built file, a CycloneDX SBOM, the CBOM and the signed build provenance of those three. A tag that fails the check publishes nothing. Only the last job may write; it checks out nothing, runs no code of the repository, and publishes only for the tag object that was checked and only once per tag. No session or scheduled job cuts a release, and `klyro update` does not use releases yet. [docs/releasing.md](docs/releasing.md) says how the owner cuts one and how anyone checks one.
+
 Input from GitHub reaches sessions as text (issues, review comments, dependencies' code), so a session that follows injected instructions is in scope. Klyro limits what it can reach:
 
 ### Session sandbox

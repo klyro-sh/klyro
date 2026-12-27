@@ -12,7 +12,7 @@ Do not open a public issue, pull request or discussion for it. Say what an attac
 
 ## Supported versions
 
-Klyro publishes no tags or releases. Only the latest commit of `main` is supported: `klyro update` moves your clone along the branch it tracks, unless you set it to follow signed releases (see [SPEC.md "Updating"](SPEC.md#updating)), and a fix lands there. If your clone tracks another branch, or is behind `main`, update before you report, and say which commit you run (`klyro --version`, or the commit in `dist/build.json`).
+Only the latest commit of `main` is supported, whatever signed releases there are: `klyro update` moves your clone along the branch it tracks, unless you set it to follow signed releases (see [SPEC.md "Updating"](SPEC.md#updating)), and a fix lands there. If your clone tracks another branch, or is behind `main`, update before you report, and say which commit you run (`klyro --version`, or the commit in `dist/build.json`).
 
 ## Response times
 
