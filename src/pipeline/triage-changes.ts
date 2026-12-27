@@ -129,10 +129,15 @@ class TriageChanges {
   /** Withdraws every triage question whose pull request is not on record. */
   async dropUnrecorded(recorded: readonly ChangeRef[]): Promise<void> {
     for (const decision of (await this.deps.inbox.store.list()).filter(isTriageQuestion)) {
-      const pr = parseChangeRef(decision.posted.pr ?? decision.posted.track);
-      if (recorded.some((change) => sameChange(change, pr))) continue;
-      const question = await this.questionFrom(decision);
-      if (question.live) await this.takeBack([question], `${formatChangeRef(pr)} is not on the triage's record`);
+      try {
+        const pr = parseChangeRef(decision.posted.pr ?? decision.posted.track);
+        if (recorded.some((change) => sameChange(change, pr))) continue;
+        const question = await this.questionFrom(decision);
+        if (question.live) await this.takeBack([question], `${formatChangeRef(pr)} is not on the triage's record`);
+      } catch (error) {
+        // One that cannot be handled keeps no other from being withdrawn.
+        this.run.note(`${decision.posted.id}: could not be handled (${errorReason(error)}); tried again next run`);
+      }
     }
   }
 
@@ -307,11 +312,12 @@ interface AskedAbout {
   readonly base: string;
 }
 
-const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">): string => `The head commit is ${headSha}, and the base branch is ${safeText(baseRef)}`;
+/** The words `askedAbout` reads back: change both together. A question asked in older words is withdrawn and asked again. */
+export const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">): string => `The head commit is ${headSha}, and the base branch is ${safeText(baseRef)}`;
 const ABOUT = /^The head commit is ([0-9a-f]+), and the base branch is (.+)$/;
 
 /** Read back from the evidence, which the owner's signature covers. Its first fact is Klyro's own text, never a path or a dependency's name. */
-function askedAbout(decision: Decision): AskedAbout | undefined {
+export function askedAbout(decision: { readonly posted: Pick<Decision["posted"], "evidence"> }): AskedAbout | undefined {
   const [, head, base] = ABOUT.exec(decision.posted.evidence[0]?.fact ?? "") ?? [];
   return head === undefined || base === undefined ? undefined : { head, base };
 }

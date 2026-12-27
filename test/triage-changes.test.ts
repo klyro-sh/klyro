@@ -14,9 +14,11 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { MAX_PULL_FILES } from "../src/pipeline/sensitive-paths.js";
 import { SETTLE_MS } from "../src/pipeline/merge-rules.js";
+import { aboutFact, askedAbout } from "../src/pipeline/triage-changes.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { appendBudget } from "../src/github/budget.js";
 import { parseTicketRef } from "../src/refs.js";
+import { safeText } from "../src/text.js";
 import { sampleTriageDecision } from "./decision-fixtures.js";
 import { isDependencyFact, packageJsonPatch } from "./dependency-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
@@ -403,6 +405,24 @@ describe("what takes a question back, and what does not", () => {
     expect(await w.questions()).toEqual(["answered merge"]);
     expect(w.gh.merges).toEqual([]);
   });
+});
+
+it("one question that names no pull request keeps no other from being withdrawn", async () => {
+  const w = await world({ recorded: false });
+  await w.record();
+  await w.store.post(sampleTriageDecision({ id: "merge-triage-1-x", pr: PR, track: PR }));
+  // `post` refuses such a ref; a file changed on disk can still hold one.
+  const file = join(w.paths.stateDir, "decisions", "merge-triage-1-x.json");
+  await writeFile(file, (await readFile(file, "utf8")).replaceAll(`"${PR}"`, '"linear:acme:o/k:APP-1"'));
+  w.clock.advance(1000);
+  await w.store.post(sampleTriageDecision({ id: "merge-triage-8-x", pr: "o/k#8", track: "o/k#8" }));
+  expect((await w.run()).notes).toContain("merge-triage-1-x: could not be handled");
+  expect(await w.questions()).toEqual(["open", "withdrawn by clerk"]);
+});
+
+it.each(["main", "release/1.x", "a, and the base branch is b", "odd\u202ename"])("a question's head and base branch %j are read back as they were written", (baseRef) => {
+  const evidence = [{ fact: aboutFact({ headSha: A, baseRef }), source: "https://github.com/o/k/pull/7" }];
+  expect(askedAbout({ posted: { evidence } })).toEqual({ head: A, base: safeText(baseRef) });
 });
 
 describe("only this signed answer merges", () => {
