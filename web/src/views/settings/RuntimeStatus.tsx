@@ -8,7 +8,8 @@ import { OnMac } from "./on-mac";
 
 const PATH = "/api/admin/runtimes";
 
-export interface RuntimeChecks {
+/** What the page knows of the last check, and the way to ask again. */
+export interface RuntimeCheckState {
   /** The rows of the last check that was answered; they stay while another runs and after one that failed. */
   readonly rows: readonly RuntimeStatus[] | undefined;
   readonly busy: boolean;
@@ -25,13 +26,13 @@ export interface RuntimeChecks {
  * while it shows, when `configured` changes. Never on a timer, so not
  * `usePoll`: each read may start every configured program.
  */
-export function useRuntimeChecks(shown: boolean, configured: string): RuntimeChecks {
-  const [state, setState] = useState<Omit<RuntimeChecks, "again">>({ rows: undefined, busy: false, error: undefined, checkedAt: undefined });
+export function useRuntimeChecks(shown: boolean, configured: string): RuntimeCheckState {
+  const [state, setState] = useState<Omit<RuntimeCheckState, "again">>({ rows: undefined, busy: false, error: undefined, checkedAt: undefined });
   // Only the newest request sets what the cards show.
   const newest = useRef(0);
   const ask = useCallback(async (refresh: boolean) => {
     const request = ++newest.current;
-    const settle = (next: Partial<RuntimeChecks>) => {
+    const settle = (next: Partial<RuntimeCheckState>) => {
       if (request === newest.current) setState((now) => ({ ...now, ...next, busy: false }));
     };
     setState((now) => ({ ...now, busy: true, error: undefined }));
@@ -51,7 +52,7 @@ export function useRuntimeChecks(shown: boolean, configured: string): RuntimeChe
 }
 
 /** The head of the Runtimes group: the one button that checks them all, and what came of the last check. */
-export function RuntimesHead({ checks: { busy, error, checkedAt, again } }: { checks: RuntimeChecks }) {
+export function RuntimesHead({ checks: { busy, error, checkedAt, again } }: { checks: RuntimeCheckState }) {
   return (
     <>
       <div className="setting-runtimes-head">
@@ -68,7 +69,7 @@ export function RuntimesHead({ checks: { busy, error, checkedAt, again } }: { ch
 }
 
 /** What the last check said of one runtime. */
-export function RuntimeStatusLines({ id, checks: { rows, busy, error } }: { id: string; checks: RuntimeChecks }) {
+export function RuntimeStatusLines({ id, checks: { rows, busy, error } }: { id: string; checks: RuntimeCheckState }) {
   const row = rows?.find((r) => r.id === id);
   if (row === undefined) return <p className="muted small setting-note">{busy || (rows === undefined && error === undefined) ? "Checking" : "Not known"}</p>;
   const { words, tone } = runtimeBadge(row);

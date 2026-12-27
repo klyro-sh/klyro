@@ -9,7 +9,7 @@ import { ConfigFieldRow, type RowProps } from "./ConfigSection";
 import type { SettingResult } from "./bar-state";
 import { useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
-import { type RuntimeChecks, RuntimesHead, RuntimeStatusLines, useRuntimeChecks } from "./RuntimeStatus";
+import { type RuntimeCheckState, RuntimesHead, RuntimeStatusLines, useRuntimeChecks } from "./RuntimeStatus";
 import { confirmed, SettingLinks, SettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalid, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, type LocalDraft, type LocalServer, localValue, REC_MODEL, RUNTIME_PROGRAMS } from "./validate";
 
@@ -74,7 +74,7 @@ export function Runtimes({ fields, save, shown }: { fields: readonly ConfigField
   );
 }
 
-function RuntimeCard({ runtime: { id, kind }, checks, fields, save, onMac, onRemoved }: { runtime: Runtime; checks: RuntimeChecks; fields: readonly ConfigField[]; save: Save; onMac: boolean; onRemoved: (result: SettingResult) => void }) {
+function RuntimeCard({ runtime: { id, kind }, checks, fields, save, onMac, onRemoved }: { runtime: Runtime; checks: RuntimeCheckState; fields: readonly ConfigField[]; save: Save; onMac: boolean; onRemoved: (result: SettingResult) => void }) {
   const heading = `runtime-${id}`;
   return (
     <section className="setting-runtime" aria-labelledby={heading}>
