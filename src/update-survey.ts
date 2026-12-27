@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { RunResult } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
-import { type BranchTarget, type Commands, commandsFor, DEFAULT_TIMEOUT_MS, type FetchResult, firstOutputLine, NO_UPSTREAM, quoted, type ReleaseDeps, type ReleaseResult, resolveUpdateTarget } from "./release.js";
+import { type BranchTarget, type FetchResult, type ReleaseResult, resolveUpdateTarget } from "./release.js";
+import { type Commands, commandsFor, DEFAULT_TIMEOUT_MS, firstOutputLine, NO_UPSTREAM, quoted, type ReleaseDeps } from "./release-git.js";
 import { releaseSentence, type SentenceContext } from "./release-text.js";
 import type { UpdateChannel } from "./web/shared.js";
 

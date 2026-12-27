@@ -1,4 +1,5 @@
-import { type FetchResult, quoted, type ReleaseResult, type UnavailableCode } from "./release.js";
+import type { FetchResult, ReleaseResult } from "./release.js";
+import { quoted, type UnavailableCode } from "./release-git.js";
 
 /**
  * What the owner reads about a result of the release check: one sentence per
