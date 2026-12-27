@@ -37,6 +37,7 @@ export type Pass = {
   target: string;
   /** Name and value in turn, like `rawHeaders`, with the placeholders still in. */
   headers: readonly string[];
+  /** Of a request inside TLS alone. Outside TLS it is always `none`, also with a body: the proxy library checks and sends that one. */
   framed: Framing;
   /** Each `header` is spelled as in `headers`; each `prefix` as the owner signed it. */
   swaps: readonly { header: string; prefix: string; secret: string }[];
@@ -181,6 +182,7 @@ export function judgeHead(head: Head): Pass | Refusal {
   const names = new Set(head.names);
   const headers = headersOf(head.rawHeaders);
   const host = hostKey(head.host);
+  const method = head.method.toUpperCase();
 
   const queryAt = head.target.indexOf("?");
   const path = queryAt === -1 ? head.target : head.target.slice(0, queryAt);
@@ -205,8 +207,8 @@ export function judgeHead(head: Head): Pass | Refusal {
 
   const framed = framingOf(headers);
   if (framed === undefined) return refuse(400, "framing");
-  if (["CONNECT", "TRACE"].includes(head.method.toUpperCase())) return refuse(400, "method");
-  if (!head.target.startsWith("/") && !(head.target === "*" && head.method === "OPTIONS")) return refuse(400, "target", allAt("host"));
+  if (["CONNECT", "TRACE"].includes(method)) return refuse(400, "method");
+  if (!head.target.startsWith("/") && !(head.target === "*" && method === "OPTIONS")) return refuse(400, "target", allAt("host"));
   if (headers.some((h) => h.key === "upgrade")) return refuse(403, "upgrade");
   if (!namesHost(headers, host, head.port)) return refuse(400, "host", allAt("host"));
 

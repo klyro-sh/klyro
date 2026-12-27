@@ -169,9 +169,9 @@ describe("the form of a request inside TLS", () => {
   });
 
   it("must have a method, a target and no upgrade that Klyro passes on", () => {
-    for (const method of ["TRACE", "CONNECT"]) expect(judge({ method, ...withHeaders(...GOOD) })).toEqual(refused(400, "method"));
+    for (const method of ["TRACE", "CONNECT", "trace"]) expect(judge({ method, ...withHeaders(...GOOD) })).toEqual(refused(400, "method"));
     for (const target of ["http://other.example.com/", "", "*", "v1", "?a=b"]) expect(judge({ target }), target).toEqual(refused(400, "target"));
-    expect(passed({ method: "OPTIONS", target: "*" }).target).toBe("*");
+    for (const method of ["OPTIONS", "options"]) expect(passed({ method, target: "*" }).target).toBe("*");
     expect(judge(withHeaders("Upgrade", "websocket", ...GOOD))).toEqual(refused(403, "upgrade"));
   });
 
