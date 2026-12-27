@@ -802,6 +802,8 @@ These rules hold across the whole section.
 | klyro-sh/klyro#891 | [The egress proxy](#the-egress-proxy): one file per session, with its port, token and hosts |
 | klyro-sh/klyro#920 | [The egress proxy](#the-egress-proxy): the wait for its port, the port in Claude Code's sandbox settings, and the lines that give a session's commands the token |
 | klyro-sh/klyro#838 | [The egress proxy](#the-egress-proxy): the setting that sends a worker's network through it, the job that runs it, and the file at a worker's start, restore and stop |
+| klyro-sh/klyro#976 | [Injection](#injection): the rules that decide what happens to a request that holds a placeholder, built and not used yet |
+| klyro-sh/klyro#975 | [Injection](#injection): the connections that carry such a request, in the proxy |
 | klyro-sh/klyro#327 | [Injection](#injection), with its certificate authority and the `secret-misuse` event |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands) |
@@ -929,13 +931,32 @@ How a session's commands get to it:
 
 ### Injection
 
+The rules on a request are built (`src/egress/injection.ts`), but nothing uses them yet: klyro-sh/klyro#975 puts them into the proxy.
+
 The proxy swaps a placeholder for its value only when all of this holds:
 
-- the placeholder is in the secret's configured header;
+- the placeholder is in the secret's configured header, which stands in the request once and which no `Connection` header names, and it is the header's whole value after the secret's prefix and one space. Header names and the prefix are compared without regard to case; the prefix is sent as signed;
 - the request goes to one of that secret's hosts: the host the connection was opened to, the TLS server name and the request's `Host` are equal, and that name matches one of the secret's hosts; otherwise the request is refused;
 - the request is over HTTPS, with the host's certificate verified.
 
 **What it reads.** The proxy ends TLS only for hosts that have a secret in that session's environment. Every other allowed host stays a tunnel it does not read.
+
+**What a placeholder is.** `klyro-secret:` in lower case, then the longest run of ASCII letters, digits and hyphens, when that run is exactly the name of one of the session's secrets. Any other text passes as it is.
+
+**The form of a request inside TLS.** The proxy refuses one that two servers could read in two ways, or that could bring a value back. It checks in this order:
+
+1. The body's length is said at most once, by one `Content-Length` of digits or one `Transfer-Encoding: chunked`; otherwise 400.
+2. `CONNECT` and `TRACE` get 400.
+3. The target is a path that starts with `/`, or `*` for `OPTIONS`; otherwise 400. It goes on byte for byte.
+4. An `Upgrade` header gets 403.
+5. `Host` is there once and names the host and port of the connection; otherwise 400.
+6. Every placeholder is where it may be; otherwise 403. The target is searched as it is and percent-decoded once.
+
+**The headers sent on.** `Host` is the checked host. The other headers keep their order, spelling and repeats, but these are not passed on: every header that `Connection` names, and `Connection`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authorization`, `Proxy-Authenticate`, `TE`, `Trailer` and `Expect`. So the session's own proxy token never reaches a host. A tool that needs `Expect`, `TE` or trailers to reach the host works without them or not at all.
+
+**The body** is searched as it streams, also for a placeholder cut between two chunks, and the last byte of a placeholder is never sent.
+
+**Without TLS** a request is checked in its head alone. A placeholder in its target or any header, the right one too, is refused, and no value is ever put in.
 
 **The certificate authority** that lets it end TLS is made per install and limited to such hosts by X.509 name constraints.
 
@@ -944,7 +965,7 @@ The proxy swaps a placeholder for its value only when all of this holds:
 - It is made again when a host outside its constraints is added. A running session keeps the old one until its next start.
 - Its algorithm and lifetime are left to klyro-sh/klyro#327.
 
-**Misuse.** In traffic the proxy reads, the placeholder of one of that session's secrets in the wrong header, a body, a query or a path, or on another secret's host, is refused. It is recorded as a `secret-misuse` event, which reaches the owner's "Needs you" list.
+**Misuse.** In traffic the proxy reads, the placeholder of one of that session's secrets in the wrong header, a body, a query or a path, or on another secret's host, is refused. It is recorded as a `secret-misuse` event, which reaches the owner's "Needs you" list. A placeholder in a request with a wrong target or `Host` counts too, since that is how one is replayed to another host. A request refused for its framing, its method or an upgrade records none.
 
 **What it cannot see.** In a tunnel, or in a compressed or encoded body, a placeholder goes unnoticed. What leaves there is the name, never the value.
 
@@ -989,6 +1010,7 @@ The owner accepts these. klyro-sh/klyro#336 adds what its tests with a hostile w
 - **What the key allows.** A worker can use a secret for anything the key allows at its hosts, so the owner gives a key with the least rights.
 - **A host that echoes.** A host that echoes request headers in its answer can show the value to the worker, so such a host must not be given a secret.
 - **Processes outside the sandbox.** A process that runs outside the sandbox as the owner's OS user, a manager's Bash included, can reach the store, the keychain, the proxy and the file of registered passkeys. Only the deny rules and the guard stand in its way.
+- **Placeholders that go unnoticed.** A request without TLS is checked in its head alone, so a placeholder in its body goes on. So does one in a body that is compressed, percent-encoded or in base64, one in HTTP Basic sign-in built from it, and one percent-encoded twice in a target. What leaves is a name, never a value.
 - **Redaction.** It misses a value that is split or encoded another way.
 - **The environments file.** A process that can edit it outside the sandbox can delete an entry, so that a track falls back to its repo's environment, or put back an older signed one.
 - **Broker programs.** A broker program that treats an allowed argument as a command or a file can run it outside the sandbox.
