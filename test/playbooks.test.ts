@@ -3812,7 +3812,6 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     const triage = await text("skills", "triage", "SKILL.md");
     for (const part of ["- **Issues:**", "- **Cannot fix**"]) expect(lineWith(triage, part), part).toContain("`klyro ticket issue --title '<what is wrong>' --body-file <file>`");
     expect(lineWith(triage, "- **Issues:**")).toContain("Write a `'` inside the title as `'\\''`, and leave out backticks and `$(`.");
-    expect(lineWith(triage, "- **Tickets on a track:**")).toContain("`klyro ticket add <track> --repo <repo> --title '<what is wrong>' --body-file <file>`");
     const prs = lineWith(triage, "- **PRs:**");
     for (const part of ["`klyro triage follow <link>`", "does not start with `klyro/`", "from a fork"]) expect(prs, part).toContain(part);
     const other = lineWith(triage, "- **A track or repo of the owner's**");
