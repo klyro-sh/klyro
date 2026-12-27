@@ -72,12 +72,14 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
 function checkRequests(client: GitHubClient, outgoing: OutgoingCheck): void {
   client.hook.before("request", async (options) => {
     // The rest holds what goes into the address too. The headers hold the token.
-    const { headers, request, mediaType, baseUrl, method, ...payload } = options as typeof options & { readonly query?: unknown };
+    const { headers, request, mediaType, baseUrl, url, method, ...parameters } = options as typeof options & { readonly query?: unknown };
     if (method === "GET" || method === "HEAD") return;
-    if (payload.url === "/graphql" && typeof payload.query === "string" && onlyReads(payload.query)) return;
+    if (url === "/graphql" && typeof parameters.query === "string" && onlyReads(parameters.query)) return;
+    // Without parameters it carries no text, such as the one that ends the App's token, which must go out in any case.
+    if (Object.keys(parameters).length === 0) return;
     // The route is a fixed text that is long enough for the check to ask the store, so while the store cannot be
     // read, a write with only short texts, such as a label or a close, is not sent either.
-    await outgoing.check("GitHub", payload);
+    await outgoing.check("GitHub", { url, ...parameters });
   });
 }
 

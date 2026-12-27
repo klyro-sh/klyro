@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { installationClient, postCheckRun } from "../src/github/app.js";
+import { installationClient, postCheckRun, revokeInstallationToken } from "../src/github/app.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { KLYRO_LABELS } from "../src/github/labels.js";
@@ -163,7 +163,7 @@ function github(outgoing: OutgoingCheck | undefined, answers: ReadonlyArray<{ st
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const { status = 200, body = {} } = answers[Math.min(sent.length, answers.length - 1)] ?? {};
     sent.push({ method: init?.method ?? "GET", path: new URL(String(input)).pathname });
-    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    return new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   }) as typeof globalThis.fetch;
   return { sent, fetch, client: createGitHubClient({ outgoing, token: options.token ?? "t", fetch, throttle: options.throttle ?? false, onWarn: () => {} }) };
 }
@@ -273,6 +273,14 @@ describe("a write that was not sent", () => {
     if (client === undefined) throw new Error("no client");
     expect((await refusal(postCheckRun(client, at, run))).message).toContain("openai (plain)");
     expect(sent).toHaveLength(2);
+  });
+
+  it("still ends the App's token while the store fails, since that request carries no text", async () => {
+    const s = fakeStore();
+    s.state.listError = new Refusal("the keychain is locked");
+    const { client, sent } = github(s.outgoing, [{ status: 204, body: null }]);
+    await revokeInstallationToken(client);
+    expect(sent).toEqual([{ method: "DELETE", path: "/installation/token" }]);
   });
 
   it.each(["listError", "readError"] as const)("stops a merge, a status change and a close while the store fails (%s)", async (part) => {
