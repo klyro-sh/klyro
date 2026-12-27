@@ -370,7 +370,7 @@ describe("settings help catalogue", () => {
     const help = SETTINGS_HELP[KEY];
     expect(help).toMatchObject({ risk: "high", confirm: { value: true }, takesEffect: "next-session" });
     for (const text of [help?.what, help?.confirm?.text]) {
-      for (const part of ["Klyro's hooks were never tried on a real Codex", "When a hook does not run, Codex's permission profile holds the worker's commands", "on macOS the profile may not hide your GitHub sign-in", "merge, approve or make other GitHub calls as you"]) {
+      for (const part of ["Klyro's hooks were never tried on a real Codex", "When a hook does not run, Codex's permission profile holds the worker's commands", "on macOS the profile may not hide your GitHub sign-in", "merge, approve or make other GitHub calls as you", "may not hide the other items of your Keychain"]) {
         expect(text).toContain(part);
       }
     }
@@ -378,6 +378,13 @@ describe("settings help catalogue", () => {
     const fallback = SETTINGS_HELP.defaultRuntime;
     for (const text of [worker?.when, worker?.confirm?.text, fallback?.what, fallback?.confirm?.text]) expect(text).toContain(KEY);
     for (const from of [worker, fallback]) expect(from?.related).toContain(KEY);
+  });
+
+  it("says that a worker on Codex does not use Klyro's egress proxy", () => {
+    const help = SETTINGS_HELP["sessions.network.egressProxy"];
+    expect(help?.what).toContain("A worker on Codex CLI never uses it");
+    expect(help?.options?.find(({ value }) => value === "true")?.text).toContain("A worker on Codex CLI keeps Codex's own");
+    expect(help?.confirm?.text).toContain("except on Codex CLI");
   });
 
   it.each(["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable"])("names no single runtime's sandbox in the texts of %s", (key) => {

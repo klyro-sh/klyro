@@ -114,7 +114,7 @@ const NO_REAL_CODEX = "no real Codex has run a worker";
 const PREVIEW_SWITCH = "sessions.worker.allowPreviewRuntime";
 /** What the owner accepts with it. */
 const PREVIEW_RISK =
-  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. But on macOS the profile may not hide your GitHub sign-in, so a worker could then merge, approve or make other GitHub calls as you.";
+  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. But on macOS the profile may not hide your GitHub sign-in, so a worker could then merge, approve or make other GitHub calls as you. It may not hide the other items of your Keychain either.";
 
 /** The four keys each session role has; `who` names the role in the text. */
 function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
@@ -556,12 +556,12 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "sessions.network.egressProxy": {
     title: "Klyro's egress proxy",
-    what: "Sends the network of every worker's sandboxed commands through Klyro's own proxy, which allows the same hosts as before. It adds no secret yet. Run klyro install after a change: it schedules the proxy's job, or removes it once no session uses it.",
+    what: "Sends the network of every worker's sandboxed commands through Klyro's own proxy, which allows the same hosts as before. A worker on Codex CLI never uses it: Codex's own proxy filters its network. It adds no secret yet. Run klyro install after a change: it schedules the proxy's job, or removes it once no session uses it.",
     when: "Change it while no worker runs: a worker that started before the change cannot be restored after a reboot. While the proxy is down, the workers that use it have no network.",
-    default: "false: Claude Code's own proxy filters a worker's network.",
-    options: onOff("Workers that start from now on use Klyro's proxy, and none starts while it does not answer.", "Workers that start from now on use Claude Code's own proxy."),
+    default: "false: the proxy of the worker's own runtime filters its network.",
+    options: onOff("Workers that start from now on use Klyro's proxy, and none of them starts while it does not answer. A worker on Codex CLI keeps Codex's own.", "Workers that start from now on use their runtime's own proxy."),
     risk: "high",
-    confirm: { text: "Workers that start from now on will reach the network another way, and one that runs now cannot be restored after a reboot. Run klyro install after the change. Change it?" },
+    confirm: { text: "Workers that start from now on will reach the network another way, except on Codex CLI, and one that runs now cannot be restored after a reboot. Run klyro install after the change. Change it?" },
     takesEffect: "next-session",
     source: "src/sessions/service.ts",
     related: ["sessions.network.allow", "sessions.sandbox.enabled"],
