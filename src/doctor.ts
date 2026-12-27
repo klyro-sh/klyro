@@ -34,7 +34,9 @@ import { fetchReleaseTags, resolveUpdateTarget } from "./release.js";
 import type { ReleaseDeps } from "./release-git.js";
 import { releaseSentence } from "./release-text.js";
 import { firstBlock, isClone, type StopCode, surveyClone } from "./update-survey.js";
+import { CLONE_ROOT } from "./root.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
+import { lockDigest, readLastVerify } from "./verify.js";
 import { AUTO_SKIP_THRESHOLD, type UpdateChannel } from "./web/shared.js";
 import { newestSkipCounted, readAutoState } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
@@ -85,8 +87,10 @@ export interface DoctorDeps {
   readonly now?: number;
   /** The clock the sign-in store takes; tests pass a fake. */
   readonly clock?: Clock;
-  /** The clone Klyro runs from; with it, doctor checks the clone and its build are current. */
+  /** The clone Klyro runs from. The verify check takes CLONE_ROOT without it. */
   readonly root?: string;
+  /** Whether to check that the clone at `root` and its build are current, which runs git fetch; true unless set to false. */
+  readonly checkFreshness?: boolean;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Lets tests reach a fake Linear. */
@@ -193,9 +197,10 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
       return { status: "ok", detail: `${statuses.map((s) => s.name).join(", ")} scheduled` };
     }),
     guard("scanners", () => checkScanners(deps)),
+    guard("verify", () => checkVerify(deps)),
     guard("snapshots", () => checkSnapshots(deps)),
-    ...(deps.root !== undefined
-      ? [guard("klyro", () => checkFreshness(deps, deps.root as string, config?.updates.channel ?? "release")), guard("klyro command", () => checkEntry(deps.root as string))]
+    ...(deps.root !== undefined && deps.checkFreshness !== false
+      ? [guard("klyro", () => checkCloneAndBuild(deps, deps.root as string, config?.updates.channel ?? "release")), guard("klyro command", () => checkEntry(deps.root as string))]
       : []),
     guard("auto update", () => checkAutoUpdate(deps)),
     guard("triage", () => checkTriage(deps)),
@@ -417,6 +422,31 @@ async function checkScanners(deps: DoctorDeps): Promise<Omit<CheckResult, "name"
   return { status: "warn", detail: `not installed: ${lines.join(", ")}`, fixes };
 }
 
+const VERIFY_FIX: CheckFix = { kind: "command", command: "klyro verify", why: "checks again and shows what is wrong; it can take a while and uses the network" };
+
+/**
+ * The last `klyro verify` (SPEC "Verifying an install"), as verify.json holds
+ * it. It never starts a run. The detail goes over Tailscale with GET /now, so
+ * it takes only the date and the names of the failed checks from the file.
+ */
+async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  const last = await readLastVerify(deps.paths.stateDir);
+  if (last === "none") return { status: "ok", detail: "never run; `klyro verify` checks the installed packages" };
+  if (last === "unreadable") return { status: "warn", detail: "the last result cannot be read", fixes: [VERIFY_FIX] };
+  const root = deps.root ?? CLONE_ROOT;
+  if (last.root !== root) return { status: "ok", detail: "the last run checked another clone; `klyro verify` checks this one" };
+  const failed = last.checks.filter((check) => check.status === "fail").map((check) => check.name);
+  const outcome = failed.length > 0 ? `the run at ${last.at} failed: ${failed.join(", ")}` : `the run at ${last.at} passed`;
+  const lock = await lockDigest(root);
+  if (last.lock === undefined || lock === undefined || last.lock !== lock) {
+    const known = last.lock !== undefined && lock !== undefined;
+    const why = known ? "the dependencies changed since" : "it is not known whether that still fits what is installed";
+    const detail = `${outcome}, but ${why}; \`klyro verify\` checks again`;
+    return failed.length > 0 ? { status: "warn", detail, fixes: [VERIFY_FIX] } : { status: "ok", detail };
+  }
+  return failed.length > 0 ? { status: "fail", detail: outcome, fixes: [VERIFY_FIX] } : { status: "ok", detail: outcome };
+}
+
 /** Warns when the newest daily snapshot is over 2 days old, or none exists on an install older than that. */
 async function checkSnapshots(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
@@ -510,7 +540,7 @@ async function checkRelease(access: ReleaseDeps): Promise<Omit<CheckResult, "nam
 }
 
 /** Warns when the clone is behind what updates follow, or dist/ was built from another commit. */
-async function checkFreshness(deps: DoctorDeps, root: string, channel: UpdateChannel): Promise<Omit<CheckResult, "name">> {
+async function checkCloneAndBuild(deps: DoctorDeps, root: string, channel: UpdateChannel): Promise<Omit<CheckResult, "name">> {
   // Never stop at a password, passphrase or host-key prompt: doctor runs unattended too.
   const env = { ...deps.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
   const timeoutMs = 20_000;

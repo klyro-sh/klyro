@@ -43,6 +43,8 @@ export interface VerifyCheck {
 export interface VerifyResult {
   readonly at: string;
   readonly root: string;
+  /** The lockDigest of the clone when the run began; absent when package-lock.json could not be read. */
+  readonly lock?: string;
   readonly checks: readonly VerifyCheck[];
 }
 
@@ -53,11 +55,13 @@ const fail = (detail: string): Outcome => ({ status: "fail", detail });
 
 /** Runs every check, one after the other. A check that throws has failed; the others still run. */
 export async function runVerify(deps: VerifyDeps): Promise<VerifyResult> {
+  // Read before the checks, so that a lock file that changes while they run does not pass for the one they were about.
+  const lock = await lockDigest(deps.root);
   const checks = [
     await check("dependencies", () => checkDependencies(deps)),
     await check("signatures", () => checkSignatures(deps)),
   ];
-  return { at: new Date(deps.clock.now()).toISOString(), root: deps.root, checks };
+  return { at: new Date(deps.clock.now()).toISOString(), root: deps.root, ...(lock !== undefined ? { lock } : {}), checks };
 }
 
 async function check(name: VerifyCheck["name"], body: () => Promise<Outcome>): Promise<VerifyCheck> {
@@ -71,7 +75,43 @@ export function messageOf(error: unknown): string {
 
 /** Keeps the last result in `<state>/verify.json`, in place of the one before. */
 export async function recordVerify(stateDir: string, result: VerifyResult): Promise<void> {
-  await writeFileAtomic(join(stateDir, "verify.json"), `${JSON.stringify(result)}\n`, PRIVATE_FILE_MODE);
+  await writeFileAtomic(verifyFile(stateDir), `${JSON.stringify(result)}\n`, PRIVATE_FILE_MODE);
+}
+
+function verifyFile(stateDir: string): string {
+  return join(stateDir, "verify.json");
+}
+
+/** The sha512, in hex, of the bytes of the clone's package-lock.json, or undefined when it cannot be read. */
+export async function lockDigest(root: string): Promise<string | undefined> {
+  try {
+    return createHash("sha512").update(await readFile(join(root, "package-lock.json"))).digest("hex");
+  } catch {
+    return undefined;
+  }
+}
+
+/** What verify.json must hold. The stored details are not read: they can name local paths. */
+const lastVerifySchema = z.object({
+  at: z.iso.datetime(),
+  root: z.string(),
+  // Absent in a file an earlier version wrote.
+  lock: z.string().optional(),
+  checks: z
+    .array(z.object({ name: z.enum(["dependencies", "signatures"]), status: z.enum(["pass", "fail"]) }))
+    .length(2)
+    .refine(([first, second]) => first?.name !== second?.name),
+});
+
+export type LastVerify = z.infer<typeof lastVerifySchema>;
+
+/** The result the last run kept. It gives no reason for an unreadable file, since an error's text can name a path. */
+export async function readLastVerify(stateDir: string): Promise<LastVerify | "none" | "unreadable"> {
+  try {
+    return lastVerifySchema.parse(JSON.parse(await readFile(verifyFile(stateDir), "utf8")));
+  } catch (error) {
+    return isNotFound(error) ? "none" : "unreadable";
+  }
 }
 
 /** Fetches tarballs with `npm pack`, from npm's cache where it holds them. */

@@ -174,7 +174,7 @@ export const CRYPTO_INVENTORY = [
     usedIn: ["src/remote/key-exchange.ts"],
   },
   {
-    // npm's lockfile integrity is SHA-512; `klyro verify` compares tarballs with it.
+    // npm's lockfile integrity is SHA-512; `klyro verify` compares tarballs with it, and keeps the hash of package-lock.json with its result.
     name: "sha512",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.3",
