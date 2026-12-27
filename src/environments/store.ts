@@ -154,7 +154,7 @@ export class EnvironmentStore {
    * there, once it keeps the rules and the signature verifies over exactly it.
    * It does not check that Klyro issued the signature's challenge, that the
    * challenge is used once and in time, or the passkey's counter: the caller
-   * must, or an older signed entry could be stored again (klyro-sh/klyro#950).
+   * must, or an older signed entry could be stored again (klyro-sh/klyro#951).
    */
   async putSecret(entry: EnvironmentSecretContent, signature: OwnerSignature): Promise<void> {
     const { environment, secret, hosts, wildcard, header, prefix, variable, at } = entry;
@@ -179,7 +179,7 @@ export class EnvironmentStore {
    * Binds an environment to a track or a repo, in the place of its last
    * binding, once the signature verifies over exactly that. What `putSecret`
    * leaves to its caller, this does too: that the challenge is Klyro's own, is
-   * used once and in time, and the passkey's counter (klyro-sh/klyro#950).
+   * used once and in time, and the passkey's counter (klyro-sh/klyro#951).
    */
   async bind(binding: EnvironmentBindingContent, signature: OwnerSignature): Promise<void> {
     const { kind, target, environment, at } = binding;
