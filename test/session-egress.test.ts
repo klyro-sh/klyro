@@ -386,13 +386,14 @@ it("a stop removes the egress file, also when git refuses to remove the worktree
   expect(await w.svc.list()).toEqual([]);
 });
 
-it("a stop goes through when the egress file cannot be removed", async () => {
+it("a stop goes through when the egress file cannot be removed, and says that the port stays open", async () => {
   const w = await world();
   await w.svc.startWorker(TICKET);
   await rm(w.file);
   await mkdir(w.file);
   await w.svc.stop(W);
   expect(await w.svc.list()).toEqual([]);
+  expect(w.warned).toEqual([expect.stringContaining(`${W}: could not remove its egress file, so the egress proxy keeps its port open`)]);
 });
 
 it("the token is only in the egress file: in no output, error, event, record, settings or tmux call", async () => {

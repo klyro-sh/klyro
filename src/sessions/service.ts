@@ -768,7 +768,9 @@ export class SessionService {
     const session = await this.find(nameOrRef);
     await this.deps.tmux.kill(session.record.name);
     // Here, not with the folder below: the port and the token end also when git refuses. The janitor removes what this leaves.
-    await removeEgressFile(this.deps.stateDir, session.record.name).catch(() => undefined);
+    await removeEgressFile(this.deps.stateDir, session.record.name).catch((error: unknown) => {
+      this.warn(`${session.record.name}: could not remove its egress file, so the egress proxy keeps its port open until the janitor removes the folder: ${(error as Error).message}`);
+    });
     const { worktree } = session.record;
     if (worktree !== undefined && options.keepWorktree !== true) {
       await this.deps.workspaces.removeWorktree(worktree, options.force === true);
