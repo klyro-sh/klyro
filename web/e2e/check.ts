@@ -1291,7 +1291,7 @@ const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
         for (const details of document.querySelectorAll<HTMLDetailsElement>(".settings-body > div:not([hidden]) details")) details.open = true;
       }),
   },
-  "/settings?section=safety": { holds: [".setting-row", ".setting-note", "form.setting-form"] },
+  "/settings?section=safety": { holds: [".setting-row", ".setting-note", "form.setting-form", ".setting-runtime-status"] },
   "/settings?section=access": { holds: [".setting-row"] },
   "/settings?section=history": { holds: [".setting-history"] },
 };

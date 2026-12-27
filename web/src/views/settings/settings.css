@@ -3,7 +3,7 @@
  * Selectors on a component's class name the row's class too: components.css loads after this file.
  */
 .setting-list { display: grid; }
-.setting-row, .setting-bar, form.setting-form, .setting-prompt, .setting-history, .setting-note { max-width: var(--row-width); }
+.setting-row, .setting-bar, form.setting-form, .setting-prompt, .setting-history, .setting-note, .setting-runtime-status { max-width: var(--row-width); }
 .setting-list > h3 { margin: var(--space-6) 0 var(--space-2); }
 .setting-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(20rem, 45%)); gap: var(--space-3) var(--space-6); align-items: start; padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
 .setting-row > * { grid-column: 1 / -1; }
