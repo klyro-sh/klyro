@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { activityLog, type ContextDeps, draftsService, feedWatch, identityStore } from "../src/context.js";
-import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { DRAFT_APPROVAL_NEEDS_PASSKEY, DRAFT_APPROVAL_PASSKEY_UNREADABLE, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import type { DraftAuthor, DraftContent } from "../src/drafts/model.js";
@@ -164,38 +164,37 @@ describe("approving a draft over the routes", () => {
       ["another kind of challenge", { ...good, assertion: action }],
     ];
     for (const [name, body] of cases) expect((await w.refused(() => w.post(`${id}/approve`, body)))[0], name).toBe(403);
+    // Spent on a refused call, and then sent with exactly the content it was signed for.
     const used = await w.signed(id, hash);
-    expect((await w.post(`${id}/approve`, used)).status).toBe(200);
-    const again = await w.inReview("third");
-    expect((await w.refused(() => w.post(`${again.id}/approve`, { ...used, hash: again.hash })))[0]).toBe(403);
+    expect((await w.refused(() => w.post(`${id}/approve`, { ...used, revision: 2 })))[0]).toBe(403);
+    expect(await w.refused(() => w.post(`${id}/approve`, used))).toEqual([403, expect.stringContaining("already used")]);
   });
 
   it("answers 409 on both routes without a passkey, and with one that cannot be read", async () => {
     const none = await world({ passkey: false });
     const broken = await world();
     await writeFile(broken.passkeyPath, "not json");
-    for (const w of [none, broken]) {
+    for (const [w, message] of [[none, DRAFT_APPROVAL_NEEDS_PASSKEY], [broken, DRAFT_APPROVAL_PASSKEY_UNREADABLE]] as const) {
       const { id, hash } = await w.inReview();
-      expect((await w.refused(() => w.post(`${id}/approve/challenge`, { hash })))[0]).toBe(409);
-      expect((await w.refused(() => w.post(`${id}/approve`, { revision: 1, hash, at: "2026-12-27T00:00:00.000Z" })))[0]).toBe(409);
+      expect(await w.refused(() => w.post(`${id}/approve/challenge`, { hash }))).toEqual([409, message]);
+      expect(await w.refused(() => w.post(`${id}/approve`, { revision: 1, hash, at: "2026-12-27T00:00:00.000Z" }))).toEqual([409, message]);
     }
   });
 
   it("refuses the old revision once a newer one is written, and then shows what changed", async () => {
     const w = await world();
     const { id, hash } = await w.inReview();
+    const stale = await w.signed(id, hash);
     await w.post(`${id}/approve`, await w.signed(id, hash));
     const second = await w.revise(id, 1, "title 2");
-    const stale = { revision: 1, hash, at: "2026-12-27T00:00:00.000Z", assertion: {} };
     for (const [path, body] of [["approve/challenge", { hash }], ["approve", stale]] as const) {
       const [status, error] = await w.refused(() => w.post(`${id}/${path}`, body));
-      expect([status, error], path).toEqual([409, expect.stringContaining("review")]);
+      expect([status, error], path).toEqual([409, expect.stringContaining("is not in review")]);
     }
     await w.store.toReview(id, { by: SESSION, hash: second.hash });
-    const late = await w.signed(id, second.hash);
-    for (const [path, body] of [["approve/challenge", { hash }], ["approve", { ...late, hash }]] as const) {
+    for (const [path, body] of [["approve/challenge", { hash }], ["approve", stale]] as const) {
       const [status, error] = await w.refused(() => w.post(`${id}/${path}`, body));
-      expect([status, error], path).toEqual([409, expect.stringContaining("2")]);
+      expect([status, error], path).toEqual([409, expect.stringContaining("which is 2;")]);
     }
     const { approval } = draftViewSchema.parse((await w.get(id)).body);
     expect(approval).toMatchObject({ revision: 1, counts: false, why: expect.any(String) });
@@ -283,7 +282,7 @@ describe("reading a draft", () => {
 
   it("shares one run between two checks at once, and keeps nothing for a third", async () => {
     const w = await world();
-    const { id, hash } = await w.inReview();
+    const { draft: { id }, revision: { hash } } = await w.store.create({ ...content("title 1"), repositories: ["o/app"] }, { author: SESSION, summary: "first" });
     let open = () => {};
     w.gate.open = new Promise((resolve) => (open = resolve));
     const both = [w.call("GET", `/drafts/${id}/checks`), w.call("GET", `/drafts/${id}/checks`)];
@@ -293,10 +292,57 @@ describe("reading a draft", () => {
     expect(first?.status, JSON.stringify(first?.body)).toBe(200);
     expect(draftChecksSchema.parse(first?.body)).toMatchObject({ draft: id, number: 1, hash });
     expect(second).toEqual(first);
+    // The draft has no ticket and an empty background, and its one repository cannot be asked about: gh answers 127.
+    const rules = (list: string) => (first?.body[list] as Array<{ rule: string }>).map((p) => p.rule);
+    expect(rules("errors")).toContain("required");
+    expect(rules("notRun")).toContain("access");
+    expect(rules("warnings")).toEqual(expect.arrayContaining(["empty", "unused-repository"]));
     expect(w.scans).toHaveLength(1);
     await w.call("GET", `/drafts/${id}/checks`);
     expect(w.scans).toHaveLength(2);
     expect(await w.lines()).toEqual([]);
+  });
+});
+
+describe("the texts of a draft", () => {
+  it("are in no refusal of any route, no activity line and no line of the server's log", async () => {
+    const w = await world();
+    const at = "2026-12-27T00:00:00.000Z";
+    const reason = `${MARKER} reason`;
+    const calls = (id: string, hash: string) => [
+      ["GET", `/drafts/${id}`, undefined],
+      ["GET", `/drafts/${id}/checks`, undefined],
+      ["POST", `/drafts/${id}/approve/challenge`, { hash }],
+      ["POST", `/drafts/${id}/approve`, { revision: 1, hash, at, assertion: {} }],
+      ["POST", `/drafts/${id}/return`, { revision: 1, hash, reason }],
+    ] as const;
+    /** The statuses of all five; every refusal joins `w.refusals`. */
+    const all = async (id: string, hash: string) => {
+      const statuses = [];
+      for (const [method, path, body] of calls(id, hash)) statuses.push((await w.call(method, path, body)).status);
+      return statuses;
+    };
+    const { id, hash } = await w.inReview(`${MARKER} title`);
+    // Not the newest hash; then no signature, and a body the schema refuses.
+    expect((await all(id, NONE)).slice(2)).toEqual([409, 409, 409]);
+    expect((await w.post(`${id}/approve`, { revision: 1, hash, at, assertion: {} })).status).toBe(403);
+    expect((await w.post(`${id}/return`, { revision: 1, hash, reason: MARKER.repeat(400) })).status).toBe(400);
+    // Accepted, so that the log has its lines.
+    expect((await w.post(`${id}/approve`, await w.signed(id, hash))).status).toBe(200);
+    const sent = await w.inReview(`${MARKER} sent back`);
+    expect((await w.post(`${sent.id}/return`, { revision: 1, hash: sent.hash, reason })).status).toBe(200);
+    // In the state draft, then a file that parses and breaks the schema, then one that does not parse.
+    expect((await all(sent.id, sent.hash)).slice(2)).toEqual([409, 409, 409]);
+    const damaged = await w.inReview(`${MARKER} damaged`);
+    const file = w.revisionFile(damaged.id, 1);
+    const whole = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    for (const text of [JSON.stringify({ ...whole, [MARKER]: MARKER, summary: `${MARKER}\n` }), `{"title": ${MARKER}`]) {
+      await writeFile(file, text);
+      expect(await all(damaged.id, damaged.hash)).toEqual([409, 409, 409, 409, 409]);
+    }
+    expect(w.refusals.length).toBeGreaterThan(15);
+    expect(await w.lines()).toHaveLength(2);
+    expect([...w.refusals, ...w.logged, ...(await w.activity())].join("\n")).not.toContain(MARKER);
   });
 });
 
