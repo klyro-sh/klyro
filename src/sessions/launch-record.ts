@@ -70,6 +70,14 @@ export interface LaunchCurrent {
   readonly stateDir: string;
   /** The config folder `launch` would pass a manager now, or null when it would pass neither folder. */
   readonly configDir: string | null;
+  /** Set for a session that uses the egress proxy: the port its egress file names, which `settingsSha256` was made with, and the hosts of its policy now. */
+  readonly egress?: EgressUse;
+}
+
+/** What a session that uses Klyro's egress proxy needs of it: its port, and the hosts it may reach. */
+export interface EgressUse {
+  readonly port: number;
+  readonly hosts: readonly string[];
 }
 
 export type LaunchCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };

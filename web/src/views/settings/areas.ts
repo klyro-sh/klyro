@@ -24,7 +24,7 @@ export const RUNTIMES_GROUP = "Runtimes";
 
 /** The Safety section's keys, in the groups it shows them in. */
 export const SAFETY_GROUPS = [
-  { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
+  { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow", "sessions.network.egressProxy"] },
   { title: RUNTIMES_GROUP, keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
   {
     title: "What Klyro asks you first",

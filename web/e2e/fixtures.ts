@@ -9,6 +9,7 @@
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
 
+import type { LinearKeyView } from "../../src/web/shared-linear-key.ts";
 import type { AwayView, CommandResult } from "../../src/web/shared-actions.ts";
 import type {
   DecisionsResponse,
@@ -863,6 +864,7 @@ export const config = {
       set: true,
       signed: true,
     },
+    { key: "sessions.network.egressProxy", group: "sessions", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     {
       key: "runtimes",
       group: "general",
@@ -1000,6 +1002,13 @@ const trackNames = {
   ],
 } satisfies TrackNamesView;
 
+/** A key file others can read: the longest of the row's three states. */
+const linearKey = {
+  status: { state: "problem", message: `/Users/owner/${TOKEN}/klyro/linear.key must be a regular file only you can read. Set the key again with \`klyro linear key set\` or under Settings > General > Providers` },
+  tracker: "linear",
+  tracks: ["linear:example:owner/app:APP-1"],
+} satisfies LinearKeyView;
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
@@ -1024,6 +1033,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/settings-history": settingsHistory,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
+  "/api/admin/linear-key": linearKey,
 };
 
 /** The shared answers with the Inbox's own decisions. */

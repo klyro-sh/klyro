@@ -8,6 +8,9 @@ import type { KlyroPaths } from "../paths.js";
 import { LINEAR_PREFIX, UUID } from "../patterns.js";
 import { WORKSPACE } from "./refs.js";
 
+/** How the owner sets the API key, for messages: the command, and the page's row. */
+export const HOW_TO_SET = "with `klyro linear key set` or under Settings > General > Providers";
+
 /** What providers.linear holds, for messages. */
 export const MAPPING_FIELDS = "providers.linear with workspace, prefix, team (its UUID) and repo (owner/repo)";
 
@@ -61,7 +64,7 @@ export function linearSetup(paths: Pick<KlyroPaths, "configDir" | "configFile" |
     },
     key: () => {
       const key = linearKey(paths.configDir);
-      if (!key) throw new Error(`No Linear API key in ${linearKeyFile(paths.configDir)}. Set it with \`klyro linear key set\``);
+      if (!key) throw new Error(`No Linear API key in ${linearKeyFile(paths.configDir)}. Set it ${HOW_TO_SET}`);
       return key;
     },
     cacheDir: paths.cacheDir,
@@ -89,7 +92,7 @@ export function linearKeyFile(configDir: string): string {
 /** The API key, or undefined without a key file. A bad character in it would make fetch quote the whole key in its error. */
 export function linearKey(dir: string): string | undefined {
   const file = linearKeyFile(dir);
-  const access = `${file} must be a regular file only you can read. Set the key again with \`klyro linear key set\``;
+  const access = `${file} must be a regular file only you can read. Set the key again ${HOW_TO_SET}`;
   try {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -97,7 +100,7 @@ export function linearKey(dir: string): string | undefined {
       if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error(access);
       const line = readFileSync(fd, "utf8").replace(/\r?\n$/, "");
       if (!/^[\x20-\x7e]*$/.test(line)) {
-        throw new Error(`${file} must hold only the Linear API key, on one line of plain characters. Set the key again with \`klyro linear key set\``);
+        throw new Error(`${file} must hold only the Linear API key, on one line of plain characters. Set the key again ${HOW_TO_SET}`);
       }
       return line.trim();
     } finally {

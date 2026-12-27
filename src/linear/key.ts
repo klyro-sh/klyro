@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, type Stats } from "node:fs";
 import { rm } from "node:fs/promises";
 import { loadConfig } from "../config.js";
@@ -6,7 +7,8 @@ import type { KlyroPaths } from "../paths.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
-import { linearKey, linearKeyFile } from "./config.js";
+import { linearKeyRemovalStops, type LinearKeyStatus, type LinearKeyView, readLinearKey } from "../web/shared-linear-key.js";
+import { HOW_TO_SET, linearKey, linearKeyFile } from "./config.js";
 
 export interface LinearKeyDeps {
   readonly paths: Pick<KlyroPaths, "configDir" | "configFile">;
@@ -15,23 +17,20 @@ export interface LinearKeyDeps {
   readonly settings: Pick<SettingsService, "record">;
 }
 
-/** Whether a usable key is set. It says nothing about the value, not its length nor its end. */
-export type LinearKeyStatus = { readonly state: "set" } | { readonly state: "none" } | { readonly state: "problem"; readonly message: string };
-
 /** What a change left to say: the change counts, but its line in settings.log is missing. */
 export interface LinearKeyChange {
   readonly warning?: string;
 }
 
-/** What a key must be. It names the rule only: no message here holds a value, its length or a part of it. */
-export const LINEAR_KEY_RULE = "A Linear API key is 1 to 512 plain characters on one line, with no space inside. Nothing was changed.";
-const USABLE = /^[\x21-\x7e]{1,512}$/;
+/** The SHA-256 of a key in lowercase hex: what the page's passkey signs in the key's place. */
+export function linearKeyDigest(key: string): string {
+  return createHash("sha256").update(key).digest("hex");
+}
 
 /**
  * Sets, replaces and removes the owner's Linear API key, `linear.key` in the
- * config folder. Only the `klyro linear key` command uses it today; the field
- * on the Settings page is planned in klyro-sh/klyro#874. The value goes to that
- * file and nowhere else.
+ * config folder, for the `klyro linear key` command and the row on the Settings
+ * page. The value goes to that file and nowhere else.
  */
 export class LinearKey {
   private readonly file: string;
@@ -56,14 +55,15 @@ export class LinearKey {
 
   /** Stores the key given, without one line end after it and the spaces and tabs around it. It replaces whatever file or symlink is there. */
   async set(given: string, by: ChangeSource): Promise<LinearKeyChange> {
-    const key = given.replace(/\r?\n$/, "").replace(/^[ \t]+|[ \t]+$/g, "");
-    if (!USABLE.test(key)) throw new InvalidRequest(LINEAR_KEY_RULE);
+    const read = readLinearKey(given);
+    if ("refusal" in read) throw new InvalidRequest(read.refusal);
+    const { key } = read;
     this.refuseFolder();
     await writeFileAtomic(this.file, `${key}\n`);
     const kept = this.holds(key);
     // The file changed either way, so the line is written either way.
     const change = await this.record(by, "klyro linear key set");
-    if (!kept) throw new Error(`The key in ${this.file} may not be usable: it did not read back as it was written. Set it again with \`klyro linear key set\``);
+    if (!kept) throw new Error(`The key in ${this.file} may not be usable: it did not read back as it was written. Set it again ${HOW_TO_SET}`);
     return change;
   }
 
@@ -74,12 +74,16 @@ export class LinearKey {
     return { removed: true, ...(await this.record(by, "klyro linear key remove")) };
   }
 
+  /** The status, the tracker and the registered Linear tracks, with null for what cannot be read. */
+  async view(): Promise<LinearKeyView> {
+    const tracker = await loadConfig(this.deps.paths.configFile).then(({ config }) => config.providers.tracker, () => null);
+    const tracks = await this.deps.tracks().then((refs) => refs.map(formatTicketRef).filter((ref) => ref.startsWith("linear:")), () => null);
+    return { status: this.status(), tracker, tracks };
+  }
+
   /** What stops when the key is removed, to ask the owner first; undefined when Linear is not the tracker. */
   async removalStops(): Promise<string | undefined> {
-    const tracker = await loadConfig(this.deps.paths.configFile).then(({ config }) => config.providers.tracker, () => undefined);
-    if (tracker !== undefined && tracker !== "linear") return undefined;
-    const config = tracker === undefined ? "The settings cannot be read, so Linear may be the tracker. " : "";
-    return `${config}Without a key Klyro can read and change no Linear ticket until one is set. ${await this.linearTracks()}`;
+    return linearKeyRemovalStops(await this.view());
   }
 
   private refuseFolder(): void {
@@ -89,17 +93,6 @@ export class LinearKey {
   /** What is at the file's place, a symlink itself and not its target; undefined for nothing. */
   private stat(): Stats | undefined {
     return lstatSync(this.file, { throwIfNoEntry: false });
-  }
-
-  private async linearTracks(): Promise<string> {
-    let refs: readonly TicketRef[];
-    try {
-      refs = await this.deps.tracks();
-    } catch {
-      return "The registered tracks cannot be read, so Linear tracks may be among them.";
-    }
-    const linear = refs.map(formatTicketRef).filter((ref) => ref.startsWith("linear:"));
-    return linear.length === 0 ? "No Linear track is registered." : `Registered Linear tracks: ${linear.join(", ")}.`;
   }
 
   private holds(key: string): boolean {

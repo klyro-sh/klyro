@@ -532,7 +532,19 @@ const CONFIG_HELP: SettingsHelp = {
     confirm: { text: "Workers will be able to send data to these hosts. Change the list?" },
     takesEffect: "next-session",
     source: "src/sessions/sandbox.ts",
-    related: ["sessions.sandbox.writable", "sessions.sandbox.enabled"],
+    related: ["sessions.sandbox.writable", "sessions.sandbox.enabled", "sessions.network.egressProxy"],
+  },
+  "sessions.network.egressProxy": {
+    title: "Klyro's egress proxy",
+    what: "Sends the network of every worker's sandboxed commands through Klyro's own proxy, which allows the same hosts as before. It adds no secret yet. Run klyro install after a change: it schedules the proxy's job, or removes it once no session uses it.",
+    when: "Change it while no worker runs: a worker that started before the change cannot be restored after a reboot. While the proxy is down, the workers that use it have no network.",
+    default: "false: Claude Code's own proxy filters a worker's network.",
+    options: onOff("Workers that start from now on use Klyro's proxy, and none starts while it does not answer.", "Workers that start from now on use Claude Code's own proxy."),
+    risk: "high",
+    confirm: { text: "Workers that start from now on will reach the network another way, and one that runs now cannot be restored after a reboot. Run klyro install after the change. Change it?" },
+    takesEffect: "next-session",
+    source: "src/sessions/service.ts",
+    related: ["sessions.network.allow", "sessions.sandbox.enabled"],
   },
 
   // ---- Inbox ----
@@ -864,7 +876,7 @@ const CONFIG_HELP: SettingsHelp = {
   "providers.linear": {
     title: "Linear team mapping",
     what: "Workspace URL key, team prefix, team UUID and GitHub repository for Linear issues.",
-    when: "Set workspace, prefix, team and repo before selecting Linear. Set the API key with klyro linear key set; it is kept only in linear.key.",
+    when: "Set workspace, prefix, team and repo before selecting Linear. Set the API key in its row above, under Settings > General > Providers, or with klyro linear key set; it is kept only in linear.key.",
     default: "null: no Linear team configured.",
     risk: "high",
     confirm: { text: "Changing the team mapping changes which issues Klyro can manage. Change it?" },

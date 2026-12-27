@@ -28,7 +28,7 @@
 .now-nothing { margin: 0; }
 
 @container (min-width: 56rem) {
-  .now-board { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--space-5); }
+  .now-board { display: grid; grid-template-columns: clamp(11rem, 15%, 18rem) minmax(0, 1fr); gap: var(--space-5); }
   .now-track:only-child { grid-column: 1 / -1; }
   .now-stages { grid-template-columns: repeat(3, minmax(0, 1fr)) 8rem; margin-top: 0; padding-top: 0; padding-left: var(--space-5); border-top: none; border-left: 1px solid var(--line); }
 }

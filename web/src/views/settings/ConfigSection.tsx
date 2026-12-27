@@ -1,4 +1,4 @@
-import { type ComponentType, type ReactNode, useMemo } from "react";
+import { type ComponentType, Fragment, type ReactNode, useMemo } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ListField, LoadingState } from "../../components";
@@ -46,9 +46,10 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
  * shows only what the server answered, never a default in place of a value the
  * page could not read; the page says above its tabs why it could not. With `notices`, each group has its own notice of the
  * rows that need a passkey, for a section where only some groups are built so.
- * `inPlace` gives what a group shows under its heading in place of its rows, by title.
+ * `inPlace` gives what a group shows under its heading in place of its rows, by title, and `before` what stands above a
+ * key's row, by key.
  */
-export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean; inPlace?: Readonly<Record<string, ReactNode>> }) {
+export function ConfigGroups({ groups, config, notices = false, inPlace = {}, before = {} }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean; inPlace?: Readonly<Record<string, ReactNode>>; before?: Readonly<Record<string, ReactNode>> }) {
   const { view, error, save } = config;
   return (
     <>
@@ -61,7 +62,12 @@ export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: 
             {inPlace[group.title] ??
               group.keys.map((key) => {
                 const field = view.fields.find((f) => f.key === key);
-                return field !== undefined && <ConfigFieldRow key={key} field={field} fields={view.fields} save={save} />;
+                return (
+                  <Fragment key={key}>
+                    {before[key]}
+                    {field !== undefined && <ConfigFieldRow field={field} fields={view.fields} save={save} />}
+                  </Fragment>
+                );
               })}
           </div>
         ))}

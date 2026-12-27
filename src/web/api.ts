@@ -87,6 +87,9 @@ import {
   healthSchema,
   improveSchema,
   jobsRunSchema,
+  linearKeyBody,
+  linearKeyResultSchema,
+  linearKeySchema,
   memoryDigestSchema,
   memoryForgetBody,
   memoryForgetChallengeBody,
@@ -138,6 +141,8 @@ export interface ApiRoute {
   readonly path: string;
   readonly summary: string;
   readonly body?: z.ZodType;
+  /** What a body that does not fit `body` is refused with, in place of the schema's own messages: for a body with a secret, which they could repeat. */
+  readonly bodyRefusal?: string;
   readonly query?: Readonly<Record<string, string>>;
   /** The names in `query` a request must give; the handler refuses one without them. */
   readonly requiredQuery?: readonly string[];
@@ -294,6 +299,17 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postDevices", method: "POST", path: "/admin/devices", summary: "Revoke one device or one approved OAuth client, confirm a new one so that the Inbox stops showing it, sign out everywhere, or register the mobile app's signing key, and answer the new lists; signed once a passkey is registered, and a key needs one registered first; 409 for a device or a client that is not there, for a new device that may not confirm, and for a key that cannot be registered", body: devicesBody, response: devicesSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postPasskeyReplace", method: "POST", path: "/admin/passkey/replace", summary: "Options to register a new passkey in place of the current one, which signs this first", body: signedBody, response: passkeyReplaceResult, remote: "local-always" },
   { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-always" },
+  { id: "getLinearKey", method: "GET", path: "/admin/linear-key", summary: "Whether a usable Linear API key is set or what is wrong with its file, the tracker, and the registered Linear tracks; never the key", response: linearKeySchema, remote: "local-always" },
+  {
+    id: "postLinearKey",
+    method: "POST",
+    path: "/admin/linear-key",
+    summary: "Set or remove the Linear API key (`klyro linear key`); needs a passkey registered first and its signature, for a key over the key's SHA-256",
+    body: linearKeyBody,
+    bodyRefusal: "the body is not a change of the Linear API key; nothing was changed",
+    response: linearKeyResultSchema,
+    remote: "local-always",
+  },
 ];
 
 /** The routes each page answers without a session while sign-in is on: signing in, and registering a passkey. */

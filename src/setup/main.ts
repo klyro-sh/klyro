@@ -5,7 +5,7 @@ import { loadConfig, parseConfig } from "../config.js";
 import { runtimesWithNeeds } from "../runtimes/session-needs.js";
 import { PasskeyStore } from "../decisions/passkey.js";
 import { runProcess } from "../exec.js";
-import { JOBS } from "../install.js";
+import { allJobsInstalled } from "../install.js";
 import { resolvePaths } from "../paths.js";
 import { detectPlatform } from "../platform/index.js";
 import { TAILSCALE_CANDIDATES } from "../remote/tailscale.js";
@@ -62,7 +62,7 @@ try {
           ({ config }) => config.identity.signIn,
           () => true,
         ),
-      jobsInstalled: async () => (await Promise.all(JOBS.map((job) => scheduler.status(job.name)))).every((status) => status.installed),
+      jobsInstalled: () => allJobsInstalled(scheduler, paths.configFile),
       tracks: async () => (await new TrackRegistry(join(paths.configDir, "tracks.json")).list()).map((entry) => formatTicketRef(entry.ref)),
       klyroOnPath: () => findOnPath("klyro", PATH),
       portFree,

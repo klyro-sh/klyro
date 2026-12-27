@@ -255,6 +255,7 @@ describe("config", () => {
         "sessions.sandbox.whenUnavailable",
         "sessions.sandbox.writable",
         "sessions.network.allow",
+        "sessions.network.egressProxy",
         "runtimes",
         "runtimes.claude-code.plugin",
         "runtimes.claude-code.permissionMode",

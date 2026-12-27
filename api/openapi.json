@@ -2959,6 +2959,74 @@
           }
         }
       }
+    },
+    "/admin/linear-key": {
+      "get": {
+        "operationId": "getLinearKey",
+        "summary": "Whether a usable Linear API key is set or what is wrong with its file, the tracker, and the registered Linear tracks; never the key",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearKey"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postLinearKey",
+        "summary": "Set or remove the Linear API key (`klyro linear key`); needs a passkey registered first and its signature, for a key over the key's SHA-256",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinearKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearKeyResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3321,6 +3389,38 @@
               "publicKey",
               "proof",
               "label"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "linear-key-set"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The SHA-256 of the key in lowercase hex, never the key"
+              }
+            },
+            "required": [
+              "id",
+              "digest"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "linear-key-remove"
+              }
+            },
+            "required": [
+              "id"
             ],
             "additionalProperties": false
           }
@@ -5703,6 +5803,158 @@
           }
         },
         "additionalProperties": false
+      },
+      "LinearKey": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/LinearKeyStatus"
+          },
+          "tracker": {
+            "description": "providers.tracker; null when the config cannot be read",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tracks": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The registered Linear tracks; null when they cannot be read"
+          }
+        },
+        "required": [
+          "status",
+          "tracker",
+          "tracks"
+        ],
+        "additionalProperties": false
+      },
+      "LinearKeyRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "linear-key-set"
+              },
+              "value": {
+                "type": "string",
+                "description": "The key: 1 to 512 characters from ! to ~. Spaces, tabs and one line end around it are dropped"
+              },
+              "assertion": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "action",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "linear-key-remove"
+              },
+              "assertion": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "LinearKeyResult": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LinearKeyStatus"
+          },
+          "warning": {
+            "description": "The change is made, but settings.log has no line for it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "LinearKeyStatus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "set"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "none"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "problem"
+              },
+              "message": {
+                "type": "string",
+                "description": "What is wrong with the key file, never its content"
+              }
+            },
+            "required": [
+              "state",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "LoggedChange": {
         "type": "object",

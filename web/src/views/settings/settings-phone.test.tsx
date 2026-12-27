@@ -79,6 +79,7 @@ beforeEach(() => {
     "GET /api/roles": rolesView,
     "GET /api/admin/config": configView(),
     "GET /api/admin/remote": remoteView,
+    "GET /api/admin/linear-key": { status: { state: "none" }, tracker: "github", tracks: [] },
     "GET /api/identity": { signIn: true, passkey: true, signedIn: true, recovery: "How to get back in." },
     [`GET ${DEVICES}`]: { devices: [device("Mac", true), device("Phone", false)] },
   };

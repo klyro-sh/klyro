@@ -742,6 +742,106 @@ export function boardInside({ blockSelector }: BoardTools): Problem[] {
   return out;
 }
 
+/** What each width token holds: no element of these selectors is wider than the token (docs/design.md, "Width"). */
+export const HELD = {
+  "--read-width": [".inbox-decision", ".inbox-need"],
+  "--row-width": [
+    ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".memory-item", ".setting-bar"],
+    ...[".memory-filters", "form.setting-form", ".setting-prompt"],
+    ...[".updates-list", ".setting-history", ".setting-note"],
+  ],
+} as const;
+export type HeldSelector = (typeof HELD)[keyof typeof HELD][number];
+
+/** A part that is as wide as the content of what it stands in: its parent, or the nearest `within` around it. */
+export interface FilledPart {
+  readonly part: string;
+  readonly within?: string;
+}
+
+/** The parts that fill what they stand in on every view but `/design`. */
+export const FILLED: readonly FilledPart[] = [{ part: ".k-tabpanel" }, { part: ".k-list-detail" }, { part: ".now-tracks" }, { part: ".k-table-wrap" }];
+
+/** How `viewWidth` reads a view. */
+export interface ViewWidth {
+  /** HELD, passed in because the function runs in the page. */
+  readonly held: Readonly<Record<string, readonly string[]>>;
+  /** The elements that must show, so that no view passes for lack of them. */
+  readonly expected: readonly string[];
+  /** False where the view has a limit of its own (`/more`). */
+  readonly fills: boolean;
+  /** The parts that must fill what they stand in. */
+  readonly parts: readonly FilledPart[];
+}
+
+/**
+ * `wide`: the view's column does not reach from the sidebar to the window's edge or has unequal paddings, the view or
+ * one of `parts` is not as wide as what it stands in,
+ * or an element a width token holds is wider than the token, or an expected one does not show.
+ */
+export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[] {
+  const main = document.querySelector(".app > main");
+  const side = document.querySelector(".app > .side");
+  if (main === null || side === null) return [{ selector: main === null ? ".app > main" : ".app > .side", detail: "missing" }];
+  const out: Problem[] = [];
+  const px = (value: string): number => Number.parseFloat(value) || 0;
+  /** The left and right edges of an element's content. */
+  const content = (el: Element): readonly [number, number] => {
+    const [box, style] = [el.getBoundingClientRect(), getComputedStyle(el)];
+    const inset = (at: string) => px(style.getPropertyValue(`border-${at}-width`)) + px(style.getPropertyValue(`padding-${at}`));
+    return [box.left + inset("left"), box.right - inset("right")];
+  };
+  const filled = (el: Element, within: Element, selector: string): void => {
+    const [box, [left, right]] = [el.getBoundingClientRect(), content(within)];
+    if (Math.abs(box.left - left) > 1 || Math.abs(box.right - right) > 1) out.push({ selector, detail: `fill: ${box.left} to ${box.right}px, not ${left} to ${right}px` });
+  };
+
+  const [box, start, end] = [main.getBoundingClientRect(), side.getBoundingClientRect().right, document.documentElement.clientWidth];
+  if (Math.abs(box.left - start) > 1) out.push({ selector: ".app > main", detail: `start: ${box.left}px, not the sidebar's edge at ${start}px` });
+  if (Math.abs(box.right - end) > 1) out.push({ selector: ".app > main", detail: `end: ${box.right}px, not the window's ${end}px` });
+  const style = getComputedStyle(main);
+  if (px(style.paddingLeft) !== px(style.paddingRight)) out.push({ selector: ".app > main", detail: `padding: ${style.paddingLeft} at the left, ${style.paddingRight} at the right` });
+
+  const view = [...main.children].findLast((el) => el.checkVisibility());
+  if (view === undefined) out.push({ selector: ".app > main", detail: "view: none shows" });
+  else if (fills) filled(view, main, [view.tagName.toLowerCase(), ...view.classList].join("."));
+  for (const { part, within } of parts) {
+    for (const el of main.querySelectorAll(part)) {
+      const around = within === undefined ? el.parentElement : el.closest(within);
+      if (around === null) out.push({ selector: part, detail: `fill: not in ${within ?? "an element"}` });
+      else if (el.checkVisibility()) filled(el, around, part);
+    }
+  }
+  for (const selector of expected) if (![...main.querySelectorAll(selector)].some((el) => el.checkVisibility())) out.push({ selector, detail: "expected: none shows" });
+
+  const root = getComputedStyle(document.documentElement);
+  for (const [token, selectors] of Object.entries(held)) {
+    const value = root.getPropertyValue(token).trim();
+    const most = /^[\d.]+rem$/.test(value) ? Number.parseFloat(value) * px(root.fontSize) : 0;
+    if (most === 0) out.push({ selector: ":root", detail: `${token} is "${value}", not a width in rem` });
+    for (const selector of selectors) {
+      if (most === 0) continue;
+      for (const el of main.querySelectorAll(selector)) {
+        if (!el.checkVisibility()) continue;
+        const { width } = el.getBoundingClientRect();
+        if (width > most + 0.5) out.push({ selector, detail: `held: ${width}px wide, over ${token} (${most}px)` });
+      }
+    }
+  }
+  return out;
+}
+
+/** `wide`: the parts beside each other under a track's name ("Open terminal" and "Options") stand on two lines, or no track has two. */
+export function trackToolsLine(): Problem[] {
+  const selector = ".now-track-tools";
+  const rows = [...document.querySelectorAll(selector)].map((tools) => [...tools.children].map((part) => part.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0));
+  if (!rows.some((parts) => parts.length > 1)) return [{ selector, detail: "no track has two parts" }];
+  return rows.flatMap((parts) => {
+    const [top, bottom] = [Math.max(...parts.map((r) => r.top)), Math.min(...parts.map((r) => r.bottom))];
+    return parts.length < 2 || top < bottom ? [] : [{ selector, detail: "its parts stand on two lines" }];
+  });
+}
+
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */
 export interface ListDetailState {
   readonly listShown: boolean;

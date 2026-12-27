@@ -637,6 +637,9 @@ export type AdminAction =
   | { readonly id: "remote-off" }
   | { readonly id: "remote-enroll" }
   | { readonly id: "remote-key-remove"; readonly key: string }
+  /** Stores the Linear API key whose SHA-256, in lowercase hex, is `digest`: the value itself is never signed. On the localhost page only, as the next. */
+  | { readonly id: "linear-key-set"; readonly digest: string }
+  | { readonly id: "linear-key-remove" }
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -677,6 +680,10 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
       return "klyro remote enroll";
     case "remote-key-remove":
       return `klyro remote keys remove ${action.key}`;
+    case "linear-key-set":
+      return "klyro linear key set";
+    case "linear-key-remove":
+      return "klyro linear key remove";
     case "uninstall":
       return "klyro uninstall";
   }

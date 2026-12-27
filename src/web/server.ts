@@ -34,6 +34,7 @@ import { withDecisionRelated, withDecisionSettings, type WebViews } from "./view
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
+import { linearKeyDigest } from "../linear/key.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
 import { RUNTIME_ID } from "../patterns.js";
@@ -69,6 +70,7 @@ import type {
   configSetBody,
   devicesBody,
   healthActionBody,
+  linearKeyBody,
   memoryForgetBody,
   memoryForgetChallengeBody,
   memoryRulingBody,
@@ -76,6 +78,7 @@ import type {
   signedBody,
 } from "./schemas-admin.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
+import { readLinearKey } from "./shared-linear-key.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { checkRegistration, notRegistered, saveRegistration, signingKeyRows } from "./signing-keys.js";
 import { addBrowser, claimOf, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
@@ -308,7 +311,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
   if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, deps.page))) return send(res, 401, { error: "sign in first" });
   try {
-    return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.authServer.handlers() }, "local", recordingOf(deps, deps.page));
+    return await dispatch(req, res, url, { ...localhostHandlers(deps), ...deps.authServer.handlers() }, "local", recordingOf(deps, deps.page));
   } catch (error) {
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;
@@ -353,7 +356,7 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
       // The app is no page and has no Origin; its token, which no browser sends by itself, stands in for it.
       if (entry === undefined && req.headers.origin === undefined) return send(res, 403, { error: "missing Origin" });
       if (!(req.headers["content-type"] ?? "").startsWith("application/json")) return send(res, 415, { error: "send JSON" });
-      body = parse(route.body as z.ZodType, await readJson(req));
+      body = parse(route.body as z.ZodType, await readJson(req), route.bodyRefusal);
       // The body can take long: asked again, and before a line is written for a request this stops.
       if (entry !== undefined) app = await entry.again();
     }
@@ -513,6 +516,11 @@ export async function shippedDetails(views: Pick<WebViews, "shippedDetails">, qu
   const details = await views.shippedDetails(query.get("pr"));
   if (details === undefined) throw new HttpError(404, "no registered track merged this pull request");
   return details;
+}
+
+/** The localhost page's own handlers, but for its OAuth routes. */
+export function localhostHandlers(deps: Handling): Handlers {
+  return localHandlers(deps, localMode(deps));
 }
 
 function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
@@ -1106,6 +1114,24 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const enrolled = await refused(() => admin.enroll());
       return { command: adminCommand({ id: "remote-enroll" }), ...enrolled, remote: await admin.remote(localUrl) };
     },
+    getLinearKey: async () => admin.linearKey(),
+    postLinearKey: async ({ body }) => {
+      const input = body as z.infer<typeof linearKeyBody>;
+      let key: string | undefined;
+      if (input.action === "linear-key-set") {
+        // Before the signature: a refused value uses up no challenge.
+        const read = readLinearKey(input.value);
+        if ("refusal" in read) throw new InvalidRequest(read.refusal);
+        key = read.key;
+      }
+      // The digest is worked out here, from the value that is stored: a signature for one key stores no other.
+      const action = key === undefined ? ({ id: "linear-key-remove" } as const) : ({ id: "linear-key-set", digest: linearKeyDigest(key) } as const);
+      const what = "changing the Linear API key";
+      // False means that the passkey went after the first look, and nothing was checked.
+      if (!(await signedAdmin({ kind: "admin", action }, input.assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+      const { warning } = await admin.changeLinearKey(key, mode.by);
+      return { command: adminCommand(action), status: (await admin.linearKey()).status, ...(warning !== undefined ? { warning } : {}) };
+    },
   };
 }
 
@@ -1116,8 +1142,10 @@ assertHandlers(
 );
 void emptyBody;
 
-export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
+/** `refusal` stands in for the schema's messages, which can repeat a part of the body. */
+export function parse<T>(schema: z.ZodType<T>, body: unknown, refusal?: string): T {
   const parsed = schema.safeParse(body);
+  if (!parsed.success && refusal !== undefined) throw new HttpError(400, refusal);
   if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   return parsed.data;
 }

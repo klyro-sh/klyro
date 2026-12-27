@@ -7,7 +7,7 @@
 .improve-list > li > p, .improve-text > p { max-width: 72ch; margin: 0; }
 .improve-list > li > p + p, .improve-text > p + p { margin-top: var(--space-2); }
 
-.improve-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-7); }
+.improve-row { max-width: var(--row-width); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-7); }
 .improve-text { min-width: 0; }
 .improve-text > h4 { margin: 0 0 var(--space-1); font-size: var(--text-md); font-weight: var(--weight-strong); }
 .improve-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 var(--space-6); max-width: 50%; }

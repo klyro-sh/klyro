@@ -17,6 +17,7 @@ import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
 import { DraftBar, Drafts, useResult } from "./settings/drafts";
 import { History } from "./settings/History";
+import { LinearKeyRow } from "./settings/LinearKey";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
 import { SectionList } from "./settings/SectionList";
@@ -79,7 +80,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
   const sections = view !== undefined && (
     <div className="settings-body">
       <div hidden={section !== "general"}>
-        <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} />
+        <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} shown={section === "general" && !searching} />
       </div>
       <div hidden={section !== "roles"}>
         <Roles settings={view.settings} defaults={view.defaults} apply={apply} config={config} changed={runtimeChanged} />
@@ -200,7 +201,8 @@ function ConfigRow({ setting, saved, defaults, nullable, field, apply }: { setti
   );
 }
 
-function General({ settings, defaults, apply, config }: { settings: WebSettings; defaults: Defaults; apply: Apply; config: ConfigSource }) {
+/** `shown` is false while another section, a search or the phone's list hides it. */
+function General({ settings, defaults, apply, config, shown }: { settings: WebSettings; defaults: Defaults; apply: Apply; config: ConfigSource; shown: boolean }) {
   return (
     <section aria-labelledby="general">
       <SectionHeading id="general">General</SectionHeading>
@@ -210,7 +212,7 @@ function General({ settings, defaults, apply, config }: { settings: WebSettings;
         <ConfigRow setting="timeZone" saved={settings.timeZone} defaults={defaults} field={{ kind: "text" }} apply={apply} />
         <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />
       </div>
-      <ConfigGroups groups={GENERAL_GROUPS} config={config} notices />
+      <ConfigGroups groups={GENERAL_GROUPS} config={config} notices before={{ "providers.linear": <LinearKeyRow shown={shown} passkey={config.view?.passkey === true} /> }} />
       <ConfigFile config={config} />
     </section>
   );

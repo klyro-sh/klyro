@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
-import { lstat, mkdir, open, readdir } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
 import { createServer } from "node:net";
 import { constants as osConstants } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,8 @@ import { parseAllowlist } from "./allowlist.js";
  * token and the hosts it may reach (SPEC.md "The egress proxy"). Whoever reads
  * it can use that session's port, so nothing here puts the token, or any other
  * text of a file, in an error or a reason. `klyro egress serve` reads the files
- * (serve.ts); nothing makes one until klyro-sh/klyro#838.
+ * (serve.ts). While `sessions.network.egressProxy` is on, a worker's start makes
+ * one, a restore renews it and a stop removes it (src/sessions/service.ts).
  */
 
 /** Below the ephemeral ports of macOS and Linux. */
@@ -312,4 +313,13 @@ export async function renewEgressFile(options: EgressFileOptions): Promise<Egres
     await writeFileAtomic(egressFile(stateDir, session), text);
     return { port, token };
   });
+}
+
+/** Removes a session's file, if there is one: the proxy then closes its port, and its token is of no more use. */
+export async function removeEgressFile(stateDir: string, session: string): Promise<void> {
+  try {
+    await unlink(egressFile(stateDir, session));
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
 }
