@@ -5,7 +5,11 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { STARTED_ROLES as ROLES, type StartedRole as Role } from "../runtimes/choices.js";
 
-/** The roles a session can have: the ones Klyro can start, not every one the owner can tune. */
+/**
+ * The roles a session can have: the ones Klyro can start, not every one the owner can tune (`SESSION_ROLES`).
+ * These are only the older names of `STARTED_ROLES` and `StartedRole` in src/runtimes/choices.ts, kept so that the
+ * code that works on running sessions did not have to change; new code takes those.
+ */
 export { ROLES, type Role };
 
 const recordSchema = z.strictObject({
