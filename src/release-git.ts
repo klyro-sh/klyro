@@ -7,7 +7,7 @@ import { cut, redactUrl, safeText } from "./text.js";
  * say that a program did not run or failed.
  */
 
-export const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_TIMEOUT_MS = 120_000;
 /** The most a reason quotes of a line another program printed. */
 const MAX_QUOTED = 300;
 export const NO_UPSTREAM = "the checked-out branch tracks no remote branch";

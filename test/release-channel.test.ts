@@ -7,7 +7,7 @@ import { runProcess, type Runner } from "../src/exec.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { runUpdate, UpdateError } from "../src/update.js";
 import { SIGNERS_FILE } from "../src/release.js";
-import { recordFetch } from "../src/update-survey.js";
+import { recordFetch, surveyClone } from "../src/update-survey.js";
 import { updateDir, UpdatesService } from "../src/updates.js";
 import type { UpdateChannel } from "../src/web/shared.js";
 import { answering, channelPaths, doctorLine, fakeBuild, git, installed, offline, releaseWorld, type ReleaseWorld, type Repos } from "./release-world.js";
@@ -251,4 +251,32 @@ it("reads the keys of the installed commit, never of the working tree or the rel
   expect(error?.message).toMatch(/this install may have skipped the release that brought the key: docs\/releasing\.md says how to catch up by hand$/);
   expect(error?.message).not.toContain("tag -d");
   expect(builds).toBe(0);
+});
+
+describe("the git calls of the survey", () => {
+  it.each(["branch", "release"] as const)("all have the environment and the time limit of the release check, on %s", async (channel) => {
+    const { root } = await w.make();
+    const calls: { args: readonly string[]; options: Parameters<Runner>[2] }[] = [];
+    const run: Runner = async (program, args, options) => {
+      if (program === "git") calls.push({ args, options });
+      return runProcess(program, args, options);
+    };
+    await surveyClone({ root, run, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 54_321 }, { channel });
+    for (const call of ["--show-toplevel", "HEAD", "--porcelain", "--abbrev-ref", "--count"]) expect(calls.some(({ args }) => args.includes(call)), call).toBe(true);
+    for (const { args, options } of calls) {
+      expect(options, args.join(" ")).toMatchObject({ timeoutMs: 54_321, env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } });
+    }
+  });
+
+  it.each(["branch", "release"] as const)("that get no answer stop the update, and say so, on %s", async (channel) => {
+    const { root } = await w.make();
+    const survey = (silent: string) =>
+      surveyClone({ root, env: process.env, run: answering((program, args) => (program === "git" && args.includes(silent) ? { code: 124, stdout: "", stderr: "timed out" } : undefined)) }, { channel });
+    for (const [silent, command] of [["--porcelain", "status"], ["--abbrev-ref", "rev-parse"], ["--count", "rev-list"]] as const) {
+      const found = await survey(silent);
+      expect(found.reasons, silent).toEqual([{ code: "unavailable", message: `git ${command} did not run: timed out`, blocks: true }]);
+      expect(found.target, silent).toBeUndefined();
+    }
+    expect((await survey("--show-toplevel")).reasons).toMatchObject([{ code: "not-a-clone" }]);
+  });
 });

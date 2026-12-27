@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { RunResult } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { type BranchTarget, type FetchResult, type ReleaseResult, resolveUpdateTarget } from "./release.js";
-import { type Commands, commandsFor, DEFAULT_TIMEOUT_MS, firstOutputLine, NO_UPSTREAM, quoted, type ReleaseDeps } from "./release-git.js";
+import { type Commands, commandsFor, firstOutputLine, NO_UPSTREAM, quoted, type ReleaseDeps, Unavailable } from "./release-git.js";
 import { releaseSentence, type SentenceContext } from "./release-text.js";
 import type { UpdateChannel } from "./web/shared.js";
 
@@ -64,8 +64,14 @@ export function firstBlock({ reasons }: Survey): SurveyReason | undefined {
 
 /** Whether `root` is the top folder of a git checkout. A folder inside another repository is not: a fetch there would change that one. */
 export async function isClone(deps: ReleaseDeps): Promise<boolean> {
-  const top = await deps.run("git", ["-C", deps.root, "rev-parse", "--show-toplevel"], { env: deps.env, timeoutMs: deps.timeoutMs ?? DEFAULT_TIMEOUT_MS });
-  return top.code === 0 && (await realpath(top.stdout.trim()).catch(() => "")) === (await realpath(deps.root).catch(() => deps.root));
+  try {
+    const top = await commandsFor(deps).git(["rev-parse", "--show-toplevel"]);
+    return top.code === 0 && (await realpath(top.stdout.trim()).catch(() => "")) === (await realpath(deps.root).catch(() => deps.root));
+  } catch (error) {
+    // Without an answer nothing says that a fetch would stay in this folder.
+    if (error instanceof Unavailable) return false;
+    throw error;
+  }
 }
 
 /**
@@ -76,53 +82,61 @@ export async function isClone(deps: ReleaseDeps): Promise<boolean> {
  */
 export async function surveyClone(deps: ReleaseDeps, options: SurveyOptions): Promise<Survey> {
   const { channel, atFirst = false } = options;
-  const git = (...args: string[]) => deps.run("git", ["-C", deps.root, ...args], { env: deps.env, timeoutMs: deps.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+  const commands = commandsFor(deps);
+  const git = (...args: string[]) => commands.git(args);
   const stopped = (code: StopCode, message: string, more: Survey = { reasons: [] }, blocks = true): Survey => ({ ...more, reasons: [...more.reasons, { code, message, blocks }] });
   const failure = (command: string, result: RunResult, more: Survey) => stopped("unavailable", `git ${command} failed: ${quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`)}`, more);
   // On `branch` the view still lists what the branch holds beside the reason; on `release` the first reason ends it.
   const ends = atFirst || channel === "release";
 
-  if (!(await isClone(deps))) {
-    return stopped("not-a-clone", `${deps.root} is not a git checkout; update it by hand`);
-  }
-  const headRead = await git("rev-parse", "HEAD");
-  if (headRead.code !== 0) return failure("rev-parse", headRead, { reasons: [] });
-  const head = headRead.stdout.trim();
-  let found: Survey = { head, reasons: [] };
-  const status = await git("status", "--porcelain");
-  if (status.code !== 0) return failure("status", status, found);
-  if (status.stdout.trim() !== "") found = stopped("local-changes", `${deps.root} has local changes; commit or discard them first`, found);
-  const upstreamRead = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
-  if (upstreamRead.code !== 0) return stopped("no-upstream", `${NO_UPSTREAM}; check out main`, found);
-  const upstream = upstreamRead.stdout.trim();
-  found = { ...found, upstream };
-  if (firstBlock(found) !== undefined && ends) return found;
-
-  const context: SentenceContext = { root: deps.root, head, upstream };
-  const fetched = await options.fetch?.(upstream);
-  const rejected = fetched?.fetched === false && fetched.rejectedTag !== undefined ? fetched : undefined;
-  if (rejected !== undefined) {
-    found = stopped("rejected-tag", releaseSentence(rejected, context), found);
-  } else {
-    if (fetched?.fetched === false) {
-      found = stopped("fetch-failed", channel === "release" ? releaseSentence(fetched, context) : fetched.reason, found, false);
-      if (atFirst) return found;
+  let found: Survey = { reasons: [] };
+  try {
+    if (!(await isClone(deps))) {
+      return stopped("not-a-clone", `${deps.root} is not a git checkout; update it by hand`);
     }
-    const recorded = channel === "release" ? await options.recorded?.() : undefined;
-    if (recorded !== undefined) found = stopped("rejected-tag", releaseSentence({ fetched: false, reason: "", rejectedTag: recorded }, context), found);
+    const headRead = await git("rev-parse", "HEAD");
+    if (headRead.code !== 0) return failure("rev-parse", headRead, found);
+    const head = headRead.stdout.trim();
+    found = { ...found, head };
+    const status = await git("status", "--porcelain");
+    if (status.code !== 0) return failure("status", status, found);
+    if (status.stdout.trim() !== "") found = stopped("local-changes", `${deps.root} has local changes; commit or discard them first`, found);
+    const upstreamRead = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
+    if (upstreamRead.code !== 0) return stopped("no-upstream", `${NO_UPSTREAM}; check out main`, found);
+    const upstream = upstreamRead.stdout.trim();
+    found = { ...found, upstream };
+    if (firstBlock(found) !== undefined && ends) return found;
+
+    const context: SentenceContext = { root: deps.root, head, upstream };
+    const fetched = await options.fetch?.(upstream);
+    const rejected = fetched?.fetched === false && fetched.rejectedTag !== undefined ? fetched : undefined;
+    if (rejected !== undefined) {
+      found = stopped("rejected-tag", releaseSentence(rejected, context), found);
+    } else {
+      if (fetched?.fetched === false) {
+        found = stopped("fetch-failed", channel === "release" ? releaseSentence(fetched, context) : fetched.reason, found, false);
+        if (atFirst) return found;
+      }
+      const recorded = channel === "release" ? await options.recorded?.() : undefined;
+      if (recorded !== undefined) found = stopped("rejected-tag", releaseSentence({ fetched: false, reason: "", rejectedTag: recorded }, context), found);
+    }
+    if (firstBlock(found) !== undefined && ends) return found;
+
+    const ahead = await git("rev-list", "--count", "@{u}..HEAD");
+    if (ahead.code !== 0) return failure("rev-list", ahead, found);
+    const count = Number(ahead.stdout.trim());
+    if (count > 0) found = stopped("local-commits", `this checkout has ${count} commit${count === 1 ? "" : "s"} ${upstream} does not; update it by hand`, found);
+    if (firstBlock(found) !== undefined && ends) return found;
+
+    const target = await resolveUpdateTarget(deps, channel, options.firstTrust === true ? { firstTrust: true } : {});
+    if (target.kind === "target" || target.kind === "none") return { ...found, target };
+    if (target.kind === "unreadable") return { ...stopped("unavailable", `could not read ${upstream}: ${target.reason}`, found), target };
+    return { ...stopped(target.kind, releaseSentence(target, context), found), target };
+  } catch (error) {
+    // git gave no answer: the reasons found until then stand before that one.
+    if (error instanceof Unavailable) return stopped("unavailable", error.message, found);
+    throw error;
   }
-  if (firstBlock(found) !== undefined && ends) return found;
-
-  const ahead = await git("rev-list", "--count", "@{u}..HEAD");
-  if (ahead.code !== 0) return failure("rev-list", ahead, found);
-  const count = Number(ahead.stdout.trim());
-  if (count > 0) found = stopped("local-commits", `this checkout has ${count} commit${count === 1 ? "" : "s"} ${upstream} does not; update it by hand`, found);
-  if (firstBlock(found) !== undefined && ends) return found;
-
-  const target = await resolveUpdateTarget(deps, channel, options.firstTrust === true ? { firstTrust: true } : {});
-  if (target.kind === "target" || target.kind === "none") return { ...found, target };
-  if (target.kind === "unreadable") return { ...stopped("unavailable", `could not read ${upstream}: ${target.reason}`, found), target };
-  return { ...stopped(target.kind, releaseSentence(target, context), found), target };
 }
 
 /** The file in the update folder that holds the tag a fetch refused to move, so that a reader that never fetches knows of it. */
