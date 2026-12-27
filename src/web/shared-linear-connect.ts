@@ -1,7 +1,7 @@
 /**
- * What the `klyro linear` commands and the Settings page share about
- * connecting a Linear team. The browser bundle uses this file, so it takes
- * nothing of Node's.
+ * What connecting a Linear team stops, for the `klyro linear` commands. The
+ * Settings page is to use it too (klyro-sh/klyro#944), so it takes nothing of
+ * Node's.
  */
 import { linearParts } from "../linear/refs.js";
 

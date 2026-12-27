@@ -26,7 +26,7 @@ export const LINEAR_USAGE =
 const MAX_PIPED_BYTES = 4096;
 const STOPPED = "Stopped; nothing was changed.";
 
-/** `klyro linear …`: the owner's Linear API key, and the team Klyro works with. No session runs it, and no output or error holds the key or an argument as typed. */
+/** `klyro linear …`: the owner's Linear API key, and the team Klyro works with. No session runs it, and no output or error holds the key or a wrong argument. */
 export function registerLinearCommands(program: Command, deps: ContextDeps, io: LinearIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const warn = ({ warning }: { readonly warning?: string }) => {

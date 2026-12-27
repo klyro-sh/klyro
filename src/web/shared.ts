@@ -425,11 +425,13 @@ export type SettingsChange =
 
 /** The klyro command that makes a change, as the owner would type it. */
 export function changeCommand(change: SettingsChange): string {
-  const words =
-    change.kind === "config"
-      ? ["klyro", "config", "set", change.key, change.value]
-      : ["klyro", "track", "set", change.track, change.name, change.value];
-  return words.map(shellQuote).join(" ");
+  if (change.kind === "config") return configCommand(change.key, change.value);
+  return ["klyro", "track", "set", change.track, change.name, change.value].map(shellQuote).join(" ");
+}
+
+/** The klyro command that sets any config key, also one the page has no row for. */
+export function configCommand(key: string, value: string): string {
+  return ["klyro", "config", "set", key, value].map(shellQuote).join(" ");
 }
 
 /** A decision as /api/decisions sends it (src/decisions/model.ts holds the full schema). */

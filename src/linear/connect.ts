@@ -72,9 +72,10 @@ const UNCHANGED = "Nothing was changed.";
 
 /**
  * Connects a Linear team and disconnects it, for the `klyro linear` commands
- * and the Settings page: a plan first, which changes nothing, then one save of
- * both settings. No error repeats the team or the repo as typed, since either
- * may be the API key.
+ * and the Settings page to come (klyro-sh/klyro#944): a plan first, which
+ * changes nothing, then one save of both settings. No error repeats the team
+ * as typed, or a repo that is no owner/repo, since either may be the API key.
+ * The repo is named, in lower case, once the key and the team were found good.
  */
 export class LinearConnection {
   constructor(private readonly deps: LinearConnectionDeps) {}
