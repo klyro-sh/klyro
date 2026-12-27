@@ -85,6 +85,10 @@ function findingsText(ids: readonly string[]): string {
   return `${ids.length === 1 ? "finding" : "findings"} ${ids.slice(0, NAMED_FINDINGS).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
+/** What stands between the PR and the short sha, and right after it, at the start of the text: `ownerMergePull` reads the PR back by the same words. */
+const READY_ON = " is ready on ";
+const NOT_MERGED = ", but Klyro cannot merge it: ";
+
 const ANOTHER_APPROVES = "have another account with write access approve this head";
 
 /** The entry's state and text. Only Klyro's words, refs, the short sha and checked finding ids go in; no GitHub text does. */
@@ -102,13 +106,15 @@ export function ownerMergeEntry(
   const threads = blocked && (pull.reviewThreads ?? []).some((t) => !t.resolved) ? " Resolve its open review threads on GitHub too." : "";
   return {
     state,
-    text: `${formatChangeRef(pull.ref)} is ready on ${pull.headSha.slice(0, 7)}, but Klyro cannot merge it: ${facts.byOwner ? "you" : "a maintainer"} accepted ${findingsText(ids)}, and the AI reviewer approves no pull request with an accepted finding. ${way}${threads} Klyro has not checked it for sensitive files or new dependencies, so look at its files first.`,
+    text: `${formatChangeRef(pull.ref)}${READY_ON}${pull.headSha.slice(0, 7)}${NOT_MERGED}${facts.byOwner ? "you" : "a maintainer"} accepted ${findingsText(ids)}, and the AI reviewer approves no pull request with an accepted finding. ${way}${threads} Klyro has not checked it for sensitive files or new dependencies, so look at its files first.`,
   };
 }
 
+const OWNER_MERGE_START = new RegExp(`^([^\\s:]+)${READY_ON}[0-9a-f]{7}${NOT_MERGED}`);
+
 /** The pull request an `ownerMergeEntry` text names, or undefined for any other text. */
 export function ownerMergePull(text: string): ChangeRef | undefined {
-  const head = /^([^\s:]+) is ready on [0-9a-f]{7}, but Klyro cannot merge it: /.exec(text)?.[1];
+  const head = OWNER_MERGE_START.exec(text)?.[1];
   if (head === undefined) return undefined;
   try {
     return parseChangeRef(head);
