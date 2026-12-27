@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, EGRESS_KLYRO_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY, EGRESS_KLYRO_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
@@ -862,8 +862,8 @@ function isPlainDecisionPost(command: string): boolean {
 const PAGE_CLIENT = new RegExp(String.raw`${NAME_START}(?:curl|wget|http|xh)(?![A-Za-z0-9_.:\/-])`, "i");
 /** The same at the start of a part, with a looser end: `curl.x` counts here. */
 const PAGE_CLIENT_FIRST = new RegExp(`${START}(?:curl|wget|http|xh)\\b`);
-/** The page's owner routes: every POST route of src/web/api.ts but /updates/check (test/owner-only.test.ts reads that table). */
-const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|oauth\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
+/** The page's owner routes: every POST route of src/web/api.ts but /updates/check, and every route under /drafts, the reads too (test/owner-only.test.ts reads that table). */
+const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|oauth\\/|away(?=[^A-Za-z0-9_.-]|$)|(?:roles|drafts)(?=[^A-Za-z0-9_.-]|$))`);
 
 /**
  * This machine or a ts.net name as a URL's host: localhost, a loopback or
@@ -955,6 +955,8 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   // The bare command at the start of a part, and each of its commands anywhere, as for the other owner-only calls.
   [klyroCall("env"), ENV_OWNER_ONLY],
   [{ ownerCall: ownerCall("env", "(?:list|show|create|rm|bind|unbind)") }, ENV_OWNER_ONLY],
+  // All five, also those no Klyro has yet.
+  [{ ownerCall: ownerCall("draft", "(?:edit|approve|return|publish|abandon)") }, DRAFT_OWNER_ONLY],
   [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
   [klyroCall("egress"), EGRESS_KLYRO_ONLY],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
@@ -979,7 +981,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   ],
   [
     callsOwnerRoute,
-    "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, and retires repo memory facts there, on the inbox page; owner rulings are signed only on the Memory page, with the owner's passkey.",
+    "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, reads, approves and sends back drafts, and retires repo memory facts there, on the inbox page; owner rulings are signed only on the Memory page, with the owner's passkey.",
   ],
   [new RegExp(`${START}gh\\s+api\\b.*\\/statuses\\/`), "Klyro's quality gate statuses are set only by `klyro check report`, from a checked findings file."],
   [

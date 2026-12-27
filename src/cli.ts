@@ -30,6 +30,7 @@ import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
+import { registerDraftCommands } from "./commands/drafts.js";
 import { registerEnvCommands } from "./commands/env.js";
 import { registerSecretCommands, type SecretMachine } from "./commands/secret.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
@@ -369,6 +370,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
   registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
+  registerDraftCommands(program, deps, deps.out);
   registerEnvCommands(program, deps, { out: deps.out, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 

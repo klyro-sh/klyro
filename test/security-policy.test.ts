@@ -98,7 +98,8 @@ const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [
   ["Bash(env * klyro secret*)", "Bash(klyro env*)"],
   ["Bash(klyro env*)", "Bash(*dist/bin.js env*)"],
   ["Bash(*dist/bin.js env*)", "Bash(env * klyro env*)"],
-  ["Bash(env * klyro env*)", "Bash(klyro linear*)"],
+  ["Bash(env * klyro env*)", "Bash(klyro draft*)"],
+  ["Bash(klyro draft*)", "Bash(klyro linear*)"],
   ["Bash(klyro linear*)", "Bash(*dist/bin.js linear*)"],
   ["Bash(*dist/bin.js linear*)", "Bash(env * klyro linear*)"],
 ];
