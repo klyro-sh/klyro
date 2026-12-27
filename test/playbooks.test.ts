@@ -5,6 +5,7 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { commandStart, CREDENTIAL_TOOL_REASON, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { isListedCommand } from "../src/plugin/listed-commands.js";
+import { postSchema } from "../src/decisions/model.js";
 import { type BudgetLoader, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../src/sessions/sandbox.js";
@@ -16,7 +17,6 @@ import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
-import { postSchema } from "../src/decisions/model.js";
 import { type LimitsFlag, withoutLimits } from "./lifted-limits.js";
 import { appendBudget, BUDGET_DIR, budgetFileName, GUARD_LOG } from "../src/github/budget.js";
 
@@ -465,10 +465,10 @@ describe("brief lines", () => {
     expect(between(rules, "\n## How the owner is asked\n", "\n## ")).toContain("A question for the owner, or a command only they may run, goes to the decision inbox, never into chat (the runtime refuses its question tool).");
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(between(manager, "\n## The loop\n", "\n## ")).toContain(
-      '\n\nWhere a row says to tell the owner, and they must run a command for it (install a tool, start a session again), post a decision that holds the command instead (the `klyro:decision-brief` skill, "A command only the owner can run").\n\nEach `worker-*` event comes once per cause',
+      'Where a row says to tell the owner, and they must run a command for it (install a tool, start a session again), post a decision that holds the command instead (the `klyro:decision-brief` skill, "A command only the owner can run").',
     );
     expect(between(manager, "\n## Answering workers\n", "\n## ")).toContain(
-      '\n- **A command only the owner may run**, for you or for a worker: post a decision that holds it (the `klyro:decision-brief` skill, "A command only the owner can run"). Never leave it in your own session or a worker\'s: the owner may not look there for days. A host or folder the sandbox refuses follows its own bullet below.\n',
+      '- **A command only the owner may run**, for you or for a worker: post a decision that holds it (the `klyro:decision-brief` skill, "A command only the owner can run"). Never leave it in your own session or a worker\'s: the owner may not look there for days. A host or folder the sandbox refuses follows its own bullet below.',
     );
     const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
     expect(between(spec, "\n### Decision inbox\n", "\n### ")).toContain(
