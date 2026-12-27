@@ -68,8 +68,17 @@ const NO_SUBJECT: RecordedCommand = {};
 const onRef: RecordedCommand = { subject: ({ args }) => [ref(args[0])] };
 const onRepo: RecordedCommand = { subject: ({ args }) => [repo(args[0])] };
 const onPlain: RecordedCommand = { subject: ({ args }) => [plain(args[0])] };
-/** A name of the secret store. Anything else typed there may be the value. */
-const onSecret: RecordedCommand = { subject: ({ args }) => [{ text: SECRET_NAME.test(String(args[0])) ? String(args[0]) : undefined, known: false }] };
+/** A name of the secret store or of an environment. Anything else typed there may be the value. */
+const storedName = (value: unknown): Part => ({ text: SECRET_NAME.test(String(value)) ? String(value) : undefined, known: false });
+const onName: RecordedCommand = { subject: ({ args }) => [storedName(args[0])] };
+/** What an environment is bound to: a track or a repo. */
+function trackOrRepo(value: unknown): Part {
+  try {
+    return ref(value);
+  } catch {
+    return repo(value);
+  }
+}
 const onSession: RecordedCommand = { subject: ({ args }) => [sessionOrIssue(args[0])] };
 const ticketOption = ({ options }: TypedCommand): readonly Part[] => (options.ticket === undefined ? [] : [ref(options.ticket)]);
 
@@ -141,9 +150,13 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
     },
   },
   "passkey remove": NO_SUBJECT,
-  "secret set": onSecret,
-  "secret rm": onSecret,
+  "secret set": onName,
+  "secret rm": onName,
   "secret rotate-key": NO_SUBJECT,
+  "env create": onName,
+  "env rm": { subject: ({ args }) => args.filter((arg) => arg !== undefined).map(storedName) },
+  "env bind": onRef,
+  "env unbind": { subject: ({ args }) => [trackOrRepo(args[0])] },
   "identity code": NO_SUBJECT,
   "identity reset": NO_SUBJECT,
   "identity clients revoke": onPlain,
@@ -211,6 +224,9 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "repo-trust list",
   "secret",
   "secret list",
+  "env",
+  "env list",
+  "env show",
   "linear key status",
   "linear teams",
   // They write a report or a copy only.

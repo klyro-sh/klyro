@@ -1,6 +1,9 @@
 import { githubRefs, parseRepoName, TicketRefError } from "../github/refs.js";
 import type { RefCodec, TicketRef } from "../refs.js";
 
+/** Linear's own hosts, each with every name below it. */
+export const LINEAR_HOSTS: readonly string[] = ["linear.app"];
+
 /** A workspace's URL name. Not only digits: a folder of digits below a repo's is a GitHub ticket's (`ticketAtPath`). */
 export const WORKSPACE = /^(?!\d+$)[a-z0-9-]+$/;
 
