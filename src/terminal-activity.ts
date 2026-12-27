@@ -41,6 +41,8 @@ interface RecordedCommand {
 const PLAIN = /^[A-Za-z0-9._:-]{1,200}$/;
 
 const plain = (value: unknown): Part => ({ text: typeof value === "string" && PLAIN.test(value) ? value : undefined, known: false });
+/** Each value of a list argument, once. */
+const plainEach = (value: unknown): Part[] => [...new Set<unknown>(Array.isArray(value) ? value : [value])].map(plain);
 /** As Klyro writes a ref: what was typed may be a URL with anything in its query. */
 const ref = (value: unknown): Part => ({ text: formatTicketRef(parseTicketRef(String(value))), known: true });
 /** A pull request, by its short form or its link. */
@@ -94,10 +96,10 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "role prompt": onPlain,
   "runtime sign-in": onPlain,
   "finding add": onRepo,
-  "finding dismiss": onPlain,
-  "finding take": { subject: ({ args }) => [ref(args[0]), ...(Array.isArray(args[1]) ? args[1] : [args[1]]).map(plain)] },
+  "finding dismiss": { subject: ({ args }) => plainEach(args[0]) },
+  "finding take": { subject: ({ args }) => [ref(args[0]), ...plainEach(args[1])] },
   "finding release": onPlain,
-  "finding promote": { subject: ({ args, options }) => [plain(args[0]), ref(options.track)] },
+  "finding promote": { subject: ({ args, options }) => [...plainEach(args[0]), ref(options.track)] },
   remember: onRepo,
   forget: { subject: ({ args }) => [repo(args[0]), plain(args[1])] },
   "overlaps accept": { subject: ({ args }) => [ref(args[0]), ref(args[1])] },
