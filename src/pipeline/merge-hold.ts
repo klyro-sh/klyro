@@ -7,6 +7,7 @@ import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatT
 import type { Ticket } from "../tickets/model.js";
 import type { TrackService } from "../tracks/service.js";
 import { errorReason } from "./errors.js";
+import { hasConflicts } from "./merge-rules.js";
 import { type ClerkState, type MergeHold, mergeQuestionKey } from "./state.js";
 
 export interface MergeHoldDeps {
@@ -94,7 +95,7 @@ export class MergeHoldKeeper {
     const asked =
       hold.question !== undefined ? asksAboutHead(hold.question, pull) : this.run.state.sent[mergeQuestionKey(formatChangeRef(pull.ref), pull.headSha)] !== undefined;
     if (!asked) return `has a new head, ${pull.headSha.slice(0, 7)}`;
-    if (pull.mergeState === "dirty" || (pull.conflicting && !isMergeable(pull))) return "has conflicts";
+    if (hasConflicts(pull)) return "has conflicts";
     if (pull.reviewDecision === "changes_requested") return "has changes requested";
     return undefined;
   }
@@ -141,12 +142,6 @@ export function isAnyClerkMergeQuestion(decision: Pick<Decision, "posted">): boo
 /** Whether the clerk asked this decision about the PR of a ticket: the only merge questions whose answer approves or holds a ticket's merge. */
 export function isTicketMergeQuestion(decision: Pick<Decision, "posted">): boolean {
   return isAnyClerkMergeQuestion(decision) && !isTriageQuestion(decision);
-}
-
-/** Whether GitHub's merge state lets the clerk merge this PR. */
-export function isMergeable(pull: LinkedPull): boolean {
-  // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
-  return pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && pull.checks === "success" && pull.cancelledRunSetAside === true);
 }
 
 /** Whether a merge question's id is about this PR's current head: the base id, or one asked again under a suffix. */

@@ -11,7 +11,6 @@ import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { dependencyChanges, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
-import { isMergeable } from "./merge-hold.js";
 import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
@@ -90,6 +89,12 @@ export interface Readiness {
 /** Whether the PR's checks passed on its head. */
 export function isGreen(pull: LinkedPull): boolean {
   return pull.checks === "success";
+}
+
+/** Whether GitHub's merge state lets the clerk merge this PR. */
+export function isMergeable(pull: LinkedPull): boolean {
+  // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
+  return pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && pull.checks === "success" && pull.cancelledRunSetAside === true);
 }
 
 /** Whether the PR has conflicts with its base branch. */
