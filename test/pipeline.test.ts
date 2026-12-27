@@ -1,5 +1,3 @@
-import { FakeSecretStore } from "./fake-secret-store.js";
-import { resultRecordLine } from "../src/gates.js";
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -54,11 +52,12 @@ import type { Ticket } from "../src/tickets/model.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { githubParts, parseGitHubRef } from "../src/github/refs.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo } from "../src/refs.js";
-import { mergeRecordLine, unsignedAnswerDetail } from "../src/gates.js";
+import { mergeRecordLine, resultRecordLine, unsignedAnswerDetail } from "../src/gates.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const TRACK = "o/r#1";

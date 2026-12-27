@@ -19,7 +19,6 @@
  * read of the PR gives, to one write per run, and to what each says when the
  * answer is lost.
  */
-import { FakeSecretStore } from "./fake-secret-store.js";
 import { link, lstat, mkdir, readdir, readFile, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -33,6 +32,7 @@ import { editOwnChange, type EditOwnHost, openOwnChange, type OwnChangeHost, rea
 import type { NewFiles } from "../src/sessions/new-file.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { type FakeCiRun, FakeGitHub, type FakePull, type FakeThread } from "./fake-github.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const TOKEN = "fake-test-token";
@@ -1344,6 +1344,16 @@ describe("klyro change comment", () => {
     expect(message).not.toContain("may be on");
     expect(w.sent.filter(isComment)).toHaveLength(1);
   });
+
+  it("posts no comment that holds a stored secret, and says why", async () => {
+    const secretStore = new FakeSecretStore();
+    const w = await own({}, { secretStore });
+    await secretStore.write("openai", "made-up-value-0001");
+    const message = await failure(w.klyro("comment", "--body-file", await w.write("see made-up-value-0001", "reply.md")));
+    expect(message).toContain("This was not sent to GitHub: it holds the stored secret openai (plain)");
+    expect(message).not.toMatch(/may have|made-up/);
+    expect(w.sent.filter(isComment)).toEqual([]);
+  });
 });
 
 /** The id of the thread most tests act on, and its first comment's number, which is past 2^31. */
@@ -1835,14 +1845,4 @@ describe("klyro change edit and klyro change ready for a Linear ticket", () => {
     expect(await failure(readyOwnChange(deps))).toContain(message);
     expect(written).toEqual([]);
   });
-});
-
-it("posts no comment that holds a stored secret, and says why", async () => {
-  const secretStore = new FakeSecretStore();
-  const w = await own({}, { secretStore });
-  await secretStore.write("openai", "made-up-value-0001");
-  const message = await failure(w.klyro("comment", "--body-file", await w.write("see made-up-value-0001", "reply.md")));
-  expect(message).toContain("This was not sent to GitHub: it holds the stored secret openai (plain)");
-  expect(message).not.toMatch(/may have|made-up/);
-  expect(w.sent.filter(isComment)).toEqual([]);
 });

@@ -315,13 +315,15 @@ describe("a write that was not sent", () => {
 });
 
 describe("who can write", () => {
-  it("only the GitHub code host and the App make a client, and only the Linear tracker uses a mutation", async () => {
+  it("only the GitHub code host and the App make a client, only the Linear tracker uses a mutation, and only what sends no text goes without the check", async () => {
     const src = join(import.meta.dirname, "..", "src");
     const mutations = Object.entries(operations).filter(([, { query }]) => !onlyReads(query)).map(([name]) => name);
     expect(mutations).toContain("updateIssue");
     const uses = new RegExp(`\\b(?:${mutations.join("|")})\\b`);
     const makes: string[] = [];
     const mutates: string[] = [];
+    /** How often each file gives no check on purpose. */
+    const unchecked: Record<string, number> = {};
     for (const entry of await readdir(src, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
       const path = join(entry.parentPath, entry.name);
@@ -329,8 +331,12 @@ describe("who can write", () => {
       const text = await readFile(path, "utf8");
       if (/\bcreateGitHubClient\b/.test(text) && file !== "github/client.ts") makes.push(file);
       if (/linear\/operations\.js|\.\/operations\.js/.test(text) && uses.test(text)) mutates.push(file);
+      const without = text.match(/\boutgoing: undefined\b|\blinearSetup\(.*, undefined\)/g)?.length ?? 0;
+      if (without > 0) unchecked[file] = without;
     }
     expect(makes.sort()).toEqual(["github/app.ts", "github/codehost.ts"]);
     expect(mutates).toEqual(["linear/tracker.ts"]);
+    // The sign-in as the App, the reads of the App, the doctor's reads, and the Linear setup that can send nothing.
+    expect(unchecked).toEqual({ "doctor.ts": 3, "github/app.ts": 2, "linear/config.ts": 1 });
   });
 });
