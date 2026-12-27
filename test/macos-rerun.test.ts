@@ -55,7 +55,7 @@ describe("runnerLess", () => {
 describe("GitHubCodeHost CI jobs", () => {
   const SHA = "a".repeat(40);
   const pull = parseChangeRef("o/r#10");
-  const host = (gh: FakeGitHub) => new GitHubCodeHost(createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} }));
+  const host = (gh: FakeGitHub) => new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} }));
 
   it("reads the newest ci.yml run on the head, then its latest jobs", async () => {
     const gh = new FakeGitHub();

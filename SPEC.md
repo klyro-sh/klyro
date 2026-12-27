@@ -821,7 +821,8 @@ These rules hold across the whole section.
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands) |
 | klyro-sh/klyro#973 | [Redaction and leak detection](#redaction-and-leak-detection), built: the scan of a pull request |
-| klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection): the texts Klyro writes |
+| klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection), built: what Klyro sends to GitHub and Linear |
+| klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection): the other texts Klyro writes, such as logs, state files, `klyro doctor` and the web app |
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
@@ -833,7 +834,7 @@ These rules hold across the whole section.
 
 A secret store keeps the values, each under a name. It is an interface with a registry keyed by store id, in the pattern of the tracker, the code host and the AI runtime (see "[Providers](#providers)").
 
-It is built (`src/secret-store/`). Only the quality gate's scan reads values from it yet, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)); the proxy and the broker will.
+It is built (`src/secret-store/`). Only the quality gate's scan and the check of what Klyro sends to GitHub and Linear read values from it yet, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)); the proxy and the broker will.
 
 - **The commands.** `klyro secret set <name>` stores a value or replaces one, `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them. `set` asks at a prompt that shows nothing, or reads standard input when it is not a terminal. Only the owner runs them: the command itself, the guard and the workers' deny rules each refuse a Klyro session.
 - **Names and values.** A name matches `^[a-z][a-z0-9-]{0,62}$`, since it becomes part of a placeholder. A value is one line of printable ASCII, 12 to 8192 characters, with no space at either end; one line end after it is dropped. A refusal names the rule, never the value or its length. It does not repeat a bad name, an unknown option or an extra argument either, since the owner may have typed the value there.
@@ -982,7 +983,13 @@ A broker command is for use that is not HTTP, such as a database client. It is a
 
 This is the second line of defence, for a value that got past the rules above.
 
-- Known values, and their base64, URL-encoded and hex forms, are removed from every text Klyro writes.
+- **What Klyro sends to GitHub and Linear** is refused when it holds a stored value, as it is or in one of the forms that **Stored secrets** in "[Quality gate](#quality-gate)" names. This part is built (`src/secret-store/outgoing.ts`).
+  - **Refused, not cleaned.** The whole request is not sent, and the error names the secret and its form, never the value. A text with a part replaced could lose a brief or the line that closes a ticket, and nobody would learn that the secret is out.
+  - **What is checked.** Every request that is not a read, right before it is sent, in the process that holds the sign-in: each text in it and in its address, but not the sign-in token. A GraphQL request counts as a read only when its document starts as a query and has no mutation in it. No setting turns the check off.
+  - **When the store cannot be read,** nothing is sent, a status change and a merge included, since a check that did not run is never a pass. The error says so each time. With nothing stored, nothing is decrypted.
+  - **The values** are in that process's memory alone, for at most 60 seconds after they were read. The names are listed at every check, so an added or removed secret counts at once; a value that another process replaced can be missed for that time.
+  - **A report.** `klyro check report` cuts and changes texts, so what it was made from is checked first, as it was read. A report withheld for a stored secret still fails `klyro/security` when the pull request's body already holds the value and so cannot be written.
+- Known values, and those forms of them, are removed from the other texts Klyro writes, such as its logs, its state files and the web app. klyro-sh/klyro#985 builds this part.
 - The quality gate's scan fails on a pull request whose commits hold one. This part is built: "[Quality gate](#quality-gate)", **Stored secrets**.
 - A value shorter than 12 characters is refused when it is stored, since redacting it would garble ordinary text. This rule is built.
 

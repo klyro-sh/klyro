@@ -19,6 +19,7 @@
  * read of the PR gives, to one write per run, and to what each says when the
  * answer is lost.
  */
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { link, lstat, mkdir, readdir, readFile, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -63,6 +64,8 @@ interface Options {
   readonly onCreate?: (make: () => Promise<Response>) => Promise<Response>;
   /** Answers a request in place of the fake when it returns something; `pass` lets the fake answer it. */
   readonly onRequest?: Answer;
+  /** The owner's secret store; an empty one when unset. */
+  readonly secretStore?: FakeSecretStore;
 }
 
 /** A request as the client sent it; `operation` names a GraphQL one. */
@@ -120,7 +123,7 @@ async function world(options: Options = {}) {
     const print = (text: string) => {
       out += text;
     };
-    const program = buildProgram({ env, paths, cwd, run, out: print, fail: () => {}, interactive: async () => 0, github: { fetch, throttle: false }, clock: new FakeClock() });
+    const program = buildProgram({ env, paths, cwd, run, out: print, fail: () => {}, interactive: async () => 0, github: { fetch, throttle: false }, clock: new FakeClock(), secretStore: options.secretStore ?? new FakeSecretStore() });
     for (const command of [program, ...program.commands.flatMap((c) => [c, ...c.commands])]) command.exitOverride().configureOutput({ writeErr: print });
     const before = sent.length;
     try {
@@ -955,7 +958,7 @@ describe("klyro change ready", () => {
       mutations += 1;
       return new Response(JSON.stringify({ data: { markPullRequestReadyForReview: null }, errors: [{ type: "RATE_LIMITED", message: "zz-rate-limit" }] }), { headers });
     }) as typeof globalThis.fetch;
-    const host = new GitHubCodeHost(createGitHubClient({ token: TOKEN, fetch, onWarn: () => {} }));
+    const host = new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: TOKEN, fetch, onWarn: () => {} }));
     expect(await failure(host.markChangeReady(parseChangeRef("o/r#7")))).toBe("GitHub did not mark o/r#7 ready: zz-rate-limit");
     expect(mutations).toBe(1);
   });
@@ -1832,4 +1835,14 @@ describe("klyro change edit and klyro change ready for a Linear ticket", () => {
     expect(await failure(readyOwnChange(deps))).toContain(message);
     expect(written).toEqual([]);
   });
+});
+
+it("posts no comment that holds a stored secret, and says why", async () => {
+  const secretStore = new FakeSecretStore();
+  const w = await own({}, { secretStore });
+  await secretStore.write("openai", "made-up-value-0001");
+  const message = await failure(w.klyro("comment", "--body-file", await w.write("see made-up-value-0001", "reply.md")));
+  expect(message).toContain("This was not sent to GitHub: it holds the stored secret openai (plain)");
+  expect(message).not.toMatch(/may have|made-up/);
+  expect(w.sent.filter(isComment)).toEqual([]);
 });

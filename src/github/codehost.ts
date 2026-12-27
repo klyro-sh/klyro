@@ -46,8 +46,8 @@ export type { GitHubClient, TokenAccess, ViewerInfo } from "./client.js";
 export type { PullLink, TicketLinks } from "./pulls.js";
 export { type GhSignIn, ghSignIn, type TokenSource, tokenVariable } from "./token.js";
 
-/** How the client reaches GitHub; tests pass a fake fetch. */
-export type GitHubConnection = Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn" | "budget">;
+/** How the client reaches GitHub, and the check of what it sends; tests pass a fake fetch. */
+export type GitHubConnection = Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn" | "budget" | "outgoing">;
 
 /** The owner's sign-in: a client that carries the token, and where the token came from. Never the token itself. */
 export interface GitHubCredentials {
@@ -60,7 +60,7 @@ export interface GitHubCredentials {
  * a client with it. The resolved token wins over any `token` a connection
  * carries. Throws a NotSignedInError or a SignInTimeoutError.
  */
-export async function obtainCredentials(env: Env, run: Runner, connection: GitHubConnection = {}): Promise<GitHubCredentials> {
+export async function obtainCredentials(env: Env, run: Runner, connection: GitHubConnection): Promise<GitHubCredentials> {
   const token = await resolveToken(env, run);
   return { client: createGitHubClient({ ...connection, token: token.token }), source: token.source };
 }

@@ -170,7 +170,7 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
     await gh.fetch(input, init);
     throw new TypeError("the connection broke");
   };
-  const client = createGitHubClient({ token: "fake-test-token", fetch, throttle: false, onWarn: () => {} });
+  const client = createGitHubClient({ outgoing: undefined, token: "fake-test-token", fetch, throttle: false, onWarn: () => {} });
   const owner = gh.viewer;
   let nextThread = 5001;
   const pullOf = (change: ChangeRef): FakePull => {

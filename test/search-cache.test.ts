@@ -11,7 +11,7 @@ function rateLimitError(headers: Record<string, string>) {
 
 /** Gets a real Octokit error by sending one request to a fake GitHub. */
 async function octokitError(answer: Parameters<typeof fakeGraphQlFetch>[0], kind: "rest" | "graphql"): Promise<unknown> {
-  const client = createGitHubClient({ token: "t", fetch: fakeGraphQlFetch(answer).fetch, throttle: false, onWarn: () => {} });
+  const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: fakeGraphQlFetch(answer).fetch, throttle: false, onWarn: () => {} });
   try {
     if (kind === "rest") await client.request("GET /search/issues", { q: "is:pr" });
     else await client.graphql("query { viewer { login } }");

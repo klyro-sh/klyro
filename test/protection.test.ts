@@ -39,7 +39,7 @@ async function read(rules: readonly unknown[], protection: Answer) {
     const answer = answers[path] ?? { status: 200, body: { name: "main", bypass_actors: [] } };
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
   }) as typeof globalThis.fetch;
-  const client = createGitHubClient({ token: "t", fetch, throttle: false, onWarn: () => {} });
+  const client = createGitHubClient({ outgoing: undefined, token: "t", fetch, throttle: false, onWarn: () => {} });
   const pending = readBranchProtection(client, "o", "r");
   // The client waits between its tries after a 500.
   await vi.runAllTimersAsync();

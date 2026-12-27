@@ -141,7 +141,7 @@ async function world({ lacks = [], scripts = {} }: WorldOptions = {}) {
 
   const clock = new FakeClock();
   const runtime = fakeRuntime({ lacks });
-  const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
+  const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
   const registry = new TrackRegistry(klyroFiles.tracks(configDir));
   await registry.add(TRACK, new Date(clock.now()));
   await registry.setSwitch(TRACK, "autoMerge", "true");

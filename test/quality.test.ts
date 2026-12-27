@@ -47,6 +47,7 @@ import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
+import type { SecretStore } from "../src/secret-store/store.js";
 import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 
@@ -1068,7 +1069,7 @@ describe("hasRollbackSection", () => {
 });
 
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string; home?: string; env?: Record<string, string> } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string; home?: string; env?: Record<string, string>; secretStore?: SecretStore } = {}) {
     const gh = new FakeGitHub();
     // Never the owner's own home: the protected-path checks read it.
     const home = options.home ?? (await tempDir());
@@ -1117,6 +1118,7 @@ describe("klyro check report", () => {
         github: { fetch: gh.fetch, throttle: false },
         clock,
         home,
+        secretStore: options.secretStore ?? new FakeSecretStore(),
       });
       program.exitOverride();
       await program.parseAsync(["node", "klyro", ...argv]);
@@ -1816,6 +1818,88 @@ describe("klyro check report", () => {
       const w = await appWorld({ config: { ...config, github: {} } });
       await saveScan(w.paths.stateDir, scan([semgrep, { ...stored, detail: "0 findings", findings: [] }] as unknown as ScanRecord["tools"]));
       expect((await w.report("security", await w.file([settled]))).failed).toBe(false);
+    });
+
+    describe("with a stored secret in what it sends", () => {
+      /** A mail address: `inline` breaks it with a character nobody sees. */
+      const VALUE = "made-up-9@example.invalid";
+      const stored = async () => {
+        const secretStore = new FakeSecretStore();
+        await secretStore.write("mail", VALUE);
+        return secretStore;
+      };
+      const writes = (w: { gh: FakeGitHub }) => w.gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql");
+      const REFUSED = "This was not sent to GitHub: it holds the stored secret mail (plain)";
+      const across = (at: number) => `${"x".repeat(at - 8)} ${VALUE} and more`;
+
+      it("writes nothing for a value that the block would show cut or changed", async () => {
+        const noted = (detail: string) => scan([{ tool: "gitleaks", status: "error", detail, findings: [] }]);
+        for (const [finding, record] of [
+          [{ ...REVIEW_FINDING, title: `Shows ${VALUE}` }, scan(ALL_RAN)],
+          [{ ...REVIEW_FINDING, disposition: { kind: "declined", reason: across(400) } }, scan(ALL_RAN)],
+          [REVIEW_FINDING, noted(across(120))],
+          // It is not settled, so it becomes the status's description, which is cut to 140 characters.
+          [REVIEW_FINDING, scan([{ tool: "gitleaks", status: "ran", detail: "1 finding", findings: [{ tool: "gitleaks", rule: "x", severity: "high", file: across(120), message: "m" }] }])],
+        ] as const) {
+          const w = await appWorld({ secretStore: await stored(), config: { qualityGate: { requiredScanners: [] } } });
+          await saveScan(w.paths.stateDir, record as ScanRecord);
+          expect(await attempt(w, async () => w.report("security", await w.file([finding])))).toMatchObject({ failed: true, error: expect.stringContaining(REFUSED) });
+          expect(writes(w)).toEqual([]);
+        }
+      });
+
+      it("writes nothing for a value in a path of the proof's plan", async () => {
+        const path = `src/${VALUE}.ts`;
+        const w = await appWorld({ secretStore: await stored(), proof: { diff: rawDiff([["M", path], ["A", "test/a.test.ts"]]) } });
+        const file = await w.proofFile({ reverted: [path] });
+        expect(await attempt(w, () => w.proof(file))).toMatchObject({ failed: true, error: expect.stringContaining(REFUSED) });
+        expect(writes(w)).toEqual([]);
+      });
+
+      it("writes nothing for a value across the place where a scenario step is cut", async () => {
+        const w = await world({ secretStore: await stored(), issue: briefWith(SCENARIO) });
+        const file = await w.scenarioFile([{ ...PASSED, observed: across(300) }]);
+        await expect(w.scenario(file)).rejects.toThrow(REFUSED);
+        expect(writes(w)).toEqual([]);
+      });
+
+      it("fails the gate for a withheld report though the body holds the value, and sets nothing for any other", async () => {
+        const held = scan([{ tool: "secret-store", status: "ran", detail: "1 finding", findings: [{ tool: "secret-store", rule: "stored-value:mail", severity: "critical", file: "src/k.ts", line: 3, message: "a stored secret, plain, in commit 0123456789ab" }] }] as unknown as ScanRecord["tools"]);
+        for (const app of [true, false]) {
+          for (const withheld of [true, false]) {
+            const w = await appWorld({ secretStore: await stored(), body: `Adds ${VALUE}.\n\nCloses o/r#2`, config: { qualityGate: { requiredScanners: [] }, ...(app ? {} : { github: {} }) } });
+            await saveScan(w.paths.stateDir, withheld ? held : scan(ALL_RAN));
+            const result = await attempt(w, async () => w.report("security", await w.file([])));
+            expect(result).toMatchObject({ failed: true, error: expect.stringContaining(REFUSED) });
+            expect(bodyWrites(w)).toEqual([]);
+            const runs = w.gh.requests.filter((r) => r.method === "POST" && r.path === "/repos/o/r/check-runs").map((r) => (r.body as { conclusion?: string }).conclusion);
+            expect(runs).toEqual(app && withheld ? ["failure"] : []);
+            expect(w.gh.statuses.map((s) => [s.context, s.state])).toEqual(!app && withheld ? [["klyro/security", "failure"]] : []);
+          }
+        }
+      });
+
+      it("reads the store once with the App, and posts no check run when it fails after the body was written", async () => {
+        const secretStore = await stored();
+        const w = await appWorld({ secretStore });
+        await saveScan(w.paths.stateDir, scan(ALL_RAN));
+        expect(await attempt(w, async () => w.report("security", await w.file([REVIEW_FINDING])))).toMatchObject({ failed: false, error: "" });
+        expect(secretStore.data.reads).toBe(1);
+
+        const failing = await stored();
+        const later = await appWorld({ secretStore: failing });
+        await saveScan(later.paths.stateDir, scan(ALL_RAN));
+        const list = failing.list.bind(failing);
+        failing.list = async () => {
+          if (bodyWrites(later).length > 0) failing.data.listFailure = "down";
+          return list();
+        };
+        const result = await attempt(later, async () => later.report("security", await later.file([REVIEW_FINDING])));
+        expect(result.error).toBe("This was not sent to GitHub, since its text could not be checked for stored secrets: the secret store could not be listed");
+        expect(bodyWrites(later)).toHaveLength(1);
+        expect(later.gh.requests.filter((r) => r.path === "/repos/o/r/check-runs")).toEqual([]);
+        expect(later.gh.statuses).toEqual([]);
+      });
     });
 
     it("posts security as one completed check run with its annotations, signed in as the App, and sets no status", async () => {
