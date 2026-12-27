@@ -11,7 +11,7 @@ import { withinTime } from "../sessions/within-time.js";
 import { cut, markedLines, OTHERS_MARK, othersLines, safeText } from "../text.js";
 import { commentJson, commentLines, hiddenSays, othersNote, safePrinter } from "./comment-lines.js";
 import { failedSteps, LOG_TIMEOUT_MS, type LogPage, logPage, MAX_LOG_BYTES } from "./job-log.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 interface JsonOption {
   readonly json?: boolean;

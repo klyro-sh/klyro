@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
-import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { settingHelp } from "../src/web/shared-settings-help.js";
 import { FakeGitHub } from "./fake-github.js";
 import { SearchCache } from "../src/github/search-cache.js";
@@ -26,6 +26,7 @@ import { autoFile } from "../src/autoupdate.js";
 import { channelPaths, doctorLine, releaseWorld, type ReleaseWorld } from "./release-world.js";
 import { checkAutoUpdate } from "../src/doctor.js";
 import { runProcess, type RunOptions } from "../src/exec.js";
+import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
 // The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.

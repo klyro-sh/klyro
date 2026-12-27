@@ -1,4 +1,4 @@
-import { AUTO_TICK_MINUTES, RUNNER_TICK_MINUTES } from "./web/shared.js";
+import { AUTO_TICK_MINUTES, CLERK_TICK_MINUTES, RUNNER_TICK_MINUTES } from "./web/shared.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import type { JobSpec, Scheduler } from "./platform/types.js";
 import { recordCredentialFiles } from "./sessions/credential-files.js";
@@ -24,7 +24,7 @@ interface JobDef extends Pick<JobSpec, "name" | "intervalSeconds" | "priority"> 
 export const JOBS: readonly JobDef[] = [
   // Each tick runs only when one is due (runner.intervalMinutes).
   { name: "runner", args: ["runner", "--scheduled"], intervalSeconds: RUNNER_TICK_MINUTES * 60, setting: "runner.intervalMinutes" },
-  { name: "clerk", args: ["clerk"], intervalSeconds: 10 * 60 },
+  { name: "clerk", args: ["clerk"], intervalSeconds: CLERK_TICK_MINUTES * 60 },
   { name: "inbox", args: ["inbox", "serve"], priority: "interactive" },
   // Each step does its work only once a day (the scorecard once a week).
   { name: "daily", args: ["daily"], intervalSeconds: 60 * 60 },

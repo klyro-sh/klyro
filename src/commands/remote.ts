@@ -7,7 +7,7 @@ import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState, remoteStatus
 import { type KeysAnswer, listKeys, removeKey } from "../remote/keys.js";
 import { serveOrigin } from "../remote/serve.js";
 import { Tailscale } from "../remote/tailscale.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 const ENROLL_OWNER_ONLY = "run `klyro remote enroll` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
 const APP_KEY_OWNER_ONLY = "remove an app signing key yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";

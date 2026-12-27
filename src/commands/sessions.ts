@@ -27,7 +27,7 @@ import { SessionError, SessionService, type SessionView } from "../sessions/serv
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitedTicket, waitLock, waitTarget, type Wait, type WaitKind } from "../sessions/wait.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 import { isOver, isUnderWay } from "../pipeline/ticket-wait.js";
 import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, ticketUrl, type TicketRef } from "../refs.js";

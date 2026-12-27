@@ -29,7 +29,7 @@ import { pluginDir } from "../plugin/hooks.js";
 import { type ChangeRef, parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 import { type Examined, shownView } from "../updates.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 function friction(deps: ContextDeps): FrictionLog {
   return new FrictionLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
