@@ -46,6 +46,8 @@ import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyStat
 import { sampleDecision, sampleTriageDecision } from "./decision-fixtures.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
+import { endedDetail } from "../src/pipeline/canary-watch.js";
+import { canaryRecordFile, holdPrompt } from "../src/sessions/canary.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
@@ -176,6 +178,7 @@ async function world(
     },
     restart: async () => ({ kind: "not-gone" }) as const,
     compact: async () => ({}) as never,
+    endUnproven: async () => undefined,
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       if (stopError) throw stopError;
       const at = sessions.findIndex((s) => s.record.name === name);
@@ -5182,6 +5185,16 @@ describe("clerk", () => {
     expect((await w.log()).length).toBe(1);
   });
 
+  it("says why Klyro ended a worker, also when the clerk that ended it could not", async () => {
+    const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+    const record = { name: "w-2", role: "worker" as const, ref: "o/r#2", cwd: "/w", startedAt: new Date(0).toISOString() };
+    w.sessions.push({ record, state: "gone", endedReason: "it said no" });
+    await w.clerk().run();
+    w.clock.advance(WORKER_GRACE_MS);
+    await w.clerk().run();
+    expect((await w.log()).map((e) => [e.type, e.ticket, e.detail])).toEqual([["worker-gone", "o/r#2", endedDetail("w-2", "it said no")]]);
+  });
+
   it("reports a closed PR and a working ticket that lost its worker, once each", async () => {
     const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:working"] }, { readyFloor: "0" });
     w.gh.addPull("o/r#10", { closes: ["o/r#2"], state: "CLOSED" });
@@ -5365,6 +5378,19 @@ describe("clerk", () => {
           w.typing.screen = EMPTY_SCREEN;
           return { w, asked };
         };
+
+        it("is told nothing while its check of the hooks is pending", async () => {
+          const { w } = await start(async () => true);
+          const since = w.clock.now() - REPORT_AFTER_MS;
+          const session = await signedOut(w, "w-2", "worker", "o/r#2", since);
+          await holdPrompt({ stateDir: w.dir, clock: w.clock }, { session: "w-2", startedAt: session.record.startedAt, worktree: session.record.cwd, prompt: "go" });
+          w.sessions.push(manager(), session);
+          await w.clerk().run();
+          expect(w.typing.sent).toEqual([]);
+          await rm(canaryRecordFile(w.dir, "w-2"));
+          await w.clerk().run();
+          expect(w.typing.sent.map(([name]) => name)).toEqual(["w-2"]);
+        });
 
         it("is told to carry on, with its manager, and neither is reported", async () => {
           const { w, asked } = await start(async () => true);

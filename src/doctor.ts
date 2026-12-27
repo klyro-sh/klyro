@@ -1007,7 +1007,7 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 export const SANDBOX_CACHE_MS = 60 * 60_000;
 
 /** Raise it when a runtime's check tries something new, so no answer of the older check is used. */
-const SANDBOX_CHECK = 4;
+const SANDBOX_CHECK = 5;
 
 async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise<SandboxSupport> {
   // The cache keeps its shape: the runtime's command under `claude`.

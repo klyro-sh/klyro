@@ -31,6 +31,7 @@ import type { CommandIo } from "./io.js";
 import { isOver, isUnderWay } from "../pipeline/ticket-wait.js";
 import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, ticketUrl, type TicketRef } from "../refs.js";
+import { safeText } from "../text.js";
 
 export interface SessionCommandIo extends CommandIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -241,7 +242,8 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
 function formatView(v: SessionView, now: number): string {
   const state = v.state === "exited" && v.exitCode !== undefined ? `exited ${v.exitCode}` : v.state;
   const doing = v.activity !== undefined && v.state !== "exited" && v.state !== "gone" ? `  (${activityText(activityJson(v.activity), now)})` : "";
-  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}`;
+  const ended = v.endedReason !== undefined ? `\n  Klyro ended it: ${safeText(v.endedReason)}` : "";
+  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}${ended}`;
 }
 
 /** `klyro worker …`: commands only a worker session runs. */

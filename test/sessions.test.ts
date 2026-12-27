@@ -10,6 +10,7 @@ import { type Runner, runProcess } from "../src/exec.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { writeHandoff } from "../src/sessions/handoff.js";
 import { sessionRuntimesFile } from "../src/session-runtimes.js";
+import { type Canary, canaryPrompt, canaryRecordFile } from "../src/sessions/canary.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { ASLEEP_AFTER_MS } from "../src/sessions/slots.js";
 import { activityFile } from "../src/sessions/activity.js";
@@ -1289,5 +1290,92 @@ describe("klyro worker push and fetch", () => {
     expect(EXCLUDED_COMMANDS).toContain("klyro check *");
     for (const broad of ["klyro *", "gh *", "git push *", "git push", "git fetch *", "git pull *"]) expect(EXCLUDED_COMMANDS).not.toContain(broad);
     expect(EXCLUDED_COMMANDS.some((c) => c.startsWith("git "))).toBe(false);
+  });
+});
+
+describe("the check of the hooks at a worker's start", () => {
+  const CX = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
+  /** The service with workers on a made-up runtime of the kind `codex`, whose start checks need no real Codex. */
+  const world = async () => {
+    const runtime: KnownRuntime = { ...fakeRuntime({ id: "cx" }), kind: "codex" };
+    const w = await service(CX, { resolveRuntime: () => runtime, sandbox: { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) } });
+    const file = canaryRecordFile(w.stateDir, W);
+    const canary = async () => JSON.parse(await readFile(file, "utf8")) as Canary;
+    return { ...w, file, canary };
+  };
+  const RUN = Date.parse("2026-12-10T12:00:00.000Z");
+  const start = { runtime: "cx", launchArgv: ["made"], settingsSha256: "0", argv: ["made"], env: {}, cwd: "/wt/App/12", prompt: "go on" };
+  /** A folder in the record's place, so it cannot be written. */
+  const block = (file: string) => mkdir(join(file, "x"), { recursive: true });
+
+  it("starts the worker on the canary prompt, with its own held in a record made before tmux", async () => {
+    const w = await world();
+    const newSession = w.tmux.newSession.bind(w.tmux);
+    let held: Canary | undefined;
+    w.tmux.newSession = async (options) => {
+      held = await w.canary();
+      await newSession(options);
+    };
+    const { record } = await w.svc.startWorker(ticket);
+    expect(held).toMatchObject({ version: 1, state: "pending", tries: 1, startedAt: record.startedAt });
+    expect(held?.prompt).toContain("You are the Klyro worker for Octo/App#12");
+    const command = w.tmux.sessions.get(W)?.options.command.join(" ") ?? "";
+    const first = canaryPrompt(record.cwd, held?.nonce ?? "");
+    expect(command).toContain(first);
+    expect(command).not.toContain("Octo/App#12");
+    expect(command).not.toContain("You are the Klyro worker");
+    expect(await wasSentByKlyro(w.stateDir, W, first)).toBe(true);
+    await expect(w.svc.send(W, "hello")).rejects.toThrow("nothing was typed");
+    await expect(w.svc.compact(W)).rejects.toThrow("nothing was typed");
+    expect(w.tmux.sent).toEqual([]);
+    await writeFile(w.file, JSON.stringify({ ...held, state: "passed" }));
+    w.tmux.screens.set(W, codex.EMPTY);
+    await w.svc.send(W, "hello");
+    expect(w.tmux.sent).toHaveLength(1);
+  });
+
+  it("starts nothing when the record cannot be written", async () => {
+    const w = await world();
+    await block(w.file);
+    await expect(w.svc.startWorker(ticket)).rejects.toThrow("so nothing was started");
+    expect(w.tmux.sessions.size).toBe(0);
+  });
+
+  it("makes a new canary at a restart, and leaves the old process alone when it cannot", async () => {
+    const w = await world();
+    const { record } = await w.svc.startWorker(ticket);
+    const first = await w.canary();
+    const at = new Date(RUN).toISOString();
+    await writeFile(activityFile(w.stateDir, W), JSON.stringify({ event: "stop-failure", at, runAt: at }));
+    const kill = vi.spyOn(w.tmux, "kill");
+    await rm(w.file);
+    await block(w.file);
+    expect(await w.svc.restart(W, record.startedAt, RUN, start)).toMatchObject({ kind: "prepare-failed" });
+    expect(kill).not.toHaveBeenCalled();
+    await rm(w.file, { recursive: true });
+    await writeFile(w.file, JSON.stringify({ ...first, state: "passed" }));
+    // tmux cannot end the old process, which keeps the canary it passed.
+    kill.mockRejectedValueOnce(new Error("no"));
+    expect(await w.svc.restart(W, record.startedAt, RUN, start)).toMatchObject({ kind: "kill-failed" });
+    expect(await w.canary()).toEqual({ ...first, state: "passed" });
+    w.clock.advance(1000);
+    const again = await w.svc.restart(W, record.startedAt, RUN, start);
+    const next = await w.canary();
+    expect(next).toMatchObject({ state: "pending", prompt: "go on", startedAt: again.kind === "started" ? again.startedAt : "" });
+    expect(next.nonce).not.toBe(first.nonce);
+  });
+
+  it("is not made for a worker on Claude Code, whose start removes the one of an earlier run", async () => {
+    const { svc, tmux, stateDir } = await service();
+    const file = canaryRecordFile(stateDir, W);
+    await svc.startManager(parseTicketRef("o/r#1"));
+    expect(existsSync(canaryRecordFile(stateDir, M1))).toBe(false);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "{");
+    await svc.startWorker(ticket, { prompt: "go" });
+    expect(existsSync(file)).toBe(false);
+    expect(tmux.sessions.get(W)?.options.command.at(-1)).toBe("go");
+    await svc.send(W, "hello");
+    expect(tmux.sent).toHaveLength(1);
   });
 });

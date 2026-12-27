@@ -345,8 +345,8 @@ describe("runDoctor", () => {
       expect((await row())?.status).toBe("fail");
       const file = join(d.paths.cacheDir, "sandbox.json");
       const { check, ...older } = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-      expect(check).toBe(4);
-      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }, { ...older, check: 3 }]) {
+      expect(check).toBe(5);
+      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }, { ...older, check: 3 }, { ...older, check: 4 }]) {
         readiness.mockClear();
         await writeFile(file, JSON.stringify({ ...kept, support: { ok: true, detail: "kept by the older check" } }));
         expect((await row())?.detail).toContain("it did not hold");

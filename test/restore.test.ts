@@ -14,6 +14,7 @@ import { activityFile } from "../src/sessions/activity.js";
 import { failuresFile } from "../src/sessions/failures.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { LAUNCH_MISMATCH, LOOSER, SETTINGS_CHANGED } from "../src/sessions/launch-record.js";
+import { type Canary, canaryRecordFile } from "../src/sessions/canary.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import {
   endedOnPurpose,
@@ -45,7 +46,7 @@ import type { Ticket, Track } from "../src/tickets/model.js";
 import { githubParts } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
-import { transcriptSources } from "../src/runtimes/index.js";
+import { type KnownRuntime, resolveRuntime, transcriptSources } from "../src/runtimes/index.js";
 import { sessionRuntimesFile } from "../src/session-runtimes.js";
 import { readTokenCost } from "../src/token-cost.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
@@ -1081,5 +1082,44 @@ describe("awaitsRestore agrees with a restore dry run", () => {
     expect(view?.state).toBe("gone");
     const waiting = await awaitsRestore(w.stateDir, view as SessionView, { track: formatTicketRef(TRACK), status: arranged.status ?? "working", closed: false }, tracks);
     expect({ restores, waiting }).toEqual({ restores: waits, waiting: waits });
+  });
+});
+
+describe("restore: the check of the hooks", () => {
+  /** A gone worker on Claude Code's own runtime under the kind `codex`, so its transcripts are the ones `world` writes. */
+  const setUp = async () => {
+    const w = await world({}, { resolveRuntime: (config, id) => ({ ...resolveRuntime(config, id), kind: "codex" }) as KnownRuntime });
+    const { name } = await w.gone("worker");
+    const file = canaryRecordFile(w.stateDir, name);
+    const canary = async () => JSON.parse(await readFile(file, "utf8")) as Canary;
+    return { ...w, name, file, canary, first: await canary() };
+  };
+
+  it.each<[string, (first: Canary) => string, (first: Canary) => string]>([
+    ["the restore prompt after one that passed", (c) => JSON.stringify({ ...c, state: "passed" }), () => RESTORE_PROMPT.worker],
+    ["the start's own prompt after a pending one", (c) => JSON.stringify(c), (c) => c.prompt],
+    ["the start's own prompt when the record cannot be read", () => "{", (c) => c.prompt],
+    ["the start's own prompt when the record is of another version", (c) => JSON.stringify({ ...c, version: 2 }), (c) => c.prompt],
+  ])("holds %s, under a new nonce", async (_what, text, held) => {
+    const w = await setUp();
+    expect(w.first.prompt).toContain("You are the Klyro worker for o/r#12");
+    await writeFile(w.file, text(w.first));
+    expect((await w.restore().run({ dryRun: false })).failed).toEqual([]);
+    const now = await w.canary();
+    expect(now).toMatchObject({ state: "pending", tries: 1, prompt: held(w.first), startedAt: (await w.registry.get(w.name))?.startedAt });
+    expect(now.nonce).not.toBe(w.first.nonce);
+    expect(w.tmux.started).toHaveLength(1);
+    expect(w.tmux.started[0]?.command.join(" ")).toContain(now.nonce);
+    expect(w.tmux.started[0]?.command.join(" ")).not.toContain(held(w.first));
+  });
+
+  it("starts nothing when the record cannot be written", async () => {
+    const w = await setUp();
+    await rm(w.file);
+    await mkdir(join(w.file, "x"), { recursive: true });
+    const report = await w.restore().run({ dryRun: false });
+    expect(report.restored).toEqual([]);
+    expect(report.failed.map((f) => f.reason).join()).toContain("could not be written");
+    expect(w.tmux.started).toEqual([]);
   });
 });

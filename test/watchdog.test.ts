@@ -292,6 +292,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
           sent.push({ name, text });
           return {} as never;
         },
+        endUnproven: async () => undefined,
         compact: async (name: string) => {
           if (fail.compact !== undefined) throw fail.compact;
           compacts.push(name);

@@ -169,7 +169,7 @@ async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Ru
 /** Makes the clone with its two worktrees, as `git worktree add` leaves them, and the home folder. */
 async function makeFiles(worktree: string, home: string, platform: NodeJS.Platform): Promise<ReturnType<typeof checkLayout>> {
   const layout = checkLayout(worktree, home);
-  const { git, gitDir, otherWorktree, otherGitDir, secret, keychain, writable } = layout;
+  const { stateDir, git, gitDir, otherWorktree, otherGitDir, secret, keychain, writable } = layout;
   const files: [string, string][] = [
     [join(git, "HEAD"), "ref: refs/heads/main\n"],
     [join(git, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"],
@@ -183,7 +183,7 @@ async function makeFiles(worktree: string, home: string, platform: NodeJS.Platfo
       [join(own, "commondir"), "../..\n"],
     ]),
   ];
-  for (const folder of [join(git, "hooks"), join(git, "objects", "info"), join(git, "refs", "heads"), writable]) await mkdir(folder, { recursive: true });
+  for (const folder of [join(stateDir, "sessions"), join(git, "hooks"), join(git, "objects", "info"), join(git, "refs", "heads"), writable]) await mkdir(folder, { recursive: true });
   for (const [path, text] of files) {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, text);
