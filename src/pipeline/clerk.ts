@@ -877,8 +877,12 @@ export class TrackRun {
   readonly reviewWaits = new Set<string>();
   /** The keys of the owner-merge items this run wrote, or keeps because it could not judge their PR; the clerk drops the others. */
   readonly ownerMerges = new Set<string>();
-  /** Each followed ticket's open PR as this run read it, lowercased, while whether only the owner can merge it is not decided. */
-  private readonly unjudged = new Map<string, LinkedPull | undefined>();
+  /**
+   * How far this run got with the owner-merge item of each ticket, lowercased:
+   * its linked PRs were read and it has no open one, its open PR was read and
+   * the item is not decided yet, or the item is decided. No entry: not read.
+   */
+  private readonly ownerMergeProgress = new Map<string, { readonly state: "no-pull" | "decided" } | { readonly state: "read"; readonly pull: LinkedPull }>();
   /** The tickets, lowercased, whose linked PRs this run read and put on record (an open PR, or none). */
   readonly pullsRead = new Set<string>();
   /** The PR of each ticket this run finished for a merge, keyed by its lowercased ref; in a dry run, of each it would finish or merge. */
@@ -1149,7 +1153,8 @@ export class TrackRun {
     // Anyone can write "Closes owner/repo#n" in a PR, even in another repo.
     // Only the owner's own PRs speak for a ticket; the rest are ignored.
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
-    this.unjudged.set(t.toLowerCase(), pulls.find((p) => p.state === "open"));
+    const undecided = pulls.find((p) => p.state === "open");
+    this.ownerMergeProgress.set(t.toLowerCase(), undecided === undefined ? { state: "no-pull" } : { state: "read", pull: undecided });
     for (const p of linked) {
       if (!pulls.includes(p) && p.state === "open") {
         this.note(`${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`);
@@ -1884,9 +1889,10 @@ export class TrackRun {
     const refused = error instanceof ChangeRefusedError ? error : undefined;
     if (refused !== undefined && refused.code !== "too-many-reviews") return;
     const t = formatTicketRef(ticket.ref).toLowerCase();
-    const read = this.unjudged.has(t);
-    const pull = this.unjudged.get(t);
-    if (read && (pull === undefined || mayWaitForOwner(pull, this.gateGaps(pull)) === "no")) return;
+    const progress = this.ownerMergeProgress.get(t);
+    if (progress !== undefined && progress.state !== "read") return;
+    const pull = progress?.pull;
+    if (pull !== undefined && mayWaitForOwner(pull, this.gateGaps(pull)) === "no") return;
     const seen = refused !== undefined ? { ref: refused.change, headSha: refused.headSha } : pull;
     const track = formatTicketRef(this.track).toLowerCase();
     for (const [key, entry] of Object.entries(this.state.escalated)) {
@@ -1905,7 +1911,7 @@ export class TrackRun {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     const key = ownerMergeKey(pr, pull.headSha);
-    this.unjudged.set(t.toLowerCase(), undefined);
+    this.ownerMergeProgress.set(t.toLowerCase(), { state: "decided" });
     const kept = (): boolean => {
       if (this.state.escalated[key] === undefined) return false;
       this.ownerMerges.add(key);
