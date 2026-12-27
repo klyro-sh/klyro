@@ -245,6 +245,8 @@ export const WORKER_DENY: readonly string[] = [
   "env * klyro env*",
   // A draft is edited, approved, sent back, published and abandoned by the owner; a worker needs none of its commands.
   "klyro draft*",
+  "*dist/bin.js draft*",
+  "env * klyro draft*",
   // The Linear API key is the owner's, in their own terminal.
   "klyro linear*",
   "*dist/bin.js linear*",

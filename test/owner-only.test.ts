@@ -17,9 +17,9 @@ vi.mock("../src/plugin/command-limits.js", async (importOriginal) => (await impo
 
 type Env = Record<string, string>;
 
-/** Each of the owner's commands as a session would type it, with the text it is refused with. */
 /** Owner commands that the guard refuses before any Klyro has them, so the real CLI cannot run them. */
 const PLANNED: ReadonlyArray<readonly [string, string]> = ["edit", "approve", "publish", "abandon"].map((verb) => [`draft ${verb} dr-0a1b2c3d`, DRAFT_OWNER_ONLY]);
+/** Each of the owner's commands as a session would type it, with the text it is refused with. */
 const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["track set o/r#1 autoMerge true", TRACK_SET_OWNER_ONLY],
   ["track remove o/r#1", TRACK_REMOVE_OWNER_ONLY],
