@@ -340,7 +340,7 @@ export interface ActivityView {
 // ---- The history of settings ----
 
 /** How many lines one answer of `GET /admin/settings-history` holds. */
-export const SETTINGS_HISTORY_SHOWN = 200;
+export const SETTINGS_HISTORY_READ = 1000;
 
 /** What a change did to one setting: JSON values as Klyro uses them, defaults filled in. A side with no value is left out; null is a value. */
 export interface LoggedChange {
@@ -358,7 +358,7 @@ export interface SettingsHistoryEntry extends SettingsLogEntry {
 
 /** Settings > History. It holds values from before a change, which `GET /settings`, open to a phone, never does. */
 export interface SettingsHistoryView {
-  /** Newest first, at most SETTINGS_HISTORY_SHOWN. */
+  /** Newest first, at most SETTINGS_HISTORY_READ. */
   readonly entries: readonly SettingsHistoryEntry[];
   /** Whether the log has an older line. */
   readonly more: boolean;

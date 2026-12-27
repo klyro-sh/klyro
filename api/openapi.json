@@ -2607,7 +2607,7 @@
     "/admin/settings-history": {
       "get": {
         "operationId": "getSettingsHistory",
-        "summary": "What each recent change of a setting did, with its value before and after where the log holds them: the newest 200 lines of settings.log, newest first",
+        "summary": "What each recent change of a setting did, with its value before and after where the log holds them: the newest 1000 lines of settings.log, newest first",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {

@@ -1,123 +1,173 @@
-import { type ReactNode, useContext, useId } from "react";
+import { useContext, useId, useMemo, useRef, useState } from "react";
 import { CLIENT_WORDS } from "../../../../src/web/shared-activity";
-import type { ActivityClient, SettingsHistoryEntry, SettingsHistoryView } from "../../../../src/web/shared-admin";
+import { SETTINGS_HISTORY_READ, type SettingsHistoryEntry, type SettingsHistoryView } from "../../../../src/web/shared-admin";
 import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { api } from "../../api";
 import { byDay, keyed, timeOf } from "../../by-day";
-import { EmptyState, ErrorState, FactList, LoadingState } from "../../components";
+import { Button, EmptyState, ErrorState, FactList, LoadingState, Select, TextField } from "../../components";
 import { useTrackNames } from "../../track-names";
 import { usePoll } from "../../usePoll";
 import { settingHref } from "./areas";
-import { changeWords, loosens, promptName, readCommand, type SettingName, settingName, setWords } from "./history-words";
+import { askedFor, choicesOf, foldChanges, type FoldSaid, type HistoryFilters, type HistoryLine, type HistoryRow, matching, NO_FILTERS, readRow } from "./history-find";
+import type { SettingName } from "./history-words";
 import { SectionHeading } from "./SectionHeading";
 import { RowMore, SettingLinks } from "./SettingRow";
 
-const CLIENTS: Readonly<Record<SettingsHistoryEntry["by"], ActivityClient>> = { page: "local-browser", remote: "remote-browser", cli: "cli" };
+/** The most rows the page shows; a filter shows older ones. */
+const ROWS_SHOWN = 200;
 
-/** The section stays on the page as the others do; its list is there only while it is `open`, so each opening reads the log. */
+/** The section stays on the page as the others do; its list is there only while it is `open`, so each opening reads the log. The filters stay with the section. */
 export function History({ open }: { open: boolean }) {
+  const [filters, setFilters] = useState(NO_FILTERS);
   return (
     <section aria-labelledby="changes">
       <SectionHeading id="changes">History</SectionHeading>
       <p className="muted small">
         What each setting was before and after a change. Who changed it, and on which device, is in <a href="/system?tab=activity">Activity</a>.
       </p>
-      {open && <Changes />}
+      {open && <Changes filters={filters} onFilters={setFilters} />}
     </section>
   );
 }
 
-function Changes() {
+interface FilterProps {
+  readonly filters: HistoryFilters;
+  readonly onFilters: (filters: HistoryFilters) => void;
+}
+
+function Changes(props: FilterProps) {
   // No event reports a new line, so the list reads again every minute, as the Activity tab does.
   const { data, error, reload } = usePoll(() => api<SettingsHistoryView>("/api/admin/settings-history"), 60_000, { on: [], always: true });
   return (
     <>
       {error !== undefined && <ErrorState title="Could not load the history" message={error} onRetry={() => void reload()} />}
       {data === undefined && error === undefined && <LoadingState />}
-      {data !== undefined && data.entries.length === 0 && <EmptyState title="No changes yet." />}
-      {data !== undefined && byDay(data.entries).map(([day, entries]) => <Day key={day} day={day} entries={entries} />)}
+      {data !== undefined && (data.entries.length === 0 ? <EmptyState title="No changes yet." /> : <Found entries={data.entries} {...props} />)}
       {data?.more === true && (
         <p className="muted small">
-          Only the newest {data.entries.length} changes are shown. Older ones are in <code>settings.log</code>, in Klyro's state folder.
+          Only the newest {SETTINGS_HISTORY_READ} changes are searched. Older ones are in <code>settings.log</code>, in Klyro's state folder.
         </p>
       )}
     </>
   );
 }
 
-/** What tells a line from another. */
-const saysOf = ({ at, command }: SettingsHistoryEntry) => [at, command];
+/** The filters, and the rows they leave under their days. */
+function Found({ entries, filters, onFilters }: FilterProps & { entries: readonly SettingsHistoryEntry[] }) {
+  const names = useTrackNames();
+  const controls = useRef<HTMLDivElement>(null);
+  const folded = useMemo(() => foldChanges(entries), [entries]);
+  const rows = useMemo(() => folded.map((lines) => readRow(lines, names.nameOf)), [folded, names]);
+  const { areas, tracks, clients } = choicesOf(rows, filters, names);
+  const found = matching(rows, filters);
+  const asked = askedFor(filters);
+  const set = (part: Partial<HistoryFilters>) => onFilters({ ...filters, ...part });
+  const clear = () => {
+    onFilters(NO_FILTERS);
+    controls.current?.querySelector<HTMLElement>(".k-select")?.focus();
+  };
+  return (
+    <>
+      <div ref={controls} className="setting-filters">
+        <Select label="Area" value={filters.area} options={areas} onChange={(area) => set({ area })} />
+        <Select label="Track" value={filters.track} options={tracks} onChange={(track) => set({ track })} />
+        <Select label="Made from" value={filters.client} options={clients} onChange={(client) => set({ client })} />
+        <TextField type="search" label="Search the history" value={filters.search} onChange={(event) => set({ search: event.target.value })} />
+      </div>
+      <p className="muted small" role="status">
+        {/* Keyed, so the same count for another filter is said again. */}
+        {asked !== undefined && <span key={asked}>{`${found.length} of ${rows.length} rows`}</span>}
+      </p>
+      {found.length === 0 && <EmptyState title="Nothing matches these filters." action={<Button onClick={clear}>Clear the filters</Button>} />}
+      {byDay(found.slice(0, ROWS_SHOWN)).map(([day, shown]) => (
+        <Day key={day} day={day} rows={shown} />
+      ))}
+      {found.length > ROWS_SHOWN && <p className="muted small">Only the newest {ROWS_SHOWN} rows are shown. A filter shows older ones.</p>}
+    </>
+  );
+}
 
-function Day({ day, entries }: { day: string; entries: readonly SettingsHistoryEntry[] }) {
+/** What tells a line from another. */
+const saysOf = ({ entry }: HistoryLine) => [entry.at, entry.command];
+/** A row is known by its oldest line, so an open one stays open when a newer change joins it. */
+const rowSays = ({ lines }: HistoryRow) => saysOf(lines.at(-1) ?? lines[0]);
+
+function Day({ day, rows }: { day: string; rows: readonly HistoryRow[] }) {
   const heading = useId();
   return (
     <section>
       <h3 id={heading}>{day}</h3>
       <ul className="setting-history" aria-labelledby={heading}>
-        {keyed(entries, saysOf).map(([key, entry]) => (
-          <Change key={key} entry={entry} />
+        {keyed(rows, rowSays).map(([key, { lines, fold }]) => (
+          <li key={key}>{fold === undefined ? <Change line={lines[0]} /> : <Fold lines={lines} fold={fold} />}</li>
         ))}
       </ul>
     </section>
   );
 }
 
-/** What a row says of its line: the setting where there is one, what happened to it, and what else to know. */
-interface Said {
-  readonly setting?: SettingName;
-  readonly what: ReactNode;
-  /** What More is about, for a screen reader. */
-  readonly about: string;
-  readonly looser?: boolean;
-  /** A line of the row's own. The log line's note is always under More; only a prompt's row shows it too, since it is all that says what changed. */
-  readonly note?: string | undefined;
-}
-
-function saidOf({ change, command, note }: SettingsHistoryEntry, nameOf: (ref: string) => string): Said {
-  if (change !== undefined) {
-    const setting = settingName(change.setting, change.track, nameOf);
-    return { setting, what: changeWords(change), about: setting.name, looser: loosens(change) };
-  }
-  const read = readCommand(command);
-  switch (read.kind) {
-    case "set": {
-      const setting = settingName(read.setting, read.track, nameOf);
-      return { setting, what: setWords(read), about: setting.name, note: "The log has no value from before this change." };
-    }
-    case "prompt": {
-      const name = promptName(read.role);
-      return { setting: { name }, what: read.cleared ? "Cleared" : "Changed", about: name, note };
-    }
-    case "done":
-      return { what: read.text, about: read.text };
-    case "text":
-      return { what: command, about: "this change" };
-    case "unknown":
-      return { what: <code>{command}</code>, about: "this change" };
-  }
-}
-
-function Change({ entry }: { entry: SettingsHistoryEntry }) {
-  const { setting, what, about, looser, note } = saidOf(entry, useTrackNames().nameOf);
+function Change({ line: { entry, said, client } }: { line: HistoryLine }) {
+  const { setting, what, code, about, looser, note } = said;
   return (
-    <li>
+    <>
       <div className="setting-text">
-        {setting !== undefined && (
-          <p className="setting-name">
-            <Name {...setting} />
-          </p>
-        )}
-        <p>{what}</p>
+        <RowName setting={setting} />
+        <p>{code === true ? <code>{what}</code> : what}</p>
         {looser === true && <p className="setting-line setting-looser">Loosens a safety check</p>}
         {note !== undefined && <p className="setting-line">{note}</p>}
         <p className="setting-line">
-          <time dateTime={entry.at}>{timeOf(entry.at)}</time> · {CLIENT_WORDS[CLIENTS[entry.by]]}
+          <time dateTime={entry.at}>{timeOf(entry.at)}</time> · {CLIENT_WORDS[client]}
         </p>
       </div>
       <RowMore about={about}>
         <FactList facts={factsOf(entry)} />
       </RowMore>
-    </li>
+    </>
+  );
+}
+
+/** Several changes of one setting as one row, which opens to each of them. */
+function Fold({ lines, fold: { what, loosened } }: { lines: HistoryRow["lines"]; fold: FoldSaid }) {
+  const [{ said, client }] = lines;
+  const times = lines.map(({ entry }) => entry.at).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const [first = "", last = ""] = [times[0], times.at(-1)];
+  return (
+    <>
+      <div className="setting-text">
+        <RowName setting={said.setting} />
+        <p>{what}</p>
+        {loosened !== undefined && <p className="setting-line setting-looser">{loosened === "now" ? "Loosens a safety check" : "Loosened a safety check in between"}</p>}
+        <p className="setting-line">
+          {timeOf(first) !== timeOf(last) && (
+            <>
+              <time dateTime={first}>{timeOf(first)}</time> to{" "}
+            </>
+          )}
+          <time dateTime={last}>{timeOf(last)}</time> · {CLIENT_WORDS[client]}
+        </p>
+      </div>
+      <details className="setting-fold">
+        <summary>
+          {lines.length} changes<span className="k-sr-only"> of {said.about}</span>
+        </summary>
+        <ul className="setting-fold-lines">
+          {keyed(lines, saysOf).map(([key, line]) => (
+            <li key={key}>
+              <Change line={line} />
+            </li>
+          ))}
+        </ul>
+      </details>
+    </>
+  );
+}
+
+function RowName({ setting }: { setting: SettingName | undefined }) {
+  if (setting === undefined) return null;
+  return (
+    <p className="setting-name">
+      <Name {...setting} />
+    </p>
   );
 }
 

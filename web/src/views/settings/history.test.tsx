@@ -162,3 +162,203 @@ describe("Settings > History", () => {
     expect(section.textContent).toContain("Older ones are in settings.log");
   });
 });
+
+const ago = (minutes: number) => new Date(Date.parse(TODAY) - minutes * 60_000).toISOString();
+const workers = (minutes: number, before: unknown, after: unknown, more: Partial<SettingsHistoryEntry> = {}) =>
+  line({ at: ago(minutes), command: `klyro config set maxWorkingSessions ${String(after)}`, change: { setting: "maxWorkingSessions", before, after }, ...more });
+const merge = (track: string, more: Partial<SettingsHistoryEntry> = {}) => line({ command: `klyro track set ${track} autoMerge true`, change: { setting: "track.autoMerge", track, before: false, after: true }, ...more });
+const field = (label: string) => screen.getByLabelText<HTMLSelectElement>(label);
+const pick = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+const options = (label: string) => [...field(label).options].map((option) => option.textContent);
+const status = () => document.querySelector('section[aria-labelledby="changes"] [role="status"]')?.textContent;
+const names = () => rows().map((row) => row.querySelector(".setting-text > p")?.textContent);
+const read = () => act(async () => vi.advanceTimersByTimeAsync(60_000));
+const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+describe("a folded row", () => {
+  const top = (row: HTMLElement | undefined) => [...(row?.querySelectorAll(":scope > .setting-text > p") ?? [])].map((p) => p.textContent);
+  const fold = () => rows()[0]?.querySelector<HTMLDetailsElement>(":scope > details");
+
+  it("says the first and the last value and both times, and holds each change with its own More", async () => {
+    answers([workers(0, 5, 8), workers(7, 3, 5)]);
+    await open();
+    expect(rows()).toHaveLength(1);
+    expect(top(rows()[0])).toEqual(["Most workers at once", "3 to 8", `${clock(ago(7))} to ${clock(TODAY)} · The page on Klyro's Mac`]);
+    expect(fold()?.open).toBe(false);
+    expect(fold()?.querySelector("summary")?.textContent).toBe("2 changes of Most workers at once");
+    const lines = [...(fold()?.querySelectorAll<HTMLElement>(".setting-fold-lines > li") ?? [])];
+    expect(lines.map((one) => said(one).slice(0, 2))).toEqual([["Most workers at once", "5 to 8"], ["Most workers at once", "3 to 5"]]);
+    expect(lines.map((one) => facts(one)["Command"])).toEqual(["klyro config set maxWorkingSessions 8", "klyro config set maxWorkingSessions 5"]);
+  });
+
+  it("says one time when both read the same", async () => {
+    answers([workers(0, 5, 8), workers(0.1, 3, 5)]);
+    await open();
+    expect(top(rows()[0]).at(-1)).toBe(`${clock(TODAY)} · The page on Klyro's Mac`);
+  });
+
+  it("says when a safety check was loose in between, and when it is now", async () => {
+    const gate = (minutes: number, before: boolean) => line({ at: ago(minutes), change: { setting: "gates.autoMerge", before, after: !before } });
+    answers([gate(0, true), gate(1, false)]);
+    await open();
+    expect(rows()[0]?.querySelector(":scope > .setting-text > .setting-looser")?.textContent).toBe("Loosened a safety check in between");
+    answers([gate(0, false), gate(1, true), gate(2, false)]);
+    await read();
+    expect(rows()[0]?.querySelector(":scope > .setting-text > .setting-looser")?.textContent).toBe("Loosens a safety check");
+  });
+
+  it("stays open when a newer change joins it", async () => {
+    answers([workers(1, 5, 8), workers(2, 3, 5)]);
+    await open();
+    fireEvent.click(fold()!.querySelector("summary")!);
+    expect(fold()?.open).toBe(true);
+    answers([workers(0, 8, 9), workers(1, 5, 8), workers(2, 3, 5)]);
+    await read();
+    expect(top(rows()[0])[1]).toBe("3 to 9");
+    expect(fold()?.open).toBe(true);
+  });
+});
+
+describe("the filters", () => {
+  const LINES = [
+    WORKERS,
+    merge("o/r#1", { by: "remote" }),
+    merge("O/R#3", { by: "cli" }),
+    line({ by: "cli", command: "klyro track set o/r#1 readyFloor 5" }),
+  ];
+  const [WORKERS_NAME, MERGE_1, MERGE_3, FLOOR] = ["Most workers at once", "Portal: Auto merge", "O/R#3: Auto merge", "Portal: Ready floor"];
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ["the area", { Area: "general" }, [WORKERS_NAME]],
+    ["the track", { Track: "o/r#1" }, [MERGE_1, FLOOR]],
+    ["where it was made", { "Made from": "cli" }, [MERGE_3, FLOOR]],
+    ["the search", { "Search the history": "auto MERGE" }, [MERGE_1, MERGE_3]],
+    ["the track and where it was made", { Track: "o/r#1", "Made from": "cli" }, [FLOOR]],
+    ["the area and the search", { Area: "tracks", "Search the history": "off portal" }, [MERGE_1]],
+  ])("narrow the list by %s, and say how many rows match", async (_what, picked, expected) => {
+    answers(LINES);
+    await open();
+    expect(status()).toBe("");
+    for (const [label, value] of Object.entries(picked)) pick(label, value);
+    expect(names()).toEqual(expected);
+    expect(status()).toBe(`${expected.length} of 4 rows`);
+  });
+
+  it("offer what the lines have, and Other only when a line is", async () => {
+    answers(LINES);
+    await open();
+    expect(options("Area")).toEqual(["All areas", "General", "Tracks"]);
+    expect(options("Track")).toEqual(["All tracks", "O/R#3", "Portal"]);
+    expect(options("Made from")).toEqual(["Anywhere", "The page on Klyro's Mac", "The page over Tailscale", "A terminal"]);
+    answers([...LINES, line({ command: "klyro uninstall" })]);
+    await read();
+    expect(options("Area")).toEqual(["All areas", "General", "Tracks", "Other"]);
+    // The choices do not follow the other filters.
+    pick("Area", "general");
+    expect(options("Track")).toEqual(["All tracks", "O/R#3", "Portal"]);
+  });
+
+  it("show a folded row whole when only its older change matches", async () => {
+    answers([workers(0, 5, 8), workers(1, 3, 5, { note: "older" }), merge("o/r#1")]);
+    await open();
+    pick("Search the history", "older");
+    expect(names()).toEqual([WORKERS_NAME]);
+    expect(rows()[0]?.querySelectorAll(".setting-fold-lines > li")).toHaveLength(2);
+    expect(status()).toBe("1 of 2 rows");
+  });
+
+  it("say the same count again for another filter, and only then", async () => {
+    answers(LINES);
+    await open();
+    const spoken = () => document.querySelector('section[aria-labelledby="changes"] [role="status"] > span');
+    pick("Area", "general");
+    const before = spoken();
+    pick("Search the history", " ");
+    expect(spoken()).toBe(before);
+    pick("Area", "");
+    expect(status()).toBe("");
+    pick("Search the history", "readyFloor");
+    expect(spoken()?.textContent).toBe("1 of 4 rows");
+    const typed = spoken();
+    pick("Search the history", "maxWorking");
+    expect(spoken()?.textContent).toBe("1 of 4 rows");
+    expect(spoken()).not.toBe(typed);
+  });
+
+  it("are cleared by the button of an empty list, which moves the focus to the first", async () => {
+    answers(LINES);
+    await open();
+    pick("Area", "general");
+    pick("Track", "o/r#1");
+    pick("Made from", "cli");
+    pick("Search the history", "nowhere");
+    expect(rows()).toEqual([]);
+    expect(status()).toBe("0 of 4 rows");
+    expect(document.body.textContent).toContain("Nothing matches these filters.");
+    fireEvent.click(screen.getByRole("button", { name: "Clear the filters" }));
+    expect(rows()).toHaveLength(4);
+    expect(["Area", "Track", "Made from", "Search the history"].map((label) => field(label).value)).toEqual(["", "", "", ""]);
+    expect(document.activeElement).toBe(field("Area"));
+  });
+
+  it("stay while the owner looks at another section", async () => {
+    answers(LINES);
+    await open();
+    pick("Track", "o/r#1");
+    pick("Search the history", "floor");
+    for (const name of ["General", "History"]) {
+      fireEvent.click(screen.getByRole("tab", { name }));
+      await settle();
+    }
+    expect([field("Track").value, field("Search the history").value]).toEqual(["o/r#1", "floor"]);
+    expect(names()).toEqual([FLOOR]);
+  });
+
+  it("keep a picked track that a later read does not have", async () => {
+    answers(LINES);
+    await open();
+    pick("Track", "o/r#1");
+    answers([WORKERS]);
+    await read();
+    expect(field("Track").value).toBe("o/r#1");
+    expect(options("Track")).toEqual(["All tracks", "Portal"]);
+    expect(status()).toBe("0 of 1 rows");
+  });
+
+  it("are not there without a line", async () => {
+    answers([]);
+    await open();
+    expect(screen.queryByLabelText("Search the history")).toBeNull();
+  });
+
+  it("show markup in a track's name, a value and the search as text", async () => {
+    answers([merge("o/r#2"), line({ change: { setting: "timeZone", before: "UTC", after: MARKUP } })]);
+    await open();
+    expect(options("Track")).toEqual(["All tracks", MARKUP]);
+    pick("Search the history", MARKUP);
+    expect(names()).toEqual([`${MARKUP}: Auto merge`, "Time zone"]);
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+});
+
+describe("the limits of the list", () => {
+  it("shows the newest 200 rows that match and says so", async () => {
+    // Two places by turns, so that no two fold.
+    answers(Array.from({ length: 201 }, (_, i) => workers(0, i, i + 1, { by: i % 2 === 0 ? "page" : "cli" })));
+    await open();
+    const section = document.querySelector('section[aria-labelledby="changes"]');
+    expect(rows()).toHaveLength(200);
+    expect(section?.textContent).toContain("Only the newest 200 rows are shown. A filter shows older ones.");
+    pick("Search the history", "maxWorkingSessions");
+    expect(status()).toBe("201 of 201 rows");
+    pick("Made from", "local-browser");
+    expect(rows()).toHaveLength(101);
+    expect(section?.textContent).not.toContain("Only the newest");
+  });
+
+  it("says that the newest 1000 are searched when the log has more, however many came", async () => {
+    answers([WORKERS], true);
+    await open();
+    expect(document.querySelector('section[aria-labelledby="changes"]')?.textContent).toContain("Only the newest 1000 changes are searched. Older ones are in settings.log");
+  });
+});

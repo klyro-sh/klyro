@@ -281,7 +281,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     id: "getSettingsHistory",
     method: "GET",
     path: "/admin/settings-history",
-    summary: "What each recent change of a setting did, with its value before and after where the log holds them: the newest 200 lines of settings.log, newest first",
+    summary: "What each recent change of a setting did, with its value before and after where the log holds them: the newest 1000 lines of settings.log, newest first",
     response: settingsHistorySchema,
     remote: "local-only",
   },

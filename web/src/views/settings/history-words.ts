@@ -25,7 +25,7 @@ const isTexts = (value: unknown): value is readonly string[] => Array.isArray(va
 const fieldOf = (value: unknown, name: string): unknown => (isObject(value) && Object.hasOwn(value, name) ? value[name] : undefined);
 
 /** Whether two JSON values are the same, in whatever order an object has its fields. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => same(item, b[i]));
   if (isObject(a) && isObject(b)) {
     const names = Object.keys(a);
@@ -116,16 +116,22 @@ function without(list: readonly string[], other: readonly string[]): string[] {
   });
 }
 
+/** No away hours is the value "Off", not a value that is missing. */
+const unset = (key: string, value: unknown): boolean => value === null && hoursText(key, value) === undefined;
+
+/** A value as a row that names it alone reads it, or undefined for one that is missing or a list or an object. */
+export function writtenValue(key: string, value: unknown): string | undefined {
+  return value === undefined || unset(key, value) || isWhole(key, value) ? undefined : valueText(key, value);
+}
+
 /** What a change did, in words. */
 export function changeWords({ setting: key, before, after }: LoggedChange): string {
   const text = (value: unknown) => valueText(key, value);
-  // No away hours is the value "Off", not a value that is missing.
-  const unset = (value: unknown) => value === null && hoursText(key, value) === undefined;
-  if (same(before, after)) return after === undefined || unset(after) || isWhole(key, after) ? "Set to the same value again" : `Set to ${text(after)} again`;
+  if (same(before, after)) return `Set to ${writtenValue(key, after) ?? "the same value"} again`;
   if (before === undefined) return isWhole(key, after) ? "Added" : `Added: ${text(after)}`;
   if (after === undefined) return isWhole(key, before) ? "Removed" : `Removed, was ${text(before)}`;
-  if (unset(before)) return isWhole(key, after) ? "Set, was not set" : `Set to ${text(after)}, was not set`;
-  if (unset(after)) return isWhole(key, before) ? "Now not set" : `Now not set, was ${text(before)}`;
+  if (unset(key, before)) return isWhole(key, after) ? "Set, was not set" : `Set to ${text(after)}, was not set`;
+  if (unset(key, after)) return isWhole(key, before) ? "Now not set" : `Now not set, was ${text(before)}`;
   if (!isPlain(key) && isTexts(before) && isTexts(after)) {
     const [added, removed] = [without(after, before), without(before, after)];
     if (added.length === 0 && removed.length === 0) return "Same entries, another order";
@@ -307,7 +313,7 @@ export function readCommand(command: string): ReadCommand {
 export function setWords({ setting: key, value }: Extract<ReadCommand, { kind: "set" }>): string {
   if (key === "track.name" && value === "") return "Back to the name from its issue";
   if (value === undefined) return "Set to its default";
-  if (value === null && hoursText(key, value) === undefined) return "Set to no value";
+  if (unset(key, value)) return "Set to no value";
   if (!isPlain(key) && isTexts(value)) return value.length === 0 ? "Set to an empty list" : `Set to ${listText(value)}`;
   return isWhole(key, value) ? "Set to the value under More" : `Set to ${valueText(key, value)}`;
 }

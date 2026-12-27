@@ -801,7 +801,7 @@ const SECTION_CHECKS: readonly SectionCheck[] = [
     view: "/settings?section=history",
     widths: [360, 1280],
     rows: ".setting-history > li",
-    open: { shows: ['.setting-more code:text-is("klyro config set maxWorkingSessions 8")', ".setting-more time"] },
+    open: { shows: ['.setting-more code:text-is("klyro config set maxWorkingSessions 8")', ".setting-more time", '.setting-text > p:has-text("/backups to /ccc")', '.setting-fold > summary:text-is("3 changes of Snapshot folder")', ".setting-fold-lines .setting-more code", ".setting-filters input"] },
   },
 ];
 

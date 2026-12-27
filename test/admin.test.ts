@@ -24,7 +24,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
-import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
+import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
@@ -199,6 +199,18 @@ describe("admin routes", () => {
     expect((await s.api("/api/health/run", { action: "triage" }, { Origin: "http://evil.example" })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "maxWorkingSessions", value: "4" }, { "X-Klyro": "0" })).status).toBe(403);
     expect(s.ran).toEqual([]);
+  });
+});
+
+describe("Settings > History", () => {
+  it("answers the newest 1000 lines of a longer log, and says that it has more", async () => {
+    const s = await serve();
+    const lines = Array.from({ length: 1001 }, (_, i) => JSON.stringify({ at: "2026-12-10T12:00:00.000Z", by: "cli", command: `klyro x ${i}` }));
+    await writeFile(join(s.stateDir, "settings.log"), `${lines.join("\n")}\n`);
+    const { status, body } = await s.api("/api/admin/settings-history");
+    expect(status).toBe(200);
+    const { entries, more } = settingsHistorySchema.parse(body);
+    expect([entries.length, more, entries[0]?.command, entries.at(-1)?.command]).toEqual([1000, true, "klyro x 1000", "klyro x 1"]);
   });
 });
 

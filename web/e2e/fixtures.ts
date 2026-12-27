@@ -756,13 +756,17 @@ export const activity = {
   devices: [{ id: PHONE_DEVICE, label: "Phone" }, { id: LONG_DEVICE, label: "b".repeat(80) }, { id: "c41e55aa-1111-4222-8333-444455556666" }],
 } satisfies ActivityView;
 
-/** Each kind of row of Settings > History, with a long value and an unbroken one. */
+/** Each kind of row of Settings > History, with a long value and an unbroken one, and a fold of three. */
 export const settingsHistory = {
   entries: [
     { at: AT, by: "page", command: "klyro config set maxWorkingSessions 8", change: { setting: "maxWorkingSessions", before: 3, after: 8 } },
     { at: AT, by: "remote", command: `klyro track set ${LONG_REF} autoMerge true`, change: { setting: "track.autoMerge", track: LONG_REF, before: false, after: true } },
     { at: AT, by: "cli", command: `klyro config set sessions.network.allow '["${TOKEN}.example"]'`, change: { setting: "sessions.network.allow", before: ["registry.example"], after: [`${TOKEN}.example`] } },
     { at: AT, by: "cli", command: `klyro config set runtimes.second.command ${LONG_COMMAND}`, change: { setting: "runtimes.second.command", before: "claude", after: LONG_COMMAND } },
+    // Three changes that fold into one row, from one long value to another.
+    { at: "2026-12-14T09:28:00.000Z", by: "page", command: `klyro config set snapshots.dir ${LONG_COMMAND}`, change: { setting: "snapshots.dir", before: "/tmp/snapshots", after: LONG_COMMAND } },
+    { at: "2026-12-14T09:24:00.000Z", by: "page", command: "klyro config set snapshots.dir /tmp/snapshots", change: { setting: "snapshots.dir", before: "/srv/snapshots", after: "/tmp/snapshots" } },
+    { at: "2026-12-14T09:20:00.000Z", by: "page", command: "klyro config set snapshots.dir /srv/snapshots", change: { setting: "snapshots.dir", before: "/backups", after: "/srv/snapshots" } },
     { at: EARLIER, by: "page", command: "klyro role set klyro-editor model opus", change: { setting: "sessions.agents.klyro-editor", after: "opus" } },
     { at: EARLIER, by: "page", command: `klyro track name ${TRACK} Portal`, change: { setting: "track.name", track: TRACK, after: "Portal" } },
     { at: EARLIER, by: "page", command: `klyro config set selfImprovement.track ${LONG_REF}`, change: { setting: "selfImprovement.track", before: null, after: TOKEN } },

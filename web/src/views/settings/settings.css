@@ -31,7 +31,7 @@
 .setting-row > .pending { margin: 0; }
 .setting-row > .pending > p { flex: 1 0 100%; margin: 0; font-size: var(--text-sm); }
 /* What is one press away. */
-.setting-more > summary { width: fit-content; min-height: var(--control-height); align-content: center; cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
+.setting-more > summary, .setting-fold > summary { width: fit-content; min-height: var(--control-height); align-content: center; cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
 .setting-about { display: grid; gap: var(--space-3); color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .setting-about > p { margin: 0; }
 .setting-about > ul { margin: 0; padding-left: var(--space-7); }
@@ -59,9 +59,12 @@
 .setting-role > summary > .setting-does { flex: 1 0 100%; }
 .setting-role > details { margin: var(--space-4) 0; }
 /* History: a row per change, under its day. */
-.setting-history { margin: 0; padding: 0; list-style: none; }
-.setting-history > li { display: grid; gap: var(--space-1); padding: var(--space-4) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
-.setting-history > li + li { border-top: 1px solid var(--line); }
+.setting-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); max-width: 40rem; margin: var(--space-6) 0; }
+.setting-history, .setting-fold-lines { margin: 0; padding: 0; list-style: none; }
+.setting-history > li, .setting-fold-lines > li { display: grid; gap: var(--space-1); padding: var(--space-4) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+/* The changes one row folds, inside it. */
+.setting-fold-lines { padding-left: var(--space-6); border-left: 1px solid var(--line); }
+.setting-history > li + li, .setting-fold-lines > li + li { border-top: 1px solid var(--line); }
 .setting-note { overflow-wrap: anywhere; }
 .setting-row .status { min-height: 0; margin: 0; overflow-wrap: anywhere; }
 /* The empty live region under a result that the bar has said takes no gap of its own. */
@@ -70,6 +73,7 @@
 .setting-page > .view-head { margin-bottom: var(--space-6); }
 .k-field.setting-search { flex: 0 1 18rem; }
 @media (max-width: 720px) {
+  .setting-filters { grid-template-columns: minmax(0, 1fr); }
   .k-field.setting-search { flex-basis: 100%; }
   /* Only a switch, a number and a short value stay beside the text. */
   .setting-row.setting-row-field > .setting-text, .setting-row.setting-row-field > .setting-control { grid-column: 1 / -1; }
