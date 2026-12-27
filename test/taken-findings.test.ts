@@ -299,12 +299,26 @@ describe.each(TRACKERS)("a finding in a $name ticket", ({ name, track, ticket: T
     await k.isLinked();
   });
 
-  it("stays linked in an open ticket whose merge is older than the link", async () => {
+  it("stays linked in a closed ticket whose merge is older than the link, with another pull request open", async () => {
     const k = await world();
     await k.events.append(parseTicketRef(track), [{ type: "merged", ticket: T, pr: "o/r#80", detail: "merged" }]);
     k.clock.advance(1);
+    k.w.pulls = [pull("open")];
     await k.seen();
-    await k.run();
+    k.close();
+    expect((await k.run()).notes).not.toContain(NOTE);
+    await k.isLinked();
+  });
+
+  it("stays linked in an open ticket, without a read of the event log", async () => {
+    const k = await world();
+    await k.seen();
+    const read = vi.spyOn(EventBus.prototype, "read").mockRejectedValue(new Error("EIO"));
+    const { notes } = await k.run();
+    const reads = read.mock.calls.length;
+    read.mockRestore();
+    expect(notes).not.toContain(NOTE);
+    expect(reads).toBe(0);
     await k.isLinked();
   });
 

@@ -59,15 +59,16 @@ export class TakenFindings {
   /** Ends the links of the track's tickets that merged or closed. */
   async settle(links: readonly FindingLink[], track: FollowedTrack): Promise<void> {
     await this.guarded(undefined, async () => {
-      const ofTrack = links.flatMap((link) => {
+      const mergedNow = (ticket: Ticket) => track.merged.has(formatTicketRef(ticket.ref).toLowerCase());
+      // An open ticket that this run did not merge changes nothing, so it costs no read of the log.
+      const ended = links.flatMap((link) => {
         const ticket = track.tickets.find((t) => namesTicket(link.taken.ticket, t.ref));
-        return ticket === undefined ? [] : [{ link, ticket }];
+        return ticket !== undefined && (ticket.closed || mergedNow(ticket)) ? [{ link, ticket }] : [];
       });
-      if (ofTrack.length === 0) return;
+      if (ended.length === 0) return;
       // A merge of this run needs no log, so one that cannot be read does not hold it back.
-      const toldNow = ofTrack.every(({ ticket }) => track.merged.has(formatTicketRef(ticket.ref).toLowerCase()));
-      const events = toldNow ? [] : await this.deps.events.read(track.ref);
-      const settlements = ofTrack.flatMap(({ link, ticket }): Settlement[] => {
+      const events = ended.every(({ ticket }) => mergedNow(ticket)) ? [] : await this.deps.events.read(track.ref);
+      const settlements = ended.flatMap(({ link, ticket }): Settlement[] => {
         const pr = mergedPull(link.taken, ticket, track, events);
         if (pr !== undefined) return [{ ...link, pr }];
         return closedUnmerged(ticket, track) ? [link] : [];
