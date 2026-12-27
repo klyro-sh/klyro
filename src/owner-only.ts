@@ -8,6 +8,9 @@ export const TRACK_REMOVE_OWNER_ONLY = "Only the owner removes a track, in a ter
 export const DECISION_ANSWER_OWNER_ONLY = "Only the owner answers decisions, in a terminal or on the inbox page; a Klyro session never does.";
 export const GATE_OWNER_ONLY = "Only the owner changes a gate, in a terminal or on the Settings page; a Klyro session never does.";
 export const PREVIEW_RUNTIME_OWNER_ONLY = "Only the owner lets workers run on a preview runtime, in a terminal or on the Settings page; a Klyro session never does.";
+const PREVIEW_RUNTIME_PATH = ["sessions", "worker", "allowPreviewRuntime"];
+/** The preview switch and each parent that holds it, as keys of `klyro config set`: setting a parent replaces the switch too. The command and the guard both refuse these. */
+export const PREVIEW_RUNTIME_KEYS: readonly string[] = PREVIEW_RUNTIME_PATH.map((_, at) => PREVIEW_RUNTIME_PATH.slice(0, at + 1).join("."));
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
 export const SECRET_OWNER_ONLY = "Only the owner stores, lists and removes secrets, in a terminal; a Klyro session never does.";
