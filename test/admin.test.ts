@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +14,8 @@ import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
-import { clerkStateStore } from "../src/context.js";
+import { createAdminService } from "../src/commands/admin.js";
+import { type ContextDeps, clerkStateStore, createInbox, createWebViews, settingsService } from "../src/context.js";
 import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { ClerkStateStore, emptyState, type StallFix } from "../src/pipeline/state.js";
@@ -24,13 +26,14 @@ import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
+import { nowSchema } from "../src/web/schemas.js";
 import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { appWithKey } from "./app-keys.js";
-import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
@@ -1860,4 +1863,35 @@ describe("owner ruling routes", () => {
     expect((await s.api("/api/memory/ruling/challenge", { repo: "o/r", text: "A ruling" })).status).toBe(409);
     await expect(readFile(copy, "utf8")).rejects.toThrow("ENOENT");
   });
+});
+
+it("shows a failed klyro verify of its own clone on Health and under what needs the owner", async () => {
+  const paths = await tempPaths();
+  const root = await tempDir();
+  const lock = "{}\n";
+  await writeFile(join(root, "package-lock.json"), lock);
+  await mkdir(paths.stateDir, { recursive: true });
+  const checks = [{ name: "dependencies", status: "fail", detail: "x" }, { name: "signatures", status: "pass", detail: "x" }];
+  await writeFile(join(paths.stateDir, "verify.json"), JSON.stringify({ at: "2026-12-26T09:30:00.000Z", root, lock: createHash("sha512").update(lock).digest("hex"), checks }));
+  const clock = new FakeClock();
+  const { run, calls } = fakeRunner(() => undefined);
+  const deps: ContextDeps = { env: {}, paths, run, root, clock, localFetch: async () => Promise.reject(new Error("off")) };
+  const { inbox, passkeys } = await createInbox(deps);
+  const views = createWebViews(deps, inbox);
+  const identity = new IdentityStore(paths.stateDir, clock);
+  const signInConfig = { signInOn: async () => false };
+  const server = await startInboxServer({
+    inbox, passkeys, clock, port: 0, views, settings: settingsService(deps), admin: createAdminService(deps, views, passkeys), log: () => {},
+    identity, signInConfig,
+    identityCodes: new EnrollmentStore(join(paths.stateDir, "identity", "enroll.json"), clock),
+    openSessions: new OpenSessions({ identity, signInConfig, clock }),
+  });
+  servers.push(server);
+  const get = async (path: string): Promise<unknown> => (await fetch(`http://localhost:${server.port}/api${path}`, { headers: { "X-Klyro": "1" } })).json();
+  const health = healthSchema.parse(await get("/health"));
+  const detail = "the run at 2026-12-26T09:30:00.000Z failed: dependencies";
+  expect(health.checks.find((check) => check.name === "verify")).toMatchObject({ status: "fail", detail, fixes: [{ kind: "command", command: "klyro verify" }] });
+  expect(health.checks.map((check) => check.name).filter((name) => name.startsWith("klyro"))).toEqual([]);
+  expect(nowSchema.parse(await get("/now")).needsYou).toContainEqual(expect.objectContaining({ kind: "health", text: `verify: ${detail}` }));
+  expect(calls.filter((call) => call.program === "npm" || call.args.includes("fetch"))).toEqual([]);
 });

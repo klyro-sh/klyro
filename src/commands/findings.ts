@@ -11,7 +11,7 @@ import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { parseRepoName } from "../github/refs.js";
 import { safeText, shellQuote } from "../text.js";
 import { actionCommand } from "../web/shared-actions.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 /** `safeText` that keeps the line breaks Klyro or commander wrote. */
 function safeLines(text: string): string {

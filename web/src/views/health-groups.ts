@@ -26,6 +26,7 @@ const CHECKS: ReadonlyMap<string, Known> = new Map<string, Known>([
   ["stalls", { group: "Jobs", label: "Stalled sessions" }],
   ["gates", { group: "Safety", label: "Gates" }],
   ["scanners", { group: "Safety", label: "Scanners" }],
+  ["verify", { group: "Safety", label: "Installed packages" }],
   ["sandbox", { group: "Safety", label: "Sandbox" }],
   ["remote", { group: "Safety", label: "Remote access" }],
   ["identity", { group: "Safety", label: "Identity" }],

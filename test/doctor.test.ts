@@ -1,11 +1,12 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
-import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { settingHelp } from "../src/web/shared-settings-help.js";
 import { FakeGitHub } from "./fake-github.js";
 import { SearchCache } from "../src/github/search-cache.js";
@@ -22,6 +23,7 @@ import { EventBus } from "../src/events/bus.js";
 import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
+import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
 // The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.
@@ -311,7 +313,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -1349,6 +1351,117 @@ describe("doctor's klyro command check", () => {
     const root = dirname((await tempPaths()).configDir);
     const names = (await entryCheck(root, 0o755)).results.map((r) => r.name);
     expect(names.indexOf("klyro command")).toBe(names.indexOf("klyro") + 1);
+  });
+});
+
+describe("doctor's verify check", () => {
+  const AT = "2026-12-26T09:30:00.000Z";
+  const LOCK = '{"lockfileVersion":3}\n';
+  const HASH = createHash("sha512").update(LOCK).digest("hex");
+  const FIX: NonNullable<CheckResult["fixes"]>[number] = { kind: "command", command: "klyro verify", why: "checks again and shows what is wrong; it can take a while and uses the network" };
+  const checksOf = (dependencies: string, signatures: string) => [
+    { name: "dependencies", status: dependencies, detail: "" },
+    { name: "signatures", status: signatures, detail: "" },
+  ];
+  const PASSED = checksOf("pass", "pass");
+  const FAILED = checksOf("fail", "pass");
+
+  interface Case {
+    /** Fields of verify.json that differ from a passed run about this clone; undefined leaves one out. */
+    readonly fields?: Record<string, unknown>;
+    /** What is in the place of verify.json instead. */
+    readonly file?: "none" | "folder" | "not JSON";
+    /** The clone has no package-lock.json. */
+    readonly noLock?: boolean;
+  }
+  type Expected = Omit<CheckResult, "name">;
+
+  /** A clone and a state folder set up for one case, with a runner that records its calls. */
+  async function setUp({ fields = {}, file, noLock = false }: Case) {
+    const root = await tempDir();
+    if (!noLock) await writeFile(join(root, "package-lock.json"), LOCK);
+    const { run, calls } = fakeRunner(allToolsWork);
+    const d = await deps({ run, root });
+    const kept = join(d.paths.stateDir, "verify.json");
+    await mkdir(d.paths.stateDir, { recursive: true });
+    if (file === "folder") await mkdir(kept);
+    else if (file === "not JSON") await writeFile(kept, "{");
+    else if (file === undefined) await writeFile(kept, JSON.stringify({ at: AT, root, lock: HASH, checks: PASSED, ...fields }));
+    return { d, calls, root };
+  }
+
+  const UNREADABLE: Expected = { status: "warn", detail: "the last result cannot be read", fixes: [FIX] };
+  const CHANGED = "but the dependencies changed since; `klyro verify` checks again";
+  const UNKNOWN = "but it is not known whether that still fits what is installed; `klyro verify` checks again";
+  const CASES: ReadonlyArray<readonly [string, Case, Expected]> = [
+    ["no file", { file: "none" }, { status: "ok", detail: "never run; `klyro verify` checks the installed packages" }],
+    ["a folder in its place", { file: "folder" }, UNREADABLE],
+    ["no JSON", { file: "not JSON" }, UNREADABLE],
+    ["no root", { fields: { root: undefined } }, UNREADABLE],
+    ["a lock that is a number", { fields: { lock: 1 } }, UNREADABLE],
+    ["an unknown status", { fields: { checks: checksOf("pass", "skipped") } }, UNREADABLE],
+    ["an at that is no date", { fields: { at: "yesterday" } }, UNREADABLE],
+    ["no checks", { fields: { checks: [] } }, UNREADABLE],
+    ["checks without signatures", { fields: { checks: PASSED.slice(0, 1) } }, UNREADABLE],
+    ["dependencies twice", { fields: { checks: [PASSED[0], PASSED[0]] } }, UNREADABLE],
+    ["an unknown check", { fields: { checks: [...PASSED, { name: "other", status: "pass", detail: "" }] } }, UNREADABLE],
+    ["another clone", { fields: { root: "/klyro-test/other", checks: FAILED } }, { status: "ok", detail: "the last run checked another clone; `klyro verify` checks this one" }],
+    ["no lock after a pass", { fields: { lock: undefined } }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
+    ["no lock after a failure", { fields: { lock: undefined, checks: FAILED } }, { status: "warn", detail: `the run at ${AT} failed: dependencies, ${UNKNOWN}`, fixes: [FIX] }],
+    ["another lock after a pass", { fields: { lock: "0" } }, { status: "ok", detail: `the run at ${AT} passed, ${CHANGED}` }],
+    ["another lock after a failure", { fields: { lock: "0", checks: FAILED } }, { status: "warn", detail: `the run at ${AT} failed: dependencies, ${CHANGED}`, fixes: [FIX] }],
+    ["a clone without package-lock.json", { noLock: true }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
+    ["one failed check", { fields: { checks: checksOf("pass", "fail") } }, { status: "fail", detail: `the run at ${AT} failed: signatures`, fixes: [FIX] }],
+    ["two failed checks", { fields: { checks: checksOf("fail", "fail") } }, { status: "fail", detail: `the run at ${AT} failed: dependencies, signatures`, fixes: [FIX] }],
+    ["a pass, with a key it does not know", { fields: { extra: 1 } }, { status: "ok", detail: `the run at ${AT} passed` }],
+  ];
+
+  it.each(CASES)("reads %s, starting neither npm nor tar", async (_what, given, expected) => {
+    const { d, calls } = await setUp(given);
+    expect((await runDoctor(d)).find((r) => r.name === "verify")).toEqual({ name: "verify", ...expected });
+    expect(calls.map((call) => call.program).filter((program) => program === "npm" || program === "tar")).toEqual([]);
+  });
+
+  it("reads the result for root, and runs no git, with checkFreshness off", async () => {
+    const { d, calls } = await setUp({});
+    const results = await runDoctor({ ...d, checkFreshness: false });
+    expect(results.find((r) => r.name === "verify")?.detail).toBe(`the run at ${AT} passed`);
+    expect(results.map((r) => r.name).filter((name) => name.startsWith("klyro"))).toEqual([]);
+    expect(calls.filter((call) => call.program === "git").map((call) => call.args)).toEqual([["--version"]]);
+  });
+
+  /** `klyro doctor --json`. gh does not answer, which only warns, so no other check fails and nothing asks GitHub. */
+  async function command({ d, root }: Awaited<ReturnType<typeof setUp>>) {
+    let out = "";
+    const fail = vi.fn();
+    const home = dirname(d.paths.configDir);
+    const run: DoctorDeps["run"] = async (program, args, options) => (program === "gh" && args[0] === "auth" ? { code: 124, stdout: "", stderr: "" } : d.run(program, args, options));
+    const program = buildProgram({ env: { HOME: home }, paths: d.paths, run, root, out: (text) => (out += text), fail, stdin: async () => "", interactive: async () => 0 });
+    await program.parseAsync(["node", "klyro", "doctor", "--json"]);
+    return { out, results: JSON.parse(out) as CheckResult[], failed: fail.mock.calls.length > 0 };
+  }
+
+  it("shows neither a stored detail nor a path", async () => {
+    const secret = "/Users/fake-owner/clone\u001b[31m";
+    const checks = [{ name: "dependencies", status: "fail", detail: `error: ${secret}` }, PASSED[1]];
+    for (const fields of [{ checks }, { checks, root: "/Users/fake-owner/other" }]) {
+      const { out, results } = await command(await setUp({ fields }));
+      expect(results.map((r) => r.name)).toContain("verify");
+      expect(out).not.toContain("fake-owner");
+      expect(out).not.toMatch(/\u001b|\\u001b/);
+    }
+    const folder = await setUp({ file: "folder" });
+    const { results } = await command(folder);
+    expect(results.find((r) => r.name === "verify")?.detail).not.toContain(folder.d.paths.stateDir);
+  });
+
+  it("makes klyro doctor exit with 1 only for a failure that still fits", async () => {
+    for (const [what, given, expected] of CASES) {
+      const { results, failed } = await command(await setUp(given));
+      const failing = results.filter((r) => r.status === "fail").map((r) => r.name);
+      expect(failing, what).toEqual(expected.status === "fail" ? ["verify"] : []);
+      expect(failed, what).toBe(expected.status === "fail");
+    }
   });
 });
 

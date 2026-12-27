@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import { type ContextDeps, createJanitor } from "../context.js";
 import { formatBytes, formatJanitorReport, janitorCounts, type JanitorReport, type JanitorState, readJanitorState, sizeText } from "../janitor/janitor.js";
 import { safeText } from "../text.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 /** `klyro janitor run|status`. */
 export function registerJanitorCommands(program: Command, deps: ContextDeps, io: CommandIo): void {

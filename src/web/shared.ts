@@ -193,6 +193,8 @@ export interface NowView {
   readonly sessions: readonly SessionRow[];
   readonly sessionsError?: string;
   readonly health: readonly HealthItem[];
+  /** How often the runner and the clerk run by themselves, in minutes; absent when the config could not be read. */
+  readonly jobs?: { readonly runnerMinutes: number; readonly clerkMinutes: number };
 }
 
 export interface ShippedItem {
@@ -584,6 +586,9 @@ export const AUTO_TICK_MINUTES = 10;
 
 /** How often the `runner` job runs its tick, in minutes (src/install.ts JOBS), and the least `runner.intervalMinutes`. A run starts at the first tick that long after the last one, so a new interval needs no `klyro install`. */
 export const RUNNER_TICK_MINUTES = 5;
+
+/** How often the `clerk` job runs, in minutes (src/install.ts JOBS). */
+export const CLERK_TICK_MINUTES = 10;
 
 /** What one auto update check found (update/auto.json `last.outcome`). */
 export const AUTO_OUTCOMES = ["current", "started", "skipped", "waiting"] as const;

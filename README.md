@@ -358,6 +358,8 @@ klyro verify
 
 It contacts the npm registry, and downloads the tarballs npm's cache does not hold (about 250 with an empty cache). It changes nothing in the clone. `--json` prints the result as JSON.
 
+`klyro doctor` and System > Health (Installed packages) show the last result: whether it passed, when it ran, and whether the dependencies changed since. They never start a check, so run `klyro verify` again when you want a new one.
+
 It does not check yet that the clone is a signed release, or that `dist/` matches what the release published. Those checks come later.
 
 ## Build and contribute

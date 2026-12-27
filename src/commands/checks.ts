@@ -23,7 +23,7 @@ import { readOpenTriageChange, recordedTriageChange } from "../sessions/triage-c
 import { hiddenFromStatus, NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { safeText } from "../text.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 import { closingReferences } from "../github/closing.js";
 import { githubParts, ticketFromParts } from "../github/refs.js";
 import { type ChangeRef, changeRepoKey, changeUrl, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";

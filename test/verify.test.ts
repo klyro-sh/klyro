@@ -46,6 +46,7 @@ function put(path: string, content = ""): void {
   writeFileSync(path, content);
 }
 
+const lockHash = () => createHash("sha512").update(readFileSync(at("package-lock.json"))).digest("hex");
 const integrityOf = (file: string) => `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
 const urlOf = (name: string) => `${REGISTRY}${name}/-/${name.replace(/^@.*\//, "")}-1.0.0.tgz`;
 
@@ -431,6 +432,7 @@ describe("klyro verify: the result", () => {
     expect(printed).toEqual({
       at: new Date(NOW).toISOString(),
       root,
+      lock: lockHash(),
       checks: [
         { name: "dependencies", status: "pass", detail: "3 packages match package-lock.json (1 optional not installed)" },
         { name: "signatures", status: "pass", detail: VERIFIED },
@@ -440,6 +442,28 @@ describe("klyro verify: the result", () => {
     const file = join(stateDir, "verify.json");
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(printed);
     expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("leaves out the lock's hash without a package-lock.json, and still keeps the failed result", async () => {
+    const { lines, fails } = await verify({ args: ["--json"], lockText: null });
+    expect(fails).toBe(1);
+    const kept = JSON.parse(readFileSync(join(stateDir, "verify.json"), "utf8")) as object;
+    expect(kept).toEqual(JSON.parse(lines[0] ?? ""));
+    expect(kept).toMatchObject({ root, checks: [{ name: "dependencies", status: "fail" }, { name: "signatures", status: "pass" }] });
+    expect(kept).not.toHaveProperty("lock");
+  });
+
+  it("keeps the hash of the lock file as it was before the checks", async () => {
+    let before = "";
+    await verify({
+      fetchTarballs: async (urls, dir) => {
+        before = lockHash();
+        writeFileSync(at("package-lock.json"), "{}\n");
+        return serveAll(urls, dir);
+      },
+    });
+    expect(before).not.toBe(lockHash());
+    expect(JSON.parse(readFileSync(join(stateDir, "verify.json"), "utf8"))).toMatchObject({ lock: before });
   });
 
   it("fails once with --json, and once when both checks fail", async () => {
