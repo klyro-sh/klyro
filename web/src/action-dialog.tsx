@@ -52,6 +52,12 @@ export function useActions(): Host {
   return useContext(HostContext);
 }
 
+/** Renders the caller again as the action dialog opens and closes: a FocusKeeper in it moves the focus only on a render after the close. */
+export function useDialogRenders(): void {
+  // The host gives its users a new value each time it renders, and it renders as the dialog opens and closes.
+  useContext(HostContext);
+}
+
 /** Holds the one action dialog of the page. */
 export function ActionHost({ remote, full = false, children }: { remote: boolean; full?: boolean; children: ReactNode }) {
   const [spec, setSpec] = useState<ActionSpec>();

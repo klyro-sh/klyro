@@ -1848,10 +1848,10 @@ async function improveOpenProblems(browser: Browser): Promise<string[]> {
       } catch {
         // Reported below, as any other kind that is missing.
       }
-      const more = page.getByRole("button", { name: /^Show more/ });
-      found.push(...(await lowControls(page, "[role=tabpanel] button")));
-      if ((await more.count()) === 0) found.push({ selector: "button", detail: "Show more does not show" });
-      else await more.click({ timeout: STEP_MS });
+      // Measured here, since the press takes it away; lowControls reports it when it is missing.
+      const more = "role=button[name=/^Show more/]";
+      found.push(...(await lowControls(page, more)));
+      if ((await page.locator(more).count()) > 0) await page.locator(more).click({ timeout: STEP_MS });
       await page.evaluate(() => {
         for (const details of document.querySelectorAll<HTMLDetailsElement>("[role=tabpanel] details")) details.open = true;
       });
