@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
-import { fetchReleaseTags, readSigners, type ReleaseDeps, type ReleaseResult, resolveRelease, SIGNERS_FILE, TOOLS_MESSAGE } from "../src/release.js";
+import type { ReleaseDeps, UnavailableCode } from "../src/release-git.js";
+import { checkReleaseTag, fetchReleaseTags, readSigners, type ReleaseResult, resolveRelease, type RefusedCode, resolveUpdateTarget, SIGNERS_FILE, TOOLS_MESSAGE } from "../src/release.js";
+import { releaseSentence } from "../src/release-text.js";
 
 /** Holds the keys, the repos and the clones; nothing outside it is read or written. */
 let home: string;
@@ -151,6 +153,54 @@ describe("the committed signers file", () => {
   });
 });
 
+describe("resolveUpdateTarget", () => {
+  const targetOf = (root: string, deps: Partial<ReleaseDeps> = {}) => resolveUpdateTarget({ root, run: runProcess, env, ...deps }, "branch");
+
+  it.each<[string, (root: string) => Promise<unknown>]>([
+    ["behind", async () => {}],
+    ["level", (root) => git(root, "reset", "--quiet", "--hard", commits.top)],
+    ["ahead", async (root) => {
+      await git(root, "reset", "--quiet", "--hard", commits.top);
+      await commit(root, "local");
+    }],
+  ])("gives the tracked branch's full commit id on a clone that is %s, and fetches nothing", async (_name, move) => {
+    const root = await cloneAt();
+    await move(root);
+    const calls: (readonly string[])[] = [];
+    const run = answering("git", (args) => {
+      calls.push(args);
+      return undefined;
+    });
+    expect(await targetOf(root, { run })).toEqual({ kind: "target", commit: commits.top });
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((args) => args.includes("fetch"))).toEqual([]);
+  });
+
+  it("gives the tracked branch's commit also when the clone holds a signed release", async () => {
+    const root = await cloneAt(commits.top);
+    await sign(root, "v0.2.0", commits.top);
+    const next = await commit(root, "after the release");
+    await git(root, "update-ref", "refs/remotes/origin/main", next);
+    await git(root, "reset", "--quiet", "--hard", commits.mid);
+    expect(await resolve(root)).toMatchObject({ kind: "target", commit: commits.top });
+    expect(await targetOf(root)).toEqual({ kind: "target", commit: next });
+  });
+
+  it("gives git's error line alone on a branch with no upstream", async () => {
+    const root = await cloneAt();
+    await git(root, "checkout", "--quiet", "--no-track", "-b", "local");
+    expect(await targetOf(root)).toEqual({ kind: "unreadable", ran: true, reason: "fatal: no upstream configured for branch 'local'" });
+  });
+
+  it.each<[string, RunResult, string, boolean]>([
+    ["timed out", { code: 124, stdout: "", stderr: "git: timed out after 1 ms" }, "git rev-parse did not run: git: timed out after 1 ms", false],
+    ["was not found", { code: 127, stdout: "", stderr: "git: not found" }, "git rev-parse did not run: git: not found", false],
+    ["failed without a word", { code: 128, stdout: "", stderr: "" }, "exit code 128", true],
+  ])("gives a line and does not throw when git %s", async (_name, answer, reason, ran) => {
+    expect(await targetOf(await cloneAt(), { run: answering("git", () => answer) })).toEqual({ kind: "unreadable", ran, reason });
+  });
+});
+
 describe("resolveRelease", () => {
   it("returns the newest signed tag ahead of HEAD, by version number", async () => {
     const root = await cloneAt();
@@ -238,7 +288,7 @@ describe("resolveRelease", () => {
       expect(await resolve(root, undefined, { run })).toEqual({ kind: "none" });
       expect(checked).toEqual([unlisted, first]);
       answer = { code: 124, stdout: "", stderr: "git: timed out after 1 ms" };
-      expect(await resolve(root, undefined, { run })).toEqual({ kind: "unavailable", reason: "git verify-tag did not run: git: timed out after 1 ms" });
+      expect(await resolve(root, undefined, { run })).toEqual({ kind: "unavailable", code: "no-answer", reason: "git verify-tag did not run: git: timed out after 1 ms" });
     });
 
     it("counts none of them when HEAD has no signers file", async () => {
@@ -250,6 +300,11 @@ describe("resolveRelease", () => {
     });
   });
 
+  /** The reasons that are about something else than the tag itself. */
+  const CODES: Readonly<Record<string, string>> = {
+    "that the installed .github/allowed_signers does not list": "unlisted-key",
+    "its commit does not descend from the installed commit": "not-ahead",
+  };
   const bad: readonly [name: string, reason: string, make: (root: string) => Promise<unknown>][] = [
     ["unsigned", "it is not signed", (root) => git(root, "tag", "-a", "-m", "m", "v0.3.0", commits.top)],
     ["lightweight", "it is a lightweight tag", (root) => git(root, "tag", "v0.3.0", commits.top)],
@@ -269,14 +324,14 @@ describe("resolveRelease", () => {
     await sign(root, "v0.2.0", commits.top);
     expect(await resolve(root)).toMatchObject({ kind: "target", tag: "v0.2.0" });
     await make(root);
-    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.3.0", reason: expect.stringContaining(reason) as string });
+    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.3.0", code: CODES[reason] ?? "bad-tag", reason: expect.stringContaining(reason) as string });
   });
 
   it("refuses a descendant of HEAD that is not on the tracked branch", async () => {
     const root = await cloneAt(commits.base);
     await sign(root, "v0.2.0", commits.top);
     await sign(root, "v0.3.0", commits.side);
-    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.3.0", reason: "its commit is not on the tracked branch" });
+    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.3.0", code: "not-on-branch", reason: "its commit is not on the tracked branch" });
   });
 
   it("does not trust a key only the tag's commit or the working tree lists", async () => {
@@ -293,7 +348,7 @@ describe("resolveRelease", () => {
     const root = await cloneAt();
     const object = await sign(root, "v0.2.0", commits.top, alice, message);
     await git(root, "update-ref", "refs/tags/v9.9.9", object);
-    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v9.9.9", reason: "the signed tag is named v0.2.0" });
+    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v9.9.9", code: "bad-tag", reason: "the signed tag is named v0.2.0" });
   });
 
   it.each(["PGP SIGNATURE", "SIGNED MESSAGE"])("refuses a %s, whatever program the clone's config names", async (kind) => {
@@ -305,7 +360,7 @@ describe("resolveRelease", () => {
     await rawTag(root, "v0.2.0", `${header(commits.top, "v0.2.0")}\nm\n-----BEGIN ${kind}-----\n\nAAAA\n-----END ${kind}-----\n`);
     // Git alone, with that config, takes it.
     await git(root, "verify-tag", "v0.2.0");
-    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.2.0", reason: "its signature is not an SSH signature" });
+    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.2.0", code: "bad-tag", reason: "its signature is not an SSH signature" });
   });
 
   it("uses its own ssh-keygen and signers file, not the clone's, and keeps the clone's revocations", async () => {
@@ -392,13 +447,13 @@ describe("resolveRelease", () => {
       await sign(root, "v0.2.0", ahead, bob);
       expect(await resolve(root, { firstTrust })).toMatchObject({ kind: "refused", tag: "v0.2.0", reason: expect.stringContaining("that its own .github/allowed_signers does not list") as string });
       await sign(root, "v0.3.0", `${ahead}:${SIGNERS_FILE}`);
-      expect(await resolve(root, { firstTrust })).toEqual({ kind: "refused", tag: "v0.3.0", reason: "it leads to no commit" });
+      expect(await resolve(root, { firstTrust })).toEqual({ kind: "refused", tag: "v0.3.0", code: "bad-tag", reason: "it leads to no commit" });
     });
 
     it.each([false, true])("refuses a target without the file, and cannot use one with a bad file, with firstTrust %s", async (firstTrust) => {
       const none = await without({ other: "text" });
       await sign(none.root, "v0.2.0", none.ahead);
-      expect(await resolve(none.root, { firstTrust })).toEqual({ kind: "refused", tag: "v0.2.0", reason: "its commit has no .github/allowed_signers" });
+      expect(await resolve(none.root, { firstTrust })).toEqual({ kind: "refused", tag: "v0.2.0", code: "bad-tag", reason: "its commit has no .github/allowed_signers" });
       const bad = await without({ [SIGNERS_FILE]: `* ${alice.pub}\n` });
       await sign(bad.root, "v0.2.0", bad.ahead);
       expect((await resolve(bad.root, { firstTrust })).kind).toBe("unavailable");
@@ -413,14 +468,14 @@ describe("resolveRelease", () => {
       expect(reasonOf(await resolve(root))).toContain("the checked-out branch tracks no remote branch");
       const shallow = join(home, "shallow");
       await ok("git", ["clone", "--quiet", "--depth", "1", `file://${origin}`, shallow]);
-      expect(await resolve(shallow)).toEqual({ kind: "unavailable", reason: expect.stringContaining("shallow") as string });
+      expect(await resolve(shallow)).toEqual({ kind: "unavailable", code: "shallow", reason: expect.stringContaining("shallow") as string });
     });
 
     it("never takes a failing tree listing for a missing file", async () => {
       const root = await cloneAt();
       await sign(root, "v0.2.0", commits.top);
       const run = answering("git", (args) => (args.includes("ls-tree") ? { code: 128, stdout: "", stderr: "fatal: not a tree object" } : undefined));
-      expect(await resolve(root, { firstTrust: true }, { run })).toEqual({ kind: "unavailable", reason: "git ls-tree failed: fatal: not a tree object" });
+      expect(await resolve(root, { firstTrust: true }, { run })).toEqual({ kind: "unavailable", code: "git-failed", reason: "git ls-tree failed: fatal: not a tree object" });
     });
 
     it.each<[string, string, string, RunResult]>([
@@ -431,7 +486,7 @@ describe("resolveRelease", () => {
       const root = await cloneAt();
       await sign(root, "v0.2.0", commits.top);
       const run = answering(program, (args) => (args.includes(word) ? answer : undefined));
-      expect(await resolve(root, undefined, { run })).toEqual({ kind: "unavailable", reason: TOOLS_MESSAGE });
+      expect(await resolve(root, undefined, { run })).toEqual({ kind: "unavailable", code: "tools", reason: TOOLS_MESSAGE });
     });
 
     it("reads Apple's version of git, and closes the probe's input", async () => {
@@ -452,7 +507,7 @@ describe("resolveRelease", () => {
       const root = await cloneAt();
       await sign(root, "v0.2.0", commits.top);
       const run = answering("git", (args) => (args.includes("verify-tag") ? { code, stdout: "", stderr: "git: no answer" } : undefined));
-      expect(await resolve(root, undefined, { run })).toEqual({ kind: "unavailable", reason: "git verify-tag did not run: git: no answer" });
+      expect(await resolve(root, undefined, { run })).toEqual({ kind: "unavailable", code: "no-answer", reason: "git verify-tag did not run: git: no answer" });
     });
   });
 
@@ -466,7 +521,7 @@ describe("resolveRelease", () => {
     }
     // Git alone takes `side` for a descendant of `mid`.
     await git(root, "merge-base", "--is-ancestor", commits.mid, commits.side);
-    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.2.0", reason: "its commit does not descend from the installed commit" });
+    expect(await resolve(root)).toEqual({ kind: "refused", tag: "v0.2.0", code: "not-ahead", reason: "its commit does not descend from the installed commit" });
   });
 
   it("keeps to the object it read first when the ref moves", async () => {
@@ -538,8 +593,20 @@ describe("fetchReleaseTags", () => {
     await git(remote, "tag", "-d", "v0.1.0");
     await sign(remote, "v0.1.0", commits.top);
     const result = await fetchIn(root);
-    expect(result).toEqual({ fetched: false, reason: expect.stringMatching(/^could not fetch release tags: ! \[rejected\] .*v0\.1\.0/) as string });
+    expect(result).toEqual({ fetched: false, reason: expect.stringMatching(/^could not fetch release tags: ! \[rejected\] .*v0\.1\.0/) as string, rejectedTag: "v0.1.0" });
     expect(await git(root, "rev-parse", "refs/tags/v0.1.0")).toBe(object);
+  });
+
+  it("names the first of two rejected tags, and the other once that one is gone", async () => {
+    const { root, remote } = await pair();
+    await sign(root, "v0.2.0", commits.top);
+    for (const tag of ["v0.1.0", "v0.2.0"]) {
+      await git(remote, "tag", "-f", "-a", "-m", "moved", tag, commits.top);
+    }
+    const first = await fetchIn(root);
+    expect(first).toMatchObject({ fetched: false, rejectedTag: "v0.1.0" });
+    await git(root, "tag", "-d", "v0.1.0");
+    expect(await fetchIn(root)).toMatchObject({ fetched: false, rejectedTag: "v0.2.0" });
   });
 
   it("never deletes a tag only the clone has", async () => {
@@ -564,7 +631,7 @@ describe("fetchReleaseTags", () => {
 
   it("says that a fetch timed out", async () => {
     const run = fetchAnswers(124, "git: timed out after 1 ms");
-    expect(await fetchIn(await cloneAt(), { run })).toEqual({ fetched: false, reason: expect.stringMatching(/^could not fetch release tags: .*git: timed out after 1 ms$/) as string });
+    expect(await fetchIn(await cloneAt(), { run })).toEqual({ fetched: false, reason: expect.stringMatching(/^could not fetch release tags: .*git: timed out after 1 ms$/) as string, offline: true });
   });
 
   it("quotes git's own line, past hints, with control characters shown", async () => {
@@ -579,8 +646,220 @@ describe("fetchReleaseTags", () => {
   it.each([1, 124])("shows no credentials of the remote's address, with code %i", async (code) => {
     const run = fetchAnswers(code, "fatal: unable to access 'https://fake-user:fake-test-token@example.com/r.git/': no\n");
     const result = await fetchIn(await cloneAt(), { run });
-    expect(result).toEqual({ fetched: false, reason: expect.stringContaining("https://***@example.com/r.git/") as string });
+    expect(result).toMatchObject({ fetched: false, reason: expect.stringContaining("https://***@example.com/r.git/") as string });
     expect(JSON.stringify(result)).not.toMatch(/fake-user|fake-test-token/);
+  });
+});
+
+describe("checkReleaseTag", () => {
+  const versionFile = (version: string) => ({ "package.json": `${JSON.stringify({ name: "klyro", version })}\n` });
+  /** `signed` lists alice and has version 0.2.0; `later` follows it on main; `off` follows it on a branch. */
+  const at = { signed: "", later: "", off: "" };
+  let releases: string;
+
+  beforeAll(async () => {
+    releases = await copyOf(origin);
+    at.signed = await commit(releases, "version 0.2.0", { [SIGNERS_FILE]: listing(alice), ...versionFile("0.2.0") });
+    at.later = await commit(releases, "later");
+    await git(releases, "checkout", "--quiet", "-b", "off", at.signed);
+    at.off = await commit(releases, "off");
+    await git(releases, "checkout", "--quiet", "main");
+  });
+
+  /** A remote with main at `main`, and a clone of it with HEAD at `head`, both without a release tag. */
+  async function pair({ main = at.later, head = at.signed }: { main?: string; head?: string } = {}): Promise<{ remote: string; root: string }> {
+    const remote = await copyOf(releases);
+    await git(remote, "reset", "--quiet", "--hard", main);
+    const root = join(home, `checkout-${(copies += 1)}`);
+    await ok("git", ["clone", "--quiet", "--template=", remote, root]);
+    await git(root, "checkout", "--quiet", "--detach", head);
+    return { remote, root };
+  }
+
+  /** The same, for a main with one more commit, which `files` change and which is checked out. */
+  async function pairWith(files: Record<string, string | undefined>): Promise<{ remote: string; root: string; head: string }> {
+    const { remote, root } = await pair({ main: at.signed });
+    const head = await commit(remote, "changed", files);
+    await git(root, "fetch", "--quiet", "origin");
+    await git(root, "checkout", "--quiet", "--detach", head);
+    return { remote, root, head };
+  }
+
+  const checkTag = (root: string, tag = "v0.2.0", deps: Partial<ReleaseDeps> = {}) => checkReleaseTag({ root, run: runProcess, env, ...deps }, tag);
+
+  it.each([["main itself", "signed"], ["an ancestor of main", "later"]] as const)("takes a signed tag on %s", async (_name, main) => {
+    const { remote, root } = await pair({ main: at[main] });
+    const object = await sign(remote, "v0.2.0", at.signed);
+    expect(await checkTag(root)).toEqual({ kind: "valid", tag: "v0.2.0", object, commit: at.signed, principal: "owner", fingerprint: alice.fingerprint });
+  });
+
+  it.each(["v1.0", "v1.0.0-rc.1", "v01.0.0", "1.0.0", "", "v1.0.0\n", "--upload-pack=x"])("refuses the name %j before it runs anything", async (tag) => {
+    const run: Runner = () => Promise.reject(new Error("ran a command"));
+    expect(await checkTag(home, tag, { run })).toEqual({ kind: "refused", reason: expect.stringContaining("is not a release name, v<major>.<minor>.<patch>") as string });
+  });
+
+  it.each(["v1.0", "v1.0.0-rc.1"])("refuses a validly signed %s", async (tag) => {
+    const { remote, root } = await pair();
+    await sign(remote, tag, at.signed);
+    expect(await checkTag(root, tag)).toEqual({ kind: "refused", reason: `"${tag}" is not a release name, v<major>.<minor>.<patch>` });
+  });
+
+  const bad: readonly [name: string, reason: string, make: (remote: string) => Promise<unknown>][] = [
+    ["unsigned", "it is not signed", (remote) => git(remote, "tag", "-a", "-m", "m", "v0.2.0", at.signed)],
+    ["lightweight", "it is a lightweight tag, which carries no signature", (remote) => git(remote, "tag", "v0.2.0", at.signed)],
+    ["a signed object under another name", "the signed tag is named v0.1.0", async (remote) => git(remote, "update-ref", "refs/tags/v0.2.0", await sign(remote, "v0.1.0", at.signed))],
+    ["off main", "its commit is not on main", (remote) => sign(remote, "v0.2.0", at.off)],
+    ["on a commit that is not checked out", "its commit is not the one checked out", (remote) => sign(remote, "v0.2.0", at.later)],
+  ];
+  it.each(bad)("refuses a tag that is bad: %s", async (_name, reason, make) => {
+    // Checked out where the off-main tag points, that tag fails only the rule about main.
+    const { remote, root } = await pair({ head: reason.endsWith("on main") ? at.off : at.signed });
+    await make(remote);
+    expect(await checkTag(root)).toEqual({ kind: "refused", reason });
+  });
+
+  it("refuses a key that main does not list", async () => {
+    const { remote, root } = await pair();
+    await sign(remote, "v0.2.0", at.signed, bob);
+    expect(await checkTag(root)).toEqual({ kind: "refused", reason: `it is signed by a key (${bob.fingerprint}) that main's ${SIGNERS_FILE} does not list` });
+  });
+
+  it.each<[string, Record<string, string | undefined>, string]>([
+    ["another version", versionFile("0.3.0"), "package.json in its commit has version 0.3.0"],
+    ["no version", { "package.json": "{}" }, "package.json in its commit has no version"],
+    ["no JSON", { "package.json": "version" }, "package.json in its commit is not JSON"],
+    ["no file", { "package.json": undefined }, "its commit has no package.json"],
+  ])("refuses a package.json with %s", async (_name, files, reason) => {
+    const { remote, root, head } = await pairWith(files);
+    await sign(remote, "v0.2.0", head);
+    expect(await checkTag(root)).toEqual({ kind: "refused", reason });
+  });
+
+  it("trusts the keys of main, not those of the tagged commit or the working tree", async () => {
+    // The tagged commit lists alice, and main after it bob.
+    const { remote, root } = await pair({ main: at.signed });
+    await commit(remote, "bob signs now", { [SIGNERS_FILE]: listing(bob) });
+    await sign(remote, "v0.2.0", at.signed);
+    const refused = { kind: "refused", reason: `it is signed by a key (${alice.fingerprint}) that main's ${SIGNERS_FILE} does not list` };
+    expect(await checkTag(root)).toEqual(refused);
+    await git(remote, "tag", "-d", "v0.2.0");
+    await sign(remote, "v0.2.0", at.signed, bob);
+    expect(await checkTag(root)).toMatchObject({ kind: "valid", fingerprint: bob.fingerprint });
+
+    const other = await pair();
+    await writeFile(join(other.root, SIGNERS_FILE), listing(alice, bob));
+    await sign(other.remote, "v0.2.0", at.signed, bob);
+    expect(await checkTag(other.root)).toMatchObject({ kind: "refused", reason: expect.stringContaining("does not list") as string });
+  });
+
+  it.each<[string, string | undefined, RegExp]>([
+    ["without the signers file", undefined, /^main has no \.github\/allowed_signers$/],
+    ["with an unusable one", "* ssh-ed25519 AAAA\n", /^\.github\/allowed_signers in [0-9a-f]{7} cannot be used/],
+  ])("is unavailable for a main %s", async (_name, text, reason) => {
+    const { remote, root } = await pair({ main: at.signed });
+    await commit(remote, "signers", { [SIGNERS_FILE]: text });
+    await sign(remote, "v0.2.0", at.signed);
+    expect(await checkTag(root)).toEqual({ kind: "unavailable", reason: expect.stringMatching(reason) as string });
+  });
+
+  it("is unavailable when the tag cannot be fetched, also when an earlier run fetched it", async () => {
+    const { remote, root } = await pair();
+    await sign(remote, "v0.2.0", at.signed);
+    expect(await checkTag(root)).toMatchObject({ kind: "valid" });
+    await git(remote, "tag", "-d", "v0.2.0");
+    expect(await checkTag(root)).toEqual({ kind: "unavailable", reason: expect.stringMatching(/^could not fetch v0\.2\.0 and main: fatal: .*refs\/tags\/v0\.2\.0/) as string });
+  });
+
+  it("shows no credentials of the remote's address when the fetch fails", async () => {
+    const { root } = await pair();
+    const stderr = "fatal: unable to access 'https://fake-user:fake-test-token@example.com/r.git/': no\n";
+    const run = answering("git", (args) => (args.includes("fetch") ? { code: 128, stdout: "", stderr } : undefined));
+    const result = await checkTag(root, "v0.2.0", { run });
+    expect(result).toEqual({ kind: "unavailable", reason: expect.stringContaining("https://***@example.com/r.git/") as string });
+    expect(JSON.stringify(result)).not.toMatch(/fake-user|fake-test-token/);
+  });
+
+  it("is unavailable in a shallow clone", async () => {
+    const { remote } = await pair();
+    await sign(remote, "v0.2.0", at.later);
+    const shallow = join(home, "shallow-checkout");
+    await ok("git", ["clone", "--quiet", "--depth", "1", `file://${remote}`, shallow]);
+    expect(await checkTag(shallow)).toEqual({ kind: "unavailable", reason: expect.stringContaining("shallow") as string });
+  });
+
+  it.each<[string, string, string, RunResult, string]>([
+    ["an old git", "git", "--version", { code: 0, stdout: "git version 2.33.0\n", stderr: "" }, TOOLS_MESSAGE],
+    ["no ssh-keygen", "ssh-keygen", "find-principals", { code: 127, stdout: "", stderr: "ssh-keygen: not found" }, TOOLS_MESSAGE],
+    ["an old ssh-keygen", "ssh-keygen", "find-principals", { code: 1, stdout: "", stderr: "ssh-keygen: illegal option -- Y\nusage: ssh-keygen" }, TOOLS_MESSAGE],
+    ["a verify-tag that timed out", "git", "verify-tag", { code: 124, stdout: "", stderr: "git: no answer" }, "git verify-tag did not run: git: no answer"],
+    ["a verify-tag that was not found", "git", "verify-tag", { code: 127, stdout: "", stderr: "git: no answer" }, "git verify-tag did not run: git: no answer"],
+  ])("is unavailable with %s", async (_name, program, word, answer, reason) => {
+    const { remote, root } = await pair();
+    await sign(remote, "v0.2.0", at.signed);
+    const run = answering(program, (args) => (args.includes(word) ? answer : undefined));
+    expect(await checkTag(root, "v0.2.0", { run })).toEqual({ kind: "unavailable", reason });
+  });
+
+  it("gives every command its fixed environment over the caller's", async () => {
+    const { remote, root } = await pair();
+    await sign(remote, "v0.2.0", at.signed);
+    const environments: (NodeJS.ProcessEnv | undefined)[] = [];
+    const run: Runner = (program, args, options) => {
+      environments.push(options?.env);
+      return runProcess(program, args, options);
+    };
+    const callers = { ...env, LC_ALL: "de_DE.UTF-8", GIT_NO_REPLACE_OBJECTS: "", GIT_GRAFT_FILE: "elsewhere", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
+    expect(await checkTag(root, "v0.2.0", { run, env: callers })).toMatchObject({ kind: "valid" });
+    expect(environments.length).toBeGreaterThan(5);
+    for (const given of environments) {
+      expect(given).toMatchObject({ LC_ALL: "C", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" });
+    }
+  });
+
+  it("reads history as it is, past a replace ref", async () => {
+    const { remote, root } = await pair({ head: at.off });
+    await sign(remote, "v0.2.0", at.off);
+    await git(root, "replace", "--graft", at.later, at.off);
+    // Git alone takes `off` for an ancestor of main.
+    await git(root, "merge-base", "--is-ancestor", at.off, at.later);
+    expect(await checkTag(root)).toEqual({ kind: "refused", reason: "its commit is not on main" });
+  });
+
+  it("adds two refs of its own to the checkout, which stay, and changes no other", async () => {
+    const { remote, root } = await pair();
+    const object = await sign(remote, "v0.2.0", at.signed);
+    const refs = () => git(root, "for-each-ref", "--format=%(objectname) %(refname)");
+    const before = await refs();
+    expect(await checkTag(root)).toMatchObject({ kind: "valid" });
+    const added = [`${at.later} refs/klyro-release/main`, `${object} refs/klyro-release/tag`];
+    expect((await refs()).split("\n").sort()).toEqual([...before.split("\n"), ...added].sort());
+  });
+
+  it("checks the remote's tag, and neither reads nor changes the checkout's own", async () => {
+    const { remote, root } = await pair();
+    const object = await sign(remote, "v0.2.0", at.signed);
+    await git(root, "tag", "v0.2.0", at.later);
+    await git(root, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
+    expect(await checkTag(root)).toMatchObject({ kind: "valid", object, commit: at.signed });
+    expect(await git(root, "rev-parse", "refs/tags/v0.2.0")).toBe(at.later);
+  });
+
+  it("keeps to the ids it read first when the refs and HEAD move", async () => {
+    const { remote, root } = await pair();
+    const object = await sign(remote, "v0.2.0", at.signed);
+    let moved = 0;
+    const run = answering("git", async (args, options) => {
+      if (!args.includes("HEAD^{commit}")) return undefined;
+      const read = await runProcess("git", args, options);
+      const refs = (await git(root, "for-each-ref", "--format=%(refname)", "refs/klyro-release/")).split("\n");
+      expect(refs).toHaveLength(2);
+      for (const ref of refs) await git(root, "update-ref", ref, commits.base);
+      await git(root, "checkout", "--quiet", "--detach", at.off);
+      moved += 1;
+      return read;
+    });
+    expect(await checkTag(root, "v0.2.0", { run })).toMatchObject({ kind: "valid", object, commit: at.signed });
+    expect(moved).toBe(1);
   });
 });
 
@@ -601,4 +880,51 @@ it("gives every command the caller's environment and limit, with its own locale"
     expect(options?.env).toMatchObject({ LC_ALL: "C", GIT_SSH_COMMAND: "ssh -o BatchMode=yes", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" });
     if (program === "git") expect(args).toContain("advice.graftFileDeprecated=false");
   }
+});
+
+describe("releaseSentence", () => {
+  const context = { root: "/k", head: "a".repeat(40), upstream: "origin/main" };
+
+  it.each<[RefusedCode, RegExp]>([
+    ["bad-tag", /; a higher good release takes its place; or compare it with the releases on GitHub, and if it is gone or differs there, run `git tag -d v1\.0\.0` in \/k and check again$/],
+    ["unlisted-key", /; this install may have skipped the release that brought the key: docs\/releasing\.md says how to catch up by hand$/],
+    ["not-on-branch", /; the clone tracks origin\/main, and must track the branch the releases are cut from: check out that branch, then check again$/],
+    ["not-ahead", /; wait for a higher release$/],
+  ])("gives a refused tag its next step: %s", (code, step) => {
+    const text = releaseSentence({ kind: "refused", tag: "v1.0.0", code, reason: "why" }, context);
+    expect(text).toMatch(/^the release v1\.0\.0 is refused: why; /);
+    expect(text).toMatch(step);
+    expect(text.includes("tag -d")).toBe(code === "bad-tag");
+  });
+
+  it("names the branch the clone tracks, escaped, for a tag that is not on it", () => {
+    const text = (upstream: string) => releaseSentence({ kind: "refused", tag: "v1.0.0", code: "not-on-branch", reason: "why" }, { ...context, upstream });
+    expect(text("fork/next")).toContain("; the clone tracks fork/next, and must track");
+    expect(text("fork/\u001b[31mnext")).not.toContain("\u001b");
+  });
+
+  it.each<[UnavailableCode, string]>([
+    ["tools", "install or update both"],
+    ["no-answer", "see that git and ssh-keygen run"],
+    ["shallow", "then check again"],
+    ["no-upstream", "check out main"],
+    ["installed-signers", "docs/releasing.md says how to move by hand"],
+    ["release-signers", "wait for a higher release"],
+    ["temp-file", "make room in the temp folder"],
+    ["git-failed", "run `git fsck` in the clone"],
+  ])("gives a check that could not be made its next step: %s", (code, step) => {
+    expect(releaseSentence({ kind: "unavailable", code, reason: "why" }, context)).toContain(`the releases cannot be checked: why; ${step}`);
+  });
+
+  it.each(["x;y", "-f", "a$(b)", "a b"])("shows no command for the tag %s", (rejectedTag) => {
+    const text = releaseSentence({ fetched: false, reason: "why", rejectedTag }, context);
+    expect(text).toContain(`the tag ${rejectedTag} in this clone differs`);
+    expect(text).not.toContain("`");
+  });
+
+  it("says that no signatures are checked where it names the branch", () => {
+    expect(releaseSentence({ kind: "none" }, context)).toBe(
+      "no signed release newer than aaaaaaa; wait for the next one, or follow origin/main, where Klyro checks no signatures: klyro config set updates.channel branch",
+    );
+  });
 });

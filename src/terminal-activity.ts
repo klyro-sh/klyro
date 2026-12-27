@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { activityLog, type ContextDeps } from "./context.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { inSession } from "./owner-only.js";
+import { SECRET_NAME } from "./secret-store/store.js";
 import { formatChangeRef, formatTicketRef, parseTicketRef } from "./refs.js";
 import { ROLES } from "./sessions/registry.js";
 import { safeText } from "./text.js";
@@ -42,6 +43,8 @@ const PLAIN = /^[A-Za-z0-9._:-]{1,200}$/;
 const plain = (value: unknown): Part => ({ text: typeof value === "string" && PLAIN.test(value) ? value : undefined, known: false });
 /** As Klyro writes a ref: what was typed may be a URL with anything in its query. */
 const ref = (value: unknown): Part => ({ text: formatTicketRef(parseTicketRef(String(value))), known: true });
+/** A pull request, by its short form or its link. */
+const pullRef = (value: unknown): Part => ({ text: formatChangeRef(parsePullRef(String(value))), known: true });
 const repo = (value: unknown): Part => ({ text: parseRepoName(String(value)), known: true });
 const roleName = (value: unknown): Part => (ROLES.some((role) => role === value) ? { text: String(value), known: true } : plain(value));
 
@@ -58,6 +61,8 @@ const NO_SUBJECT: RecordedCommand = {};
 const onRef: RecordedCommand = { subject: ({ args }) => [ref(args[0])] };
 const onRepo: RecordedCommand = { subject: ({ args }) => [repo(args[0])] };
 const onPlain: RecordedCommand = { subject: ({ args }) => [plain(args[0])] };
+/** A name of the secret store. Anything else typed there may be the value. */
+const onSecret: RecordedCommand = { subject: ({ args }) => [{ text: SECRET_NAME.test(String(args[0])) ? String(args[0]) : undefined, known: false }] };
 const onSession: RecordedCommand = { subject: ({ args }) => [sessionOrIssue(args[0])] };
 const ticketOption = ({ options }: TypedCommand): readonly Part[] => (options.ticket === undefined ? [] : [ref(options.ticket)]);
 
@@ -87,18 +92,23 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "config set": onPlain,
   "role set": { subject: ({ args }) => [plain(args[0]), plain(args[1])] },
   "role prompt": onPlain,
+  "runtime sign-in": onPlain,
   "finding add": onRepo,
   "finding dismiss": onPlain,
+  "finding take": { subject: ({ args }) => [ref(args[0]), ...(Array.isArray(args[1]) ? args[1] : [args[1]]).map(plain)] },
+  "finding release": onPlain,
   "finding promote": { subject: ({ args, options }) => [plain(args[0]), ref(options.track)] },
   remember: onRepo,
   forget: { subject: ({ args }) => [repo(args[0]), plain(args[1])] },
   "overlaps accept": { subject: ({ args }) => [ref(args[0]), ref(args[1])] },
+  "linear key set": NO_SUBJECT,
+  "linear key remove": NO_SUBJECT,
   "repo-trust ask": onRepo,
   "repo-trust revoke": onRepo,
   "friction add": NO_SUBJECT,
   "friction handle": onPlain,
   "events ack": onRef,
-  "check report": { subject: ticketOption },
+  "check report": { subject: (typed) => (typed.options.change === undefined ? ticketOption(typed) : [pullRef(typed.options.change)]) },
   "away on": NO_SUBJECT,
   "away off": NO_SUBJECT,
   "remote setup": NO_SUBJECT,
@@ -111,6 +121,8 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
     },
   },
   "passkey remove": NO_SUBJECT,
+  "secret set": onSecret,
+  "secret rm": onSecret,
   "identity code": NO_SUBJECT,
   "identity reset": NO_SUBJECT,
   "identity clients revoke": onPlain,
@@ -119,7 +131,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "janitor run": { unless: ["dryRun"] },
   update: { unless: ["scheduled", "auto", "fromPage"] },
   triage: NO_SUBJECT,
-  "triage follow": { subject: ({ args }) => [{ text: formatChangeRef(parsePullRef(String(args[0]))), known: true }] },
+  "triage follow": { subject: ({ args }) => [pullRef(args[0])] },
   daily: NO_SUBJECT,
   install: NO_SUBJECT,
   uninstall: NO_SUBJECT,
@@ -171,10 +183,14 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "janitor status",
   "role list",
   "role show",
+  "runtime list",
   "remote status",
   "remote keys list",
   "identity clients",
   "repo-trust list",
+  "secret",
+  "secret list",
+  "linear key status",
   // They write a report or a copy only.
   "brief checkout",
   "snapshot",
@@ -183,6 +199,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "api openapi",
   "check scan",
   "prove",
+  "verify",
   // For sessions only.
   "change open",
   "change edit",
@@ -201,6 +218,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "local-ask",
   // The servers and the terminal hand-over.
   "inbox serve",
+  "egress serve",
   "mcp",
   "session attach",
 ];

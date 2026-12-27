@@ -336,16 +336,38 @@ const PASSED: ReadonlySet<string | null> = new Set(["success", "neutral", "skipp
 /** The conclusions whose failed jobs are re-run. */
 const RERUNNABLE: ReadonlySet<string | null> = new Set(["failure", "timed_out", "cancelled"]);
 
-/** The newest run of each workflow and event from `branch`: re-running an older one could cancel the run that replaced it. */
+/** The runs of `branch` this command may re-run. */
 function countedRuns(runs: readonly HeadRun[], branch: string): HeadRun[] {
+  return newestRuns(runs.filter((run) => run.headBranch === branch && OWN_EVENTS.has(run.event)));
+}
+
+/** The newest run of each workflow and event: re-running an older one could cancel the run that replaced it. */
+function newestRuns(runs: readonly HeadRun[]): HeadRun[] {
   const newest = new Map<string, HeadRun>();
   for (const run of runs) {
-    if (run.headBranch !== branch || !OWN_EVENTS.has(run.event)) continue;
     const key = `${run.workflowId} ${run.event}`;
     const known = newest.get(key);
     if (known === undefined || run.runNumber > known.runNumber) newest.set(key, run);
   }
   return [...newest.values()];
+}
+
+/**
+ * The failed runs of `branch` this command names but never re-runs, as another
+ * event started them: the newest run of each workflow and event. An AI review
+ * asked for by comment runs on the default branch's commit, so it is never here.
+ */
+function otherEventRuns(runs: readonly HeadRun[], branch: string): HeadRun[] {
+  // The newest first, then the failed: a newer run that passed hides an older failed one.
+  const newest = newestRuns(runs.filter((run) => run.headBranch === branch && !OWN_EVENTS.has(run.event)));
+  return newest.filter((run) => run.status === "completed" && RERUNNABLE.has(run.conclusion));
+}
+
+/** Why a run another event started is left alone, and what to do instead. */
+function otherEventAdvice(run: HeadRun): string {
+  const why = `ended as ${run.conclusion}, but this command never re-runs a run started by ${run.event}, which may hold more rights than your change`;
+  if (run.event !== "pull_request_target") return `${why}; ${ASK}`;
+  return `${why}; for an AI review, check first that no newer review runs or gave its result, then ask for the review again the way the repo does, else ${ASK}`;
 }
 
 /** What to do with a counted run: re-run it as re-run `rerun`, or leave it alone and say why; undefined when it passed and is not named. */
@@ -433,7 +455,8 @@ export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise
   const { ref } = await findOwnChange(host, ticket, branch);
   const name = formatChangeRef(ref);
   const { headSha } = await readOpen(host, ref);
-  const counted = countedRuns(await headRuns(ref, headSha), branch);
+  const runs = await headRuns(ref, headSha);
+  const counted = countedRuns(runs, branch);
   const head = await host.changeChecks(ref);
   if (head.stale || head.headSha !== headSha) {
     throw new Refusal(`the head of ${name} moved, or its checks are not reported yet, so nothing was re-run; run the same command again`);
@@ -454,6 +477,11 @@ export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise
       sent[answer.outcome] += 1;
       what = answer.what;
     }
+    lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
+  }
+  for (const run of otherEventRuns(runs, branch)) {
+    const what = otherEventAdvice(run);
+    left.push({ left: what });
     lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
   }
   if (lines.length === 1) lines.push(`  no failed or unfinished workflow run from ${branch} on this head`);

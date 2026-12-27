@@ -1,7 +1,12 @@
 import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner, RunResult } from "./exec.js";
+import { fetchReleaseTags, type FetchResult } from "./release.js";
+import type { ReleaseDeps } from "./release-git.js";
+import { releaseName, releaseSentence } from "./release-text.js";
+import { firstStop, type StopCode, type Survey, surveyClone, type UpdateStop } from "./update-survey.js";
 import { SWAP_DIR } from "./reload.js";
+import type { UpdateChannel } from "./web/shared.js";
 
 /** Where `klyro update` checks out and builds the new version, inside the clone so the swap is a rename. */
 export const STAGING_DIR = ".klyro-update";
@@ -47,22 +52,48 @@ export async function entryExecutable(file: string): Promise<boolean | undefined
 export class UpdateError extends Error {
   /**
    * "commit": the commit itself failed, so auto update records it as failed and does not try it again
-   * until a newer commit lands. It covers five cases: `./zuke` did not build it, the build wrote no
+   * until a check finds another target. It covers five cases: `./zuke` did not build it, the build wrote no
    * dist/build.json or no dist/bin.js, the built `klyro --version` did not start, or `klyro install`
    * failed after the swap (the briefs of klyro-sh/klyro#140 and #237 count each of them as a failed commit).
    */
   readonly kind: "commit" | undefined;
-  constructor(message: string, kind?: "commit") {
+  /** Which of the reasons that stop an update this is, when it is one of them. */
+  readonly stop: StopCode | undefined;
+  constructor(message: string, { kind, stop }: { readonly kind?: "commit" | undefined; readonly stop?: StopCode | undefined } = {}) {
     super(message);
     this.name = "UpdateError";
     this.kind = kind;
+    this.stop = stop;
   }
 }
+
+/** The owner did not trust the keys of a first release; nothing changed, the last run's record included. */
+export class KeysNotTrusted extends UpdateError {
+  constructor() {
+    super("the keys were not trusted, so nothing changed");
+    this.name = "KeysNotTrusted";
+  }
+}
+
+const TRUST_QUESTION =
+  "Compare each fingerprint with one that the owner of the release gave you another way.\nTrust these keys and install this release? [y/N] ";
 
 export interface UpdateDeps {
   /** The clone Klyro runs from: the folder holding dist/ and node_modules/. */
   readonly root: string;
   readonly run: Runner;
+  /** What the update moves to (`updates.channel`). */
+  readonly channel: UpdateChannel;
+  /**
+   * Asks the owner whether to trust a release by the keys of its own commit,
+   * when the installed one lists none; true only for a yes. Absent, no such
+   * release is installed: only `klyro update` that the owner types has it.
+   */
+  readonly askTrust?: (question: string) => Promise<boolean>;
+  /** Called once the commit to build is settled, before anything changes. */
+  readonly settled?: () => Promise<void>;
+  /** Notes what the fetch of the release tags found, for the readers that never fetch. */
+  readonly noteFetch?: (result: FetchResult) => Promise<void>;
   readonly out: (line: string) => void;
   /** Installs dependencies in and builds the checkout at `dir` (`./zuke smoke`). */
   readonly build: (dir: string) => Promise<RunResult>;
@@ -78,8 +109,8 @@ export interface UpdateDeps {
   /** Rebuild even when the clone and its build are current. */
   readonly force?: boolean;
   /**
-   * The commit to update to (auto update): the run refuses when the fetched
-   * tracked branch points elsewhere, so it builds exactly this commit.
+   * The commit to update to (auto update): the run resolves the target again
+   * and refuses when it is another commit or none, so it builds exactly this one.
    */
   readonly expect?: string;
   /** The environment of every git command; the unattended auto update passes one that never waits on a prompt. */
@@ -93,10 +124,12 @@ export interface UpdateResult {
   /** The commit the clone was at, and the one it is at now. */
   readonly from?: string;
   readonly to?: string;
+  /** The release it moved to, on the channel `release`. */
+  readonly tag?: string;
 }
 
 /**
- * Brings the clone up to date with the branch it tracks. The new version is
+ * Brings the clone up to date with what `channel` follows. The new version is
  * checked out and built in a worktree first; only a build that passed is
  * swapped in, by renaming node_modules/ and dist/, so the old version keeps
  * working while the new one builds. A command that was still loading its
@@ -108,31 +141,15 @@ export interface UpdateResult {
  */
 export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   const git = gitIn(deps);
-  const top = await git.read(["rev-parse", "--show-toplevel"]).catch(() => undefined);
-  if (top === undefined || (await realpath(top)) !== (await realpath(deps.root))) {
-    throw new UpdateError(`${deps.root} is not a git checkout; update it by hand`);
-  }
-  if ((await git.read(["status", "--porcelain"])) !== "") {
-    throw new UpdateError(`${deps.root} has local changes; commit or discard them first`);
-  }
-  const upstream = await git.read(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => {
-    throw new UpdateError("the checked-out branch tracks no remote branch; check out main first");
-  });
-  deps.out(`fetching ${upstream}`);
-  await git.read(["fetch", "--quiet"]);
-  const head = await git.read(["rev-parse", "HEAD"]);
-  const target = await git.read(["rev-parse", "@{u}"]);
-  if (deps.expect !== undefined && deps.expect !== target) {
-    throw new UpdateError(`${upstream} moved to ${short(target)} after the check that started this update to ${short(deps.expect)}; the next check updates to it`);
-  }
+  const { head, upstream, target, tag } = await findTarget(deps);
+  await deps.settled?.();
   const stamp = await readBuildStamp(deps.root);
   if (head === target && stamp?.commit === head && !stamp.dirty && deps.force !== true) {
-    deps.out(`already up to date at ${short(head)}`);
+    if (deps.channel === "branch") deps.out(`already up to date at ${short(head)}`);
     return { updated: false, doctorFailed: false, from: head, to: head };
   }
-  if (!(await git.isAncestor(head, target))) {
-    throw new UpdateError(`this checkout has commits ${upstream} does not; update it by hand`);
-  }
+  // The survey counted the local commits; this holds for the very commit that is built, should the ref have moved since.
+  if (!(await git.isAncestor(head, target))) throw new UpdateError(localCommits(upstream), { stop: "local-commits" });
 
   await refuseLeftovers(deps.root);
   const staging = join(deps.root, STAGING_DIR);
@@ -143,10 +160,10 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     deps.out(`building ${short(target)}; this takes a few minutes`);
     const built = await deps.build(staging);
     if (built.code !== 0) {
-      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`, "commit");
+      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`, { kind: "commit" });
     }
     if ((await readBuildStamp(staging))?.commit !== target) {
-      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`, "commit");
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`, { kind: "commit" });
     }
     await makeEntryExecutable(join(staging, "dist", "bin.js"), target);
     deps.out("waiting for any runner or clerk run to finish");
@@ -163,13 +180,85 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   } catch (error) {
     const note = `could not remove ${staging}: ${(error as Error).message}`;
     if (failure === undefined) deps.out(`warning: ${note}`);
-    else if (failure instanceof UpdateError) failure = new UpdateError(`${failure.message}\n(also ${note})`, failure.kind);
+    else if (failure instanceof UpdateError) failure = new UpdateError(`${failure.message}\n(also ${note})`, failure);
   }
   if (failure !== undefined) throw failure;
-  deps.out(head === target ? `rebuilt ${short(head)}` : `updated ${short(head)} to ${short(target)}`);
+  deps.out(head === target ? `rebuilt ${short(head)}` : updatedLine(head, target, tag));
   const doctor = await deps.klyro(["doctor"]);
   print(deps, doctor.stdout);
-  return { updated: true, doctorFailed: doctor.code !== 0, from: head, to: target };
+  return { updated: true, doctorFailed: doctor.code !== 0, from: head, to: target, ...(tag !== undefined ? { tag } : {}) };
+}
+
+/** `updated abc1234 to def5678`, or `updated abc1234 to v1.2.3 (def5678)` for a release. */
+export function updatedLine(from: string, to: string, tag: string | undefined): string {
+  return `updated ${short(from)} to ${tag !== undefined ? releaseName({ tag, commit: to }) : short(to)}`;
+}
+
+interface FoundTarget {
+  readonly head: string;
+  readonly upstream: string;
+  /** The commit to build: HEAD itself when there is no newer release. */
+  readonly target: string;
+  readonly tag?: string;
+}
+
+/** Fetches, and finds the commit to build; throws the first reason that stops the update, before anything changes. */
+async function findTarget(deps: UpdateDeps): Promise<FoundTarget> {
+  const { channel, expect } = deps;
+  const access: ReleaseDeps = { root: deps.root, run: deps.run, env: deps.env ?? process.env, timeoutMs: GIT_TIMEOUT_MS };
+  const found = await surveyClone(access, {
+    channel,
+    atFirst: true,
+    firstTrust: deps.askTrust !== undefined,
+    fetch: async (upstream) => {
+      deps.out(`fetching ${channel === "release" ? `${upstream} and the release tags` : upstream}`);
+      if (channel === "branch") {
+        await gitIn(deps).read(["fetch", "--quiet"]);
+        return { fetched: true };
+      }
+      const result = await fetchReleaseTags(access);
+      await deps.noteFetch?.(result);
+      return result;
+    },
+  });
+  const { head = "", upstream = "", target } = found;
+  const stop = firstStop(found);
+  if (stop !== undefined) throw new UpdateError(channel === "branch" ? branchText(stop, found) : stop.message, { stop: stop.code });
+  if (target?.kind === "none") {
+    const sentence = releaseSentence(target, { root: deps.root, head, upstream });
+    if (expect !== undefined) throw new UpdateError(`the update to ${short(expect)} was not started: ${sentence}`);
+    deps.out(sentence);
+    return { head, upstream, target: head };
+  }
+  if (target?.kind !== "target") throw new UpdateError("found no commit to update to");
+  if (target.tag !== undefined) {
+    if (expect !== undefined && expect !== target.commit) {
+      throw new UpdateError(`the newest signed release is ${releaseName(target)}, not ${short(expect)}, which the check that started this update found; the next check updates to it`);
+    }
+    if (target.firstTrusted !== undefined) {
+      deps.out(`the installed version lists no signing key; this update trusts the keys that ${target.tag} lists:`);
+      for (const key of target.firstTrusted) deps.out(`  ${key.principal} ${key.type} ${key.fingerprint}`);
+    }
+    deps.out(`release ${target.tag}, commit ${target.commit}, signed by ${target.principal} with ${target.fingerprint}`);
+    if (target.firstTrusted !== undefined && (await deps.askTrust?.(TRUST_QUESTION)) !== true) throw new KeysNotTrusted();
+    return { head, upstream, target: target.commit, tag: target.tag };
+  }
+  if (expect !== undefined && expect !== target.commit) {
+    throw new UpdateError(`${upstream} moved to ${short(target.commit)} after the check that started this update to ${short(expect)}; the next check updates to it`);
+  }
+  return { head, upstream, target: target.commit };
+}
+
+function localCommits(upstream: string): string {
+  return `this checkout has commits ${upstream} does not; update it by hand`;
+}
+
+/** The words `klyro update` has for a reason on `branch`, where they differ from the page's. */
+function branchText(stop: UpdateStop, { upstream = "", target }: Survey): string {
+  if (stop.code === "no-upstream") return `${stop.message} first`;
+  if (stop.code === "local-commits") return localCommits(upstream);
+  if (target?.kind === "unreadable") return target.ran ? `git rev-parse failed: ${target.reason}` : target.reason;
+  return stop.message;
 }
 
 /**
@@ -182,7 +271,7 @@ async function makeEntryExecutable(entry: string, target: string): Promise<void>
     await chmod(entry, 0o755);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new UpdateError(`the build of ${short(target)} wrote no dist/bin.js, so nothing changed`, "commit");
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/bin.js, so nothing changed`, { kind: "commit" });
     }
     throw new UpdateError(`could not make the new dist/bin.js executable (${(error as Error).message}), so nothing changed`);
   }
@@ -203,7 +292,7 @@ async function reinstall(deps: UpdateDeps): Promise<void> {
   const installed = await deps.klyro(["install"]);
   print(deps, installed.stdout);
   if (installed.code !== 0) {
-    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`, "commit");
+    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`, { kind: "commit" });
   }
 }
 
@@ -238,7 +327,7 @@ async function swapIn(deps: UpdateDeps, staging: string, head: string, target: s
     }
     const started = await deps.klyro(["--version"]);
     if (started.code !== 0) {
-      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`, "commit");
+      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`, { kind: "commit" });
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -246,9 +335,9 @@ async function swapIn(deps: UpdateDeps, staging: string, head: string, target: s
     const kind = error instanceof UpdateError ? error.kind : undefined;
     const problems = await rollBack(deps, { previous, head, movedOut, movedIn });
     if (problems.length > 0) {
-      throw new UpdateError(`${reason}; putting the previous version back also failed (${problems.join("; ")}), so see README "Update" to recover by hand`, kind);
+      throw new UpdateError(`${reason}; putting the previous version back also failed (${problems.join("; ")}), so see README "Update" to recover by hand`, { kind });
     }
-    throw new UpdateError(`${reason}; the previous version is back in place`, kind);
+    throw new UpdateError(`${reason}; the previous version is back in place`, { kind });
   }
   // The launcher's install marker came from the staging build; the merge made package-lock.json newer.
   const now = new Date();

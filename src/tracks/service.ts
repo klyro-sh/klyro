@@ -193,7 +193,7 @@ export class TrackService {
   }
 
   /** Reads a ticket and the track here it is on; refuses a closed one, saying `why`, and one on no track here. */
-  private async openOnTrack(ref: TicketRef, why: string): Promise<Required<TicketWithParent>> {
+  async openOnTrack(ref: TicketRef, why: string): Promise<Required<TicketWithParent>> {
     const name = formatTicketRef(ref);
     const { ticket, parent } = await this.readTicket(ref);
     if (ticket.closed) throw new Refusal(`${name} is closed; ${why}`);

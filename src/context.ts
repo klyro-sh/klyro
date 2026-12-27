@@ -4,8 +4,12 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
+import { LinearKey } from "./linear/key.js";
+import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
+import type { SopsAgeDeps } from "./secret-store/sops-age.js";
+import type { SecretStore } from "./secret-store/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -37,7 +41,7 @@ import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
-import { trackRegistry, tracksFile } from "./tracks/registry.js";
+import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
 import type { TicketRef } from "./refs.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
@@ -202,6 +206,32 @@ export function settingsService(deps: Pick<ContextDeps, "paths" | "clock" | "plu
   });
 }
 
+/** The owner's Linear API key. Its tracks are read without the config's gates, so a broken config does not hide them. */
+export function linearKeyService(deps: Pick<ContextDeps, "paths" | "clock" | "pluginDir">): LinearKey {
+  return new LinearKey({
+    paths: deps.paths,
+    tracks: async () => (await new TrackRegistry(tracksFile(deps.paths.configDir)).list()).map((entry) => entry.ref),
+    settings: settingsService(deps),
+  });
+}
+
+/** The store of the owner's API keys, on the machine the caller names. */
+export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine: Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">): SecretStore {
+  return secretStoreFor(
+    createSecretStores({
+      configDir: deps.paths.configDir,
+      stateDir: deps.paths.stateDir,
+      env: deps.env,
+      run: deps.run,
+      clock: deps.clock ?? systemClock,
+      platform: machine.platform,
+      home: machine.home,
+      tempRoots: machine.tempRoots,
+      writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
+    }),
+  );
+}
+
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */
 export function rolesSource(deps: Pick<ContextDeps, "paths" | "pluginDir">, passkeys: PasskeyStore): { view(): Promise<RolesView> } {
   return {
@@ -222,6 +252,7 @@ export function updatesService(deps: ContextDeps): UpdatesService {
     stateDir: deps.paths.stateDir,
     run: deps.run,
     node: process.execPath,
+    channel: async () => (await readUpdateChannel(deps.paths.configFile)).channel,
     launch: (argv, options) => detectPlatform({ platform: process.platform, run: deps.run, paths: deps.paths, env: deps.env }).detach(argv, options),
     // A config that cannot be read shows auto update with the defaults; the Health page names the config error.
     auto: async () => autoUpdateView(await loadConfig(deps.paths.configFile).then((c) => c.config, () => configSchema.parse({})), deps.paths.stateDir),
@@ -276,6 +307,9 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         run: deps.run,
         platform: process.platform,
         nodeVersion: process.version,
+        root: deps.root ?? CLONE_ROOT,
+        // Health runs no git fetch; System > Updates shows whether the clone is current.
+        checkFreshness: false,
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
       }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
@@ -678,6 +712,7 @@ export async function createJanitor(deps: ContextDeps): Promise<{ janitor: Janit
     // The copies restore's track reads keep; read without calling GitHub.
     tracks: () => trackClosures(trackRegistry(deps.paths), createReadCache(deps.paths.cacheDir, clock)),
     events: eventBus(deps),
+    findings: findingStore(deps),
   });
   return { janitor, config };
 }

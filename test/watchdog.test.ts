@@ -13,7 +13,8 @@ import { runDoctor } from "../src/doctor.js";
 import { EVENT_TYPES, EventBus } from "../src/events/bus.js";
 import type { LinkedPull } from "../src/github/pulls.js";
 import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeline/clerk.js";
-import { ClerkStateStore, emptyState, healthStalls, managerKey, type StallFix } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState, healthStalls, managerKey, type StallFix, STALL_FIX_RETENTION_MS, STALL_FIXES_KEPT } from "../src/pipeline/state.js";
+import { STALL_FIX_DAYS, STALL_FIX_ROWS } from "../src/web/shared-admin.js";
 import {
   classifyStall,
   isCompaction,
@@ -1226,6 +1227,14 @@ describe("stall watchdog automatic fixes", () => {
     expect(kept).toHaveLength(100);
     expect(kept.slice(0, 3).map((f) => f.what)).toEqual(["old pending", "old raise", "new 22"]);
     expect(kept[99]?.what).toBe("new 119");
+  });
+
+  it("keeps as many entries as System > Health sends", () => {
+    expect(STALL_FIX_ROWS).toBe(STALL_FIXES_KEPT);
+  });
+
+  it("keeps settled entries for as many days as System > Health names when it has none", () => {
+    expect(STALL_FIX_DAYS * 24 * 60 * 60_000).toBe(STALL_FIX_RETENTION_MS);
   });
 
   it("reads a clerk.json written without stallFixes, losing nothing else", async () => {

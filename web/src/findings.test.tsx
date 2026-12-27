@@ -6,6 +6,7 @@ import type { NowView } from "../../src/web/shared";
 import type { FindingRow, ImproveView } from "../../src/web/shared-admin";
 import { App } from "./App";
 import { options } from "./test-board";
+import { choose, optionsOf } from "./test-select";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -79,9 +80,9 @@ describe("findings on the Improve page", () => {
     const section = await show(improve([row("N-aaaaaa")]));
     fireEvent.click(within(rowOf(section, "N-aaaaaa")).getByRole("button", { name: "Make a ticket: N-aaaaaa" }));
     const dialog = screen.getByRole("dialog", { name: "Make a ticket from N-aaaaaa" });
-    const select = within(dialog).getByLabelText("Track") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(["o/r#1", "o/r#3"]);
-    fireEvent.change(select, { target: { value: "o/r#3" } });
+    const select = within(dialog).getByLabelText("Track");
+    expect(optionsOf(select).map((o) => o.value)).toEqual(["o/r#1", "o/r#3"]);
+    choose(select, "o/r#3");
     expect(within(dialog).getByText("klyro finding promote N-aaaaaa --track o/r#3")).toBeTruthy();
     routes["POST /api/findings/promote"] = refused("o/r#3 is closed");
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Make a ticket" })));
@@ -125,12 +126,38 @@ describe("findings on the Improve page", () => {
     expect(section.textContent).toContain("1 more open finding is not listed here; klyro finding list prints them all.");
   });
 
+  it.each([
+    [undefined, undefined],
+    [{ count: 1 }, "Klyro closed 1 old finding in the last 30 days: one session saw it once. klyro finding list --all shows it."],
+    [{ count: 3 }, "Klyro closed 3 old findings in the last 30 days: one session saw each of them once. klyro finding list --all shows them."],
+  ])("says how many old findings Klyro closed: %j", async (expired, line) => {
+    const section = await show(improve([row("N-aaaaaa")], expired === undefined ? {} : { expired }));
+    const lines = [...section.querySelectorAll("p")].map((p) => p.textContent ?? "").filter((text) => text.startsWith("Klyro closed"));
+    expect(lines).toEqual(line === undefined ? [] : [line]);
+    expect(within(within(section).getByRole("list", { name: "Findings to promote" })).getAllByRole("listitem")).toHaveLength(1);
+  });
+
   it("shows a finding's text and an error as text, never as HTML", async () => {
     const section = await show(improve([row("N-aaaaaa", { what: "<img src=x onerror=alert(1)>" })], { findingsError: "<b>x</b>" }));
     expect(within(section).getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
     expect(within(section).getByText("<b>x</b>")).toBeTruthy();
     expect(section.querySelector("img")).toBeNull();
     expect(section.querySelector("b")).toBeNull();
+  });
+
+  it("shows a finding a ticket took in with its ticket's link, and only Dismiss, which leaves the ticket alone", async () => {
+    const related = [
+      { kind: "finding" as const, label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
+      { kind: "ticket" as const, label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+    ];
+    const section = await show(improve([row("N-aaaaaa", { taken: { ticket: "o/r#2" }, tracks: [], related })]));
+    const r = rowOf(section, "N-aaaaaa");
+    expect(within(r).getByText("In a ticket")).toBeTruthy();
+    expect(within(r).getByRole("link", { name: /o\/r#2/ }).getAttribute("href")).toBe("https://github.com/o/r/issues/2");
+    expect(within(r).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Dismiss: N-aaaaaa"]);
+    expect(r.textContent).not.toContain("No track of");
+    fireEvent.click(within(r).getByRole("button", { name: "Dismiss: N-aaaaaa" }));
+    expect(within(screen.getByRole("dialog", { name: "Dismiss N-aaaaaa" })).getByText("o/r#2 stays as it is.")).toBeTruthy();
   });
 
   it("shows an unfinished promotion with the command that finishes it, and says its issue stays open on a dismiss", async () => {

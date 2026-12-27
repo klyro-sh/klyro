@@ -1,11 +1,12 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
-import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { settingHelp } from "../src/web/shared-settings-help.js";
 import { FakeGitHub } from "./fake-github.js";
 import { SearchCache } from "../src/github/search-cache.js";
@@ -21,6 +22,11 @@ import { appendBudget } from "../src/github/budget.js";
 import { EventBus } from "../src/events/bus.js";
 import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
+import { autoFile } from "../src/autoupdate.js";
+import { channelPaths, doctorLine, releaseWorld, type ReleaseWorld } from "./release-world.js";
+import { checkAutoUpdate } from "../src/doctor.js";
+import { runProcess, type RunOptions } from "../src/exec.js";
+import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
 // The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.
@@ -370,7 +376,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -592,6 +598,16 @@ describe("runDoctor", () => {
     // The Health page shows a button for it; the terminal shows the command.
     expect(jobs?.fixes).toEqual([{ kind: "action", action: "install", label: "Install the scheduled jobs", command: "klyro install" }]);
     expect(formatReport(results)).toContain("runner, clerk, inbox, daily, autoupdate not scheduled; run `klyro install`");
+  });
+
+  it("counts the egress job only while its setting is on", async () => {
+    const d = await deps();
+    const jobs = async () => (await runDoctor({ ...d, home: dirname(d.paths.configDir) })).find((r) => r.name === "jobs")?.detail;
+    await mkdir(d.paths.configDir, { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ sessions: { network: { egressProxy: true } } }));
+    expect(await jobs()).toBe("runner, clerk, inbox, daily, autoupdate, egress not scheduled");
+    await writeFile(d.paths.configFile, JSON.stringify({ sessions: { network: { egressProxy: false } } }));
+    expect(await jobs()).toBe("runner, clerk, inbox, daily, autoupdate not scheduled");
   });
 
   it("checks Klyro's tailscale serve route only while remote access is on", async () => {
@@ -1294,8 +1310,9 @@ describe("formatReport", () => {
 describe("doctor's klyro check", () => {
   const HEAD = "a".repeat(40);
   const OLD = "b".repeat(40);
+  const TARGET = "c".repeat(40);
 
-  async function freshness(answers: { behind?: string; upstream?: boolean; fetch?: boolean; git?: boolean; stamp?: object | undefined }) {
+  async function freshness(answers: { behind?: string; target?: boolean; upstream?: boolean; fetch?: boolean; git?: boolean; stamp?: object | undefined }) {
     const root = dirname((await tempPaths()).configDir);
     if (answers.stamp !== undefined) {
       await mkdir(join(root, "dist"), { recursive: true });
@@ -1309,7 +1326,8 @@ describe("doctor's klyro check", () => {
       if (command === "rev-parse HEAD") return { code: 0, stdout: `${HEAD}\n` };
       if (command.startsWith("rev-parse --abbrev-ref")) return answers.upstream === false ? { code: 128, stderr: "no upstream" } : { code: 0, stdout: "origin/main\n" };
       if (command === "fetch --quiet") return answers.fetch === false ? { code: 128, stderr: "offline" } : { code: 0 };
-      if (command === "rev-list --count HEAD..@{u}") return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
+      if (command.endsWith("rev-parse --verify @{u}^{commit}")) return answers.target === false ? { code: 128, stderr: "fatal: bad object" } : { code: 0, stdout: `${TARGET}\n` };
+      if (command === `rev-list --count HEAD..${TARGET}`) return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
       return allToolsWork(program, args);
     }).run;
     const results = await runDoctor(await deps({ run, root }));
@@ -1337,6 +1355,11 @@ describe("doctor's klyro check", () => {
   it("says a behind count may be stale when the fetch failed", async () => {
     const { check } = await freshness({ behind: "1", fetch: false, stamp: { commit: HEAD, dirty: false } });
     expect(check?.detail).toBe("1 commit behind origin/main as last fetched (could not fetch it now)");
+  });
+
+  it("gives no count when the target cannot be read, and is otherwise the same", async () => {
+    const { root, check } = await freshness({ behind: "3", target: false, stamp: { commit: HEAD, dirty: false } });
+    expect(check).toEqual({ name: "klyro", status: "ok", detail: `aaaaaaa in ${root}, tracking origin/main` });
   });
 
   it("skips a folder that is not a git checkout and a branch with no upstream", async () => {
@@ -1401,6 +1424,117 @@ describe("doctor's klyro command check", () => {
     const root = dirname((await tempPaths()).configDir);
     const names = (await entryCheck(root, 0o755)).results.map((r) => r.name);
     expect(names.indexOf("klyro command")).toBe(names.indexOf("klyro") + 1);
+  });
+});
+
+describe("doctor's verify check", () => {
+  const AT = "2026-12-26T09:30:00.000Z";
+  const LOCK = '{"lockfileVersion":3}\n';
+  const HASH = createHash("sha512").update(LOCK).digest("hex");
+  const FIX: NonNullable<CheckResult["fixes"]>[number] = { kind: "command", command: "klyro verify", why: "checks again and shows what is wrong; it can take a while and uses the network" };
+  const checksOf = (dependencies: string, signatures: string) => [
+    { name: "dependencies", status: dependencies, detail: "" },
+    { name: "signatures", status: signatures, detail: "" },
+  ];
+  const PASSED = checksOf("pass", "pass");
+  const FAILED = checksOf("fail", "pass");
+
+  interface Case {
+    /** Fields of verify.json that differ from a passed run about this clone; undefined leaves one out. */
+    readonly fields?: Record<string, unknown>;
+    /** What is in the place of verify.json instead. */
+    readonly file?: "none" | "folder" | "not JSON";
+    /** The clone has no package-lock.json. */
+    readonly noLock?: boolean;
+  }
+  type Expected = Omit<CheckResult, "name">;
+
+  /** A clone and a state folder set up for one case, with a runner that records its calls. */
+  async function setUp({ fields = {}, file, noLock = false }: Case) {
+    const root = await tempDir();
+    if (!noLock) await writeFile(join(root, "package-lock.json"), LOCK);
+    const { run, calls } = fakeRunner(allToolsWork);
+    const d = await deps({ run, root });
+    const kept = join(d.paths.stateDir, "verify.json");
+    await mkdir(d.paths.stateDir, { recursive: true });
+    if (file === "folder") await mkdir(kept);
+    else if (file === "not JSON") await writeFile(kept, "{");
+    else if (file === undefined) await writeFile(kept, JSON.stringify({ at: AT, root, lock: HASH, checks: PASSED, ...fields }));
+    return { d, calls, root };
+  }
+
+  const UNREADABLE: Expected = { status: "warn", detail: "the last result cannot be read", fixes: [FIX] };
+  const CHANGED = "but the dependencies changed since; `klyro verify` checks again";
+  const UNKNOWN = "but it is not known whether that still fits what is installed; `klyro verify` checks again";
+  const CASES: ReadonlyArray<readonly [string, Case, Expected]> = [
+    ["no file", { file: "none" }, { status: "ok", detail: "never run; `klyro verify` checks the installed packages" }],
+    ["a folder in its place", { file: "folder" }, UNREADABLE],
+    ["no JSON", { file: "not JSON" }, UNREADABLE],
+    ["no root", { fields: { root: undefined } }, UNREADABLE],
+    ["a lock that is a number", { fields: { lock: 1 } }, UNREADABLE],
+    ["an unknown status", { fields: { checks: checksOf("pass", "skipped") } }, UNREADABLE],
+    ["an at that is no date", { fields: { at: "yesterday" } }, UNREADABLE],
+    ["no checks", { fields: { checks: [] } }, UNREADABLE],
+    ["checks without signatures", { fields: { checks: PASSED.slice(0, 1) } }, UNREADABLE],
+    ["dependencies twice", { fields: { checks: [PASSED[0], PASSED[0]] } }, UNREADABLE],
+    ["an unknown check", { fields: { checks: [...PASSED, { name: "other", status: "pass", detail: "" }] } }, UNREADABLE],
+    ["another clone", { fields: { root: "/klyro-test/other", checks: FAILED } }, { status: "ok", detail: "the last run checked another clone; `klyro verify` checks this one" }],
+    ["no lock after a pass", { fields: { lock: undefined } }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
+    ["no lock after a failure", { fields: { lock: undefined, checks: FAILED } }, { status: "warn", detail: `the run at ${AT} failed: dependencies, ${UNKNOWN}`, fixes: [FIX] }],
+    ["another lock after a pass", { fields: { lock: "0" } }, { status: "ok", detail: `the run at ${AT} passed, ${CHANGED}` }],
+    ["another lock after a failure", { fields: { lock: "0", checks: FAILED } }, { status: "warn", detail: `the run at ${AT} failed: dependencies, ${CHANGED}`, fixes: [FIX] }],
+    ["a clone without package-lock.json", { noLock: true }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
+    ["one failed check", { fields: { checks: checksOf("pass", "fail") } }, { status: "fail", detail: `the run at ${AT} failed: signatures`, fixes: [FIX] }],
+    ["two failed checks", { fields: { checks: checksOf("fail", "fail") } }, { status: "fail", detail: `the run at ${AT} failed: dependencies, signatures`, fixes: [FIX] }],
+    ["a pass, with a key it does not know", { fields: { extra: 1 } }, { status: "ok", detail: `the run at ${AT} passed` }],
+  ];
+
+  it.each(CASES)("reads %s, starting neither npm nor tar", async (_what, given, expected) => {
+    const { d, calls } = await setUp(given);
+    expect((await runDoctor(d)).find((r) => r.name === "verify")).toEqual({ name: "verify", ...expected });
+    expect(calls.map((call) => call.program).filter((program) => program === "npm" || program === "tar")).toEqual([]);
+  });
+
+  it("reads the result for root, and runs no git, with checkFreshness off", async () => {
+    const { d, calls } = await setUp({});
+    const results = await runDoctor({ ...d, checkFreshness: false });
+    expect(results.find((r) => r.name === "verify")?.detail).toBe(`the run at ${AT} passed`);
+    expect(results.map((r) => r.name).filter((name) => name.startsWith("klyro"))).toEqual([]);
+    expect(calls.filter((call) => call.program === "git").map((call) => call.args)).toEqual([["--version"]]);
+  });
+
+  /** `klyro doctor --json`. gh does not answer, which only warns, so no other check fails and nothing asks GitHub. */
+  async function command({ d, root }: Awaited<ReturnType<typeof setUp>>) {
+    let out = "";
+    const fail = vi.fn();
+    const home = dirname(d.paths.configDir);
+    const run: DoctorDeps["run"] = async (program, args, options) => (program === "gh" && args[0] === "auth" ? { code: 124, stdout: "", stderr: "" } : d.run(program, args, options));
+    const program = buildProgram({ env: { HOME: home }, paths: d.paths, run, root, out: (text) => (out += text), fail, stdin: async () => "", interactive: async () => 0 });
+    await program.parseAsync(["node", "klyro", "doctor", "--json"]);
+    return { out, results: JSON.parse(out) as CheckResult[], failed: fail.mock.calls.length > 0 };
+  }
+
+  it("shows neither a stored detail nor a path", async () => {
+    const secret = "/Users/fake-owner/clone\u001b[31m";
+    const checks = [{ name: "dependencies", status: "fail", detail: `error: ${secret}` }, PASSED[1]];
+    for (const fields of [{ checks }, { checks, root: "/Users/fake-owner/other" }]) {
+      const { out, results } = await command(await setUp({ fields }));
+      expect(results.map((r) => r.name)).toContain("verify");
+      expect(out).not.toContain("fake-owner");
+      expect(out).not.toMatch(/\u001b|\\u001b/);
+    }
+    const folder = await setUp({ file: "folder" });
+    const { results } = await command(folder);
+    expect(results.find((r) => r.name === "verify")?.detail).not.toContain(folder.d.paths.stateDir);
+  });
+
+  it("makes klyro doctor exit with 1 only for a failure that still fits", async () => {
+    for (const [what, given, expected] of CASES) {
+      const { results, failed } = await command(await setUp(given));
+      const failing = results.filter((r) => r.status === "fail").map((r) => r.name);
+      expect(failing, what).toEqual(expected.status === "fail" ? ["verify"] : []);
+      expect(failed, what).toBe(expected.status === "fail");
+    }
   });
 });
 
@@ -2106,9 +2240,9 @@ describe("the github check's token reads of track repos", () => {
     });
 
     it.each([
-      ["no key file", {}, "Put the Linear API key in"],
-      ["an empty key", { key: "\n" }, "Put the Linear API key in"],
-      ["a key others can read", { key: "fake", mode: 0o644 }, "chmod 600"],
+      ["no key file", {}, "klyro linear key set"],
+      ["an empty key", { key: "\n" }, "klyro linear key set"],
+      ["a key others can read", { key: "fake", mode: 0o644 }, "only you can read. Set the key again with `klyro linear key set`"],
       ["a key of two lines", { key: "fake\nsecond" }, "on one line"],
     ])("fails on %s and asks Linear nothing", async (_, options, detail) => {
       const { check, asked } = await linearCheck(options);
@@ -2122,8 +2256,8 @@ describe("the github check's token reads of track repos", () => {
       ["another team", () => Response.json({ data: { ...signedIn, team: { id: linear.team, key: "ENG" } } }), "fail", "the team's prefix ENG", true],
       ["another team's id", () => Response.json({ data: { ...signedIn, team: { id: "22222222-2222-4222-8222-222222222222", key: "APP" } } }), "fail", "Check workspace, team and prefix in providers.linear", true],
       ["a used up rate limit", () => new Response("", { status: 429 }), "warn", "not checked: Linear's rate limit is used up", false],
-      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "check the key in linear.key", false],
-      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "check the key in linear.key", false],
+      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "or set another key with `klyro linear key set`", false],
+      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "or set another key with `klyro linear key set`", false],
       ["HTTP 500", () => new Response("", { status: 500 }), "fail", "Could not read the Linear team", false],
     ])("reports %s, with a link to the mapping only where Linear answers with another one", async (_, answer, status, detail, linked) => {
       const { check } = await linearCheck({ key: "fake", answer });
@@ -2146,5 +2280,54 @@ describe("the github check's token reads of track repos", () => {
     await runDoctor(await deps({ github: { fetch: fake.fetch, throttle: false } }));
     expect(fake.requests.length).toBeGreaterThan(0);
     expect(fake.requests.every((r) => r.url.endsWith("/graphql"))).toBe(true);
+  });
+});
+
+describe("auto update's skips on the channel release", () => {
+  const update = [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }];
+  it.each([
+    ["release", "refused", undefined],
+    ["release", "unavailable", undefined],
+    ["release", "rejected-tag", undefined],
+    ["release", "local-changes", undefined],
+    ["release", "local-commits", undefined],
+    ["release", "no-upstream", undefined],
+    ["release", "not-a-clone", undefined],
+    ["release", "untrusted", [expect.objectContaining({ kind: "command", command: "klyro update" })]],
+    ["release", "fetch-failed", update],
+    ["release", undefined, update],
+    ["branch", "local-changes", update],
+    ["branch", "not-a-clone", update],
+  ] as const)("offers after three skips what can help: on %s with %s", async (channel, skipCode, fixes) => {
+    const paths = await channelPaths(channel);
+    await mkdir(dirname(autoFile(paths.stateDir)), { recursive: true });
+    await writeFile(autoFile(paths.stateDir), JSON.stringify({ skips: 3, skipReason: "why", ...(skipCode !== undefined ? { skipCode } : {}), last: { outcome: "skipped", message: "why" } }));
+    const result = await checkAutoUpdate({ paths });
+    expect(result).toMatchObject({ status: "warn", detail: expect.stringContaining("why") as string });
+    expect(result.fixes).toEqual(fixes);
+  });
+});
+
+describe("the klyro check on the channel release", () => {
+  let w: ReleaseWorld;
+  beforeAll(async () => {
+    w = await releaseWorld();
+  });
+  afterAll(() => w.end());
+
+  it("runs each command with doctor's env and time limit", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const calls: (RunOptions | undefined)[] = [];
+    const line = await doctorLine(root, await channelPaths("release"), (program, args, options) => {
+      if (program === "ssh-keygen" || args[1] === root) calls.push(options);
+      return runProcess(program, args, options);
+    });
+    expect(line.detail).toContain("follows signed releases; the signed release v0.2.0");
+    expect(calls.length).toBeGreaterThan(5);
+    for (const options of calls) {
+      expect(options?.timeoutMs).toBe(20_000);
+      expect(options?.env).toMatchObject({ GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" });
+    }
   });
 });

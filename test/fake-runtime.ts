@@ -318,6 +318,7 @@ const SECURITY: RuntimeSecurity = {
   credentialPaths: [],
   render({ rules, sandbox, ownMcpAddresses }) {
     if (sandbox !== null && rules === null) throw new Error(`${COMMAND}: a sandbox needs its deny rules`);
+    if (sandbox?.egressPort !== undefined) throw new Error(`${COMMAND}: its cage has no way to a proxy`);
     const cage: FakeCage | null =
       sandbox === null ? null : { hosts: sandbox.allowedHosts, write: sandbox.writable, outside: sandbox.outsideCommands, must: sandbox.failIfUnavailable };
     const forbid = (rules ?? []).map((rule) => (rule.kind === "command" ? { kind: rule.kind, pattern: rule.pattern } : { kind: rule.kind, path: rule.path }));

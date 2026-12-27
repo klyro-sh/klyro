@@ -11,6 +11,7 @@ import {
   loadConfig,
   parseConfig,
   providersInUse,
+  readUpdateChannel,
   saveConfig,
   setConfigValue,
 } from "../src/config.js";
@@ -235,6 +236,13 @@ describe("config", () => {
     expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ sessions: { worker: { allowPreviewRuntime: true } } });
   });
 
+  it("closes old findings after 30 days unless janitor.findingDays says otherwise, from 0 to 365 whole days", () => {
+    expect(parseConfig({}).janitor.findingDays).toBe(30);
+    for (const days of [0, 365]) expect(parseConfig({ janitor: { findingDays: days } }).janitor.findingDays).toBe(days);
+    for (const days of [-1, 366, 1.5]) expect(() => parseConfig({ janitor: { findingDays: days } }), String(days)).toThrow("findingDays");
+    expect(parseConfig(setConfigValue({}, "janitor.findingDays", "0")).janitor.findingDays).toBe(0);
+  });
+
   it("sets remote.full with klyro config set, unsigned, and reads false without the key", async () => {
     const paths = await tempPaths();
     expect((await loadConfig(paths.configFile)).config.remote.full).toBe(false);
@@ -275,6 +283,7 @@ describe("config", () => {
         "sessions.sandbox.whenUnavailable",
         "sessions.sandbox.writable",
         "sessions.network.allow",
+        "sessions.network.egressProxy",
         "runtimes",
         "runtimes.claude-code.plugin",
         "runtimes.claude-code.permissionMode",
@@ -415,6 +424,25 @@ describe("config", () => {
     expect(configChangeSigned("updates.auto")).toBe(true);
     expect(configChangeSigned("updates")).toBe(true);
     expect(configChangeSigned("updates.intervalMinutes")).toBe(false);
+  });
+
+  it("follows the branch by default, takes only the two channels, and signs the key", () => {
+    expect(parseConfig({}).updates.channel).toBe("branch");
+    for (const channel of ["branch", "release"]) expect(parseConfig({ updates: { channel } }).updates.channel).toBe(channel);
+    for (const channel of ["", "releases", "Release", null, true]) expect(() => parseConfig({ updates: { channel } }), String(channel)).toThrow(ConfigError);
+    expect(configChangeSigned("updates.channel")).toBe(true);
+  });
+
+  it("reads the channel of a config that cannot be read as release, with the reason", async () => {
+    const { configDir, configFile } = await tempPaths();
+    expect(await readUpdateChannel(configFile)).toEqual({ channel: "branch" });
+    await mkdir(configDir, { recursive: true });
+    await writeFile(configFile, '{"updates":{"channel":"release"}}');
+    expect(await readUpdateChannel(configFile)).toEqual({ channel: "release" });
+    for (const text of ["{ not json", '{"unknown":1}', '{"updates":{"channel":"branches"}}']) {
+      await writeFile(configFile, text);
+      expect(await readUpdateChannel(configFile), text).toEqual({ channel: "release", problem: expect.stringContaining(configFile) as string });
+    }
   });
 
   it("refuses keys that are not settings and does not mutate the input", () => {

@@ -7284,7 +7284,8 @@ describe("install", () => {
   it("gives the jobs CODEX_HOME, and records its sign-in file for every session", async () => {
     const paths = await tempPaths();
     const jobs: JobSpec[] = [];
-    const scheduler = { kind: "launchd", install: async (job: JobSpec) => void jobs.push(job) } as unknown as Scheduler;
+    const status = async (name: string) => ({ name, installed: false, loaded: false, running: false });
+    const scheduler = { kind: "launchd", install: async (job: JobSpec) => void jobs.push(job), status } as unknown as Scheduler;
     await installJobs({ scheduler: () => scheduler, env: { PATH: "/usr/bin", CODEX_HOME: "/klyro-test/codex" }, paths, node: "/n", bin: "/b" });
     expect(jobs.length).toBeGreaterThan(0);
     for (const job of jobs) expect(job.env).toEqual({ PATH: "/usr/bin", CODEX_HOME: "/klyro-test/codex" });

@@ -70,7 +70,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     defaults: { config: Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, "null"])) as Record<(typeof WEB_CONFIG_KEYS)[number], string>, switches: DEFAULT_SWITCHES },
   });
   const updatesStarted: string[] = [];
-  const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
+  const updatesView = { channel: "branch" as const, behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const whois: string[] = [];
   const server = await startRemoteServer({
     inbox,
@@ -1150,7 +1150,7 @@ describe("klyro remote", () => {
 
 describe("errors sent over Tailscale", () => {
   it("name no path on Klyro's machine", async () => {
-    const { withoutPaths } = await import("../src/web/paths-text.js");
+    const { withoutPaths } = await import("../src/text.js");
     expect(withoutPaths("cannot read /Users/someone/.config/klyro/tracks.json: EACCES")).toBe("cannot read <path>: EACCES");
     expect(withoutPaths("in ~/.local/state/klyro, and /home/x/y")).toBe("in <path>, and <path>");
     expect(withoutPaths("o/r#1 is not a track")).toBe("o/r#1 is not a track");

@@ -175,6 +175,10 @@ describe("the Activity tab's words", () => {
     expect(Object.keys(ACTION_WORDS).sort()).toEqual(Object.keys(RECORDED_ROUTES).sort());
   });
 
+  it("names the two jobs as the Board's buttons do", () => {
+    expect(["postRunner", "postClerk"].map(actionWords)).toEqual(["Started ready tickets now", "Checked and merged pull requests now"]);
+  });
+
   it("shows an action it does not know by its name, a property of every object too", () => {
     expect(["postAway", "constructor", "someNewRoute"].map(actionWords)).toEqual(["Changed away mode", "constructor", "someNewRoute"]);
   });

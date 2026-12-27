@@ -301,6 +301,8 @@ describe("buildSessionSettings", () => {
     // Nor promotes one: that writes the finding's text to GitHub.
     expect(WORKER_DENY).toContain("klyro finding promote*");
     expect(EXCLUDED_COMMANDS.some((c) => c.includes("finding promote"))).toBe(false);
+    // Nor links one to a ticket or releases it: its merge would close the finding.
+    for (const rule of ["klyro finding take*", "klyro finding release*"]) expect(WORKER_DENY).toContain(rule);
     // The whole overlaps command: options before `accept` would slip past a narrower rule.
     expect(WORKER_DENY).toContain("klyro overlaps*");
     // Asking for or revoking a standing folder-trust approval is the owner's and the manager's.

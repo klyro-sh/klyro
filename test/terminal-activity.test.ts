@@ -113,12 +113,17 @@ const SAMPLES: readonly Sample[] = [
   onId("config set", "gates.autoMerge", M),
   { argv: ["role", "set", "worker", "model", M], subject: "worker model" },
   onId("role prompt", "worker", "--file", M),
+  onId("runtime sign-in", "claude-code", "--sessions"),
   { argv: ["finding", "add", "O/r", M, "--priority", M, "--where", M], subject: "o/r", failed: "o/r" },
   onId("finding dismiss", "N-abc123", "--reason", M),
   { argv: ["finding", "promote", "N-abc123", "--track", URL_OF(1)], subject: "N-abc123 O/r#1", failed: "O/r#1" },
+  { argv: ["finding", "take", URL_OF(2), "N-abc123", "N-abc124"], subject: "O/r#2 N-abc123 N-abc124", failed: "O/r#2" },
+  onId("finding release", "N-abc123"),
   { argv: ["remember", "O/r", M], subject: "o/r", failed: "o/r" },
   { argv: ["forget", "O/r", "M-abc123", "--reason", M], subject: "o/r M-abc123", failed: "o/r" },
   { argv: ["overlaps", "accept", URL_OF(2), URL_OF(3), "--reason", M], subject: "O/r#2 O/r#3", failed: "O/r#2 O/r#3" },
+  bare("linear key set"),
+  bare("linear key remove", "--yes"),
   { argv: ["repo-trust", "ask", "O/r", "--track", URL_OF(1)], subject: "o/r", failed: "o/r" },
   { argv: ["repo-trust", "revoke", "O/r"], subject: "o/r", failed: "o/r" },
   bare("friction add", "--what", M, "--workaround", M, "--cause", M, "--status", M, "--detail", M),
@@ -126,6 +131,8 @@ const SAMPLES: readonly Sample[] = [
   onTicket("events ack", M),
   { argv: ["check", "report", "--kind", M, "--file", M, "--dir", M, "--ticket", URL_OF(2)], subject: "O/r#2", failed: "O/r#2" },
   bare("check report", "--kind", M, "--file", M),
+  { argv: ["check", "report", "--kind", M, "--file", M, "--change", "https://github.com/O/r/pull/2"], subject: "O/r#2", failed: "O/r#2" },
+  { argv: ["check", "report", "--kind", M, "--file", M, "--change", "O/r#2"], subject: "O/r#2", failed: "O/r#2" },
   bare("away on"),
   bare("away off"),
   bare("remote setup", "--https-port", M),
@@ -133,6 +140,8 @@ const SAMPLES: readonly Sample[] = [
   bare("remote enroll"),
   { argv: ["remote", "keys", "remove", `abcd_-gh${M}`], subject: "abcd_-gh" },
   bare("passkey remove"),
+  onId("secret set", "openai"),
+  onId("secret rm", "openai"),
   bare("identity code"),
   bare("identity reset"),
   onId("identity clients revoke", "client-1"),
@@ -218,7 +227,7 @@ describe("a line's subject", () => {
   });
 
   it("is left out when an argument is not plain", () => {
-    const calls: ReadonlyArray<readonly [string, (bad: string) => string[]]> = [
+    const calls: ReadonlyArray<readonly [string, (bad: string) => Array<string | string[]>]> = [
       ["track set", (bad) => ["o/r#1", bad, "true"]],
       ["session stop", (bad) => [bad]],
       ["session send", (bad) => [bad, "x"]],
@@ -233,6 +242,8 @@ describe("a line's subject", () => {
       ["role prompt", (bad) => [bad]],
       ["finding dismiss", (bad) => [bad]],
       ["finding promote", (bad) => [bad]],
+      ["finding take", (bad) => ["o/r#2", ["fine", bad]]],
+      ["finding release", (bad) => [bad]],
       ["forget", (bad) => ["o/r", bad]],
       ["friction handle", (bad) => [bad]],
       ["remote keys remove", (bad) => [bad]],

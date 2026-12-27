@@ -25,12 +25,13 @@ const STATES: Record<string, string[]> = {
   FactList: ["default"],
   Banner: ["default", "no action"],
   SaveBar: ["default", "loading", "several", "not valid"],
+  LinkButton: ["new tab", "small", "app", "hover", "focus"],
   LinkRow: ["app", "new tab", "hover", "focus", "unsafe"],
   ListDetail: ["nothing chosen", "chosen", "panel closed", "panel open"],
   ListRow: ["default", "status", "dots", "chosen", "hover", "focus", "disabled"],
   SidePanel: ["default"],
   Dialog: ["default"],
-  Menu: ["default", "icon", "focus"],
+  Menu: ["default", "icon", "hints", "focus"],
   Tabs: ["default", "hover", "focus"],
   ToastHost: ["default"],
 };
@@ -90,7 +91,7 @@ describe("the gallery", () => {
         if (state === "focus") expect(has(".k-demo-focus"), where).toBe(true);
         if (state !== "hover" && state !== "focus") expect(has(".k-demo-hover, .k-demo-focus"), where).toBe(false);
         if (state === "disabled") {
-          const controls = [...figure.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("button, input, select, textarea")];
+          const controls = [...figure.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement>("button, input, .k-select, textarea")];
           expect(controls.some((c) => c.disabled) || has('[aria-disabled="true"]'), where).toBe(true);
         }
         if (state === "error") expect(has('[aria-invalid="true"], [role="alert"]'), where).toBe(true);

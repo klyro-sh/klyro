@@ -87,6 +87,9 @@ import {
   healthSchema,
   improveSchema,
   jobsRunSchema,
+  linearKeyBody,
+  linearKeyResultSchema,
+  linearKeySchema,
   memoryDigestSchema,
   memoryForgetBody,
   memoryForgetChallengeBody,
@@ -98,6 +101,7 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
@@ -137,6 +141,8 @@ export interface ApiRoute {
   readonly path: string;
   readonly summary: string;
   readonly body?: z.ZodType;
+  /** What a body that does not fit `body` is refused with, in place of the schema's own messages: for a body with a secret, which they could repeat. */
+  readonly bodyRefusal?: string;
   readonly query?: Readonly<Record<string, string>>;
   /** The names in `query` a request must give; the handler refuses one without them. */
   readonly requiredQuery?: readonly string[];
@@ -179,7 +185,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postRoleSet", method: "POST", path: "/roles", summary: "Set a role's model, effort, auto-compact percentage or Remote Control", body: roleSetBody, response: roleSetResult, remote: "local-only" },
   { id: "postPromptChallenge", method: "POST", path: "/roles/prompt/challenge", summary: "Passkey options to sign one change of a role's prompt additions", body: promptChallengeBody, response: webauthnOptionsSchema, remote: "local-always" },
   { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only", remoteNote: PHONE_SIGNED },
-  { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch the tracked branch now", body: emptyBody, response: updatesSchema, remote: "local-only" },
+  { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch what updates follow now: the tracked branch, and with `updates.channel` on `release` also the release tags", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
   { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode, a ticket's priority or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign, or approving a ticket's merge", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
   { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page or `klyro remote enroll`, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
@@ -216,7 +222,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
-  // ---- admin: Health, Improve, Memory, Activity, and the config rows, Config file, Passkey and Remote access sections of Settings; local-only or local-always ----
+  // ---- admin: Health, Improve, Memory, Activity, and the config rows, the config file, Passkey and Remote access of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getHealthJobs", method: "GET", path: "/health/jobs", summary: "The last `klyro install` or `uninstall` the page started, and its output", response: jobsRunSchema, remote: "local-only" },
@@ -276,6 +282,14 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: activityViewSchema,
     remote: "local-only",
   },
+  {
+    id: "getSettingsHistory",
+    method: "GET",
+    path: "/admin/settings-history",
+    summary: "What each recent change of a setting did, with its value before and after where the log holds them: the newest 1000 lines of settings.log, newest first",
+    response: settingsHistorySchema,
+    remote: "local-only",
+  },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
@@ -285,6 +299,17 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postDevices", method: "POST", path: "/admin/devices", summary: "Revoke one device or one approved OAuth client, confirm a new one so that the Inbox stops showing it, sign out everywhere, or register the mobile app's signing key, and answer the new lists; signed once a passkey is registered, and a key needs one registered first; 409 for a device or a client that is not there, for a new device that may not confirm, and for a key that cannot be registered", body: devicesBody, response: devicesSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postPasskeyReplace", method: "POST", path: "/admin/passkey/replace", summary: "Options to register a new passkey in place of the current one, which signs this first", body: signedBody, response: passkeyReplaceResult, remote: "local-always" },
   { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-always" },
+  { id: "getLinearKey", method: "GET", path: "/admin/linear-key", summary: "Whether a usable Linear API key is set or what is wrong with its file, the tracker, and the registered Linear tracks; never the key", response: linearKeySchema, remote: "local-always" },
+  {
+    id: "postLinearKey",
+    method: "POST",
+    path: "/admin/linear-key",
+    summary: "Set or remove the Linear API key (`klyro linear key`); needs a passkey registered first and its signature, for a key over the key's SHA-256",
+    body: linearKeyBody,
+    bodyRefusal: "the body is not a change of the Linear API key; nothing was changed",
+    response: linearKeyResultSchema,
+    remote: "local-always",
+  },
 ];
 
 /** The routes each page answers without a session while sign-in is on: signing in, and registering a passkey. */

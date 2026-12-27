@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { oauthRequestSchema } from "../src/web/schemas.js";
-import type { DecisionsResponse, NowView } from "../src/web/shared.js";
+import type { DecisionsResponse, NowView, TrackNamesView } from "../src/web/shared.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
 interface Failure {
@@ -33,6 +33,12 @@ interface ListDetailState {
   readonly focus: string;
   readonly chosen: string | null;
 }
+interface TabBox {
+  readonly name: string;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+}
 interface CheckModule {
   matchKnownIssues(failures: readonly Failure[], known: readonly KnownIssue[]): { fresh: Failure[]; allowed: number; matched: Set<KnownIssue> };
   staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[];
@@ -41,6 +47,7 @@ interface CheckModule {
   viewAddress(view: string): string;
   viewOrigin(view: string): string;
   apiAnswer(view: string, method: string, path: string): { status: number; body?: unknown; error?: string };
+  movedTabs(before: readonly TabBox[], after: readonly TabBox[]): Array<{ selector: string; detail: string }>;
   listDetailMismatch(state: ListDetailState, wanted: Partial<ListDetailState>): string[];
   sizeProblems(controls: ReadonlyArray<{ kind: string; selector: string; height: number }>, token: string): Array<{ selector: string; detail: string }>;
 }
@@ -165,7 +172,10 @@ describe("webcheck's API answers", () => {
     const own = ["/api/now", "/api/tracks/names", "/api/shipped"];
     for (const [path, body] of Object.entries(FIXTURES).filter(([p]) => !own.includes(p))) expect(check.apiAnswer("/board", "GET", path), path).toEqual({ status: 200, body });
     const { tracks, needsYou } = check.apiAnswer("/board", "GET", "/api/now").body as NowView;
-    expect(tracks.map((t) => [t.fresh, t.error !== undefined, Object.values(t.columns).flat().length > 0])).toEqual([[true, false, true], [false, true, false], [false, false, true]]);
+    expect(tracks.map((t) => [t.fresh, t.error !== undefined, Object.values(t.columns).flat().length > 0])).toEqual([[true, false, true], [false, true, false], [false, false, true], [true, false, false], [true, false, true]]);
+    expect(tracks.map((t) => t.paused)).toEqual([false, false, true, false, false]);
+    const { names } = check.apiAnswer("/board", "GET", "/api/tracks/names").body as TrackNamesView;
+    expect(tracks.filter((t) => !names.some((n) => n.ref === t.ref))).toEqual([]);
     expect(tracks[0]?.columns.working.length).toBeGreaterThan(5);
     expect(tracks[0]?.columns.ready.some((c) => c.blocked)).toBe(true);
     expect(tracks[0]?.columns.held.map((c) => needsYou.some((n) => n.ticket === c.ref))).toEqual([true, false]);
@@ -384,5 +394,23 @@ describe("webcheck's list-detail", () => {
       "Close does not show",
       "design-item in the address is missing, not a",
     ]);
+  });
+});
+
+describe("webcheck's tabs", () => {
+  const tab = (name: string, left: number, top = 100, width = 80): TabBox => ({ name, left, top, width });
+  const before = [tab("Health", 0), tab("Updates", 86)];
+
+  it("pass tabs that stay within 1px, and name each that moved, sank or grew", () => {
+    expect(check.movedTabs(before, [tab("Health", 1), tab("Updates", 85, 101, 81)])).toEqual([]);
+    expect(check.movedTabs(before, [tab("Health", 0, 100, 82), tab("Updates", 88, 98)])).toEqual([
+      { selector: 'tab "Health"', detail: "moved: width 82px, not 80px" },
+      { selector: 'tab "Updates"', detail: "moved: left 88px, not 86px" },
+      { selector: 'tab "Updates"', detail: "moved: top 98px, not 100px" },
+    ]);
+  });
+
+  it("name a tab that is gone", () => {
+    expect(check.movedTabs(before, before.slice(1))).toEqual([{ selector: "tabs", detail: "moved: 1 tabs, not the 2 of before" }]);
   });
 });

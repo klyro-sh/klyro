@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { KlyroEvent, NewEvent } from "../src/events/bus.js";
 import type { Runner, RunOptions } from "../src/exec.js";
+import { FindingStore } from "../src/findings.js";
 import { Janitor, type JanitorDeps } from "../src/janitor/janitor.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { openChecked } from "../src/quality/checked.js";
@@ -311,6 +312,7 @@ async function setup(options: SetupOptions = {}) {
       },
       read: async () => options.events ?? [],
     },
+    findings: new FindingStore({ stateDir, clock }),
   };
   return { stateDir, world, janitor: new Janitor(deps) };
 }

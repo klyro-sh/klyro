@@ -491,7 +491,7 @@ const originSchema = z.object({
   state: z.enum(["open", "closed"]),
   merged: z.boolean(),
   user: z.object({ login: z.string().min(1) }),
-  head: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number() }).nullable() }),
+  head: z.object({ ref: z.string().min(1), sha: z.string().min(1), repo: z.object({ id: z.number() }).nullable() }),
   base: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number(), default_branch: z.string().min(1) }) }),
   labels: z.array(z.object({ name: z.string() })),
 });
@@ -513,6 +513,7 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Pro
     author: user.login,
     head: head.repo === null ? "gone" : head.repo.id === base.repo.id ? "own" : "fork",
     headRef: head.ref,
+    headSha: head.sha,
     baseRef: base.ref,
     defaultBranch: base.repo.default_branch,
     triageMark: hasLabel(labelNames(labels), TRIAGE_SPEC),

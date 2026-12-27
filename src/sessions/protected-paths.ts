@@ -38,6 +38,7 @@ export const CREDENTIAL_PATHS: readonly string[] = [
   "~/.pypirc",
   "~/.vault-token",
   "~/.terraform.d/credentials.tfrc.json",
+  "~/Library/Keychains",
   ...RUNTIME_CREDENTIAL_PATHS,
 ];
 

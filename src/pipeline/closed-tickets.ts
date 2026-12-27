@@ -28,16 +28,29 @@ export function settleClosed(ticket: Ticket, known: TicketRecord | undefined, ru
   known.closed = true;
 }
 
+/** What the clerk knows of the events it sent, before it reads the track's log. */
+export interface SentEvents {
+  /** Whether an event was sent, or waits to be, under this key. */
+  readonly keyTaken: (key: string) => boolean;
+  /** The events that wait to be written to the log. */
+  readonly queued: ReadonlyArray<{ readonly type?: unknown; readonly ticket?: unknown; readonly pr?: unknown }>;
+}
+
 /**
- * The key the `merged` event of `pr` is sent once under, or undefined when
- * `events`, the track's log, already has it: a crash can lose the state that
- * says it was sent, and such a ticket is read once more after it closed.
+ * The key the `merged` event of `pr` is sent once under, or undefined when the
+ * event is queued or in `events`, the track's log. The log is read at most once,
+ * and not at all for the first ticket of a tracker that keeps the last status.
  */
-export async function mergedEventKey(ticket: Ticket, pr: string, events: () => Promise<readonly KlyroEvent[]>): Promise<string | undefined> {
+export async function mergedEventKey(ticket: Ticket, pr: string, events: () => Promise<readonly KlyroEvent[]>, sent: SentEvents): Promise<string | undefined> {
   const key = `merged:${pr.toLowerCase()}`;
-  if (traitsFor(ticket.ref.provider).keepsLastStatus) return key;
+  const { keepsLastStatus } = traitsFor(ticket.ref.provider);
+  if (keepsLastStatus && !sent.keyTaken(key)) return key;
   const t = formatTicketRef(ticket.ref);
-  if ((await events()).some((e) => e.type === "merged" && e.ticket === t && e.pr === pr)) return undefined;
-  // A pull request merged by hand can close several of them, and each gets its event.
+  const tells = (e: SentEvents["queued"][number]) => e.type === "merged" && e.ticket === t && e.pr === pr;
+  if (sent.queued.some(tells)) return undefined;
+  // No later run follows a done ticket of a tracker that keeps the last status, so there an event told twice is better than one lost.
+  const log = await (keepsLastStatus ? events().catch(() => []) : events());
+  if (log.some(tells)) return undefined;
+  // A pull request merged by hand can close several tickets, and each gets its event.
   return `${key}:${t.toLowerCase()}`;
 }

@@ -7,6 +7,7 @@ import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { configRuntimeOf, helperAgentChoices, READ_ONLY_HELPERS, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { RoleError } from "./role-error.js";
 import { resolveRuntime, roleRuntime } from "./runtimes/index.js";
+import { BLIND_PICK } from "./web/shared-role-help.js";
 import { additionsBlock, effectivePrompt, type RoleView, type RolesView } from "./web/shared.js";
 
 export { additionsBlock, effectivePrompt };
@@ -72,6 +73,7 @@ export async function roleNames(pluginDir: string): Promise<string[]> {
 /** Refuses a name that is not a session role or a shipped helper agent, so it never reaches a path. */
 export async function checkRole(pluginDir: string, role: string): Promise<void> {
   if (role === SMALL_WORKER) throw new RoleError(`${SMALL_WORKER} uses the worker's prompt; use worker`);
+  if (role === BLIND_PICK) throw new RoleError(`${BLIND_PICK} takes no prompt additions; set its model and runtime with \`klyro config set inbox.blindPickModel <model>\` and \`klyro config set inbox.blindPickRuntime <id>\``);
   const names = await roleNames(pluginDir);
   if (!names.includes(role)) throw new RoleError(`"${role}" is not a role; roles are ${names.join(", ")}`);
 }

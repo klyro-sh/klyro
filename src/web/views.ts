@@ -31,6 +31,7 @@ import { namedTracks } from "../tracks/names.js";
 import { keptTicketTitles, type TrackService, type TrackView } from "../tracks/service.js";
 import {
   activityText,
+  CLERK_TICK_MINUTES,
   type DecisionSetting,
   duration,
   type HealthItem,
@@ -164,7 +165,7 @@ export class WebViews {
 
   private async read(mode: ReadMode): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holdsRead, pulls, runs] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead, pulls, runs, jobs] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, mode))),
       this.listSessions(),
       this.readChecks(mode).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
@@ -172,6 +173,7 @@ export class WebViews {
       this.mergeHolds(),
       this.relatedPulls(entries),
       this.ciRunLinks(),
+      this.jobMinutes(),
     ]);
     const holds = holdsRead.map;
     // Read after the boards, so a track read just now gives its name too.
@@ -319,7 +321,18 @@ export class WebViews {
       sessions: withSessionRelated(sessions.rows, pulls),
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
+      ...(jobs !== undefined ? { jobs } : {}),
     };
+  }
+
+  /** How often the runner and the clerk run; undefined when the config cannot be read, which must fail neither the board nor the count. */
+  private async jobMinutes(): Promise<NowView["jobs"]> {
+    try {
+      const { runner } = await this.deps.config();
+      return { runnerMinutes: runner.intervalMinutes, clerkMinutes: CLERK_TICK_MINUTES };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Each registered track's name, the one `klyro track list` prints. It calls no GitHub. */
@@ -1052,8 +1065,9 @@ export function findingLink(id: string): RelatedLink {
   return link("finding", id, `/system?tab=improve&finding=${encodeURIComponent(id)}`);
 }
 
-/** A finding's links: its row, and an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */
-export function findingRelated(id: string, promotion: { readonly track: string; readonly issue?: string | undefined } | undefined): RelatedLink[] {
+/** A finding's links: its row, and the ticket that took it in, or an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */
+export function findingRelated(id: string, promotion: { readonly track: string; readonly issue?: string | undefined } | undefined, taken?: string): RelatedLink[] {
+  if (taken !== undefined) return [findingLink(id), refLink("ticket", taken, "Ticket")];
   if (promotion === undefined) return [findingLink(id), { kind: "ticket", label: "Ticket", missing: "not promoted" }];
   return [
     findingLink(id),
@@ -1063,12 +1077,12 @@ export function findingRelated(id: string, promotion: { readonly track: string; 
 }
 
 /** A title that came from a read, or undefined when it is no text or blank. */
-function titleText(title: unknown): string | undefined {
+export function titleText(title: unknown): string | undefined {
   return typeof title === "string" && title.trim() !== "" ? title : undefined;
 }
 
 /** A track's or ticket's ref in canonical lowercase form, or undefined when it does not parse. */
-function refKey(ref: string): string | undefined {
+export function refKey(ref: string): string | undefined {
   try {
     return formatTicketRef(parseTicketRef(ref)).toLowerCase();
   } catch {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionHost, type ActionSpec, useActions } from "./action-dialog";
 import { specs } from "./action-specs";
 import { Jobs } from "./views/now/Jobs";
+import { fill, optionsOf } from "./test-select";
 
 let posts: Array<{ path: string; body: unknown }> = [];
 let answers: Record<string, unknown> = {};
@@ -50,7 +51,7 @@ async function open(spec: ActionSpec) {
     dialog,
     button,
     press: (name: string) => act(async () => fireEvent.click(button(name))),
-    type: (label: string, value: string) => fireEvent.change(dialog.getByLabelText(label), { target: { value } }),
+    type: (label: string, value: string) => fill(dialog.getByLabelText(label), value),
     runs: () => dialog.getByText(/^Runs:/).textContent,
   };
 }
@@ -85,8 +86,8 @@ describe("the fields of the action dialog", () => {
 
   it("takes a choice, and waits for one while none is picked", async () => {
     const d = await open(specs.setStatus("o/r#2"));
-    const select = d.dialog.getByLabelText<HTMLSelectElement>("Status");
-    expect([select.options[0]?.textContent, select.options[1]?.textContent, d.button("Set status").disabled]).toEqual(["Choose…", select.options[1]?.value, true]);
+    const options = optionsOf(d.dialog.getByLabelText("Status"));
+    expect([options[0]?.label, options[1]?.label, d.button("Set status").disabled]).toEqual(["Choose…", options[1]?.value, true]);
     d.type("Status", "held");
     expect(d.runs()).toBe("Runs: klyro ticket status o/r#2 held");
     await d.press("Set status");
@@ -109,7 +110,7 @@ describe("the fields of the action dialog", () => {
     const d = await open(specs.stop("w-1", true));
     fireEvent.click(d.dialog.getByLabelText("Keep the worktree and branch for a later start"));
     expect(d.runs()).toBe("Runs: klyro session stop w-1 --keep-worktree");
-    await d.press("Stop");
+    await d.press("Stop session");
     expect(posts.map((p) => p.body)).toEqual([{ session: "w-1", keepWorktree: true, force: false }]);
   });
 });
@@ -127,10 +128,10 @@ describe("the action dialog", () => {
     answers["/api/jobs/clerk"] = { command: "klyro clerk --dry-run", text: "What it would do.", lines: ["would merge o/r#2"] };
     render(
       <ActionHost remote={false}>
-        <Jobs />
+        <Jobs jobs={undefined} />
       </ActionHost>,
     );
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Run clerk" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check and merge pull requests" })));
     const dialog = screen.getByRole("dialog");
     expect(document.activeElement).toBe(within(dialog).getAllByRole("button")[0]);
     expect(within(dialog).getByLabelText("Preview").textContent).toContain("would merge o/r#2");

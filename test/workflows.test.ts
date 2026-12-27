@@ -15,7 +15,7 @@ import { readYamlSubset, scalar, type YamlMap, type YamlNode, YamlSubsetError } 
 // The rules
 // ---------------------------------------------------------------------------
 
-/** The events the zuke-build/zuke action lets pass a `ref` (its action.yml:98-112). */
+/** The events the zuke-build/zuke action lets pass a `ref` (its action.yml:106-120). */
 const SAFE_EVENTS = new Set(["pull_request", "push", "merge_group", "workflow_dispatch", "schedule", "release"]);
 
 /**
@@ -32,7 +32,43 @@ const WRITE_ALLOWLIST: Record<string, Record<string, readonly string[]>> = {
   "scorecard.yml": { analysis: ["id-token"] },
   // Files the issue for a failed main; it runs on a push to main only.
   "ci.yml": { reportFailure: ["issues"] },
+  // Publishes a release and its signed provenance; rule (g) keeps the repository's code out of it.
+  "release.yml": { publish: ["contents", "id-token", "attestations"] },
 };
+
+/** The action that hands a workflow's files from one job to another. */
+const DOWNLOAD_ARTIFACT = "actions/download-artifact";
+
+/** The inputs that make it take files of another run or repository. */
+const OTHER_RUN_INPUTS = new Set(["run-id", "github-token", "repository"]);
+
+/** The scopes with which a job can change what the project publishes: rule (g) applies to a job that may write one. */
+const PUBLISHING_SCOPES = ["contents", "attestations"];
+
+/** The only actions a publishing job may use: neither brings the repository into the job. */
+const PUBLISHING_ACTIONS = new Set([DOWNLOAD_ARTIFACT, "actions/attest"]);
+
+/** The only commands a script of a publishing job may call, beside its own functions: `gh`, `cp` and the shell's own. */
+const PUBLISHING_COMMANDS = new Set(["gh api", "gh release", "cp", "echo", "printf", "[", "set", "local", "exit"]);
+
+/** The only variables a step of a publishing job may set: another, such as BASH_ENV, can make it run other code. */
+const PUBLISHING_VARIABLES = new Set(["GH_TOKEN", "TAG_OBJECT", "BUNDLE"]);
+
+/**
+ * What a script of a publishing job may not hold, wherever it stands: the files
+ * with which a step sets variables, the search path or outputs of later steps,
+ * an expression, whose value would be read as shell text, and an assignment to
+ * a variable in capitals, such as PATH.
+ */
+const PUBLISHING_REFUSED = [
+  /GITHUB_(?:ENV|PATH|OUTPUT)/g,
+  /\$\{\{/g,
+  /(?<![\w$])[A-Z_][A-Z0-9_]*\+?=/g,
+  /\bprintf\s+-v/g,
+];
+
+/** Words before a command that are not its name. */
+const SHELL_KEYWORDS = new Set(["if", "then", "elif", "else", "fi", "!", "{", "}"]);
 
 /** The action rule (f) applies to. */
 const SCORECARD_ACTION = "ossf/scorecard-action";
@@ -102,6 +138,136 @@ function actionName(step: YamlMap): string | undefined {
 function stepsOf(job: YamlMap): YamlMap[] {
   const steps = job.entries.get("steps");
   return steps?.kind === "seq" ? steps.items.flatMap((s) => (s.kind === "map" ? [s] : [])) : [];
+}
+
+/** Whether a step uses `action`, in any case, as GitHub reads the name. */
+function usesAction(step: YamlMap, action: string): boolean {
+  const name = actionName(step)?.toLowerCase();
+  return name === action || (name?.startsWith(`${action}/`) ?? false);
+}
+
+/** Whether the workflow starts on a push of tags and on nothing else. */
+function onlyOnTags(on: YamlNode | undefined): boolean {
+  const triggers = asMap(on)?.entries;
+  const push = asMap(triggers?.get("push"))?.entries;
+  return triggers?.size === 1 && push?.size === 1 && push.has("tags");
+}
+
+/**
+ * An artifact may hold what a pull request's code wrote. So only a workflow
+ * that starts on a push of tags takes one, and only from its own run.
+ */
+function checkDownload(at: string, step: YamlMap, on: YamlNode | undefined, errors: string[]): void {
+  if (!usesAction(step, DOWNLOAD_ARTIFACT)) return;
+  if (!onlyOnTags(on)) errors.push(`${at}: uses ${DOWNLOAD_ARTIFACT} in a workflow that starts on more than a push of tags`);
+  for (const input of asMap(step.entries.get("with"))?.entries.keys() ?? []) {
+    if (OTHER_RUN_INPUTS.has(input.toLowerCase())) errors.push(`${at}: ${DOWNLOAD_ARTIFACT} has "${input}", which takes files of another run`);
+  }
+}
+
+/**
+ * The first word of every command in a shell script, those in `$(...)` too,
+ * without the functions the script defines. A quoted part of a word reads as
+ * `""`, so a command named by a string or a variable is never an allowed one.
+ * `gh` comes with its subcommand, and a redirection to a file as `>`.
+ * It reads the plain scripts the workflows have and is no shell parser: what
+ * it does not know, such as a backtick, a comment or a `case`, comes out as a command
+ * that no list allows.
+ */
+function commandsIn(script: string): string[] {
+  const own = new Set<string>();
+  const text = script
+    .replace(/\\\n/g, " ")
+    .replace(/\d?>&\d/g, " ")
+    .replace(/^[ \t]*(\w+)\(\) \{$/gm, (_, name: string) => {
+      own.add(name);
+      return "";
+    });
+  const commands: string[] = [];
+  /** The commands being read, the innermost last; `quoted` while inside its double quotes. */
+  const open = [{ words: "", quoted: false }];
+  const end = (words: string): void => {
+    const all = words.split(/\s+/).filter((word) => word !== "");
+    const at = all.findIndex((word) => !SHELL_KEYWORDS.has(word) && !/^\w+=/.test(word));
+    const name = all[at];
+    if (name !== undefined && !own.has(name)) commands.push(name === "gh" ? `gh ${all[at + 1] ?? ""}` : name);
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] ?? "";
+    const current = open.at(-1) ?? { words: "", quoted: false };
+    if (c === "$" && text[i + 1] === "(") {
+      open.push({ words: "", quoted: false });
+      i++;
+    } else if (c === "\\") {
+      if (!current.quoted) current.words += text.slice(i, i + 2);
+      i++;
+    } else if (c === '"') {
+      if (!current.quoted) current.words += '""';
+      current.quoted = !current.quoted;
+    } else if (c === "`") {
+      commands.push(c);
+    } else if (current.quoted) {
+      continue;
+    } else if (c === "#" && /(?:^|\s)$/.test(current.words)) {
+      // A comment, whose quotes are text: refused, and not read any further.
+      commands.push(c);
+      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
+    } else if (c === "'") {
+      const close = text.indexOf("'", i + 1);
+      if (close === -1) commands.push("an unclosed quote");
+      current.words += '""';
+      i = close === -1 ? text.length : close;
+    } else if (c === ">") {
+      commands.push(c);
+      current.words += " ";
+    } else if (";&|()\n".includes(c)) {
+      end(current.words);
+      current.words = "";
+      if (c === ")" && open.length > 1) open.pop();
+    } else {
+      current.words += c;
+    }
+  }
+  for (const { words, quoted } of open) {
+    if (quoted) commands.push("an unclosed quote");
+    end(words);
+  }
+  return [...new Set(commands)];
+}
+
+/** (g): a job that can change what the project publishes has no checkout and runs no code of the repository or of a package. */
+function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: string[]): void {
+  const permissions = asMap(job.entries.get("permissions"));
+  const scope = PUBLISHING_SCOPES.find((s) => scalarValue(permissions?.entries.get(s)) === "write");
+  if (scope === undefined) return;
+  // Each can bring other code into every step: another shell, an image, or a variable such as BASH_ENV.
+  for (const key of ["defaults", "env"]) {
+    if (root.entries.has(key)) errors.push(`${where}: (g) a job with ${scope}: write is in a workflow with ${key}`);
+  }
+  for (const key of ["defaults", "env", "container", "services"]) {
+    if (job.entries.has(key)) errors.push(`${where}: (g) a job with ${scope}: write has ${key}`);
+  }
+  if (job.entries.has("uses")) errors.push(`${where}: (g) a job with ${scope}: write calls another workflow`);
+  stepsOf(job).forEach((step, index) => {
+    const at = `${where} step ${index + 1}`;
+    const action = actionName(step)?.toLowerCase();
+    if (action !== undefined && !PUBLISHING_ACTIONS.has(action)) errors.push(`${at}: (g) a job with ${scope}: write uses ${action}`);
+    const script = scalarValue(step.entries.get("run")) ?? "";
+    for (const command of commandsIn(script)) {
+      if (!PUBLISHING_COMMANDS.has(command)) errors.push(`${at}: (g) a job with ${scope}: write runs ${command}`);
+    }
+    for (const text of new Set(PUBLISHING_REFUSED.flatMap((refused) => script.match(refused) ?? []))) {
+      errors.push(`${at}: (g) a job with ${scope}: write has ${text} in a script`);
+    }
+    if (step.entries.has("env") && asMap(step.entries.get("env")) === undefined) {
+      errors.push(`${at}: (g) a job with ${scope}: write has an env that is not a map`);
+    }
+    for (const name of asMap(step.entries.get("env"))?.entries.keys() ?? []) {
+      if (!PUBLISHING_VARIABLES.has(name)) errors.push(`${at}: (g) a job with ${scope}: write sets ${name}`);
+    }
+    const shell = scalarValue(step.entries.get("shell")) ?? "bash";
+    if (shell !== "bash") errors.push(`${at}: (g) a job with ${scope}: write has the shell "${shell}"`);
+  });
 }
 
 /**
@@ -227,6 +393,8 @@ function checkWorkflow(file: string, text: string): string[] {
     if (permissions === undefined) errors.push(`${file}: ${where}: has no permissions block of its own`);
     else checkPermissions(file, where, name, permissions, errors);
 
+    checkPublishing(`${file}: ${where}`, root, job, errors);
+
     checkUses(file, where, job.entries.get("uses"), errors);
     const steps = job.entries.get("steps");
     const stepList = steps?.kind === "seq" ? steps.items : [];
@@ -243,6 +411,7 @@ function checkWorkflow(file: string, text: string): string[] {
         return;
       }
       checkUses(file, at, step.entries.get("uses"), errors);
+      checkDownload(`${file}: ${at}`, step, root.entries.get("on"), errors);
       if (untrusted.length > 0) {
         const on = untrusted.join(", ");
         if (asMap(step.entries.get("with"))?.entries.has("ref")) errors.push(`${file}: ${at}: passes a ref on ${on}`);
@@ -273,11 +442,18 @@ const workflowFiles = readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") ||
 
 describe("the repository's workflows", () => {
   it("finds every generated workflow", () => {
-    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml", "scorecard.yml", "website.yml"]));
+    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml", "release.yml", "scorecard.yml", "website.yml"]));
   });
 
   it.each(workflowFiles)("%s passes every rule", (file) => {
     expect(checkWorkflow(file, readFileSync(new URL(file, WORKFLOWS), "utf8"))).toEqual([]);
+  });
+
+  it("pins every use of the Zuke action to one version, the ZUKE constant below", () => {
+    // @zuke/core's default is older, and its harden-runner drops allowed hosts on some runners: a workflow that misses build.ts's own pin falls back to it.
+    const pins = workflowFiles.flatMap((file) => readFileSync(new URL(file, WORKFLOWS), "utf8").match(/zuke-build\/zuke@.*/g) ?? []);
+    expect(pins.length).toBeGreaterThan(0);
+    expect([...new Set(pins)]).toEqual([ZUKE]);
   });
 
   it("reads ai-review.yml as the audit describes it", () => {
@@ -288,7 +464,7 @@ describe("the repository's workflows", () => {
     const steps = asMap(jobs?.entries.get("review"))?.entries.get("steps");
     const first = steps?.kind === "seq" ? asMap(steps.items[0]) : undefined;
     expect(first?.entries.get("uses")).toEqual(
-      scalar("zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f", "v1.0.1"),
+      scalar("zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6", "v1.0.13"),
     );
     expect(asMap(first?.entries.get("with"))?.entries.has("ref")).toBe(false);
   });
@@ -442,7 +618,6 @@ describe("the repository's workflows", () => {
           const where = `${file} job ${name}`;
           const uses = scalarValue(step.entries.get("uses")) ?? "";
           const run = scalarValue(step.entries.get("run")) ?? "";
-          expect(uses.startsWith("actions/download-artifact@"), where).toBe(false);
           expect(run, where).not.toContain("gh run download");
           expect(run, where).not.toContain("/actions/artifacts");
           if (privileged) expect(uses.startsWith("actions/github-script@"), where).toBe(false);
@@ -472,8 +647,8 @@ describe("the repository's workflows", () => {
 // One bad input per rule
 // ---------------------------------------------------------------------------
 
-const SHA = "7a62523bb4569e4d90e972dee74bf9cf09cd436f";
-const ZUKE = `zuke-build/zuke@${SHA} # v1.0.1`;
+const SHA = "56412809d64582a6eaf4722ba54a35785a9808f6";
+const ZUKE = `zuke-build/zuke@${SHA} # v1.0.13`;
 
 /** A workflow with one job `build`, its trigger written as `on`, its steps as `steps`. */
 function workflow(on: string, steps: string, jobExtra = "      permissions:\n        contents: read\n"): string {
@@ -495,6 +670,7 @@ function workflow(on: string, steps: string, jobExtra = "      permissions:\n   
 }
 
 const PUSH = "\n  push:\n    branches:\n      - main";
+const TAGS = "\n  push:\n    tags:\n      - v*";
 
 describe("rule (a): every action is pinned to a commit with its version", () => {
   it("passes a pinned action and a local one", () => {
@@ -545,7 +721,10 @@ describe("rule (c): write grants stay inside the allowlist", () => {
 
   it("refuses contents: write on any job, even an allowlisted one", () => {
     const text = workflow(PUSH, `      - uses: ${ZUKE}`, grant("        contents: write")).replace("  build:", "  review:");
-    expect(checkWorkflow("ai-review.yml", text)).toEqual(['ai-review.yml: job review: grants "contents: write" outside the allowlist']);
+    expect(checkWorkflow("ai-review.yml", text)).toEqual([
+      'ai-review.yml: job review: grants "contents: write" outside the allowlist',
+      "ai-review.yml: job review step 1: (g) a job with contents: write uses zuke-build/zuke",
+    ]);
   });
 
   it("refuses issues: write on review", () => {
@@ -564,6 +743,11 @@ describe("rule (c): write grants stay inside the allowlist", () => {
     expect(checkWorkflow("ci.yml", text.replace("  build:", "  analysis:"))).toEqual([
       'ci.yml: job analysis: grants "id-token: write" outside the allowlist',
     ]);
+  });
+
+  it("refuses contents: write on release.yml's build job", () => {
+    const text = workflow(TAGS, "      - run: echo hi", grant("        contents: write"));
+    expect(checkWorkflow("release.yml", text)).toEqual(['release.yml: job build: grants "contents: write" outside the allowlist']);
   });
 
   it("refuses pull-requests: write on a job in a new workflow", () => {
@@ -740,6 +924,128 @@ describe("rule (f): a Scorecard job runs the Scorecard alone", () => {
     expect(checkWorkflow("scorecard.yml", `${scorecard(good)}\n${second}\n`)).toEqual([
       'scorecard.yml: job other: grants "id-token: write" outside the allowlist',
       "scorecard.yml: job other: (f) holds id-token: write beside a Scorecard job",
+    ]);
+  });
+});
+
+describe("rule (g): a job that publishes runs no code of the repository", () => {
+  const publish = (scope: string, steps: string): string =>
+    workflow(TAGS, steps, `      permissions:\n        ${scope}: write\n`).replace("  build:", "  publish:");
+
+  it("passes a job that only calls gh", () => {
+    expect(checkWorkflow("release.yml", publish("contents", '      - run: gh release view "$GITHUB_REF_NAME"'))).toEqual([]);
+  });
+
+  it("passes the name of a runner in a text", () => {
+    expect(checkWorkflow("release.yml", publish("contents", "      - run: echo \"node not found\" 'npm; npx' >&2"))).toEqual([]);
+  });
+
+  describe.each(["contents", "attestations"])("with %s: write", (scope) => {
+    it.each([
+      ["zuke-build/zuke", `uses: ${ZUKE}`, "uses zuke-build/zuke"],
+      ["actions/checkout", `uses: actions/checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
+      ["actions/checkout in capitals", `uses: Actions/Checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
+      ["another pinned action", `uses: actions/github-script@${SHA} # v8.0.0`, "uses actions/github-script"],
+      ["an action below an allowed one", `uses: actions/attest/x@${SHA} # v4.2.2`, "uses actions/attest/x"],
+      ["a local action", "uses: ./.github/actions/x", "uses ./.github/actions/x"],
+      ["./zuke", "run: ./zuke releaseAssets", "runs ./zuke"],
+      ["npm", "run: echo hi && npm ci", "runs npm"],
+      ["npx", "run: npx tsc", "runs npx"],
+      ["node", "run: node build.ts", "runs node"],
+      ["a script given to bash", "run: bash ./script.sh", "runs bash"],
+      ["another package runner", "run: gh release list | pnpm dlx x", "runs pnpm"],
+      ["a command in a substitution", `run: 'x="$(python3 "$(echo a)" b)"'`, "runs python3"],
+      ["a command after an assignment", "run: a=b make", "runs make"],
+      ["another subcommand of gh", "run: gh extension install x/y", "runs gh extension"],
+      ["gh with an option first", "run: gh --repo x/y api z", "runs gh --repo"],
+      ["GITHUB_ENV", `run: 'cp release/x "$GITHUB_ENV"'`, "has GITHUB_ENV in a script"],
+      ["GITHUB_PATH", `run: 'echo release >> "$GITHUB_PATH"'`, "runs >", "has GITHUB_PATH in a script"],
+      ["GITHUB_OUTPUT", `run: 'cp release/x "$GITHUB_OUTPUT"'`, "has GITHUB_OUTPUT in a script"],
+      ["a file written under another name", `run: 'echo x > "$BUNDLE"'`, "runs >"],
+      ["PATH set in the script", "run: PATH=release gh api x", "has PATH= in a script"],
+      ["PATH set by printf", "run: printf -v PATH release", "has printf -v in a script"],
+      ["an expression in the script", "run: gh api ${{ github.ref_name }}", "has ${{ in a script"],
+      ["a command in a condition", "run: if ! deno run x; then exit 1; fi", "runs deno"],
+      ["a command a variable names", "run: $TOOL x", "runs $TOOL"],
+      ["a command a string names", `run: '"$HOME/x" y'`, 'runs ""'],
+      ["a command in backticks", "run: echo `x`", "runs `"],
+      ["a comment, whatever it quotes", "run: |\n          gh api x # don't\n          npm ci", "runs #", "runs npm"],
+      ["an unclosed quote", `run: |\n          echo it's\n          npm ci`, "runs an unclosed quote"],
+      ["a variable that runs a file first", "run: gh api x\n        env:\n          BASH_ENV: x.sh", "sets BASH_ENV"],
+      ["variables from an expression", "run: gh api x\n        env: ${{ fromJSON(needs.build.outputs.vars) }}", "has an env that is not a map"],
+      ["another PATH", "run: gh api x\n        env:\n          PATH: ./bin", "sets PATH"],
+      ["a preloaded library", "run: gh api x\n        env:\n          LD_PRELOAD: ./x.so", "sets LD_PRELOAD"],
+      ["a variable on an action", `uses: actions/attest@${SHA} # v4.2.2\n        env:\n          NODE_OPTIONS: --require ./x.js`, "sets NODE_OPTIONS"],
+      ["another shell", 'run: gh api x\n        shell: "python {0}"', 'has the shell "python {0}"'],
+    ])("refuses %s", (_, step, ...problems) => {
+      expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual(
+        problems.map((problem) => `release.yml: job publish step 1: (g) a job with ${scope}: write ${problem}`),
+      );
+    });
+
+    it("passes the two actions release.yml uses", () => {
+      const steps = `      - uses: actions/download-artifact@${SHA} # v8.0.2\n      - uses: actions/attest@${SHA} # v4.2.2`;
+      expect(checkWorkflow("release.yml", publish(scope, steps))).toEqual([]);
+    });
+
+    it("refuses a docker:// action", () => {
+      expect(checkWorkflow("release.yml", publish(scope, "      - uses: docker://alpine"))).toContain(
+        `release.yml: job publish step 1: (g) a job with ${scope}: write uses docker://alpine`,
+      );
+    });
+
+    it("refuses a job that calls another workflow", () => {
+      const text = publish(scope, "      - run: echo hi").replace("    steps:\n      - run: echo hi", "    uses: ./.github/workflows/x.yml");
+      expect(checkWorkflow("release.yml", text)).toEqual([`release.yml: job publish: (g) a job with ${scope}: write calls another workflow`]);
+    });
+
+    it.each([
+      ["defaults", "run:", '  shell: "npx x {0}"'],
+      ["env", "BASH_ENV: x.sh"],
+      ["container", "image: node"],
+      ["services", "db:", "  image: postgres"],
+    ])("refuses %s on the job", (key, ...lines) => {
+      const block = [`    ${key}:`, ...lines.map((line) => `      ${line}`), "    steps:"].join("\n");
+      expect(checkWorkflow("release.yml", publish(scope, "      - run: echo hi").replace("    steps:", block))).toEqual([
+        `release.yml: job publish: (g) a job with ${scope}: write has ${key}`,
+      ]);
+    });
+
+    it.each([
+      ["defaults", "run:", '  shell: "npx x {0}"'],
+      ["env", "BASH_ENV: x.sh"],
+    ])("refuses %s on its workflow", (key, ...lines) => {
+      const block = [`${key}:`, ...lines.map((line) => `  ${line}`), "jobs:"].join("\n");
+      expect(checkWorkflow("release.yml", publish(scope, "      - run: echo hi").replace("jobs:", block))).toEqual([
+        `release.yml: job publish: (g) a job with ${scope}: write is in a workflow with ${key}`,
+      ]);
+    });
+  });
+});
+
+describe("the rule on actions/download-artifact", () => {
+  const download = (input = ""): string =>
+    `      - uses: actions/download-artifact@${SHA} # v8.0.2\n        with:\n          name: release\n${input}`;
+
+  it("passes files of the same run on a push of tags", () => {
+    expect(checkWorkflow("t.yml", workflow(TAGS, download()))).toEqual([]);
+  });
+
+  it.each([
+    ["pull_request", "\n  pull_request:"],
+    ["a push of branches", PUSH],
+    ["any push", " push"],
+    ["a push of tags and branches", `${TAGS}\n    branches:\n      - main`],
+    ["tags and another trigger", `${TAGS}\n  workflow_dispatch:`],
+  ])("refuses it on %s", (_, on) => {
+    expect(checkWorkflow("t.yml", workflow(on, download()))).toEqual([
+      "t.yml: job build step 1: uses actions/download-artifact in a workflow that starts on more than a push of tags",
+    ]);
+  });
+
+  it.each(["run-id", "github-token", "repository", "Run-ID"])("refuses %s on a push of tags", (input) => {
+    expect(checkWorkflow("t.yml", workflow(TAGS, download(`          ${input}: x\n`)))).toEqual([
+      `t.yml: job build step 1: actions/download-artifact has "${input}", which takes files of another run`,
     ]);
   });
 });

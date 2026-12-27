@@ -24,7 +24,7 @@ import type { SessionRecord } from "../sessions/registry.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
 import type { BriefReview } from "../tracks/service.js";
 import { parseReviewRecord } from "../tickets/review.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 export interface BriefIo extends CommandIo {
   /** Reads all of standard input; hooks get their JSON there. */
@@ -261,7 +261,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       if (input === undefined) return;
       const codex = options.runtime === "codex";
       // It writes the file of Claude Code's Bash tool; Codex's shell is set up by the session's settings file.
-      if (!codex && deps.env.KLYRO_SESSION) await prepareShell(deps.env);
+      if (!codex && deps.env.KLYRO_SESSION) await prepareShell(deps.env, deps.paths.stateDir);
       await note(input, "start", input.source !== undefined ? { source: input.source } : {});
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {

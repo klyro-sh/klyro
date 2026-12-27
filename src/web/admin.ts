@@ -3,7 +3,7 @@ import { open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { REMOTE_KEYS_NAME } from "../paths.js";
-import type { Clock } from "../clock.js";
+import { type Clock, DAY } from "../clock.js";
 import { publicKeyKind } from "../crypto/passkey-algorithm.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
@@ -11,8 +11,9 @@ import type { RuntimeKind } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { IdentityStore } from "../identity/store.js";
-import type { FindingStore, LoggedFinding } from "../findings.js";
+import { type FindingStore, isClosed, type LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
+import type { LinearKey, LinearKeyChange } from "../linear/key.js";
 import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
@@ -32,6 +33,7 @@ import {
   type ConfigFieldType,
   type ConfigView,
   configChangeSigned,
+  EXPIRED_SHOWN_DAYS,
   type FindingRow,
   type FrictionRow,
   HEALTH_COMMANDS,
@@ -56,7 +58,10 @@ import {
 import type { StallFix } from "../pipeline/state.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { findingRelated } from "./views.js";
+import type { ReadCache } from "../tracker/tracker.js";
+import { keptTicketTitles } from "../tracks/service.js";
+import type { LinearKeyView } from "./shared-linear-key.js";
+import { findingRelated, refKey, titleText } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
 export type InProcessAction = Exclude<HealthAction, "install" | "uninstall">;
@@ -76,7 +81,7 @@ export interface AdminDeps {
    */
   readonly launch: (args: readonly string[], log: string) => Promise<void>;
   readonly friction: () => Promise<readonly FrictionEntry[]>;
-  /** The open findings, as `klyro finding list` reads them. */
+  /** The findings, as `klyro finding list` reads them. */
   readonly findings: Pick<FindingStore, "list">;
   /** The registered tracks, offered to promote a finding of their repo. No GitHub call. */
   readonly registry: Pick<TrackRegistry, "list">;
@@ -87,9 +92,13 @@ export interface AdminDeps {
   /** Removes what a removed remote passkey leaves: the devices it signed in, the clients it approved and their app signing keys; the two stores say what remains when a step fails. */
   readonly identity: Pick<IdentityStore, "removeForCredential" | "clients" | "appKeys">;
   readonly enrollment: Pick<EnrollmentStore, "issue">;
+  /** The owner's Linear API key: the service behind `klyro linear key`. */
+  readonly linearKey: Pick<LinearKey, "view" | "set" | "remove">;
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
   readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
+  /** The kept reads of the tracks, for the titles of the tickets in the fix log. No GitHub call. */
+  readonly cache: Pick<ReadCache, "peek">;
   /** The repo memory `klyro recall` and `klyro forget` use. */
   readonly memory: Pick<MemoryStore, "facts" | "retire" | "rule">;
 }
@@ -146,29 +155,45 @@ export class AdminService {
   async health(refresh: boolean): Promise<HealthView> {
     const checks = await this.deps.health(refresh);
     const { registered } = await this.passkey();
-    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, fixes: await this.stallFixes() };
+    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, ...(await this.stallFixes()) };
   }
 
-  /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first; none when the file cannot be read. */
-  private async stallFixes(): Promise<StallFixRow[]> {
+  /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first, with the titles kept reads have; none, and `fixesUnread`, when the file is there and cannot be opened. */
+  private async stallFixes(): Promise<Pick<HealthView, "fixes" | "fixesUnread">> {
     let fixes: readonly StallFix[];
     try {
       ({ stallFixes: fixes } = await this.deps.clerkState());
     } catch {
-      return [];
+      return { fixes: [], fixesUnread: true };
     }
-    return fixes
-      .slice(-STALL_FIX_ROWS)
-      .reverse()
-      .map((f) => ({
+    // One read of a track for all its entries. A failed one costs the titles, never the checks.
+    const kept = new Map<string, Promise<ReadonlyMap<string, string>>>();
+    const titleOf = async (f: StallFix): Promise<string | undefined> => {
+      const track = refKey(f.track);
+      const ticket = f.ticket === undefined ? undefined : refKey(f.ticket);
+      if (track === undefined || ticket === undefined) return undefined;
+      const titles = kept.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(f.track)).catch(() => new Map<string, string>());
+      kept.set(track, titles);
+      return titleText((await titles).get(ticket));
+    };
+    const row = async (f: StallFix): Promise<StallFixRow> => {
+      const title = await titleOf(f);
+      return {
         at: new Date(f.at).toISOString(),
         session: f.session,
         track: f.track,
         ...(f.ticket !== undefined ? { ticket: f.ticket } : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...(f.pr !== undefined ? { pr: f.pr } : {}),
+        ...(f.head !== undefined ? { head: f.head } : {}),
         cause: f.cause,
+        action: f.action,
         what: f.what,
         outcome: f.outcome,
-      }));
+        ...(f.count !== undefined ? { count: f.count } : {}),
+      };
+    };
+    return { fixes: await Promise.all(fixes.slice(-STALL_FIX_ROWS).reverse().map(row)) };
   }
 
   /** Runs one Health action; a failure is reported in its lines, not thrown. */
@@ -442,14 +467,15 @@ export class AdminService {
   }
 
   /**
-   * The open findings, each with the tracks Promote offers. An unreadable
+   * The open findings, each with the tracks Promote offers, and how many the
+   * janitor closed in the last 30 days. An unreadable
    * findings.json or tracks.json is reported, not thrown, so the rest of the
    * page still shows; findings.json's error wins when both fail.
    */
-  private async findings(): Promise<{ findings: FindingRow[]; findingsError?: string }> {
-    let open: LoggedFinding[];
+  private async findings(): Promise<Pick<ImproveView, "findings" | "findingsError" | "expired">> {
+    let all: LoggedFinding[];
     try {
-      open = await this.deps.findings.list();
+      all = await this.deps.findings.list({ all: true });
     } catch (error) {
       return { findings: [], findingsError: safeText(error instanceof Error ? error.message : String(error)) };
     }
@@ -460,8 +486,10 @@ export class AdminService {
     } catch (error) {
       findingsError = safeText(error instanceof Error ? error.message : String(error));
     }
-    const findings = open.map((f) => findingRow(f, tracks));
-    return { findings, ...(findingsError !== undefined ? { findingsError } : {}) };
+    const findings = all.filter((f) => !isClosed(f)).map((f) => findingRow(f, tracks));
+    const since = this.deps.clock.now() - EXPIRED_SHOWN_DAYS * DAY;
+    const count = all.filter((f) => f.expired !== undefined && Date.parse(f.expired.at) >= since).length;
+    return { findings, ...(findingsError !== undefined ? { findingsError } : {}), ...(count > 0 ? { expired: { count } } : {}) };
   }
 
   private async newestScorecard(): Promise<{ file: string; text: string } | undefined> {
@@ -514,6 +542,16 @@ export class AdminService {
     return { code, expires: new Date(expires).toISOString(), url: `${state.origin}/inbox` };
   }
 
+  /** Whether a usable Linear API key is set, the tracker and the registered Linear tracks; never the value. */
+  async linearKey(): Promise<LinearKeyView> {
+    return this.deps.linearKey.view();
+  }
+
+  /** Sets the Linear API key, or removes it without a value. */
+  async changeLinearKey(value: string | undefined, by: ChangeSource): Promise<LinearKeyChange> {
+    return value === undefined ? this.deps.linearKey.remove(by) : this.deps.linearKey.set(value, by);
+  }
+
   async removeRemoteKey(id: string): Promise<string[]> {
     const removed = await removeRemotePasskey(this.deps, id);
     if (removed === undefined) throw new Refusal(`no remote passkey matches ${id}`);
@@ -553,7 +591,7 @@ function findingRow(f: LoggedFinding, tracks: readonly string[] | undefined): Fi
     }
   };
   // A promotion with an issue can finish only on its own track: promote refuses any other.
-  const offered = tracks === undefined ? [] : unfinished?.issue !== undefined ? [safeText(unfinished.track)] : tracks.filter(ofRepo);
+  const offered = tracks === undefined || f.taken !== undefined ? [] : unfinished?.issue !== undefined ? [safeText(unfinished.track)] : tracks.filter(ofRepo);
   return {
     id: f.id,
     repo: safeText(f.repo),
@@ -564,8 +602,9 @@ function findingRow(f: LoggedFinding, tracks: readonly string[] | undefined): Fi
     firstSeen: f.seen[0]?.at ?? "",
     lastSeen: f.seen.at(-1)?.at ?? "",
     ...(unfinished !== undefined ? { promotion: { track: safeText(unfinished.track), ...(unfinished.issue !== undefined ? { issue: safeText(unfinished.issue) } : {}) } } : {}),
+    ...(f.taken !== undefined ? { taken: { ticket: safeText(f.taken.ticket) } } : {}),
     tracks: offered,
-    related: findingRelated(f.id, unfinished),
+    related: findingRelated(f.id, unfinished, f.taken?.ticket),
   };
 }
 

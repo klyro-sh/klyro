@@ -7,8 +7,12 @@ import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { changeUrl } from "./refs.js";
+import { fetchReleaseTags, type FetchResult } from "./release.js";
+import type { ReleaseDeps } from "./release-git.js";
+import { releaseSentence } from "./release-text.js";
+import { firstBlock, isClone, readRejectedTag, recordFetch, type Survey, surveyClone } from "./update-survey.js";
 import { readBuildStamp, short } from "./update.js";
-import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateStatus, UpdatesView } from "./web/shared.js";
+import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateChannel, UpdateStatus, UpdatesView, UpdateTargetView } from "./web/shared.js";
 
 export type { AutoUpdateView, UpdateStatus, UpdatesView };
 
@@ -75,7 +79,7 @@ export class UpdateRecorder {
     return this.writing;
   }
 
-  async finish(state: "succeeded" | "failed", details: { from?: string; to?: string; message?: string }): Promise<void> {
+  async finish(state: "succeeded" | "failed", details: { from?: string; to?: string; tag?: string; message?: string }): Promise<void> {
     await this.writing;
     this.status = { ...this.status, ...details, state, finishedAt: new Date(this.clock.now()).toISOString() };
     await this.save();
@@ -83,6 +87,49 @@ export class UpdateRecorder {
 
   private save(): Promise<void> {
     return writeFileAtomic(join(this.dir, UPDATE_FILES.status), `${JSON.stringify(this.status)}\n`);
+  }
+}
+
+/**
+ * An `UpdateRecorder` that starts later: until then the last run's status and
+ * output stay as they are, and the lines of this run are kept for its log.
+ */
+export class DeferredRecorder {
+  private readonly early: string[] = [];
+  private recorder: Promise<UpdateRecorder> | undefined;
+
+  constructor(
+    private readonly stateDir: string,
+    private readonly by: UpdateStatus["by"],
+    private readonly clock: Clock,
+  ) {}
+
+  /** Starts the record with the lines so far; a second call changes nothing. */
+  async start(): Promise<void> {
+    await this.started();
+  }
+
+  line(text: string): void {
+    if (this.recorder === undefined) this.early.push(text);
+    // A record that could not start is reported by `start` and `finish`.
+    else void this.recorder.then((recorder) => recorder.line(text)).catch(() => {});
+  }
+
+  /** Records how the run ended, and starts the record first when nothing has. */
+  async finish(...args: Parameters<UpdateRecorder["finish"]>): Promise<void> {
+    const recorder = await this.started();
+    await recorder.finish(...args);
+  }
+
+  private started(): Promise<UpdateRecorder> {
+    this.recorder ??= this.begin();
+    return this.recorder;
+  }
+
+  private async begin(): Promise<UpdateRecorder> {
+    const recorder = await UpdateRecorder.start(this.stateDir, this.by, this.clock);
+    await Promise.all(this.early.map((text) => recorder.line(text)));
+    return recorder;
   }
 }
 
@@ -155,6 +202,8 @@ export interface UpdatesDeps {
   readonly root: string;
   readonly stateDir: string;
   readonly run: Runner;
+  /** What an update follows (`updates.channel`), read afresh for each view. */
+  readonly channel: () => Promise<UpdateChannel>;
   /** Starts `argv` so it outlives this process and the job it runs in; its output is appended to `log`. */
   readonly launch: (argv: readonly string[], options: { readonly log: string }) => Promise<void>;
   /** The Node that runs Klyro. */
@@ -176,6 +225,14 @@ export class UpdateRefused extends Error {
 }
 
 const INSTALLED_SHOWN = 15;
+const GIT_TIMEOUT_MS = 30_000;
+const FETCH_TIMEOUT_MS = 60_000;
+
+/** One look at the clone: what the page shows, and what Klyro's own jobs decide by. */
+export interface Examined {
+  readonly view: UpdatesView;
+  readonly survey: Survey;
+}
 
 /** A changelog entry's link: its PR when `prUrl` is set, its commit for a direct push (no PR); none when origin is not GitHub's repo, for a PR without `prUrl`, or for an id or repo name GitHub would refuse. `access` is the code host whose commit page it links, GitHub's unless a caller names another. */
 export function changeRelated(entry: ChangeEntry, origin: { readonly owner: string; readonly repo: string } | undefined, access: RepoAccess = repoAccess.github): RelatedLink[] {
@@ -188,20 +245,60 @@ export function changeRelated(entry: ChangeEntry, origin: { readonly owner: stri
   }
 }
 
+/** The view for the page. There is none when the tracked branch itself cannot be read. */
+export function shownView({ view, survey }: Examined): UpdatesView {
+  if (survey.target?.kind === "unreadable") throw new Error(`could not read ${view.upstream ?? "the tracked branch"}: ${survey.target.reason}`);
+  return view;
+}
+
+function targetView(target: Extract<NonNullable<Survey["target"]>, { readonly kind: "target" }>): UpdateTargetView {
+  const { commit } = target;
+  return target.tag !== undefined ? { commit, tag: target.tag, principal: target.principal, fingerprint: target.fingerprint } : { commit };
+}
+
+function fetchKind({ rejectedTag, offline }: Extract<FetchResult, { readonly fetched: false }>): NonNullable<UpdatesView["fetchProblem"]>["kind"] {
+  if (rejectedTag !== undefined) return "rejected-tag";
+  return offline === true ? "offline" : "other";
+}
+
 /** What the Updates page reads and does. */
 export class UpdatesService {
   constructor(private readonly deps: UpdatesDeps) {}
 
+  /** What the page shows. It never fetches. */
   async view(): Promise<UpdatesView> {
+    return shownView(await this.examine(await this.deps.channel()));
+  }
+
+  /** Looks at the clone for `channel`, with the result of a fetch just made for that channel, if any. */
+  private async examine(channel: UpdateChannel, fetched?: FetchResult): Promise<Examined> {
     const git = (...args: string[]) => this.git(args);
     const update = await this.status();
     // A run the page asked for that never recorded itself left only what its process printed.
     const log = await readUpdateLog(this.deps.stateDir, 200, update?.state === "interrupted" && update.pid === 0 ? LAUNCH_LOG : UPDATE_FILES.log);
     const auto = (await this.deps.auto?.()) ?? AUTO_OFF;
-    const base = { available: [], installed: [], behind: 0, unlisted: 0, log, auto, ...(update !== undefined ? { update } : {}) };
-    const top = await git("rev-parse", "--show-toplevel");
-    if (top.code !== 0) return { ...base, blocked: `${this.deps.root} is not a git checkout; update it by hand` };
-    const commit = (await git("rev-parse", "HEAD")).stdout.trim();
+    const access = this.access(GIT_TIMEOUT_MS);
+    const survey = await surveyClone(access, {
+      channel,
+      ...(fetched !== undefined ? { fetch: async () => fetched } : {}),
+      recorded: () => readRejectedTag(access, updateDir(this.deps.stateDir)),
+    });
+    const blocked = firstBlock(survey);
+    const base = {
+      channel,
+      available: [],
+      installed: [],
+      behind: 0,
+      unlisted: 0,
+      log,
+      auto,
+      ...(update !== undefined ? { update } : {}),
+      ...(blocked !== undefined ? { blocked: blocked.message } : {}),
+      ...(fetched?.fetched === false ? { fetchFailed: true } : {}),
+      ...(channel === "release" && fetched?.fetched === false ? { fetchProblem: { kind: fetchKind(fetched), message: fetched.reason } } : {}),
+    };
+    const commit = survey.head;
+    if (commit === undefined) return { view: base, survey };
     const stamp = await readBuildStamp(this.deps.root);
     const origin = repoAccess.github.originRepo((await git("remote", "get-url", "origin")).stdout.trim());
     const prUrl = (pr: number): string | undefined => {
@@ -220,37 +317,39 @@ export class UpdatesService {
       });
     const installed = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range: "HEAD", limit: INSTALLED_SHOWN }).catch(() => []));
     const here = { ...base, commit, installed, ...(stamp !== undefined ? { built: stamp.commit } : {}) };
-    const upstream = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
-    if (upstream.code !== 0) return { ...here, blocked: "the checked-out branch tracks no remote branch; check out main" };
+    const { upstream, target } = survey;
+    if (upstream === undefined) return { view: here, survey };
     const fetchedAt = await this.fetchedAt();
-    const behind = Number((await git("rev-list", "--count", "--first-parent", "HEAD..@{u}")).stdout.trim()) || 0;
-    const ahead = Number((await git("rev-list", "--count", "@{u}..HEAD")).stdout.trim()) || 0;
-    const available = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range: "HEAD..@{u}" }));
+    const tracked = { ...here, upstream, ...(fetchedAt !== undefined ? { fetchedAt } : {}) };
+    if (target?.kind === "none") return { view: { ...tracked, noRelease: releaseSentence(target, { root: this.deps.root, head: commit, upstream }) }, survey };
+    if (target?.kind !== "target") return { view: tracked, survey };
+    const range = `HEAD..${target.commit}`;
+    const behind = Number((await git("rev-list", "--count", "--first-parent", range)).stdout.trim()) || 0;
+    const available = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range }));
     const unlisted = Math.max(0, behind - new Set(available.map((c) => c.commit)).size);
-    const dirty = (await git("status", "--porcelain")).stdout.trim() !== "";
-    const blocked = dirty
-      ? `${this.deps.root} has local changes; commit or discard them first`
-      : ahead > 0
-        ? `this checkout has ${ahead} commit${ahead === 1 ? "" : "s"} ${upstream.stdout.trim()} does not; update it by hand`
-        : undefined;
-    return {
-      ...here,
-      upstream: upstream.stdout.trim(),
-      behind,
-      available,
-      unlisted,
-      ...(fetchedAt !== undefined ? { fetchedAt } : {}),
-      ...(blocked !== undefined ? { blocked } : {}),
-    };
+    const view: UpdatesView = { ...tracked, behind, available, unlisted, target: targetView(target) };
+    return { view, survey };
   }
 
-  /** Fetches the tracked branch, so the page lists what an update would bring. */
+  /** Fetches what the channel follows, so the page lists what an update would bring. */
   async check(): Promise<UpdatesView> {
+    return shownView(await this.checkClone());
+  }
+
+  /** The same check, with the first reason that stops an update and its code, for auto update and the daily job. */
+  async checkClone(): Promise<Examined> {
+    // Read once: the owner may change it while the fetch runs, and the survey must judge what was fetched.
+    const channel = await this.deps.channel();
     // An update fetches too; two fetches at once can fail on git's ref locks.
-    if (await updateRunning(this.deps.stateDir, this.deps.alive)) return this.view();
-    const fetched = await fetchQuietly(this.deps.run, this.deps.root);
-    const view = await this.view();
-    return fetched ? view : { ...view, fetchFailed: true };
+    if (await updateRunning(this.deps.stateDir, this.deps.alive)) return this.examine(channel);
+    // Never in a repository around the folder, whose refs a fetch would change.
+    if (!(await isClone(this.access(GIT_TIMEOUT_MS)))) return this.examine(channel);
+    if (channel === "branch") {
+      return this.examine(channel, (await fetchQuietly(this.deps.run, this.deps.root)) ? { fetched: true } : { fetched: false, reason: "could not fetch" });
+    }
+    const fetched = await fetchReleaseTags(this.access(FETCH_TIMEOUT_MS));
+    await recordFetch(this.access(GIT_TIMEOUT_MS), updateDir(this.deps.stateDir), fetched);
+    return this.examine(channel, fetched);
   }
 
   /**
@@ -270,6 +369,10 @@ export class UpdatesService {
     return before;
   }
 
+  private access(timeoutMs: number): ReleaseDeps {
+    return { root: this.deps.root, run: this.deps.run, env: QUIET_GIT_ENV, timeoutMs };
+  }
+
   private status(): Promise<UpdateStatus | undefined> {
     return readUpdateStatus(this.deps.stateDir, { now: this.now(), ...(this.deps.alive !== undefined ? { alive: this.deps.alive } : {}) });
   }
@@ -279,7 +382,7 @@ export class UpdatesService {
   }
 
   private git(args: readonly string[]) {
-    return this.deps.run("git", ["-C", this.deps.root, ...args], { timeoutMs: 30_000, env: QUIET_GIT_ENV });
+    return this.deps.run("git", ["-C", this.deps.root, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: QUIET_GIT_ENV });
   }
 
   private async fetchedAt(): Promise<string | undefined> {
@@ -295,6 +398,6 @@ export const QUIET_GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH
 
 /** Fetches the clone's remote; returns whether it worked. */
 export async function fetchQuietly(run: Runner, root: string): Promise<boolean> {
-  const result = await run("git", ["-C", root, "fetch", "--quiet"], { timeoutMs: 60_000, env: QUIET_GIT_ENV });
+  const result = await run("git", ["-C", root, "fetch", "--quiet"], { timeoutMs: FETCH_TIMEOUT_MS, env: QUIET_GIT_ENV });
   return result.code === 0;
 }

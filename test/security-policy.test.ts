@@ -80,6 +80,7 @@ const REMOVED_EXCLUDED: readonly string[] = [
  * and for what is inside it.
  */
 const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> = [
+  ["~/.terraform.d/credentials.tfrc.json", "~/Library/Keychains"],
   ["~/.claude/.credentials.json", "~/.codex/auth.json"],
   ["~/.codex/auth.json", "~/.pi/agent/auth.json"],
   ["~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"],
@@ -88,7 +89,15 @@ const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> 
 /** Every worker deny rule added since that commit, each after the rule it follows, kept apart from the fixtures as ADDED_EXCLUDED is. */
 const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [
   ["Bash(klyro track set *)", "Bash(klyro track name *)"],
+  ["Bash(klyro finding promote*)", "Bash(klyro finding take*)"],
+  ["Bash(klyro finding take*)", "Bash(klyro finding release*)"],
   ["Bash(klyro ticket *)", "Bash(klyro triage*)"],
+  ["Bash(env * klyro identity*)", "Bash(klyro secret*)"],
+  ["Bash(klyro secret*)", "Bash(*dist/bin.js secret*)"],
+  ["Bash(*dist/bin.js secret*)", "Bash(env * klyro secret*)"],
+  ["Bash(env * klyro secret*)", "Bash(klyro linear*)"],
+  ["Bash(klyro linear*)", "Bash(*dist/bin.js linear*)"],
+  ["Bash(*dist/bin.js linear*)", "Bash(env * klyro linear*)"],
 ];
 
 /** Klyro's own MCP addresses, added since that commit to every session's settings, with the default `inbox.port`. */
@@ -234,6 +243,21 @@ describe("Claude Code's rendered settings", () => {
   it("are the base commit's with hosts and folders the owner added", async () => {
     const config = { sessions: { network: { allow: ["example.com", "*.example.org"] }, sandbox: { writable: ["~/.cache/extra", "/opt/extra"] } } };
     matchesBaseCommit("extras", await sessionSettingsJson(deps(config, host(true)), "w", "worker"));
+  });
+
+  it("send the sandbox's network to the port the policy names, and keep other sessions' environment files unread", () => {
+    const sandbox = { writable: [], allowedHosts: ["example.com"], outsideCommands: [], failIfUnavailable: true };
+    const rules = [{ kind: "read", path: "~/.ssh" }] as const;
+    const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], rules, sandbox } as const;
+    const plain = renderClaudeSettings(policy);
+    expect(plain).toMatchObject({ permissions: { deny: ["Read(~/.ssh)"] }, sandbox: { network: { allowedDomains: ["example.com"], strictAllowlist: true } } });
+    expect(JSON.stringify(plain)).not.toMatch(/ProxyPort|session-env/);
+    const sent = renderClaudeSettings({ ...policy, sandbox: { ...sandbox, egressPort: 26_123 } }) as typeof plain & { permissions: object; sandbox: object };
+    expect(sent).toEqual({
+      ...plain,
+      permissions: { ...(plain.permissions as object), deny: ["Read(~/.ssh)", "Read(~/.claude/session-env/**)"] },
+      sandbox: { ...(plain.sandbox as object), network: { allowedDomains: ["example.com"], strictAllowlist: true, httpProxyPort: 26_123, socksProxyPort: 26_123 } },
+    });
   });
 
   it("refuse a policy with an OS sandbox and no deny rules, rather than drop the sandbox", () => {

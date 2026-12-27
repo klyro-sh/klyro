@@ -85,7 +85,7 @@ GitHub tracks always work, and `providers.tracker` set to `linear` turns on Line
 
 ### Linear tracker adapter
 
-For one team, put a mapping like the following in `config.json` in the Klyro config directory and the Linear API key in an owner-only `linear.key` file (mode 0600), on one line.
+For one team, put a mapping like the following in `config.json` in the Klyro config directory. Then set the Linear API key under Settings > General > Providers on Klyro's Mac, signed with your passkey, or with `klyro linear key set`, which asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
 
 ```json
 {"providers":{"tracker":"linear","linear":{"workspace":"example","prefix":"APP","team":"11111111-1111-4111-8111-111111111111","repo":"owner/app"}}}
@@ -120,7 +120,7 @@ flowchart LR
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
 | Decision inbox and web app | kept running (`klyro inbox serve`) | The local web app, on `http://localhost:6767`: the Inbox, where decisions wait, and the Board, Sessions, Shipped, Memory, System and Settings. |
-| Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
+| Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. Closes old findings that only one session saw. |
 | Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
 ## Features
@@ -324,7 +324,7 @@ printf '%s\n' 'Summarize this test failure ...' | klyro local-ask flint
 klyro update
 ```
 
-`klyro update` brings the clone up to date with the branch it tracks:
+`klyro update` brings the clone up to date with the branch it tracks, or with the newest signed release (see "Follow signed releases"):
 
 - It refuses to run if the clone has local changes or commits the remote does not have.
 - It checks the new version out into a separate folder (`.klyro-update/`) and builds it there. If the build fails, nothing changes.
@@ -334,7 +334,7 @@ klyro update
 - It waits until no runner or clerk run is in progress, and keeps new ones from starting while it swaps and re-installs.
 - It runs `klyro install` again, which restarts the inbox and records the Node that ran the update. It then runs `klyro doctor`.
 
-`klyro doctor` fetches the branch the clone tracks and warns when the clone is behind it, or when `dist/` was built from a different commit. `klyro update --force` rebuilds even when everything is current.
+`klyro doctor` fetches too, and warns when the clone is behind what it follows, or when `dist/` was built from a different commit. `klyro update --force` rebuilds even when everything is current.
 
 The re-install restarts the inbox. A `daily` job that is running at that moment is stopped; it does its work on its next hourly run.
 
@@ -344,6 +344,70 @@ If an update is interrupted in the middle of the swap (the Mac sleeps, or you pr
 2. Or delete `.klyro-previous/` and run `./zuke smoke` in the clone to build the checked-out commit.
 
 `klyro update` refuses to run while `.klyro-previous/` holds anything, and says the same.
+
+### Follow signed releases
+
+```bash
+klyro config set updates.channel release
+```
+
+`updates.channel` says what every update follows: `klyro update`, System > Updates, auto update, the hourly check and `klyro doctor`.
+
+- `branch`, the default: the branch the clone tracks. Klyro checks no signatures there.
+- `release`: only the newest release, a tag `vX.Y.Z` that its owner signed. Klyro checks the tag against `.github/allowed_signers` of the version you run, and builds exactly that commit. It never installs an older release, and never moves back.
+
+On the Settings page the change needs your passkey. If the config cannot be read, updates follow `release`, and `klyro update` tells you to repair the config.
+
+What a check finds on `release`:
+
+| Result | What it means | What to do |
+| --- | --- | --- |
+| A release is ready | A newer release has a good signature. | Install it with `klyro update` or in System > Updates. |
+| No signed release newer than yours | Nothing to install, also when the branch has newer commits. | Wait for the next release, or set `updates.channel` to `branch`. |
+| The release is refused | The newest tag fails a check. No lower one is taken instead. | Follow the message. A higher good release takes its place. |
+| A tag differs from the remote's | The tag was changed on GitHub after your clone fetched it, or in your clone. | Compare it with the releases on GitHub, then follow the message. |
+| The installed version lists no key to trust | Your version is older than the list of signers. | Run `klyro update` in a terminal. It prints the fingerprints and asks: answer yes only if they match ones you got from the owner another way. |
+| The releases cannot be checked | A tool is missing or too old (git 2.34 and OpenSSH 8.2 or newer), or git cannot read the clone. | Follow the message. |
+
+### Update by hand
+
+When `klyro update` itself cannot run, move the clone yourself. **This path checks no signature**, so check the release's tag first:
+
+```bash
+git fetch origin main
+git fetch origin refs/tags/v1.2.3:refs/tags/v1.2.3
+signers="$(mktemp)"
+git show HEAD:.github/allowed_signers > "$signers"    # the list of the version you run
+git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.2.3
+git cat-file tag v1.2.3 | head -4                       # what the signature is about
+git rev-parse 'v1.2.3^{commit}'                       # the commit to move to
+rm "$signers"
+```
+
+`verify-tag` must say `Good "git" signature`, and the four lines must be `object`, `type commit`, `tag v1.2.3` and `tagger`. The signature does not cover the name you fetched the tag under, so another name there means another signed tag, such as an older release. If anything differs, stop. Then:
+
+```bash
+git merge --ff-only <commit>
+./zuke smoke
+klyro install    # only if your jobs are scheduled
+```
+
+### Verify your install
+
+```bash
+klyro verify
+```
+
+`klyro verify` checks the clone Klyro runs from. It prints one line per check and exits with 1 if any check fails:
+
+- `dependencies`: every package in `node_modules/` holds the files of the tarball that `package-lock.json` names by its hash, and nothing else is there.
+- `signatures`: npm verifies the registry signatures of the installed packages.
+
+It contacts the npm registry, and downloads the tarballs npm's cache does not hold (about 250 with an empty cache). It changes nothing in the clone. `--json` prints the result as JSON.
+
+`klyro doctor` and System > Health (Installed packages) show the last result: whether it passed, when it ran, and whether the dependencies changed since. They never start a check, so run `klyro verify` again when you want a new one.
+
+It does not check yet that the clone is a signed release, or that `dist/` matches what the release published. Those checks come later.
 
 ## Build and contribute
 

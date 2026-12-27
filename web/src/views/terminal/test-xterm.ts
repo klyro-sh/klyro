@@ -5,7 +5,8 @@ export class FakeTerminal {
   options: Record<string, unknown>;
   cols = 80;
   rows = 24;
-  textarea = undefined;
+  /** What xterm takes the keys through: a suite gives it the focus and takes it away. */
+  readonly textarea = document.createElement("textarea");
   modes = { applicationCursorKeysMode: false };
   private readonly onSize = new Set<(size: Size) => void>();
   constructor(options: Record<string, unknown>) {
@@ -19,7 +20,9 @@ export class FakeTerminal {
     for (const fn of this.onSize) fn({ cols, rows });
   }
   loadAddon() {}
-  open() {}
+  open(parent: HTMLElement) {
+    parent.append(this.textarea);
+  }
   attachCustomKeyEventHandler() {}
   onData() {
     return { dispose() {} };
@@ -33,9 +36,15 @@ export class FakeTerminal {
   }
   write() {}
   reset() {}
-  blur() {}
-  focus() {}
-  dispose() {}
+  blur() {
+    this.textarea.blur();
+  }
+  focus() {
+    this.textarea.focus();
+  }
+  dispose() {
+    this.textarea.remove();
+  }
 }
 
 /** The terminals made so far; a suite empties it before each test. */

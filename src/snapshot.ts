@@ -12,6 +12,12 @@ import type { KlyroPaths } from "./paths.js";
 
 /** Not in a snapshot: clones, worktrees, the copies of scanned repositories (`checked`), logs and caches are fetched or rebuilt, or are not Klyro's state. */
 export const SNAPSHOT_SKIPS = new Set(["repos", "worktrees", "checked", "logs", "cache", "sent", "triage"]);
+/**
+ * Also not in a snapshot: the egress proxy's session files, which hold a token,
+ * and the temporary files `writeFileAtomic` makes of them. Patterns, not paths
+ * read beforehand, so that a file made while `tar` runs stays out too.
+ */
+export const EGRESS_FILE_PATTERNS = ["state/sessions/*/egress.json", "state/sessions/*/.egress.json.*.tmp"];
 /** How long `tar` may take: a large state folder needs more than the 30 seconds a program gets by default. */
 const TAR_TIMEOUT_MS = 10 * 60_000;
 const NAME = /^klyro-snapshot-(\d{4}-\d{2}-\d{2})\.tar\.gz$/;
@@ -94,7 +100,7 @@ function literalPattern(path: string): string {
 /**
  * Writes klyro-snapshot-<date>.tar.gz of the state directory (less clones,
  * worktrees, the copies of scanned repositories, the checkouts in managers'
- * folders, logs and caches) plus config.json and tracks.json, then removes
+ * folders, the egress proxy's session files, logs and caches) plus config.json and tracks.json, then removes
  * snapshots older than snapshots.keepDays. `ifDue` skips a day that has one.
  * `tar` gets 10 minutes. Runs may overlap: each writes files of its own and
  * the last rename wins.
@@ -134,7 +140,7 @@ export async function takeSnapshot(deps: SnapshotDeps, options: { ifDue?: boolea
     await writeFile(tmp, "", { mode: PRIVATE_FILE_MODE, flag: "wx" });
     // Lock files at any depth stay out: a restored lock would make writers wait for a holder that is gone.
     const checkouts = (await managerCheckouts(deps.paths.stateDir)).flatMap((path) => ["--exclude", literalPattern(`state/${path}`)]);
-    const result = await deps.run("tar", ["-czf", tmp, "--exclude", "*.lock", "--exclude", ".lock", ...checkouts, "-C", staging, ...operands], { timeoutMs: TAR_TIMEOUT_MS });
+    const result = await deps.run("tar", ["-czf", tmp, "--exclude", "*.lock", "--exclude", ".lock", ...EGRESS_FILE_PATTERNS.flatMap((pattern) => ["--exclude", pattern]), ...checkouts, "-C", staging, ...operands], { timeoutMs: TAR_TIMEOUT_MS });
     if (result.code !== 0) throw new SnapshotError(`tar failed: ${result.stderr.trim() || `exit ${result.code}`}`);
     await chmod(tmp, PRIVATE_FILE_MODE);
     await rename(tmp, file);

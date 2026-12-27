@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
-import { assertFileExists, Build, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
+import { assertFileExists, Build, CiFile, cicd, type CiUses, EnvTasks, FileTasks, parameter, ProcessTasks, run, target, ZUKE_ACTION } from "@zuke/core";
 import { GhTasks } from "@zuke/gh";
 import { GitTasks, gitInfo } from "@zuke/git";
 import { NodeTasks } from "@zuke/node";
@@ -11,6 +11,7 @@ import { TscTasks } from "@zuke/tsc";
 import { ViteTasks } from "@zuke/vite";
 import { VitestTasks } from "@zuke/vitest";
 import { z } from "zod";
+import type { ReleaseTagResult } from "./src/release.js";
 
 /**
  * The branch a pull request merges into (GITHUB_BASE_REF on a pull_request
@@ -385,6 +386,162 @@ export async function lintWorkflows(deps: Partial<LintWorkflowsDeps> = {}): Prom
   if (code !== 0) throw new Error(`zizmor found problems (exit ${code})`);
 }
 
+/**
+ * The `releaseCheck` target's body: checks the tag GITHUB_REF_NAME names,
+ * prints what was checked, and hands the tag object's id on through
+ * GITHUB_OUTPUT. Throws with the reason for anything but a valid tag.
+ */
+export async function releaseCheck(env: (name: string) => string | undefined, check: (tag: string) => Promise<ReleaseTagResult>): Promise<void> {
+  const tag = env("GITHUB_REF_NAME") ?? "";
+  if (tag === "") throw new Error("releaseCheck: GITHUB_REF_NAME is not set; it names the tag to check");
+  const result = await check(tag);
+  if (result.kind === "refused") throw new Error(`releaseCheck: the tag is refused: ${result.reason}`);
+  if (result.kind === "unavailable") throw new Error(`releaseCheck: the tag could not be checked: ${result.reason}`);
+  const output = env("GITHUB_OUTPUT") ?? "";
+  if (output !== "") await appendFile(output, `tagObject=${result.object}\n`);
+  console.log(`tag          ${result.tag}`);
+  console.log(`tag object   ${result.object}`);
+  console.log(`commit       ${result.commit}`);
+  console.log(`signed by    ${result.principal}`);
+  console.log(`fingerprint  ${result.fingerprint}`);
+}
+
+/** `text` as JSON that fits `schema`; an error says where it came from (`source`) and what to do about it (`fix`). */
+function parseJson<T>(source: string, text: string, schema: z.ZodType<T>, fix: string): T {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`${source} is not JSON; ${fix}`);
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) throw new Error(`${source} cannot be used; ${fix}:\n${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
+
+const PackageJson = z.object({ version: z.string() });
+
+/** The version in package.json. */
+async function packageVersion(): Promise<string> {
+  return parseJson("package.json", await readFile("package.json", "utf8"), PackageJson, "give it a version").version;
+}
+
+/** The `cbom` target's body: writes the CBOM of src/crypto/inventory.ts to `path`. */
+export async function writeCbom(path: string): Promise<void> {
+  const inventory = (await import("./src/crypto/inventory" + ".ts")) as typeof import("./src/crypto/inventory.js");
+  const generator = (await import("./src/crypto/cbom" + ".ts")) as typeof import("./src/crypto/cbom.js");
+  const version = await packageVersion();
+  const bom = generator.buildCbom(inventory.CRYPTO_INVENTORY, version);
+  await FileTasks.createDirectory(dirname(path));
+  await FileTasks.writeText(path, `${JSON.stringify(bom, null, 2)}\n`);
+}
+
+/** What other targets write under dist/, which is no part of an install. */
+const NOT_IN_MANIFEST = new Set(["release", "webshots", "cbom.cdx.json"]);
+
+/**
+ * The SHA-256 of every file under `dist`, in the format `shasum -a 256 -c`
+ * reads, sorted by the path's bytes. An entry it cannot list faithfully is an
+ * error, never left out.
+ */
+export async function distManifest(dist: string): Promise<string> {
+  const files: string[] = [];
+  const walk = async (folder: string): Promise<void> => {
+    for (const entry of await readdir(join(dist, folder), { withFileTypes: true })) {
+      const path = folder === "" ? entry.name : `${folder}/${entry.name}`;
+      if (NOT_IN_MANIFEST.has(path)) continue;
+      if (/[\\\p{Cc}]/u.test(path)) throw new Error(`releaseAssets: ${JSON.stringify(path)} in dist/ has a backslash or a control character in its name`);
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.isFile()) files.push(path);
+      else throw new Error(`releaseAssets: dist/${path} is neither a regular file nor a folder`);
+    }
+  };
+  await walk("");
+  files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  const lines: string[] = [];
+  for (const path of files) lines.push(`${createHash("sha256").update(await readFile(join(dist, path))).digest("hex")}  ${path}\n`);
+  return lines.join("");
+}
+
+/** What a release was built from and on. */
+export interface ReleaseBuild {
+  commit: string;
+  /** Node's version. */
+  node: string;
+  platform: string;
+}
+
+const NpmSbom = z.looseObject({
+  bomFormat: z.literal("CycloneDX"),
+  metadata: z.looseObject({ component: z.looseObject({ name: z.string() }) }),
+  components: z.array(z.looseObject({ name: z.string(), version: z.string() })),
+});
+
+const LockedPackages = z.object({ packages: z.record(z.string(), z.object({ name: z.string().optional(), version: z.string() })) });
+
+/**
+ * The release's SBOM: what `npm sbom` printed, without the values that are new
+ * on each run, and with the build it belongs to. Throws unless it lists
+ * exactly the packages of `lock`, the text of package-lock.json.
+ */
+export function releaseSbom(npmOutput: string, lock: string, build: ReleaseBuild): string {
+  const document = parseJson("releaseAssets: the output of npm sbom", npmOutput, NpmSbom, "it must be a CycloneDX document, so check what `npm sbom --sbom-format cyclonedx --package-lock-only` prints");
+  const { serialNumber: _serial, ...bom } = document;
+  const { timestamp: _time, ...metadata } = bom.metadata;
+  requireLockedPackages(bom.components, lock);
+  const properties = [
+    { name: "klyro:commit", value: build.commit },
+    { name: "klyro:node", value: build.node },
+    { name: "klyro:platform", value: build.platform },
+  ];
+  const component = { ...metadata.component, name: "klyro" };
+  return `${JSON.stringify({ ...bom, metadata: { ...metadata, component, properties } }, null, 2)}\n`;
+}
+
+/**
+ * Throws unless `components` are exactly the packages of the lockfile. npm 11
+ * names an aliased package after its folder, npm 12 by its own name, which the
+ * lock entry holds as `name`: either is taken, but one for the whole document.
+ */
+function requireLockedPackages(components: readonly { name: string; version: string }[], lock: string): void {
+  const { "": _root, ...packages } = parseJson("releaseAssets: package-lock.json", lock, LockedPackages, "every package needs a version, so write it again with `npm install --package-lock-only`").packages;
+  const entries = Object.entries(packages).map(([path, { name, version }]) => ({ folder: path.split("node_modules/").at(-1) ?? "", name, version }));
+  const listed = new Set(components.map(({ name, version }) => `${name}@${version}`));
+  const differences = [
+    new Set(entries.map(({ folder, version }) => `${folder}@${version}`)),
+    new Set(entries.map(({ folder, name, version }) => `${name ?? folder}@${version}`)),
+  ].map((locked) => ({ missing: [...locked].filter((pair) => !listed.has(pair)), extra: [...listed].filter((pair) => !locked.has(pair)) }));
+  differences.sort((a, b) => a.missing.length + a.extra.length - (b.missing.length + b.extra.length));
+  const { missing = [], extra = [] } = differences[0] ?? {};
+  if (missing.length === 0 && extra.length === 0) return;
+  const some = (pairs: readonly string[]): string => pairs.slice(0, 5).join(", ") || "none";
+  throw new Error(`releaseAssets: the SBOM does not list exactly the packages in package-lock.json; missing: ${some(missing)}; not locked: ${some(extra)}`);
+}
+
+const BuildStamp = z.object({ commit: z.string(), dirty: z.boolean() });
+
+/**
+ * The `releaseAssets` target's body: empties dist/release/ and writes the
+ * manifest of dist/, the SBOM and the CBOM there; their paths. `npmSbom` gives
+ * what `npm sbom` prints.
+ */
+export async function writeReleaseAssets(npmSbom: () => Promise<string>, dist = "dist"): Promise<string[]> {
+  const folder = join(dist, "release");
+  await rm(folder, { recursive: true, force: true });
+  const stamp = parseJson("releaseAssets: dist/build.json", await readFile(join(dist, "build.json"), "utf8"), BuildStamp, "write it again with `./zuke compile`");
+  if (stamp.dirty) throw new Error("releaseAssets: dist/ was built from a checkout with uncommitted changes; commit or remove them first");
+  const version = await packageVersion();
+  const build = { commit: stamp.commit, node: process.version, platform: `${process.platform}-${process.arch}` };
+  const manifest = await distManifest(dist);
+  const sbom = releaseSbom(await npmSbom(), await readFile("package-lock.json", "utf8"), build);
+  const path = (suffix: string): string => join(folder, `klyro-v${version}-${suffix}`);
+  await mkdir(folder, { recursive: true });
+  await writeFile(path("dist.sha256"), manifest);
+  await writeFile(path("sbom.cdx.json"), sbom);
+  await writeCbom(path("cbom.cdx.json"));
+  return ["dist.sha256", "sbom.cdx.json", "cbom.cdx.json"].map(path);
+}
+
 /** The hosts a job that holds a secret may reach: what the launcher, npm, git and gh need. */
 const BUILD_ENDPOINTS = [
   "nodejs.org:443",
@@ -395,6 +552,100 @@ const BUILD_ENDPOINTS = [
   "objects.githubusercontent.com:443",
   "release-assets.githubusercontent.com:443",
 ];
+
+/**
+ * The action every job that checks out, but the Scorecard's, starts with; it brings
+ * step-security/harden-runner with it. Stated here because @zuke/core's own
+ * default is older: its harden-runner v2.20.0 drops allowed hosts in block
+ * mode on runners where GitHub changed the DNS setup.
+ */
+const ZUKE_PRELUDE: CiUses = { ref: "zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6", version: "v1.0.13" };
+
+/** The upload action both ci.yml and release.yml use. */
+const UPLOAD_ARTIFACT = { ref: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", version: "v7.0.2" };
+
+/**
+ * A GitHub workflow that runs on a push of tags. Zuke's push trigger takes
+ * branches only, so the pipeline gives the tag pattern as the push branches
+ * and `render` writes that one key as `tags:`. It throws unless the push
+ * trigger holds the file's only `branches:` key, so a pattern meant for tags
+ * never reaches a branch filter. Its spec needs a `path`: without one, Zuke
+ * replaces the object by a plain CiFile. A Zuke version that writes the
+ * trigger in another way fails here and in test/release-workflow.test.ts, so
+ * in the pull request that brings it, never at a release. Once Zuke's push
+ * trigger takes tags, `cicd` replaces this class: klyro-sh/klyro#932.
+ */
+export class TagPushFile extends CiFile {
+  override render(): string {
+    const text = super.render();
+    const pushBranches = /^("on":\n {2}push:\n {4})branches:$/m;
+    if (!pushBranches.test(text) || text.match(/^[ \t]*branches:/gm)?.length !== 1) {
+      throw new Error(`${this.path}: a tag workflow needs a push trigger that holds the only \`branches:\` key`);
+    }
+    return text.replace(pushBranches, "$1tags:");
+  }
+}
+
+/** Where release.yml's publish job puts the files the build job made. */
+const RELEASE_FOLDER = "release";
+
+/**
+ * The start of both shell steps of release.yml's publish job. `same_tag` fails
+ * the step unless GitHub's tag is still the tag object the check job verified,
+ * on the commit this run builds. The values come from the environment, never
+ * from an expression in the script.
+ */
+const SAME_TAG = `set -euo pipefail
+refuse() {
+  echo "::error::$1"
+  exit 1
+}
+same_tag() {
+  local ref target
+  [ -n "$TAG_OBJECT" ] || refuse "The check job named no tag object."
+  ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')" || refuse "The tag could not be read."
+  [ "$ref" = "tag $TAG_OBJECT" ] || refuse "The tag is not the tag object that was checked."
+  target="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_OBJECT" --jq '.object.type + " " + .object.sha')" || refuse "The tag object could not be read."
+  [ "$target" = "commit $GITHUB_SHA" ] || refuse "The tag object does not name the commit of this run."
+}`;
+
+/**
+ * What gh prints for each page of the list of releases: the line "page", then
+ * "tag <name>" for every release. An answer of another shape makes gh fail, and
+ * one without any page prints no "page".
+ */
+const LISTED_TAGS = 'if type == "array" then "page", (.[].tag_name | if type == "string" then "tag " + . else error("a release has no tag name") end) else error("not a list of releases") end';
+
+/**
+ * Fails unless the tag is the one that was checked and no release or draft has
+ * its name. GitHub lists drafts only to a token that may write contents, as
+ * this job's may.
+ */
+const REFUSE_RELEASED_TAG = `${SAME_TAG}
+same_tag
+listed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '${LISTED_TAGS}')" || refuse "The releases could not be listed."
+newline=$'\\n'
+lines="$newline$listed$newline"
+page="\${newline}page$newline"
+tag="\${newline}tag $GITHUB_REF_NAME$newline"
+[ "\${lines#*$page}" != "$lines" ] || refuse "The releases could not be listed."
+[ "\${lines#*$tag}" = "$lines" ] || refuse "The tag already has a release or a draft."`;
+
+/** Publishes the release with its four files. gh uploads them to a draft and publishes it last. */
+const CREATE_RELEASE = `${SAME_TAG}
+files="${RELEASE_FOLDER}/klyro-$GITHUB_REF_NAME"
+[ -s "$BUNDLE" ] || refuse "The provenance bundle is missing."
+cp "$BUNDLE" "$files-provenance.sigstore.json"
+same_tag
+gh release create "$GITHUB_REF_NAME" \\
+  "$files-dist.sha256" \\
+  "$files-sbom.cdx.json" \\
+  "$files-cbom.cdx.json" \\
+  "$files-provenance.sigstore.json" \\
+  --repo "$GITHUB_REPOSITORY" \\
+  --verify-tag \\
+  --title "Klyro $GITHUB_REF_NAME" \\
+  --notes "How to check this release: https://github.com/klyro-sh/klyro/blob/main/docs/releasing.md#check-a-release"`;
 
 /** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. */
 export const MAIN_FAILURE_TITLE = "CI failed on main";
@@ -536,6 +787,7 @@ class KlyroBuild extends Build {
   ci = cicd({
     provider: "github",
     pipeline: {
+      bootstrap: { action: ZUKE_PRELUDE },
       // Pull requests into any branch, so stacked PRs get checks too.
       triggers: { push: ["main"], pullRequest: ["**"] },
       concurrency: {
@@ -592,7 +844,7 @@ class KlyroBuild extends Build {
             {
               name: "Upload the screenshots that do not match",
               if: "failure()",
-              uses: { ref: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", version: "v7.0.2" },
+              uses: UPLOAD_ARTIFACT,
               with: { name: "webshots", path: "dist/webshots/", "if-no-files-found": "ignore", "retention-days": "7", overwrite: "true" },
             },
           ],
@@ -681,6 +933,7 @@ class KlyroBuild extends Build {
     provider: "github",
     pipeline: {
       name: "Website",
+      bootstrap: { action: ZUKE_PRELUDE },
       triggers: { push: ["main"] },
       permissions: { contents: "read" },
       concurrency: { group: "website", cancelInProgress: false },
@@ -714,6 +967,97 @@ class KlyroBuild extends Build {
               name: "Open the website's pull request",
               run: "./zuke syncWebsite",
               env: { WEBSITE_TOKEN: "${{ steps.token.outputs.token }}" },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  /**
+   * Writes .github/workflows/release.yml: on a pushed `v*` tag, checks the
+   * tag, builds the release's files from it, and publishes them as a GitHub
+   * release with build provenance. A name outside vX.Y.Z fails in the check,
+   * so the owner sees it. Only `publish` may write, so it checks out nothing
+   * and runs no code of this repository or of a package: it treats the built
+   * files as data. test/workflows.test.ts rule (g) holds it to that, and
+   * docs/releasing.md says what the owner does before and after.
+   */
+  releaseWorkflow = new TagPushFile({
+    provider: "github",
+    path: ".github/workflows/release.yml",
+    pipeline: {
+      name: "Release",
+      // Tags, not branches: TagPushFile renders this pattern under `tags:`.
+      triggers: { push: ["v*"] },
+      permissions: { contents: "read" },
+      concurrency: { group: "release-${{ github.ref }}", cancelInProgress: false },
+      bootstrap: { action: ZUKE_PRELUDE },
+      jobs: [
+        {
+          id: "check",
+          name: "Check the tag",
+          runsOn: "ubuntu-latest",
+          if: "github.repository == 'klyro-sh/klyro'",
+          timeoutMinutes: 15,
+          permissions: { contents: "read" },
+          // The check asks whether the tag's commit is on main.
+          checkout: { fetchDepth: 0 },
+          outputs: { tagObject: "${{ steps.tag.outputs.tagObject }}" },
+          steps: [{ name: "Check the tag", id: "tag", run: "./zuke releaseCheck" }],
+        },
+        {
+          id: "build",
+          name: "Build the release's files",
+          runsOn: "ubuntu-latest",
+          needs: ["check"],
+          timeoutMinutes: 15,
+          permissions: { contents: "read" },
+          steps: [
+            { name: "Build the files", run: "./zuke releaseAssets" },
+            {
+              name: "Hand the files to the publish job",
+              uses: UPLOAD_ARTIFACT,
+              // overwrite, so that a re-run of this job can upload again.
+              with: { name: "release", path: "dist/release/", "if-no-files-found": "error", overwrite: "true" },
+            },
+          ],
+        },
+        {
+          id: "publish",
+          name: "Publish the release",
+          runsOn: "ubuntu-latest",
+          needs: ["check", "build"],
+          timeoutMinutes: 10,
+          permissions: { contents: "write", "id-token": "write", attestations: "write" },
+          harden: false,
+          checkout: false,
+          bootstrap: false,
+          steps: [
+            {
+              name: "Take the built files",
+              uses: { ref: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", version: "v8.0.2" },
+              with: { name: "release", path: RELEASE_FOLDER },
+            },
+            {
+              name: "Refuse a changed tag or a second release",
+              shell: "bash",
+              run: REFUSE_RELEASED_TAG,
+              env: { GH_TOKEN: "${{ github.token }}", TAG_OBJECT: "${{ needs.check.outputs.tagObject }}" },
+            },
+            {
+              name: "Sign the build provenance",
+              id: "attest",
+              uses: { ref: "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6", version: "v4.2.2" },
+              with: {
+                "subject-path": ["dist.sha256", "sbom.cdx.json", "cbom.cdx.json"].map((name) => `${RELEASE_FOLDER}/klyro-\${{ github.ref_name }}-${name}`).join("\n"),
+              },
+            },
+            {
+              name: "Create the release",
+              shell: "bash",
+              run: CREATE_RELEASE,
+              env: { GH_TOKEN: "${{ github.token }}", TAG_OBJECT: "${{ needs.check.outputs.tagObject }}", BUNDLE: "${{ steps.attest.outputs.bundle-path }}" },
             },
           ],
         },
@@ -1052,6 +1396,10 @@ class KlyroBuild extends Build {
     command: (c) => c.secrets(this.botAppId, this.botAppKey),
     egress: "block",
     allowedEndpoints: BUILD_ENDPOINTS,
+    pins: (action) => {
+      if (action !== ZUKE_ACTION) throw new Error(`no pin for ${action}`);
+      return ZUKE_PRELUDE;
+    },
   });
 
   /**
@@ -1062,13 +1410,28 @@ class KlyroBuild extends Build {
    */
   cbom = target()
     .description("Write dist/cbom.cdx.json, the cryptographic bill of materials, from src/crypto/inventory.ts")
+    .executes(() => writeCbom("dist/cbom.cdx.json"));
+
+  /** Checks the pushed tag a release is built from. It loads the compiled module: Node cannot load src/release.ts, whose imports end in .js. */
+  releaseCheck = target()
+    .description("Fail unless GITHUB_REF_NAME names a signed release tag on main whose commit is checked out")
+    .dependsOn(this.compile)
     .executes(async () => {
-      const inventory = (await import("./src/crypto/inventory" + ".ts")) as typeof import("./src/crypto/inventory.js");
-      const generator = (await import("./src/crypto/cbom" + ".ts")) as typeof import("./src/crypto/cbom.js");
-      const pkg = JSON.parse(await FileTasks.readText("package.json")) as { version: string };
-      const bom = generator.buildCbom(inventory.CRYPTO_INVENTORY, pkg.version);
-      await FileTasks.createDirectory("dist");
-      await FileTasks.writeText("dist/cbom.cdx.json", `${JSON.stringify(bom, null, 2)}\n`);
+      const { checkReleaseTag } = (await import("./dist/release" + ".js")) as typeof import("./src/release.js");
+      const { runProcess } = (await import("./dist/exec" + ".js")) as typeof import("./src/exec.js");
+      await releaseCheck((name) => EnvTasks.get(name), (tag) => checkReleaseTag({ root: process.cwd(), run: runProcess, env: process.env }, tag));
+    });
+
+  /** The files a release carries. Run it twice on one clean commit to compare two builds. */
+  releaseAssets = target()
+    .description("Write a release's files to dist/release/: the SHA-256 of every built file, the SBOM and the CBOM")
+    .dependsOn(this.compile, this.ui)
+    .executes(async () => {
+      const files = await writeReleaseAssets(async () => {
+        const sbom = await NpmTasks.sbom((s) => s.sbomFormat("cyclonedx").sbomType("application").packageLockOnly().quiet());
+        return sbom.stdout;
+      });
+      for (const file of files) console.log(`Wrote ${file}`);
     });
 
   /**
