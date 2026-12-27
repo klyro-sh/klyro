@@ -15,6 +15,14 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 describe("runProcess", () => {
+  it("gives its own text, marked as such, for a program that fails and prints nothing", async () => {
+    const silent = await runProcess("sh", ["-c", "exit 3"]);
+    expect(silent).toEqual({ code: 3, stdout: "", stderr: expect.stringMatching(/./), silentFailure: true });
+    expect(await runProcess("sh", ["-c", "echo no >&2; exit 3"])).toEqual({ code: 3, stdout: "", stderr: "no\n" });
+    // A signal is no answer of the program.
+    expect(await runProcess("sh", ["-c", "kill -9 $$"])).not.toHaveProperty("silentFailure");
+  });
+
   it("kills the program when its signal aborts, with code 1 and not the timeout's 124", async () => {
     const stop = new AbortController();
     const run = runProcess("sleep", ["30"], { signal: stop.signal });

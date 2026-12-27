@@ -1,6 +1,6 @@
 import { approveMerge, claimTicket, clerkLines, clerkOnce, handStartLines, runnerOnce, setTicketStatus, startWorkerByHand } from "../pipeline/actions.js";
 import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
-import { promoteFinding, promotedText } from "../findings-promote.js";
+import { otherLines, promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
 import { loadConfig } from "../config.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
@@ -130,11 +130,16 @@ export function portalActions(deps: ContextDeps): PortalActions {
       return result({ kind: "clerk", dryRun }, dryRun ? "What the clerk would do now; nothing changed." : "The clerk ran.", { lines: clerkLines(report, janitor, dryRun) });
     },
     promoteFinding: (id, track) =>
-      findingRefusal(async () => result({ kind: "finding-promote", id, track }, promotedText(await promoteFinding(findingPromoteDeps(deps, "owner"), id, track)))),
+      findingRefusal(async () => {
+        const promoted = await promoteFinding(findingPromoteDeps(deps, "owner"), id, track);
+        // An unfinished promotion of several findings can be finished here too.
+        const lines = otherLines(promoted);
+        return result({ kind: "finding-promote", id, track }, promotedText(promoted), lines.length > 0 ? { lines } : {});
+      }),
     dismissFinding: (id, reason) =>
       findingRefusal(async () => {
-        const dismissed = await findingStore(deps).dismiss(id, reason, "owner");
-        return result({ kind: "finding-dismiss", id, reason }, `Dismissed ${dismissed.id}.`);
+        await findingStore(deps).dismiss([id], reason, "owner");
+        return result({ kind: "finding-dismiss", id, reason }, `Dismissed ${id}.`);
       }),
   });
 }

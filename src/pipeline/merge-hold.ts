@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import type { LinkedPull } from "../codehost/codehost.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, isTriageQuestion } from "../decisions/model.js";
+import { type Decision, isTriageQuestion, TRIAGE_QUESTION_PREFIX } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef } from "../refs.js";
 import type { Ticket } from "../tickets/model.js";
 import type { TrackService } from "../tracks/service.js";
 import { errorReason } from "./errors.js";
+import { hasConflicts } from "./merge-rules.js";
 import { type ClerkState, type MergeHold, mergeQuestionKey } from "./state.js";
 
 export interface MergeHoldDeps {
@@ -94,7 +95,7 @@ export class MergeHoldKeeper {
     const asked =
       hold.question !== undefined ? asksAboutHead(hold.question, pull) : this.run.state.sent[mergeQuestionKey(formatChangeRef(pull.ref), pull.headSha)] !== undefined;
     if (!asked) return `has a new head, ${pull.headSha.slice(0, 7)}`;
-    if (pull.mergeState === "dirty" || (pull.conflicting && !isMergeable(pull))) return "has conflicts";
+    if (hasConflicts(pull)) return "has conflicts";
     if (pull.reviewDecision === "changes_requested") return "has changes requested";
     return undefined;
   }
@@ -143,12 +144,6 @@ export function isTicketMergeQuestion(decision: Pick<Decision, "posted">): boole
   return isAnyClerkMergeQuestion(decision) && !isTriageQuestion(decision);
 }
 
-/** Whether GitHub's merge state lets the clerk merge this PR. */
-export function isMergeable(pull: LinkedPull): boolean {
-  // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
-  return pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && pull.checks === "success" && pull.cancelledRunSetAside === true);
-}
-
 /** Whether a merge question's id is about this PR's current head: the base id, or one asked again under a suffix. */
 export function asksAboutHead(id: string, pull: LinkedPull): boolean {
   const current = mergeQuestionId(pull);
@@ -157,8 +152,17 @@ export function asksAboutHead(id: string, pull: LinkedPull): boolean {
 
 /** The base id of the clerk's merge question for one PR at one head. */
 export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): string {
+  return questionId("merge-", pull);
+}
+
+/** The same for a PR of the triage, whose question is never a ticket's. */
+export function triageQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): string {
+  return questionId(TRIAGE_QUESTION_PREFIX, pull);
+}
+
+function questionId(prefix: string, pull: Pick<LinkedPull, "ref" | "headSha">): string {
   // A hash of the repo keeps the id short whatever its name; the PR number keeps it readable.
   const change: ChangeRef = pull.ref;
   const repo = createHash("sha256").update(changeIdentity(change)).digest("hex").slice(0, 10);
-  return `merge-${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
+  return `${prefix}${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
 }

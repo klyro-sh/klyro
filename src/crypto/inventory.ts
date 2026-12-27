@@ -57,7 +57,7 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token, the signed digest of a Linear API key.
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token, the signed digest of a Linear API key, the names of lock guards.
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
@@ -75,6 +75,7 @@ export const CRYPTO_INVENTORY = [
       "src/identity/common.ts",
       "src/linear/key.ts",
       "src/linear/tracker.ts",
+      "src/lock.ts",
       "src/pipeline/acceptance.ts",
       "src/pipeline/finished-track.ts",
       "src/pipeline/held-findings.ts",

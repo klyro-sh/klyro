@@ -150,7 +150,7 @@ describe("FindingStore", () => {
     stored.findings[0] = { ...finding, promoted: { track: "o/r#1", by: "m1", startedAt: "2026-12-10T12:00:00.000Z", body, bodyHash: "0".repeat(64) } };
     await writeFile(findingsFile(s.stateDir), JSON.stringify(stored));
     await writeFile(join(s.stateDir, `findings-promote-${finding.id}.lock`), `${process.pid}\n`);
-    await expect(s.findings.dismiss(finding.id, "x", "m1")).rejects.toThrow(`a promote of ${finding.id} is still running; run klyro finding dismiss again once it ends`);
+    await expect(s.findings.dismiss([finding.id], "x", "m1")).rejects.toThrow(`a promote of ${finding.id} is still running; run klyro finding dismiss again once it ends`);
     expect((await s.stored()).findings[0]?.dismissed).toBeUndefined();
   });
 });
@@ -733,6 +733,41 @@ describe("klyro finding take and release", () => {
     await expect(w.worker("release", "N-bbbbbb")).rejects.toThrow("A worker records findings");
     expect(w.gh.requests).toEqual([]);
     expect(await w.bytes()).toBe(before);
+  });
+
+  it("dismisses several with one reason, expired and linked ones too, once each", async () => {
+    const w = await world([one("N-aaaaaa"), one("N-bbbbbb", { expired: { at: AT, days: 30 } }), one("N-cccccc", { taken: taken() }), one("N-dddddd")]);
+    expect(await w.run("dismiss", "N-aaaaaa", "N-bbbbbb", "N-aaaaaa", "N-cccccc", "--reason", " same  cause ")).toBe("Dismissed N-aaaaaa, N-bbbbbb, N-cccccc.\n");
+    const dismissed = { at: AT, by: "m1", reason: "same cause" };
+    expect(await w.stored()).toEqual([one("N-aaaaaa", { dismissed }), one("N-bbbbbb", { dismissed }), one("N-cccccc", { dismissed }), one("N-dddddd")]);
+    expect(await w.run("dismiss", "N-dddddd", "N-dddddd", "--reason", "x")).toBe("Dismissed N-dddddd.\n");
+  });
+
+  it.each<[string, LoggedFinding | undefined, string]>([
+    ["unknown", undefined, "N-bbbbbb is not a finding; see klyro finding list"],
+    ["dismissed", one("N-bbbbbb", { dismissed: { at: AT, by: "owner", reason: "fine" } }), "N-bbbbbb is already dismissed: fine"],
+    ["promoted", one("N-bbbbbb", { promoted: { ...promotion, issue: "o/r#8", url: "u", at: AT } }), "N-bbbbbb is already promoted to o/r#8"],
+    ["fixed", one("N-bbbbbb", { fixed }), "N-bbbbbb is already fixed by o/r#9, for o/r#2"],
+    ["being promoted", one("N-bbbbbb", { promoted: promotion }), "N-bbbbbb has an unfinished promotion; dismiss it on its own"],
+  ])("dismisses none of three when one is %s", async (_what, bad, message) => {
+    const w = await world([one("N-aaaaaa"), ...(bad === undefined ? [] : [bad]), one("N-cccccc")]);
+    const before = await w.bytes();
+    await expect(w.run("dismiss", "N-aaaaaa", "N-bbbbbb", "N-cccccc", "--reason", "x")).rejects.toThrow(new Error(`${message}; nothing was changed`));
+    expect(await w.bytes()).toBe(before);
+  });
+
+  it("refuses an argument that is no finding id before findings.json is read", async () => {
+    const w = await world([one("N-aaaaaa")]);
+    await writeFile(w.file, "not json");
+    await expect(w.run("dismiss", "N-aaaaaa", "../x", "--reason", "x")).rejects.toThrow("../x is not a finding; see klyro finding list; nothing was changed");
+    await expect(w.run("dismiss", "../x", "--reason", "x")).rejects.toThrow("../x is not a finding");
+  });
+
+  it("refuses a dismiss of one and of several to a worker, before findings.json is read", async () => {
+    const w = await world([]);
+    await writeFile(w.file, "not json");
+    for (const ids of [["N-aaaaaa"], ["N-aaaaaa", "N-bbbbbb"]]) await expect(w.worker("dismiss", ...ids, "--reason", "x")).rejects.toThrow("A worker records findings");
+    expect(await w.bytes()).toBe("not json");
   });
 
   it("is not promoted once linked, on the first read and when the link comes after it", async () => {

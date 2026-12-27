@@ -247,6 +247,7 @@ describe("approveDraft", () => {
     const beside = await world();
     const two = await beside.inReview();
     const both = [await beside.sign(two.id, two.hash), await beside.sign(two.id, two.hash)];
+    beside.clock.standStill();
     const results = await Promise.allSettled(both.map((s) => approveDraft(s.signed, s.assertion, beside.deps)));
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect((await beside.store.get(two.id)).approvals).toHaveLength(1);

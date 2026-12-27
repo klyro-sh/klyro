@@ -5,7 +5,7 @@ import {
   type FileRules,
   filesHold,
   mergeEvidence,
-  type NotReady,
+  type Readiness,
   notReadyTimer,
   pullFacts,
   pullFileChecks,
@@ -122,7 +122,7 @@ describe("notReadyTimer", () => {
   const PENDING: UnmetReason = { why: "checks pending", timed: true };
   const GATE: UnmetReason = { why: "quality gate not passed", timed: true };
   /** What the caller found: approved, green and mergeable, but for what a test sets. */
-  const found = (over: Partial<NotReady>): NotReady => ({ approved: true, green: true, mergeable: true, unmet: [], ...over });
+  const found = (over: Partial<Readiness>): Readiness => ({ approved: true, green: true, mergeable: true, unmet: [], ...over });
   const UNKNOWN = found({ mergeable: false });
 
   it("keeps this head's time while only GitHub's merge state is unknown", () => {

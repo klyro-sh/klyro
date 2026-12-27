@@ -7,10 +7,10 @@ import { hasLabel, labelNames, labelOf } from "./repo-labels.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
-import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
+import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -50,6 +50,11 @@ async function fetchPullDetails(client: GitHubClient, pull: ChangeRef, app: numb
   const node = data.repository?.pullRequest;
   if (node === null || node === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pull)}`);
   return node;
+}
+
+/** One pull request by its number, with the read and the rules `fetchLinkedPulls` has for an open one. */
+export async function fetchPullInFull(client: GitHubClient, pull: ChangeRef, options: { checksApp?: number | null } = {}): Promise<LinkedPull> {
+  return toPull(await fetchPullDetails(client, pull, options.checksApp));
 }
 
 /** A closed or merged pull request as the list gives it. Nothing merges or is gated on it, so its checks and reviews are not read. */
@@ -490,14 +495,49 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
 const originSchema = z.object({
   state: z.enum(["open", "closed"]),
   merged: z.boolean(),
+  draft: z.boolean(),
   user: z.object({ login: z.string().min(1) }),
   head: z.object({ ref: z.string().min(1), sha: z.string().min(1), repo: z.object({ id: z.number() }).nullable() }),
   base: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number(), default_branch: z.string().min(1) }) }),
   labels: z.array(z.object({ name: z.string() })),
 });
 
-/** Who opened a pull request, from which branch into which, read fresh with one request; undefined when GitHub has none with this number. */
-export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Promise<ChangeOrigin | undefined> {
+/** The most closing issues one read takes; with more, the list is shorter than the count. */
+const CLOSED_ISSUES = 100;
+
+const CLOSED_ISSUES_QUERY = `
+query KlyroClosedIssues($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: ${CLOSED_ISSUES}) { totalCount nodes { number repository { nameWithOwner } } }
+    }
+  }
+}`;
+
+const closedIssuesSchema = z.object({
+  repository: z.object({
+    pullRequest: z.object({
+      closingIssuesReferences: z.object({
+        totalCount: z.number().int().nonnegative(),
+        nodes: z.array(z.object({ number: z.number().int().positive(), repository: z.object({ nameWithOwner: z.string() }) }).nullable()),
+      }),
+    }),
+  }),
+});
+
+/** The issues a pull request closes on merge. One GitHub left out is missing from the list but in the count; undefined when the answer lacks the list or the count. */
+async function readClosedIssues(client: GitHubClient, pull: ChangeRef): Promise<ClosedTickets | undefined> {
+  const parsed = closedIssuesSchema.safeParse(await client.graphql<unknown>(CLOSED_ISSUES_QUERY, { ...githubParts(pull) }));
+  if (!parsed.success) return undefined;
+  const { totalCount, nodes } = parsed.data.repository.pullRequest.closingIssuesReferences;
+  return {
+    count: totalCount,
+    tickets: nodes.flatMap((node) => (node === null ? [] : [ticketFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number))])),
+  };
+}
+
+/** Who opened a pull request, from which branch into which, read fresh with one request, and with `closes` a second one for the issues it closes; undefined when GitHub has none with this number. */
+export async function readPullOrigin(client: GitHubClient, pull: ChangeRef, options: { closes?: boolean } = {}): Promise<ChangeOrigin | undefined> {
   let data: unknown;
   try {
     ({ data } = await client.rest.pulls.get(pullParams(pull)));
@@ -507,7 +547,8 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Pro
   }
   const parsed = originSchema.safeParse(data);
   if (!parsed.success) throw unexpectedShape("pull request", formatChangeRef(pull));
-  const { state, merged, user, head, base, labels } = parsed.data;
+  const { state, merged, draft, user, head, base, labels } = parsed.data;
+  const closes = options.closes === true ? await readClosedIssues(client, pull) : undefined;
   return {
     state: merged ? "merged" : state,
     author: user.login,
@@ -516,7 +557,9 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Pro
     headSha: head.sha,
     baseRef: base.ref,
     defaultBranch: base.repo.default_branch,
+    draft,
     triageMark: hasLabel(labelNames(labels), TRIAGE_SPEC),
+    ...(closes !== undefined ? { closes } : {}),
   };
 }
 

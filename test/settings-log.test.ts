@@ -134,6 +134,7 @@ describe("a line of settings.log", () => {
     ["switch", 2, (w, value) => w.settings.setSwitch(REF, "readyFloor", value, "cli")],
   ])("follows on from the other when two changes of one %s start at once", async (_what, start, change) => {
     const w = await world();
+    w.clock.standStill();
     await Promise.all([change(w, "20"), change(w, "40")]);
     const changes = await w.changes();
     expect(changes).toHaveLength(2);

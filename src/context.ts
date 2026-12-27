@@ -674,6 +674,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
         await trackerFor(trackers, ref).comment(ref, body);
       },
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
+      origin: (pull, read) => codeHostFor(hosts, pull).changeOrigin(pull, read),
+      inFull: (pull) => codeHostFor(hosts, pull).changeInFull(pull, { checksApp: config.github.checksApp.id }),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
       findingThreads: (pull) => codeHostFor(hosts, pull).findingThreads(pull),
       comment: (pull, body) => codeHostFor(hosts, pull).commentOnChange(pull, body),
@@ -706,6 +708,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
+    triageRepo: config.selfImprovement.repo,
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });

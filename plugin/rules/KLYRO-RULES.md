@@ -22,7 +22,7 @@ Everything else: when the evidence decides it, decide and report the choice in o
 
 ## How the owner is asked
 
-A question for the owner goes to the decision inbox, never into chat (the runtime refuses its question tool), so no session blocks on it. A question with no decision id was not asked. The manager asks. A worker asks its manager with `klyro worker ask '<question>'`, and the answer comes back as a message.
+A question for the owner, or a command only they may run, goes to the decision inbox, never into chat (the runtime refuses its question tool). A question with no decision id was not asked. The manager asks. A worker asks its manager with `klyro worker ask '<question>'`, and the answer comes back as a message.
 
 - Load the `klyro:decision-brief` skill, write the decision as JSON and post it with `klyro decision post --file <file>`.
 - Wait for the answer in the background (`klyro decision wait <id>`) and keep working on what does not depend on it; the track's manager also gets a `decision-answered` event.

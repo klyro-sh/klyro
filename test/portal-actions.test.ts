@@ -34,7 +34,7 @@ import { createTrackService, findingStore, klyroFiles, trackRegistry } from "../
 import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { findingsFile, type LoggedFinding } from "../src/findings.js";
-import { promotedBody } from "../src/findings-promote.js";
+import { promotedBody, sha256 } from "../src/findings-promote.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { pageActions } from "./page-actions.js";
@@ -767,6 +767,22 @@ describe("findings on the localhost page, on a fake GitHub", () => {
     expect(made.body).toBe(promotedBody(s.finding));
     expect(s.gh.issue("o/r#1").subIssues).toEqual([issue]);
     expect((await s.stored())?.promoted).toMatchObject({ by: "owner", at: expect.any(String) });
+  });
+
+  it("finishes a promotion of three by its first id, and answers what became of the others", async () => {
+    const s = await findings();
+    const all = JSON.parse(await s.file()) as { version: 1; findings: LoggedFinding[] };
+    const [first] = all.findings;
+    if (first === undefined) throw new Error("no finding");
+    const others = ["N-00000b", "N-00000c"].map((id) => ({ ...first, id, what: `thing ${id}` }));
+    const body = promotedBody(first, others);
+    first.promoted = { track: "o/r#1", by: "m1", startedAt: "2026-12-10T12:00:00.000Z", body, bodyHash: sha256(body) };
+    all.findings.push({ ...others[0], dismissed: { at: "2026-12-10T12:00:00.000Z", by: "m1", reason: "dup" } } as LoggedFinding, others[1] as LoggedFinding);
+    await writeFile(s.findingsPath, JSON.stringify(all));
+    const promoted = await s.api("/api/findings/promote", { id: s.id, track: "o/r#1" });
+    const issue = (await s.stored())?.promoted?.issue ?? "";
+    expect(promoted.status).toBe(200);
+    expect(promoted.body.lines).toEqual([`Linked N-00000c to ${issue}.`, `N-00000b was left as it is; ${issue} still names it.`]);
   });
 
   it("refuses a track of another repo with promote's own text, before any GitHub call", async () => {

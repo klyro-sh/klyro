@@ -6,13 +6,14 @@ import type { ChangeOrigin, CodeHost } from "../codehost/codehost.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { changeFromParts, githubParts, parsePullRef, parseRepo } from "../github/refs.js";
 import { withLock } from "../lock.js";
-import { type ChangeRef, formatChangeRef, parseChangeRef, sameChange } from "../refs.js";
+import { type ChangeRef, changeRepoKey, formatChangeRef, parseChangeRef, sameChange } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
 import { marksFor } from "../tracker/marks.js";
 
 /**
- * `klyro triage follow`: records a pull request the triage opened in
+ * The record of the triage's pull requests, which the clerk follows
+ * (src/pipeline/triage-changes.ts), and `klyro triage follow`: it records a pull request the triage opened in
  * `triage-changes.json` and sets the triage's label on it. The record is what
  * counts; the label is for people to see, as others can set one too. The
  * record is no permission to merge: a session names its own role, so whoever
@@ -96,6 +97,16 @@ async function record({ stateDir, clock, by }: TriageFollowDeps, change: ChangeR
   });
 }
 
+/** Takes a pull request off the record; one that is not on it changes nothing. */
+export async function forgetTriageChange({ stateDir, clock }: Pick<TriageFollowDeps, "stateDir" | "clock">, change: ChangeRef): Promise<void> {
+  await withLock(join(stateDir, "triage-changes.lock"), { clock, waitMs: 60_000, retryMs: 100 }, async () => {
+    const changes = await load(stateDir);
+    const left = changes.filter((entry) => !sameChange(parseChangeRef(entry.change), change));
+    if (left.length === changes.length) return;
+    await writeFileAtomic(triageChangesFile(stateDir), `${JSON.stringify({ version: 1, changes: left }, null, 2)}\n`);
+  });
+}
+
 const notOpen = ({ state }: ChangeOrigin): string | undefined => (state === "open" ? undefined : `is not open: it is ${state}`);
 const notIntoDefault = ({ baseRef, defaultBranch }: ChangeOrigin): string | undefined =>
   baseRef === defaultBranch ? undefined : `goes into ${safeText(baseRef)}, not into the default branch ${safeText(defaultBranch)}`;
@@ -112,6 +123,12 @@ const aWorkers = ({ headRef }: ChangeOrigin): string | undefined =>
 /** Why a pull request cannot be the triage's; undefined when it can. */
 const notTheTriages = (origin: ChangeOrigin, owner: string): string | undefined =>
   notOpen(origin) ?? notTheOwners(origin, owner) ?? notIntoDefault(origin) ?? aWorkers(origin);
+
+/** Why the clerk does not follow a recorded pull request that is open; undefined when it does. The record is no proof: a session can write it. */
+export function notFollowed(change: ChangeRef, origin: ChangeOrigin, owner: string, repo: string): string | undefined {
+  if (changeRepoKey(change) !== repo.toLowerCase()) return `is not in ${safeText(repo)} (selfImprovement.repo)`;
+  return notTheOwners(origin, owner) ?? notIntoDefault(origin) ?? aWorkers(origin);
+}
 
 const messageOf = (error: unknown): string => safeText(error instanceof Error ? error.message : String(error));
 

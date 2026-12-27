@@ -4,7 +4,7 @@ import { systemClock } from "../clock.js";
 import { type ContextDeps, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
 import { findingState, type LoggedFinding, parsePriority, parseWhere, type ReportedFinding } from "../findings.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
-import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
+import { otherLines, promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { briefFiles } from "../pipeline/overlaps.js";
 import { parseBrief } from "../tickets/brief.js";
 import { marksFor } from "../tracker/marks.js";
@@ -80,9 +80,9 @@ function workerTicket(env: ContextDeps["env"]): string | undefined {
   }
 }
 
-/** A worker that could link or release a finding could close one to hide its own slip. */
+/** A worker that could dismiss, link or release a finding could close one to hide its own slip. */
 function refuseWorker(env: ContextDeps["env"]): void {
-  if (env.KLYRO_ROLE === "worker") throw new Refusal("A worker records findings; the owner or the manager links them to a ticket.");
+  if (env.KLYRO_ROLE === "worker") throw new Refusal("A worker records findings; the owner or the manager dismisses them or links them to a ticket.");
 }
 
 /** What a new finding says: the CLI's arguments as typed, read by the same rules. */
@@ -154,12 +154,13 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
       for (const f of findings) print(findingLine(f));
     });
   finding
-    .command("dismiss <id>")
-    .description("Close a finding that needs no work")
-    .requiredOption("--reason <why>", "why it needs no work")
-    .action(async (id: string, options: { reason: string }) => {
-      const dismissed = await findingStore(deps).dismiss(id, options.reason, session);
-      print(`Dismissed ${dismissed.id}.`);
+    .command("dismiss <id...>")
+    .description("Close findings that need no work, all of them or none")
+    .requiredOption("--reason <why>", "why they need no work")
+    .action(async (ids: string[], options: { reason: string }) => {
+      refuseWorker(deps.env);
+      const dismissed = await findingStore(deps).dismiss(ids, options.reason, session);
+      print(`Dismissed ${dismissed.map((f) => f.id).join(", ")}.`);
     });
   finding
     .command("take <ticket> <id...>")
@@ -182,11 +183,11 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
       print(`Released ${id}; it is open again.`);
     });
   finding
-    .command("promote <id>")
-    .description(`Turn a finding into a ${marksFor("github").status("new")} ticket on a track of its repo`)
+    .command("promote <id...>")
+    .description(`Turn findings of one repo into one ${marksFor("github").status("new")} ticket on a track of it`)
     .requiredOption("--track <owner/repo#n>", "a track of the finding's repo, registered here")
-    .action(async (id: string, options: { track: string }) => {
-      const promoted = await promoteFinding(findingPromoteDeps(deps, session), id, options.track);
-      print(promotedText(promoted));
+    .action(async ([id = "", ...others]: string[], options: { track: string }) => {
+      const promoted = await promoteFinding(findingPromoteDeps(deps, session), id, options.track, others);
+      for (const line of [promotedText(promoted), ...otherLines(promoted)]) print(line);
     });
 }

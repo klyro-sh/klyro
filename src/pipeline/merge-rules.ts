@@ -1,11 +1,13 @@
 /**
  * The clerk's merge rules that depend only on the pull request, not on a
- * ticket or a track: its settle time, what its files hold, the quality gate
- * and the evidence of the merge question (SPEC.md "Pipeline"). The clerk
- * (src/pipeline/clerk.ts) is their only caller.
+ * ticket or a track: whether it is ready, its settle time, what its files hold,
+ * the quality gate and the evidence of the merge question (SPEC.md "Pipeline").
+ * The clerk calls them for a ticket's pull request (src/pipeline/clerk.ts) and
+ * for the triage's (src/pipeline/triage-changes.ts).
  */
 import { type ChangeRef, formatChangeRef } from "../refs.js";
 import type { CheckRunSummary, LinkedPull } from "../codehost/codehost.js";
+import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { dependencyChanges, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
@@ -16,7 +18,7 @@ import type { ClerkState } from "./state.js";
 export const SETTLE_MS = 120_000;
 
 /** The key of a PR in the clerk's state. */
-const pullKey = (ref: ChangeRef): string => formatChangeRef(ref).toLowerCase();
+export const pullKey = (ref: ChangeRef): string => formatChangeRef(ref).toLowerCase();
 
 /** In `state.sent` while a PR's settle time must count from the clerk's own clock. */
 const settleAfreshKey = (ref: ChangeRef): string => `settle-afresh:${pullKey(ref)}`;
@@ -72,8 +74,8 @@ export interface UnmetReason {
   readonly timed?: true;
 }
 
-/** What the caller found about a PR that is not ready, so its reasons and its settle time follow one reading. */
-export interface NotReady {
+/** What the clerk found about a PR, so its reasons and its settle time follow one reading. It is ready when it is mergeable and nothing is unmet. */
+export interface Readiness {
   /** Its reviews let it merge. */
   readonly approved: boolean;
   /** Its checks passed. */
@@ -82,6 +84,45 @@ export interface NotReady {
   readonly mergeable: boolean;
   /** Every reason it is not ready but the merge state itself. */
   readonly unmet: readonly UnmetReason[];
+}
+
+/** Whether the PR's checks passed on its head. */
+export function isGreen(pull: LinkedPull): boolean {
+  return pull.checks === "success";
+}
+
+/** Whether GitHub's merge state lets the clerk merge this PR. */
+export function isMergeable(pull: LinkedPull): boolean {
+  // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
+  return pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && pull.checks === "success" && pull.cancelledRunSetAside === true);
+}
+
+/** Whether the PR has conflicts with its base branch. */
+export function hasConflicts(pull: LinkedPull): boolean {
+  return !isMergeable(pull) && (pull.conflicting || pull.mergeState === "dirty");
+}
+
+/**
+ * What the clerk reads of a PR before it settles: whether it is approved,
+ * green and mergeable, and every reason it is not ready. `gateGaps` is what
+ * `qualityGateGaps` gave, empty where no gate is asked for; `more` holds the
+ * caller's own reasons, which come last.
+ */
+export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: readonly UnmetReason[] = []): Readiness {
+  const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
+  const green = isGreen(pull);
+  return {
+    approved,
+    green,
+    mergeable: isMergeable(pull),
+    unmet: [
+      ...(approved ? [] : [{ why: "not approved", timed: true as const }]),
+      ...(green ? [] : [{ why: `checks ${pull.checks}`, timed: true as const }]),
+      ...(hasConflicts(pull) ? [{ why: "conflicts" }] : []),
+      ...(gateGaps.length > 0 ? [{ why: "quality gate not passed", timed: true as const }] : []),
+      ...more,
+    ],
+  };
 }
 
 /**
@@ -93,7 +134,7 @@ export interface NotReady {
 export function notReadyTimer(
   state: SettleState,
   pull: Pick<LinkedPull, "ref" | "headSha" | "mergeState">,
-  { approved, green, mergeable, unmet }: NotReady,
+  { approved, green, mergeable, unmet }: Readiness,
   now: number,
 ): "kept" | "dropped" {
   const key = pullKey(pull.ref);
