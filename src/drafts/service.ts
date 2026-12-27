@@ -43,7 +43,7 @@ export interface DraftView {
 /** The draft was changed, but the answer about it could not be read: never a refusal, which would say that nothing changed. */
 export class DraftAnswerError extends Error {
   constructor(id: string, done: string, cause: unknown) {
-    super(`draft ${id} was ${done}, but Klyro could not read it again: ${(cause as Error).message}`);
+    super(`draft ${id} was ${done}, but Klyro could not read it again: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = "DraftAnswerError";
   }
 }

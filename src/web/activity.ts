@@ -6,7 +6,7 @@ import type { IdentityStore } from "../identity/store.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
-import type { draftReturnBody } from "./schemas-drafts.js";
+import type { draftApproveBody, draftReturnBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
 import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
@@ -38,7 +38,7 @@ const fact: RecordedRoute = {
   },
 };
 
-const draft: RecordedRoute = { subject: ({ params, body }) => `${params.id} revision ${(body as Pick<z.infer<typeof draftReturnBody>, "revision">).revision}` };
+const draft: RecordedRoute = { subject: ({ params, body }) => `${params.id} revision ${(body as z.infer<typeof draftApproveBody> | z.infer<typeof draftReturnBody>).revision}` };
 
 export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postDecisionAnswer: decision,

@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { activityLog, type ContextDeps, draftsService, feedWatch, identityStore } from "../src/context.js";
 import { DRAFT_APPROVAL_NEEDS_PASSKEY, DRAFT_APPROVAL_PASSKEY_UNREADABLE, PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -24,6 +24,10 @@ import { dispatch, fullRemoteHandlers, type Handling, localhostHandlers, recordi
 import type { SignInPage } from "../src/web/signin.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const ORIGIN = "http://localhost:6767";
 const TAILNET = "https://mac.tail1234.ts.net:8443";
@@ -260,7 +264,6 @@ describe("reading a draft", () => {
     });
     await expect(service.view(other.id)).rejects.toThrow("try again");
     expect(base).toBe(4);
-    spy.mockRestore();
   });
 
   it("answers 404 on every route for an unknown draft and for what is no draft id", async () => {
