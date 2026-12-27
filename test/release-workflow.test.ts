@@ -262,10 +262,22 @@ describe("the refusal step", () => {
     expect(output).toContain("already has a release or a draft");
   });
 
-  it("fails when the release cannot be read, and shows why", async () => {
-    const { code, output } = await runStep(REFUSE, { ...unchanged(), release: { view: { code: 1, stderr: "HTTP 502: Bad Gateway" } } });
+  it.each([
+    ["after", "a new version of gh is out\nrelease not found"],
+    ["before", "release not found\na new version of gh is out"],
+  ])("passes when gh's line comes %s another line", async (_, stderr) => {
+    const { code, output } = await runStep(REFUSE, { ...unchanged(), release: { view: { code: 1, stderr } } });
+    expect({ code, output }).toEqual({ code: 0, output: "" });
+  });
+
+  it.each([
+    ["another failure", "HTTP 502: Bad Gateway"],
+    ["the words inside a longer line", "HTTP 502: release not found in the cache"],
+    ["no message", ""],
+  ])("fails when the release cannot be read, and shows why: %s", async (_, stderr) => {
+    const { code, output } = await runStep(REFUSE, { ...unchanged(), release: { view: { code: 1, stderr } } });
     expect(code).toBe(1);
-    expect(output).toContain("HTTP 502: Bad Gateway");
+    expect(output).toContain(stderr);
     expect(output).toContain("could not be read");
   });
 });

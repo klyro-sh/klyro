@@ -88,7 +88,10 @@ jobs:
           if found="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" 2>&1)"; then
             refuse "The tag already has a release or a draft."
           fi
-          if [ "$found" != "release not found" ]; then
+          newline=$'\n'
+          none="${newline}release not found$newline"
+          lines="$newline$found$newline"
+          if [ "${lines#*$none}" = "$lines" ]; then
             printf '%s\n' "$found"
             refuse "Whether the tag has a release could not be read."
           fi

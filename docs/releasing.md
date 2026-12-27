@@ -117,6 +117,7 @@ Read the failed job first; its log names the reason.
 
 - **An outside cause**, such as GitHub or the npm registry not answering: re-run the failed jobs.
 - **"The tag already has a release or a draft":** a broken upload can leave a draft, and the workflow never deletes one. If it is a draft, delete it on the Releases page and re-run the failed jobs.
+- **"Whether the tag has a release could not be read":** the line above it is what `gh` said. The job goes on only when `gh release view` fails with the line `release not found`. If GitHub did not answer, re-run the failed jobs. If a newer `gh` on the runner words that line differently, nothing was published: change the text in `REFUSE_RELEASED_TAG` in [`build.ts`](../build.ts) on `main` and tag a higher version.
 - **Anything else:** fix it on `main` and tag a higher version.
 
 A published release and its tag cannot be changed or replaced. Follow a bad one with a higher version. A tag without a release can still be deleted, as the next section says.

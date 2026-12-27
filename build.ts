@@ -601,13 +601,20 @@ same_tag() {
   [ "$target" = "commit $GITHUB_SHA" ] || refuse "The tag object does not name the commit of this run."
 }`;
 
-/** Fails unless the tag is the one that was checked and has no release or draft yet. */
+/**
+ * Fails unless the tag is the one that was checked and has no release or draft
+ * yet. The runner's gh says so with a line of its own, "release not found";
+ * other lines may stand beside it, and any other failure stops the job.
+ */
 const REFUSE_RELEASED_TAG = `${SAME_TAG}
 same_tag
 if found="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" 2>&1)"; then
   refuse "The tag already has a release or a draft."
 fi
-if [ "$found" != "release not found" ]; then
+newline=$'\\n'
+none="\${newline}release not found$newline"
+lines="$newline$found$newline"
+if [ "\${lines#*$none}" = "$lines" ]; then
   printf '%s\\n' "$found"
   refuse "Whether the tag has a release could not be read."
 fi`;
