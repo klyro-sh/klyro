@@ -8,13 +8,13 @@
  */
 import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
-import { type Decision, isTriageQuestion, type postSchema, TRIAGE_QUESTION_PREFIX } from "../decisions/model.js";
+import { type Decision, isTriageQuestion, type postSchema } from "../decisions/model.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
-import { mergeQuestionId } from "./merge-hold.js";
+import { triageQuestionId } from "./merge-hold.js";
 import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import type { ClerkState } from "./state.js";
 
@@ -337,7 +337,7 @@ function mergeQuestion(pull: LinkedPull, files: FileChecks): z.input<typeof post
     { fact: `Klyro's security gate and code review passed on this head (${TRIAGE_CONTEXTS.join(", ")})`, source: `${pull.url}#security-and-review` },
   ];
   return {
-    id: mergeQuestionId(pull).replace(/^merge-/, TRIAGE_QUESTION_PREFIX),
+    id: triageQuestionId(pull),
     triage: true,
     track: pr,
     pr,

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { LinkedPull } from "../codehost/codehost.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, isTriageQuestion } from "../decisions/model.js";
+import { type Decision, isTriageQuestion, TRIAGE_QUESTION_PREFIX } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef } from "../refs.js";
 import type { Ticket } from "../tickets/model.js";
@@ -157,8 +157,17 @@ export function asksAboutHead(id: string, pull: LinkedPull): boolean {
 
 /** The base id of the clerk's merge question for one PR at one head. */
 export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): string {
+  return questionId("merge-", pull);
+}
+
+/** The same for a PR of the triage, whose question is never a ticket's. */
+export function triageQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): string {
+  return questionId(TRIAGE_QUESTION_PREFIX, pull);
+}
+
+function questionId(prefix: string, pull: Pick<LinkedPull, "ref" | "headSha">): string {
   // A hash of the repo keeps the id short whatever its name; the PR number keeps it readable.
   const change: ChangeRef = pull.ref;
   const repo = createHash("sha256").update(changeIdentity(change)).digest("hex").slice(0, 10);
-  return `merge-${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
+  return `${prefix}${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
 }
