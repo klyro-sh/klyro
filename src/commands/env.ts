@@ -1,17 +1,16 @@
 import type { Command } from "commander";
-import { type ContextDeps, environmentStore, secretStore } from "../context.js";
+import { type ContextDeps, environmentStore, secretStore, type StoreMachine } from "../context.js";
 import type { BindingTarget, BindingView, EntryView } from "../environments/store.js";
 import { parseRepoName } from "../github/refs.js";
 import { ENV_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import { InvalidRequest } from "../refusal.js";
 import { parseTicketRef, type TicketRef, ticketIdentity } from "../refs.js";
 import { safeText } from "../text.js";
-import { machineOfProcess, type SecretMachine } from "./secret.js";
 
 export interface EnvIo {
   readonly out: (text: string) => void;
   /** Where the secret store is; tests pass their own. */
-  readonly machine?: SecretMachine;
+  readonly machine?: StoreMachine;
 }
 
 const BIND_NEEDS_PASSKEY = "Binding an environment gives workers access to its secrets, so it needs your passkey. A page for it comes with klyro-sh/klyro#950.";
@@ -45,7 +44,7 @@ export function registerEnvCommands(program: Command, deps: ContextDeps, io: Env
     .action(async (name: string) => {
       refuseInSession(deps.env, ENV_OWNER_ONLY);
       const { entries, bindings } = await store.show(name);
-      const stored = await secretStore(deps, io.machine ?? machineOfProcess())
+      const stored = await secretStore(deps, io.machine)
         .list()
         .catch(() => undefined);
       print([

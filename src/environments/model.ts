@@ -70,10 +70,7 @@ const TRACKER_HOSTS: Readonly<Record<Exclude<TrackerId, ProviderId>, readonly st
 const withoutWildcard = (host: string): string => host.replace(/^\*\./, "");
 
 /** The names of every code host and tracker Klyro knows, whichever is configured: a worker writes there only through Klyro's own commands. */
-function klyroHosts(): string[] {
-  const codeHosts = Object.values(repoAccess).flatMap((access) => access.sandboxHosts);
-  return [...codeHosts, ...Object.values(TRACKER_HOSTS).flat()].map(withoutWildcard);
-}
+const KLYRO_HOSTS: readonly string[] = [...Object.values(repoAccess).flatMap((access) => access.sandboxHosts), ...Object.values(TRACKER_HOSTS).flat()].map(withoutWildcard);
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A DNS name with a dot. Its last label starts with a letter: one that ends in a number, also as `0x7f`, is an address. */
@@ -90,7 +87,7 @@ function hostProblem(host: string): string | undefined {
   if (!DNS_NAME.test(base)) return "a host is an exact name such as api.example.com, or *. before one, with no port, address or dot at the end";
   if (LOCAL_NAME.test(base)) return "a host cannot be a local name";
   const below = (a: string, b: string) => a === b || a.endsWith(`.${b}`);
-  if (klyroHosts().some((own) => below(base, own) || (base !== host && below(own, base)))) {
+  if (KLYRO_HOSTS.some((own) => below(base, own) || (base !== host && below(own, base)))) {
     return "a host cannot be, or cover, one of a code host or tracker of Klyro's: a worker writes there only through Klyro's own commands";
   }
   return undefined;

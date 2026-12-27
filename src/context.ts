@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
@@ -234,8 +234,11 @@ export function linearConnection(deps: Pick<ContextDeps, "paths" | "clock" | "pl
   });
 }
 
-/** The store of the owner's API keys, on the machine the caller names. */
-export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine: Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">): SecretStore {
+/** Where the secret store is: the platform, the account's real home folder (never `$HOME`), and the temp folders a session can write. */
+export type StoreMachine = Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">;
+
+/** The store of the owner's API keys, on this machine unless the caller names another. */
+export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine: StoreMachine = { platform: process.platform, home: userInfo().homedir }): SecretStore {
   return secretStoreFor(
     createSecretStores({
       configDir: deps.paths.configDir,

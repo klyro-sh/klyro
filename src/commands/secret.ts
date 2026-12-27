@@ -29,7 +29,7 @@ export interface SecretIo {
   readonly machine?: SecretMachine;
 }
 
-export const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform: process.platform, home: userInfo().homedir });
+const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform: process.platform, home: userInfo().homedir });
 
 /**
  * `klyro secret`: the owner stores, lists and removes the values of the

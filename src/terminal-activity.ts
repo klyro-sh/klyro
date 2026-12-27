@@ -62,8 +62,8 @@ const onRef: RecordedCommand = { subject: ({ args }) => [ref(args[0])] };
 const onRepo: RecordedCommand = { subject: ({ args }) => [repo(args[0])] };
 const onPlain: RecordedCommand = { subject: ({ args }) => [plain(args[0])] };
 /** A name of the secret store or of an environment. Anything else typed there may be the value. */
-const secretName = (value: unknown): Part => ({ text: SECRET_NAME.test(String(value)) ? String(value) : undefined, known: false });
-const onSecret: RecordedCommand = { subject: ({ args }) => [secretName(args[0])] };
+const storedName = (value: unknown): Part => ({ text: SECRET_NAME.test(String(value)) ? String(value) : undefined, known: false });
+const onName: RecordedCommand = { subject: ({ args }) => [storedName(args[0])] };
 /** What an environment is bound to: a track or a repo. */
 function trackOrRepo(value: unknown): Part {
   try {
@@ -133,10 +133,10 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
     },
   },
   "passkey remove": NO_SUBJECT,
-  "secret set": onSecret,
-  "secret rm": onSecret,
-  "env create": onSecret,
-  "env rm": { subject: ({ args }) => args.filter((arg) => arg !== undefined).map(secretName) },
+  "secret set": onName,
+  "secret rm": onName,
+  "env create": onName,
+  "env rm": { subject: ({ args }) => args.filter((arg) => arg !== undefined).map(storedName) },
   "env bind": onRef,
   "env unbind": { subject: ({ args }) => [trackOrRepo(args[0])] },
   "identity code": NO_SUBJECT,
