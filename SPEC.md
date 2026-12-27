@@ -802,7 +802,8 @@ These rules hold across the whole section.
 | klyro-sh/klyro#891 | [The egress proxy](#the-egress-proxy): one file per session, with its port, token and hosts |
 | klyro-sh/klyro#920 | [The egress proxy](#the-egress-proxy): the wait for its port, the port in Claude Code's sandbox settings, and the lines that give a session's commands the token |
 | klyro-sh/klyro#838 | [The egress proxy](#the-egress-proxy): the setting that sends a worker's network through it, the job that runs it, and the file at a worker's start, restore and stop |
-| klyro-sh/klyro#327 | [Injection](#injection), with its certificate authority and the `secret-misuse` event |
+| klyro-sh/klyro#972 | [Injection](#injection): the certificate authority limited to a list of hosts, and its hosts' certificates |
+| klyro-sh/klyro#327 | [Injection](#injection), with its certificate authority in the sessions and the `secret-misuse` event |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands) |
 | klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection) |
@@ -937,12 +938,13 @@ The proxy swaps a placeholder for its value only when all of this holds:
 
 **What it reads.** The proxy ends TLS only for hosts that have a secret in that session's environment. Every other allowed host stays a tunnel it does not read.
 
-**The certificate authority** that lets it end TLS is made per install and limited to such hosts by X.509 name constraints.
+**The certificate authority** that lets it end TLS is limited to such hosts by X.509 name constraints. It is made in memory by the process that uses it, not per install. The part that makes it and its hosts' certificates is built (`src/egress/authority.ts`); nothing uses it yet.
 
 - It is trusted only inside sessions that have secrets, through their environment, never in the system's or a browser's trust store.
-- Its private key stays where no session can read it.
+- Its private key cannot be exported and exists only in the memory of that process, where no session can read it. Nothing stores or rotates it: a new authority replaces the old one.
+- It signs only for the exact names its hosts allow, checked before each signing. A name constraint alone would also allow the subdomains of an exact host.
 - It is made again when a host outside its constraints is added. A running session keeps the old one until its next start.
-- Its algorithm and lifetime are left to klyro-sh/klyro#327.
+- It signs with ECDSA on P-256 with SHA-256 ([crypto policy](docs/security/crypto-policy.md#signatures-klyro-makes)) and lasts 365 days. A host's certificate never outlasts it, and it gives none in its last day.
 
 **Misuse.** In traffic the proxy reads, the placeholder of one of that session's secrets in the wrong header, a body, a query or a path, or on another secret's host, is refused. It is recorded as a `secret-misuse` event, which reaches the owner's "Needs you" list.
 
