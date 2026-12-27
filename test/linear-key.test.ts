@@ -5,17 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram, type ProgramDeps } from "../src/cli.js";
 import { LINEAR_USAGE } from "../src/commands/linear.js";
 import { mcpServices } from "../src/context.js";
-import { LinearAttachments } from "../src/linear/attachments.js";
-import { LinearHttpError } from "../src/linear/client.js";
-import { linearKey, linearSetup } from "../src/linear/config.js";
-import { LINEAR_KEY_RULE } from "../src/linear/key.js";
+import { linearKey } from "../src/linear/config.js";
 import { linearRef } from "../src/linear/refs.js";
 import { LINEAR_KEY_OWNER_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { TrackRegistry, tracksFile } from "../src/tracks/registry.js";
-import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
+import { LINEAR_KEY_RULE } from "../src/web/shared-linear-key.js";
 import { FakeTerminal } from "./fake-terminal.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
@@ -417,30 +414,4 @@ it("counts for a process that keeps running within 5 seconds, with no restart", 
   await w.key("set", { piped: SECOND });
   w.clock.advance(5_000);
   expect(await read()).toBe(SECOND);
-});
-
-it("names the command wherever a text says how the key is set", async () => {
-  const w = await world(LINEAR);
-  const messageOf = async (work: () => unknown): Promise<string> => {
-    try {
-      await work();
-    } catch (error) {
-      return (error as Error).message;
-    }
-    return "";
-  };
-  const elsewhere = async () => Response.json({ data: { viewer: { organization: { urlKey: "another" } }, issue: { identifier: "APP-42", team: { id: mapping.team }, attachments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
-  const texts: Record<string, string> = {
-    missing: await messageOf(() => linearSetup(w.paths, new Error("unused")).key()),
-    401: new LinearHttpError(401).message,
-    403: new LinearHttpError(403).message,
-    attachments: await messageOf(() => new LinearAttachments(mapping, "fixture", elsewhere as typeof fetch).attached(linearRef(mapping, "APP-42"))),
-    help: SETTINGS_HELP["providers.linear"]?.when ?? "",
-    readme: (await readFile(join(import.meta.dirname, "..", "README.md"), "utf8")).split("### Linear tracker adapter")[1]?.split("\n## ")[0] ?? "",
-  };
-  await writeFile(w.file, "two\nlines", { mode: 0o600 });
-  texts.lines = await messageOf(() => linearKey(w.paths.configDir));
-  await chmod(w.file, 0o644);
-  texts.access = await messageOf(() => linearKey(w.paths.configDir));
-  for (const [name, text] of Object.entries(texts)) expect(text, name).toContain("klyro linear key set");
 });

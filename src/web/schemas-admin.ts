@@ -28,6 +28,7 @@ import {
   STALL_FIX_ROWS,
   type SettingsHistoryView,
 } from "./shared-admin.js";
+import type { LinearKeyView } from "./shared-linear-key.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 
 /**
@@ -331,6 +332,11 @@ const deviceKeyAddAction = z.strictObject({
     })
     .describe("What the owner calls the phone: 1 to 80 UTF-16 units, with no white space around it, no control character and no hidden mark"),
 });
+/** Only the localhost page signs these two, and `POST /admin/linear-key` alone runs them. */
+const linearKeyActions = [
+  z.strictObject({ id: z.literal("linear-key-set"), digest: z.string().regex(/^[0-9a-f]{64}$/, "must be a SHA-256 in lowercase hex").describe("The SHA-256 of the key in lowercase hex, never the key") }),
+  z.strictObject({ id: z.literal("linear-key-remove") }),
+] as const;
 /** An admin action to sign on the local page: those, and the ones with a route of their own. */
 export const adminActionSchema = z
   .discriminatedUnion("id", [
@@ -343,6 +349,7 @@ export const adminActionSchema = z
     settleNoticeAction,
     signOutEverywhereAction,
     deviceKeyAddAction,
+    ...linearKeyActions,
   ])
   .meta({ id: "AdminAction" });
 /** What the local page asks to sign: an admin action, a config key, a track switch, or the approval of a ticket's merge. */
@@ -414,6 +421,30 @@ export const devicesBody = z
 export const enrollResultSchema = z
   .strictObject({ command: z.string(), code: z.string(), expires: iso, url: z.string(), remote: remoteViewSchema })
   .meta({ id: "EnrollResult" });
+export const linearKeyStatusSchema = z
+  .discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("set") }),
+    z.strictObject({ state: z.literal("none") }),
+    z.strictObject({ state: z.literal("problem"), message: z.string().describe("What is wrong with the key file, never its content") }),
+  ])
+  .meta({ id: "LinearKeyStatus" });
+export const linearKeySchema = z
+  .strictObject({
+    status: linearKeyStatusSchema,
+    tracker: z.string().nullable().describe("providers.tracker; null when the config cannot be read"),
+    tracks: z.array(z.string()).nullable().describe("The registered Linear tracks; null when they cannot be read"),
+  })
+  .meta({ id: "LinearKey" });
+/** Sets or removes the Linear API key, with the passkey's assertion over the action: for a key, over its digest. */
+export const linearKeyBody = z
+  .discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("linear-key-set"), value: z.string().describe("The key: 1 to 512 characters from ! to ~. Spaces, tabs and one line end around it are dropped"), assertion: webauthnResponse.optional() }),
+    z.strictObject({ action: z.literal("linear-key-remove"), assertion: webauthnResponse.optional() }),
+  ])
+  .meta({ id: "LinearKeyRequest" });
+export const linearKeyResultSchema = z
+  .strictObject({ command: z.string(), status: linearKeyStatusSchema, warning: z.string().optional().describe("The change is made, but settings.log has no line for it") })
+  .meta({ id: "LinearKeyResult" });
 /** A request whose only content is the passkey's assertion over it. */
 export const signedBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "SignedRequest" });
 export const passkeyReplaceResult = z
@@ -425,6 +456,7 @@ type Assert<T extends true> = T;
 export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof settingsHistorySchema>, SettingsHistoryView>>,
   Assert<Matches<z.infer<typeof healthSchema>, HealthView>>,
+  Assert<Matches<z.infer<typeof linearKeySchema>, LinearKeyView>>,
   Assert<Matches<z.infer<typeof healthActionResultSchema>, ActionResult>>,
   Assert<Matches<NonNullable<z.infer<typeof jobsRunSchema>["run"]>, JobsRun>>,
   Assert<Matches<z.infer<typeof improveSchema>, ImproveView>>,

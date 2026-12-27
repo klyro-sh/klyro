@@ -13,6 +13,7 @@ import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.j
 import type { IdentityStore } from "../identity/store.js";
 import { type FindingStore, isClosed, type LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
+import type { LinearKey, LinearKeyChange } from "../linear/key.js";
 import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
@@ -59,6 +60,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { keptTicketTitles } from "../tracks/service.js";
+import type { LinearKeyView } from "./shared-linear-key.js";
 import { findingRelated, refKey, titleText } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
@@ -90,6 +92,8 @@ export interface AdminDeps {
   /** Removes what a removed remote passkey leaves: the devices it signed in, the clients it approved and their app signing keys; the two stores say what remains when a step fails. */
   readonly identity: Pick<IdentityStore, "removeForCredential" | "clients" | "appKeys">;
   readonly enrollment: Pick<EnrollmentStore, "issue">;
+  /** The owner's Linear API key: the service behind `klyro linear key`. */
+  readonly linearKey: Pick<LinearKey, "view" | "set" | "remove">;
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
   readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
@@ -536,6 +540,16 @@ export class AdminService {
     if (!state.enabled || state.origin === undefined) throw new Refusal("remote access is off; set it up first");
     const { code, expires } = await this.deps.enrollment.issue();
     return { code, expires: new Date(expires).toISOString(), url: `${state.origin}/inbox` };
+  }
+
+  /** Whether a usable Linear API key is set, and what its removal would stop; never the value. */
+  async linearKey(): Promise<LinearKeyView> {
+    return this.deps.linearKey.view();
+  }
+
+  /** Sets the Linear API key, or removes it without a value. */
+  async changeLinearKey(value: string | undefined, by: ChangeSource): Promise<LinearKeyChange> {
+    return value === undefined ? this.deps.linearKey.remove(by) : this.deps.linearKey.set(value, by);
   }
 
   async removeRemoteKey(id: string): Promise<string[]> {

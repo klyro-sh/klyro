@@ -8,7 +8,7 @@ import { safeText } from "../text.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
-import type { adminActionBody, configSetBody, devicesBody, healthActionBody, memoryForgetBody } from "./schemas-admin.js";
+import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
 
 /**
@@ -106,6 +106,7 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postUpdatesRun: {},
   postPasskeyReplace: {},
   postRemoteEnroll: {},
+  postLinearKey: { subject: ({ body }) => (body as z.infer<typeof linearKeyBody>).action },
 };
 
 /** The POST routes that leave no line: they make a challenge, only read, or sign in and out. */

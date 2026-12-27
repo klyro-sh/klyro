@@ -1,10 +1,11 @@
 import type { Command, CommanderError } from "commander";
 import { confirm } from "../confirm.js";
 import { type ContextDeps, linearKeyService } from "../context.js";
-import { LINEAR_KEY_RULE, type LinearKeyChange } from "../linear/key.js";
+import type { LinearKeyChange } from "../linear/key.js";
 import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
 import { LINEAR_KEY_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
+import { LINEAR_KEY_RULE } from "../web/shared-linear-key.js";
 
 export interface LinearIo {
   readonly out: (text: string) => void;
