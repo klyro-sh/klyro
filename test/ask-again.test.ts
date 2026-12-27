@@ -94,7 +94,7 @@ async function world() {
   };
   const files = async () => Promise.all((await readdir(dir)).filter((f) => f.endsWith(".json")).sort().map(async (f) => [f, await readFile(join(dir, f), "utf8")]));
   const again = (reason = "The API has no such call", id = ASKED) => klyro("decision", "ask-again", id, "--reason", reason);
-  return { gh, pull, env, store, inbox, post, sign, fixed, session, files, again, klyro, stateDir: paths.stateDir };
+  return { gh, pull, env, store, inbox, post, sign, fixed, session, files, again, klyro, paths };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -175,7 +175,7 @@ describe("klyro decision ask-again", () => {
     await w.fixed();
     await w.session("manager", TRACK);
     // Its launch record has no folders, as before managers got them.
-    const file = launchRecordFile(w.stateDir, "s1");
+    const file = launchRecordFile(w.paths.stateDir, "s1");
     const record = JSON.parse(await readFile(file, "utf8"));
     const { KLYRO_CONFIG_DIR: _config, KLYRO_STATE_DIR: _state, ...env } = record.env;
     await writeFile(file, JSON.stringify({ ...record, env }));
@@ -186,6 +186,17 @@ describe("klyro decision ask-again", () => {
       const refusal = await w.again().then(() => "not refused", (error: Error) => error.message);
       expect(refusal, `${role} of ${track}`).toBe(ASK_AGAIN_MANAGER_ONLY);
     }
+  });
+
+  it("does not blame the launch record when the track is no longer registered", async () => {
+    const w = await world();
+    await w.fixed();
+    await w.session("manager", TRACK);
+    await trackRegistry(w.paths).remove(parseTicketRef(TRACK));
+    const before = await w.files();
+    const refusal = await w.again().then(() => "not refused", (error: Error) => error.message);
+    expect(refusal).toBe(ASK_AGAIN_MANAGER_ONLY);
+    expect(await w.files()).toEqual(before);
   });
 
   it("leaves a question asked again the clerk's: no session posts one, marks it acted on or withdraws it", async () => {
