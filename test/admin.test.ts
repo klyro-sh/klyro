@@ -437,6 +437,22 @@ describe("Improve: findings", () => {
     for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
+  it("shows a finding a ticket took in with its ticket and no track, and leaves a fixed one out", async () => {
+    const s = await serve();
+    await s.registry.add(parseTicketRef("O/R#7"), new Date(0));
+    await store(s.stateDir, [
+      finding("N-aaaaaa", { taken: { ticket: "o/r#2", by: "m1", at: AT } }),
+      finding("N-bbbbbb", { fixed: { ticket: "o/r#2", pr: "o/r#9", at: AT } }),
+    ]);
+    const { findings } = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ id: "N-aaaaaa", taken: { ticket: "o/r#2" }, tracks: [] });
+    expect(findings[0]?.related).toEqual([
+      { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
+      { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+    ]);
+  });
+
   it("counts the findings that expired in the last 30 days, and lists none of them", async () => {
     const s = await serve();
     const expired = (id: string, daysAgo: number) =>
@@ -597,6 +613,7 @@ describe("the config keys", () => {
     expect(byKey.get("watchdog.autoFix")).toMatchObject({ type: "boolean", set: false, value: "true" });
     expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });
     expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
+    expect(byKey.get("updates.channel")).toMatchObject({ type: "enum", group: "updates", choices: ["branch", "release"], default: '"branch"', signed: true });
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
     const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));
@@ -1057,6 +1074,17 @@ describe("the config keys", () => {
     const assertion = await s.sign(key, { kind: "config", key: "updates.auto", value: "true" });
     expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true", assertion })).status).toBe(200);
     expect(JSON.parse(await readFile(s.configFile, "utf8")).updates).toEqual({ intervalMinutes: 60, auto: true });
+  });
+
+  it("signs a change of what updates follow", async () => {
+    const s = await serve();
+    const change = { key: "updates.channel", value: "release" };
+    expect((await s.api("/api/admin/config", change)).status).toBe(409);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", change)).status).toBe(403);
+    const assertion = await s.sign(key, { kind: "config", ...change });
+    expect((await s.api("/api/admin/config", { ...change, assertion })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).updates).toEqual({ channel: "release" });
   });
 
   it("signs changing a provider key", async () => {

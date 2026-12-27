@@ -12,7 +12,7 @@ import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PER
 import { CODEX_DEFAULT_COMMAND, type CodexSettings } from "./runtimes/codex/index.js";
 import { LOCAL_PI_SETTINGS, type LocalPiSettings } from "./runtimes/local-pi/index.js";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS } from "./runtimes/types.js";
-import { REMOTE_CONTROL, type RemoteControl, RUNNER_TICK_MINUTES } from "./web/shared.js";
+import { REMOTE_CONTROL, type RemoteControl, RUNNER_TICK_MINUTES, UPDATE_CHANNELS, type UpdateChannel } from "./web/shared.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED } from "./web/shared-settings-help.js";
 
 const clockTime = z
@@ -459,13 +459,20 @@ export const configSchema = z.strictObject({
   updates: z
     .strictObject({
       /**
-       * Update Klyro on its own: a job checks the clone's tracked branch and,
-       * when the clone is behind, runs the same update as `klyro update`, with
-       * no owner and no model. Code merged to that branch is built and run
-       * unattended, so it is off by default and signed to turn on from the page.
+       * What every update moves to: `branch`, the commit the clone's tracked
+       * branch points at, or `release`, the newest release tag signed by a key
+       * the installed commit lists (src/release.ts). Signed from the page,
+       * since on `branch` no signature is checked.
+       */
+      channel: z.enum(UPDATE_CHANNELS).default("branch"),
+      /**
+       * Update Klyro on its own: a job looks for what `channel` offers and,
+       * when there is something new, runs the same update as `klyro update`,
+       * with no owner and no model. That code is built and run unattended, so
+       * it is off by default and signed to turn on from the page.
        */
       auto: z.boolean().default(false),
-      /** How often auto update checks the tracked branch. The job ticks every `AUTO_TICK_MINUTES` (src/web/shared.ts), so the check runs at the first tick after this. */
+      /** How often auto update checks for something new. The job ticks every `AUTO_TICK_MINUTES` (src/web/shared.ts), so the check runs at the first tick after this. */
       intervalMinutes: z.number().int().min(10).max(24 * 60).default(30),
     })
     .prefault({}),
@@ -534,6 +541,19 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
   }
   if (!isPlainObject(raw)) throw new ConfigError(file, "must hold a JSON object");
   return { config: parseConfig(raw, file), raw, exists: true };
+}
+
+/**
+ * What an update follows, read afresh. A config that cannot be read counts as
+ * `release`, never as the default, so a broken file never drops the check of a
+ * signature; `problem` then says why it cannot be read.
+ */
+export async function readUpdateChannel(file: string): Promise<{ readonly channel: UpdateChannel; readonly problem?: string }> {
+  try {
+    return { channel: (await loadConfig(file)).config.updates.channel };
+  } catch (error) {
+    return { channel: "release", problem: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** Reads `gates` afresh on each call. A config that cannot be read gives the defaults, so it never loosens a gate; `klyro doctor`'s config check fails with the reason. */

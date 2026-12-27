@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, EGRESS_KLYRO_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, EGRESS_KLYRO_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
@@ -947,6 +947,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [{ ownerCall: IDENTITY_CONFIG }, IDENTITY_REASON],
   [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
   [klyroCall("mcp"), "klyro mcp is for the owner's own MCP client; read with the klyro CLI."],
+  [klyroCall("secret"), SECRET_OWNER_ONLY],
   [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
   [klyroCall("egress"), EGRESS_KLYRO_ONLY],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
@@ -1164,8 +1165,8 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+decision\\s+(?:post|withdraw)\\b`), "A worker asks through its manager: `klyro worker ask '<question>'`."],
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
-    new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set|name)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready`, `klyro change rerun`, `klyro change comment`, `klyro change threads`, `klyro change reply`, `klyro change resolve`, `klyro change reviews`, `klyro change comments` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set|name)|finding\\s+(?:dismiss|promote|take|release)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready`, `klyro change rerun`, `klyro change comment`, `klyro change threads`, `klyro change reply`, `klyro change resolve`, `klyro change reviews`, `klyro change comments` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding or linking one to a ticket are the owner's and the manager's.",
   ],
 ];
 

@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
-import { type ContextDeps, findingPromoteDeps, findingStore } from "../context.js";
+import { systemClock } from "../clock.js";
+import { type ContextDeps, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
 import { findingState, type LoggedFinding, parsePriority, parseWhere, type ReportedFinding } from "../findings.js";
-import { InvalidRequest } from "../refusal.js";
+import { InvalidRequest, Refusal } from "../refusal.js";
 import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { briefFiles } from "../pipeline/overlaps.js";
 import { parseBrief } from "../tickets/brief.js";
@@ -25,7 +26,9 @@ function findingLine(f: LoggedFinding): string {
 
 function findingNote(f: LoggedFinding): string {
   if (f.dismissed !== undefined) return `  [dismissed: ${f.dismissed.reason}]`;
+  if (f.fixed !== undefined) return `  [fixed: ${f.fixed.pr}]`;
   if (f.expired !== undefined) return `  [expired: seen once in ${f.expired.days} day${f.expired.days === 1 ? "" : "s"}]`;
+  if (f.taken !== undefined) return `  [in ${f.taken.ticket}]`;
   if (f.promoted === undefined) return "";
   if (f.promoted.at !== undefined) return `  [promoted: ${f.promoted.issue ?? f.promoted.track}]`;
   return `  [promotion unfinished: run ${actionCommand({ kind: "finding-promote", id: f.id, track: f.promoted.track })}]`;
@@ -77,6 +80,11 @@ function workerTicket(env: ContextDeps["env"]): string | undefined {
   }
 }
 
+/** A worker that could link or release a finding could close one to hide its own slip. */
+function refuseWorker(env: ContextDeps["env"]): void {
+  if (env.KLYRO_ROLE === "worker") throw new Refusal("A worker records findings; the owner or the manager links them to a ticket.");
+}
+
 /** What a new finding says: the CLI's arguments as typed, read by the same rules. */
 export interface FindingInput {
   readonly repo: string;
@@ -100,7 +108,7 @@ export async function addFinding(deps: ContextDeps, input: FindingInput, session
   return findingStore(deps).add({ ...parsed, what: input.what, session, ...(ticket !== undefined ? { ticket } : {}) });
 }
 
-/** `klyro finding`: small problems noticed outside a ticket. Plain code: no model; only `promote` calls GitHub. */
+/** `klyro finding`: small problems noticed outside a ticket. Plain code: no model; only `promote` and `take` call the tracker. */
 export function registerFindingCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${safeText(text)}\n`);
   const session = deps.env.KLYRO_SESSION || "owner";
@@ -127,7 +135,7 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
   finding
     .command("list [repo]")
     .description("Print open findings, of every repo or the one named")
-    .option("--all", "dismissed, promoted and expired findings too")
+    .option("--all", "dismissed, promoted, fixed and expired findings too")
     .option("--json", "print the stored findings as JSON")
     .option("--brief <file.md>", "only open findings on the files this draft brief names")
     .action(async (repo: string | undefined, options: { all?: boolean; json?: boolean; brief?: string }) => {
@@ -152,6 +160,26 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
     .action(async (id: string, options: { reason: string }) => {
       const dismissed = await findingStore(deps).dismiss(id, options.reason, session);
       print(`Dismissed ${dismissed.id}.`);
+    });
+  finding
+    .command("take <ticket> <id...>")
+    .description("Link findings to the ticket whose brief takes them in; its merge closes them")
+    .action(async (ticketText: string, ids: string[]) => {
+      refuseWorker(deps.env);
+      const since = (deps.clock ?? systemClock).now();
+      const { ticket } = await (await createTrackService(deps)).openOnTrack(parseTicketRef(ticketText), "only an open ticket takes a finding in");
+      const linked = await findingStore(deps).take(ticket.ref, ids, session, since);
+      const already = [...new Set(ids)].filter((id) => !linked.includes(id));
+      if (linked.length > 0) print(`Linked ${linked.join(", ")} to ${formatTicketRef(ticket.ref)}.`);
+      if (already.length > 0) print(`Already in ${formatTicketRef(ticket.ref)}: ${already.join(", ")}.`);
+    });
+  finding
+    .command("release <id>")
+    .description("Remove a finding's link to its ticket, so it is open for others again")
+    .action(async (id: string) => {
+      refuseWorker(deps.env);
+      await findingStore(deps).release(id);
+      print(`Released ${id}; it is open again.`);
     });
   finding
     .command("promote <id>")

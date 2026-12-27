@@ -19,6 +19,7 @@ const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id =
 const KEYS = keysOf("housekeeping");
 const DISPOSABLE = "janitor.disposableIgnored";
 const FOLDER = "snapshots.dir";
+const CHANNEL = "updates.channel";
 const AUTO = "updates.auto";
 const FIXES = "selfImprovement.fixes";
 const REPO = "selfImprovement.repo";
@@ -196,8 +197,8 @@ describe("the passkey notice", () => {
   it("names exactly the rows that need one while none is registered", async () => {
     await openUnsigned();
     expect(part().querySelectorAll("p.notice")).toHaveLength(1);
-    expect(named()).toEqual([DISPOSABLE, AUTO, FIXES, REPO, TRACK].map((key) => settingLabel(key)));
-    expect(named()?.slice(0, 2)).toEqual(["Disposable ignored files", "Auto update"]);
+    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, REPO, TRACK].map((key) => settingLabel(key)));
+    expect(named()?.slice(0, 3)).toEqual(["Disposable ignored files", "What updates follow", "Auto update"]);
     for (const text of ["passkey", "Access on the localhost page", "terminal"]) expect(notice()).toContain(text);
   });
 

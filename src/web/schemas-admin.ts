@@ -120,6 +120,7 @@ const findingRow = z
     firstSeen: iso,
     lastSeen: iso,
     promotion: z.strictObject({ track: z.string(), issue: z.string().optional() }).optional(),
+    taken: z.strictObject({ ticket: z.string() }).optional(),
     tracks: z.array(z.string()),
     related: z.array(relatedLinkSchema).optional(),
   })

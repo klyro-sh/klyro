@@ -45,6 +45,8 @@ Run `klyro <command> --help` for each command's options.
 | List recorded findings | `klyro finding list [owner/repo] [--all] [--json]`; on the files a draft brief names: `klyro finding list <owner/repo> --brief <file>` |
 | Close a finding that needs no work (never a worker) | `klyro finding dismiss <id> --reason '<why>'` |
 | Turn a finding into a ticket on a track of its repo (never a worker) | `klyro finding promote <id> --track <owner/repo#n>` |
+| Link findings to the ticket whose brief takes them in; its merge closes them (never a worker) | `klyro finding take <ticket> <id...>` |
+| Remove a finding's link to its ticket (never a worker) | `klyro finding release <id>` |
 | List open tickets of one repo that name the same files (never a worker) | `klyro overlaps [track] [--json]`; a draft brief: `klyro overlaps --ticket <ticket> --file <file>` |
 | Let two overlapping tickets run together (never a worker) | `klyro overlaps accept <ticket> <other> --reason "<why>"` |
 | Take a snapshot of Klyro's state now | `klyro snapshot` |

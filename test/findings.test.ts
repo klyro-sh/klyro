@@ -2,10 +2,13 @@ import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { trackRegistry } from "../src/context.js";
 import { FindingStore, findingsFile, type LoggedFinding, type NewFinding } from "../src/findings.js";
 import { LockTimeoutError } from "../src/lock.js";
 import { InvalidRequest } from "../src/refusal.js";
+import { parseTicketRef } from "../src/refs.js";
 import { sharesWords } from "../src/text.js";
+import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const MINUTE = 60_000;
@@ -614,5 +617,162 @@ describe("klyro finding promote of an expired finding", () => {
     const error = await k.run("promote", id, "--track", "o/r#1").then(() => undefined, (e: Error) => e);
     expect(error?.message).toBe(`${id} expired on 2027-01-09; report it again with klyro finding add to open it.`);
     expect(await readFile(k.file, "utf8")).toBe(before);
+  });
+});
+
+describe("klyro finding take and release", () => {
+  const AT = "2026-12-10T12:00:00.000Z";
+  const T = "o/r#2";
+  const one = (id: string, fields: Partial<LoggedFinding> = {}): LoggedFinding => ({ id, repo: "o/r", priority: "low", file: "src/a.ts", what: `thing ${id}`, seen: [{ at: AT, session: "w1" }], ...fields });
+  const taken = (ticket = T) => ({ ticket, by: "m1", at: AT });
+  const fixed = { ticket: T, pr: "o/r#9", at: AT };
+  const promotion = { track: "o/r#1", by: "m1", startedAt: AT, body: "b", bodyHash: "0".repeat(64) };
+
+  /** A track o/r#1 with the open o/r#2 and o/r#3 and the closed o/r#4; o/r#5 is on no track and o/r#7 on one not registered here. */
+  async function world(findings: LoggedFinding[]) {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#1", { labels: ["klyro:track"], subIssues: [T, "o/r#3", "o/r#4"] });
+    gh.addIssue("o/r#6", { labels: ["klyro:track"], subIssues: ["o/r#7"] });
+    for (const ref of [T, "o/r#3", "o/r#5", "o/r#7"]) gh.addIssue(ref, { labels: ["klyro:new"] });
+    gh.addIssue("o/r#4", { labels: ["klyro:done"], state: "CLOSED" });
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    await trackRegistry(paths).add(parseTicketRef("o/r#1"), new Date(clock.now()));
+    await mkdir(paths.stateDir, { recursive: true });
+    const file = findingsFile(paths.stateDir);
+    await writeFile(file, JSON.stringify({ version: 1, findings }));
+    const world = { beforeFetch: async () => {} };
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      await world.beforeFetch();
+      return gh.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const as = (role: string) => async (...args: string[]) => {
+      let out = "";
+      const program = buildProgram({
+        env: { GITHUB_TOKEN: "t", KLYRO_SESSION: "m1", KLYRO_ROLE: role },
+        paths,
+        clock,
+        run: fakeRunner(() => undefined).run,
+        out: (text) => {
+          out += text;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+        github: { fetch, throttle: false },
+      });
+      await program.parseAsync(["node", "klyro", "finding", ...args]);
+      return out;
+    };
+    const bytes = () => readFile(file, "utf8");
+    const stored = async () => (JSON.parse(await bytes()) as { findings: LoggedFinding[] }).findings;
+    return { gh, clock, world, file, run: as("manager"), worker: as("worker"), bytes, stored, store: new FindingStore({ stateDir: paths.stateDir, clock }) };
+  }
+
+  it("links findings to the ticket as the tracker writes it, once each, and lists them as in it", async () => {
+    const w = await world([one("N-aaaaaa"), one("N-bbbbbb"), one("N-cccccc")]);
+    expect(await w.run("take", "https://github.com/O/R/issues/2", "N-bbbbbb", "N-aaaaaa", "N-bbbbbb")).toBe(`Linked N-bbbbbb, N-aaaaaa to ${T}.\n`);
+    expect((await w.stored()).map((f) => f.taken)).toEqual([taken(), taken(), undefined]);
+    const lines = (await w.run("list")).split("\n");
+    expect(lines.filter((l) => l.endsWith(`  [in ${T}]`))).toHaveLength(2);
+    expect(JSON.parse(await w.run("list", "--json"))[0].taken).toEqual(taken());
+    const before = await w.bytes();
+    w.clock.advance(MINUTE);
+    expect(await w.run("take", "O/R#2", "N-aaaaaa")).toBe(`Already in ${T}: N-aaaaaa.\n`);
+    expect(await w.bytes()).toBe(before);
+  });
+
+  it("dates the link from before the ticket was read, so a merge during that read still counts", async () => {
+    const w = await world([one("N-aaaaaa")]);
+    w.world.beforeFetch = async () => w.clock.advance(1000);
+    await w.run("take", T, "N-aaaaaa");
+    expect(w.clock.now()).toBeGreaterThan(Date.parse(AT));
+    expect((await w.stored())[0]?.taken?.at).toBe(AT);
+  });
+
+  it.each([
+    ["o/r#4", /o\/r#4 is closed; only an open ticket takes a finding in/],
+    ["o/r#5", /o\/r#5 is on no track/],
+    ["o/r#1", /o\/r#1 is on no track/],
+    ["o/r#7", /o\/r#7 is on o\/r#6, which is not a track here/],
+  ])("refuses the ticket %s", async (ticket, message) => {
+    const w = await world([one("N-aaaaaa")]);
+    const before = await w.bytes();
+    await expect(w.run("take", ticket, "N-aaaaaa")).rejects.toThrow(message);
+    expect(await w.bytes()).toBe(before);
+  });
+
+  it.each<[string, LoggedFinding | undefined, string]>([
+    ["of another repo", one("N-bbbbbb", { repo: "o/other" }), "N-bbbbbb is a finding of o/other, not of the repo of o/r#2"],
+    ["not known", undefined, "N-bbbbbb is not a finding"],
+    ["dismissed", one("N-bbbbbb", { dismissed: { at: AT, by: "owner", reason: "fine" } }), "N-bbbbbb is dismissed: fine"],
+    ["promoted", one("N-bbbbbb", { promoted: { ...promotion, issue: "o/r#8", url: "u", at: AT } }), "N-bbbbbb is already promoted to o/r#8"],
+    ["being promoted", one("N-bbbbbb", { promoted: promotion }), "N-bbbbbb has an unfinished promotion to o/r#1"],
+    ["expired", one("N-bbbbbb", { expired: { at: AT, days: 30 } }), "N-bbbbbb expired on 2026-12-10"],
+    ["fixed", one("N-bbbbbb", { fixed }), "N-bbbbbb is already fixed by o/r#9, for o/r#2"],
+    ["in another ticket", one("N-bbbbbb", { taken: taken("o/r#3") }), "N-bbbbbb is in o/r#3; release it first"],
+  ])("links none of three when one is %s", async (_what, bad, message) => {
+    const w = await world([one("N-aaaaaa"), ...(bad === undefined ? [] : [bad]), one("N-cccccc")]);
+    const before = await w.bytes();
+    await expect(w.run("take", T, "N-aaaaaa", "N-bbbbbb", "N-cccccc")).rejects.toThrow(message);
+    expect(await w.bytes()).toBe(before);
+  });
+
+  it("releases a link without GitHub, and refuses a finding with none", async () => {
+    const w = await world([one("N-aaaaaa", { taken: taken() })]);
+    expect(await w.run("release", "N-aaaaaa")).toBe("Released N-aaaaaa; it is open again.\n");
+    expect(await w.stored()).toEqual([one("N-aaaaaa")]);
+    await expect(w.run("release", "N-aaaaaa")).rejects.toThrow("N-aaaaaa is in no ticket");
+    await expect(w.run("release", "N-bbbbbb")).rejects.toThrow("N-bbbbbb is not a finding");
+    expect(w.gh.requests).toEqual([]);
+  });
+
+  it("refuses both to a worker, before GitHub is asked", async () => {
+    const w = await world([one("N-aaaaaa"), one("N-bbbbbb", { taken: taken() })]);
+    const before = await w.bytes();
+    await expect(w.worker("take", T, "N-aaaaaa")).rejects.toThrow("A worker records findings");
+    await expect(w.worker("release", "N-bbbbbb")).rejects.toThrow("A worker records findings");
+    expect(w.gh.requests).toEqual([]);
+    expect(await w.bytes()).toBe(before);
+  });
+
+  it("is not promoted once linked, on the first read and when the link comes after it", async () => {
+    const w = await world([one("N-aaaaaa", { taken: taken() }), one("N-bbbbbb"), one("N-cccccc", { fixed })]);
+    await expect(w.run("promote", "N-aaaaaa", "--track", "o/r#1")).rejects.toThrow(`N-aaaaaa is in ${T}; release it first with klyro finding release N-aaaaaa`);
+    await expect(w.run("promote", "N-cccccc", "--track", "o/r#1")).rejects.toThrow("already fixed by o/r#9");
+    expect(w.gh.requests).toEqual([]);
+    w.world.beforeFetch = async () => {
+      w.world.beforeFetch = async () => {};
+      await w.store.take(parseTicketRef(T), ["N-bbbbbb"], "m1", w.clock.now());
+    };
+    await expect(w.run("promote", "N-bbbbbb", "--track", "o/r#1")).rejects.toThrow(`N-bbbbbb is in ${T}`);
+    expect((await w.stored())[1]).toEqual(one("N-bbbbbb", { taken: taken() }));
+    expect(w.gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql")).toEqual([]);
+  });
+
+  it("is dismissed without its link, and a fixed one is not dismissed", async () => {
+    const w = await world([one("N-aaaaaa", { taken: taken() }), one("N-bbbbbb", { fixed })]);
+    await w.run("dismiss", "N-aaaaaa", "--reason", "fine");
+    expect((await w.stored())[0]).toEqual(one("N-aaaaaa", { dismissed: { at: AT, by: "m1", reason: "fine" } }));
+    await expect(w.run("dismiss", "N-bbbbbb", "--reason", "fine")).rejects.toThrow("N-bbbbbb is already fixed by o/r#9");
+    expect((await w.stored())[1]).toEqual(one("N-bbbbbb", { fixed }));
+  });
+
+  it("does not expire while linked, and a fixed one is listed only with --all", async () => {
+    const w = await world([one("N-aaaaaa", { taken: taken() }), one("N-bbbbbb", { fixed })]);
+    w.clock.advance(400 * DAY);
+    expect(await w.store.expire(30)).toEqual([]);
+    expect(await w.run("list")).not.toContain("N-bbbbbb");
+    expect(await w.run("list", "--all")).toContain("thing N-bbbbbb  [fixed: o/r#9]\n");
+  });
+
+  it("keeps the link on a new report, and opens a fixed finding", async () => {
+    const w = await world([one("N-aaaaaa", { what: "aaa bbb ccc", taken: taken() }), one("N-bbbbbb", { what: "ddd eee fff", fixed })]);
+    const report = (what: string) => w.worker("add", "o/r", "--priority", "low", "--where", "src/a.ts", what);
+    await report("aaa bbb ccc");
+    expect(await report("ddd eee fff")).toBe("Already recorded as N-bbbbbb, seen 2 times.\n");
+    const [linked, opened] = await w.stored();
+    expect(linked?.taken).toEqual(taken());
+    expect(opened).not.toHaveProperty("fixed");
+    expect(await w.run("list")).toContain("N-bbbbbb");
   });
 });

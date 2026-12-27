@@ -70,7 +70,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     defaults: { config: Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, "null"])) as Record<(typeof WEB_CONFIG_KEYS)[number], string>, switches: DEFAULT_SWITCHES },
   });
   const updatesStarted: string[] = [];
-  const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
+  const updatesView = { channel: "branch" as const, behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const whois: string[] = [];
   const server = await startRemoteServer({
     inbox,

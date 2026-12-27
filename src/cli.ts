@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, Option } from "commander";
-import { getConfigValue, loadConfig, parseConfig, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, loadConfig, parseConfig, readUpdateChannel, saveConfig, setConfigValue } from "./config.js";
 import { formatReport, runDoctor } from "./doctor.js";
 import { registerBriefCommands } from "./commands/briefs.js";
 import { registerChangeCommands } from "./commands/changes.js";
@@ -30,6 +30,7 @@ import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
+import { registerSecretCommands, type SecretMachine } from "./commands/secret.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
@@ -39,14 +40,16 @@ import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { type Clock, systemClock } from "./clock.js";
-import { runUpdate, short, UpdateError, type UpdateResult } from "./update.js";
-import { QUIET_GIT_ENV, UpdateRecorder } from "./updates.js";
+import { recordFetch } from "./update-survey.js";
+import { KeysNotTrusted, runUpdate, short, updatedLine, UpdateError, type UpdateResult } from "./update.js";
+import { DeferredRecorder, QUIET_GIT_ENV, updateDir } from "./updates.js";
 import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
-import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { GATE_OWNER_ONLY, ownerTypes, refuseInSession } from "./owner-only.js";
 import type { TerminalInput } from "./no-echo.js";
+import { confirm } from "./confirm.js";
 import { readUpTo } from "./stdin.js";
 import { atTerminal, TerminalActivity } from "./terminal-activity.js";
 import { KLYRO_VERSION } from "./version.js";
@@ -69,6 +72,8 @@ export interface ProgramDeps extends ContextDeps {
   readonly terminalInput?: () => TerminalInput | undefined;
   /** Where `klyro mcp` serves and how it exits; tests pass streams and a fake exit. Defaults to the process's. */
   readonly mcpStdio?: McpStdio;
+  /** The terminal, platform and home folder of `klyro secret`; tests pass their own. Defaults to the process's. */
+  readonly secretMachine?: SecretMachine;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
   /** Whether the command runs at a terminal, so that the owner's changes leave a line in the activity log. Absent, none does. */
@@ -107,6 +112,7 @@ function commandPath(command: Command): string {
 
 export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   const { paths } = given;
+  const terminalInput = given.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined));
   const err = given.err ?? ((text: string) => process.stderr.write(text));
   const activity = new TerminalActivity({ ...given, err });
   const deps: ProgramDeps = {
@@ -223,10 +229,10 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
 
   program
     .command("update")
-    .description("Pull the branch this clone tracks, build it, swap it in and re-install the jobs")
+    .description("Pull what updates.channel follows (the tracked branch, or the newest signed release), build it, swap it in and re-install the jobs")
     .option("--force", "rebuild even when the clone and its build are current")
     .addOption(new Option("--from-page", "started by the web page's Update button").hideHelp())
-    .addOption(new Option("--scheduled", "the auto update job's tick: check the tracked branch when due").hideHelp())
+    .addOption(new Option("--scheduled", "the auto update job's tick: check for an update when due").hideHelp())
     .addOption(new Option("--auto <sha>", "started by auto update, to update to this commit").hideHelp())
     .action(async (options: { force?: boolean; fromPage?: boolean; scheduled?: boolean; auto?: string }) => {
       const clock = deps.clock ?? systemClock;
@@ -238,7 +244,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         deps.out("klyro update: pick one of --scheduled, --auto, --from-page, and use --force without --scheduled or --auto\n");
         return deps.fail();
       }
-      // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse @{u}` prints it.
+      // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse` prints it.
       if (auto && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.auto ?? "")) {
         deps.out("klyro update: --auto needs a commit sha\n");
         return deps.fail();
@@ -262,14 +268,32 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         const result = await withLock(join(paths.stateDir, "update.lock"), { clock: systemClock, waitMs: 0 }, async () => {
           held = true;
           // Recorded only once the lock is held, so a refused second run never overwrites the running one's status.
-          const record = await UpdateRecorder.start(paths.stateDir, by, clock);
+          // At a terminal it waits until the commit is settled: a first trust the owner refuses leaves the last run's record.
+          const mayAsk = by === "cli" && ownerTypes(deps);
+          const record = new DeferredRecorder(paths.stateDir, by, clock);
+          if (!mayAsk) await record.start();
+          const out = (line: string) => {
+            deps.out(`${line}\n`);
+            record.line(line);
+          };
+          const { channel, problem } = await readUpdateChannel(paths.configFile);
+          if (problem !== undefined) out(`the config cannot be read, so this update follows signed releases (updates.channel release); repair ${paths.configFile}: ${problem}`);
           const updated = await runUpdate({
             root,
             run: deps.run,
-            out: (line) => {
-              deps.out(`${line}\n`);
-              void record.line(line);
-            },
+            channel,
+            // Only the owner at a terminal can compare the fingerprints it prints.
+            ...(mayAsk
+              ? {
+                  askTrust: async (question: string) => {
+                    const terminal = terminalInput();
+                    return terminal !== undefined && (await confirm(terminal, deps.out, question)) === true;
+                  },
+                }
+              : {}),
+            settled: () => record.start(),
+            noteFetch: (result) => recordFetch({ root, run: deps.run, env: QUIET_GIT_ENV, timeoutMs: 30_000 }, updateDir(paths.stateDir), result),
+            out,
             build: (dir) => deps.run(join(dir, "zuke"), ["smoke"], { cwd: dir, timeoutMs: 30 * 60_000 }),
             klyro,
             // The runner and clerk skip a run while these are held, and an update waits for a run in progress.
@@ -287,7 +311,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
             ...(autoSha !== undefined ? { env: QUIET_GIT_ENV, expect: autoSha } : {}),
           }).catch(async (error: unknown) => {
             // Recorded while the lock is held, so a run that starts next never has its status overwritten.
-            await record.finish("failed", { message: (error as Error).message });
+            if (!(error instanceof KeysNotTrusted)) await record.finish("failed", { message: (error as Error).message });
             throw error;
           });
           await record.finish("succeeded", { ...pick(updated), message: describeUpdate(updated) });
@@ -332,7 +356,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     err,
     fail: deps.fail,
     stdin: deps.stdin ?? readStdin,
-    terminal: deps.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined)),
+    terminal: terminalInput,
   });
   registerDecisionCommands(program, deps, {
     out: deps.out,
@@ -342,6 +366,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
+  registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   return program;
@@ -374,14 +399,14 @@ async function runScheduledTick(deps: ProgramDeps, root: string, clock: Clock, n
   if (counted.problem !== undefined) deps.out(`${counted.problem}\n`);
 }
 
-function pick(result: UpdateResult): { from?: string; to?: string } {
-  return { ...(result.from !== undefined ? { from: result.from } : {}), ...(result.to !== undefined ? { to: result.to } : {}) };
+function pick(result: UpdateResult): { from?: string; to?: string; tag?: string } {
+  return { ...(result.from !== undefined ? { from: result.from } : {}), ...(result.to !== undefined ? { to: result.to } : {}), ...(result.tag !== undefined ? { tag: result.tag } : {}) };
 }
 
 function describeUpdate(result: UpdateResult): string {
   if (result.doctorFailed) return "done, but `klyro doctor` found a failure afterwards; see the output";
   if (!result.updated) return "already up to date";
-  return result.from !== result.to ? `updated ${short(result.from ?? "")} to ${short(result.to ?? "")}` : `rebuilt ${short(result.to ?? "")}`;
+  return result.from !== result.to ? updatedLine(result.from ?? "", result.to ?? "", result.tag) : `rebuilt ${short(result.to ?? "")}`;
 }
 
 async function readStdin(maxBytes = Infinity): Promise<string> {

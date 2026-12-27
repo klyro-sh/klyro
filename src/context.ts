@@ -4,10 +4,13 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
+import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
+import type { SopsAgeDeps } from "./secret-store/sops-age.js";
+import type { SecretStore } from "./secret-store/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -230,6 +233,23 @@ export function linearConnection(deps: Pick<ContextDeps, "paths" | "clock" | "pl
   });
 }
 
+/** The store of the owner's API keys, on the machine the caller names. */
+export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine: Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">): SecretStore {
+  return secretStoreFor(
+    createSecretStores({
+      configDir: deps.paths.configDir,
+      stateDir: deps.paths.stateDir,
+      env: deps.env,
+      run: deps.run,
+      clock: deps.clock ?? systemClock,
+      platform: machine.platform,
+      home: machine.home,
+      tempRoots: machine.tempRoots,
+      writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
+    }),
+  );
+}
+
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */
 export function rolesSource(deps: Pick<ContextDeps, "paths" | "pluginDir">, passkeys: PasskeyStore): { view(): Promise<RolesView> } {
   return {
@@ -250,6 +270,7 @@ export function updatesService(deps: ContextDeps): UpdatesService {
     stateDir: deps.paths.stateDir,
     run: deps.run,
     node: process.execPath,
+    channel: async () => (await readUpdateChannel(deps.paths.configFile)).channel,
     launch: (argv, options) => detectPlatform({ platform: process.platform, run: deps.run, paths: deps.paths, env: deps.env }).detach(argv, options),
     // A config that cannot be read shows auto update with the defaults; the Health page names the config error.
     auto: async () => autoUpdateView(await loadConfig(deps.paths.configFile).then((c) => c.config, () => configSchema.parse({})), deps.paths.stateDir),

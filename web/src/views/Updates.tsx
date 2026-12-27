@@ -17,7 +17,7 @@ export function Updates() {
   const [busy, setBusy] = useState<"check" | "run">();
   const [error, setError] = useState<string>();
   // Kept apart from the polled view: the reload after a check carries no fetch result.
-  const [offline, setOffline] = useState(false);
+  const [unfetched, setUnfetched] = useState<string>();
   // While an update runs, poll often: the server restarts near the end and the page picks it up again.
   const [fast, setFast] = useState(false);
   const polled = usePoll(() => api<UpdatesView>("/api/updates"), fast ? 3_000 : 60_000, { key: fast ? "fast" : "slow", on: ["updates"], always: fast });
@@ -37,7 +37,7 @@ export function Updates() {
       const assertion = kind === "run" && remote ? await signWithPasskey(await api("/api/sign/challenge", { action: { kind: "update" } })) : undefined;
       const view = await api<UpdatesView>(kind === "check" ? "/api/updates/check" : "/api/updates/run", assertion !== undefined ? { assertion } : {});
       setShown(view);
-      if (kind === "check") setOffline(view.fetchFailed === true);
+      if (kind === "check") setUnfetched(fetchFailure(view));
       if (kind === "run") setFast(true);
       await polled.reload();
     } catch (e) {
@@ -75,7 +75,8 @@ export function Updates() {
           {data.blocked !== undefined ? <ErrorState message={`Cannot update from here: ${data.blocked}.`} /> : running && <p>This takes a few minutes.</p>}
           <VersionLine data={data} />
           <LastCheck auto={data.auto} />
-          {offline && <ErrorState message={`Could not reach ${data.upstream ?? "the remote"}; this list is from the last check that worked.`} />}
+          {unfetched !== undefined && <ErrorState message={unfetched} />}
+          <Release data={data} />
           {data.update !== undefined && <LastRun data={data} />}
           {(data.available.length > 0 || data.unlisted > 0) && (
             <section aria-labelledby="available">
@@ -106,6 +107,30 @@ export function Updates() {
   );
 }
 
+/** Why the check could not fetch, for the page. A rejected tag is what blocks the update, so the view itself says it. */
+function fetchFailure({ fetchFailed, fetchProblem, upstream = "the remote" }: UpdatesView): string | undefined {
+  if (fetchFailed !== true || fetchProblem?.kind === "rejected-tag") return undefined;
+  if (fetchProblem === undefined) return `Could not reach ${upstream}; this list is from the last check that worked.`;
+  const why = fetchProblem.kind === "offline" ? `Could not reach ${upstream}: ${fetchProblem.message}` : `The check failed: ${fetchProblem.message}`;
+  return `${why}. This page goes by the release tags the clone already has.`;
+}
+
+/** On `release`: the release that waits and who signed it, or that there is none. */
+function Release({ data: { target, noRelease } }: { data: UpdatesView }) {
+  if (noRelease !== undefined) return <p className="updates-line">{sentence(noRelease)}</p>;
+  if (target === undefined || !("tag" in target)) return null;
+  return (
+    <p className="updates-line">
+      Release {target.tag} (<code>{short(target.commit)}</code>), signed by {target.principal} with <code>{target.fingerprint}</code>
+    </p>
+  );
+}
+
+/** A server's sentence, which starts small and has no full stop, as one of the page. */
+function sentence(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
 /** Whether the build is from another commit than the checkout's; which of the two is older is not known. */
 function notRebuilt(data: UpdatesView): boolean {
   return data.built !== undefined && data.commit !== undefined && data.built !== data.commit;
@@ -115,12 +140,13 @@ function notRebuilt(data: UpdatesView): boolean {
 function stateOf(data: UpdatesView): { heading: string; action?: "Update" | "Rebuild" } {
   if (data.blocked !== undefined) return { heading: "Klyro cannot update from here" };
   if (data.update?.state === "running") return { heading: "Klyro is updating" };
+  if (data.target !== undefined && "tag" in data.target) return { heading: `${data.target.tag} is ready`, action: "Update" };
   if (data.behind > 0) return { heading: data.behind === 1 ? "One change is ready" : `${data.behind} changes are ready`, action: "Update" };
   if (notRebuilt(data)) return { heading: "Klyro needs a rebuild", action: "Rebuild" };
   return { heading: "Klyro is up to date" };
 }
 
-/** One line: the version that runs, the branch it follows, the last check and auto update (updates.*). */
+/** One line: the version that runs, what it follows, the last check and auto update (updates.*). */
 function VersionLine({ data }: { data: UpdatesView }) {
   const { auto } = data;
   const version = data.built ?? data.commit;
@@ -128,7 +154,7 @@ function VersionLine({ data }: { data: UpdatesView }) {
     <p className="updates-line muted">
       <span>
         Version {version === undefined ? "unknown" : <code>{short(version)}</code>}
-        {data.upstream !== undefined && ` from ${data.upstream}`}
+        {data.channel === "release" ? ", follows signed releases" : data.upstream !== undefined && ` from ${data.upstream}`}
         {notRebuilt(data) && (
           <>
             {" "}

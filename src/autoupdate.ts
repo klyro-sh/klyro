@@ -6,7 +6,8 @@ import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
-import { resolveUpdateTarget } from "./release.js";
+import { releaseName } from "./release-text.js";
+import { firstStop, STOP_CODES, type StopCode } from "./update-survey.js";
 import { firstLine, PREVIOUS_DIR, short, UpdateError } from "./update.js";
 import type { Assert, Matches } from "./web/schema-checks.js";
 import { AUTO_OUTCOMES, AUTO_TICK_MINUTES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
@@ -14,9 +15,9 @@ import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir,
 import { redactUrl } from "./text.js";
 
 /**
- * Auto update (SPEC "Updating"): a scheduled tick every 10 minutes checks the
- * clone's tracked branch every `updates.intervalMinutes`, and when the clone
- * is behind it starts the same run as `klyro update`, detached. Code only: no
+ * Auto update (SPEC "Updating"): a scheduled tick every 10 minutes checks
+ * every `updates.intervalMinutes` for what `updates.channel` follows, and when
+ * there is something new it starts the same run as `klyro update`, detached. Code only: no
  * model runs and no GitHub API is called.
  */
 
@@ -35,6 +36,10 @@ export interface AutoState {
   readonly skips: number;
   /** Why the last counted skip happened; kept while a started run is out, so a warning still names it. */
   readonly skipReason?: string;
+  /** Which of the reasons that stop an update that was, when it was one: doctor's fixes go by it. */
+  readonly skipCode?: StopCode;
+  /** `last` is that counted skip, so its reason still stands. */
+  readonly lastCounted?: true;
   readonly failed?: AutoFailed;
 }
 
@@ -43,6 +48,9 @@ const autoStateSchema = z.object({
   last: z.object({ outcome: z.enum(AUTO_OUTCOMES), message: z.string() }).optional(),
   skips: z.number().int().min(0).default(0),
   skipReason: z.string().optional(),
+  // A code this version does not know, from a newer one, is no reason to drop the rest of the file.
+  skipCode: z.enum(STOP_CODES).optional().catch(undefined),
+  lastCounted: z.literal(true).optional().catch(undefined),
   failed: z.object({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
 });
 // auto.json's schema and AutoState cannot drift apart: this fails to compile when they do.
@@ -117,6 +125,8 @@ async function writeAutoState(stateDir: string, state: AutoState): Promise<void>
     ...redactedOutcomes(state),
     skips: state.skips,
     ...(state.skips > 0 && state.skipReason !== undefined ? { skipReason: redactUrl(state.skipReason) } : {}),
+    ...(state.skips > 0 && state.skipCode !== undefined ? { skipCode: state.skipCode } : {}),
+    ...(state.skips > 0 && state.lastCounted === true ? { lastCounted: true as const } : {}),
   };
   await writeFileAtomic(autoFile(stateDir), `${JSON.stringify(clean)}\n`);
 }
@@ -143,16 +153,43 @@ export function nextCheckAt(state: AutoState, intervalMinutes: number): string |
   return new Date(last + ticks * tickMs).toISOString();
 }
 
+/** One outcome as it is recorded; `code` only of a skip for a reason that stops an update. */
+interface Outcome {
+  readonly outcome: AutoOutcome;
+  readonly message: string;
+  readonly code?: StopCode | undefined;
+  /** A skip that does not count toward the threshold. */
+  readonly uncounted?: true;
+}
+
+/** `state` with a new newest outcome, which is no counted skip unless `withOutcome` then says so. */
+function withLast({ lastCounted: _old, ...rest }: AutoState, last: AutoLast): AutoState {
+  return { ...rest, last };
+}
+
 /**
  * The state after one outcome of the tick: counted skips add 1, a running
  * update leaves them, current and waiting reset them. Started leaves them
  * too: only a run that succeeds resets them, so a run that keeps failing for
  * a reason other than the build still reaches the doctor's threshold.
  */
-function withOutcome(state: AutoState, outcome: AutoOutcome, message: string, countsAsSkip: boolean): AutoState {
-  const counted = outcome === "skipped" && countsAsSkip;
+function withOutcome(state: AutoState, { outcome, message, code, uncounted }: Outcome): AutoState {
+  const counted = outcome === "skipped" && uncounted !== true;
   const skips = counted ? state.skips + 1 : outcome === "skipped" || outcome === "started" ? state.skips : 0;
-  return { ...state, last: { outcome, message }, skips, ...(counted ? { skipReason: message } : {}) };
+  const next = { ...withLast(state, { outcome, message }), skips };
+  if (!counted) return next;
+  const { skipCode: _old, ...rest } = next;
+  return { ...rest, lastCounted: true, skipReason: message, ...(code !== undefined ? { skipCode: code } : {}) };
+}
+
+/** Whether the newest check was a skip that counted, so that its reason still stands. */
+export function newestSkipCounted(state: AutoState): boolean {
+  return state.skips > 0 && state.lastCounted === true;
+}
+
+function withoutFailed(state: AutoState): AutoState {
+  const { failed: _failed, ...rest } = state;
+  return rest;
 }
 
 export interface AutoUpdateDeps {
@@ -193,9 +230,10 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
 
   const decided = await decide(deps);
   const written = await updateAutoState(deps.stateDir, deps.clock, async (current) => {
-    const checked = { ...current, lastCheckAt: checkedAt };
-    // Only the skip for a running update does not count.
-    if (decided.kind === "outcome") return withOutcome(checked, decided.outcome, decided.message, decided.uncounted !== true);
+    // A failed commit is news only while it is what an update would move to: finding nothing new, or another target, settles it.
+    const settled = decided.target !== undefined ? decided.target !== current.failed?.commit : decided.kind === "outcome" && decided.outcome === "current";
+    const checked = { ...(settled ? withoutFailed(current) : current), lastCheckAt: checkedAt };
+    if (decided.kind === "outcome") return withOutcome(checked, decided);
     const target = decided.target;
     let outcome: AutoOutcome;
     let message: string;
@@ -214,13 +252,13 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
         await writeFile(log, "", { mode: 0o600 });
         await deps.launch(launchArgv, { log });
         outcome = "started";
-        message = `started an update to ${short(target)}`;
+        message = `started an update to ${decided.name}`;
       } catch (error) {
         outcome = "skipped";
         message = `could not start the update: ${firstLine(error instanceof Error ? error.message : String(error))}`;
       }
     }
-    return withOutcome(checked, outcome, message, true);
+    return withOutcome(checked, { outcome, message });
   });
   const last = written?.last;
   return { line: `auto update: ${redactUrl(last?.message ?? "")}`, ...(last !== undefined ? { outcome: last.outcome } : {}) };
@@ -228,18 +266,16 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
 
 /** What auto update says while it waits on a commit whose update failed. */
 function waitingMessage(commit: string): string {
-  return `the update to ${short(commit)} failed; waiting for a newer commit or \`klyro update\``;
+  return `the update to ${short(commit)} failed; waiting for another version or \`klyro update\``;
 }
 
-/** What one tick does: record an outcome, or update to a commit. */
-type Decision =
-  | { readonly kind: "outcome"; readonly outcome: AutoOutcome; readonly message: string; readonly uncounted?: true }
-  | { readonly kind: "target"; readonly target: string };
+/** What one tick does: record an outcome, or update to a commit, which `name` names for a person. */
+type Decision = ({ readonly kind: "outcome"; /** The commit it found, when something else then stopped it. */ readonly target?: string } & Outcome) | { readonly kind: "target"; readonly target: string; readonly name: string };
 
 /**
- * Decides one tick: an outcome, or the commit to update to. It checks, in order, for an update
- * already running, a blocked clone, a failed fetch, a clone that is current with its upstream and
- * files left in .klyro-previous/, and then reads the commit an update moves to.
+ * Decides one tick: an outcome, or the commit to update to. An update already
+ * running comes first, then the one order of `surveyClone`, whose target it
+ * takes as it is, then files left in .klyro-previous/.
  */
 async function decide(deps: AutoUpdateDeps): Promise<Decision> {
   const alive = deps.alive;
@@ -248,23 +284,24 @@ async function decide(deps: AutoUpdateDeps): Promise<Decision> {
     root: deps.root,
     stateDir: deps.stateDir,
     run: deps.run,
+    channel: async () => deps.config.updates.channel,
     node: deps.node,
     launch: deps.launch,
     now: () => deps.clock.now(),
     ...(alive !== undefined ? { alive } : {}),
   });
-  const view = await service.check();
-  if (view.blocked !== undefined) return { kind: "outcome", outcome: "skipped", message: view.blocked };
-  const upstream = view.upstream ?? "the tracked branch";
-  if (view.fetchFailed === true) return { kind: "outcome", outcome: "skipped", message: `could not fetch ${upstream}` };
-  if (view.behind === 0) return { kind: "outcome", outcome: "current", message: `up to date with ${upstream}` };
+  const { view, survey } = await service.checkClone();
+  const { target } = survey;
+  const stop = firstStop(survey);
+  if (stop !== undefined) return { kind: "outcome", outcome: "skipped", message: stop.message, code: stop.code };
+  if (target?.kind !== "target" || target.commit === survey.head) {
+    return { kind: "outcome", outcome: "current", message: view.noRelease ?? `up to date with ${view.upstream ?? "the tracked branch"}` };
+  }
   const previous = join(deps.root, PREVIOUS_DIR);
   if ((await readdir(previous).catch(() => [])).length > 0) {
-    return { kind: "outcome", outcome: "skipped", message: `${previous} holds what an interrupted update left; see README "Update"` };
+    return { kind: "outcome", target: target.commit, outcome: "skipped", message: `${previous} holds what an interrupted update left; see README "Update"` };
   }
-  const target = await resolveUpdateTarget({ root: deps.root, run: deps.run, env: process.env, timeoutMs: 30_000 });
-  if (target.kind === "unavailable") return { kind: "outcome", outcome: "skipped", message: `could not read ${upstream}: ${target.reason}` };
-  return { kind: "target", target: target.commit };
+  return { kind: "target", target: target.commit, name: target.tag !== undefined ? releaseName(target) : short(target.commit) };
 }
 
 /** Whether status.json holds a run that started at or after `since`, or an update is running now. */
@@ -286,7 +323,7 @@ const startedSchema = z.object({ startedAt: z.string() });
 export type RunRecord =
   | { readonly kind: "succeeded" }
   | { readonly kind: "failed"; readonly commit: string; readonly message: string }
-  | { readonly kind: "skipped"; readonly message: string }
+  | { readonly kind: "skipped"; readonly message: string; readonly code?: StopCode }
   | { readonly kind: "locked" };
 
 /**
@@ -298,7 +335,7 @@ export function runRecordFor(error: unknown, commit: string, held: boolean): Run
   if (error instanceof LockTimeoutError && !held) return { kind: "locked" };
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof UpdateError && error.kind === "commit") return { kind: "failed", commit, message };
-  return { kind: "skipped", message };
+  return { kind: "skipped", message, ...(error instanceof UpdateError && error.stop !== undefined ? { code: error.stop } : {}) };
 }
 
 /**
@@ -312,20 +349,18 @@ export async function recordRun(stateDir: string, clock: Clock, record: RunRecor
   await updateAutoState(stateDir, clock, (current) => {
     switch (record.kind) {
       case "succeeded": {
-        const { failed: _failed, ...rest } = current;
-        return { ...rest, skips: 0 };
+        return { ...withoutFailed(current), skips: 0 };
       }
       case "failed":
         return {
-          ...current,
           // The page shows last, so it no longer says the update started.
-          last: { outcome: "waiting", message: waitingMessage(record.commit) },
+          ...withLast(current, { outcome: "waiting", message: waitingMessage(record.commit) }),
           failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message).replace(/:$/, "") },
         };
       case "skipped":
-        return withOutcome(current, "skipped", firstLine(record.message), true);
+        return withOutcome(current, { outcome: "skipped", message: firstLine(record.message), code: record.code });
       case "locked":
-        return withOutcome(current, "skipped", RUNNING_MESSAGE, false);
+        return withOutcome(current, { outcome: "skipped", message: RUNNING_MESSAGE, uncounted: true });
     }
   });
 }

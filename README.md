@@ -335,7 +335,7 @@ printf '%s\n' 'Summarize this test failure ...' | klyro local-ask flint
 klyro update
 ```
 
-`klyro update` brings the clone up to date with the branch it tracks:
+`klyro update` brings the clone up to date with the branch it tracks, or with the newest signed release (see "Follow signed releases"):
 
 - It refuses to run if the clone has local changes or commits the remote does not have.
 - It checks the new version out into a separate folder (`.klyro-update/`) and builds it there. If the build fails, nothing changes.
@@ -345,7 +345,7 @@ klyro update
 - It waits until no runner or clerk run is in progress, and keeps new ones from starting while it swaps and re-installs.
 - It runs `klyro install` again, which restarts the inbox and records the Node that ran the update. It then runs `klyro doctor`.
 
-`klyro doctor` fetches the branch the clone tracks and warns when the clone is behind it, or when `dist/` was built from a different commit. `klyro update --force` rebuilds even when everything is current.
+`klyro doctor` fetches too, and warns when the clone is behind what it follows, or when `dist/` was built from a different commit. `klyro update --force` rebuilds even when everything is current.
 
 The re-install restarts the inbox. A `daily` job that is running at that moment is stopped; it does its work on its next hourly run.
 
@@ -355,6 +355,53 @@ If an update is interrupted in the middle of the swap (the Mac sleeps, or you pr
 2. Or delete `.klyro-previous/` and run `./zuke smoke` in the clone to build the checked-out commit.
 
 `klyro update` refuses to run while `.klyro-previous/` holds anything, and says the same.
+
+### Follow signed releases
+
+```bash
+klyro config set updates.channel release
+```
+
+`updates.channel` says what every update follows: `klyro update`, System > Updates, auto update, the hourly check and `klyro doctor`.
+
+- `branch`, the default: the branch the clone tracks. Klyro checks no signatures there.
+- `release`: only the newest release, a tag `vX.Y.Z` that its owner signed. Klyro checks the tag against `.github/allowed_signers` of the version you run, and builds exactly that commit. It never installs an older release, and never moves back.
+
+On the Settings page the change needs your passkey. If the config cannot be read, updates follow `release`, and `klyro update` tells you to repair the config.
+
+What a check finds on `release`:
+
+| Result | What it means | What to do |
+| --- | --- | --- |
+| A release is ready | A newer release has a good signature. | Install it with `klyro update` or in System > Updates. |
+| No signed release newer than yours | Nothing to install, also when the branch has newer commits. | Wait for the next release, or set `updates.channel` to `branch`. |
+| The release is refused | The newest tag fails a check. No lower one is taken instead. | Follow the message. A higher good release takes its place. |
+| A tag differs from the remote's | The tag was changed on GitHub after your clone fetched it, or in your clone. | Compare it with the releases on GitHub, then follow the message. |
+| The installed version lists no key to trust | Your version is older than the list of signers. | Run `klyro update` in a terminal. It prints the fingerprints and asks: answer yes only if they match ones you got from the owner another way. |
+| The releases cannot be checked | A tool is missing or too old (git 2.34 and OpenSSH 8.2 or newer), or git cannot read the clone. | Follow the message. |
+
+### Update by hand
+
+When `klyro update` itself cannot run, move the clone yourself. **This path checks no signature**, so check the release's tag first:
+
+```bash
+git fetch origin main
+git fetch origin refs/tags/v1.2.3:refs/tags/v1.2.3
+signers="$(mktemp)"
+git show HEAD:.github/allowed_signers > "$signers"    # the list of the version you run
+git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.2.3
+git cat-file tag v1.2.3 | head -4                       # what the signature is about
+git rev-parse 'v1.2.3^{commit}'                       # the commit to move to
+rm "$signers"
+```
+
+`verify-tag` must say `Good "git" signature`, and the four lines must be `object`, `type commit`, `tag v1.2.3` and `tagger`. The signature does not cover the name you fetched the tag under, so another name there means another signed tag, such as an older release. If anything differs, stop. Then:
+
+```bash
+git merge --ff-only <commit>
+./zuke smoke
+klyro install    # only if your jobs are scheduled
+```
 
 ### Verify your install
 

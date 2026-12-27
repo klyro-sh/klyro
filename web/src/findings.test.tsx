@@ -145,6 +145,21 @@ describe("findings on the Improve page", () => {
     expect(section.querySelector("b")).toBeNull();
   });
 
+  it("shows a finding a ticket took in with its ticket's link, and only Dismiss, which leaves the ticket alone", async () => {
+    const related = [
+      { kind: "finding" as const, label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
+      { kind: "ticket" as const, label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+    ];
+    const section = await show(improve([row("N-aaaaaa", { taken: { ticket: "o/r#2" }, tracks: [], related })]));
+    const r = rowOf(section, "N-aaaaaa");
+    expect(within(r).getByText("In a ticket")).toBeTruthy();
+    expect(within(r).getByRole("link", { name: /o\/r#2/ }).getAttribute("href")).toBe("https://github.com/o/r/issues/2");
+    expect(within(r).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Dismiss: N-aaaaaa"]);
+    expect(r.textContent).not.toContain("No track of");
+    fireEvent.click(within(r).getByRole("button", { name: "Dismiss: N-aaaaaa" }));
+    expect(within(screen.getByRole("dialog", { name: "Dismiss N-aaaaaa" })).getByText("o/r#2 stays as it is.")).toBeTruthy();
+  });
+
   it("shows an unfinished promotion with the command that finishes it, and says its issue stays open on a dismiss", async () => {
     const section = await show(improve([row("N-aaaaaa", { promotion: { track: "o/r#1", issue: "o/r#9" }, tracks: ["o/r#1"] })]));
     const r = rowOf(section, "N-aaaaaa");

@@ -30,12 +30,15 @@ import { type Env, type KlyroPaths, passkeyFile, remoteKeysFile } from "./paths.
 import { wantedJobs } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
-import { resolveUpdateTarget } from "./release.js";
+import { fetchReleaseTags, resolveUpdateTarget } from "./release.js";
+import type { ReleaseDeps } from "./release-git.js";
+import { releaseSentence } from "./release-text.js";
+import { firstBlock, isClone, type StopCode, surveyClone } from "./update-survey.js";
 import { CLONE_ROOT } from "./root.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { lockDigest, readLastVerify } from "./verify.js";
-import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
-import { readAutoState } from "./autoupdate.js";
+import { AUTO_SKIP_THRESHOLD, type UpdateChannel } from "./web/shared.js";
+import { newestSkipCounted, readAutoState } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
 import { type Clock, systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
@@ -197,7 +200,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("verify", () => checkVerify(deps)),
     guard("snapshots", () => checkSnapshots(deps)),
     ...(deps.root !== undefined && deps.checkFreshness !== false
-      ? [guard("klyro", () => checkCloneAndBuild(deps, deps.root as string)), guard("klyro command", () => checkEntry(deps.root as string))]
+      ? [guard("klyro", () => checkCloneAndBuild(deps, deps.root as string, config?.updates.channel ?? "release")), guard("klyro command", () => checkEntry(deps.root as string))]
       : []),
     guard("auto update", () => checkAutoUpdate(deps)),
     guard("triage", () => checkTriage(deps)),
@@ -483,11 +486,72 @@ async function checkSnapshots(deps: DoctorDeps): Promise<Omit<CheckResult, "name
   return { status: "ok", detail: `${newest.name} in ${dir}` };
 }
 
-/** Warns when the clone is behind the branch it tracks, or dist/ was built from another commit. */
-async function checkCloneAndBuild(deps: DoctorDeps, root: string): Promise<Omit<CheckResult, "name">> {
+const UPDATE_FIX: CheckFix = { kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" };
+
+/**
+ * The fixes of a reason that stops an update. The page's Update helps only
+ * where an update can go ahead: on `release` it refuses for these reasons, and
+ * a first trust needs the owner at a terminal.
+ */
+function updateFixes(channel: UpdateChannel, code: StopCode | undefined): readonly CheckFix[] {
+  if (channel === "branch") return [UPDATE_FIX];
+  switch (code) {
+    case "untrusted":
+      return [{ kind: "command", command: "klyro update", why: "trusts the keys of the first signed release, so compare the fingerprints it prints before you answer yes; only a terminal can do that" }];
+    case "refused":
+    case "unavailable":
+    case "rejected-tag":
+    case "local-changes":
+    case "local-commits":
+    case "no-upstream":
+    case "not-a-clone":
+      return [];
+    case "fetch-failed":
+    // A skip that is none of these, such as files an interrupted update left.
+    case undefined:
+      return [UPDATE_FIX];
+    default: {
+      const unhandled: never = code;
+      return unhandled;
+    }
+  }
+}
+
+/** A check's `fixes`, left out when there is none. */
+const withFixes = (fixes: readonly CheckFix[]) => (fixes.length > 0 ? { fixes } : {});
+
+/** Why dist/ is not the build of `commit`, if it is not. */
+async function staleBuild(root: string, commit: string): Promise<string | undefined> {
+  const stamp = await readBuildStamp(root);
+  if (stamp === undefined) return "dist/ has no build stamp";
+  return stamp.commit !== commit ? `dist/ was built from ${short(stamp.commit)} but the checkout is at ${short(commit)}` : undefined;
+}
+
+/** On `release`: warns when a signed release waits, or a reason keeps the clone from one, or dist/ was built from another commit. */
+async function checkRelease(access: ReleaseDeps): Promise<Omit<CheckResult, "name">> {
+  const { root } = access;
+  // Its own fetch, which it goes by: the record of a rejected tag is the page's and the run's.
+  if (!(await isClone(access))) return { status: "ok", detail: `${root} is not a git checkout; not checked` };
+  const fetched = await fetchReleaseTags(access);
+  const survey = await surveyClone(access, { channel: "release", fetch: async () => fetched });
+  const { head, upstream = "", target } = survey;
+  const blocked = firstBlock(survey);
+  const context = { root, head: head ?? "", upstream };
+  const sentence = blocked?.message ?? (target?.kind === "target" && target.tag !== undefined ? releaseSentence(target, context) : releaseSentence({ kind: "none" }, context));
+  const stale = head === undefined ? undefined : await staleBuild(root, head);
+  const unfetched = !fetched.fetched && blocked?.code !== "rejected-tag" ? `judged by the tags the clone holds: ${releaseSentence(fetched, context)}` : undefined;
+  const detail = ["follows signed releases", sentence, unfetched, stale].filter((part) => part !== undefined).join("; ");
+  if (blocked !== undefined) return { status: "warn", detail, ...withFixes(updateFixes("release", blocked.code)) };
+  if (target?.kind === "target" || stale !== undefined) return { status: "warn", detail, fixes: [UPDATE_FIX] };
+  return { status: "ok", detail: `${short(context.head)} in ${root}, ${detail}` };
+}
+
+/** Warns when the clone is behind what updates follow, or dist/ was built from another commit. */
+async function checkCloneAndBuild(deps: DoctorDeps, root: string, channel: UpdateChannel): Promise<Omit<CheckResult, "name">> {
   // Never stop at a password, passphrase or host-key prompt: doctor runs unattended too.
   const env = { ...deps.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
   const timeoutMs = 20_000;
+  if (channel === "release") return checkRelease({ root, run: deps.run, env, timeoutMs });
   const git = (...args: string[]) => deps.run("git", ["-C", root, ...args], { timeoutMs, env });
   const top = await git("rev-parse", "--show-toplevel");
   const isClone =
@@ -500,7 +564,7 @@ async function checkCloneAndBuild(deps: DoctorDeps, root: string): Promise<Omit<
   if (upstream.code === 0) {
     const name = upstream.stdout.trim();
     const fetched = await git("fetch", "--quiet");
-    const target = await resolveUpdateTarget({ root, run: deps.run, env, timeoutMs });
+    const target = await resolveUpdateTarget({ root, run: deps.run, env, timeoutMs }, "branch");
     const behind = target.kind === "target" ? await git("rev-list", "--count", `HEAD..${target.commit}`) : undefined;
     const count = Number(behind?.stdout.trim());
     const stale = fetched.code === 0 ? "" : " as last fetched (could not fetch it now)";
@@ -508,9 +572,9 @@ async function checkCloneAndBuild(deps: DoctorDeps, root: string): Promise<Omit<
     tracking = `, tracking ${name}${fetched.code === 0 ? "" : " (could not fetch it)"}`;
   }
   const stamp = await readBuildStamp(root);
-  if (stamp === undefined) warnings.push("dist/ has no build stamp");
-  else if (stamp.commit !== commit) warnings.push(`dist/ was built from ${short(stamp.commit)} but the checkout is at ${short(commit)}`);
-  if (warnings.length > 0) return { status: "warn", detail: warnings.join("; "), fixes: [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }] };
+  const stale = await staleBuild(root, commit);
+  if (stale !== undefined) warnings.push(stale);
+  if (warnings.length > 0) return { status: "warn", detail: warnings.join("; "), fixes: [UPDATE_FIX] };
   return { status: "ok", detail: `${short(commit)} in ${root}${tracking}${stamp?.dirty === true ? ", built with local changes" : ""}` };
 }
 
@@ -545,19 +609,18 @@ export async function checkAutoUpdate(deps: Pick<DoctorDeps, "paths">): Promise<
     if (error instanceof ConfigError) return { status: "warn", detail: "not checked: the config cannot be read" };
     throw error;
   }
-  const { auto, intervalMinutes } = config.updates;
+  const { auto, channel, intervalMinutes } = config.updates;
   if (!auto) return { status: "ok", detail: "off" };
   const state = await readAutoState(deps.paths.stateDir);
-  const fixes: CheckFix[] = [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }];
+  const skipReason = redactUrl(state.skipReason ?? state.last?.message ?? "");
   if (state.failed !== undefined) {
-    return {
-      status: "warn",
-      detail: `the update to ${short(state.failed.commit)} failed: ${redactUrl(state.failed.message)}; auto update waits for a newer commit or \`klyro update\``,
-      fixes,
-    };
+    const failed = `the update to ${short(state.failed.commit)} failed: ${redactUrl(state.failed.message)}`;
+    // The newest check stopped before it could tell whether that commit is still the target, so its reason comes first to fix.
+    if (newestSkipCounted(state)) return { status: "warn", detail: `${failed}; the newest check was skipped: ${skipReason}`, ...withFixes(updateFixes(channel, state.skipCode)) };
+    return { status: "warn", detail: `${failed}; auto update waits for another version or \`klyro update\``, fixes: [UPDATE_FIX] };
   }
   if (state.skips >= AUTO_SKIP_THRESHOLD) {
-    return { status: "warn", detail: `skipped the last ${state.skips} checks: ${redactUrl(state.skipReason ?? state.last?.message ?? "")}`, fixes };
+    return { status: "warn", detail: `skipped the last ${state.skips} checks: ${skipReason}`, ...withFixes(updateFixes(channel, state.skipCode)) };
   }
   const checked = state.lastCheckAt !== undefined ? `last checked ${state.lastCheckAt}` : "not checked yet";
   return { status: "ok", detail: `on, every ${intervalMinutes} minutes; ${checked}` };

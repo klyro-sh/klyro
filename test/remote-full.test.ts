@@ -212,7 +212,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const startLocal = () => startInboxServer({ ...recording, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
   const local = await startLocal();
   servers.push(local);
-  const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
+  const updatesView = { channel: "branch" as const, behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const started: string[] = [];
   const remoteLog: string[] = [];
   // One for both listeners, as in `klyro inbox serve`.

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Clock } from "./clock.js";
-import { FINDING_ID, FINDINGS_LOCK, type FindingStore, type LoggedFinding, promoteLockFile, refuseExpired } from "./findings.js";
+import { FINDING_ID, FINDINGS_LOCK, type FindingStore, type LoggedFinding, promoteLockFile, refuseExpired, refuseFixed, refuseTaken } from "./findings.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
@@ -101,7 +101,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   // Step 1, no lock held: the track.
   const known = await deps.store.get(id);
   if (known === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
-  refuseExpired(known);
+  refuseUnpromotable(known);
   const pending = known.promoted?.at === undefined && known.promoted?.issue !== undefined && sameTicket(parseTicketRef(known.promoted.track), track) ? known.promoted.issue : undefined;
   const entry = await deps.registry.get(track);
   const ofRepo = (ref: TicketRef) => ticketRepoKey(ref) === known.repo;
@@ -137,6 +137,12 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   }
 }
 
+function refuseUnpromotable(finding: LoggedFinding): void {
+  refuseFixed(finding);
+  refuseExpired(finding);
+  refuseTaken(finding);
+}
+
 /** Steps 3 to 6, under the per-finding promote lock. */
 async function promoteLocked(
   deps: PromoteDeps,
@@ -152,8 +158,8 @@ async function promoteLocked(
     if (finding === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
     if (finding.dismissed !== undefined) throw new Error(`${id} is dismissed: ${finding.dismissed.reason}`);
     if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
-    // Again, under the lock: the janitor may have closed it since the read above.
-    refuseExpired(finding);
+    // Again, under the lock: it may have been closed, or taken into a ticket, since the read above.
+    refuseUnpromotable(finding);
     if (hasUnsafeChar(finding.what) || hasUnsafeChar(finding.file)) {
       throw new Error(`${id}'s text holds a control or hidden character, so it cannot be promoted; dismiss it with klyro finding dismiss ${id} --reason '…' and open the ticket by hand`);
     }

@@ -9,6 +9,7 @@ export const DECISION_ANSWER_OWNER_ONLY = "Only the owner answers decisions, in 
 export const GATE_OWNER_ONLY = "Only the owner changes a gate, in a terminal or on the Settings page; a Klyro session never does.";
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
+export const SECRET_OWNER_ONLY = "Only the owner stores, lists and removes secrets, in a terminal; a Klyro session never does.";
 export const LINEAR_KEY_OWNER_ONLY = "Only the owner checks, sets or removes the Linear API key, in a terminal; a Klyro session never does.";
 export const LINEAR_CONNECT_OWNER_ONLY = "Only the owner lists the Linear teams, connects one or disconnects Linear, in a terminal; a Klyro session never does.";
 export const RUNTIME_SIGN_IN_OWNER_ONLY = "Only the owner signs an AI runtime in, in a terminal on Klyro's machine; a Klyro session or a script never does.";
@@ -42,8 +43,20 @@ export function refuseInSession(env: Env, reason: string, ...allowed: readonly R
   if (inSession(env) && !allowed.some((role) => role === env.KLYRO_ROLE)) throw new Refusal(reason);
 }
 
-/** Refuses a command unless the owner types it: outside every Klyro session, and in a terminal, never from a script. */
-export function refuseUnlessOwnerTypes(deps: { readonly env: Env; readonly isTerminal?: (() => boolean) | undefined }, reason: string): void {
+type TypedDeps = { readonly env: Env; readonly isTerminal?: (() => boolean) | undefined };
+
+/** Whether standard input and output are both terminals. */
+function atBothTerminals(deps: TypedDeps): boolean {
+  return (deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))();
+}
+
+/** Whether the owner types this command: outside every Klyro session, and in a terminal, never from a script. */
+export function ownerTypes(deps: TypedDeps): boolean {
+  return !inSession(deps.env) && atBothTerminals(deps);
+}
+
+/** Refuses a command unless the owner types it, as `ownerTypes` says. */
+export function refuseUnlessOwnerTypes(deps: TypedDeps, reason: string): void {
   refuseInSession(deps.env, reason);
-  if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(reason);
+  if (!atBothTerminals(deps)) throw new Refusal(reason);
 }

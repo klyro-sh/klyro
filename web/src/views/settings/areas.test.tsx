@@ -66,6 +66,7 @@ describe("settings areas", () => {
       "memoryDigest.minActivity",
       "snapshots.dir",
       "snapshots.keepDays",
+      "updates.channel",
       "updates.auto",
       "updates.intervalMinutes",
       "watchdog.autoFix",
@@ -82,6 +83,7 @@ describe("settings areas", () => {
     ]);
     expect(keysOf("housekeeping").filter(configChangeSigned)).toEqual([
       "janitor.disposableIgnored",
+      "updates.channel",
       "updates.auto",
       "selfImprovement.fixes",
       "selfImprovement.repo",

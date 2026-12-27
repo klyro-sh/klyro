@@ -830,7 +830,7 @@
     "/updates/check": {
       "post": {
         "operationId": "postUpdatesCheck",
-        "summary": "Fetch the tracked branch now",
+        "summary": "Fetch what updates follow now: the tracked branch, and with `updates.channel` on `release` also the release tags",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -5407,6 +5407,18 @@
             ],
             "additionalProperties": false
           },
+          "taken": {
+            "type": "object",
+            "properties": {
+              "ticket": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ticket"
+            ],
+            "additionalProperties": false
+          },
           "tracks": {
             "type": "array",
             "items": {
@@ -9487,6 +9499,9 @@
           "to": {
             "type": "string"
           },
+          "tag": {
+            "type": "string"
+          },
           "message": {
             "type": "string"
           }
@@ -9502,6 +9517,56 @@
       "UpdatesView": {
         "type": "object",
         "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "branch",
+              "release"
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "commit": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "commit"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "commit": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "principal": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "commit",
+                  "tag",
+                  "principal",
+                  "fingerprint"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "noRelease": {
+            "type": "string"
+          },
           "commit": {
             "type": "string"
           },
@@ -9546,6 +9611,27 @@
           "fetchFailed": {
             "type": "boolean"
           },
+          "fetchProblem": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "offline",
+                  "rejected-tag",
+                  "other"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "message"
+            ],
+            "additionalProperties": false
+          },
           "log": {
             "type": "array",
             "items": {
@@ -9557,6 +9643,7 @@
           }
         },
         "required": [
+          "channel",
           "behind",
           "available",
           "installed",

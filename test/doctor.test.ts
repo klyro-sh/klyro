@@ -23,6 +23,10 @@ import { EventBus } from "../src/events/bus.js";
 import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
+import { autoFile } from "../src/autoupdate.js";
+import { channelPaths, doctorLine, releaseWorld, type ReleaseWorld } from "./release-world.js";
+import { checkAutoUpdate } from "../src/doctor.js";
+import { runProcess, type RunOptions } from "../src/exec.js";
 import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
@@ -2218,5 +2222,54 @@ describe("the github check's token reads of track repos", () => {
     await runDoctor(await deps({ github: { fetch: fake.fetch, throttle: false } }));
     expect(fake.requests.length).toBeGreaterThan(0);
     expect(fake.requests.every((r) => r.url.endsWith("/graphql"))).toBe(true);
+  });
+});
+
+describe("auto update's skips on the channel release", () => {
+  const update = [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }];
+  it.each([
+    ["release", "refused", undefined],
+    ["release", "unavailable", undefined],
+    ["release", "rejected-tag", undefined],
+    ["release", "local-changes", undefined],
+    ["release", "local-commits", undefined],
+    ["release", "no-upstream", undefined],
+    ["release", "not-a-clone", undefined],
+    ["release", "untrusted", [expect.objectContaining({ kind: "command", command: "klyro update" })]],
+    ["release", "fetch-failed", update],
+    ["release", undefined, update],
+    ["branch", "local-changes", update],
+    ["branch", "not-a-clone", update],
+  ] as const)("offers after three skips what can help: on %s with %s", async (channel, skipCode, fixes) => {
+    const paths = await channelPaths(channel);
+    await mkdir(dirname(autoFile(paths.stateDir)), { recursive: true });
+    await writeFile(autoFile(paths.stateDir), JSON.stringify({ skips: 3, skipReason: "why", ...(skipCode !== undefined ? { skipCode } : {}), last: { outcome: "skipped", message: "why" } }));
+    const result = await checkAutoUpdate({ paths });
+    expect(result).toMatchObject({ status: "warn", detail: expect.stringContaining("why") as string });
+    expect(result.fixes).toEqual(fixes);
+  });
+});
+
+describe("the klyro check on the channel release", () => {
+  let w: ReleaseWorld;
+  beforeAll(async () => {
+    w = await releaseWorld();
+  });
+  afterAll(() => w.end());
+
+  it("runs each command with doctor's env and time limit", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const calls: (RunOptions | undefined)[] = [];
+    const line = await doctorLine(root, await channelPaths("release"), (program, args, options) => {
+      if (program === "ssh-keygen" || args[1] === root) calls.push(options);
+      return runProcess(program, args, options);
+    });
+    expect(line.detail).toContain("follows signed releases; the signed release v0.2.0");
+    expect(calls.length).toBeGreaterThan(5);
+    for (const options of calls) {
+      expect(options?.timeoutMs).toBe(20_000);
+      expect(options?.env).toMatchObject({ GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" });
+    }
   });
 });

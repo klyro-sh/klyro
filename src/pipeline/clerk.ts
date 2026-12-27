@@ -34,6 +34,7 @@ import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
+import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, isMergeable, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
@@ -348,6 +349,8 @@ export class Clerk {
     const note = (line: string) => void report.notes.push(line);
     /** The tracks this run closed, lowercased: nothing below follows them. */
     const closedTracks = new Set<string>();
+    const taken = new TakenFindings({ stateDir: this.deps.stateDir, clock: this.deps.clock, events: this.deps.events, dryRun: this.deps.dryRun === true, act, note });
+    const links = viewer === undefined ? [] : await taken.links();
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
@@ -442,6 +445,8 @@ export class Clerk {
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
       await run.dropPostedRecords();
+      const needed = (ticket: Ticket) => needsClerk(ticket) || unfinished.has(formatTicketRef(ticket.ref).toLowerCase());
+      await taken.settle(links, { ref: entry.ref, tickets: view.track.tickets, merged: run.merged, unmerged: run.unmerged, needed, outbox: state.outbox });
       ciRuns.push(...run.ciRunsFound);
       if (finished === undefined) continue;
       try {
@@ -850,6 +855,10 @@ export class TrackRun {
   readonly reviewWaits = new Set<string>();
   /** The tickets, lowercased, whose linked PRs this run read and put on record (an open PR, or none). */
   readonly pullsRead = new Set<string>();
+  /** The PR of each ticket this run finished for a merge, keyed by its lowercased ref; in a dry run, of each it would finish or merge. */
+  readonly merged = new Map<string, string>();
+  /** The tickets, lowercased, whose linked PRs this run read and found neither open nor merged. */
+  readonly unmerged = new Set<string>();
   /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
   readonly ciRunsFound: CiRunFound[] = [];
   /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket. */
@@ -960,9 +969,14 @@ export class TrackRun {
 
   /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
   private emit(key: string, event: NewEvent): boolean {
-    if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return false;
+    if (this.keyTaken(key)) return false;
     this.pending.push({ key, event });
     return true;
+  }
+
+  /** Whether an event was sent, or waits to be, under this key. */
+  private keyTaken(key: string): boolean {
+    return this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key);
   }
 
   /**
@@ -1119,6 +1133,8 @@ export class TrackRun {
     if (pulls.length > 0) this.state.pullHeads[t.toLowerCase()] = { at: this.now, heads: pulls.map((p) => p.headSha) };
     const open = pulls.find((p) => p.state === "open");
     const merged = pulls.find((p) => p.state === "merged");
+    if (open === undefined && merged === undefined) this.unmerged.add(t.toLowerCase());
+    else this.unmerged.delete(t.toLowerCase());
     // This run read the ticket's PRs and none is open: a closed PR's head and review must not outlive it.
     // Clerk.run already rebuilds a read track's tickets without a pull; this keeps TrackRun right on its own.
     if (open === undefined) {
@@ -2049,7 +2065,10 @@ export class TrackRun {
       }
     }
     this.act(`squash-merge ${pr} at ${pull.headSha.slice(0, 7)}`);
-    if (this.dry) return;
+    if (this.dry) {
+      this.merged.set(t.toLowerCase(), pr);
+      return;
+    }
     try {
       await this.deps.pulls.merge(pull.ref, pull.headSha);
     } catch (error) {
@@ -2109,9 +2128,12 @@ export class TrackRun {
       delete this.state.scenarioTold[pr.toLowerCase()];
     }
     this.finished.add(t);
-    const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track));
-    if (key === undefined) return;
-    this.emit(key, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
+    this.merged.set(t.toLowerCase(), pr);
+    const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track), {
+      keyTaken: (k) => this.keyTaken(k),
+      queued: [...this.pending, ...this.state.outbox].map((queued) => queued.event),
+    });
+    if (key !== undefined) this.emit(key, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
 
   private workerSeen(t: string): void {
