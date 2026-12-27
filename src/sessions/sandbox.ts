@@ -239,6 +239,10 @@ export const WORKER_DENY: readonly string[] = [
   "klyro secret*",
   "*dist/bin.js secret*",
   "env * klyro secret*",
+  // So are the environments, which say who may use a secret and where.
+  "klyro env*",
+  "*dist/bin.js env*",
+  "env * klyro env*",
   // The Linear API key is the owner's, in their own terminal.
   "klyro linear*",
   "*dist/bin.js linear*",

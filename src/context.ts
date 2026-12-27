@@ -11,6 +11,7 @@ import { LinearKey } from "./linear/key.js";
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
+import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -248,6 +249,15 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
       writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
     }),
   );
+}
+
+/** The owner's environments, checked against the Mac's passkey. */
+export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): EnvironmentStore {
+  return new EnvironmentStore({
+    configDir: deps.paths.configDir,
+    passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
+    clock: deps.clock ?? systemClock,
+  });
 }
 
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */

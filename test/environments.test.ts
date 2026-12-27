@@ -1,0 +1,597 @@
+/** Environments: named sets of secrets, bound to a track or a repo, each entry and binding signed by the owner (klyro-sh/klyro#324). */
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildProgram, type ProgramDeps } from "../src/cli.js";
+import {
+  checkSignedApproval,
+  checkSignedRuling,
+  draftApprovalChallenge,
+  environmentBindingChallenge,
+  type EnvironmentBindingContent,
+  environmentSecretChallenge,
+  type EnvironmentSecretContent,
+  ownerKeyFile,
+  type OwnerSignature,
+  passkeyFile,
+  PasskeyStore,
+  rulingChallenge,
+  rulingKeys,
+} from "../src/decisions/passkey.js";
+import { DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts } from "../src/environments/model.js";
+import { EnvironmentStore } from "../src/environments/store.js";
+import { ENV_OWNER_ONLY } from "../src/owner-only.js";
+import { guardBash } from "../src/plugin/hooks.js";
+import { parseTicketRef } from "../src/refs.js";
+import { buildSecurityPolicy, ownMcpAddresses, WORKER_DENY } from "../src/sessions/sandbox.js";
+import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
+import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
+import { SoftAuthenticator } from "./soft-authenticator.js";
+
+const AT = "2026-12-10T12:00:00.000Z";
+const NONCE = Buffer.from("0123456789abcdef");
+const TRACK = parseTicketRef("Acme/App#1");
+const REPO = "Acme/App";
+const MARKER = "MARKER-5150";
+
+const secretOf = (own: Partial<EnvironmentSecretContent> = {}): EnvironmentSecretContent => ({
+  environment: "prod",
+  secret: "openai",
+  hosts: ["api.example.com"],
+  wildcard: false,
+  header: DEFAULT_HEADER,
+  prefix: DEFAULT_PREFIX,
+  variable: "OPENAI_API_KEY",
+  at: AT,
+  ...own,
+});
+const toTrack = (own: Partial<EnvironmentBindingContent> = {}): EnvironmentBindingContent => ({ kind: "track", target: "acme/app#1", environment: "prod", at: AT, ...own });
+const toRepo = (own: Partial<EnvironmentBindingContent> = {}): EnvironmentBindingContent => ({ kind: "repo", target: "acme/app", environment: "prod", at: AT, ...own });
+
+/** The stored signature over a challenge, made with `key`. */
+const signedWith = (key: SoftAuthenticator, challenge: Uint8Array, origin?: string): OwnerSignature => ({
+  credentialId: key.id,
+  nonce: NONCE.toString("base64url"),
+  assertion: key.sign({ challenge: Buffer.from(challenge).toString("base64url") }, origin === undefined ? {} : { origin }) as unknown as Record<string, unknown>,
+});
+
+/** Klyro's folders with the Mac's passkey registered. */
+async function world() {
+  const paths = await tempPaths();
+  await mkdir(paths.configDir, { recursive: true });
+  const mac = new SoftAuthenticator();
+  const passkeys = new PasskeyStore(passkeyFile(paths.stateDir), ownerKeyFile(paths.stateDir));
+  const register = (key: SoftAuthenticator) =>
+    passkeys.save({ id: key.id, publicKey: key.publicKey, counter: 0, transports: ["internal"], registeredAt: AT });
+  await register(mac);
+  const make = () => new EnvironmentStore({ configDir: paths.configDir, passkeys: new PasskeyStore(passkeyFile(paths.stateDir)), clock: new FakeClock() });
+  const store = make();
+  const { file } = store;
+  const signSecret = (entry: EnvironmentSecretContent, key = mac, origin?: string) => signedWith(key, environmentSecretChallenge(NONCE, entry), origin);
+  const signBinding = (binding: EnvironmentBindingContent, key = mac, origin?: string) => signedWith(key, environmentBindingChallenge(NONCE, binding), origin);
+  const put = (own: Partial<EnvironmentSecretContent> = {}) => store.putSecret(secretOf(own), signSecret(secretOf(own)));
+  const bind = (binding: EnvironmentBindingContent) => store.bind(binding, signBinding(binding));
+  const text = () => readFile(file, "utf8").catch(() => undefined);
+  /** Changes the file by hand. */
+  const edit = async (change: (json: any) => void) => {
+    const json = JSON.parse((await text()) ?? '{"version":1,"environments":{},"tracks":{},"repos":{}}');
+    change(json);
+    await writeFile(file, JSON.stringify(json));
+  };
+  /** What the ticket gets, as short text: the secrets that count, and why the others do not. */
+  const gets = async (track = TRACK, repo = REPO) => {
+    const got = await store.forTicket(track, repo);
+    if (got.kind !== "environment") return got;
+    return { name: got.name, secrets: got.secrets.map((s) => s.secret), refused: Object.fromEntries(got.refused.map((r) => [r.secret, r.why])) };
+  };
+  /** Runs `klyro env` and gives what it printed, or its error. */
+  const klyro = async (argv: readonly string[], own: Partial<ProgramDeps> = {}) => {
+    let out = "";
+    const program = buildProgram({
+      env: {},
+      paths,
+      run: fakeRunner(() => undefined).run,
+      out: (t) => void (out += t),
+      err: () => {},
+      fail: () => {},
+      interactive: async () => 0,
+      secretMachine: { stdin: process.stdin, platform: "darwin", home: paths.stateDir, tempRoots: [] },
+      ...own,
+    });
+    for (const c of [program, ...program.commands, ...program.commands.flatMap((c) => c.commands)]) c.exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} });
+    const error = await program.parseAsync(["node", "klyro", "env", ...argv]).then(
+      () => undefined,
+      (e: unknown) => (e as Error).message,
+    );
+    return { out, error };
+  };
+  return { paths, mac, passkeys, register, make, store, file, signSecret, signBinding, put, bind, text, edit, gets, klyro };
+}
+
+/** An environment `prod` with `openai` and `other`, bound to the track. */
+async function bound() {
+  const w = await world();
+  await w.store.create("prod");
+  await w.put();
+  await w.put({ secret: "other", variable: "OTHER_KEY" });
+  await w.bind(toTrack());
+  return w;
+}
+
+describe("what a ticket gets", () => {
+  it("is the track's own environment, else its repo's, and none on purpose beats the repo's", async () => {
+    const w = await world();
+    expect(await w.gets()).toEqual({ kind: "none" });
+    expect(await w.text()).toBeUndefined();
+    for (const name of ["prod", "test"]) await w.store.create(name);
+    await w.put();
+    await w.put({ environment: "test", secret: "stripe" });
+    await w.bind(toRepo({ environment: "test" }));
+    expect(await w.gets()).toEqual({ name: "test", secrets: ["stripe"], refused: {} });
+    expect(await w.gets(TRACK, "acme/other")).toEqual({ kind: "none" });
+    await w.bind(toTrack());
+    expect(await w.gets()).toEqual({ name: "prod", secrets: ["openai"], refused: {} });
+    await w.store.bindNone(TRACK);
+    expect(await w.gets()).toEqual({ kind: "none" });
+    expect((await stat(w.file)).mode & 0o777).toBe(0o600);
+  });
+
+  it("gives each secret with everything the owner signed but the time", async () => {
+    const w = await bound();
+    const got = await w.store.forTicket(TRACK, REPO);
+    expect(got).toMatchObject({ kind: "environment", name: "prod" });
+    expect(got.kind === "environment" ? got.secrets[0] : undefined).toEqual({ secret: "openai", hosts: ["api.example.com"], wildcard: false, header: "Authorization", prefix: "Bearer", variable: "OPENAI_API_KEY" });
+  });
+
+  it("works for a Linear track", async () => {
+    const w = await world();
+    await w.store.create("prod");
+    await w.bind(toTrack({ target: "linear:acme:acme/app:app-7" }));
+    expect(await w.gets(parseTicketRef("linear:acme:Acme/App:APP-7"))).toEqual({ name: "prod", secrets: [], refused: {} });
+  });
+});
+
+describe("an entry that is not what the owner signed", () => {
+  const unverified = "the signature does not verify over this entry";
+  it.each<[string, (json: any) => void]>([
+    ["a host", (e) => (e.hosts = ["evil.example.com"])],
+    ["one more host", (e) => e.hosts.push("b.example.com")],
+    ["the header", (e) => (e.header = "X-Api-Key")],
+    ["the prefix", (e) => (e.prefix = "")],
+    ["the variable", (e) => (e.variable = "OPENAI_KEY")],
+    ["the time", (e) => (e.at = "2026-12-10T12:00:01.000Z")],
+    ["the time, to no time", (e) => (e.at = "")],
+  ])("does not count after %s changed, and the others do", async (_what, change) => {
+    const w = await bound();
+    await w.edit((json) => change(json.environments.prod.secrets.openai));
+    expect(await w.gets()).toEqual({ name: "prod", secrets: ["other"], refused: { openai: unverified } });
+  });
+
+  it("does not count after its wildcard, its name or its environment changed", async () => {
+    const w = await bound();
+    await w.put({ secret: "wild", variable: "WILD", hosts: ["*.example.com"], wildcard: true });
+    await w.edit((json) => (json.environments.prod.secrets.wild.wildcard = false));
+    expect((await w.gets()) as object).toMatchObject({ secrets: ["openai", "other"], refused: { wild: expect.stringContaining("wildcard") } });
+    await w.edit((json) => {
+      const { secrets } = json.environments.prod;
+      secrets.renamed = secrets.openai;
+      delete secrets.openai;
+      delete secrets.wild;
+    });
+    expect(await w.gets()).toEqual({ name: "prod", secrets: ["other"], refused: { renamed: unverified } });
+    await w.edit((json) => (json.environments.test = json.environments.prod));
+    await w.bind(toTrack({ environment: "test" }));
+    expect(await w.gets()).toEqual({ name: "test", secrets: [], refused: { renamed: unverified, other: unverified } });
+  });
+
+  it("does not count with no signature, a broken one, or one of another key or page", async () => {
+    const w = await bound();
+    const device = new SoftAuthenticator("https://mac.tail1234.ts.net:8443", "mac.tail1234.ts.net");
+    const good = w.signSecret(secretOf());
+    const cases: [unknown, string][] = [
+      [undefined, "it is not signed"],
+      [null, "the stored signature cannot be read"],
+      ["", "the stored signature cannot be read"],
+      [{}, "the stored signature cannot be read"],
+      [{ ...good, more: 1 }, "the stored signature cannot be read"],
+      [{ credentialId: "", nonce: "", assertion: {} }, "signed with another passkey than the registered one"],
+      [{ ...good, assertion: {} }, unverified],
+      [{ ...good, nonce: "" }, unverified],
+      [{ ...good, nonce: `${good.nonce}=` }, "the stored nonce was changed"],
+      [w.signSecret(secretOf(), new SoftAuthenticator()), "signed with another passkey than the registered one"],
+      [w.signSecret(secretOf(), device), "signed with another passkey than the registered one"],
+      [w.signSecret(secretOf(), w.mac, "https://mac.tail1234.ts.net"), "not signed on the localhost page"],
+    ];
+    for (const [signature, why] of cases) {
+      await w.edit((json) => (json.environments.prod.secrets.openai.signature = signature));
+      expect(await w.gets(), JSON.stringify(signature)).toEqual({ name: "prod", secrets: ["other"], refused: { openai: why } });
+    }
+  });
+
+  it("counts for nothing once the passkey was replaced, removed or cannot be read", async () => {
+    const w = await bound();
+    const fresh = new SoftAuthenticator();
+    await w.register(fresh);
+    const binding = toTrack();
+    await w.store.bind(binding, w.signBinding(binding, fresh));
+    const other = "signed with another passkey than the registered one";
+    expect(await w.gets()).toEqual({ name: "prod", secrets: [], refused: { openai: other, other } });
+    await w.passkeys.remove();
+    expect(await w.gets()).toEqual({ kind: "refused", why: "the binding of track acme/app#1 does not count: no passkey is registered" });
+    expect((await w.store.show("prod")).entries.map((e) => e.why)).toEqual(["no passkey is registered", "no passkey is registered"]);
+    await writeFile(passkeyFile(w.paths.stateDir), "{");
+    expect((await w.store.show("prod")).entries.map((e) => e.why)).toEqual(["the Mac's passkey cannot be read", "the Mac's passkey cannot be read"]);
+  });
+
+  it("does not count when it breaks a rule, although it is signed", async () => {
+    const w = await bound();
+    const bad = secretOf({ hosts: ["api.github.com"] });
+    const { environment: _e, secret: _s, ...stored } = bad;
+    await w.edit((json) => (json.environments.prod.secrets.openai = { ...stored, signature: w.signSecret(bad) }));
+    expect(await w.gets()).toMatchObject({ secrets: ["other"], refused: { openai: expect.stringContaining("code host or tracker") } });
+  });
+
+  it("with the variable of another counts only while the other does not, and neither counts when both verify", async () => {
+    const w = await bound();
+    const twin = secretOf({ secret: "twin" });
+    const { environment: _e, secret: _s, ...stored } = twin;
+    await w.edit((json) => (json.environments.prod.secrets.twin = stored));
+    expect(await w.gets()).toEqual({ name: "prod", secrets: ["openai", "other"], refused: { twin: "it is not signed" } });
+    await w.edit((json) => (json.environments.prod.secrets.twin.signature = w.signSecret(twin)));
+    expect(await w.gets()).toEqual({ name: "prod", secrets: ["other"], refused: { openai: "the secret twin has the same variable", twin: "the secret openai has the same variable" } });
+  });
+});
+
+describe("a binding that is not what the owner signed", () => {
+  it("is refused, and never gives the repo's environment", async () => {
+    const w = await bound();
+    await w.store.create("test");
+    await w.bind(toRepo({ environment: "test" }));
+    const start = await w.text();
+    const unverified = "the binding of track acme/app#1 does not count: the signature does not verify over this binding";
+    const cases: [(json: any) => void, string][] = [
+      [(j) => (j.tracks["acme/app#1"].environment = "test"), unverified],
+      [(j) => (j.tracks["acme/app#1"].at = "2026-12-10T12:00:01.000Z"), unverified],
+      [(j) => delete j.tracks["acme/app#1"].signature, "the binding of track acme/app#1 does not count: it is not signed"],
+      [(j) => (j.tracks["acme/app#1"].signature = w.signBinding(toTrack({ target: "acme/app#2" }))), unverified],
+      [(j) => (j.tracks["acme/app#1"].signature = w.signBinding(toTrack({ kind: "repo" }))), unverified],
+      [(j) => delete j.environments.prod, "the binding of track acme/app#1 does not count: no environment is named prod"],
+    ];
+    for (const [change, why] of cases) {
+      await writeFile(w.file, start ?? "");
+      await w.edit(change);
+      expect(await w.gets(), change.toString()).toEqual({ kind: "refused", why });
+    }
+    await writeFile(w.file, start ?? "");
+    await w.edit((j) => {
+      j.tracks = {};
+      j.repos["acme/app"].environment = "prod";
+    });
+    expect(await w.gets()).toEqual({ kind: "refused", why: "the binding of repo acme/app does not count: the signature does not verify over this binding" });
+  });
+});
+
+describe("a signature for one thing", () => {
+  it("does not verify as another", async () => {
+    const w = await bound();
+    const entry = secretOf();
+    const approval = { draft: "dr-00000000", revision: 1, hash: "0".repeat(64), at: AT };
+    const fact = { id: "M-000000", text: "a fact" };
+    const ruling = { repo: "acme/app", ...fact, at: AT };
+    const signatures = {
+      secret: w.signSecret(entry),
+      binding: w.signBinding(toTrack()),
+      approval: signedWith(w.mac, draftApprovalChallenge(NONCE, approval)),
+      ruling: signedWith(w.mac, rulingChallenge(NONCE, ruling)),
+    };
+    const keys = await rulingKeys(w.paths.stateDir);
+    for (const [kind, signature] of Object.entries(signatures)) {
+      const [env, binding] = [await w.store.putSecret(entry, signature).then(() => "signed", () => "refused"), await w.store.bind(toTrack(), signature).then(() => "signed", () => "refused")];
+      const draft = (await checkSignedApproval({ ...approval, signature }, w.passkeys)).state;
+      const rule = (await checkSignedRuling("acme/app", { ...fact, ruling: { at: AT, ...signature } }, keys)).state;
+      expect({ env, binding, draft, rule }, kind).toEqual({
+        env: kind === "secret" ? "signed" : "refused",
+        binding: kind === "binding" ? "signed" : "refused",
+        draft: kind === "approval" ? "signed" : "invalid",
+        rule: kind === "ruling" ? "signed" : "invalid",
+      });
+    }
+  });
+});
+
+describe("storing", () => {
+  it("writes nothing without the owner's signature over exactly that", async () => {
+    const w = await bound();
+    const before = await w.text();
+    const [entry, binding] = [secretOf({ hosts: ["new.example.com"] }), toRepo()];
+    for (const signature of [undefined, {}, w.signSecret(secretOf()), w.signSecret(entry, new SoftAuthenticator())]) await expect(w.store.putSecret(entry, signature as never)).rejects.toThrow("nothing was changed");
+    for (const signature of [undefined, {}, w.signBinding(toTrack()), w.signBinding(binding, new SoftAuthenticator())]) await expect(w.store.bind(binding, signature as never)).rejects.toThrow("nothing was changed");
+    expect(await w.text()).toBe(before);
+  });
+
+  it("refuses what breaks a rule, an environment that does not exist and a variable that is taken", async () => {
+    const w = await bound();
+    const before = await w.text();
+    await expect(w.put({ hosts: ["localhost"] })).rejects.toThrow("a host is an exact name");
+    await expect(w.put({ secret: "Bad" })).rejects.toThrow("a secret's name is");
+    await expect(w.put({ environment: "none" })).rejects.toThrow("no environment is named none");
+    await expect(w.put({ secret: "third" })).rejects.toThrow("the secret openai of prod has the variable OPENAI_API_KEY already");
+    await expect(w.bind(toTrack({ environment: "none" }))).rejects.toThrow("no environment is named none");
+    await expect(w.bind(toTrack({ target: "Acme/App#1" }))).rejects.toThrow("not a track as Klyro writes one");
+    await expect(w.bind(toRepo({ target: "acme/app#1" }))).rejects.toThrow("not a repo as Klyro writes one");
+    expect(await w.text()).toBe(before);
+    await w.put({ hosts: ["new.example.com"] });
+    expect(await w.gets()).toEqual({ name: "prod", secrets: ["openai", "other"], refused: {} });
+  });
+
+  it("removes and unbinds without a signature, but never so that a track gets more", async () => {
+    const w = await bound();
+    await w.bind(toRepo());
+    const before = await w.text();
+    await expect(w.store.removeEnvironment("prod")).rejects.toThrow("prod is bound to track acme/app#1, repo acme/app; unbind it there first");
+    await expect(w.store.unbind({ kind: "track", target: "acme/app#1" })).rejects.toThrow("`klyro env bind acme/app#1 --none`");
+    await expect(w.store.create("prod")).rejects.toThrow("an environment named prod already");
+    await expect(w.store.removeEnvironment("gone")).rejects.toThrow("no environment is named gone");
+    await expect(w.store.removeSecret("gone", "openai")).rejects.toThrow("no environment is named gone");
+    await expect(w.store.removeSecret("prod", "gone")).rejects.toThrow("prod has no secret named gone");
+    await expect(w.store.unbind({ kind: "track", target: "acme/app#9" })).rejects.toThrow("track acme/app#9 is not bound");
+    await expect(w.store.unbind({ kind: "repo", target: "acme/other" })).rejects.toThrow("repo acme/other is not bound");
+    expect(await w.text()).toBe(before);
+    await w.store.bindNone(TRACK);
+    expect(await w.gets()).toEqual({ kind: "none" });
+    await expect(w.store.unbind({ kind: "track", target: "acme/app#1" })).rejects.toThrow("needs your passkey");
+    await w.store.unbind({ kind: "repo", target: "acme/app" });
+    await w.store.unbind({ kind: "track", target: "acme/app#1" });
+    await w.store.removeSecret("prod", "openai");
+    expect((await w.store.show("prod")).entries.map((e) => e.secret)).toEqual(["other"]);
+    await w.store.removeEnvironment("prod");
+    await w.store.create("prod");
+    expect(await w.store.show("prod")).toEqual({ entries: [], bindings: [] });
+  });
+
+  it("takes `constructor` as a name like any other", async () => {
+    const w = await world();
+    await expect(w.store.show("constructor")).rejects.toThrow("no environment is named constructor");
+    await expect(w.put({ environment: "constructor" })).rejects.toThrow("no environment is named constructor");
+    await expect(w.store.removeEnvironment("constructor")).rejects.toThrow("no environment is named constructor");
+    await w.store.create("constructor");
+    await expect(w.store.removeSecret("constructor", "constructor")).rejects.toThrow("has no secret named constructor");
+    await w.put({ environment: "constructor", secret: "constructor" });
+    await w.bind(toTrack({ environment: "constructor" }));
+    expect(await w.gets()).toEqual({ name: "constructor", secrets: ["constructor"], refused: {} });
+    await w.store.removeSecret("constructor", "constructor");
+    expect(await w.gets()).toEqual({ name: "constructor", secrets: [], refused: {} });
+  });
+
+  it("refuses the 51st environment, the 51st secret and a file over 1 MiB", async () => {
+    const w = await world();
+    const { environment: _e, secret: _s, ...stored } = secretOf();
+    await w.edit((json) => {
+      for (let i = 0; i < 50; i++) json.environments[`e${i}`] = { secrets: {} };
+      for (let i = 0; i < 50; i++) json.environments.e0.secrets[`s${i}`] = { ...stored, variable: `V${i}` };
+    });
+    const before = await w.text();
+    await expect(w.store.create("more")).rejects.toThrow("there are 50 environments");
+    await expect(w.put({ environment: "e0", secret: "more" })).rejects.toThrow("e0 has 50 secrets");
+    expect(await w.text()).toBe(before);
+    // One that is there can still be replaced.
+    await w.put({ environment: "e0", secret: "s7", variable: "V7" });
+    await w.edit((json) => (json.environments.e1.secrets.big = { ...stored, signature: "x".repeat(1024 * 1024 - 60_000) }));
+    const full = await w.text();
+    await w.edit((json) => (json.environments.e1.secrets.big.signature += "x".repeat(1024 * 1024 - 100 - (full?.length ?? 0))));
+    const big = await w.text();
+    await expect(w.store.bindNone(TRACK)).rejects.toThrow("would be over 1 MiB");
+    expect(await w.text()).toBe(big);
+  });
+
+  it("keeps two changes made at the same time", async () => {
+    const w = await world();
+    await Promise.all([w.make().create("one"), w.make().create("two")]);
+    expect((await w.store.list()).environments.map((e) => e.name).sort()).toEqual(["one", "two"]);
+  });
+});
+
+describe("a file Klyro did not write", () => {
+  const empty = { version: 1, environments: {}, tracks: {}, repos: {} };
+  const json = (own: object) => JSON.stringify({ ...empty, ...own });
+  it.each<[string, string]>([
+    ["is broken", `{"${MARKER}`],
+    ["has an unknown field", json({ [MARKER]: 1 })],
+    ["has an unknown field in an environment", json({ environments: { prod: { secrets: {}, [MARKER]: 1 } } })],
+    ["has another version", json({ version: 2, environments: {} })],
+    ["has a prototype for an environment", `{"version":1,"environments":{"__proto__":{"secrets":{}}},"tracks":{},"repos":{}}`],
+    ["names an environment as no name is", json({ environments: { [MARKER]: { secrets: {} } } })],
+    ["spells a track another way", json({ tracks: { "Owner/Repo#1": { environment: null } } })],
+    ["spells a track's number another way", json({ tracks: { "owner/repo#01": { environment: null } } })],
+    ["spells a repo another way", json({ repos: { "Owner/Repo": { environment: "prod", at: AT } } })],
+    ["binds a repo to none", json({ repos: { "owner/repo": { environment: null } } })],
+    ["has 51 environments", json({ environments: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`e${i}`, { secrets: {} }])) })],
+    ["is over 1 MiB", json({}) + " ".repeat(1024 * 1024)],
+  ])("is refused and left alone when it %s", async (_what, text) => {
+    const w = await world();
+    await writeFile(w.file, text);
+    const { store } = w;
+    const errors = await Promise.all(
+      [
+        () => store.forTicket(TRACK, REPO),
+        () => store.list(),
+        () => store.show("prod"),
+        () => store.create("prod"),
+        () => w.put(),
+        () => w.bind(toTrack()),
+        () => store.bindNone(TRACK),
+        () => store.unbind(toTrack()),
+        () => store.removeSecret("prod", "openai"),
+        () => store.removeEnvironment("prod"),
+      ].map((call) => call().then(() => "no error", (e: Error) => e.message)),
+    );
+    for (const argv of [["list"], ["show", "prod"], ["create", "prod"], ["rm", "prod"], ["rm", "prod", "openai"], ["bind", "acme/app#1", "--none"], ["unbind", "acme/app"]]) {
+      const { out, error } = await w.klyro(argv);
+      expect(out).toBe("");
+      errors.push(error ?? "no error");
+    }
+    for (const error of errors) {
+      expect(error).toContain(w.file);
+      expect(error).toContain("nothing was changed");
+      expect(error).not.toContain(MARKER);
+    }
+    expect(await w.text()).toBe(text);
+  });
+
+  it("is refused when it cannot be read", async () => {
+    const w = await world();
+    await mkdir(w.file);
+    await expect(w.store.list()).rejects.toThrow(`${w.file} cannot be read (EISDIR)`);
+  });
+});
+
+describe("the rules", () => {
+  const problem = (own: Partial<EnvironmentSecretContent>) => entryProblem(secretOf(own));
+
+  it("on hosts", () => {
+    const refused = ["github.com", "api.github.com", "*.github.com", "githubusercontent.com", "raw.githubusercontent.com", "*.githubusercontent.com", "linear.app", "api.linear.app", "*.linear.app", "*.com", "*.org"];
+    refused.push("localhost", "a.localhost", "mac.local", "metadata.google.internal", "10.0.0.1", "0x7f.1", "1.0x7f", "[::1]", "example", "example.com:443", "example.com.", "*", "*.*.example.com", "a.*.com", "-a.example.com", "a_b.example.com", "https://example.com", "a b.example.com", "example.com\n", "", `${"a".repeat(64)}.com`, `${"a.".repeat(126)}com`);
+    for (const host of refused) expect(problem({ hosts: [host], wildcard: host.startsWith("*.") }), host).toBeDefined();
+    expect(problem({ hosts: ["*.example.com"] })).toContain("wildcard: true");
+    expect(problem({ wildcard: true })).toContain("only with a wildcard");
+    for (const host of ["api.example.com", "notgithub.com", "github.com.example.com", "xn--bcher-kva.example", "a.xn--p1ai"]) expect(problem({ hosts: [host] }), host).toBeUndefined();
+    expect(problem({ hosts: ["*.example.com"], wildcard: true })).toBeUndefined();
+    expect(problem({ hosts: ["*.example.com", "api.example.org"], wildcard: true })).toBeUndefined();
+  });
+
+  it("on how hosts are written", () => {
+    expect(problem({ hosts: [] })).toContain("1 to 20 hosts");
+    const many = (n: number) => normalHosts(Array.from({ length: n }, (_, i) => `h${i}.example.com`));
+    expect(problem({ hosts: many(20) })).toBeUndefined();
+    expect(problem({ hosts: many(21) })).toContain("1 to 20 hosts");
+    for (const hosts of [["API.example.com"], ["b.example.com", "a.example.com"], ["a.example.com", "a.example.com"]]) {
+      expect(problem({ hosts })).toContain("in lower case, sorted and without repeats");
+      expect(problem({ hosts: normalHosts(hosts) })).toBeUndefined();
+    }
+  });
+
+  it("on headers", () => {
+    for (const header of ["host", "Content-Length", "transfer-encoding", "Connection", "Keep-Alive", "TE", "Trailer", "Upgrade", "Expect", "Proxy-Authorization", "proxy-x", "X Y", "X:", "", "X\r\nY", "a".repeat(65)]) expect(problem({ header }), header).toBeDefined();
+    for (const header of ["X-Api-Key", "Authorization", "authorization", "Hosts", "a".repeat(64)]) expect(problem({ header }), header).toBeUndefined();
+  });
+
+  it("on prefixes", () => {
+    for (const prefix of ["Bearer ", " Bearer", " ", "Bearer\n", "a\nb", "é", "a".repeat(33)]) expect(problem({ prefix }), prefix).toBeDefined();
+    for (const prefix of ["", "x", "Bearer", "Token token=", "a".repeat(32)]) expect(problem({ prefix }), prefix).toBeUndefined();
+  });
+
+  it("on variables", () => {
+    const names = ["PATH", "HOME", "SHELL", "ENV", "IFS", "TMPDIR", "ZDOTDIR", "PROMPT_COMMAND", "PS4", "MAKEFLAGS", "OPENSSL_CONF", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE", "EDITOR", "VISUAL", "PAGER", "BROWSER", "BASH_ENV", "SANDBOX_RUNTIME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GRPC_PROXY"];
+    const starts = "KLYRO_ GIT_ GH_ GITHUB_ LINEAR_ CLAUDE_ ANTHROPIC_ CODEX_ LD_ DYLD_ NODE_ NPM_ PYTHON RUBY PERL JAVA_ BASH_ ZSH_ XDG_ SSH_ SSL_ CURL_ SOPS_ DOCKER_ CLOUDSDK_ CARGO_ RUSTC_ PIP_ UV_ YARN_ PNPM_ NIX_".split(" ");
+    for (const variable of [...names, ...starts.map((start) => `${start}X`), "NODE_OPTIONS", "PYTHONPATH", "openai", "1A", "_A", "A-B", "A\n", "", "A".repeat(65)]) expect(problem({ variable }), variable).toBeDefined();
+    for (const variable of ["OPENAI_API_KEY", "A", "PATHS", "MY_PATH", "A".repeat(64)]) expect(problem({ variable }), variable).toBeUndefined();
+  });
+});
+
+describe("klyro env", () => {
+  it("lists and changes what needs no signature", async () => {
+    const w = await world();
+    expect(await w.klyro(["list"])).toEqual({ out: "There are no environments.\nNothing is bound.\n", error: undefined });
+    expect((await w.klyro(["create", "prod"])).out).toBe("Made the environment prod.\n");
+    expect((await w.klyro(["show", "prod"])).out).toBe("prod:\n  no secrets\nNothing is bound.\n");
+    await w.put();
+    await w.bind(toRepo());
+    await w.bind(toTrack({ target: "acme/app#2" }));
+    await w.edit((json) => (json.tracks["acme/app#2"].at = "x"));
+    expect((await w.klyro(["bind", "https://github.com/Acme/App/issues/1", "--none"])).out).toBe("The workers of track acme/app#1 get no environment.\n");
+    const why = "does not count: the signature does not verify over this binding";
+    expect((await w.klyro(["list"])).out).toBe(`Environments:\n  prod  1 secret\nBindings:\n  track acme/app#2  prod  ${why}\n  track acme/app#1  none on purpose\n  repo acme/app  prod  signed\n`);
+    expect((await w.klyro(["show", "prod"])).out).toContain(`Bindings:\n  track acme/app#2  prod  ${why}\n  repo acme/app  prod  signed\n`);
+    expect((await w.klyro(["unbind", "Acme/App"])).out).toBe("Removed the binding of repo acme/app.\n");
+    expect((await w.klyro(["unbind", "Acme/App#2"])).out).toBe("Removed the binding of track acme/app#2.\n");
+    expect((await w.klyro(["rm", "prod", "openai"])).out).toBe("Removed openai from prod.\n");
+    expect((await w.klyro(["rm", "prod"])).out).toBe("Removed the environment prod.\n");
+    expect((await w.klyro(["show", "prod"])).error).toContain("no environment is named prod");
+  });
+
+  it("shows each secret, why one does not count and whether its value is stored, and escapes the file's text", async () => {
+    const w = await bound();
+    await w.edit((json) => {
+      json.environments.prod.secrets.other.header = "X\u001b[2J\nY";
+      json.environments.prod.secrets.other.prefix = "";
+    });
+    const enc = "ENC[x]";
+    const sops = { age: [{ recipient: `age1${"q".repeat(58)}`, enc: "x" }], lastmodified: "x", mac: enc, version: "3.10.0" };
+    await writeFile(join(w.paths.configDir, "secrets.sops.json"), JSON.stringify({ values: { openai: enc }, sops }));
+    const { out } = await w.klyro(["show", "prod"]);
+    expect(out).toBe(
+      [
+        "prod:",
+        "  openai  signed",
+        "    hosts: api.example.com",
+        "    header: Authorization",
+        "    prefix: Bearer",
+        "    variable: OPENAI_API_KEY",
+        "    value: stored",
+        "  other  does not count: a header is the name of an HTTP header, of at most 64 characters",
+        "    hosts: api.example.com",
+        "    header: X\\u001b[2J\\u000aY",
+        "    prefix: none",
+        "    variable: OTHER_KEY",
+        "    value: none stored; `klyro secret set other` stores one",
+        "Bindings:",
+        "  track acme/app#1  prod  signed",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(join(w.paths.configDir, "secrets.sops.json"), "broken");
+    const broken = await w.klyro(["show", "prod"]);
+    expect(broken.error).toBeUndefined();
+    expect(broken.out).toContain("  openai  signed\n");
+    expect(broken.out).toContain("    value: cannot tell\n");
+    expect(broken.out).toContain("cannot tell whether a value is stored");
+  });
+
+  it("refuses to bind an environment, and what is no track, repo or name", async () => {
+    const w = await bound();
+    const before = await w.text();
+    const needs = "Binding an environment gives workers access to its secrets, so it needs your passkey. A page for it comes with klyro-sh/klyro#950.";
+    for (const argv of [["bind"], ["bind", "acme/app#1"], ["bind", "acme/app#1", "prod"]]) expect((await w.klyro(argv)).error).toBe(needs);
+    for (const argv of [["bind", "--none"], ["bind", "acme/app", "--none"], ["bind", "acme/app#1", "prod", "--none"]]) expect((await w.klyro(argv)).error).toContain("use `klyro env bind <track> --none`");
+    expect((await w.klyro(["unbind", "x\u001b"])).error).toBe('"x\\u001b" is not a track or a repo: use owner/repo#123 or owner/repo');
+    expect((await w.klyro(["create", "Bad-value"])).error).toContain("is not repeated here");
+    expect((await w.klyro([])).error).toContain("use `klyro env list`");
+    expect(await w.text()).toBe(before);
+  });
+
+  it("is refused in a session before anything is read, by the guard for every role and by a worker's deny rules", async () => {
+    const w = await world();
+    await writeFile(w.file, "broken");
+    const calls = [["list"], ["show", "prod"], ["create", "prod"], ["rm", "prod"], ["bind", "acme/app#1", "--none"], ["bind"], ["unbind", "acme/app"], [], ["other", "--x"]];
+    for (const env of [{ KLYRO_ROLE: "manager" }, { KLYRO_SESSION: "" }]) for (const argv of calls) expect((await w.klyro(argv, { env })).error, argv.join(" ")).toBe(ENV_OWNER_ONLY);
+    for (const role of ["worker", "manager", "triage"] as const) {
+      for (const start of ["klyro", "npx klyro", "/usr/local/bin/klyro", "FOO=1 klyro", "env -u KLYRO_ROLE klyro", "env FOO=1 klyro", "node /x/dist/bin.js"]) {
+        for (const argv of calls) expect(guardBash([start, "env", ...argv].join(" "), role), `${role}: ${start} ${argv.join(" ")}`).toBe(ENV_OWNER_ONLY);
+      }
+      expect(guardBash("env FOO=1 klyro track list", role)).toBe(guardBash("FOO=1 klyro track list", role));
+      expect(guardBash("env FOO=1 klyro track list", role)).not.toBe(ENV_OWNER_ONLY);
+    }
+    for (const rule of ["klyro env*", "*dist/bin.js env*", "env * klyro env*"]) expect(WORKER_DENY).toContain(rule);
+  });
+
+  it("keeps its file from every role's file tools", async () => {
+    const w = await world();
+    const { configDir, stateDir } = w.paths;
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const worker = role === "worker";
+      const policy = buildSecurityPolicy({ role, stateDir, configDir, sandbox: worker, failIfUnavailable: worker, allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: ownMcpAddresses(6767) });
+      const { deny } = renderClaudeSettings(policy).permissions as { deny: string[] };
+      for (const tool of ["Read", "Edit"]) {
+        const covers = deny.some((rule) => rule.startsWith(`${tool}(//`) && rule.endsWith("/**)") && w.file.startsWith(`${rule.slice(tool.length + 2, -4)}/`));
+        expect(covers, `${role}: ${tool}`).toBe(true);
+      }
+    }
+  });
+
+  it("leaves config.json as it was", async () => {
+    const w = await world();
+    await writeFile(w.paths.configFile, "{ }\n");
+    await w.klyro(["create", "prod"]);
+    expect(await readFile(w.paths.configFile, "utf8")).toBe("{ }\n");
+  });
+});

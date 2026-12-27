@@ -295,7 +295,7 @@ export interface RulingRetireContent {
   readonly at: string;
 }
 
-/** A passkey signature as it is stored with what it signed: in repo memory a ruling or its retirement, in a draft an approval. */
+/** A passkey signature as it is stored with what it signed: in repo memory a ruling or its retirement, in a draft an approval, in `environments.json` an entry or a binding. */
 export interface OwnerSignature {
   readonly credentialId: string;
   /** The challenge's nonce, base64url. */
@@ -337,6 +337,38 @@ export interface DraftApprovalContent {
 export function draftApprovalChallenge(nonce: Uint8Array, content: DraftApprovalContent): Uint8Array<ArrayBuffer> {
   const { draft, revision, hash, at } = content;
   return boundChallenge(nonce, "klyro-draft-approval", { draft, revision, hash, at });
+}
+
+/** What the owner signs to put a secret in an environment (SPEC "Environments"): the environment, the secret's name, everything the entry says, and the time Klyro chose. */
+export interface EnvironmentSecretContent {
+  readonly environment: string;
+  readonly secret: string;
+  readonly hosts: readonly string[];
+  readonly wildcard: boolean;
+  readonly header: string;
+  readonly prefix: string;
+  readonly variable: string;
+  readonly at: string;
+}
+
+/** The bytes the owner signs to put a secret in an environment. Its prefix differs from every other challenge's. */
+export function environmentSecretChallenge(nonce: Uint8Array, content: EnvironmentSecretContent): Uint8Array<ArrayBuffer> {
+  const { environment, secret, hosts, wildcard, header, prefix, variable, at } = content;
+  return boundChallenge(nonce, "klyro-environment-secret", { environment, secret, hosts, wildcard, header, prefix, variable, at });
+}
+
+/** What the owner signs to bind an environment to a track or a repo; `target` is the track's `ticketIdentity` or the repo as `parseRepoName` gives it. */
+export interface EnvironmentBindingContent {
+  readonly kind: "track" | "repo";
+  readonly target: string;
+  readonly environment: string;
+  readonly at: string;
+}
+
+/** The bytes the owner signs to bind an environment. Its prefix differs from every other challenge's. */
+export function environmentBindingChallenge(nonce: Uint8Array, content: EnvironmentBindingContent): Uint8Array<ArrayBuffer> {
+  const { kind, target, environment, at } = content;
+  return boundChallenge(nonce, "klyro-environment-binding", { kind, target, environment, at });
 }
 
 /** Why a draft cannot be approved on a Tailscale page. */
@@ -1316,15 +1348,18 @@ export async function checkSignedRuling(repo: string, fact: RulingFact, keys: Ru
   }
 }
 
+const ownerSignatureSchema = z.strictObject({ credentialId: z.string(), nonce: z.string(), assertion: z.record(z.string(), z.unknown()) });
+
 /**
- * Checks a draft's stored approval from the files alone: the challenge is
- * rebuilt from the approval as it is stored, so one whose draft, revision,
- * hash or time changed no longer verifies. Only the Mac's passkey counts, read
- * from `passkey.json` and never from its public copy, and only for a signature
- * made on the localhost page.
+ * Checks a stored signature of the owner's from the files alone, over the
+ * challenge `challengeOf` rebuilds from what is stored now. Only the Mac's
+ * passkey counts, read from `passkey.json` and never from its public copy, and
+ * only for a signature made on the localhost page. `what` names what was signed.
  */
-export async function checkSignedApproval(approval: DraftApprovalContent & { readonly signature: OwnerSignature }, passkeys: PasskeyStore): Promise<SignatureCheck> {
-  const { signature } = approval;
+async function checkMacSignature(stored: unknown, challengeOf: (nonce: Uint8Array) => Uint8Array, what: string, passkeys: PasskeyStore): Promise<SignatureCheck> {
+  if (stored === undefined) return { state: "unsigned" };
+  const { data: signature } = ownerSignatureSchema.safeParse(stored);
+  if (signature === undefined) return { state: "invalid", why: "the stored signature cannot be read" };
   let key: PasskeyRecord | undefined;
   try {
     key = await passkeys.read();
@@ -1340,13 +1375,31 @@ export async function checkSignedApproval(approval: DraftApprovalContent & { rea
     const nonce = Buffer.from(signature.nonce, "base64url");
     // Another spelling of the same bytes is a changed file too.
     if (nonce.toString("base64url") !== signature.nonce) return { state: "invalid", why: "the stored nonce was changed" };
-    const challenge = Buffer.from(draftApprovalChallenge(nonce, approval)).toString("base64url");
-    // The counter was checked when the approval was signed; here only the signature itself is.
+    const challenge = Buffer.from(challengeOf(nonce)).toString("base64url");
+    // The counter was checked when this was signed; here only the signature itself is.
     await verifyAssertion(assertion, challenge, origin, RP_ID, key, 0);
     return { state: "signed" };
   } catch {
-    return { state: "invalid", why: "the signature does not verify over this approval" };
+    return { state: "invalid", why: `the signature does not verify over this ${what}` };
   }
+}
+
+/**
+ * Checks a draft's stored approval, as `checkMacSignature` says: one whose
+ * draft, revision, hash or time changed no longer verifies.
+ */
+export function checkSignedApproval(approval: DraftApprovalContent & { readonly signature: OwnerSignature }, passkeys: PasskeyStore): Promise<SignatureCheck> {
+  return checkMacSignature(approval.signature, (nonce) => draftApprovalChallenge(nonce, approval), "approval", passkeys);
+}
+
+/** Checks a stored entry of an environment, as `checkMacSignature` says: one with any changed part no longer verifies. */
+export function checkSignedEnvironmentSecret(entry: EnvironmentSecretContent & { readonly signature?: unknown }, passkeys: PasskeyStore): Promise<SignatureCheck> {
+  return checkMacSignature(entry.signature, (nonce) => environmentSecretChallenge(nonce, entry), "entry", passkeys);
+}
+
+/** Checks a stored binding of an environment, as `checkMacSignature` says: one with any changed part no longer verifies. */
+export function checkSignedEnvironmentBinding(binding: EnvironmentBindingContent & { readonly signature?: unknown }, passkeys: PasskeyStore): Promise<SignatureCheck> {
+  return checkMacSignature(binding.signature, (nonce) => environmentBindingChallenge(nonce, binding), "binding", passkeys);
 }
 
 /**
