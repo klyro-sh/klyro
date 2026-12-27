@@ -10,8 +10,10 @@ export interface TerminalInput extends NodeJS.ReadableStream {
  * Asks for one line at a terminal and shows nothing of what is typed. In raw
  * mode the terminal echoes nothing and sends Ctrl-C as a character, so it is
  * put back however the question ends. Resolves with the line, or undefined
- * when the owner stopped with Ctrl-C or Ctrl-D or the input ended. Lines
- * pasted at once come back whole, so that the caller can refuse them.
+ * when the owner stopped with Ctrl-C or Ctrl-D or the input ended. The
+ * line ends the question at once. Pasted lines that arrive with its end come
+ * back with it, so that the caller can refuse them; ones that arrive later are
+ * not read.
  */
 export async function askWithoutEcho(input: TerminalInput, write: (text: string) => void, question: string): Promise<string | undefined> {
   if (input.setRawMode === undefined) throw new Error("this terminal cannot hide what is typed; pipe the value in instead");
