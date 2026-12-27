@@ -310,7 +310,7 @@ describe("the form that adds a runtime", () => {
     await click(addButton());
     const asked = String(confirm.mock.calls[0]?.[0]);
     expect(confirm).toHaveBeenCalledTimes(1);
-    for (const text of [`the program ${program} as you`, "new-one", "Nothing uses it until a role, a helper agent, the default runtime or the blind pick names it"]) expect(asked).toContain(text);
+    for (const text of [`the program ${program} as you`, "runs it at once to check it", "new-one", "Nothing uses it until a role, a helper agent, the default runtime or the blind pick names it"]) expect(asked).toContain(text);
     expect(asked.includes("klyro local-ask")).toBe(kind === "local-pi");
     expect(bodies()).toEqual([]);
     expect(formField("id").value).toBe("new-one");

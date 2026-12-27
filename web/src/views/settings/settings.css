@@ -114,6 +114,12 @@
 /* Safety's runtimes: each under its id, then the form that adds one. */
 .setting-runtime { padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
 .setting-runtime > h4 { margin: var(--space-5) 0 0; overflow-wrap: anywhere; }
+/* The one check of all runtimes, then what it said of each. */
+.setting-runtimes-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); padding-top: var(--space-4); }
+.setting-runtimes-head > p { margin: 0; }
+.setting-runtime-status { display: grid; gap: var(--space-3); padding: var(--space-4) 0; overflow-wrap: anywhere; }
+.setting-runtime-status > p { margin: 0; }
+.setting-runtime-status code { min-width: 0; overflow-wrap: anywhere; }
 .setting-remove { padding-top: var(--space-4); }
 /* What names a runtime: one link per line, as tall as a control, so a thumb hits the right one. */
 .setting-remove li a { display: inline-flex; align-items: center; min-height: var(--control-height); }

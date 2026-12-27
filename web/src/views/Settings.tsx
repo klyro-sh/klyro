@@ -89,7 +89,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
         <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
       </div>
       <div hidden={section !== "safety"}>
-        <Safety config={config} />
+        <Safety config={config} shown={section === "safety" && !searching} />
       </div>
       <div hidden={section !== "housekeeping"}>
         <ConfigSection id="housekeeping" title="Housekeeping" headingHidden groups={HOUSEKEEPING_GROUPS} config={config} />

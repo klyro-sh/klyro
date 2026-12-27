@@ -92,6 +92,8 @@ Every file under `src/runtimes/` is already on the `KLYRO_EXTRAS` list in `src/p
 
 Each constructor in `RUNTIMES` takes its own kind's settings, as `RuntimeEntry` types them. The entry in the config file holds every kind's settings as optional keys, so `parseConfig` refuses a key another kind owns.
 
+Once it is registered, a configured runtime of the new kind shows its status in three places, all from `src/runtimes/status.ts`: `klyro runtime list`, `klyro doctor` (once something uses it) and its card in Settings > Safety > Runtimes, which reads `GET /admin/runtimes`. The badge's words are in `src/web/shared-runtime-status.ts`.
+
 ## Not behind the interface yet
 
 These files outside `src/runtimes/` still import from `src/runtimes/claude-code/`:

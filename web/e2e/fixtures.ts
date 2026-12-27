@@ -28,6 +28,7 @@ import type {
 } from "../../src/web/shared.ts";
 import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
+import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -964,6 +965,15 @@ export const config = {
   passkey: true,
 } satisfies ConfigView;
 
+/** One runtime that is ready, one that is signed out with sessions of its own, and one that is not found, with long texts. */
+const runtimesStatus = {
+  runtimes: [
+    { id: "claude-code", kind: "claude-code", displayName: "Claude Code", program: `/opt/${TOKEN}/${TOKEN}/claude`, version: "2.1.350", used: true, state: "ok", sentence: "Claude Code 2.1.350, signed in", signIn: "yes" },
+    { id: "second", kind: "claude-code", displayName: "Claude Code", program: LONG_COMMAND, version: "2.1.350", used: true, state: "signed-out", sentence: `Claude Code (${LONG_COMMAND}) 2.1.350 is not signed in`, signIn: "no", sessions: { signIn: "no", used: true } },
+    { id: LOCAL_RUNTIME, kind: "local-pi", displayName: "Local Pi", program: "pi", version: null, used: false, state: "missing", sentence: "only `klyro local-ask` uses it; pi not found or not working (Local Pi)", installHint: "install Pi: https://pi.dev", signIn: "none" },
+  ],
+} satisfies RuntimesView;
+
 export const remote = {
   enabled: true,
   login: "owner@example.com",
@@ -1036,6 +1046,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": config,
   "/api/admin/remote": remote,
   "/api/admin/linear-key": linearKey,
+  "/api/admin/runtimes": runtimesStatus,
 };
 
 /** The shared answers with the Inbox's own decisions. */

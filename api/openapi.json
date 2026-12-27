@@ -2634,6 +2634,47 @@
         }
       }
     },
+    "/admin/runtimes": {
+      "get": {
+        "operationId": "getRuntimes",
+        "summary": "Every configured AI runtime: whether its program is found, its version, its sign-in and whether Klyro can use it, as `klyro runtime list` says",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "description": "1 asks every program again, not an answer kept for up to 10 minutes",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/config": {
       "get": {
         "operationId": "getConfig",
@@ -7398,6 +7439,104 @@
         },
         "additionalProperties": false
       },
+      "RuntimeStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "claude-code",
+              "codex",
+              "local-pi"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string",
+            "description": "The program Klyro runs, as the config names it."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used": {
+            "type": "boolean",
+            "description": "Whether a role, the blind pick or a helper agent uses it."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "missing",
+              "signed-out",
+              "too-old",
+              "not-ready",
+              "unusable",
+              "failed",
+              "version-unknown",
+              "cannot-say"
+            ]
+          },
+          "sentence": {
+            "type": "string"
+          },
+          "installHint": {
+            "description": "Where to get the program; only when it is missing.",
+            "type": "string"
+          },
+          "signIn": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no",
+              "unknown",
+              "none"
+            ]
+          },
+          "sessions": {
+            "description": "Only for a runtime whose sessions have a sign-in of their own.",
+            "type": "object",
+            "properties": {
+              "signIn": {
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no",
+                  "unknown",
+                  "none"
+                ]
+              },
+              "used": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "signIn",
+              "used"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "displayName",
+          "program",
+          "version",
+          "used",
+          "state",
+          "sentence",
+          "signIn"
+        ],
+        "additionalProperties": false
+      },
       "RuntimeValues": {
         "type": "object",
         "properties": {
@@ -7471,6 +7610,21 @@
           "helperIds",
           "default",
           "blindPick"
+        ],
+        "additionalProperties": false
+      },
+      "RuntimesView": {
+        "type": "object",
+        "properties": {
+          "runtimes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeStatus"
+            }
+          }
+        },
+        "required": [
+          "runtimes"
         ],
         "additionalProperties": false
       },
