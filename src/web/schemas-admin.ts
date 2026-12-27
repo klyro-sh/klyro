@@ -22,11 +22,13 @@ import {
   type MemoryView,
   type PasskeyStatus,
   type RemoteView,
+  STALL_FIX_ACTIONS,
   STALL_FIX_CAUSES,
   STALL_FIX_OUTCOMES,
   STALL_FIX_ROWS,
+  type SettingsHistoryView,
 } from "./shared-admin.js";
-import type { STALL_CAUSES } from "../pipeline/state.js";
+import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 
 /**
  * Bodies and answers of the admin routes (Health, Improve, Activity, and the All
@@ -55,13 +57,24 @@ const stallFixRow = z
     session: z.string(),
     track: z.string(),
     ticket: z.string().optional(),
+    title: z.string().optional().meta({ description: "The ticket's title, where a kept read of its track has one." }),
+    pr: z.string().optional(),
+    head: z.string().optional().meta({ description: "The pull request's head commit when there is a pr; otherwise the time the stall began." }),
     cause: z.enum(STALL_FIX_CAUSES),
+    action: z.enum(STALL_FIX_ACTIONS),
     what: z.string(),
     outcome: z.enum(STALL_FIX_OUTCOMES),
+    count: z.number().int().min(1).optional().meta({ description: "On a raise: the messages or restarts before it." }),
   })
   .meta({ id: "StallFixRow" });
 export const healthSchema = z
-  .strictObject({ at: iso, checks: z.array(healthCheck), passkey: z.boolean(), fixes: z.array(stallFixRow).max(STALL_FIX_ROWS) })
+  .strictObject({
+    at: iso,
+    checks: z.array(healthCheck),
+    passkey: z.boolean(),
+    fixes: z.array(stallFixRow).max(STALL_FIX_ROWS),
+    fixesUnread: z.literal(true).optional().meta({ description: "The clerk's state is there and could not be opened, so fixes is empty." }),
+  })
   .meta({ id: "HealthView" });
 
 /** One Health action; uninstalling the jobs carries an assertion once a passkey is registered. */
@@ -227,6 +240,27 @@ export const activityViewSchema = z
   })
   .meta({ id: "ActivityView" });
 
+const loggedChange = z
+  .strictObject({
+    setting: z.string().meta({ description: "The config key, or `track.<switch>` or `track.name` with `track`." }),
+    track: z.string().optional(),
+    before: z.unknown().optional().meta({ description: "Absent when the setting had no value; null is a value." }),
+    after: z.unknown().optional().meta({ description: "Absent when the setting has no value now; null is a value." }),
+  })
+  .meta({ id: "LoggedChange" });
+const settingsHistoryEntry = z
+  .strictObject({
+    at: iso,
+    by: z.enum(["page", "cli", "remote"]),
+    command: z.string(),
+    note: z.string().optional(),
+    change: loggedChange.optional().meta({ description: "Absent for a line that holds none, such as one from an older Klyro or of a prompt." }),
+  })
+  .meta({ id: "SettingsHistoryEntry" });
+export const settingsHistorySchema = z
+  .strictObject({ entries: z.array(settingsHistoryEntry), more: z.boolean().meta({ description: "Whether the log has an older line." }) })
+  .meta({ id: "SettingsHistoryView" });
+
 const configField = z
   .strictObject({
     key: z.string(),
@@ -389,6 +423,7 @@ export const passkeyReplaceResult = z
 type Matches<S, T> = [Mutable<S>] extends [Mutable<T>] ? ([Mutable<T>] extends [Mutable<S>] ? true : false) : false;
 type Assert<T extends true> = T;
 export type AdminSchemaChecks = [
+  Assert<Matches<z.infer<typeof settingsHistorySchema>, SettingsHistoryView>>,
   Assert<Matches<z.infer<typeof healthSchema>, HealthView>>,
   Assert<Matches<z.infer<typeof healthActionResultSchema>, ActionResult>>,
   Assert<Matches<NonNullable<z.infer<typeof jobsRunSchema>["run"]>, JobsRun>>,
@@ -404,6 +439,7 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,
   Assert<Matches<z.infer<typeof devicesSchema>, DevicesView>>,
-  // The Health page's cause list is the clerk's own.
+  // The Health page's lists of causes and actions are the clerk's own.
   Assert<Matches<(typeof STALL_FIX_CAUSES)[number], (typeof STALL_CAUSES)[number]>>,
+  Assert<Matches<(typeof STALL_FIX_ACTIONS)[number], StallFix["action"]>>,
 ];

@@ -3,7 +3,7 @@ import { actionWords, CLIENT_WORDS } from "../../../src/web/shared-activity";
 import { ACTIVITY_SHOWN, type ActivityClient, type ActivityRow, type ActivityView } from "../../../src/web/shared-admin";
 import { api } from "../api";
 import { Badge, EmptyState, ErrorState, LoadingState, Select } from "../components";
-import { dayOf } from "../day";
+import { byDay, keyed, timeOf } from "../by-day";
 import { usePoll } from "../usePoll";
 import "./activity.css";
 
@@ -73,6 +73,7 @@ export function Activity() {
       </div>
       <p className="muted activity-intro">
         The changes made in the web app and with <code>klyro</code> commands typed in a terminal, newest first: a recent history, not a complete one.
+        What each setting was before and after a change is in <a href="/settings?section=history">History</a>, in Settings.
       </p>
       {polled.error !== undefined && <ErrorState title="Could not load the activity" message={polled.error} onRetry={() => void polled.reload()} />}
       {answer === undefined && polled.error === undefined && <LoadingState />}
@@ -129,32 +130,8 @@ function Shown({ answer, stale, client, device, onClient, onDevice }: ShownProps
   );
 }
 
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const timeOf = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-/** The rows under each day of the browser's time zone, in the server's order. */
-function byDay(rows: readonly ActivityRow[]): ReadonlyArray<readonly [day: string, rows: readonly ActivityRow[]]> {
-  const now = new Date();
-  const days = new Map<string, ActivityRow[]>();
-  for (const row of rows) {
-    const day = capital(dayOf(row.at, now));
-    const listed = days.get(day);
-    if (listed === undefined) days.set(day, [row]);
-    else listed.push(row);
-  }
-  return [...days];
-}
-
-/** Each row with a key of what it says, so React keeps a line as itself when newer ones arrive; a number only tells equal ones apart. */
-function keyed(rows: readonly ActivityRow[]): ReadonlyArray<readonly [key: string, row: ActivityRow]> {
-  const seen = new Map<string, number>();
-  return rows.map((row) => {
-    const says = JSON.stringify([row.at, row.action, row.subject]);
-    const nth = seen.get(says) ?? 0;
-    seen.set(says, nth + 1);
-    return [`${says} ${nth}`, row] as const;
-  });
-}
+/** What tells a line from another. */
+const saysOf = ({ at, action, subject }: ActivityRow) => [at, action, subject];
 
 function Day({ day, rows, names }: { day: string; rows: readonly ActivityRow[]; names: ReadonlyMap<string, string> }) {
   const heading = useId();
@@ -162,7 +139,7 @@ function Day({ day, rows, names }: { day: string; rows: readonly ActivityRow[]; 
     <section>
       <h3 id={heading}>{day}</h3>
       <ul className="activity-list" aria-labelledby={heading}>
-        {keyed(rows).map(([key, row]) => (
+        {keyed(rows, saysOf).map(([key, row]) => (
           <Line key={key} row={row} device={row.device === undefined ? undefined : names.get(row.device)} />
         ))}
       </ul>

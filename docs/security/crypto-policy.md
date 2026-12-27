@@ -105,3 +105,4 @@ One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts),
 | RS256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
 | RSA-SHA256 | signature | GitHub App JWT, signing only; GitHub sets the algorithm: `src/github/app.ts` | no |
 | X25519MLKEM768 | kem | Hybrid TLS key exchange, Node's default; doctor checks the remote portal negotiates it: `src/remote/key-exchange.ts` | yes |
+| sha512 | hash | npm's lockfile integrity, compared with the tarballs `klyro verify` fetches: `src/verify.ts` | yes |

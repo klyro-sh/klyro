@@ -2604,6 +2604,36 @@
         }
       }
     },
+    "/admin/settings-history": {
+      "get": {
+        "operationId": "getSettingsHistory",
+        "summary": "What each recent change of a setting did, with its value before and after where the log holds them: the newest 200 lines of settings.log, newest first",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsHistoryView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/config": {
       "get": {
         "operationId": "getConfig",
@@ -5502,11 +5532,16 @@
             "type": "boolean"
           },
           "fixes": {
-            "maxItems": 20,
+            "maxItems": 100,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StallFixRow"
             }
+          },
+          "fixesUnread": {
+            "description": "The clerk's state is there and could not be opened, so fixes is empty.",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
@@ -5667,6 +5702,28 @@
             "additionalProperties": false
           }
         },
+        "additionalProperties": false
+      },
+      "LoggedChange": {
+        "type": "object",
+        "properties": {
+          "setting": {
+            "type": "string",
+            "description": "The config key, or `track.<switch>` or `track.name` with `track`."
+          },
+          "track": {
+            "type": "string"
+          },
+          "before": {
+            "description": "Absent when the setting had no value; null is a value."
+          },
+          "after": {
+            "description": "Absent when the setting has no value now; null is a value."
+          }
+        },
+        "required": [
+          "setting"
+        ],
         "additionalProperties": false
       },
       "MemoryDigestRepo": {
@@ -7529,6 +7586,59 @@
           "$ref": "#/components/schemas/SettingHelp"
         }
       },
+      "SettingsHistoryEntry": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "page",
+              "cli",
+              "remote"
+            ]
+          },
+          "command": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "change": {
+            "description": "Absent for a line that holds none, such as one from an older Klyro or of a prompt.",
+            "$ref": "#/components/schemas/LoggedChange"
+          }
+        },
+        "required": [
+          "at",
+          "by",
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "SettingsHistoryView": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingsHistoryEntry"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether the log has an older line."
+          }
+        },
+        "required": [
+          "entries",
+          "more"
+        ],
+        "additionalProperties": false
+      },
       "SettingsRequest": {
         "oneOf": [
           {
@@ -8546,6 +8656,17 @@
           "ticket": {
             "type": "string"
           },
+          "title": {
+            "description": "The ticket's title, where a kept read of its track has one.",
+            "type": "string"
+          },
+          "pr": {
+            "type": "string"
+          },
+          "head": {
+            "description": "The pull request's head commit when there is a pr; otherwise the time the stall began.",
+            "type": "string"
+          },
           "cause": {
             "type": "string",
             "enum": [
@@ -8564,6 +8685,15 @@
               "unclassified"
             ]
           },
+          "action": {
+            "type": "string",
+            "enum": [
+              "message",
+              "report",
+              "raise",
+              "restart"
+            ]
+          },
           "what": {
             "type": "string"
           },
@@ -8577,6 +8707,12 @@
               "ended",
               "reported"
             ]
+          },
+          "count": {
+            "description": "On a raise: the messages or restarts before it.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -8584,6 +8720,7 @@
           "session",
           "track",
           "cause",
+          "action",
           "what",
           "outcome"
         ],

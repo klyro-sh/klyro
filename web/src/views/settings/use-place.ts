@@ -1,6 +1,6 @@
 import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNarrow } from "../../narrow";
-import { areaOf, SECTIONS, type SectionId } from "./areas";
+import { areaOf, CONFIG_FILE_ADDRESS, CONFIG_FILE_PART, CONFIG_FILE_SECTION, SECTIONS, type SectionId } from "./areas";
 import { firstControl } from "./drafts";
 
 /** The field of history.state that marks an entry the list opened: the entry before it is the list. */
@@ -25,6 +25,8 @@ export interface Place {
   /** The setting the address names, when a section here has a row for it, and the track or helper agent it is for. */
   readonly setting?: string | undefined;
   readonly scope?: string | undefined;
+  /** The closed part of the section that the address names, which is no setting. */
+  readonly part?: typeof CONFIG_FILE_PART | undefined;
   readonly arrival: Arrival;
   /** The section that was open before. */
   readonly from?: SectionId | undefined;
@@ -38,6 +40,7 @@ function readPlace(how: Pick<Place, "arrival" | "from" | "followed">): Place {
   const area = setting === undefined ? undefined : areaOf(setting);
   if (area !== undefined) return { section: area, setting, scope: params.get("in") ?? undefined, ...how };
   const named = params.get("section") ?? "";
+  if (named === CONFIG_FILE_ADDRESS) return { section: CONFIG_FILE_SECTION, part: CONFIG_FILE_PART, ...how };
   return { section: FORMER_SECTIONS.get(named) ?? SECTIONS.find((s) => s.id === named)?.id, ...how };
 }
 
@@ -114,8 +117,20 @@ export function usePlace(moved: boolean) {
   return { place, narrow, listed, alone, query, setQuery, searching, open, go, back };
 }
 
-/** Opens, scrolls to and focuses the row a place names; undefined while the page has no such row. It never changes the setting. */
-function showRow(page: HTMLElement, { setting, scope }: Place): HTMLElement | undefined {
+/** Opens a part of a section, and scrolls to and focuses its summary; undefined while the page has no such part. */
+function showPart(page: HTMLElement, part: string): HTMLElement | undefined {
+  const details = page.querySelector<HTMLDetailsElement>(`details[data-part="${part}"]`);
+  const summary = details?.querySelector<HTMLElement>(":scope > summary");
+  if (!details || !summary) return undefined;
+  details.open = true;
+  toMiddle(summary);
+  summary.focus({ preventScroll: true });
+  return summary;
+}
+
+/** Opens, scrolls to and focuses the row or the part a place names; undefined while the page has none. It never changes the setting. */
+function showNamed(page: HTMLElement, { setting, scope, part }: Place): HTMLElement | undefined {
+  if (part !== undefined) return showPart(page, part);
   if (setting === undefined) return undefined;
   // Compared, never put in a selector: the address may hold anything. A scope with no row must not fall back on another track's switch.
   const row = [...page.querySelectorAll<HTMLElement>("[data-setting]")].find((r) => r.dataset.setting === setting && (scope === undefined || r.dataset.scope === scope));
@@ -135,14 +150,14 @@ const chosenTab = (page: HTMLElement) => page.querySelector<HTMLElement>('[role=
 const OWNER_ACTS = ["pointerdown", "keydown", "wheel"] as const;
 
 /**
- * Puts the focus where each new place asks for it, once: on the row its address names, waiting for one that loads late
+ * Puts the focus where each new place asks for it, once: on the row or the part its address names, waiting for one that loads late
  * until the owner does something; on a phone else on Back, and in the list on the section that was open.
  */
 export function useArrival(page: RefObject<HTMLElement | null>, heading: RefObject<HTMLElement | null>, place: Place, narrow: boolean): void {
   useEffect(() => {
     const root = page.current;
     if (root === null) return;
-    const { section, setting, arrival, from, followed } = place;
+    const { section, setting, part, arrival, from, followed } = place;
     let frame = 0;
     /** Scrolls, on a phone once more after the browser has restored the entry's own scroll, which it does after popstate. */
     const scroll = (run: () => void) => {
@@ -159,7 +174,7 @@ export function useArrival(page: RefObject<HTMLElement | null>, heading: RefObje
       return cancel;
     }
 
-    const row = showRow(root, place);
+    const row = showNamed(root, place);
     if (row !== undefined) {
       if (narrow && arrival === "pop") frame = requestAnimationFrame(() => toMiddle(row));
       return cancel;
@@ -168,9 +183,9 @@ export function useArrival(page: RefObject<HTMLElement | null>, heading: RefObje
       root.querySelector<HTMLElement>(".setting-back")?.focus({ preventScroll: true });
       scroll(() => scrollTo(0, 0));
     } else if (followed) chosenTab(root)?.focus();
-    if (setting === undefined) return cancel;
+    if (setting === undefined && part === undefined) return cancel;
     const observer = new MutationObserver(() => {
-      if (showRow(root, place) !== undefined) stop();
+      if (showNamed(root, place) !== undefined) stop();
     });
     const stop = () => {
       cancel();

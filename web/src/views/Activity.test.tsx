@@ -78,7 +78,7 @@ describe("the Activity tab's lines", () => {
       `Changed a config key${time} · The page on Klyro's Mac · Office Mac Failed or incomplete`,
     ]);
     expect([...document.querySelectorAll("li code")].map((c) => c.textContent)).toEqual(["klyro track set", "o/r#1 autoMerge", "klyro-worker-x"]);
-    expect(document.querySelectorAll("section a, section button")).toHaveLength(0);
+    expect([...document.querySelectorAll("section a, section button")].map((el) => el.getAttribute("href"))).toEqual(["/settings?section=history"]);
   });
 
   it("shows an action it does not know by its name", async () => {

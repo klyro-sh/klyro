@@ -110,7 +110,7 @@ describe("the fields of the action dialog", () => {
     const d = await open(specs.stop("w-1", true));
     fireEvent.click(d.dialog.getByLabelText("Keep the worktree and branch for a later start"));
     expect(d.runs()).toBe("Runs: klyro session stop w-1 --keep-worktree");
-    await d.press("Stop");
+    await d.press("Stop session");
     expect(posts.map((p) => p.body)).toEqual([{ session: "w-1", keepWorktree: true, force: false }]);
   });
 });

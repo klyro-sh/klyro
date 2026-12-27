@@ -122,7 +122,7 @@ describe("settings areas", () => {
 });
 
 describe("settingHref", () => {
-  it("names the setting and its scope, encoded, and Config file for a key with no area", () => {
+  it("names the setting and its scope, encoded, and General's part Config file for a key with no area", () => {
     expect(settingHref("track.autoMerge", "o/r#1")).toBe("/settings?setting=track.autoMerge&in=o%2Fr%231");
     expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
     expect(settingHref("runtimes.claude-code.plugin")).toBe("/settings?setting=runtimes.claude-code.plugin");

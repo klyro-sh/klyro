@@ -1,7 +1,7 @@
 import { type ComponentType, type ReactNode, useMemo } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
-import { ErrorState, ListField, LoadingState } from "../../components";
+import { ListField, LoadingState } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
 import { LinearMappingRow } from "./LinearMapping";
@@ -44,7 +44,7 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
 /**
  * The rows of a section built on the config view, under their headings. A row
  * shows only what the server answered, never a default in place of a value the
- * page could not read. With `notices`, each group has its own notice of the
+ * page could not read; the page says above its tabs why it could not. With `notices`, each group has its own notice of the
  * rows that need a passkey, for a section where only some groups are built so.
  * `inPlace` gives what a group shows under its heading in place of its rows, by title.
  */
@@ -52,7 +52,6 @@ export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: 
   const { view, error, save } = config;
   return (
     <>
-      {error !== undefined && <ErrorState title="Could not load the settings" message={error} />}
       {view === undefined && error === undefined && <LoadingState />}
       {view !== undefined &&
         groups.map((group) => (

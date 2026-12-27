@@ -1,12 +1,15 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
 import { movedPage } from "../../../src/web/pages";
-import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
+import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_DAYS } from "../../../src/web/shared-admin";
+import { terminalLink } from "../../../src/web/shared-actions";
 import { useActions } from "../action-dialog";
 import { ago, api, read } from "../api";
-import { Badge, type BadgeTone, Banner, Button, Card, ErrorState, LoadingState } from "../components";
+import { Badge, type BadgeTone, Banner, Button, Card, ErrorState, FactList, LoadingState } from "../components";
 import { saveConfig, signChange } from "../signed-config";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
+import { FIX_STATE_WORDS, type FixRow, fixRows, fixSummary } from "./health/fixes";
 import { checkPlace, HEALTH_GROUPS } from "./health-groups";
 import { settingHref } from "./settings/areas";
 import { OnMac, useStaysOnMac } from "./settings/on-mac";
@@ -116,7 +119,7 @@ export function Health() {
         <>
           <NeedsOwner checks={view.checks} {...does} />
           <Passing checks={view.checks.filter((c) => c.status === "ok")} {...does} />
-          <Fixes fixes={view.fixes} />
+          <Fixes fixes={view.fixes} unread={view.fixesUnread === true} />
         </>
       )}
       <section aria-labelledby="maintenance">
@@ -175,25 +178,119 @@ interface Does {
   readonly set: (fix: SettingFix) => Promise<void>;
 }
 
-/** The stall watchdog's last messages, reports and raises, as plain text. */
-function Fixes({ fixes }: { fixes: readonly StallFixRow[] }) {
+/** The rows that show before "Show all"; every row that is not solved shows too. */
+const FIXES_SHOWN = 10;
+
+/** What the stall watchdog did, one closed row per stall: what is not solved first. */
+function Fixes({ fixes, unread }: { fixes: readonly StallFixRow[]; unread: boolean }) {
+  const [all, setAll] = useState(false);
+  // A row the owner opened keeps showing when a newer one takes its place among the first.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const list = useRef<HTMLUListElement>(null);
+  const firstHidden = useRef(0);
+  const rows = useMemo(() => fixRows(fixes), [fixes]);
+  const shows = (row: FixRow, i: number) => all || i < FIXES_SHOWN || row.state === "not-solved" || opened.has(row.key);
+  const shown = rows.filter(shows);
+  // The button goes as it is pressed, so the focus moves to the first row it brought.
+  useEffect(() => {
+    if (all) list.current?.querySelectorAll("summary")[firstHidden.current]?.focus();
+  }, [all]);
   return (
-    <section aria-labelledby="fixes">
+    <section aria-labelledby="fixes" className="health-fixes">
       <h3 id="fixes">Automatic fixes</h3>
-      {fixes.length === 0 ? (
-        <p className="muted">No automatic fixes yet.</p>
+      <p>When a session stops making progress, Klyro nudges it or tells its manager.</p>
+      {unread ? (
+        <p>Klyro could not read its record of fixes.</p>
+      ) : rows.length === 0 ? (
+        <p className="muted">Klyro made no automatic fix in the last {STALL_FIX_DAYS} days.</p>
       ) : (
-        <Card>
-          <ul>
-            {fixes.map((f, i) => (
-              <li key={`${f.at}-${f.session}-${i}`}>
-                {`${ago(f.at)} ${f.session} (${f.ticket ?? f.track}) ${f.cause}: ${f.what}; ${STALL_FIX_OUTCOME_LABELS[f.outcome]}`}
+        <>
+          <p className="health-fix-summary">{fixSummary(rows, Date.now())}</p>
+          <ul className="health-list" ref={list}>
+            {shown.map((row) => (
+              <li key={row.key} className="health-fix">
+                <Stall row={row} onOpen={() => setOpened((before) => new Set(before).add(row.key))} />
               </li>
             ))}
           </ul>
-        </Card>
+          {shown.length < rows.length && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                firstHidden.current = rows.findIndex((row, i) => !shows(row, i));
+                setAll(true);
+              }}
+            >
+              {`Show all ${rows.length}`}
+            </Button>
+          )}
+        </>
       )}
     </section>
+  );
+}
+
+/** One stall: closed, how it stands and what happened; open, the names and the log's own text of each entry. */
+function Stall({ row, onOpen }: { row: FixRow; onOpen: () => void }) {
+  const { nameOf } = useTrackNames();
+  const { newest, entries, state } = row;
+  const { word, tone } = FIX_STATE_WORDS[state];
+  const name = newest.cause === "ready-short" ? nameOf(newest.track) : (newest.title ?? newest.ticket ?? nameOf(newest.track));
+  const count = entries.find((e) => e.action === "raise")?.count;
+  return (
+    <>
+      <details
+        onToggle={(event) => {
+          if (event.currentTarget.open) onOpen();
+        }}
+      >
+        <summary>
+          <Badge tone={tone}>{word}</Badge>
+          <span className="health-fix-text">
+            <span className="health-fix-name">{name}</span> <span>{row.sentence}</span>
+          </span>{" "}
+          <time dateTime={newest.at}>{ago(newest.at)}</time>
+        </summary>
+        <div className="health-fix-more">
+          <FactList
+            facts={[
+              { label: "Session", value: newest.session },
+              { label: "Cause", value: <code>{newest.cause}</code> },
+              ...(newest.pr !== undefined ? [{ label: "Pull request", value: newest.pr }] : []),
+              ...(count !== undefined ? [{ label: "Tries before", value: String(count) }] : []),
+            ]}
+          />
+          <ul className="health-fix-entries">
+            {entries.map((entry, i) => (
+              <li key={i}>
+                <time dateTime={entry.at}>{ago(entry.at)}</time>: {entry.what}
+                {entry.pr !== undefined && entry.head !== undefined && (
+                  <>
+                    {" "}
+                    (commit <code>{entry.head.slice(0, 7)}</code>)
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {state !== "ended" && (
+            <a className="health-fix-link" href={terminalLink(newest.session)}>
+              Open the session
+            </a>
+          )}
+        </div>
+      </details>
+      {state === "not-solved" && (
+        <div className="health-fix-next">
+          <p>Its manager decides what happens next; you are asked if you are needed.</p>
+          {newest.ticket !== undefined && (
+            <a className="health-fix-link" href={`/board?ticket=${encodeURIComponent(newest.ticket)}`} aria-label={`Open on the Board: ${newest.title ?? newest.ticket}`}>
+              Open on the Board
+            </a>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

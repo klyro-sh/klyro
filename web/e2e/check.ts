@@ -11,8 +11,8 @@
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
- * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
+ * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
+ * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`). Last, it opens some sections
@@ -69,7 +69,6 @@ import {
   controlHeightToken,
   dialogProblems,
   escapes,
-  boardBlocks,
   boardCards,
   boardColumns,
   boardHeadSpace,
@@ -85,8 +84,13 @@ import {
   overlap,
   pageScroll,
   saveBarProblems,
+  sessionHeadLine,
+  openRow,
   type Problem,
+  rowUnderHeading,
+  sessionHeadings,
   smallFieldText,
+  stuckHeading,
   stuckSideways,
   terminalCutOff,
   terminalFrame,
@@ -94,6 +98,7 @@ import {
   type TabBox,
   tabBoxes,
   tabProblems,
+  trackBlocks,
 } from "./page-checks.ts";
 import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
 import {
@@ -132,6 +137,8 @@ const ORIGIN = "http://localhost";
 const TAILSCALE_ORIGIN = "https://klyro.tail0000.ts.net";
 
 const HEIGHT = VIEWPORT_HEIGHT;
+/** The width at which `session-open` alone also opens the session: its title and all its buttons fit on one line there. */
+const ONE_LINE_WIDTH = 1440;
 
 const CHECKS = ["page-scroll", "escapes", "clipped", "overlap", "axe", "console"] as const;
 type CheckName = (typeof CHECKS)[number];
@@ -264,7 +271,7 @@ const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-sc
 /** The sections of Settings checked as the Tailscale page. */
 const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced", "/tailscale/access"] as const;
 
-/** What a section shows only as the Tailscale page: Config file has nothing to change, so it says where the file is. */
+/** What a section shows only as the Tailscale page, where that is not the line of a row that stays on the Mac: General's part Config file says where the file is. */
 const TAILSCALE_TEXT: Readonly<Record<string, string>> = { "/tailscale/advanced": "What the config file holds, on Klyro's Mac." };
 
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
@@ -416,7 +423,7 @@ async function checkPage(
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],
       ["clipped", await page.evaluate(clipped)],
-      ["overlap", await page.evaluate(overlap)],
+      ["overlap", await page.evaluate(overlap, "body")],
     ];
     await page.evaluate(axeCore.source);
     found.push(["axe", await page.evaluate(axeCheck)]);
@@ -723,7 +730,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
         // The page must really be in the fallback font, or this proves nothing.
         if ((await page.evaluate(fontMissing)).length === 0) return [{ selector: "body", detail: "Archivo loaded although its request was blocked" }];
         await toEnd(page, width);
-        return [...(await page.evaluate(pageScroll)), ...(await page.evaluate(escapes)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap))];
+        return [...(await page.evaluate(pageScroll)), ...(await page.evaluate(escapes)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap, "body"))];
       },
       (context) => context.route("**/*.woff2", (route) => route.abort()),
     );
@@ -768,11 +775,13 @@ async function helperRuntimeProblems(browser: Browser): Promise<string[]> {
 /** A section of Settings with rows of every kind. At 360px `/settings` is the list of the sections, so its own check sees no row there. */
 const SECTION_VIEW = "/settings?section=general";
 
-/** A section `settings-section` checks: its view, the widths, and for Access and Roles what must show in it, with every `details` open. */
+/** A section `settings-section` checks: its view, the widths, and for Access, Roles and History what must show in it, with every `details` open. */
 interface SectionCheck {
   readonly view: string;
   readonly widths: readonly number[];
   readonly open?: { readonly shows: readonly string[] };
+  /** What a row of the section is; `.setting-row` when left out. */
+  readonly rows?: string;
   /** Two settings are changed first, so that the bar with the one Save shows, with its list open (`changeTwo`). */
   readonly changed?: true;
 }
@@ -788,6 +797,12 @@ const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
   { view: SIGNED_IN_VIEW, widths: [360, 1280], open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
   { view: "/settings?section=roles", widths: [360, 1280], open: { shows: [...ROLE_PARTS.map((label) => `.setting-role .k-fact dt:text-is("${label}")`), '.setting-role p:has-text("A worker for small tickets")'] } },
+  {
+    view: "/settings?section=history",
+    widths: [360, 1280],
+    rows: ".setting-history > li",
+    open: { shows: ['.setting-more code:text-is("klyro config set maxWorkingSessions 8")', ".setting-more time"] },
+  },
 ];
 
 /** Changes two settings of General, opens the bar's list, and looks at where the bar stands while the section's last control has the focus. The page is then left at its end, where the bar is below the section. */
@@ -808,12 +823,12 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
 
 /**
  * `settings-section`: each of SECTION_CHECKS passes every check of checkPage, and its controls have their heights
- * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access and Roles are checked with every `details` open, and at 360px everything to tap in them is THUMB high. No
+ * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access, Roles and History are checked with every `details` open, and at 360px everything to tap in them is THUMB high. No
  * screenshot, and known-issues.json cannot allowlist it.
  */
 async function settingsSectionProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
-  for (const { view, widths, open: opened, changed } of SECTION_CHECKS) {
+  for (const { view, widths, open: opened, rows = ".setting-row", changed } of SECTION_CHECKS) {
     for (const theme of THEMES) {
       for (const width of widths) {
         const own: Problem[] = [];
@@ -832,7 +847,7 @@ async function settingsSectionProblems(browser: Browser): Promise<string[]> {
           if (changed) own.push(...(await changeTwo(page, width)));
           own.push(...sizeProblems(await page.evaluate(controlHeights), await page.evaluate(controlHeightToken)));
           // On the list the checks would prove nothing. Every section is on the page, so only one that shows counts.
-          if (!(await page.locator(".settings-body > div:not([hidden]) .setting-row").first().isVisible())) own.push({ selector: ".setting-row", detail: "the section shows no row" });
+          if (!(await page.locator(`.settings-body > div:not([hidden]) ${rows}`).first().isVisible())) own.push({ selector: rows, detail: "the section shows no row" });
         });
         const found = [...own.map((p) => `${view} ${theme} ${width} settings-section${changed ? " changed" : ""} ${p.selector} ${p.detail}`), ...failures.map(line)];
         lines.push(...found);
@@ -845,7 +860,7 @@ async function settingsSectionProblems(browser: Browser): Promise<string[]> {
 
 /**
  * `tailscale`: each of TAILSCALE_VIEWS at 360px must not scroll sideways with every <details> of its section
- * open. Config file must break no axe rule either: no other view opens it. Not in CHECKS, so known-issues.json cannot
+ * open. General with its part Config file must break no axe rule either: no other view opens that part. Not in CHECKS, so known-issues.json cannot
  * allowlist it.
  */
 async function tailscaleProblems(browser: Browser): Promise<string[]> {
@@ -1001,7 +1016,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
 
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. From 768px on, before it opens, each track is a block (`boardBlocks`), the first clear of the
+ * at each width. From 768px on, before it opens, each track is a block (`trackBlocks`), the first clear of the
  * head's buttons (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
  * (`boardInside`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
@@ -1017,7 +1032,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         const phone = width <= 720;
         const tools = await page.evaluateHandle(boardTools);
         const found: Problem[] = await page.evaluate(boardCards, phone ? { tools, within: ".now-phone", surface: "--panel", open: false } : { tools, within: ".now-board", surface: "--bg", open: false });
-        if (!phone) found.push(...(await page.evaluate(boardBlocks, { tools, count: BOARD_TRACKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
+        if (!phone) found.push(...(await page.evaluate(trackBlocks, { tools, block: ".now-board", name: "h2 a", count: BOARD_TRACKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
         if (width >= 1280) found.push(...(await page.evaluate(boardColumns, tools)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");
@@ -1336,7 +1351,8 @@ async function showSession(context: BrowserContext, page: Page, view: string, la
  * `session-open`: a session opened over Tailscale at each width, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
- * is under 80 columns. A phone's field and keys show only with `remote.full` on, where `writeProblems` checks
+ * is under 80 columns. No two buttons of the header overlap, and at ONE_LINE_WIDTH they share one line with the title.
+ * A phone's field and keys show only with `remote.full` on, where `writeProblems` checks
  * them, and that a wide window has no field and a terminal down to its column's end. The terminal's WebSocket is
  * answered here, with one screen. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
@@ -1344,7 +1360,7 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
   for (const view of [SESSION_VIEWS.full, SESSION_VIEWS.read]) {
     for (const theme of THEMES) {
-      for (const width of WIDTHS) {
+      for (const width of [...WIDTHS, ONE_LINE_WIDTH]) {
         const label = `${view} ${theme} ${width}`;
         const problems: Problem[] = [];
         const { context, page, errors } = await open(browser, theme, width);
@@ -1370,11 +1386,14 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
             if (width <= 720) problems.push(...(await lowControls(page, selector)));
           };
           await layout("closed");
+          problems.push(...(await page.evaluate(overlap, ".session-tools")));
+          if (width === ONE_LINE_WIDTH) problems.push(...(await page.evaluate(sessionHeadLine)));
           if (width <= 720) problems.push(...(await page.evaluate(stuckSideways, ".terminal-screen")));
           await short(".k-list-detail-back");
           await short(".session-tools a, .session-tools button");
-          if (view === SESSION_VIEWS.full) problems.push(...(await writeProblems(page, width)));
-          else if ((await page.locator(".session-field, .session-keys").count()) > 0) problems.push({ selector: ".session-field, .session-keys", detail: "shows beside the read-only screen" });
+          if (view === SESSION_VIEWS.full) {
+            if (width !== ONE_LINE_WIDTH) problems.push(...(await writeProblems(page, width)));
+          } else if ((await page.locator(".session-field, .session-keys").count()) > 0) problems.push({ selector: ".session-field, .session-keys", detail: "shows beside the read-only screen" });
           await page.getByRole("button", { name: "More", exact: true }).click();
           await page.getByRole("menu").waitFor({ timeout: STEP_MS });
           await layout("open");
@@ -1395,6 +1414,77 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
         }
       }
     }
+  }
+  return lines;
+}
+
+/** How many groups fixtures.ts gives /sessions: five tracks and "No track". */
+const SESSION_GROUPS = 6;
+/** The height of the window in which `session-list` scrolls a group's rows under its heading. */
+const LOW_HEIGHT = 400;
+
+/** The Sessions list in a window LOW_HEIGHT high: a group's heading stays in sight, and no row that takes the focus is under one, from the last row to the first. */
+async function scrolledListProblems(page: Page, width: number): Promise<Problem[]> {
+  await page.setViewportSize({ width, height: LOW_HEIGHT });
+  await settle(page);
+  const found = await page.evaluate(stuckHeading, await page.evaluateHandle(boardTools));
+  const rows = page.locator(".session-group .k-row");
+  const last = (await rows.count()) - 1;
+  await rows.nth(last).focus();
+  for (let i = last; i >= 0; i--) {
+    if (i < last) await page.keyboard.press("Shift+Tab");
+    await settle(page);
+    found.push(...(await page.evaluate(rowUnderHeading, i)));
+  }
+  return found;
+}
+
+/** The list beside an open session at 1280px, with the pointer on a row that is not open. */
+async function openRowProblems(browser: Browser, theme: Theme, label: string): Promise<Problem[]> {
+  const { context, page, errors } = await open(browser, theme, 1280);
+  try {
+    if ((await showSession(context, page, SESSION_VIEWS.full, label)) === undefined) return [{ selector: ".terminal", detail: "no session opened" }];
+    await page.locator('.session-group .k-row[aria-pressed="false"]').first().hover();
+    await settle(page);
+    return [...(await page.evaluate(openRow, { tools: await page.evaluateHandle(boardTools), hovered: ".session-group .k-row:hover" })), ...errors.map((detail) => ({ selector: "page", detail }))];
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * `session-list`: /sessions with no session open, at each width: each track and "No track" is a block (`trackBlocks`)
+ * with a line under its heading (`sessionHeadings`), and in a low window the heading stays in sight while its rows
+ * scroll (`stuckHeading`) and covers no row that takes the focus (`rowUnderHeading`); at 360px each row is at least
+ * `--control-height` high. With a session open at 1280px, its row differs from one under the pointer (`openRow`). With
+ * `shoot` a full-page picture at 1280px goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot
+ * allowlist it.
+ */
+async function sessionListProblems(browser: Browser, shoot: boolean): Promise<string[]> {
+  const lines: string[] = [];
+  const report = (label: string, problems: readonly Problem[]) => {
+    for (const p of problems) lines.push(`${label} session-list ${p.selector} ${p.detail}`);
+    console.log(`session-list ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  };
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/sessions", theme, width, async (page) => {
+        const tools = await page.evaluateHandle(boardTools);
+        const found = [...(await page.evaluate(trackBlocks, { tools, block: ".session-group", name: "h2", count: SESSION_GROUPS })), ...(await page.evaluate(sessionHeadings, tools))];
+        if (width <= 720) {
+          const least = Number.parseFloat(await page.evaluate(controlHeightToken));
+          for (const row of await page.locator(".session-group .k-row").all()) {
+            const height = (await row.boundingBox())?.height ?? 0;
+            if (!(height >= least - 0.5)) found.push({ selector: ".session-group .k-row", detail: `${height}px high, under --control-height (${least}px)` });
+          }
+        }
+        if (shoot && width === 1280) await page.screenshot({ path: join(OUT_DIR, `session-list-${theme}-${width}.png`), fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
+        return [...found, ...(await scrolledListProblems(page, width))];
+      });
+      report(`/sessions ${theme} ${width}`, problems);
+    }
+    const label = `${SESSION_VIEWS.full} ${theme} 1280`;
+    report(label, await openRowProblems(browser, theme, label));
   }
   return lines;
 }
@@ -1666,6 +1756,43 @@ async function healthLinkProblems(browser: Browser): Promise<string[]> {
     });
     for (const p of problems) lines.push(`${view} ${theme} 360 health-links ${p.selector} ${p.detail}`);
     console.log(`health-links ${view} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
+/**
+ * `health-fixes`: /system?tab=health at 360 and 1280px with every automatic fix shown and open must not scroll sideways,
+ * let nothing past its edge and break no axe rule; at 360px its summaries, links and button are THUMB high. Not in
+ * CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function healthFixesProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  const view = "/system?tab=health";
+  const showAll = ".health-fixes .k-button";
+  for (const theme of THEMES) {
+    for (const width of [360, 1280]) {
+      const problems = await readPage(browser, view, theme, width, async (page) => {
+        const found: Problem[] = [];
+        try {
+          await page.locator(showAll).waitFor({ timeout: STEP_MS });
+        } catch {
+          return [{ selector: showAll, detail: "Show all does not show" }];
+        }
+        await settle(page);
+        if (width === 360) found.push(...(await lowControls(page, showAll)));
+        await page.locator(showAll).click();
+        await page.evaluate(() => {
+          for (const details of document.querySelectorAll<HTMLDetailsElement>(".health-fixes details")) details.open = true;
+        });
+        await settle(page);
+        const rows = await page.locator(".health-fixes details[open]").count();
+        if (rows < 12) found.push({ selector: ".health-fixes details", detail: `rows: ${rows} open, under 12` });
+        if (width === 360) for (const selector of [".health-fixes summary", ".health-fixes a"]) found.push(...(await lowControls(page, selector)));
+        return [...found, ...(await layoutProblems(page, width))];
+      });
+      for (const p of problems) lines.push(`${view} ${theme} ${width} health-fixes ${p.selector} ${p.detail}`);
+      console.log(`health-fixes ${view} ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
   }
   return lines;
 }
@@ -2016,6 +2143,11 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
+    for (const l of await sessionListProblems(browser, compared)) {
+      problems.push(l);
+      console.error(l);
+    }
+
     const shootTerminal: TakeTerminalShot = async (path, page, theme) => {
       await page.evaluate(() => scrollTo(0, 0));
       const { result, problem } = await recordShot(path, theme, TERMINAL_SHOT_WIDTH, await stableShot(() => shotOf(page, path)));
@@ -2036,6 +2168,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await healthLinkProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await healthFixesProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

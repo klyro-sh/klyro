@@ -251,6 +251,15 @@ describe("the literal rule", () => {
     expect(cssViolations(css, "x.css")[0]?.file).toBe("x.css");
   });
 
+  it("accepts the word inset in box-shadow alone, and no literal length after it", () => {
+    const css = [
+      ".ok { box-shadow: inset var(--space-2) 0 0 var(--accent); }",
+      ".a { margin: inset var(--space-2); }",
+      ".b { box-shadow: inset 4px 0 0 var(--accent); }",
+    ].join("\n");
+    expect(cssViolations(css, "x.css").map((v) => `${v.line} ${v.property}: ${v.why}`)).toEqual(["2 margin: not a token: inset", "3 box-shadow: not a token: 4px"]);
+  });
+
   it("refuses a literal font-weight and font-stretch, except in @font-face and the keywords normal and inherit", () => {
     const css = [
       ".a { font-weight: 600; }",
@@ -594,8 +603,8 @@ function componentSafetyViolations(source: string, file: string): string[] {
   ];
   for (const [pattern, why] of checks) {
     for (const m of source.matchAll(pattern)) {
-      // LinkRow's one link, whose address linkTarget checked.
-      if (file === "link-row.tsx" && source.startsWith("href={target.href}", m.index)) continue;
+      // The one link of LinkRow and of LinkButton, whose address linkTarget checked.
+      if ((file === "link-row.tsx" || file === "button.tsx") && source.startsWith("href={target.href}", m.index)) continue;
       found.push(`${file}:${line(m.index)} ${why}`);
     }
   }
@@ -774,17 +783,20 @@ describe("a button without the page's own rules", () => {
 });
 
 describe("a track's block", () => {
-  it("has one look in styles.css, its padding in now.css, and nothing set in both", async () => {
+  it("has one look in styles.css, its padding in the view's own file, and nothing set in both", async () => {
     const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
     const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    const terminal = await readFile(join(WEB_SRC, "views", "terminal", "terminal.css"), "utf8");
     const look = declsFor(styles, ".track-block");
     expect(look).toEqual({ background: "var(--panel)", border: "1px solid var(--line)", "border-radius": "var(--radius)" });
     expect(declsFor(styles, ".track-block + .track-block")).toEqual({ "margin-top": "var(--space-7)" });
-    // styles.css loads after now.css, so what both set would be the class's.
-    const both = rules(now).filter((r) => r.selectors.includes(".now-board")).flatMap((r) => Object.keys(r.decls)).filter((p) => /^(background|border|margin)/.test(p));
-    expect(both).toEqual([]);
-    // The list, not the block, keeps the first block off the buttons of the page's head.
+    // styles.css loads after a view's own file, so what both set would be the class's.
+    const both = (css: string, block: string) => rules(css).filter((r) => r.selectors.includes(block)).flatMap((r) => Object.keys(r.decls)).filter((p) => /^(background|border|margin)/.test(p));
+    expect(both(now, ".now-board")).toEqual([]);
+    expect(both(terminal, ".session-group")).toEqual([]);
+    // The list, not the block, keeps the first block off the page's head.
     expect(declsFor(now, ".now-tracks")["margin-top"]).toBe("var(--space-6)");
+    expect(declsFor(terminal, ".session-groups")["margin-top"]).toBe("var(--space-6)");
   });
 
   it("underlines its name's link under the pointer and on focus alone", async () => {
@@ -1038,12 +1050,14 @@ describe("the components", async () => {
     expect(tabs).toContain("tabs.tsx:3 a negative tabIndex");
     expect(tabs).toContain("tabs.tsx:16 a style write other than top or left");
     expect(tabs).not.toContain("tabs.tsx:15 a negative tabIndex");
-    // link-row.tsx may link to the address linkTarget checked, in that one form; its test may not.
-    const linkRow = componentSafetyViolations(sample, "link-row.tsx");
-    expect(linkRow).not.toContain("link-row.tsx:17 an href or src attribute");
-    expect(linkRow).toContain("link-row.tsx:7 an href or src attribute");
-    expect(linkRow).toContain("link-row.tsx:8 an href or src attribute");
-    expect(componentSafetyViolations(sample, "link-row.test.tsx")).toContain("link-row.test.tsx:17 an href or src attribute");
+    // link-row.tsx and button.tsx may link to the address linkTarget checked, in that one form; their tests may not.
+    for (const name of ["link-row", "button"]) {
+      const links = componentSafetyViolations(sample, `${name}.tsx`);
+      expect(links).not.toContain(`${name}.tsx:17 an href or src attribute`);
+      expect(links).toContain(`${name}.tsx:7 an href or src attribute`);
+      expect(links).toContain(`${name}.tsx:8 an href or src attribute`);
+      expect(componentSafetyViolations(sample, `${name}.test.tsx`)).toContain(`${name}.test.tsx:17 an href or src attribute`);
+    }
     // A test may read an inline style; every other rule still holds for it.
     const test = componentSafetyViolations(sample, "x.test.tsx");
     expect(test.filter((f) => f.includes("style write"))).toEqual([]);

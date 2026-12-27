@@ -176,7 +176,9 @@ describe("reading the config", () => {
     at("/settings?section=housekeeping");
     render(<App />);
     await screen.findByRole("heading", { name: "Housekeeping" });
-    expect(await within(part()).findByText("config.json is broken")).toBeTruthy();
+    const error = await screen.findByText("config.json is broken");
+    expect(error.compareDocumentPosition(screen.getByRole("tablist", { name: "Settings" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(part().querySelector("[role=alert]")).toBeNull();
     expect(part().querySelector("input, .k-select, button")).toBeNull();
   });
 

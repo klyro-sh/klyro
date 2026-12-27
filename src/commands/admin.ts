@@ -6,6 +6,7 @@ import type { PasskeyStore } from "../decisions/passkey.js";
 import { FrictionLog } from "../friction.js";
 import { readJanitorState } from "../janitor/janitor.js";
 import { detectPlatform } from "../platform/index.js";
+import { createReadCache } from "../tracker/registry.js";
 import { Tailscale } from "../remote/tailscale.js";
 import { AdminService } from "../web/admin.js";
 import type { WebViews } from "../web/views.js";
@@ -53,6 +54,7 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     identity: identityStore(deps),
     enrollment: enrollmentStore(deps),
     passkeys,
+    cache: createReadCache(deps.paths.cacheDir, clock),
     memory: memoryStore(deps),
   });
 }

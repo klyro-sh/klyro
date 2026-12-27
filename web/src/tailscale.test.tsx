@@ -96,6 +96,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   removePasskey();
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  Reflect.deleteProperty(navigator, "clipboard");
 });
 
 const sent = () => calls.filter((c) => c.body !== undefined).map(({ path, body }) => ({ path, body }));
@@ -312,15 +313,19 @@ describe("what stays on the Mac", () => {
     expect(value("sessions.triage.runtime")?.textContent).toBe("The manager's (claude-code)");
   });
 
-  it.each([true, false])("shows the config file as the Mac's page does, with no control (a passkey on the Mac: %s)", async (registered) => {
+  it.each([true, false])("shows the config file as the Mac's page does, with no control but Copy (a passkey on the Mac: %s)", async (registered) => {
     const view = configView({ runtimes: '{"second":{"kind":"codex"}}', timeZone: '"UTC"' }, registered);
     serve(registered, view);
     routes["GET /api/identity"] = { signIn: false, passkey: true, signedIn: false, recovery: "" };
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn() }, configurable: true });
     const shown: string[] = [];
     for (const remote of [false, true]) {
       await open("/settings?section=advanced", remote);
-      const file = card("Config file");
-      expect(controls(file)).toBe(0);
+      const file = screen.getByText("Config file", { selector: "summary" }).parentElement as HTMLDetailsElement;
+      expect(file.open).toBe(true);
+      expect([...file.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Copy", "Copy"]);
+      expect(controls(file)).toBe(2);
+      expect(file.textContent).toContain(`${view.configFile}Copy`);
       expect(file.textContent?.includes("on Klyro's Mac. A key")).toBe(remote);
       shown.push(file.querySelector("pre")?.textContent ?? "");
       cleanup();
