@@ -351,15 +351,15 @@ describe("over Tailscale", () => {
     const w = await world();
     const { id, hash } = await w.inReview();
     const calls = [
-      () => ["GET", `/drafts/${id}`, undefined] as const,
-      () => ["GET", `/drafts/${id}/checks`, undefined] as const,
-      () => ["POST", `/drafts/${id}/approve/challenge`, { hash }] as const,
-      () => ["POST", `/drafts/${id}/approve`, { revision: 1, hash, at: "2026-12-27T00:00:00.000Z", assertion: {} }] as const,
-      () => ["POST", `/drafts/${id}/return`, { revision: 1, hash, reason: "no" }] as const,
+      (side: ServerSide) => w.call("GET", `/drafts/${id}`, undefined, side),
+      (side: ServerSide) => w.call("GET", `/drafts/${id}/checks`, undefined, side),
+      (side: ServerSide) => w.call("POST", `/drafts/${id}/approve/challenge`, { hash }, side),
+      (side: ServerSide) => w.call("POST", `/drafts/${id}/approve`, { revision: 1, hash, at: "2026-12-27T00:00:00.000Z", assertion: {} }, side),
+      (side: ServerSide) => w.call("POST", `/drafts/${id}/return`, { revision: 1, hash, reason: "no" }, side),
     ];
-    for (const next of calls) expect(await w.refused(() => w.call(...next(), "remote"))).toEqual([403, expect.stringContaining("not served over Tailscale")]);
+    for (const next of calls) expect(await w.refused(() => next("remote"))).toEqual([403, expect.stringContaining("not served over Tailscale")]);
     const answers = [];
-    for (const next of calls) answers.push(await w.call(...next(), "remote-full"));
+    for (const next of calls) answers.push(await next("remote-full"));
     expect(answers.map((a) => a.status)).toEqual([200, 200, 403, 403, 200]);
     for (const answer of answers.slice(2, 4)) expect(answer.body.error).toContain("localhost");
     const bare = await world({ passkey: false });
