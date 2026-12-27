@@ -52,6 +52,7 @@ A code host's world must be able to lose the answer to the next write, which sti
 For the reads, the world must also be able to:
 
 - give a change a review decision, a history of reviews, conversation comments that somebody edited, and review threads with replies or with more comments than the host gives;
+- say whether the signed-in account may merge a change past the branch rules;
 - hide a conversation comment or a review, and give a review a text;
 - give an open change a title, the time it was opened, an author whose account is deleted, and a head in a fork or in a repo that is gone;
 - say that a reviewer is a bot, has no write access or has a deleted account, and that the host has more reviewers than one read takes;

@@ -7,10 +7,10 @@ import { hasLabel, labelNames, labelOf } from "./repo-labels.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
-import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
+import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingReview, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -50,6 +50,11 @@ async function fetchPullDetails(client: GitHubClient, pull: ChangeRef, app: numb
   const node = data.repository?.pullRequest;
   if (node === null || node === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pull)}`);
   return node;
+}
+
+/** One pull request by its number, with the read and the rules `fetchLinkedPulls` has for an open one. */
+export async function fetchPullInFull(client: GitHubClient, pull: ChangeRef, options: { checksApp?: number | null } = {}): Promise<LinkedPull> {
+  return toPull(await fetchPullDetails(client, pull, options.checksApp));
 }
 
 /** A closed or merged pull request as the list gives it. Nothing merges or is gated on it, so its checks and reviews are not read. */
@@ -490,14 +495,49 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
 const originSchema = z.object({
   state: z.enum(["open", "closed"]),
   merged: z.boolean(),
+  draft: z.boolean(),
   user: z.object({ login: z.string().min(1) }),
   head: z.object({ ref: z.string().min(1), sha: z.string().min(1), repo: z.object({ id: z.number() }).nullable() }),
   base: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number(), default_branch: z.string().min(1) }) }),
   labels: z.array(z.object({ name: z.string() })),
 });
 
-/** Who opened a pull request, from which branch into which, read fresh with one request; undefined when GitHub has none with this number. */
-export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Promise<ChangeOrigin | undefined> {
+/** The most closing issues one read takes; with more, the list is shorter than the count. */
+const CLOSED_ISSUES = 100;
+
+const CLOSED_ISSUES_QUERY = `
+query KlyroClosedIssues($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: ${CLOSED_ISSUES}) { totalCount nodes { number repository { nameWithOwner } } }
+    }
+  }
+}`;
+
+const closedIssuesSchema = z.object({
+  repository: z.object({
+    pullRequest: z.object({
+      closingIssuesReferences: z.object({
+        totalCount: z.number().int().nonnegative(),
+        nodes: z.array(z.object({ number: z.number().int().positive(), repository: z.object({ nameWithOwner: z.string() }) }).nullable()),
+      }),
+    }),
+  }),
+});
+
+/** The issues a pull request closes on merge. One GitHub left out is missing from the list but in the count; undefined when the answer lacks the list or the count. */
+async function readClosedIssues(client: GitHubClient, pull: ChangeRef): Promise<ClosedTickets | undefined> {
+  const parsed = closedIssuesSchema.safeParse(await client.graphql<unknown>(CLOSED_ISSUES_QUERY, { ...githubParts(pull) }));
+  if (!parsed.success) return undefined;
+  const { totalCount, nodes } = parsed.data.repository.pullRequest.closingIssuesReferences;
+  return {
+    count: totalCount,
+    tickets: nodes.flatMap((node) => (node === null ? [] : [ticketFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number))])),
+  };
+}
+
+/** Who opened a pull request, from which branch into which, read fresh with one request, and with `closes` a second one for the issues it closes; undefined when GitHub has none with this number. */
+export async function readPullOrigin(client: GitHubClient, pull: ChangeRef, options: { closes?: boolean } = {}): Promise<ChangeOrigin | undefined> {
   let data: unknown;
   try {
     ({ data } = await client.rest.pulls.get(pullParams(pull)));
@@ -507,7 +547,8 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Pro
   }
   const parsed = originSchema.safeParse(data);
   if (!parsed.success) throw unexpectedShape("pull request", formatChangeRef(pull));
-  const { state, merged, user, head, base, labels } = parsed.data;
+  const { state, merged, draft, user, head, base, labels } = parsed.data;
+  const closes = options.closes === true ? await readClosedIssues(client, pull) : undefined;
   return {
     state: merged ? "merged" : state,
     author: user.login,
@@ -516,7 +557,9 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Pro
     headSha: head.sha,
     baseRef: base.ref,
     defaultBranch: base.repo.default_branch,
+    draft,
     triageMark: hasLabel(labelNames(labels), TRIAGE_SPEC),
+    ...(closes !== undefined ? { closes } : {}),
   };
 }
 
@@ -825,13 +868,17 @@ query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
       headRefOid
       commits(last: 1) { nodes { commit { oid committedDate } } }
       reviews(last: 50, states: [CHANGES_REQUESTED]) { nodes { author { __typename login } commit { oid } submittedAt } }
+      changesOrDismissed: reviews(last: 50, states: [CHANGES_REQUESTED, DISMISSED]) { nodes { author { __typename login } commit { oid } submittedAt } }
       reviewThreads(first: ${FINDING_THREADS}) { nodes { id path line comments(first: ${FINDING_COMMENTS}) { totalCount nodes { author { __typename login } body createdAt } } } }
-      comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }
+      comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } pageInfo { hasPreviousPage } }
+      viewerCanMergeAsAdmin
     }
   }
 }`;
 
 type GqlAuthor = { __typename?: string; login: string } | null;
+
+type GqlFindingReviews = { nodes: Array<{ author: GqlAuthor; commit: { oid: string } | null; submittedAt: string | null } | null> | null } | null;
 
 interface GqlFindingThreads {
   repository: {
@@ -839,7 +886,8 @@ interface GqlFindingThreads {
       author: { login: string } | null;
       headRefOid: string;
       commits: { nodes: Array<{ commit: { oid: string; committedDate: string | null } | null } | null> | null } | null;
-      reviews: { nodes: Array<{ author: GqlAuthor; commit: { oid: string } | null; submittedAt: string | null } | null> | null } | null;
+      reviews: GqlFindingReviews;
+      changesOrDismissed?: GqlFindingReviews;
       reviewThreads: {
         nodes: Array<{
           id: string;
@@ -850,7 +898,9 @@ interface GqlFindingThreads {
       } | null;
       comments: {
         nodes: Array<{ author: GqlAuthor; editor: GqlAuthor; body: string | null; createdAt: string; lastEditedAt: string | null } | null> | null;
+        pageInfo?: { hasPreviousPage?: boolean } | null;
       } | null;
+      viewerCanMergeAsAdmin?: boolean | null;
     } | null;
   } | null;
 }
@@ -858,9 +908,10 @@ interface GqlFindingThreads {
 /**
  * A PR's review threads with their comments, its head and that commit's
  * date (only when the last commit read is the head), its
- * CHANGES_REQUESTED reviews and its newest conversation comments (with
- * their editor, so a Bot comment a person edited can be told apart), in one
- * GraphQL read. The comment text is data
+ * CHANGES_REQUESTED reviews, those with the DISMISSED ones, and its newest conversation comments (with
+ * their editor, so a Bot comment a person edited can be told apart, and
+ * whether there are older ones), and whether the owner may merge it past the
+ * branch rules, in one GraphQL read. The comment text is data
  * for the held-finding check only. A thread with an unsafe id, or more
  * comments than one read takes (a later one could change its outcome), is
  * dropped.
@@ -870,6 +921,8 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
   const pull = data.repository?.pullRequest;
   if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
   const who = (author: GqlAuthor) => ({ author: author?.login ?? "", bot: author !== null && author.__typename === "Bot" });
+  const reviews = (read: GqlFindingReviews | undefined): FindingReview[] =>
+    (read?.nodes ?? []).filter((r) => r !== null).map((r) => ({ ...who(r.author), commit: r.commit?.oid ?? "", at: r.submittedAt ?? "" }));
   const threads: FindingThread[] = [];
   for (const t of pull.reviewThreads?.nodes ?? []) {
     if (t === null || typeof t.id !== "string" || !SAFE_ID.test(t.id)) continue;
@@ -883,13 +936,13 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
     });
   }
   const last = pull.commits?.nodes?.at(-1)?.commit;
+  const moreComments = pull.comments?.pageInfo?.hasPreviousPage;
   return {
     author: pull.author?.login ?? "",
     headSha: pull.headRefOid,
     ...(last?.oid === pull.headRefOid && typeof last.committedDate === "string" ? { headCommittedAt: last.committedDate } : {}),
-    changesReviews: (pull.reviews?.nodes ?? [])
-      .filter((r) => r !== null)
-      .map((r) => ({ ...who(r.author), commit: r.commit?.oid ?? "", at: r.submittedAt ?? "" })),
+    changesReviews: reviews(pull.reviews),
+    ...(pull.changesOrDismissed?.nodes ? { changesOrDismissed: reviews(pull.changesOrDismissed) } : {}),
     threads,
     comments: (pull.comments?.nodes ?? [])
       .filter((c) => c !== null)
@@ -900,6 +953,8 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
         ...(typeof c.lastEditedAt === "string" ? { editedAt: c.lastEditedAt } : {}),
         ...(c.editor !== null && c.editor !== undefined ? { editedBy: c.editor.login, editedByBot: c.editor.__typename === "Bot" } : {}),
       })),
+    ...(typeof moreComments === "boolean" ? { moreComments } : {}),
+    ...(typeof pull.viewerCanMergeAsAdmin === "boolean" ? { viewerMayBypassRules: pull.viewerCanMergeAsAdmin } : {}),
   };
 }
 

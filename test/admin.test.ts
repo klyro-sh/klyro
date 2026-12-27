@@ -963,11 +963,11 @@ describe("the config keys", () => {
       "defaultRuntime",
       "sessions.manager.runtime",
       "sessions.worker.runtime",
+      "sessions.worker.allowPreviewRuntime",
       "sessions.triage.runtime",
       "inbox.blindPickRuntime",
       "janitor.disposableIgnored",
       "selfImprovement.repo",
-      "selfImprovement.track",
       "selfImprovement.fixes",
       "github.acceptedBypass",
       "github.checksApp",
@@ -1005,7 +1005,7 @@ describe("the config keys", () => {
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
     // Another kind's setting is not a field of the built-in runtime.
     expect([...keys].filter((key) => key.startsWith("runtimes.")).sort()).toEqual(["runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin"]);
-    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
+    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
   });
 
   it("refuses identity.signIn while no passkey exists, and the identity group whole, and changes nothing", async () => {
@@ -1152,6 +1152,26 @@ describe("the config keys", () => {
     for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
       expect((await s.api("/api/admin/config", { key, value })).status, key).toBe(403);
     }
+  });
+
+  it("refuses the triage's track, a setting that is gone, before a signature is checked, and keeps the file", async () => {
+    const s = await serve();
+    await writeFile(s.configFile, JSON.stringify({ selfImprovement: { track: "o/r#1" } }));
+    const before = await readFile(s.configFile, "utf8");
+    const refused = async () => {
+      for (const [key, value] of [["selfImprovement.track", "o/r#2"], ["selfImprovement.track", "null"], ["selfImprovement", '{"track":"o/r#2"}']]) {
+        const answer = await s.api("/api/admin/config", { key, value });
+        expect(answer.status, key).toBe(400);
+        expect(JSON.stringify(answer.body)).toContain(`${key} is not a setting this page changes`);
+      }
+      expect(await readFile(s.configFile, "utf8")).toBe(before);
+    };
+    await refused();
+    // With a passkey an unsigned change of a listed key is a 403: this one is refused first.
+    await s.register();
+    await refused();
+    const view = configViewSchema.parse((await s.api("/api/admin/config")).body);
+    expect(view.fields.map((f) => f.key)).not.toContain("selfImprovement.track");
   });
 
   it("changes a role's runtime only through the signed config path", async () => {

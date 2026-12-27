@@ -30,6 +30,7 @@ import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
+import { registerEnvCommands } from "./commands/env.js";
 import { registerSecretCommands, type SecretMachine } from "./commands/secret.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
@@ -47,7 +48,7 @@ import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autou
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
-import { GATE_OWNER_ONLY, ownerTypes, refuseInSession } from "./owner-only.js";
+import { GATE_OWNER_ONLY, ownerTypes, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, refuseInSession } from "./owner-only.js";
 import type { TerminalInput } from "./no-echo.js";
 import { confirm } from "./confirm.js";
 import { readUpTo } from "./stdin.js";
@@ -72,7 +73,7 @@ export interface ProgramDeps extends ContextDeps {
   readonly terminalInput?: () => TerminalInput | undefined;
   /** Where `klyro mcp` serves and how it exits; tests pass streams and a fake exit. Defaults to the process's. */
   readonly mcpStdio?: McpStdio;
-  /** The terminal, platform and home folder of `klyro secret`; tests pass their own. Defaults to the process's. */
+  /** The terminal, platform and home folder of `klyro secret` and `klyro env`; tests pass their own. Defaults to the process's. */
   readonly secretMachine?: SecretMachine;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
@@ -156,6 +157,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         nodeVersion: process.version,
         root,
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+        ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
       });
       deps.out(`${options.json ? JSON.stringify(results, null, 2) : formatReport(results)}\n`);
       if (results.some((r) => r.status === "fail")) deps.fail();
@@ -201,6 +203,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     .action(async (key: string, value: string) => {
       if (key === "gates" || key.startsWith("gates.")) refuseInSession(deps.env, GATE_OWNER_ONLY);
       if (key === "identity" || key.startsWith("identity.")) refuseInSession(deps.env, SIGN_IN_OWNER_ONLY);
+      if (PREVIEW_RUNTIME_KEYS.includes(key)) refuseInSession(deps.env, PREVIEW_RUNTIME_OWNER_ONLY);
       const result = await settingsService(deps).setConfig(key, value, "cli");
       deps.out(result.removed ? `${key} is removed\n` : `${key} = ${JSON.stringify(result.value)}\n`);
       if (key !== "identity.signIn") return;
@@ -366,6 +369,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
   registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
+  registerEnvCommands(program, deps, { out: deps.out, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   return program;

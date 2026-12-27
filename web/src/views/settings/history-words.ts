@@ -42,6 +42,9 @@ const HELPER = `${AGENTS}.`;
 /** The helper agent whose model a key is, or undefined. */
 const helperOf = (key: string): string | undefined => (key.startsWith(HELPER) && key.length > HELPER.length ? key.slice(HELPER.length) : undefined);
 
+/** The names of settings that are gone, which a change from before can still name. */
+const GONE: Readonly<Record<string, string>> = { "selfImprovement.track": "Triage track" };
+
 /** A setting's name, and the row it leads to where the page has one. */
 export interface SettingName {
   readonly name: string;
@@ -52,7 +55,7 @@ export interface SettingName {
 export function settingName(key: string, track: string | undefined, nameOf: (ref: string) => string): SettingName {
   const helper = helperOf(key);
   if (helper !== undefined) return { name: `${helper} Model`, row: { key: AGENTS, scope: helper } };
-  const title = key === "track.name" ? "Name" : (settingHelp(key)?.title ?? key);
+  const title = key === "track.name" ? "Name" : (settingHelp(key)?.title ?? (Object.hasOwn(GONE, key) ? GONE[key] : undefined) ?? key);
   return {
     name: track === undefined ? title : `${nameOf(track)}: ${title}`,
     ...(areaOf(key) === undefined ? {} : { row: { key, ...(track === undefined ? {} : { scope: track }) } }),
@@ -79,7 +82,7 @@ export const STRUCTURED: ReadonlySet<string> = new Set([
 
 /** Whether a key takes one plain value, so that a list or an object is not what it expects. */
 function isPlain(key: string): boolean {
-  if (key === "track.name" || helperOf(key) !== undefined) return true;
+  if (key === "track.name" || helperOf(key) !== undefined || Object.hasOwn(GONE, key)) return true;
   return settingHelp(key) !== undefined && !STRUCTURED.has(key) && runtimeSetting(key)?.setting !== "local";
 }
 
@@ -197,7 +200,6 @@ export const NO_DIRECTION: ReadonlySet<string> = new Set([
   "sessions.agentRuntimes.klyro-security-reviewer",
   "inbox.blindPickRuntime",
   "selfImprovement.repo",
-  "selfImprovement.track",
   "remote.login",
   "remote.port",
   "remote.httpsPort",

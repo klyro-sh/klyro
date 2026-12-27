@@ -47,6 +47,7 @@ import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
+import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 
 const HEAD = "a".repeat(40);
@@ -307,13 +308,14 @@ describe("klyro check scan", () => {
       gitleaks: (args) => (args[0] === "version" ? { stdout: "8.24.0" } : { stdout: GITLEAKS_JSON }),
       semgrep: (args) => (args[0] === "--version" ? { stdout: "1.100.0" } : { stdout: SEMGREP_JSON }),
     });
-    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: Date.UTC(2026, 11, 10) });
+    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: Date.UTC(2026, 11, 10) });
     expect(record).toMatchObject({ repo: "o/r", head: HEAD, base: "origin/main", mergeBase: MB });
     expect(record.tools.map((t) => [t.tool, t.status, t.findings.length])).toEqual([
       ["klyro", "ran", 0],
       ["gitleaks", "ran", 1],
       ["osv-scanner", "not-installed", 0],
       ["semgrep", "ran", 1],
+      ["secret-store", "skipped", 0],
     ]);
     expect(record.tools[2]?.detail).toBe("not installed; brew install osv-scanner");
     expect(record.tools[3]?.findings[0]?.line).toBe(5);
@@ -330,28 +332,29 @@ describe("klyro check scan", () => {
       "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: OSV_JSON }),
       semgrep: (args) => (args[0] === "--version" ? {} : { stdout: "{oops" }),
     });
-    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 });
+    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
     expect(record.tools.map((t) => [t.tool, t.status, t.detail])).toEqual([
       ["klyro", "ran", "0 findings"],
       ["gitleaks", "error", "exit 2: fatal: bad revision"],
       ["osv-scanner", "ran", "2 findings"],
       ["semgrep", "error", expect.stringContaining("its output did not parse")],
+      ["secret-store", "skipped", "the secret store is empty"],
     ]);
     expect(calls.find((c) => c.program === "osv-scanner" && c.args[0] === "scan")?.args).toEqual(["scan", "source", "--format", "json", "--lockfile=web/package-lock.json"]);
     // Exit 1 says it found something: an empty list then means the output is wrong.
     const odd = scanRunner(["package-lock.json"], { "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: '{"results":[]}' }) });
-    expect((await runScan({ run: odd.run, worktree: fakeWorktree(odd.run), checked: fakeChecked(odd.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
+    expect((await runScan({ run: odd.run, worktree: fakeWorktree(odd.run), checked: fakeChecked(odd.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("reported vulnerabilities but listed none"),
     });
     const readme = scanRunner(["README.md"], { "osv-scanner": () => ({}) }).run;
-    const none = await runScan({ run: readme, worktree: fakeWorktree(readme), checked: fakeChecked(readme), semgrepConfig: "p/default", now: 0 });
+    const none = await runScan({ run: readme, worktree: fakeWorktree(readme), checked: fakeChecked(readme), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
     expect(none.tools.find((t) => t.tool === "osv-scanner")).toMatchObject({ status: "skipped", detail: "the diff changes no lockfile" });
   });
 
   it("takes the base as a branch on GitHub, also by its bare name, and says what to pass for any other", async () => {
     const { run } = scanRunner(["src/a.ts"], {});
-    const scan = (base: string) => runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), base, semgrepConfig: "p/default", now: 0 });
+    const scan = (base: string) => runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), base, semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
     expect((await scan("main")).base).toBe("origin/main");
     expect((await scan("origin/main")).base).toBe("origin/main");
     for (const base of ["feature", "origin/feature", "--all"]) await expect(scan(base)).rejects.toThrow(`--base must name a branch on GitHub, such as origin/main; "${base}"`);
@@ -359,7 +362,7 @@ describe("klyro check scan", () => {
 
   it("refuses a worktree with changes that are not committed, since the scan is kept for HEAD", async () => {
     const { run } = scanRunner(["src/a.ts"], {}, { dirty: " M src/a.ts\n" });
-    await expect(runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 })).rejects.toThrow(/not committed/);
+    await expect(runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).rejects.toThrow(/not committed/);
   });
 
   it("keeps semgrep findings whose file the diff names oddly, and fails on files semgrep could not scan", async () => {
@@ -372,12 +375,12 @@ describe("klyro check scan", () => {
       ],
     });
     const ok = scanRunner(["my file.ts", "other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: results }) }, { diff });
-    const semgrep = (await runScan({ run: ok.run, worktree: fakeWorktree(ok.run), checked: fakeChecked(ok.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
+    const semgrep = (await runScan({ run: ok.run, worktree: fakeWorktree(ok.run), checked: fakeChecked(ok.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "semgrep");
     // r2 is off the changed lines; r3's file has no hunk read, so it is kept rather than dropped.
     expect(semgrep?.findings.map((f) => f.rule)).toEqual(["r1", "r3"]);
     const broken = JSON.stringify({ results: [], errors: [{ level: "warn", path: "other.ts" }] });
     const bad = scanRunner(["other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: broken }) });
-    expect((await runScan({ run: bad.run, worktree: fakeWorktree(bad.run), checked: fakeChecked(bad.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
+    expect((await runScan({ run: bad.run, worktree: fakeWorktree(bad.run), checked: fakeChecked(bad.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("could not scan other.ts"),
     });
@@ -387,7 +390,7 @@ describe("klyro check scan", () => {
   async function semgrepOn(...errors: unknown[]) {
     const stdout = JSON.stringify({ results: [], errors });
     const { run } = scanRunner(["test/playbooks.test.ts", "test/admin.test.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout }) });
-    return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
+    return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "semgrep");
   }
 
   it("runs with a high finding on a file semgrep read only in part, which needs a disposition", async () => {
@@ -423,7 +426,7 @@ describe("klyro check scan", () => {
 
   it("says what to do when the whole semgrep run timed out", async () => {
     const { run } = scanRunner(["src/a.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { code: 124 }) });
-    const wholeRun = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 });
+    const wholeRun = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
     expect(wholeRun.tools.find((t) => t.tool === "semgrep")).toMatchObject({
       status: "error",
       detail: "timed out after 10 minutes; a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run",
@@ -467,7 +470,7 @@ describe("klyro check scan", () => {
     expect(output).toContain("gitleaks: not-installed, not installed; brew install gitleaks");
     expect(output).toContain("BLOCKING: required scanner gitleaks not-installed");
     expect(failed).toBe(true);
-    expect((await loadScan(paths.stateDir, "o/r", HEAD))?.tools.map((t) => t.status)).toEqual(["ran", "not-installed", "not-installed", "ran"]);
+    expect((await loadScan(paths.stateDir, "o/r", HEAD))?.tools.map((t) => t.status)).toEqual(["ran", "not-installed", "not-installed", "ran", "skipped"]);
     expect(await loadScan(paths.stateDir, "o/r", "b".repeat(40))).toBeUndefined();
   });
 });
@@ -528,6 +531,19 @@ describe("findings files", () => {
     expect(parseFindings("{").problems[0]).toMatch(/not valid JSON/);
     // Repeated ids are checked once every finding parses.
     expect(parseFindings(JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [REVIEW_FINDING, REVIEW_FINDING] })).problems.join("")).toContain("R1 is used twice");
+  });
+
+  it("takes no entry for a stored secret, whatever it says, and rotated for gitleaks alone", () => {
+    const base = { id: "S1", source: "scanner", rule: "r", severity: "critical", file: "k.ts", title: "A secret" };
+    const why = "Revoked in the provider's console today.";
+    const problems = (finding: object) => parseFindings(JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [finding] })).problems.join("\n");
+    const kinds = [{ kind: "rotated", reason: why }, { kind: "declined", reason: why }, { kind: "deferred", reason: why, issue: 4 }, { kind: "fixed", commit: FIX }];
+    for (const disposition of kinds) {
+      expect(problems({ ...base, tool: "secret-store", disposition })).toContain("klyro secret set");
+      expect(problems({ ...base, tool: "semgrep", file: "(file name)", disposition })).toContain("klyro secret set");
+    }
+    expect(problems({ ...base, tool: "semgrep", disposition: kinds[0] })).toContain("rotated is only for a gitleaks finding");
+    expect(problems({ ...base, tool: "gitleaks", disposition: kinds[0] })).toBe("");
   });
 
   it("shows a deferral to a GitHub number or a Linear id in a code span, in the PR body and in the annotation", () => {
@@ -1770,6 +1786,38 @@ describe("klyro check report", () => {
       expect(appRequests(w)).toEqual([]);
     });
 
+    it("shows a fixed text alone while the scan holds a stored secret or could not look for one, as a status and as a check run", async () => {
+      const stored = { tool: "secret-store", status: "ran", detail: "1 finding", findings: [{ tool: "secret-store", rule: "stored-value:openai", severity: "critical", file: "src/k.ts", line: 3, message: "a stored secret, hex, in commit 0123456789ab" }] } as const;
+      const failedRun = { tool: "secret-store", status: "error", detail: "git could not read commit 0123456789ab", findings: [], cause: "commit" } as const;
+      const semgrep = { tool: "semgrep", status: "ran", detail: "1 finding", findings: [{ tool: "semgrep", rule: "detect-x", severity: "high", file: "src/settled.ts", line: 7, message: "x" }] } as const;
+      const settled = { id: "S1", source: "scanner", tool: "semgrep", rule: "detect-x", severity: "high", file: "src/settled.ts", line: 7, title: "The settled title", disposition: { kind: "declined", reason: "Only a test reads this value." } };
+      const HOLDS = "This pull request holds a stored secret that the owner has to replace.";
+      const FAILED = "The check of this pull request for stored secrets failed.";
+      const config = { qualityGate: { requiredScanners: [] } };
+      for (const [run, text] of [[stored, HOLDS], [failedRun, FAILED], [{ ...failedRun, findings: stored.findings }, HOLDS]] as const) {
+        const [plain, app] = [await appWorld({ config: { ...config, github: {} } }), await appWorld({ config })];
+        for (const w of [plain, app]) {
+          await saveScan(w.paths.stateDir, scan([semgrep, run] as unknown as ScanRecord["tools"]));
+          const result = await attempt(w, async () => w.report("security", await w.file([settled])));
+          expect(result).toMatchObject({ error: "", failed: true });
+          expect(result.output).toContain(text);
+          expect(result.output).toContain("`klyro check scan`");
+          const body = w.gh.pulls[0]?.body ?? "";
+          expect(body).toContain(`<!-- klyro:security -->\n### Security: not passed\n\n${text}\n<!-- /klyro:security -->`);
+        }
+        expect(plain.gh.statuses.map((s) => [s.context, s.state, s.description])).toEqual([["klyro/security", "failure", text]]);
+        const posts = app.gh.requests.filter((r) => r.method === "POST" && r.path === "/repos/o/r/check-runs");
+        expect(posts.map((p) => p.body)).toEqual([expect.objectContaining({ conclusion: "failure", output: { title: "Security: not passed", summary: `### Security: not passed\n\n${text}`, annotations: [] } })]);
+        // Nothing of the report or the scan is in anything that was sent.
+        const sent = [plain, app].map((w) => JSON.stringify(w.gh.requests.map((r) => r.body))).join("\n");
+        for (const part of ["settled", "src/", "openai", "0123456789ab", "semgrep"]) expect(sent).not.toContain(part);
+      }
+      // The value was replaced: a new scan of the same head finds nothing.
+      const w = await appWorld({ config: { ...config, github: {} } });
+      await saveScan(w.paths.stateDir, scan([semgrep, { ...stored, detail: "0 findings", findings: [] }] as unknown as ScanRecord["tools"]));
+      expect((await w.report("security", await w.file([settled]))).failed).toBe(false);
+    });
+
     it("posts security as one completed check run with its annotations, signed in as the App, and sets no status", async () => {
       const w = await appWorld();
       await saveScan(w.paths.stateDir, scan(ALL_RAN));
@@ -2065,7 +2113,7 @@ describe("klyro check scan on a real repo", () => {
     stateDir: string,
     git: Runner,
     github = join(stateDir, "repos", "o", "r"),
-    extra: { installed?: boolean; before?: () => Promise<unknown> } = {},
+    extra: { installed?: boolean; before?: () => Promise<unknown>; secretStore?: FakeSecretStore; plain?: boolean } = {},
   ) {
     const logs: RunResult[] = [];
     const envs: NodeJS.ProcessEnv[] = [];
@@ -2086,23 +2134,83 @@ describe("klyro check scan on a real repo", () => {
       return { code: 0, stdout: "[]", stderr: "" };
     };
     let output = "";
+    let failed = false;
     const program = buildProgram({
       env: {},
+      secretStore: extra.secretStore ?? new FakeSecretStore(),
       paths: { ...(await tempPaths()), stateDir },
       run,
       out: (text) => {
         output += text;
       },
-      fail: () => {},
+      fail: () => {
+        failed = true;
+      },
       interactive: async () => 0,
       clock: new FakeClock(),
     });
     program.exitOverride();
-    await program.parseAsync(["node", "klyro", "check", "scan", "--json", "--dir", dir]);
-    return { record: JSON.parse(output.slice(0, output.lastIndexOf("}") + 1)) as ScanRecord, logs, envs, files, scanners };
+    await program.parseAsync(["node", "klyro", "check", "scan", ...(extra.plain === true ? [] : ["--json"]), "--dir", dir]);
+    const record = (await loadScan(stateDir, "o/r", await revOf(dir))) ?? (JSON.parse(output.slice(0, output.lastIndexOf("}") + 1)) as ScanRecord);
+    return { record, logs, envs, files, scanners, output, failed };
   }
 
   const revOf = async (dir: string) => (await runProcess("git", ["-C", dir, "rev-parse", "HEAD"], { env: safeGitEnv() })).stdout.trim();
+
+  it("prints a stored secret's name and place, never its value, fails, and says who clears it", async () => {
+    const c = await checkout();
+    const value = 'made-up "value" & more/1';
+    const secretStore = new FakeSecretStore();
+    await secretStore.write("openai", value);
+    await writeFile(join(c.wt, "k.ts"), `x\n${value}\n`);
+    await c.git(c.wt, "add", "k.ts");
+    await c.git(c.wt, "commit", "-qm", "k");
+    const state = join(c.root, "state");
+    for (const plain of [true, false]) {
+      const { output, failed, record } = await scanOf(c.wt, state, c.run, undefined, { installed: true, secretStore, plain });
+      expect(failed).toBe(true);
+      expect(output).toContain("stored-value:openai");
+      expect(output).toMatch(/BLOCKING: the pull request holds a stored secret\. The owner has to revoke it .*store the new one.*scan and report this same head again\. Neither a later commit nor a rewritten branch/);
+      expect(output).not.toContain("record each in the security report");
+      for (const text of [output, JSON.stringify(record)]) for (const form of [value, JSON.stringify(value).slice(1, -1), "made-up"]) expect(text).not.toContain(form);
+    }
+    await secretStore.write("openai", "a new made-up value");
+    const again = await scanOf(c.wt, state, c.run, undefined, { installed: true, secretStore });
+    expect(again.failed).toBe(false);
+  });
+
+  it("fails when the check for stored secrets fails, and says what helps", async () => {
+    const c = await checkout();
+    await writeFile(join(c.wt, "k.ts"), "x\n");
+    await c.git(c.wt, "add", "k.ts");
+    await c.git(c.wt, "commit", "-qm", "k");
+    const id = (await revOf(c.wt)).slice(0, 12);
+    const run = async (secretStore: FakeSecretStore, stderr?: string) => {
+      const git: Runner = async (program, args, options) => (stderr !== undefined && args.includes("diff-tree") && args.includes("-p") ? { code: 1, stdout: "", stderr } : c.run(program, args, options));
+      const { output, failed } = await scanOf(c.wt, join(c.root, "state"), git, undefined, { installed: true, secretStore, plain: true });
+      expect(failed).toBe(true);
+      expect(output).not.toMatch(/install/);
+      return output.split("\n").filter((line) => line.startsWith("BLOCKING")).join("\n");
+    };
+    const store = (value = "a made-up value") => {
+      const data = new FakeSecretData();
+      data.values.set("openai", value);
+      return new FakeSecretStore(data);
+    };
+    for (const part of ["failure", "listFailure"] as const) {
+      const broken = store();
+      broken.data[part] = "x";
+      expect(await run(broken)).toMatch(/^BLOCKING: the check for stored secrets failed: .* The owner has to look at the secret store\.$/);
+    }
+    expect(await run(store(), "fatal: bad object")).toBe(`BLOCKING: the check for stored secrets failed: git could not read commit ${id}: fatal: bad object. Scan again.`);
+    const tooLarge = tooMuchOutput("git", 128 * 1024 * 1024);
+    expect(await run(store(), tooLarge)).toMatch(new RegExp(`commit ${id} is larger than 128 MB.*Rewrite the branch so that this commit is split`));
+    await c.git(c.wt, "commit", "-q", "--allow-empty", "-m", "a made-up value");
+    const both = await run(store(), tooLarge);
+    expect(both).toContain("BLOCKING: the pull request holds a stored secret.");
+    expect(both).toContain("Do not rewrite the branch");
+    expect(both).not.toContain("split");
+  });
 
   it("scans the commit it records, also where HEAD names another one meanwhile", async () => {
     const c = await checkout();
@@ -2201,7 +2309,7 @@ describe("klyro check scan on a real repo", () => {
     const worktree = await openWorktree(run, c.repoDir, c.wt);
     if ("problem" in worktree) throw new Error(worktree.problem);
     const checked = (owner: string, repo: string) => openChecked(run, join(c.root, "state"), new FakeClock(), owner, repo);
-    await runScan({ run, worktree, checked, semgrepConfig: "p/default", now: 0 });
+    await runScan({ run, worktree, checked, semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
     const raised = calls.filter((call) => call.options !== undefined && "maxOutputBytes" in call.options);
     expect(raised.map((call) => [call.program, gitCommand(call.args)[0], call.args.includes("--text"), call.options?.maxOutputBytes])).toEqual([["git", "diff", true, 128 * 1024 * 1024]]);
     expect(new Set(calls.map((call) => call.program))).toEqual(new Set(["git", "gitleaks", "osv-scanner", "semgrep"]));
@@ -2230,6 +2338,7 @@ describe("klyro check scan on a real repo", () => {
       ["gitleaks", "ran"],
       ["osv-scanner", "ran"],
       ["semgrep", "ran"],
+      ["secret-store", "skipped"],
     ]);
     // Each scanner's version and its scan: six calls, all in one folder of the commit's files outside the worktree and the clone.
     expect(scanners.map((s) => [s.program, s.args[0]])).toEqual([
@@ -2394,6 +2503,7 @@ describe("klyro check scan on a real repo", () => {
       ["gitleaks", "ran"],
       ["osv-scanner", "not-installed"],
       ["semgrep", "not-installed"],
+      ["secret-store", "skipped"],
     ]);
     // The scanner's git read the history with its content.
     expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+two"), stderr: "" }]);
@@ -2506,7 +2616,7 @@ describe("klyro check scan on a real repo", () => {
     await utimes(file, 1, 1);
     await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/If `git status` shows no change/);
     expect((await plain("status", "--porcelain")).stdout).toBe("");
-    expect((await scanOf(c.wt, join(c.root, "state"), c.run)).record.tools).toHaveLength(4);
+    expect((await scanOf(c.wt, join(c.root, "state"), c.run)).record.tools).toHaveLength(5);
     // A file without a filter is really changed, so the filter is not mentioned.
     await writeFile(join(c.wt, ".gitattributes"), "*.txt filter=Evil.x\n");
     await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/covers exactly HEAD$/);

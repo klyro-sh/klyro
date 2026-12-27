@@ -150,6 +150,7 @@ interface FakeChange {
   readonly files: readonly PullFile[];
   lastCommitSha: string;
   lastCommitAt: string | undefined;
+  readonly viewerMayBypassRules: boolean;
   /** The head's combined checks. */
   checks: ChecksState;
   /** The head's checks one by one. */
@@ -320,6 +321,7 @@ export class FakeCodeHost implements CodeHost {
       files: structuredClone(seed.files ?? []),
       lastCommitSha: seed.lastCommitSha ?? headSha,
       lastCommitAt: seed.lastCommitAt,
+      viewerMayBypassRules: seed.viewerMayBypassRules === true,
       checks: seed.checks ?? "none",
       verdicts: (seed.reviews ?? []).map((r) => ({
         id: `verdict-${this.nextId++}`,
@@ -486,12 +488,16 @@ export class FakeCodeHost implements CodeHost {
     return { body, headSha, baseRef, state };
   }
 
-  async changeOrigin(ref: ChangeRef): Promise<ChangeOrigin | undefined> {
+  async changeOrigin(ref: ChangeRef, options: { closes?: boolean } = {}): Promise<ChangeOrigin | undefined> {
     const change = this.changes.get(changeIdentity(ref));
     if (change === undefined) return undefined;
-    const { state, author, headRepoGone, fork, headRef, headSha, baseRef, triageMark } = change;
+    const { state, author, headRepoGone, fork, headRef, headSha, baseRef, triageMark, draft, closes } = change;
     if (author === "") throw new Error(`fake code host: ${formatChangeRef(ref)} has no author`);
-    return { state, author, head: headRepoGone ? "gone" : fork ? "fork" : "own", headRef, headSha, baseRef, defaultBranch: this.repoOfChange(ref).defaultBranch, triageMark };
+    return { state, author, head: headRepoGone ? "gone" : fork ? "fork" : "own", headRef, headSha, baseRef, defaultBranch: this.repoOfChange(ref).defaultBranch, draft, triageMark, ...(options.closes === true ? { closes: { tickets: [...closes], count: closes.length } } : {}) };
+  }
+
+  async changeInFull(ref: ChangeRef, _options?: { checksApp?: number | null }): Promise<LinkedPull> {
+    return this.toLinked(this.get(ref));
   }
 
   async changeFiles(ref: ChangeRef): Promise<PullFile[]> {
@@ -551,13 +557,13 @@ export class FakeCodeHost implements CodeHost {
 
   async findingThreads(ref: ChangeRef): Promise<FindingThreadsRead> {
     const change = this.get(ref);
+    const reviews = (...states: string[]) => change.history.filter((r) => states.includes(r.state)).map((r) => ({ author: r.by, bot: r.bot ?? false, commit: r.commit, at: r.at }));
     return {
       author: change.author,
       headSha: change.headSha,
       ...(change.lastCommitAt !== undefined && !isStale(change) ? { headCommittedAt: change.lastCommitAt } : {}),
-      changesReviews: change.history
-        .filter((r) => r.state === "CHANGES_REQUESTED")
-        .map((r) => ({ author: r.by, bot: r.bot ?? false, commit: r.commit, at: r.at })),
+      changesReviews: reviews("CHANGES_REQUESTED"),
+      changesOrDismissed: reviews("CHANGES_REQUESTED", "DISMISSED"),
       threads: change.threads
         .filter((t) => !isCut(t))
         .map((t) => ({
@@ -573,6 +579,8 @@ export class FakeCodeHost implements CodeHost {
         at,
         ...(edited !== undefined ? { editedAt: edited.at, editedBy: edited.by, editedByBot: edited.bot } : {}),
       })),
+      moreComments: change.comments.length > CONVERSATION_COMMENTS,
+      viewerMayBypassRules: change.viewerMayBypassRules,
     };
   }
 
@@ -937,6 +945,7 @@ export class FakeCodeHost implements CodeHost {
       files: [],
       lastCommitSha: HEAD,
       lastCommitAt: undefined,
+      viewerMayBypassRules: false,
       checks: "none",
       headChecks: { checks: [] },
       verdicts: [],

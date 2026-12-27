@@ -29,7 +29,7 @@ import type { CommandIo } from "./io.js";
 
 /**
  * The body file's real path, when it lies in the folder the command runs in,
- * where the triage writes it. This keeps a mistyped path from posting some
+ * where its writer put it. This keeps a mistyped path from posting some
  * other file; it is no boundary, since the caller picks the folder and a
  * session could post the same file with `gh issue create`.
  */
@@ -195,19 +195,14 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .description("Open a new ticket on a track, as a sub-issue labelled new; its manager briefs it")
     .requiredOption("--title <title>", "the issue title")
     .requiredOption("--body-file <file>", "a file with the issue body: what is wrong, the evidence, and the fix")
-    .option("--repo <owner/repo>", "the repo to open it in; the track's own by default")
+    .option("--repo <owner/repo>", "the repo to open it in: only the track's own, which is also the default")
     .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
       const parent = parseTicketRef(track);
       const home = parseRepo(ticketRepo(parent));
       const repo = options.repo === undefined ? home : parseRepo(options.repo);
-      // Only where a fix belongs: the track's own repo, and on the triage's track (selfImprovement.track) also the
-      // repo Klyro's fixes go to. Checked before GitHub is called.
-      const { selfImprovement } = (await loadConfig(deps.paths.configFile)).config;
-      const triageTrack = selfImprovement.track !== null && sameTicket(parseTicketRef(selfImprovement.track), parent);
-      const allowed = [`${home.owner}/${home.repo}`, ...(triageTrack ? [selfImprovement.repo] : [])];
-      if (!allowed.some((r) => r.toLowerCase() === `${repo.owner}/${repo.repo}`.toLowerCase())) {
-        const also = triageTrack ? ` or ${selfImprovement.repo} (selfImprovement.repo)` : "";
-        throw new Refusal(`a ticket on ${formatTicketRef(parent)} goes in ${home.owner}/${home.repo}${also}, not ${repo.owner}/${repo.repo}`);
+      // Only the track's own repo, checked before GitHub is called.
+      if (`${repo.owner}/${repo.repo}`.toLowerCase() !== `${home.owner}/${home.repo}`.toLowerCase()) {
+        throw new Refusal(`a ticket on ${formatTicketRef(parent)} goes in ${home.owner}/${home.repo}, not ${repo.owner}/${repo.repo}`);
       }
       const body = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);

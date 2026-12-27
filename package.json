@@ -13,10 +13,14 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@peculiar/asn1-schema": "2.11.1",
+    "@peculiar/asn1-x509": "2.11.1",
+    "@peculiar/x509": "2.2.0",
     "@simplewebauthn/server": "14.2.0",
     "commander": "15.1.0",
     "octokit": "5.0.7",
     "proxy-chain": "3.0.4",
+    "reflect-metadata": "0.2.2",
     "ws": "8.23.3",
     "zod": "4.6.7"
   },

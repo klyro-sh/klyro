@@ -9928,6 +9928,9 @@
           },
           "small": {
             "$ref": "#/components/schemas/SmallWorkerValues"
+          },
+          "allowPreviewRuntime": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -9937,7 +9940,8 @@
           "autoCompactPercent",
           "remoteControl",
           "choices",
-          "small"
+          "small",
+          "allowPreviewRuntime"
         ],
         "additionalProperties": false
       }

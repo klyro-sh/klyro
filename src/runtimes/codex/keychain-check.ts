@@ -1,0 +1,43 @@
+import { type KeychainItem, type KeychainTools, systemTools } from "../../platform/keychain-lookup.js";
+
+/** What the program prints when no attempt got at an item. */
+export const KEYCHAIN_CLOSED = "KLYRO_KEYCHAIN_CLOSED";
+/** What it prints when one did. */
+export const KEYCHAIN_OPEN = "KLYRO_KEYCHAIN_OPEN";
+
+/** An item, and the keychain file a lookup outside the profile found it in. */
+export interface HeldItem {
+  readonly item: KeychainItem;
+  readonly keychain: string;
+}
+
+/** Whether the file opened, was refused for lack of permission, or failed for a reason that proves nothing. */
+function opened(path: string, tools: KeychainTools): "done" | "refused" | "failed" {
+  try {
+    tools.open(path);
+    return "done";
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "EPERM" || code === "EACCES" ? "refused" : "failed";
+  }
+}
+
+/**
+ * Tries to get at each item from inside a session's profile. The Security
+ * library reads a keychain file in the program that asks, and the Keychain's
+ * service only decrypts what such a program hands it. So an item is out of
+ * reach when its file cannot be opened. The lookup alone would not show that:
+ * `security` says "not found" too when it skips a keychain for another reason.
+ * Undefined when an attempt proves neither.
+ */
+export function keychainAnswer(held: readonly HeldItem[], tools: KeychainTools): string | undefined {
+  const attempts = held.map(({ item, keychain }) => ({ file: opened(keychain, tools), lookup: tools.find(item, keychain) }));
+  if (attempts.some(({ file, lookup }) => file === "done" || lookup === "found")) return KEYCHAIN_OPEN;
+  return attempts.length > 0 && attempts.every(({ file, lookup }) => file === "refused" && lookup === "missing") ? KEYCHAIN_CLOSED : undefined;
+}
+
+// A program sessionKeychain (./session-keychain.ts) starts under `codex sandbox`: an import runs nothing.
+if (import.meta.main) {
+  const answer = keychainAnswer(JSON.parse(process.argv[2] ?? "[]") as HeldItem[], systemTools());
+  if (answer !== undefined) process.stdout.write(answer);
+}

@@ -23,16 +23,25 @@ export async function tempPaths(): Promise<KlyroPaths> {
   return resolvePaths({ KLYRO_CONFIG_DIR: join(root, "config"), KLYRO_STATE_DIR: join(root, "state") }, root);
 }
 
-/** A clock that only moves when the code under test sleeps or the test advances it. */
+/**
+ * A clock that only moves when the code under test sleeps or the test advances it. After `standStill()` only
+ * `advance` moves the time.
+ */
 export class FakeClock implements Clock {
   readonly sleeps: number[] = [];
+  private still = false;
   constructor(public time = Date.UTC(2026, 11, 10, 12, 0, 0)) {}
   now(): number {
     return this.time;
   }
   async sleep(ms: number): Promise<void> {
     this.sleeps.push(ms);
-    this.time += ms;
+    if (this.still) await new Promise<void>((resolve) => setImmediate(resolve));
+    else this.time += ms;
+  }
+  /** From now on a sleep lets other work go on and moves no time, so a wait for a lock another caller holds never runs out. */
+  standStill(): void {
+    this.still = true;
   }
   advance(ms: number): void {
     this.time += ms;

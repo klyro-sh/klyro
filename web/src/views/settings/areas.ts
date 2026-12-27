@@ -41,7 +41,7 @@ export const HOUSEKEEPING_GROUPS = [
   { title: "Updates", keys: ["updates.channel", "updates.auto", "updates.intervalMinutes"] },
   { title: "Stalled sessions", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
   { title: "GitHub reads", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },
-  { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"] },
+  { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo"] },
 ] as const satisfies readonly SettingGroup[];
 
 const holds = (fields: readonly ConfigField[], key: string, value: string): boolean => fields.some((f) => f.key === key && f.value === value);
@@ -98,6 +98,7 @@ export const AREAS = [
       "sessions.worker.small.effort",
       "sessions.agents",
       ...(["manager", "worker", "triage"] as const).map((role) => `sessions.${role}.runtime`),
+      "sessions.worker.allowPreviewRuntime",
       "inbox.blindPickRuntime",
       "inbox.blindPickModel",
       ...Object.keys(SETTINGS_HELP).filter((key) => key.startsWith("sessions.agentRuntimes.")),

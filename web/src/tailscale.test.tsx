@@ -274,6 +274,7 @@ describe("what stays on the Mac", () => {
       "sessions.manager.runtime",
       "sessions.worker.runtime",
       "sessions.triage.runtime",
+      "sessions.worker.allowPreviewRuntime",
       "inbox.blindPickRuntime",
       "sessions.agentRuntimes.klyro-brief-reviewer",
       "sessions.agentRuntimes.klyro-code-reviewer",
@@ -310,6 +311,7 @@ describe("what stays on the Mac", () => {
     expect([...(value("sessions.network.allow")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(["a.example", "b.example"]);
     expect(value("runtimes.claude-code.permissionMode")?.textContent).toBe("Not set");
     expect(value("sessions.worker.runtime")?.textContent).toBe("Default (claude-code)");
+    expect(value("sessions.worker.allowPreviewRuntime")?.textContent).toBe("Off");
     expect(value("sessions.agentRuntimes.klyro-code-reviewer")?.textContent).toBe("In the session that calls it");
     expect(value("sessions.triage.runtime")?.textContent).toBe("The manager's (claude-code)");
   });
@@ -540,7 +542,7 @@ describe("the passkey notice", () => {
     expect(named("Safety")).toEqual(
       labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
     );
-    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"])]);
+    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.repo"])]);
     for (const name of ["Safety", "Housekeeping"]) {
       expect(notice(name)).toContain("Register one on Klyro's Mac first.");
       expect(notice(name)).not.toContain("terminal");

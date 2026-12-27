@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, EGRESS_KLYRO_ONLY, GATE_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, EGRESS_KLYRO_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
@@ -780,6 +780,9 @@ const SESSION_VARIABLE = /KLYRO_(?:ROLE|SESSION)(?![A-Za-z0-9_])/;
 export const TICKET_CLOSE_IDENTITY_REASON =
   "Run klyro ticket close without KLYRO_ROLE or KLYRO_SESSION in the command: it closes a ticket as the session that calls it, never as another one.";
 
+/** One of PREVIEW_RUNTIME_KEYS as the key of `klyro config set`, with quotes or backslashes around any of its names. Another key below `sessions` is not one. */
+const PREVIEW_CONFIG = ownerCall("config", "set", String.raw`["'\\]*(?:${PREVIEW_RUNTIME_KEYS.map((key) => key.replaceAll(".", String.raw`["'\\]*\.["'\\]*`)).join("|")})(?!["'\\]*[.\w-])`);
+
 const IDENTITY_CALL = ownerCall("identity");
 /** `klyro config set identity` anywhere in a part. An option holds no space or "·", so a long run of them has one reading and cannot backtrack exponentially. */
 const IDENTITY_CONFIG = new RegExp(String.raw`${KLYRO_NAME}[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)`, "i");
@@ -938,8 +941,10 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [{ ownerCall: ownerCall("track", "set") }, TRACK_SET_OWNER_ONLY],
   [{ ownerCall: ownerCall("track", "remove") }, TRACK_REMOVE_OWNER_ONLY],
   [{ ownerCall: ownerCall("config", "set", `["']?gates`) }, GATE_OWNER_ONLY],
-  // `key` is in it: "Klyro Linear" alone stands in ordinary commit messages.
+  [{ ownerCall: PREVIEW_CONFIG }, PREVIEW_RUNTIME_OWNER_ONLY],
+  // Both name the subcommand: "Klyro Linear" alone stands in ordinary commit messages.
   [{ ownerCall: ownerCall("linear", "key") }, LINEAR_KEY_OWNER_ONLY],
+  [{ ownerCall: ownerCall("linear", "(?:teams|connect|disconnect)") }, LINEAR_CONNECT_OWNER_ONLY],
   [{ ownerCall: ownerCall("runtime", "sign-in") }, RUNTIME_SIGN_IN_OWNER_ONLY],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
   [{ ownerCall: IDENTITY_CALL }, IDENTITY_REASON],
@@ -947,6 +952,9 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
   [klyroCall("mcp"), "klyro mcp is for the owner's own MCP client; read with the klyro CLI."],
   [klyroCall("secret"), SECRET_OWNER_ONLY],
+  // The bare command at the start of a part, and each of its commands anywhere, as for the other owner-only calls.
+  [klyroCall("env"), ENV_OWNER_ONLY],
+  [{ ownerCall: ownerCall("env", "(?:list|show|create|rm|bind|unbind)") }, ENV_OWNER_ONLY],
   [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
   [klyroCall("egress"), EGRESS_KLYRO_ONLY],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],

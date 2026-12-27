@@ -5,6 +5,8 @@ export interface RunResult {
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** The program failed and printed nothing to stderr: the text there is the runner's own. */
+  readonly silentFailure?: true;
 }
 
 export interface RunOptions {
@@ -62,8 +64,9 @@ export const runProcess: Runner = (program, args, options = {}) =>
           resolve({ code: 124, stdout, stderr: `${program}: timed out after ${options.timeoutMs ?? 30_000} ms` });
           return;
         }
-        const code = typeof error.code === "number" ? error.code : 1;
-        resolve({ code, stdout, stderr: stderr || error.message });
+        // Without an exit code, the program did not start or a signal ended it.
+        const exited = typeof error.code === "number";
+        resolve({ code: exited ? Number(error.code) : 1, stdout, stderr: stderr || error.message, ...(exited && stderr === "" ? { silentFailure: true } : {}) });
       },
     );
     if (options.input !== undefined) {

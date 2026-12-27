@@ -2,13 +2,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import { type CodexSessionSettings, codexSessionSettingsSchema } from "../src/runtimes/codex/session-settings.js";
-import type { DenyRule, ProbeRun } from "../src/runtimes/types.js";
+import type { DenyRule, HookEvent, ProbeRun } from "../src/runtimes/types.js";
 import { plainScreen } from "../src/sessions/screen-redact.js";
 import { APPROVE_COMMAND, BUSY, EMPTY, PLACEHOLDER, TRUST_WORKTREE, TYPED } from "./fixtures/codex/screens-0.180.0.js";
-import { casesNamed, isolateEach, ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
+import { casesNamed, isolateEach, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
 
 // The helper check's temp folder is the one each case watches: a worker's sandbox refuses /tmp.
 vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
@@ -46,7 +47,52 @@ function promptOf(argv: readonly string[]): string | undefined {
   return argv[at] === "--" && argv.length === at + 2 ? argv[at + 1] : undefined;
 }
 
-/** No session registers Codex's hooks, so its world has none to read back. */
+const CWD = "/klyro-test/w";
+const ROLLOUT = "/klyro-test/rollout.jsonl";
+/** What every hook call of Codex 0.180.0 holds (codex-rs/hooks/src/schema.rs). */
+const COMMON = { session_id: "0199-s", transcript_path: ROLLOUT, cwd: CWD, model: "gpt-x", permission_mode: "default" };
+const hookSample = (hook: string, input: object, event: HookEvent) => ({ hook, stdin: JSON.stringify({ ...COMMON, ...input }), event });
+/** A PreToolUse call at `guard-tool`, the one guard hook a session registers. */
+const toolSample = (tool_name: string, tool_input: unknown, event: HookEvent) =>
+  hookSample("guard-tool", {
+    turn_id: "0199-t", hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "call-1", workspace_roots: [CWD], workspace_cwd: CWD, tool_target_is_remote: false,
+  }, event);
+
+const HOOK_SAMPLES: RuntimeWorld["hooks"]["samples"] = [
+  toolSample("Bash", { command: "git status" }, { kind: "tool-call", tool: "shell", command: "git status", outsideSandbox: false, cwd: CWD, transcriptPath: ROLLOUT }),
+  toolSample("apply_patch", { command: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Delete File: b\n*** End Patch" }, {
+    kind: "tool-call", tool: "write", path: `${CWD}/src/a.ts`, morePaths: [`${CWD}/b`], cwd: CWD, transcriptPath: ROLLOUT,
+  }),
+  toolSample("request_user_input", { questions: [{ id: "q", header: "Which", question: "Which one?" }] }, {
+    kind: "tool-call", tool: "ask-user", question: "Which one?", cwd: CWD, transcriptPath: ROLLOUT,
+  }),
+  toolSample("mcp__klyro__run", { command: "klyro worker push" }, { kind: "tool-call", tool: "allowed" }),
+  // The guard refuses `unknown`, so a tool a later Codex adds does not run.
+  toolSample("a_tool_klyro_does_not_know", { command: "ls" }, { kind: "tool-call", tool: "unknown" }),
+  hookSample("session-start", { hook_event_name: "SessionStart", source: "resume" }, { kind: "start", source: "resume", transcriptPath: ROLLOUT }),
+  hookSample("prompt", { turn_id: "0199-t", hook_event_name: "UserPromptSubmit", prompt: "go on" }, { kind: "prompt", text: "go on", transcriptPath: ROLLOUT }),
+  hookSample("stop", { turn_id: "0199-t", hook_event_name: "Stop", stop_hook_active: true, last_assistant_message: "Done." }, {
+    kind: "stop", lastMessage: "Done.", continued: true, transcriptPath: ROLLOUT,
+  }),
+  hookSample("session-end", { hook_event_name: "SessionEnd", reason: "other" }, { kind: "session-end", byOwner: false, reason: "other", transcriptPath: ROLLOUT }),
+];
+
+const PREFIX = "Klyro: ";
+const denialSchema = z.strictObject({
+  hookSpecificOutput: z.strictObject({ hookEventName: z.literal("PreToolUse"), permissionDecision: z.literal("deny"), permissionDecisionReason: z.string().startsWith(PREFIX) }),
+});
+
+/** The reason in a refusal as Codex takes it, which has no other key; undefined for any other output. */
+function denied(output: string): string | undefined {
+  let json: unknown;
+  try {
+    json = JSON.parse(output);
+  } catch {
+    return undefined;
+  }
+  return denialSchema.safeParse(json).data?.hookSpecificOutput.permissionDecisionReason.slice(PREFIX.length);
+}
+
 function world(): RuntimeWorld {
   const answer = (reply: string) => ({
     code: 0,
@@ -59,7 +105,7 @@ function world(): RuntimeWorld {
     runtime: codexRuntime("cx", { command: "codex" }),
     id: "cx",
     promptOf,
-    hooks: { samples: [], guardHooks: [], denied: () => undefined },
+    hooks: { samples: HOOK_SAMPLES, guardHooks: ["guard-tool"], denied },
     screens: {
       typed: TYPED,
       empty: EMPTY,
@@ -103,9 +149,7 @@ function world(): RuntimeWorld {
   };
 }
 
-runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed([
-  "screen", "trust prompt", "ask", "transcripts", "security policy", "launch argv round trip", "foreign argv", "prompt stays a prompt", "resume argv", "delivery", "session environment",
-])]);
+runtimeContract("the codex runtime", world);
 
 it("a list that names a case the contract does not have throws", () => {
   expect(casesNamed(["screen", "ask"]).map((c) => c.name).sort()).toEqual(["ask", "screen"]);

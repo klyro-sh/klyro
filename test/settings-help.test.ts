@@ -243,9 +243,7 @@ describe("settings help catalogue", () => {
     expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
   });
 
-  it("asks about the triage's track and the disposable files with a text that is true for every value", () => {
-    const track = entry("selfImprovement.track").confirm?.text;
-    for (const word of [/\bprs\b/, /\bissues\b/, /tickets/, /\bPRs\b/, /\bno track\b/]) expect(track).toMatch(word);
+  it("asks about the disposable files with a text that is true for every value", () => {
     const files = entry("janitor.disposableIgnored").confirm?.text;
     for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);
   });
@@ -348,6 +346,56 @@ describe("settings help catalogue", () => {
     for (const part of ["ask-each-time", "revoked its standing approval", "ran out unanswered"]) expect(help?.what).toContain(part);
     expect(help?.when).toContain("klyro repo-trust revoke does not stop the list");
     for (const text of [help?.what, help?.confirm?.text]) for (const runtime of ["Claude Code", "Codex"]) expect(text).toContain(runtime);
+  });
+
+  it("says of a worker on Codex that it is a preview no real Codex has run, where it is offered and before it is set", () => {
+    const worker = SETTINGS_HELP["sessions.worker.runtime"];
+    const fallback = SETTINGS_HELP.defaultRuntime;
+    for (const text of [worker?.when, worker?.confirm?.text, fallback?.what, fallback?.confirm?.text, SETTINGS_HELP.runtimes?.what]) {
+      expect(text).toContain("no real Codex has run a worker");
+      expect(text).toContain("preview");
+    }
+    expect(worker?.confirm?.text).toContain("goes to your Codex provider");
+    for (const text of [fallback?.what, fallback?.confirm?.text]) expect(text).toContain("runs only the worker's sessions");
+    const sandbox = SETTINGS_HELP["sessions.sandbox.whenUnavailable"];
+    expect(sandbox?.what).toContain("A worker on Codex CLI never starts without its sandbox");
+    expect(sandbox?.options?.find(({ value }) => value === "guard-only")?.text).toContain("A worker on Codex CLI still does not start");
+    for (const role of ["manager", "triage"]) expect(JSON.stringify(SETTINGS_HELP[`sessions.${role}.runtime`])).not.toContain("Codex");
+  });
+
+  it("says what the preview switch lets happen, before it is turned on, and is named where Codex is set for a worker", () => {
+    const KEY = "sessions.worker.allowPreviewRuntime";
+    const help = SETTINGS_HELP[KEY];
+    expect(help).toMatchObject({ risk: "high", confirm: { value: true }, takesEffect: "next-session" });
+    for (const text of [help?.what, help?.confirm?.text]) {
+      for (const part of ["Klyro's hooks were never tried on a real Codex", "When a hook does not run, Codex's permission profile holds the worker's commands", "The hooks read only the text of a command, so a script the worker writes may get past them also while they run", "A worker starts only when the check finds none", "tried on no real Codex and no real Keychain", "It does not look up your other Keychain items, a sign-in for another GitHub host, or one that another program such as Git Credential Manager or GitHub Desktop keeps", "If it is wrong, a script the worker writes may merge, approve or make other GitHub calls as you, also while the hooks run"]) {
+        expect(text).toContain(part);
+      }
+    }
+    const worker = SETTINGS_HELP["sessions.worker.runtime"];
+    const fallback = SETTINGS_HELP.defaultRuntime;
+    for (const text of [worker?.when, worker?.confirm?.text, fallback?.what, fallback?.confirm?.text]) expect(text).toContain(KEY);
+    for (const from of [worker, fallback]) expect(from?.related).toContain(KEY);
+  });
+
+  it("says that a worker on Codex does not use Klyro's egress proxy", () => {
+    const help = SETTINGS_HELP["sessions.network.egressProxy"];
+    expect(help?.what).toContain("A worker on Codex CLI never uses it");
+    expect(help?.options?.find(({ value }) => value === "true")?.text).toContain("A worker on Codex CLI keeps Codex's own");
+    expect(help?.confirm?.text).toContain("except on Codex CLI");
+  });
+
+  it.each(["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable"])("names no single runtime's sandbox in the texts of %s", (key) => {
+    const help = JSON.stringify(SETTINGS_HELP[key]);
+    expect(help).toContain("OS sandbox");
+    expect(help).not.toContain("Bash sandbox");
+  });
+
+  it("says before the sandbox goes off, or may be missing, that a worker on Codex does not start then", () => {
+    const enabled = SETTINGS_HELP["sessions.sandbox.enabled"];
+    expect(enabled?.confirm?.text).toContain("A worker on Codex CLI does not start at all while it is off");
+    expect(enabled?.options?.find(({ value }) => value === "false")?.text).toContain("A worker on Codex CLI does not start");
+    expect(SETTINGS_HELP["sessions.sandbox.whenUnavailable"]?.confirm?.text).toContain("A worker on Codex CLI never starts without its sandbox");
   });
 
   it.each([

@@ -380,11 +380,10 @@ describe("the files of earlier launches", () => {
   });
 });
 
-it("a worker starts and is restored through the session service, with the capability gate passed by hand", async () => {
+it("a worker starts and is restored through the session service", async () => {
   const ticket = parseTicketRef("octo/app#12");
   const name = SessionService.nameFor("worker", ticket);
-  const codex = codexRuntime("cx", { command: "codex" });
-  const runtime = { ...codex, capabilities: new Set([...codex.capabilities, "pre-tool-hook" as const]) };
+  const runtime = codexRuntime("cx", { command: "codex" });
   const started: NewSessionOptions[] = [];
   let live: { name: string; alive: boolean; createdAt: string }[] = [];
   const tmux: TmuxHost = {
@@ -405,7 +404,7 @@ it("a worker starts and is restored through the session service, with the capabi
     tmux,
     workspaces: { ensureWorktree: async () => ({ repoDir: clone, path: worktree, branch: "klyro/12" }), removeWorktree: async () => {} },
     registry,
-    config: parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", effort: "xhigh" } } }),
+    config: parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", effort: "xhigh", allowPreviewRuntime: true } } }),
     stateDir: state,
     clock,
     env: { PATH: "/opt/bin:/bin", KLYRO_STATE_DIR: state },

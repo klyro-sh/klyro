@@ -501,7 +501,7 @@ describe("klyro track and ticket commands", () => {
     return Object.assign(run, { paths });
   }
 
-  it("adds a ticket only in the track's repo, or selfImprovement.repo on selfImprovement.track, from a body file in this folder", async () => {
+  it("adds a ticket only in the track's own repo, from a body file in this folder", async () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
     const dir = await tempDir();
@@ -513,19 +513,28 @@ describe("klyro track and ticket commands", () => {
     await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "someone/else")).rejects.toThrow(
       "a ticket on octo/app#1 goes in octo/app, not someone/else",
     );
-    // Klyro's repo is allowed only on the triage's track.
-    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "octo/lib")).rejects.toThrow("goes in octo/app, not octo/lib");
+    // Not Klyro's repo either, also with the old key of the triage's track in the config.
+    const { configFile, configDir } = klyro.paths;
+    await mkdir(configDir, { recursive: true });
+    for (const selfImprovement of [{ repo: "octo/lib" }, { repo: "octo/lib", track: "octo/app#1" }]) {
+      await writeFile(configFile, JSON.stringify({ selfImprovement }));
+      await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "octo/lib")).rejects.toThrow("a ticket on octo/app#1 goes in octo/app, not octo/lib");
+    }
     await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "-bad/x")).rejects.toThrow(/is not a repository/);
     await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", "/etc/hosts")).rejects.toThrow("--body-file must be in this folder, not /etc/hosts");
     await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", join(dir, "missing.md"))).rejects.toThrow(`--body-file ${join(dir, "missing.md")} does not exist`);
     // Nothing reached GitHub for a refused one.
     expect(gh.requests.length).toBe(before);
     expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix it", "--body-file", file)).toBe("octo/app#10 is a new ticket on octo/app#1.\n");
-    const { configFile, configDir } = klyro.paths;
-    await mkdir(configDir, { recursive: true });
-    await writeFile(configFile, JSON.stringify({ selfImprovement: { repo: "octo/lib", track: "octo/app#1" } }));
-    expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix lib", "--body-file", file, "--repo", "octo/lib")).toBe("octo/lib#5 is a new ticket on octo/app#1.\n");
+    expect(await klyro("ticket", "add", "octo/app#1", "--title", "Named", "--body-file", file, "--repo", "Octo/App")).toMatch(/^octo\/app#\d+ is a new ticket on octo\/app#1\.\n$/i);
     expect(gh.issue("octo/app#10")).toMatchObject({ title: "Fix it", body: "evidence\n", labels: ["klyro:new"] });
+    // A config that cannot be read stops the command before it calls GitHub.
+    await writeFile(configFile, "{");
+    const sent = gh.requests.length;
+    for (const repo of [[], ["--repo", "octo/app"]]) {
+      await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, ...repo)).rejects.toThrow("not valid JSON");
+    }
+    expect(gh.requests.length).toBe(sent);
   });
 
   it("names a blocker as next ahead of a ticket above it that blocks nothing, over the tracks the command read", async () => {

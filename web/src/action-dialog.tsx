@@ -18,6 +18,8 @@ type Values = Readonly<Record<string, string | number | boolean>>;
 /** What a dialog asks before an action runs, and what it shows first. */
 export interface ActionSpec {
   readonly title: string;
+  /** What the action is about, on a line of its own before `text`: others may have written it. */
+  readonly about?: string;
   readonly text?: string;
   readonly fields?: readonly Field[];
   /** The request for the values typed; undefined while they are not complete. */
@@ -40,14 +42,21 @@ interface Host {
   readonly full: boolean;
   /** Whether the owner's actions show on this page: on localhost, or over Tailscale with `remote.full` on. */
   readonly canAct: boolean;
+  /** Whether the dialog is open. */
+  readonly open: boolean;
   /** Opens the dialog: the command, any inputs, Run and Cancel; then what it did. */
   ask(spec: ActionSpec): void;
 }
 
-const HostContext = createContext<Host>({ remote: false, full: false, canAct: true, ask: () => {} });
+const HostContext = createContext<Host>({ remote: false, full: false, canAct: true, open: false, ask: () => {} });
 
 export function useActions(): Host {
   return useContext(HostContext);
+}
+
+/** Whether the action dialog is open. It renders the caller again as that changes, which a FocusKeeper needs: it moves the focus only on a render after the close. */
+export function useDialogOpen(): boolean {
+  return useContext(HostContext).open;
 }
 
 /** Holds the one action dialog of the page. */
@@ -62,6 +71,7 @@ export function ActionHost({ remote, full = false, children }: { remote: boolean
     remote,
     full,
     canAct: !remote || full,
+    open: spec !== undefined,
     ask: (next) => {
       setSpec(next);
       setOpened((n) => n + 1);
@@ -142,6 +152,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
         </>
       }
     >
+      {spec.about !== undefined && <p>{spec.about}</p>}
       {spec.text !== undefined && <p>{spec.text}</p>}
       {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
       {outcome === undefined && passkey === true && <p>{spec.signed?.note}</p>}

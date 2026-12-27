@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Child, findOnPath, ownerPath, type Prompt, StoppedError, Terminal } from "../src/setup/terminal.js";
 import { parseConfig } from "../src/config.js";
-import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { runtimesWithNeeds } from "../src/runtimes/session-needs.js";
 import { type Captured, runWizard, TOOLS, TOOLS_AFTER_RUNTIMES, TOOLS_BEFORE_RUNTIMES, type StepResult, summary, type WizardDeps, type WizardState } from "../src/setup/wizard.js";
 import { tempDir } from "./helpers.js";
@@ -126,12 +125,6 @@ function harness(script: Script = {}) {
   return { deps, said, asked, ran, interactive, configSet, outcome, go };
 }
 
-// The real Codex runtime; the tests of its sessions give it the last capability it lacks.
-vi.mock("../src/runtimes/codex/index.js", async (original) => {
-  const real = await original<typeof import("../src/runtimes/codex/index.js")>();
-  return { ...real, codexRuntime: vi.fn(real.codexRuntime) };
-});
-
 /** Settings kept (three asks), and the track skipped (one ask). */
 const KEEP_ALL = ["", "", "", ""];
 
@@ -247,22 +240,11 @@ describe("setup wizard", () => {
   });
 
   describe("the sessions of a worker on Codex", () => {
-    const made = vi.mocked(codexRuntime);
-    const real = made.getMockImplementation() ?? expect.fail("no real runtime");
     const SIGNED_OUT = "Klyro's Codex CLI sessions are not signed in";
     const READY = { version: "codex-cli 0.180.0", login: "Not logged in" };
-    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
     let stateDir: string;
     let home: string;
-    beforeAll(() => {
-      made.mockImplementation((...args) => {
-        const runtime = real(...args);
-        return { ...runtime, capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
-      });
-    });
-    afterAll(() => {
-      made.mockImplementation(real);
-    });
     beforeEach(async () => {
       stateDir = await realpath(await tempDir());
       home = join(stateDir, "codex-home");
@@ -319,7 +301,7 @@ describe("setup wizard", () => {
 
     // The worker's id comes first, then last: the order of the ids must not decide.
     it.each([["a", "b"], ["b", "a"]])("runs both checks for one command under two ids, the worker's %s and the blind pick's %s", async (worker, pick) => {
-      const config = { runtimes: { a: { kind: "codex" }, b: { kind: "codex" } }, sessions: { worker: { runtime: worker } }, inbox: { blindPickRuntime: pick } };
+      const config = { runtimes: { a: { kind: "codex" }, b: { kind: "codex" } }, sessions: { worker: { runtime: worker, allowPreviewRuntime: true } }, inbox: { blindPickRuntime: pick } };
       const h = wizard(config, { asks: ["", ...KEEP_ALL], confirms: [false, undefined] });
       const results = await h.go();
       expect(h.asked[0]).toContain("Run `codex login` now?");

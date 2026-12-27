@@ -79,6 +79,8 @@ export interface FakePull {
   /** Review threads, by id: who started each, and whether it is resolved. Resolving one and replying in it change it here. */
   threads?: FakeThread[];
   closes: string[];
+  /** GitHub's answer to which issues it closes (`KlyroClosedIssues`), in place of the one made of `closes`; null leaves the list out. */
+  closedIssues?: { totalCount: number; nodes: Array<Record<string, unknown> | null> } | null;
   title: string;
   body: string;
   /**
@@ -113,6 +115,8 @@ export interface FakePull {
   moreReviewers?: boolean;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
+  /** GitHub's `viewerCanMergeAsAdmin`; false when missing. */
+  viewerCanMergeAsAdmin?: boolean;
   /** When the last commit was made; null in the answer when missing. */
   lastCommittedAt?: string;
   /**
@@ -576,6 +580,12 @@ export class FakeGitHub {
       });
       return json(200, { data: { repository: { pullRequest: this.pullFields(pull, body.query, body.variables) } } });
     }
+    if (operation === "KlyroClosedIssues") {
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, { data: { repository: { pullRequest: null } } });
+      const nodes = pull.closes.map((ref) => ({ number: Number(ref.split("#")[1]), repository: { nameWithOwner: ref.split("#")[0] } }));
+      return json(200, { data: { repository: { pullRequest: { closingIssuesReferences: pull.closedIssues === undefined ? { totalCount: nodes.length, nodes } : pull.closedIssues } } } });
+    }
     if (operation === "KlyroChangeChecks") {
       const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
       if (pull === undefined) return json(200, { data: { repository: { pullRequest: null } } });
@@ -648,15 +658,19 @@ export class FakeGitHub {
   }
 
   /** The PR's reviews of these states, or of any, as the query's `last` cuts them, oldest first. */
-  private historyFields(p: FakePull, query: string, state?: string): Array<Record<string, unknown>> {
+  private historyFields(p: FakePull, query: string, states?: string[]): Array<Record<string, unknown>> {
     return (p.reviewHistory ?? [])
       .map((r, i) => ({ id: `PRR_${p.number}_${i}`, state: r.state, submittedAt: r.at, authorCanPushToRepository: r.writer !== false, author: { __typename: r.type ?? "User", login: r.by }, commit: { oid: r.oid } }))
-      .filter((r) => state === undefined || r.state === state)
+      .filter((r) => states === undefined || states.includes(r.state))
       .slice(-lastOf(query, "reviews"));
   }
 
+  private commentsOf(p: FakePull): FakeComment[] {
+    return this.issues.get(`${p.owner}/${p.repo}#${p.number}`.toLowerCase())?.comments ?? [];
+  }
+
   private conversation(p: FakePull, query: string): FakeComment[] {
-    return (this.issues.get(`${p.owner}/${p.repo}#${p.number}`.toLowerCase())?.comments ?? []).slice(-lastOf(query, "comments"));
+    return this.commentsOf(p).slice(-lastOf(query, "comments"));
   }
 
   /** The answer to the review wait's read. */
@@ -687,7 +701,8 @@ export class FakeGitHub {
       author: { login: p.author },
       headRefOid: p.headRefOid,
       commits: { nodes: [{ commit: { oid: p.lastCommitOid ?? p.headRefOid, committedDate: p.lastCommittedAt ?? null } }] },
-      reviews: { nodes: this.historyFields(p, query, query.includes("states: [CHANGES_REQUESTED]") ? "CHANGES_REQUESTED" : undefined) },
+      reviews: { nodes: this.historyFields(p, query, query.includes("states: [CHANGES_REQUESTED]") ? ["CHANGES_REQUESTED"] : undefined) },
+      changesOrDismissed: { nodes: this.historyFields(p, query, query.includes("states: [CHANGES_REQUESTED, DISMISSED]") ? ["CHANGES_REQUESTED", "DISMISSED"] : undefined) },
       reviewThreads: {
         nodes: (p.threads ?? []).slice(0, 100).map((t) => {
           const comments = threadComments(t);
@@ -710,7 +725,9 @@ export class FakeGitHub {
           createdAt: c.at ?? this.now,
           lastEditedAt: c.editedBy === undefined ? null : (c.editedAt ?? "2026-12-10T10:00:00Z"),
         })),
+        pageInfo: { hasPreviousPage: this.commentsOf(p).length > lastOf(query, "comments") },
       },
+      viewerCanMergeAsAdmin: p.viewerCanMergeAsAdmin === true,
     };
   }
 
@@ -1534,7 +1551,7 @@ const FINDING_THREADS_NAMES = new Set([
   "query", "KlyroFindingThreads", "owner", "repo", "number", "String", "Int", "name",
   "repository", "pullRequest", "author", "__typename", "login", "headRefOid", "commits", "last", "nodes", "commit", "oid", "committedDate",
   "reviews", "states", "CHANGES_REQUESTED", "submittedAt", "reviewThreads", "first", "id", "path", "line", "comments", "totalCount",
-  "body", "createdAt", "editor", "lastEditedAt",
+  "body", "createdAt", "editor", "lastEditedAt", "changesOrDismissed", "DISMISSED", "pageInfo", "hasPreviousPage", "viewerCanMergeAsAdmin",
 ]);
 
 /** How many items a query's `last` asks of a connection. */

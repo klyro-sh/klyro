@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { idsThatFit, MAX_SUBJECT } from "./activity-log.js";
 import { activityLog, type ContextDeps } from "./context.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { inSession } from "./owner-only.js";
@@ -41,6 +42,12 @@ interface RecordedCommand {
 const PLAIN = /^[A-Za-z0-9._:-]{1,200}$/;
 
 const plain = (value: unknown): Part => ({ text: typeof value === "string" && PLAIN.test(value) ? value : undefined, known: false });
+/** The ids of a list argument, once each: as many whole ones as fit in a subject beside `other`, then how many more. */
+function plainIds(value: unknown, other?: Part): Part {
+  const ids = [...new Set<unknown>(Array.isArray(value) ? value : [value])].map((id) => plain(id).text);
+  const whole = ids.filter((id) => id !== undefined);
+  return { text: whole.length === ids.length ? idsThatFit(whole, MAX_SUBJECT - (other?.text === undefined ? 0 : other.text.length + 1)) : undefined, known: false };
+}
 /** As Klyro writes a ref: what was typed may be a URL with anything in its query. */
 const ref = (value: unknown): Part => ({ text: formatTicketRef(parseTicketRef(String(value))), known: true });
 /** A pull request, by its short form or its link. */
@@ -61,8 +68,17 @@ const NO_SUBJECT: RecordedCommand = {};
 const onRef: RecordedCommand = { subject: ({ args }) => [ref(args[0])] };
 const onRepo: RecordedCommand = { subject: ({ args }) => [repo(args[0])] };
 const onPlain: RecordedCommand = { subject: ({ args }) => [plain(args[0])] };
-/** A name of the secret store. Anything else typed there may be the value. */
-const onSecret: RecordedCommand = { subject: ({ args }) => [{ text: SECRET_NAME.test(String(args[0])) ? String(args[0]) : undefined, known: false }] };
+/** A name of the secret store or of an environment. Anything else typed there may be the value. */
+const storedName = (value: unknown): Part => ({ text: SECRET_NAME.test(String(value)) ? String(value) : undefined, known: false });
+const onName: RecordedCommand = { subject: ({ args }) => [storedName(args[0])] };
+/** What an environment is bound to: a track or a repo. */
+function trackOrRepo(value: unknown): Part {
+  try {
+    return ref(value);
+  } catch {
+    return repo(value);
+  }
+}
 const onSession: RecordedCommand = { subject: ({ args }) => [sessionOrIssue(args[0])] };
 const ticketOption = ({ options }: TypedCommand): readonly Part[] => (options.ticket === undefined ? [] : [ref(options.ticket)]);
 
@@ -94,15 +110,28 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "role prompt": onPlain,
   "runtime sign-in": onPlain,
   "finding add": onRepo,
-  "finding dismiss": onPlain,
-  "finding take": { subject: ({ args }) => [ref(args[0]), ...(Array.isArray(args[1]) ? args[1] : [args[1]]).map(plain)] },
+  "finding dismiss": { subject: ({ args }) => [plainIds(args[0])] },
+  "finding take": {
+    subject: ({ args }) => {
+      const ticket = ref(args[0]);
+      return [ticket, plainIds(args[1], ticket)];
+    },
+  },
   "finding release": onPlain,
-  "finding promote": { subject: ({ args, options }) => [plain(args[0]), ref(options.track)] },
+  "finding promote": {
+    subject: ({ args, options }) => {
+      const track = ref(options.track);
+      return [plainIds(args[0], track), track];
+    },
+  },
   remember: onRepo,
   forget: { subject: ({ args }) => [repo(args[0]), plain(args[1])] },
   "overlaps accept": { subject: ({ args }) => [ref(args[0]), ref(args[1])] },
   "linear key set": NO_SUBJECT,
   "linear key remove": NO_SUBJECT,
+  // No subject: an argument may be the key.
+  "linear connect": NO_SUBJECT,
+  "linear disconnect": NO_SUBJECT,
   "repo-trust ask": onRepo,
   "repo-trust revoke": onRepo,
   "friction add": NO_SUBJECT,
@@ -121,8 +150,13 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
     },
   },
   "passkey remove": NO_SUBJECT,
-  "secret set": onSecret,
-  "secret rm": onSecret,
+  "secret set": onName,
+  "secret rm": onName,
+  "secret rotate-key": NO_SUBJECT,
+  "env create": onName,
+  "env rm": { subject: ({ args }) => args.filter((arg) => arg !== undefined).map(storedName) },
+  "env bind": onRef,
+  "env unbind": { subject: ({ args }) => [trackOrRepo(args[0])] },
   "identity code": NO_SUBJECT,
   "identity reset": NO_SUBJECT,
   "identity clients revoke": onPlain,
@@ -190,7 +224,11 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "repo-trust list",
   "secret",
   "secret list",
+  "env",
+  "env list",
+  "env show",
   "linear key status",
+  "linear teams",
   // They write a report or a copy only.
   "brief checkout",
   "snapshot",

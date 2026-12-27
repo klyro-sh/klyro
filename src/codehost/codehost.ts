@@ -186,6 +186,14 @@ export interface FindingThread {
   readonly comments: readonly FindingComment[];
 }
 
+/** One review of a PR in `FindingThreadsRead`: login, Bot or not, the commit it is on, submittedAt. */
+export interface FindingReview {
+  readonly author: string;
+  readonly bot: boolean;
+  readonly commit: string;
+  readonly at: string;
+}
+
 /** What one read of a PR's review threads returns, for the held-finding check (src/pipeline/held-findings.ts). */
 export interface FindingThreadsRead {
   /** The PR author's login. */
@@ -193,11 +201,17 @@ export interface FindingThreadsRead {
   readonly headSha: string;
   /** The head commit's committer date, set by whoever made the commit; unset when the read did not give the head's own. */
   readonly headCommittedAt?: string;
-  /** CHANGES_REQUESTED reviews, newest last: login, Bot or not, the commit, submittedAt. */
-  readonly changesReviews: readonly { readonly author: string; readonly bot: boolean; readonly commit: string; readonly at: string }[];
+  /** CHANGES_REQUESTED reviews, newest last. */
+  readonly changesReviews: readonly FindingReview[];
+  /** CHANGES_REQUESTED and DISMISSED reviews (the last 50), newest last: who ever asked for changes, also where that was dismissed since. Unset when the host did not say. */
+  readonly changesOrDismissed?: readonly FindingReview[];
   readonly threads: readonly FindingThread[];
   /** The PR's conversation comments (its last 100), oldest first. */
   readonly comments: readonly FindingComment[];
+  /** Whether the PR has older conversation comments than `comments`; unset when the host did not say. */
+  readonly moreComments?: boolean;
+  /** Whether the host lets the signed-in account merge the PR past its branch rules; unset when the host did not say. */
+  readonly viewerMayBypassRules?: boolean;
 }
 
 /** How many comments of one thread `reviewThreads` gives: its first ones. */
@@ -482,8 +496,18 @@ export interface ChangeOrigin {
   readonly headSha: string;
   readonly baseRef: string;
   readonly defaultBranch: string;
+  readonly draft: boolean;
   /** It has the triage's mark (`marksFor(…).triage`), found ignoring case. */
   readonly triageMark: boolean;
+  /** The tickets of the host itself it closes on merge. Unset when not asked for, and when the host's answer lacks them: never read that as none. */
+  readonly closes?: ClosedTickets;
+}
+
+/** What a change closes on merge. `tickets` can be shorter than `count`: the host then named only some. */
+export interface ClosedTickets {
+  readonly tickets: readonly TicketRef[];
+  /** How many there are, by the host's own count. */
+  readonly count: number;
 }
 
 /** An open change from one branch, and who opened it. */
@@ -591,8 +615,14 @@ export interface CodeHost {
    */
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
-  /** Read fresh with one request; undefined when the host has no change with this number there, such as a ticket's. Fails when its answer lacks a part. */
-  changeOrigin(change: ChangeRef): Promise<ChangeOrigin | undefined>;
+  /**
+   * Read fresh with one request; undefined when the host has no change with this number there, such as a ticket's.
+   * Fails when its answer lacks a part. With `closes`, a second request reads what the change closes; only a part
+   * missing there leaves `closes` unset.
+   */
+  changeOrigin(change: ChangeRef, options?: { closes?: boolean }): Promise<ChangeOrigin | undefined>;
+  /** One change by its number, as `changesClosing` reads an open one: its checks, reviews and merge state in full, with checksApp also that App's check runs. */
+  changeInFull(change: ChangeRef, options?: { checksApp?: number | null }): Promise<LinkedPull>;
   /** Sets the triage's mark on the change, and touches no other. A mark the repo has is found ignoring case; a missing one is created. Fails when the host's answer does not show it. */
   markTriageChange(change: ChangeRef): Promise<void>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;

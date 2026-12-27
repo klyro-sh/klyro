@@ -33,9 +33,10 @@ const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform:
 
 /**
  * `klyro secret`: the owner stores, lists and removes the values of the
- * secret store. A value is typed at a prompt or piped, never an argument. So
- * each command takes any words and options and refuses them itself:
- * commander's own errors repeat what was typed, which may be the value.
+ * secret store, and rotates its key. A value is typed at a prompt or piped,
+ * never an argument. So each command takes any words and options and refuses
+ * them itself: commander's own errors repeat what was typed, which may be the
+ * value.
  */
 export function registerSecretCommands(program: Command, deps: ContextDeps, io: SecretIo): void {
   /** Registers an action that gets the words typed after the command, once no session runs it. */
@@ -54,9 +55,9 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     return name;
   };
 
-  const group = program.command("secret").description("Store, list and remove API keys, encrypted; no worker can use one yet");
+  const group = program.command("secret").description("Store, list and remove API keys, encrypted, and rotate the key that opens them; no worker can use one yet");
   act(group, () => {
-    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list` or `klyro secret rm <name>`; what was typed is not repeated here, since it may hold a value");
+    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>` or `klyro secret rotate-key`; what was typed is not repeated here, since it may hold a value");
   });
 
   act(
@@ -80,7 +81,27 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     if (!(await secretStore(deps, machine).delete(name))) throw new Refusal(`no secret is named ${name}; \`klyro secret list\` prints the names`);
     io.out(`Removed ${name}.\n`);
   });
+
+  act(group.command("rotate-key").description("Replace the key that opens the stored secrets; the secrets stay the same"), async (words, machine) => {
+    if (words.length > 0) throw new InvalidRequest("use `klyro secret rotate-key`, with nothing after it; what was typed is not repeated here, since it may hold a value");
+    const rotation = await secretStore(deps, machine).rotateKey();
+    if (rotation.state === "empty") throw new Refusal("No secrets are stored, so there is no key to rotate.");
+    // Neither of the two errors below is a refusal: the store was changed, so the activity log has a line for it.
+    if (rotation.state === "unconfirmed") throw new Error(UNCONFIRMED);
+    io.out("Rotated the key of the secret store. The secrets are the same.\n");
+    if (rotation.state === "old-key-left") {
+      throw new Error(`The old key is still in the keychain, as far as Klyro can tell, and it opens old copies of the store file. Remove it by hand: ${rotation.how}`);
+    }
+    io.out(OLD_COPIES);
+  });
 }
+
+const OLD_COPIES =
+  "A copy of the store file made before this cannot be opened any more. If the old key may have leaked, also replace each secret with `klyro secret set`: whoever has the key and an old copy can read the old values.\n";
+
+/** It names no command that removes a key: the one the owner would remove may be the only one that opens the store. */
+const UNCONFIRMED =
+  "Klyro could not make sure that the new key opens the secret store. It removed no key: do not remove one by hand. Run `klyro secret rotate-key` again. Once that works, `SPEC.md` says how to find a key that was left.";
 
 /** Standard input without the one line end after the value. */
 async function pipedValue(stdin: SecretInput): Promise<string> {

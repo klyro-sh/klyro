@@ -39,7 +39,7 @@ export const SETTINGS_VIEW: SettingsView = {
     timeZone: "UTC",
     awayHours: null,
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
-    worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
+    worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null }, allowPreviewRuntime: false },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
     runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
@@ -112,7 +112,6 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   unsigned("selfImprovement.triageStopAfter", "integer", "3", { min: 0, max: 30 }),
   signed("selfImprovement.fixes", "enum", '"issues"', { choices: ["issues", "prs"] }),
   signed("selfImprovement.repo", "string", '"klyro-sh/klyro"'),
-  signed("selfImprovement.track", "string", "null", { nullable: true }),
 ];
 
 /** The rows of Access at their defaults. */

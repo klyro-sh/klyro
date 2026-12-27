@@ -46,6 +46,16 @@ export async function writeFileAtomic(
   }
 }
 
+/** Flushes a file, or the names in a folder, to the disk. */
+export async function flushToDisk(path: string): Promise<void> {
+  const handle = await open(path, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 export function isNotFound(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 }

@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
@@ -6,10 +6,12 @@ import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
+import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
+import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -95,6 +97,8 @@ export interface ContextDeps {
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Lets tests reach a fake local model server. */
   readonly localFetch?: typeof fetch;
+  /** Lets tests reach a fake Linear, for `klyro linear` and doctor's Linear check. */
+  readonly linearFetch?: typeof fetch;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
   /** The folder a command runs in; tests pass their own. Defaults to the process's. */
@@ -103,6 +107,8 @@ export interface ContextDeps {
   readonly isTerminal?: () => boolean;
   /** The home folder the sessions' `~/` deny rules mean; tests pass their own. Defaults to `os.homedir()`. */
   readonly home?: string;
+  /** The store of the owner's API keys; tests pass a fake one. Defaults to the one on this machine. */
+  readonly secretStore?: SecretStore;
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
 }
@@ -215,17 +221,36 @@ export function settingsService(deps: Pick<ContextDeps, "paths" | "clock" | "plu
   });
 }
 
-/** The owner's Linear API key. Its tracks are read without the config's gates, so a broken config does not hide them. */
+/** The registered tracks, read without the config's gates, so a broken config does not hide them. */
+const registeredTracks = (paths: Pick<KlyroPaths, "configDir">) => async (): Promise<TicketRef[]> =>
+  (await new TrackRegistry(tracksFile(paths.configDir)).list()).map((entry) => entry.ref);
+
+/** The owner's Linear API key. */
 export function linearKeyService(deps: Pick<ContextDeps, "paths" | "clock" | "pluginDir">): LinearKey {
   return new LinearKey({
     paths: deps.paths,
-    tracks: async () => (await new TrackRegistry(tracksFile(deps.paths.configDir)).list()).map((entry) => entry.ref),
+    tracks: registeredTracks(deps.paths),
     settings: settingsService(deps),
   });
 }
 
-/** The store of the owner's API keys, on the machine the caller names. */
-export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine: Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">): SecretStore {
+/** Connects a Linear team and disconnects it. */
+export function linearConnection(deps: Pick<ContextDeps, "paths" | "clock" | "pluginDir" | "run" | "linearFetch">): LinearConnection {
+  return new LinearConnection({
+    paths: deps.paths,
+    run: deps.run,
+    tracks: registeredTracks(deps.paths),
+    settings: settingsService(deps),
+    linearFetch: deps.linearFetch,
+  });
+}
+
+/** Where the secret store is: the platform, the account's real home folder (never `$HOME`), and the temp folders a session can write. */
+export type StoreMachine = Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">;
+
+/** The store of the owner's API keys, on this machine unless the caller names another. */
+export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock" | "secretStore">, machine: StoreMachine = { platform: process.platform, home: userInfo().homedir }): SecretStore {
+  if (deps.secretStore !== undefined) return deps.secretStore;
   return secretStoreFor(
     createSecretStores({
       configDir: deps.paths.configDir,
@@ -239,6 +264,15 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
       writable: async () => (await loadConfig(deps.paths.configFile)).config.sessions.sandbox.writable,
     }),
   );
+}
+
+/** The owner's environments, checked against the Mac's passkey. */
+export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): EnvironmentStore {
+  return new EnvironmentStore({
+    configDir: deps.paths.configDir,
+    passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
+    clock: deps.clock ?? systemClock,
+  });
 }
 
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */
@@ -320,6 +354,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         // Health runs no git fetch; System > Updates shows whether the clone is current.
         checkFreshness: false,
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+        ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
       }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
@@ -651,6 +686,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
         await trackerFor(trackers, ref).comment(ref, body);
       },
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
+      origin: (pull, read) => codeHostFor(hosts, pull).changeOrigin(pull, read),
+      inFull: (pull) => codeHostFor(hosts, pull).changeInFull(pull, { checksApp: config.github.checksApp.id }),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
       findingThreads: (pull) => codeHostFor(hosts, pull).findingThreads(pull),
       comment: (pull, body) => codeHostFor(hosts, pull).commentOnChange(pull, body),
@@ -683,6 +720,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
+    triageRepo: config.selfImprovement.repo,
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });

@@ -82,6 +82,8 @@ const detailsOf = (name: string) =>
 /** The list items of a list by the id its aria-labelledby names, open or not. */
 const items = (labelledBy: string) => [...panel().querySelectorAll(`ul[aria-labelledby="${labelledBy}"] > li`)] as HTMLElement[];
 const texts = (labelledBy: string) => items(labelledBy).map((li) => li.querySelector("p")?.textContent);
+/** The rows of the findings, in their order. */
+const findings = () => [...sectionOf("Small problems noticed").querySelectorAll<HTMLElement>("li.improve-row")];
 const metaOf = (item: Element | undefined) => item?.querySelectorAll("p")[1]?.textContent;
 
 async function show(data: unknown) {
@@ -297,27 +299,39 @@ describe("What got in the way", () => {
   });
 });
 
-describe("Findings to promote", () => {
-  it("says how often and when each was seen, then where", async () => {
+describe("Small problems noticed", () => {
+  it("says how often each was seen when more than once, and its priority", async () => {
+    await show(view({ findings: [finding("N-1"), finding("N-2", { seen: 3 }), finding("N-3", { seen: 2, priority: "unrated" }), finding("N-4", { priority: "lowest" })] }));
+    expect(findings().map((li) => li.querySelector("p")?.textContent)).toEqual(["a stale comment (N-1)", "a stale comment (N-2)", "a stale comment (N-3)", "a stale comment (N-4)"]);
+    expect(findings().map(metaOf)).toEqual(["Low", "Seen 3 times · Low", "Seen 2 times · Not rated", "Lowest"]);
+    expect(sectionOf("Small problems noticed").textContent).not.toContain("Seen once");
+  });
+
+  it("holds the id, the place, the repo and the days under More, and nowhere else in the row", async () => {
     const days = { firstSeen: "2026-12-10T12:00:00.000Z", lastSeen: "2026-12-22T12:00:00.000Z" };
-    await show(view({ findings: [finding("N-1"), finding("N-2", { seen: 3, ...days }), finding("N-3", { seen: 2 })] }));
+    await show(view({ findings: [finding("N-2", { what: "a stale comment", ...days })] }));
     const tenth = new Date(days.firstSeen).toLocaleDateString(undefined, { day: "numeric", month: "long" });
-    expect(texts("improve-findings")).toEqual(["a stale comment (N-1)", "a stale comment (N-2)", "a stale comment (N-3)"]);
-    expect(items("improve-findings").map(metaOf)).toEqual([
-      "Seen once, today · N-1 · src/a.ts:12 · o/r · low",
-      `Seen 3 times, ${tenth} to yesterday · N-2 · src/a.ts:12 · o/r · low`,
-      "Seen 2 times, today · N-3 · src/a.ts:12 · o/r · low",
+    const more = detailsOf("More about N-2") as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    expect([...more.querySelectorAll("dl > div")].map((f) => [f.querySelector("dt")?.textContent, f.querySelector("dd")?.textContent])).toEqual([
+      ["Id", "N-2"],
+      ["Place", "src/a.ts:12"],
+      ["Repo", "o/r"],
+      ["First seen", tenth],
+      ["Last seen", "yesterday"],
     ]);
-    const times = [...(items("improve-findings")[1]?.querySelectorAll("time") ?? [])];
-    expect(times.map((t) => [t.getAttribute("datetime"), t.getAttribute("title")])).toEqual([
+    expect([...more.querySelectorAll("time")].map((t) => [t.getAttribute("datetime"), t.getAttribute("title")])).toEqual([
       [days.firstSeen, days.firstSeen],
       [days.lastSeen, days.lastSeen],
     ]);
+    const row = findings()[0] as HTMLElement;
+    more.remove();
+    expect(row.textContent).toBe("a stale commentLowMake a ticketDismiss");
   });
 
   it("says when there are none", async () => {
     await show(view());
-    expect(within(sectionOf("Findings to promote")).getByText("No open findings.")).toBeTruthy();
+    expect(within(sectionOf("Small problems noticed")).getByText("No open findings.")).toBeTruthy();
   });
 });
 
@@ -387,7 +401,7 @@ describe("the tab's details", () => {
     await show(full([entry("F-1"), handled("F-2")], RUNS));
     const summaries = [...document.querySelectorAll("summary")];
     const names = summaries.map((s) => s.getAttribute("aria-label") ?? s.textContent ?? "");
-    expect(names).toEqual(["More about F-1", "Handled entries (1)", "More about F-2", "Triage runs (1)", "Open the weekly scorecard", "Open the memory digest"]);
+    expect(names).toEqual(["More about F-1", "Handled entries (1)", "More about F-2", "Triage runs (1)", "More about N-1", "Open the weekly scorecard", "Open the memory digest"]);
     summaries.forEach((s, i) => expect(names[i]?.startsWith(s.textContent ?? "?")).toBe(true));
   });
 
@@ -424,7 +438,7 @@ it("shows what sessions wrote as text, never as HTML", async () => {
   // Text, age, workaround and cause, then the time, session, status and detail behind More; a handled one adds its outcome's detail.
   expect(count(items("improve-friction")[0])).toBe(8);
   expect(count(items("improve-handled")[0])).toBe(9);
-  // What, where, repo, and the repo again in the line about its missing track.
-  expect(count(items("improve-findings")[0])).toBe(4);
+  // What and the repo in the line about its missing track, then where and the repo behind More.
+  expect(count(findings()[0])).toBe(4);
   expect(count(detailsOf("Open the weekly scorecard"))).toBe(5);
 });

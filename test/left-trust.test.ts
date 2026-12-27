@@ -198,8 +198,9 @@ describe("leftTrustAt", () => {
 
 describe("SessionRegistry under its lock", () => {
   it("keeps both records when a put races a markLeftTrust", async () => {
-    const { registry, file } = await setup();
+    const { clock, registry, file } = await setup();
     await registry.put(record("a"));
+    clock.standStill();
     await Promise.all([registry.put(record("b")), registry.markLeftTrust("a", "2026-12-10T11:00:00.000Z", "2026-12-10T12:00:00.000Z")]);
     const saved = JSON.parse(await readFile(file, "utf8")) as { sessions: SessionRecord[] };
     expect(saved.sessions.map((r) => r.name).sort()).toEqual(["a", "b"]);

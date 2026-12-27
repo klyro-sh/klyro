@@ -1,7 +1,7 @@
 import { parseRepoName } from "../../../../src/github/refs.js";
 import { WORKSPACE } from "../../../../src/linear/refs.js";
 import { REPO_KEY } from "../../../../src/refs.js";
-import { CLOCK_TIME, isLocalAddress, isRepoName, LINEAR_PREFIX, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID, UUID } from "../../../../src/patterns.js";
+import { CLOCK_TIME, isLocalAddress, isRepoName, LINEAR_PREFIX, LOCAL_MODEL, REPO_NAME, RESERVED_KEYS, RUNTIME_ID, UUID } from "../../../../src/patterns.js";
 import type { RuntimeKind } from "../../../../src/runtimes/choices.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, runtimeSetting, settingHelp } from "../../../../src/web/shared-settings-help.js";
 
@@ -56,7 +56,6 @@ export function invalid(setting: string, value: string, { nullable = false, frac
   }
   if (setting === "memoryDigest.at") return invalidTime(value);
   if (setting === "selfImprovement.repo") return REPO_NAME.test(value) ? undefined : "Must be owner/repo.";
-  if (setting === "selfImprovement.track") return REPO_NUMBER.test(value) ? undefined : "Must be owner/repo#number, such as klyro-sh/klyro#14.";
   // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
   // A model is a name of at least one character: "" would be stored as an empty name, which the server refuses.
   if ((setting.endsWith(".model") || setting === "inbox.blindPickModel") && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {

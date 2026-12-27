@@ -248,6 +248,7 @@ describe("who may confirm a new device or client", () => {
     const w = await world();
     const [mac, phone] = [await w.add("local-browser"), await w.add("remote-browser")];
     const other = new IdentityStore(w.paths.stateDir, w.clock);
+    w.clock.standStill();
     expect(await Promise.all([w.settle(of(mac), mac.id), other.notices.settle(of(phone), async () => mac.id)])).toEqual([DONE, DONE]);
     expect((await w.settled()).sort()).toEqual([of(mac), of(phone)].sort());
   });
