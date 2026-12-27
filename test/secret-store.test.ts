@@ -303,6 +303,10 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
     await keychain.store(recipient, key);
     expect(await keychain.find(recipient)).toEqual({ state: "found", key });
     await keychain.remove(recipient);
+    // The command the owner gets for it names the same entry, in the same keychain.
+    const { args } = w.fake.calls.at(-1)!;
+    const byHand = keychain.removeCommand(recipient).split(" ").slice(1);
+    expect(byHand.map((word) => word.replace(/^~(?=\/)/, w.home))).toEqual(args);
     expect(await keychain.find(recipient)).toEqual({ state: "missing" });
     w.fake.answer = () => ({ code: 2 });
     await expect(keychain.remove(recipient)).rejects.toThrow("Unlock the keychain");

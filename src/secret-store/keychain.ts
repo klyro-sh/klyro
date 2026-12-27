@@ -74,8 +74,11 @@ export async function openKeychain(deps: KeychainDeps): Promise<Keychain> {
   return deps.platform === "darwin" ? loginKeychain(deps) : secretService(deps, await deps.secretTool());
 }
 
+/** The login keychain, below the account's home folder. */
+const LOGIN_KEYCHAIN = "Library/Keychains/login.keychain-db";
+
 async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain> {
-  const file = join(home, "Library", "Keychains", "login.keychain-db");
+  const file = join(home, LOGIN_KEYCHAIN);
   if (!(await stat(file).then((s) => s.isFile(), () => false))) {
     throw new Refusal("your login keychain (~/Library/Keychains/login.keychain-db) was not found, and Klyro keeps the key of its secret store only there; nothing was changed");
   }
@@ -100,7 +103,7 @@ async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain
       // The keychain may replace its file, so the folder's names count too.
       await flushToDisk(dirname(file));
     },
-    removeCommand: (recipient) => ["security", "delete-generic-password", ...entry(recipient), "~/Library/Keychains/login.keychain-db"].join(" "),
+    removeCommand: (recipient) => ["security", "delete-generic-password", ...entry(recipient), `~/${LOGIN_KEYCHAIN}`].join(" "),
     readCommand: (recipient) => [SECURITY, "find-generic-password", ...entry(recipient), "-w", quotedWord(file)].join(" "),
   };
 }
