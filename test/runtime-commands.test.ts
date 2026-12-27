@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { ActivityLog } from "../src/activity-log.js";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
@@ -9,18 +9,11 @@ import { RUNTIME_SIGN_IN_OWNER_ONLY } from "../src/owner-only.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
-import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { runtimeStatuses, statusLine } from "../src/runtimes/status.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 import { type FakeCall, FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 /** `klyro runtime list` and `klyro runtime sign-in` (klyro-sh/klyro#873). No runtime is installed: every program here is made up. */
-
-// The real Codex runtime; the tests of its sessions give it the one capability it lacks.
-vi.mock("../src/runtimes/codex/index.js", async (original) => {
-  const real = await original<typeof import("../src/runtimes/codex/index.js")>();
-  return { ...real, codexRuntime: vi.fn(real.codexRuntime) };
-});
 
 const EMAIL = "owner@example.com";
 const CODEX = { cx: { kind: "codex", command: "cx-cli" } };
@@ -146,7 +139,7 @@ describe("klyro runtime list", () => {
 
   it("says that a role's runtime is refused, whatever the verdict", async () => {
     const config = { ...ALL, sessions: { triage: { runtime: "cx" } } };
-    const REFUSED = "triage cannot run on runtime cx: it lacks pre-tool-hook";
+    const REFUSED = "triage cannot run on runtime cx: Codex CLI runs only worker sessions in Klyro";
     const ok = rowOf((await list({ config })).lines, "cx");
     expect(ok).toContain("  unusable  ");
     expect(ok).toContain(REFUSED);
@@ -170,17 +163,8 @@ describe("klyro runtime list", () => {
     expect(Object.keys(await kept())).toEqual(["cx"]);
   });
 
-  describe("with a worker on a Codex that lacks nothing", () => {
-    const made = vi.mocked(codexRuntime);
-    const real = made.getMockImplementation() ?? expect.fail("no real runtime");
-    beforeAll(() => {
-      made.mockImplementation((...args) => {
-        const runtime = real(...args);
-        return { ...runtime, capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
-      });
-      return () => void made.mockImplementation(real);
-    });
-    const config = { ...ALL, sessions: { worker: { runtime: "cx" } } };
+  describe("with a worker on Codex, the preview allowed", () => {
+    const config = { ...ALL, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
     const signSessionsIn = async () => {
       await mkdir(join(paths.stateDir, "codex-home"), { recursive: true });
       await writeFile(join(paths.stateDir, "codex-home", "auth.json"), "made up");
@@ -193,6 +177,13 @@ describe("klyro runtime list", () => {
       await signSessionsIn();
       const signedIn = rowOf((await list({ config, answers })).lines, "cx");
       for (const text of ["  ok  ", "  sign-in: not signed in  ", "sessions' sign-in: signed in"]) expect(signedIn).toContain(text);
+    });
+
+    it("is unusable while the preview is not allowed, and says which switch allows it", async () => {
+      await signSessionsIn();
+      const row = rowOf((await list({ config: { ...ALL, sessions: { worker: { runtime: "cx" } } } })).lines, "cx");
+      expect(row).toContain("  unusable  ");
+      expect(row).toContain("worker cannot run on runtime cx: it is a preview (no real Codex has run a worker or Klyro's hooks); sessions.worker.allowPreviewRuntime lets it run");
     });
 
     it("is unusable when it cannot tell whether they are signed in", async () => {

@@ -320,10 +320,15 @@ describe("closedFolders", () => {
 
 describe("the macOS Keychain's folder", () => {
   const KEYCHAINS = `${HOME}/Library/Keychains`;
-  const on = (platform: NodeJS.Platform, options: SessionProfileOptions = {}, over: Partial<SessionSettingsInput> = {}) => profile({ policy: policy(over), options: { platform, ...options } });
+  /** Klyro's policy without its own rule for the folder, so that only the profile can close it. */
+  const unnamed = (over: Partial<SessionSettingsInput> = {}): SecurityPolicy => {
+    const whole = policy(over);
+    return { ...whole, rules: (whole.rules ?? expect.fail("no rules")).filter((rule) => !("path" in rule && rule.path.includes("Keychains"))) };
+  };
+  const on = (platform: NodeJS.Platform, options: SessionProfileOptions = {}, over: Partial<SessionSettingsInput> = {}) => profile({ policy: unnamed(over), options: { platform, ...options } });
 
   it("is denied on macOS, though the policy does not name it, also when it is not there", () => {
-    expect(JSON.stringify(policy())).not.toContain("Keychains");
+    expect(JSON.stringify(unnamed())).not.toContain("Keychains");
     for (const missing of [[], [KEYCHAINS], [`${HOME}/Library`]]) expect(entry(on("darwin", { realpath: disk({}, missing) }).text, KEYCHAINS)).toBe("deny");
   });
 
@@ -342,8 +347,9 @@ describe("the macOS Keychain's folder", () => {
     expect(() => profile({ policy: { ...policy(), rules: [{ kind: "edit", path: "~/.npmrc" }] }, options: { platform: "darwin" } })).toThrow("the policy denies no path");
   });
 
-  it("has no entry on Linux", () => {
+  it("gets no entry on Linux but the one of a policy that names it", () => {
     expect(on("linux").text).not.toContain("Keychains");
+    expect(entry(profile().text, KEYCHAINS)).toBe("deny");
   });
 });
 
