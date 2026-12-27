@@ -1,18 +1,18 @@
 import { userInfo } from "node:os";
-import type { Readable } from "node:stream";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import type { ContextDeps } from "../context.js";
+import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
 import { refuseInSession, SECRET_OWNER_ONLY } from "../owner-only.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { createSecretStores, secretStoreFor } from "../secret-store/registry.js";
 import { checkSecretName, MAX_SECRET_LENGTH, type SecretStore } from "../secret-store/store.js";
+import { readUpTo } from "../stdin.js";
 
 /** Where a value is typed or piped. */
-export interface SecretInput extends Readable {
+export interface SecretInput extends TerminalInput {
   readonly isTTY?: boolean;
-  setRawMode?(on: boolean): unknown;
 }
 
 /** The parts of this machine `klyro secret` uses; tests pass their own. */
@@ -33,8 +33,6 @@ export interface SecretIo {
 }
 
 const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform: process.platform, home: userInfo().homedir });
-
-const STOPPED = "stopped; nothing was stored";
 
 /**
  * `klyro secret`: the owner stores, lists and removes the values of the
@@ -101,51 +99,24 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
   });
 }
 
-/** Standard input without the one line end after the value. It reads little more than the longest value: a longer text is refused anyway. */
+/** Standard input without the one line end after the value. */
 async function pipedValue(stdin: SecretInput): Promise<string> {
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of stdin) {
-    chunks.push(Buffer.from(chunk as Buffer | string));
-    length += (chunk as Buffer | string).length;
-    if (length > MAX_SECRET_LENGTH + 2) break;
-  }
+  // One byte more than the longest value and its line end, so that a text cut there is still refused.
+  const bytes = await readUpTo(stdin, MAX_SECRET_LENGTH + 3);
   // One character per byte, so a byte outside ASCII stays one the value's rule refuses.
-  return Buffer.concat(chunks).toString("latin1").replace(/\r?\n$/, "");
+  return bytes.toString("latin1").replace(/\r?\n$/, "");
 }
 
-/** Asks for the value in a terminal that shows nothing of it. Raw mode ends the echo, so the keys that edit or stop are handled here. */
-function typedValue(stdin: SecretInput, write: (text: string) => void, name: string): Promise<string> {
+/** Asks for the value in a terminal that shows nothing of it. */
+async function typedValue(stdin: SecretInput, write: (text: string) => void, name: string): Promise<string> {
   if (stdin.setRawMode === undefined) throw new Refusal("this terminal cannot hide what you type; pipe the value to standard input instead");
-  // Before the prompt, so that nothing typed early shows.
-  stdin.setRawMode(true);
-  write(`Value of ${name} (not shown): `);
-  return new Promise((resolve, reject) => {
-    let typed = "";
-    const end = (settle: () => void) => {
-      stdin.off("data", onData).off("end", onEnd).off("error", onError);
-      stdin.setRawMode?.(false);
-      stdin.pause();
-      write("\n");
-      settle();
-    };
-    const onEnd = () => end(() => reject(new Refusal(STOPPED)));
-    const onError = () => end(() => reject(new Refusal("the terminal could not be read; nothing was stored")));
-    const onData = (chunk: Buffer | string) => {
-      const text = Buffer.from(chunk as Buffer).toString("latin1");
-      for (const [at, key] of [...text].entries()) {
-        if (key === "\x03" || key === "\x04") return onEnd();
-        if (key === "\r" || key === "\n") {
-          // More after the line end is a pasted second line: kept, so that the value's rule refuses it.
-          const rest = text.slice(at).replace(/^\r?\n$|^\r$/, "");
-          return end(() => resolve(typed + rest));
-        }
-        if (key === "\x7f" || key === "\b") typed = typed.slice(0, -1);
-        else if (key === "\x15") typed = "";
-        else if (typed.length <= MAX_SECRET_LENGTH) typed += key;
-      }
-    };
-    stdin.on("data", onData).on("end", onEnd).on("error", onError);
-    stdin.resume();
-  });
+  let value: string | undefined;
+  try {
+    value = await askWithoutEcho(stdin, write, `Value of ${name} (not shown): `);
+  } catch {
+    // The error's own text is not repeated: it may hold what was typed.
+    throw new Refusal("the terminal could not be read; nothing was stored");
+  }
+  if (value === undefined) throw new Refusal("stopped; nothing was stored");
+  return value;
 }

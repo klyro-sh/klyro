@@ -453,7 +453,7 @@ describe("what klyro secret takes", () => {
         if (name !== "" && name !== "1a" && name !== "-a") expect(out).not.toContain(name);
       }
     }
-    for (const value of ["elevenchars", "x".repeat(8193), "two lines\nof a value", "tab\tin the value", " space at the start", "space at the end ", "not ascii: é, no", "two line ends\n\n", ""]) {
+    for (const value of ["elevenchars", "x".repeat(8193), "two lines\nof a value", "tab\tin the value", " space at the start", "space at the end ", "not ascii: é, no", "two line ends\n\n", `${"x".repeat(8192)}\r\nmore after the longest value`, ""]) {
       const { out, error } = await w.klyro(["set", "openai"], value);
       expect(error, value).toMatch(/^a secret's value is one line of 12 to 8192/);
       if (value !== "") expect(out).not.toContain(value.trim());
