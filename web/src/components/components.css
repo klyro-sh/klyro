@@ -200,8 +200,8 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 
 /* ListDetail: the item's column stays in view and scrolls inside itself, so its padding leaves room for a focus outline. */
 .k-list-detail { display: grid; grid-template-columns: minmax(0, 1fr); }
-.k-list-detail-detail { grid-template-columns: minmax(0, min(350px, 40%)) minmax(0, 1fr); }
-.k-list-detail-panel.k-list-detail-open { grid-template-columns: minmax(0, 1fr) minmax(0, min(390px, 45%)); gap: var(--space-6); }
+.k-list-detail-detail { grid-template-columns: minmax(0, max(min(350px, 40%), min(25%, 480px))) minmax(0, 1fr); }
+.k-list-detail-panel.k-list-detail-open { grid-template-columns: minmax(0, 1fr) minmax(0, max(min(390px, 45%), min(30%, 560px))); gap: var(--space-6); }
 .k-list-detail-detail > .k-list-detail-list { border-right: 1px solid var(--line); padding: 0 var(--space-5) 0 0; }
 .k-list-detail-item { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; overflow-wrap: anywhere; }
 .k-list-detail-detail > .k-list-detail-item { padding: var(--space-3) var(--space-7); }

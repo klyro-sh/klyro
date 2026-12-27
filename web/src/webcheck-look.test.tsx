@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks } from "../e2e/page-checks";
+import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, FILLED, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -511,6 +511,101 @@ describe("session-list's checks", () => {
     expect(lines(openRow({ tools, hovered: "#none" }))).toEqual(["#none no row that is not open is under the pointer"]);
     layOut("");
     expect(lines(openRow({ tools, hovered: "#b" }))).toEqual([".session-group .k-row none is open"]);
+  });
+});
+
+describe("wide's checks", () => {
+  // The window is 1920px wide and the sidebar 208px, so the view's content goes from 228 to 1900px.
+  const MAIN = "208,0,1712,900";
+  const FULL = "228,20,1672,800";
+  const page = ({ main = MAIN, padding = "20px", view = FULL, part = FULL, row = "228,60,1160,40", held = "setting-row" } = {}) =>
+    layOut(
+      `<div class="app"><header class="side" data-box="0,0,208,900"></header><main style="padding-left: 20px; padding-right: ${padding}" data-box="${main}">
+        <section class="view" data-box="${view}"><div data-box="${FULL}"><div class="k-tabpanel" data-box="${part}"><div class="${held}" data-box="${row}"></div></div></div></section>
+        <p hidden data-box="0,0,0,0"></p>
+      </main></div>`,
+    );
+  const found = (over: Partial<ViewWidth> = {}) => viewWidth({ held: HELD, expected: [".setting-row"], fills: true, parts: FILLED, ...over }).map((p) => `${p.selector} ${p.detail.split(":")[0]}`);
+
+  beforeEach(() => {
+    Element.prototype.checkVisibility = function (this: Element) {
+      return this.closest("[hidden]") === null;
+    };
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1920);
+    // A root of 14.5px, as the app's: --row-width is 1160px and --read-width 652.5px.
+    document.documentElement.style.cssText = "font-size: 14.5px; --read-width: 45rem; --row-width: 80rem";
+  });
+  afterEach(() => document.documentElement.removeAttribute("style"));
+
+  it("viewWidth passes a view from the sidebar to the window's edge with a held row", () => {
+    page();
+    expect(found()).toEqual([]);
+  });
+
+  it("viewWidth names a cap, a gap at the sidebar and an unequal padding", () => {
+    page({ main: "208,0,1200,900", view: "228,20,1160,800", part: FULL });
+    expect(found()).toEqual([".app > main end"]);
+    page({ main: "220,0,1700,900", view: "240,20,1660,800" });
+    expect(found()).toEqual([".app > main start"]);
+    page({ padding: "40px", view: "228,20,1652,800" });
+    expect(found()).toEqual([".app > main padding"]);
+  });
+
+  it("viewWidth names a view and an inner part narrower than what they stand in, but where they may be", () => {
+    page({ view: "228,20,580,800" });
+    expect(found()).toEqual(["section.view fill"]);
+    expect(found({ fills: false })).toEqual([]);
+    page({ part: "228,20,1160,800" });
+    expect(found()).toEqual([".k-tabpanel fill"]);
+    expect(found({ parts: [] })).toEqual([]);
+  });
+
+  it("viewWidth names a held element that is too wide, by its own token, and one that is missing", () => {
+    page({ row: "228,60,1161,40" });
+    expect(found()).toEqual([".setting-row held"]);
+    page({ held: "inbox-need", row: "228,60,652,40" });
+    expect(found({ expected: [".inbox-need"] })).toEqual([]);
+    page({ held: "inbox-need", row: "228,60,660,40" });
+    expect(found({ expected: [".inbox-need"] })).toEqual([".inbox-need held"]);
+    page();
+    expect(found({ expected: [".health-row"] })).toEqual([".health-row expected"]);
+  });
+
+  it("viewWidth names a token that is not there, a page with no view, and one with no sidebar", () => {
+    page();
+    document.documentElement.style.removeProperty("--row-width");
+    expect(viewWidth({ held: HELD, expected: [], fills: true, parts: FILLED })).toEqual([{ selector: ":root", detail: '--row-width is "", not a width in rem' }]);
+    document.documentElement.style.setProperty("--row-width", "80rem");
+    document.querySelector(".view")?.setAttribute("hidden", "");
+    expect(found({ expected: [] })).toEqual([".app > main view"]);
+    document.querySelector(".side")?.remove();
+    expect(found()).toEqual([".app > .side missing"]);
+  });
+
+  it("trackToolsLine passes two parts on one line, and names two lines and a page with nothing to compare", () => {
+    const tools = (second: string) => layOut(`<div class="now-track-tools"><a data-box="0,0,100,24">Open terminal</a><span data-box="${second}">Options</span></div><div class="now-track-tools"><span data-box="0,90,60,24">Options</span></div>`);
+    tools("108,1,60,22");
+    expect(trackToolsLine()).toEqual([]);
+    tools("0,32,60,22");
+    expect(trackToolsLine().map((p) => p.detail)).toEqual(["its parts stand on two lines"]);
+    tools("0,0,0,0");
+    expect(trackToolsLine().map((p) => p.detail)).toEqual(["no track has two parts"]);
+  });
+
+  it("viewWidth takes a part in the nearest place it names, as the terminal in its column, and names a narrower and a missing one", () => {
+    const terminal = { expected: [".terminal-screen"], parts: [{ part: ".terminal-screen", within: ".k-list-detail-item" }] };
+    const session = (box: string, column = "k-list-detail-item") => {
+      page();
+      document.querySelector(".k-tabpanel")?.insertAdjacentHTML("beforeend", `<div class="${column}" style="padding-left: 20px; padding-right: 20px" data-box="600,0,1000,800"><div><div class="terminal-screen" data-box="${box}"></div></div></div>`);
+    };
+    session("620,0,960,700");
+    expect(found(terminal)).toEqual([]);
+    session("620,0,800,700");
+    expect(found(terminal)).toEqual([".terminal-screen fill"]);
+    session("620,0,960,700", "other");
+    expect(found(terminal)).toEqual([".terminal-screen fill"]);
+    page();
+    expect(found(terminal)).toEqual([".terminal-screen expected"]);
   });
 });
 

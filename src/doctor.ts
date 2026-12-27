@@ -27,7 +27,7 @@ import { rateLimitedUntil } from "./github/tracker.js";
 import { linearSetup, mappedRepo } from "./linear/config.js";
 import { checkLinear } from "./linear/doctor.js";
 import { type Env, type KlyroPaths, passkeyFile, remoteKeysFile } from "./paths.js";
-import { JOBS } from "./install.js";
+import { wantedJobs } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { resolveUpdateTarget } from "./release.js";
@@ -174,7 +174,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
         env: deps.env,
         ...(deps.home !== undefined ? { home: deps.home } : {}),
       });
-      const statuses = await Promise.all(JOBS.map((job) => scheduler.status(job.name)));
+      const statuses = await Promise.all(wantedJobs(runtimeConfig.sessions.network.egressProxy).map((job) => scheduler.status(job.name)));
       const missing = statuses.filter((s) => !s.installed || !s.loaded).map((s) => s.name);
       const failing = statuses.filter((s) => s.lastExitCode !== undefined && s.lastExitCode !== 0);
       const warnings: string[] = [];

@@ -103,6 +103,8 @@ describe("design tokens", async () => {
     "--control-height": "40px",
     "--side-width": "208px",
     "--side-link-height": "38px",
+    "--read-width": "45rem",
+    "--row-width": "80rem",
     "--safe-bottom": "env(safe-area-inset-bottom, 0px)",
     "--safe-left": "env(safe-area-inset-left, 0px)",
     "--safe-right": "env(safe-area-inset-right, 0px)",
@@ -859,10 +861,10 @@ describe("the navigation", async () => {
     expect(declsFor(wide, ".side nav a:not(.side-foot) + .side-foot")).toEqual({ "margin-top": "auto" });
   });
 
-  it("gives the sign-in screen and the view one width, and the phone's view none", () => {
-    expect(styles.match(/max-width: 1200px/g)).toHaveLength(1);
-    expect(declsFor(wide, ".app > main")["max-width"]).toBe(declsFor(wide, ".shell")["max-width"]);
-    expect(declsFor(phone, ".app > main")["max-width"]).toBe("none");
+  it("caps the sign-in screen's width, and never the view's", () => {
+    expect(declsFor(wide, ".shell")["max-width"]).toBe("1200px");
+    expect(styles.match(/1200px/g)).toHaveLength(1);
+    for (const css of [wide, phone]) expect(["none", undefined]).toContain(declsFor(css, ".app > main")["max-width"]);
   });
 
   it("changes a link under the pointer, but never the current place", () => {
@@ -880,6 +882,45 @@ describe("the navigation", async () => {
     const used = rules(styles).filter((r) => r.selectors.some((s) => s.startsWith(".side"))).flatMap((r) => ["color", "background", "border-color", "border-top", "outline"].map((p) => r.decls[p])).filter((v) => v !== undefined);
     expect(used.length).toBeGreaterThan(8);
     expect(used.filter((v) => v !== "transparent" && !/var\(--side[\w-]*\)$/.test(v))).toEqual([]);
+  });
+});
+
+describe("the width tokens", () => {
+  /** Each selector a token holds, by the file under web/src/views/ that sets it. */
+  const ROWS: Record<string, readonly string[]> = {
+    "settings/settings.css": [".setting-row", ".setting-bar", "form.setting-form", ".setting-prompt", ".setting-history", ".setting-note"],
+    "health.css": [".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner"],
+    "improve.css": [".improve-row"],
+    "memory.css": [".memory-item", ".memory-filters"],
+    "updates.css": [".updates-list"],
+  };
+  const ITEMS = [".inbox-decision", ".inbox-need"];
+
+  it.each(Object.entries(ROWS))("hold the rows, forms and long texts of %s to --row-width", async (file, selectors) => {
+    const css = await readFile(join(WEB_SRC, "views", file), "utf8");
+    for (const selector of selectors) expect(declsFor(css, selector)["max-width"], selector).toBe("var(--row-width)");
+  });
+
+  it("leave a field in Settings its own width, where a longer value shows that it is cut", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
+    expect(declsFor(css, ".settings-body input")).toEqual({ "text-overflow": "ellipsis" });
+  });
+
+  it("hold an open item in the Inbox to --read-width, but not on a phone", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "inbox.css"), "utf8");
+    const wide = mediaBody(css, "min-width: 721px");
+    for (const selector of ITEMS) {
+      expect(declsFor(wide, selector)["max-width"], selector).toBe("var(--read-width)");
+      expect(declsFor(css.replace(wide, ""), selector)["max-width"], selector).toBeUndefined();
+    }
+  });
+
+  it("hold what the browser check measures", async () => {
+    // Loaded as test/webcheck.test.ts loads it: its siblings' .ts suffixes are not for the root tsconfig.
+    const { HELD } = (await import("../web/e2e/page-checks" + ".ts")) as { HELD: Readonly<Record<string, readonly string[]>> };
+    expect(Object.keys(HELD).sort()).toEqual(["--read-width", "--row-width"]);
+    expect([...(HELD["--read-width"] ?? [])].sort()).toEqual([...ITEMS].sort());
+    expect([...(HELD["--row-width"] ?? [])].sort()).toEqual(Object.values(ROWS).flat().sort());
   });
 });
 

@@ -311,8 +311,10 @@ export class SessionRestore {
     }
     // 5. The record against what Klyro would start now.
     let check;
+    let current;
     try {
-      check = checkLaunchRecord(launch, record, await sessions.launchCurrent(record));
+      current = await sessions.launchCurrent(record);
+      check = checkLaunchRecord(launch, record, current);
     } catch (error) {
       return fail((error as Error).message);
     }
@@ -339,6 +341,7 @@ export class SessionRestore {
         cwd: launch.cwd,
         env: { ...launch.env },
         prompt: RESTORE_PROMPT[role],
+        ...(current.egress !== undefined ? { egress: current.egress } : {}),
       },
     };
   }

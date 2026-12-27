@@ -238,6 +238,12 @@ export const configSchema = z.strictObject({
         .strictObject({
           /** More hosts a worker's sandboxed commands may reach, beside GitHub and the package registries; `*.example.com` covers subdomains. */
           allow: z.array(z.string().regex(HOST_ENTRY, "must be a host such as example.com or *.example.com")).default([]),
+          /**
+           * Send the network of a worker's sandboxed commands through Klyro's own
+           * egress proxy (src/egress), which allows the same hosts. `klyro install`
+           * runs it as a job while this is on.
+           */
+          egressProxy: z.boolean().default(false),
         })
         .prefault({}),
     })

@@ -41,6 +41,9 @@
 .health-fix-next > p { margin: 0; }
 .health-fix-link { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
 
+/* The button, the count or the time stays near its text; the line between two rows is the list's, and goes on. */
+.health-row, .health-group > summary, .health-fix summary, .health-needs .k-banner { max-width: var(--row-width); }
+
 @media (max-width: 720px) {
   /* Two classes, since styles.css loads later and .head-tools would win. */
   .head-tools.health-tools { flex-direction: column; align-items: stretch; width: 100%; }

@@ -22,13 +22,14 @@ describe("settings areas", () => {
     expect(areaOf("sessions.agentRuntimes.klyro-code-reviewer")).toBe("roles");
   });
 
-  it("holds exactly the twenty signed keys of Safety", () => {
+  it("holds exactly the twenty-one signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
       "sessions.sandbox.enabled",
       "sessions.sandbox.whenUnavailable",
       "sessions.sandbox.writable",
       "sessions.network.allow",
+      "sessions.network.egressProxy",
       "runtimes.claude-code.plugin",
       "runtimes.claude-code.permissionMode",
       "runtimes.claude-code.command",
