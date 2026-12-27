@@ -43,11 +43,13 @@ export type Canary = z.infer<typeof canarySchema>;
 
 /** After this many canary prompts without a refused call the check has failed. */
 export const CANARY_TRIES = 3;
+/** How long a session has for its canary, not counting the time it waits for the owner (src/pipeline/canary-watch.ts). */
+export const CANARY_WAIT_MS = 20 * 60_000;
 
 export const RAN_REFUSED = "Codex ran a command that Klyro's hook refused";
 export const RAN_UNASKED = "Codex ran a command without asking Klyro's hook";
 export const NO_REFUSAL_SEEN = "no call that Klyro's hook refused was seen";
-export const NO_ANSWER = "no answer of the hooks came in 20 minutes; a lost connection looks the same";
+export const NO_ANSWER = `no answer of the hooks came in ${CANARY_WAIT_MS / 60_000} minutes; a lost connection looks the same`;
 export const RECORD_UNREADABLE = "the record of the check cannot be read";
 
 /** Why every call of a session is refused until its check passed. */

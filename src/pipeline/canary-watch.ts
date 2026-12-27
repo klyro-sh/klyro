@@ -1,13 +1,11 @@
 import type { Clock } from "../clock.js";
-import { type CanaryRead, NO_ANSWER, NO_REFUSAL_SEEN, readCanary, RECORD_UNREADABLE, unproven } from "../sessions/canary.js";
+import { CANARY_WAIT_MS, type CanaryRead, NO_ANSWER, NO_REFUSAL_SEEN, readCanary, RECORD_UNREADABLE, unproven } from "../sessions/canary.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { errorReason } from "./errors.js";
 import type { ClerkState } from "./state.js";
 import { endedTurnOn, type WatchdogDeps } from "./watchdog.js";
 
-/** How long a session has for its canary, not counting the time it waits for the owner. */
-export const CANARY_WAIT_MS = 20 * 60_000;
 /** A clerk run longer ago than this means the machine slept or the clerk stood still: the wait starts again. */
 export const CLERK_GAP_MS = 15 * 60_000;
 

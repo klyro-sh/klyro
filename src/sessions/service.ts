@@ -1048,6 +1048,8 @@ export class SessionService {
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };
       }
+      // Before the kill, so that a record that cannot be written leaves the old process as it is. Until the kill that
+      // process is held by the new record: its calls are refused, which is the safe side, and a turn that ends then gets the canary prompt.
       try {
         first = await this.firstPromptAgain(record, start, runtime);
       } catch (error) {
@@ -1164,6 +1166,8 @@ export class SessionService {
 
   /** `firstPrompt` of a session that starts again. A worker whose last check did not pass never got its task, so that is held again, not the restore's prompt. */
   private async firstPromptAgain(record: SessionRecord, start: ResumeStart, runtime: KnownRuntime): Promise<FirstPrompt> {
+    // No other role is ever checked, so a record in its folder says nothing about its prompt.
+    if (record.role !== "worker") return this.firstPrompt(record, start.cwd, start.prompt, runtime);
     const before = await readCanary(this.deps.stateDir, record.name);
     let { prompt } = start;
     if (before.kind === "unreadable") prompt = workerPrompt(record.ref, record.worktree?.branch ?? "", runtime);

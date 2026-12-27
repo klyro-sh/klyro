@@ -1113,6 +1113,15 @@ describe("restore: the check of the hooks", () => {
     expect(w.tmux.started[0]?.command.join(" ")).not.toContain(held(w.first));
   });
 
+  it("leaves a manager's prompt as it is, whatever record lies in its folder", async () => {
+    const w = await world();
+    const { name } = await w.gone("manager");
+    await writeFile(canaryRecordFile(w.stateDir, name), "{");
+    await w.restore().run({ dryRun: false });
+    expect(w.tmux.started[0]?.command.at(-1)).toBe(RESTORE_PROMPT.manager);
+    await expect(stat(canaryRecordFile(w.stateDir, name))).rejects.toThrow("ENOENT");
+  });
+
   it("starts nothing when the record cannot be written", async () => {
     const w = await setUp();
     await rm(w.file);
