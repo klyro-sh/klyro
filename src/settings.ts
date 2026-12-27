@@ -12,8 +12,8 @@ import { configRuntimeOf, helperAgentChoices, sessionRoleRuntime } from "./runti
 import { DEFAULT_RUNTIME_ID } from "./runtimes/types.js";
 import type { SwitchName, TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { actionCommand } from "./web/shared-actions.js";
-import type { LoggedChange, SettingsHistoryEntry, SettingsHistoryView } from "./web/shared-admin.js";
-import { changeCommand, configCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
+import { configCommand, type LoggedChange, type SettingsHistoryEntry, type SettingsHistoryView } from "./web/shared-admin.js";
+import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
   readonly configFile: string;
@@ -72,7 +72,7 @@ export class SettingsService {
       return { config: next, change: configChange(key, old, next) };
     });
     // The CLI accepts any key; the command is logged as typed.
-    const command = configCommand(key, value);
+    const command = changeCommand({ kind: "config", key: key as never, value });
     await this.log(by, command, { change });
     const id = runtimeOfKey(key);
     if (id !== undefined && !hasRuntime(config, id)) return { value: undefined, command, removed: true };

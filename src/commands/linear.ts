@@ -120,7 +120,7 @@ export function registerLinearCommands(program: Command, deps: ContextDeps, io: 
       const service = linearConnection(deps);
       const plan = await service.prepareDisconnect();
       if (!plan.changes) return print("The tracker is github already; nothing was changed. The team mapping and the key stay.");
-      if (options.yes !== true && plan.stops?.length !== 0) {
+      if (options.yes !== true && mayStop(plan.stops)) {
         await askFirst(io, stoppedTracks(plan.stops), { question: "Disconnect Linear?", withYes: "disconnect", no: "Linear stays connected; nothing was changed." });
       }
       warn(await service.disconnect(plan, "cli"));
@@ -130,10 +130,13 @@ export function registerLinearCommands(program: Command, deps: ContextDeps, io: 
 
 /** What to ask the owner about before `connect` saves; undefined when the save replaces and stops nothing. */
 function connectStops({ providers: { linear: saved }, replaces, stops }: ConnectPlan): string | undefined {
-  if (!replaces && stops?.length === 0) return undefined;
+  if (!replaces && !mayStop(stops)) return undefined;
   const replaced = replaces && saved !== null ? `This replaces the saved mapping: workspace ${saved.workspace}, team ${saved.prefix} (${saved.team}), repo ${saved.repo}. ` : "";
   return `${replaced}${stoppedTracks(stops)}`;
 }
+
+/** Whether a save stops a track, or may: the tracks could not be read. */
+const mayStop = (stops: readonly string[] | null): boolean => stops === null || stops.length > 0;
 
 function stoppedTracks(stops: readonly string[] | null): string {
   if (stops === null) return "The registered tracks cannot be read, so Linear tracks may be among those that stop.";
