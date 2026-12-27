@@ -9214,6 +9214,9 @@
           "to": {
             "type": "string"
           },
+          "tag": {
+            "type": "string"
+          },
           "message": {
             "type": "string"
           }
@@ -9229,6 +9232,37 @@
       "UpdatesView": {
         "type": "object",
         "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "branch",
+              "release"
+            ]
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "tag": {
+                "type": "string"
+              },
+              "principal": {
+                "type": "string"
+              },
+              "fingerprint": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit"
+            ],
+            "additionalProperties": false
+          },
+          "none": {
+            "type": "string"
+          },
           "commit": {
             "type": "string"
           },
@@ -9273,6 +9307,27 @@
           "fetchFailed": {
             "type": "boolean"
           },
+          "fetchProblem": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "offline",
+                  "rejected-tag",
+                  "other"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "message"
+            ],
+            "additionalProperties": false
+          },
           "log": {
             "type": "array",
             "items": {
@@ -9284,6 +9339,7 @@
           }
         },
         "required": [
+          "channel",
           "behind",
           "available",
           "installed",

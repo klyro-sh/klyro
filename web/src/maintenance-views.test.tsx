@@ -186,6 +186,57 @@ describe("Updates on the shared components", () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
+  describe("on the channel release", () => {
+    const release: UpdatesView = {
+      ...updates,
+      channel: "release",
+      target: { commit: other, tag: "v0.2.0", principal: "owner@example.com", fingerprint: "SHA256:abc" },
+    };
+    const { target: _target, ...bare } = release;
+    const main = () => document.querySelector("main")?.textContent ?? "";
+
+    it("names the waiting release, its signer and what it follows", async () => {
+      await open(release);
+      expect([state(), buttons()]).toEqual(["v0.2.0 is ready", ["Update", "Check now"]]);
+      expect(versionLine()).toContain("follows signed releases");
+      expect(main()).toContain("Release v0.2.0 (bbbbbbb), signed by owner@example.com with SHA256:abc");
+      expect(screen.getByRole("list", { name: "What an update brings" })).toBeTruthy();
+    });
+
+    it("says that no newer release is signed, which is no alert", async () => {
+      at("/system?tab=updates");
+      routes["GET /api/updates"] = ok({ ...bare, behind: 0, available: [], none: "no signed release newer than aaaaaaa; wait for the next one" });
+      render(<App />);
+      expect(await screen.findByText("No signed release newer than aaaaaaa; wait for the next one")).toBeTruthy();
+      expect([state(), buttons()]).toEqual(["Klyro is up to date", ["Check now"]]);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it.each([
+      ["offline", "could not fetch release tags: fatal: no host", "Could not reach origin/main: could not fetch release tags: fatal: no host. This page goes by the release tags the clone already has."],
+      ["other", "could not fetch release tags: fatal: denied", "The check failed: could not fetch release tags: fatal: denied. This page goes by the release tags the clone already has."],
+    ] as const)("keeps why a check could not fetch after the view reloads: %s", async (kind, message, says) => {
+      const read = await open(release);
+      const before = read.mock.calls.length;
+      answers("/api/updates/check", { ...release, fetchFailed: true, fetchProblem: { kind, message } });
+      await act(async () => fireEvent.click(checkNow()));
+      expect(read.mock.calls.length).toBeGreaterThan(before);
+      expect(screen.getByRole("alert").textContent).toContain(says);
+      // The next check that works takes it away.
+      answers("/api/updates/check", release);
+      await act(async () => fireEvent.click(checkNow()));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("shows a rejected tag once, as what blocks the update", async () => {
+      const blocked = "the tag v0.2.0 in this clone differs from the remote's";
+      await open({ channel: "release", behind: 0, available: [], blocked });
+      answers("/api/updates/check", { ...bare, behind: 0, available: [], blocked, fetchFailed: true, fetchProblem: { kind: "rejected-tag", message: "rejected" } });
+      await act(async () => fireEvent.click(checkNow()));
+      expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([expect.stringContaining(`Cannot update from here: ${blocked}.`)]);
+    });
+  });
+
   it("disables each button while a request runs", async () => {
     vi.stubGlobal("confirm", () => true);
     routes["POST /api/updates/run"] = () => new Promise(() => {});

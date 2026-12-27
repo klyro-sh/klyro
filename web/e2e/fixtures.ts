@@ -588,7 +588,8 @@ const change = (n: number, text: string) =>
   ({ type: "change", text, file: `changes/${n === 1 ? TOKEN : "short"}.md`, commit: `${n}`.repeat(40), date: AT, pr: 200 + n, prUrl: `https://github.com/klyro-sh/klyro/pull/${200 + n}` }) as const;
 
 export const updates = {
-  channel: "branch",
+  channel: "release",
+  target: { commit: "b".repeat(40), tag: "v1.12.0", principal: "owner@example.com", fingerprint: `SHA256:${"a1B2".repeat(11).slice(0, 43)}` },
   commit: "a".repeat(40),
   built: "a".repeat(40),
   upstream: "origin/main",
