@@ -2,7 +2,7 @@
 
 For the owner. A release is a tag `vX.Y.Z` on `main`, signed with an SSH key that [`.github/allowed_signers`](../.github/allowed_signers) lists. Nobody else can make one, and no session or job does it for you.
 
-`klyro update` still follows the branch the clone tracks. Moving only to signed releases becomes its default in a later change; until then, a release tag changes nothing for an install.
+An install that set `updates.channel` to `release` moves only to these releases: a tag you push reaches it at its next check. Every other install still follows the branch its clone tracks, where a release tag changes nothing. Following releases becomes the default in a later change.
 
 ## Choose the commit and the version
 
@@ -110,7 +110,26 @@ An install checks a release with the file of the version it runs. So the release
   2. The second removes the old key. Sign its release with the new key.
 
   An install that skipped the first release does not know the new key and refuses the second, so leave time between the two.
+  An install that did skip it catches up by hand, as "An install that skipped a release" says.
 - **Remove a signer:** merge the pull request without the line, then cut a release signed by a key that stays. An install trusts the removed key until it moves to that release. If the key was stolen, release at once.
+
+### An install that skipped a release
+
+Such an install says that the newest release is signed by a key that its list lacks. It moves to the release that brought the key first, which a key it already trusts signed. In the clone, with `v1.2.3` as that release:
+
+```bash
+git fetch origin main
+git fetch origin refs/tags/v1.2.3:refs/tags/v1.2.3
+signers="$(mktemp)"
+git show HEAD:.github/allowed_signers > "$signers"
+git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.2.3    # must say: Good "git" signature
+rm "$signers"
+git merge --ff-only 'v1.2.3^{commit}'
+./zuke smoke
+klyro install    # only if its jobs are scheduled
+```
+
+If `verify-tag` does not accept the tag, stop: compare the key's fingerprint with its holder first. After this, `klyro update` accepts the newest release. The same steps help an install whose own list cannot be used.
 
 ### When no trusted key can sign any more
 
