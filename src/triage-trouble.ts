@@ -22,8 +22,10 @@ export const TROUBLE_MS = 24 * 60 * 60_000;
 /** The state of these items in `escalated` of clerk.json. */
 export const TRIAGE_STUCK = "triage-stuck";
 const KEY_PREFIX = `${TRIAGE_STUCK}:`;
-/** The item about the file itself. */
-const RECORD_KEY = `${KEY_PREFIX}record`;
+
+/** The key of a pull request's entry in `escalated`, which is its Inbox item's id too; with none, of the item about the file itself. */
+export const triageStuckKey = (change?: ChangeRef): string => `${KEY_PREFIX}${change === undefined ? "record" : formatChangeRef(change).toLowerCase()}`;
+const RECORD_KEY = triageStuckKey();
 
 /** Whether an entry of `escalated` is one of these items, which stay until the triage's pull requests were followed. */
 export const isTriageStuckKey = (key: string): boolean => key.startsWith(KEY_PREFIX);
@@ -149,7 +151,7 @@ export class TriageTrouble {
     for (const { change, head, causes, raisedAt } of this.entries) {
       const since = oldest({ causes });
       if (raisedAt === undefined || since === undefined) continue;
-      const key = `${KEY_PREFIX}${change.toLowerCase()}`;
+      const key = triageStuckKey(parseChangeRef(change));
       const words = CAUSES.filter((cause) => causes[cause] !== undefined).map((cause) => CAUSE_WORDS[cause]);
       const text = `${change} of the triage has stood still on ${head.slice(0, 7)} for over a day: ${words.join("; ")}. Fix it, close it, or tell the triage what to do.`;
       state.escalated[key] = { track: change, session, state: TRIAGE_STUCK, since, at: Date.parse(raisedAt), text };

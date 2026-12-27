@@ -6,7 +6,7 @@ import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type 
 import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
-import { TRIAGE_STUCK } from "../triage-trouble.js";
+import { triageStuckKey } from "../triage-trouble.js";
 import { type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from "./shared.js";
 
 /**
@@ -76,7 +76,7 @@ export class NeedNames {
   stuckTriage(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
     const pr = pull === undefined ? undefined : formatChangeRef(pull);
     return {
-      id: `${TRIAGE_STUCK}:${pr?.toLowerCase() ?? "record"}`,
+      id: triageStuckKey(pull),
       label: "Triage",
       title: pr === undefined ? "Klyro cannot watch the triage's pull requests" : `The triage is stuck on ${shown(shortRef(pr))}`,
       ...sinceField(e.since),
