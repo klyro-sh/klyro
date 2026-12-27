@@ -1297,7 +1297,7 @@ describe("an open item", () => {
     await click(within(send).getByRole("button", { name: "Cancel" }));
     await click(inDetail().getByRole("button", { name: "Peek" }));
     await wait(300);
-    expect(screen.getByRole("dialog", { name: "Peek at klyro-manager-o-r-1" }).textContent).toContain("klyro session peek klyro-manager-o-r-1 --lines 40");
+    expect(screen.getByRole("dialog", { name: "The last lines of klyro-manager-o-r-1" }).textContent).toContain("klyro session peek klyro-manager-o-r-1 --lines 40");
     expect(posts().map((c) => [c.path, c.body])).toEqual([["/api/sessions/peek", { session: "klyro-manager-o-r-1", lines: 40 }]]);
   });
 

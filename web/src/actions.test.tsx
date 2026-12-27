@@ -6,6 +6,7 @@ import type { NowView, SessionRow } from "../../src/web/shared";
 import { App } from "./App";
 import { options } from "./test-board";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
+import { choose, chosen } from "./test-select";
 
 interface Call {
   readonly method: string;
@@ -159,8 +160,8 @@ describe("owner actions on the Board", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Change" }));
     const dialog = screen.getByRole("dialog");
     // The choice starts at the ticket's own status.
-    expect((within(dialog).getByLabelText("Status") as HTMLSelectElement).value).toBe("ready");
-    fireEvent.change(within(dialog).getByLabelText("Status"), { target: { value: "held" } });
+    expect(chosen(within(dialog).getByLabelText("Status"))).toBe("ready");
+    choose(within(dialog).getByLabelText("Status"), "held");
     expect(within(dialog).getByText("klyro ticket status o/r#2 held")).toBeTruthy();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Set status" })));
     expect(posted("/api/tickets/status")).toEqual({ issue: "o/r#2", status: "held" });
@@ -511,25 +512,25 @@ describe("decisions", () => {
 });
 
 describe("sessions", () => {
-  it("peeks at a session at once, and stops a worker keeping its worktree", async () => {
+  it("shows an ended session's last lines at once, and stops a worker keeping its worktree", async () => {
     at("/sessions");
-    routes["GET /api/sessions"] = { sessions: [worker] };
+    routes["GET /api/sessions"] = { sessions: [{ ...worker, state: "exited" }] };
     routes["POST /api/sessions/peek"] = { command: "klyro session peek klyro-worker-o-r-3 --lines 40", text: "The last 40 lines.", screen: "> Do you want to proceed?\n 1. Yes\n 2. No" };
     routes["POST /api/sessions/stop"] = { command: "klyro session stop klyro-worker-o-r-3 --keep-worktree", text: "Stopped klyro-worker-o-r-3." };
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "o/r#3 Running" }));
+    fireEvent.click(await screen.findByRole("button", { name: "o/r#3 Ended" }));
     fireEvent.click(screen.getByRole("button", { name: "More" }));
-    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Peek" })));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Show the last lines" })));
     const peek = screen.getByRole("dialog");
     expect(await within(peek).findByText(/Do you want to proceed\?/)).toBeTruthy();
     expect(posted("/api/sessions/peek")).toEqual({ session: "klyro-worker-o-r-3", lines: 40 });
     fireEvent.click(within(peek).getByRole("button", { name: "Close" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop session" }));
     const stop = screen.getByRole("dialog");
     fireEvent.click(within(stop).getByLabelText("Keep the worktree and branch for a later start"));
     expect(within(stop).getByText("klyro session stop klyro-worker-o-r-3 --keep-worktree")).toBeTruthy();
-    await act(async () => fireEvent.click(within(stop).getByRole("button", { name: "Stop" })));
+    await act(async () => fireEvent.click(within(stop).getByRole("button", { name: "Stop session" })));
     expect(posted("/api/sessions/stop")).toEqual({ session: "klyro-worker-o-r-3", keepWorktree: true, force: false });
   });
 
@@ -538,12 +539,12 @@ describe("sessions", () => {
     routes["GET /api/sessions"] = { sessions: [worker] };
     const { unmount } = render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "o/r#3 Running" }));
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop session" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /^Sessions/ }).getAttribute("aria-current")).toBe("page");
     unmount();
     render(<App remote />);
     expect(await screen.findByRole("heading", { name: "o/r#3", level: 2 })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop session" })).toBeNull();
   });
 });
 

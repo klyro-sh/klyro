@@ -8,6 +8,7 @@ import { App } from "./App";
 import { changed } from "./live";
 import { at, type Call, stubFetch } from "./test-fetch";
 import { stubWidth } from "./test-media";
+import { choose, chosen, optionsOf } from "./test-select";
 import { Now } from "./views/Now";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -742,7 +743,7 @@ describe("a track's options", () => {
 
   it.each([
     ["Start manager", false, {}, "Start manager", "klyro session start manager o/r#1", "/api/sessions/start", { role: "manager", issue: "o/r#1" }],
-    ["Stop manager", true, {}, "Stop", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
+    ["Stop manager", true, {}, "Stop session", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
     ["Pause", false, {}, "Pause", "klyro track set o/r#1 paused true", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "true" }],
     ["Resume", true, { paused: true }, "Resume", "klyro track set o/r#1 paused false", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "false" }],
     ["Remove track", false, {}, "Remove track", "klyro track remove o/r#1", "/api/tracks/remove", { issue: "o/r#1" }],
@@ -915,10 +916,13 @@ describe("on a phone", () => {
   });
 
   const manager = (n: number, extra: Partial<SessionRow> = {}): SessionRow => ({ name: `m-${n}`, role: "manager", ref: `O/R#${n}`, state: "running", startedAt: AT, attach: "a", ...extra });
-  const picker = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Track" });
-  const choices = () => [...picker().options].map((o) => o.textContent);
-  const pick = (ref: string) => act(async () => void fireEvent.change(picker(), { target: { value: ref } }));
-  const isNamed = (name = "Portal") => waitFor(() => expect(choices().some((c) => c?.startsWith(name))).toBe(true));
+  const picker = () => screen.getByRole("combobox", { name: "Track" });
+  const choices = () => optionsOf(picker()).map((o) => o.label);
+  const pick = async (ref: string) => {
+    choose(picker(), ref);
+    await act(async () => {});
+  };
+  const isNamed = (name = "Portal") => waitFor(() => expect(choices().some((c) => c.startsWith(name))).toBe(true));
   const open = async (now: NowView, address?: string) => {
     await show(now, address);
     if (now.tracks.length > 0) await isNamed();
@@ -1012,8 +1016,8 @@ describe("on a phone", () => {
       await show(view([track(1, { working: [card(2)] }), track(5, {}, { paused: true }), track(6, {})]));
       await isNamed();
       expect(choices()).toEqual(["All tracks", "Calm", "Portal (o/r#1)", "portal (o/r#5)"]);
-      expect(picker().value).toBe("");
-      expect(document.querySelector(".k-list-detail-list select, .k-list-detail-list button, .k-list-detail-list a")).toBe(picker());
+      expect(chosen(picker())).toBe("");
+      expect(document.querySelector(".k-list-detail-list .k-select, .k-list-detail-list button, .k-list-detail-list a")).toBe(picker());
       expect(state(2)).toBe("Building, Portal (o/r#1)");
       expect(lines()).toContain("portal (o/r#5): paused, no manager running");
     });
@@ -1026,7 +1030,7 @@ describe("on a phone", () => {
       expect(inPanel().getByRole("heading", { name: "T3" })).toBeTruthy();
       await back();
       await waitFor(() => expect(panel()).toBeNull());
-      expect(picker().value).toBe("o/r#5");
+      expect(chosen(picker())).toBe("o/r#5");
       expect(focused()).toBe(cardOf(3));
     });
 
@@ -1037,11 +1041,11 @@ describe("on a phone", () => {
       button("Pause").focus();
       await answer(view([track(1, {})]));
       await waitFor(() => expect(choices()).toEqual(["All tracks", "Portal"]));
-      expect(picker().value).toBe("");
+      expect(chosen(picker())).toBe("");
       expect(focused()).toBe(picker());
       await answer(both);
       await waitFor(() => expect(choices()).toHaveLength(3));
-      expect(picker().value).toBe("");
+      expect(chosen(picker())).toBe("");
     });
   });
 
@@ -1125,7 +1129,7 @@ describe("on a phone", () => {
 
     it.each([
       ["Start manager", false, {}, "Start manager", "klyro session start manager o/r#1", "/api/sessions/start", { role: "manager", issue: "o/r#1" }],
-      ["Stop manager", true, {}, "Stop", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
+      ["Stop manager", true, {}, "Stop session", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
       ["Pause", false, {}, "Pause", "klyro track set o/r#1 paused true", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "true" }],
       ["Resume", true, { paused: true }, "Resume", "klyro track set o/r#1 paused false", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "false" }],
       ["Rename", false, {}, "Rename", "klyro track name o/r#1 Portal", "/api/tracks/name", { issue: "o/r#1", name: "Portal" }],
@@ -1252,7 +1256,7 @@ describe("on a phone", () => {
       await press(button("3 more"));
       expect(focused()).toBe(button("Show fewer"));
       await answer(view([track(1, { ready: many(8) })]));
-      await waitFor(() => expect(picker().value).toBe(""));
+      await waitFor(() => expect(chosen(picker())).toBe(""));
       expect(focused()).toBe(button("3 more"));
     });
   });
@@ -1269,7 +1273,7 @@ describe("on a phone", () => {
     expect(inPanel().getByRole("heading", { name: "T2" })).toBeTruthy();
     await act(async () => setNarrow(true));
     expect(document.querySelector(".now-board")).toBeNull();
-    expect(picker().value).toBe("");
+    expect(chosen(picker())).toBe("");
     expect(inPanel().getByRole("heading", { name: "T2" })).toBeTruthy();
   });
 });

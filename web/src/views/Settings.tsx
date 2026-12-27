@@ -5,16 +5,18 @@ import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { Badge, Button, EmptyState, ErrorState, LoadingState, type SelectOption, Tabs, TextField, Toggle } from "../components";
-import { ago, api } from "../api";
+import { api } from "../api";
 import { signChange } from "../signed-config";
 import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
-import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin";
+import { AccessSection, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Roles } from "./Roles";
-import { AREAS, areaOf, CONFIG_FILE, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
+import { GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, sectionLabelOf, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
+import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
 import { DraftBar, Drafts, useResult } from "./settings/drafts";
+import { History } from "./settings/History";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
 import { SectionList } from "./settings/SectionList";
@@ -91,9 +93,9 @@ export function Settings({ moved = false }: { moved?: boolean }) {
       <div hidden={section !== "housekeeping"}>
         <ConfigSection id="housekeeping" title="Housekeeping" headingHidden groups={HOUSEKEEPING_GROUPS} config={config} />
       </div>
-      <AdminSections section={section} config={config} remote={remote} setRemote={setRemote} reload={reloadRemote} />
+      <AccessSection section={section} config={config} remote={remote} setRemote={setRemote} reload={reloadRemote} />
       <div hidden={section !== "history"}>
-        <History log={view.log} />
+        <History open={section === "history"} />
       </div>
     </div>
   );
@@ -113,6 +115,8 @@ export function Settings({ moved = false }: { moved?: boolean }) {
           {view !== undefined && !alone && <TextField type="search" className="setting-search" label={FIND} labelHidden placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
         </div>
         {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} />}
+        {/* Once, for every section. A broken config file fails both reads, and one message is enough. */}
+        {view !== undefined && polled.error === undefined && source.error !== undefined && <ErrorState title="Could not load the settings" message={source.error} />}
         {view === undefined && polled.error === undefined && <LoadingState />}
         {view !== undefined && (
           <SettingLinks value={go}>
@@ -154,7 +158,7 @@ function SearchResults({ hits, go }: { hits: readonly string[]; go: (event: Mous
               <a href={settingHref(key)} onClick={(e) => go(e, settingHref(key))}>
                 {helpOf(key).title}
               </a>
-              <span className="muted small">{AREAS.find((area) => area.id === areaOf(key))?.label ?? CONFIG_FILE}</span>
+              <span className="muted small">{sectionLabelOf(key)}</span>
             </li>
           ))}
         </ul>
@@ -176,29 +180,6 @@ function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; d
       {tracks.map((t, i) => (
         <TrackDetails key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
       ))}
-    </section>
-  );
-}
-
-function History({ log }: { log: SettingsView["log"] }) {
-  return (
-    <section aria-labelledby="changes">
-      <SectionHeading id="changes">History</SectionHeading>
-      {log.length === 0 ? (
-        <EmptyState title="No changes yet." />
-      ) : (
-        <ul className="setting-history">
-          {log.map((entry, i) => (
-            <li key={i}>
-              <code>{entry.command}</code>
-              {entry.note !== undefined && <span>{entry.note}</span>}
-              <span className="muted">
-                {entry.by === "page" ? "from this page" : entry.by === "remote" ? "over Tailscale" : "from the terminal"}, {ago(entry.at)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   );
 }
@@ -230,6 +211,7 @@ function General({ settings, defaults, apply, config }: { settings: WebSettings;
         <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />
       </div>
       <ConfigGroups groups={GENERAL_GROUPS} config={config} notices />
+      <ConfigFile config={config} />
     </section>
   );
 }

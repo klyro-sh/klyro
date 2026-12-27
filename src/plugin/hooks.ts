@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, EGRESS_KLYRO_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
@@ -945,6 +945,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [klyroCall("mcp"), "klyro mcp is for the owner's own MCP client; read with the klyro CLI."],
   [klyroCall("secret"), SECRET_OWNER_ONLY],
   [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
+  [klyroCall("egress"), EGRESS_KLYRO_ONLY],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
   [new RegExp(`${START}gh\\s+auth\\s+(?:token\\b|status\\b.*\\s(?:--show-token|-t)(?=\\s|$))`), "A session never prints the GitHub token; gh and git use it themselves."],
   [

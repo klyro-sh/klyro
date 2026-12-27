@@ -9,6 +9,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { type SettingsLogLine, SettingsService } from "../src/settings.js";
 import { TrackRegistry, tracksFile } from "../src/tracks/registry.js";
 import { settingsSchema } from "../src/web/schemas.js";
+import { settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 const REF = "o/r#1";
@@ -187,5 +188,56 @@ describe("the recent changes", () => {
     const views = createWebViews({ env: {}, paths: w.paths, run: fakeRunner(() => undefined).run, clock: w.clock }, {} as Inbox);
     const answer = settingsSchema.parse(JSON.parse(JSON.stringify(await views.settings())));
     expect(answer.log).toEqual([{ at: AT, by: "page", command: "klyro config set timeZone Europe/Sofia" }]);
+  });
+});
+
+describe("the history", () => {
+  /** A world whose log has these lines, the oldest first: text as it is, anything else as JSON. */
+  async function logged(lines: readonly unknown[]) {
+    const w = await world();
+    await mkdir(w.paths.stateDir, { recursive: true });
+    await writeFile(w.logFile, lines.map((entry) => `${typeof entry === "string" ? entry : JSON.stringify(entry)}\n`).join(""));
+    return w;
+  }
+  const entry = (more: Record<string, unknown> = {}) => ({ at: AT, by: "cli", command: "klyro config set maxWorkingSessions 8", ...more });
+
+  it("gives each change as the log holds it: a missing side stays missing, and null stays null", async () => {
+    const changes = [
+      { setting: "sessions.agents.klyro-editor", after: "opus" },
+      { setting: "track.name", track: REF, before: "Shop" },
+      { setting: "awayHours", before: null, after: { start: "23:00", end: "07:00" } },
+      { setting: "sessions.worker.model", before: "opus", after: null },
+    ];
+    const w = await logged(changes.map((change) => entry({ change })));
+    const { entries, more } = await w.settings.history(200);
+    expect(more).toBe(false);
+    expect(entries.map((e) => JSON.stringify(e.change))).toEqual(changes.map((change) => JSON.stringify(change)).reverse());
+    expect(settingsHistorySchema.parse(JSON.parse(JSON.stringify({ entries, more })))).toEqual({ entries, more });
+    for (const recent of await w.settings.recent()) expect(recent).toEqual(entry());
+  });
+
+  it.each([["none", undefined], ["text", "x"], ["null", null], ["a list", [{ setting: "timeZone" }]], ["no setting", { before: 1 }], ["a setting that is no text", { setting: 3 }], ["a track that is no text", { setting: "track.paused", track: 1 }]])(
+    "gives a line without its change when that is %s",
+    async (_what, change) => {
+      const w = await logged([entry({ note: "a note", ...(change === undefined ? {} : { change }) })]);
+      expect(await w.settings.history(200)).toEqual({ entries: [entry({ note: "a note" })], more: false });
+    },
+  );
+
+  it("skips a line whose time is no date, which recent still gives, and one that does not parse", async () => {
+    const w = await logged([entry(), entry({ at: "yesterday" }), '{"at":', "null", entry({ by: "robot" })]);
+    expect((await w.settings.history(200)).entries).toEqual([entry()]);
+    expect((await w.settings.recent()).map((e) => e.at)).toEqual(["yesterday", AT]);
+  });
+
+  it.each([[200, false], [201, true]])("of %i lines gives the newest 200, and says whether there are more: %s", async (count, more) => {
+    const w = await logged(Array.from({ length: count }, (_, i) => entry({ command: `klyro config set maxWorkingSessions ${i}` })));
+    const history = await w.settings.history(200);
+    expect([history.entries.length, history.more]).toEqual([200, more]);
+    expect(history.entries[0]?.command).toBe(`klyro config set maxWorkingSessions ${count - 1}`);
+  });
+
+  it("is empty before the first change", async () => {
+    expect(await (await world()).settings.history(200)).toEqual({ entries: [], more: false });
   });
 });

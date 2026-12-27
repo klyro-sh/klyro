@@ -43,6 +43,8 @@ const PLAIN = /^[A-Za-z0-9._:-]{1,200}$/;
 const plain = (value: unknown): Part => ({ text: typeof value === "string" && PLAIN.test(value) ? value : undefined, known: false });
 /** As Klyro writes a ref: what was typed may be a URL with anything in its query. */
 const ref = (value: unknown): Part => ({ text: formatTicketRef(parseTicketRef(String(value))), known: true });
+/** A pull request, by its short form or its link. */
+const pullRef = (value: unknown): Part => ({ text: formatChangeRef(parsePullRef(String(value))), known: true });
 const repo = (value: unknown): Part => ({ text: parseRepoName(String(value)), known: true });
 const roleName = (value: unknown): Part => (ROLES.some((role) => role === value) ? { text: String(value), known: true } : plain(value));
 
@@ -101,7 +103,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "friction add": NO_SUBJECT,
   "friction handle": onPlain,
   "events ack": onRef,
-  "check report": { subject: ticketOption },
+  "check report": { subject: (typed) => (typed.options.change === undefined ? ticketOption(typed) : [pullRef(typed.options.change)]) },
   "away on": NO_SUBJECT,
   "away off": NO_SUBJECT,
   "remote setup": NO_SUBJECT,
@@ -124,7 +126,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "janitor run": { unless: ["dryRun"] },
   update: { unless: ["scheduled", "auto", "fromPage"] },
   triage: NO_SUBJECT,
-  "triage follow": { subject: ({ args }) => [{ text: formatChangeRef(parsePullRef(String(args[0]))), known: true }] },
+  "triage follow": { subject: ({ args }) => [pullRef(args[0])] },
   daily: NO_SUBJECT,
   install: NO_SUBJECT,
   uninstall: NO_SUBJECT,
@@ -190,6 +192,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "api openapi",
   "check scan",
   "prove",
+  "verify",
   // For sessions only.
   "change open",
   "change edit",
@@ -208,6 +211,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "local-ask",
   // The servers and the terminal hand-over.
   "inbox serve",
+  "egress serve",
   "mcp",
   "session attach",
 ];

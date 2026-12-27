@@ -3,9 +3,11 @@
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoleView, RolesView, SettingsView } from "../../../../src/web/shared";
+import type { SettingsHistoryView } from "../../../../src/web/shared-admin";
 import { ACCESS_TEXT, BLIND_PICK, ROLE_HELP, roleHelpParts } from "../../../../src/web/shared-role-help";
 import { App } from "../../App";
 import { at, type Call, stubFetch } from "../../test-fetch";
+import { choose } from "../../test-select";
 import { CHOICES, configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -28,22 +30,15 @@ const rolesView: RolesView = {
   maxAdditions: 4000,
   passkey: false,
 };
-const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
-const log: SettingsView["log"] = [
-  { at: minutesAgo(2), by: "page", command: "klyro track set o/r#1 qualityGate true", note: "a gate" },
-  { at: minutesAgo(10), by: "remote", command: `klyro config set timeZone ${MARKUP}` },
-  { at: minutesAgo(180), by: "cli", command: "klyro config set maxWorkingSessions 3" },
-  ...Array.from({ length: 27 }, (_, i) => ({ at: minutesAgo(300), by: "cli" as const, command: `klyro config set maxWorkingSessions ${i + 1}` })),
-];
-
 let calls: Call[] = [];
 let routes: Record<string, unknown> = {};
 beforeEach(() => {
   calls = [];
   routes = {
-    "GET /api/settings": { ...SETTINGS_VIEW, tracks, log } satisfies SettingsView,
+    "GET /api/settings": { ...SETTINGS_VIEW, tracks } satisfies SettingsView,
     "GET /api/roles": rolesView,
     "GET /api/admin/config": configView(),
+    "GET /api/admin/settings-history": { entries: [{ at: "2026-12-10T12:00:00.000Z", by: "remote", command: MARKUP, note: MARKUP }], more: false } satisfies SettingsHistoryView,
     "GET /api/tracks/names": { names: [{ ref: "o/r#1", name: MARKUP, set: true }] },
   };
   stubFetch(
@@ -67,8 +62,9 @@ async function open(section: string): Promise<HTMLElement> {
 const summary = (details: Element) => [...details.querySelector(":scope > summary")!.children].map((part) => part.textContent);
 
 describe("the sections of Settings without boxes", () => {
-  it.each(["general", "roles", "tracks", "safety", "housekeeping", "advanced", "history"])("%s has no card", async (id) => {
+  it.each(["general", "roles", "tracks", "safety", "housekeeping", "access", "history"])("%s has no card", async (id) => {
     const section = await open(id);
+    if (id === "history") await waitFor(() => expect(section.querySelector(".setting-history > li")).not.toBeNull());
     expect(section.textContent).not.toBe("");
     expect(section.querySelector(".card, .k-card")).toBeNull();
     expect(document.querySelector('img[src="x"]')).toBeNull();
@@ -80,7 +76,7 @@ describe("the sections of Settings without boxes", () => {
     expect(rows[0]?.contains(within(general).getByRole("combobox", { name: "Theme" }))).toBe(true);
     expect(rows[1]?.getAttribute("data-setting")).toBe("maxWorkingSessions");
     expect(within(general).queryByRole("heading", { name: "Appearance" })).toBeNull();
-    fireEvent.change(within(general).getByRole("combobox", { name: "Theme" }), { target: { value: "system" } });
+    for (const theme of ["light", "system"]) choose(within(general).getByRole("combobox", { name: "Theme" }), theme);
     expect(calls.some((c) => c.body !== undefined)).toBe(false);
   });
 
@@ -145,22 +141,12 @@ describe("the sections of Settings without boxes", () => {
     }
   });
 
-  it("lists every change in the answer's order, each with its command, its note, who made it and when", async () => {
-    const section = await open("history");
-    const items = [...section.querySelectorAll("li")];
-    expect(items.map((li) => li.querySelector("code")?.textContent)).toEqual(log.map((entry) => entry.command));
-    const parts = (i: number) => [...items[i]!.children].map((part) => part.textContent);
-    expect(parts(0)).toEqual([log[0]!.command, "a gate", expect.stringMatching(/^from this page, 2/)]);
-    expect(parts(1)).toEqual([log[1]!.command, expect.stringMatching(/^over Tailscale, 10/)]);
-    expect(parts(2)).toEqual([log[2]!.command, expect.stringMatching(/^from the terminal, 3/)]);
-    expect(section.querySelector(".log")).toBeNull();
-  });
-
-  it("names both paths of the config file in a list of facts", async () => {
-    const section = await open("advanced");
+  it("names both paths of the config file in a list of facts, each with Copy", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn() }, configurable: true });
+    const section = await open("advanced").finally(() => Reflect.deleteProperty(navigator, "clipboard"));
     const view = configView();
-    const facts = [...section.querySelectorAll(".k-fact")].map((fact) => [...fact.children].map((part) => part.textContent));
-    expect(facts).toEqual([["Config file", view.configFile], ["State folder", view.stateDir]]);
+    const facts = [...section.querySelectorAll(".setting-config .k-fact")].map((fact) => [...fact.children].map((part) => part.textContent));
+    expect(facts).toEqual([["Config file", `${view.configFile}Copy`], ["State folder", `${view.stateDir}Copy`]]);
     expect(section.textContent).toContain("The same as klyro config path.");
   });
 });

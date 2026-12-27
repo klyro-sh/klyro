@@ -15,7 +15,8 @@ import { parseAllowlist } from "./allowlist.js";
  * The file that tells Klyro's egress proxy about one session: its port, its
  * token and the hosts it may reach (SPEC.md "The egress proxy"). Whoever reads
  * it can use that session's port, so nothing here puts the token, or any other
- * text of a file, in an error or a reason. Nothing calls this yet.
+ * text of a file, in an error or a reason. `klyro egress serve` reads the files
+ * (serve.ts); nothing makes one until klyro-sh/klyro#838.
  */
 
 /** Below the ephemeral ports of macOS and Linux. */

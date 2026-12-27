@@ -1,5 +1,6 @@
 import { parseRepoName } from "../../../../src/github/refs.js";
 import { WORKSPACE } from "../../../../src/linear/refs.js";
+import { REPO_KEY } from "../../../../src/refs.js";
 import { CLOCK_TIME, isLocalAddress, isRepoName, LINEAR_PREFIX, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID, UUID } from "../../../../src/patterns.js";
 import type { RuntimeKind } from "../../../../src/runtimes/choices.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, runtimeSetting, settingHelp } from "../../../../src/web/shared-settings-help.js";
@@ -94,6 +95,8 @@ export function invalidItem(setting: string, item: string): string | undefined {
       return REPO_NAME.test(item) ? undefined : "Must be owner/repo.";
     case "gates.folderTrust":
       return isRepoName(item) && item === item.toLowerCase() ? undefined : "Must be owner/repo in lower case.";
+    case "providers.repoCodeHosts":
+      return REPO_KEY.test(item) ? undefined : "Must be owner/repo in lower case.";
     case "sensitivePaths":
       return item !== "" && item.length <= 200 && !/^\.{0,2}\//.test(item) ? undefined : "Must be relative to the repo's top folder, such as deploy/**, and at most 200 characters.";
     case "gates.sensitiveExcept":
@@ -182,13 +185,23 @@ export function invalidMapping(draft: MappingDraft): Partial<Record<MappingField
   };
 }
 
+/** The value of `providers.repoCodeHosts`: each repo's code host, by the repo's name. */
+export type RepoHosts = Readonly<Record<string, string>>;
+
+/** The repos and hosts a JSON text holds; undefined when it is no object of texts or holds a key that is no repo. */
+export function repoHosts(json: string): RepoHosts | undefined {
+  const value = jsonValue(json);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  return Object.entries(value).every(([repo, host]) => REPO_KEY.test(repo) && typeof host === "string") ? (value as RepoHosts) : undefined;
+}
+
 /** The message for one time of day the server would refuse; undefined when it is fine. */
 export function invalidTime(time: string): string | undefined {
   return CLOCK_TIME.test(time) ? undefined : "Must be a 24-hour time such as 23:00.";
 }
 
 /** The value as JSON, or undefined when it is not JSON (the server then takes it as text). */
-function jsonValue(value: string): unknown {
+export function jsonValue(value: string): unknown {
   try {
     return JSON.parse(value) as unknown;
   } catch {

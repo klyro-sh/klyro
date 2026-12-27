@@ -1063,12 +1063,12 @@ export function findingRelated(id: string, promotion: { readonly track: string; 
 }
 
 /** A title that came from a read, or undefined when it is no text or blank. */
-function titleText(title: unknown): string | undefined {
+export function titleText(title: unknown): string | undefined {
   return typeof title === "string" && title.trim() !== "" ? title : undefined;
 }
 
 /** A track's or ticket's ref in canonical lowercase form, or undefined when it does not parse. */
-function refKey(ref: string): string | undefined {
+export function refKey(ref: string): string | undefined {
   try {
     return formatTicketRef(parseTicketRef(ref)).toLowerCase();
   } catch {

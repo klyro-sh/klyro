@@ -1,4 +1,4 @@
-/* The System page's Health tab: the result, what needs the owner, the passing groups and the maintenance rows. Classes start health-. */
+/* The System page's Health tab: the result, what needs the owner, the passing groups, the automatic fixes and the maintenance rows. Classes start health-. */
 .health-list { list-style: none; padding: 0; margin: 0; }
 .health-list > li { padding: var(--space-5) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .health-needs { margin: var(--space-6) 0; }
@@ -22,6 +22,25 @@
 .health-group-count { color: var(--good); }
 .health-group > .health-list { padding-left: var(--space-7); }
 
+.health-fixes > p { max-width: 72ch; margin: 0 0 var(--space-3); }
+.health-fix-summary { font-weight: var(--weight-strong); }
+.health-list > .health-fix { padding: 0; }
+.health-fix summary { display: grid; grid-template-columns: auto 6.5rem minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-2) var(--space-5); min-height: var(--control-height); padding: var(--space-4) 0; align-content: center; cursor: pointer; list-style: none; }
+.health-fix summary::-webkit-details-marker { display: none; }
+.health-fix summary::before { content: ""; align-self: center; width: 0.5em; height: 0.5em; margin: 0 var(--space-2); border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.health-fix details[open] > summary::before { transform: rotate(45deg); }
+.health-fix summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.health-fix-text { min-width: 0; }
+.health-fix-name { display: block; font-weight: var(--weight-strong); }
+.health-fix time { color: var(--muted); font-size: var(--text-sm); }
+.health-fix-more, .health-fix-next { padding: 0 0 var(--space-4) var(--space-7); }
+.health-fix-more > .k-facts { max-width: 40rem; }
+.health-fix-entries { list-style: none; margin: 0; padding: 0; }
+.health-fix-entries > li { padding: var(--space-3) 0; border-top: 1px solid var(--line); }
+.health-fix-next { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-5); }
+.health-fix-next > p { margin: 0; }
+.health-fix-link { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
+
 @media (max-width: 720px) {
   /* Two classes, since styles.css loads later and .head-tools would win. */
   .head-tools.health-tools { flex-direction: column; align-items: stretch; width: 100%; }
@@ -29,6 +48,9 @@
   .health-row { flex-direction: column; align-items: flex-start; }
   .health-row > .k-button { max-width: 100%; }
   .health-group > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .health-fix summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .health-fix summary > time { grid-column: 3; grid-row: 1; }
+  .health-fix-text { grid-column: 2 / -1; grid-row: 2; }
   .health-group-labels { grid-column: 2 / -1; grid-row: 2; }
   .health-list .pending > a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
 }

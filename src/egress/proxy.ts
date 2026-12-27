@@ -11,7 +11,8 @@ import { hostKey, parseAllowlist } from "./allowlist.js";
  * The filter of Klyro's egress proxy (SPEC.md "The egress proxy"): whoever
  * holds the token reaches the listed hosts through one port on 127.0.0.1, and
  * nothing else. proxy-chain speaks HTTP; which request goes on, and to which
- * address, is decided here, before anything dials. Nothing runs it yet.
+ * address, is decided here, before anything dials. `klyro egress serve` runs
+ * one instance per session (serve.ts).
  */
 
 /** The user of the proxy's Basic credentials; the password is the token. */
