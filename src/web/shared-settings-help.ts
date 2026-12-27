@@ -114,7 +114,7 @@ const NO_REAL_CODEX = "no real Codex has run a worker";
 const PREVIEW_SWITCH = "sessions.worker.allowPreviewRuntime";
 /** What the owner accepts with it. */
 const PREVIEW_RISK =
-  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. But on macOS the profile may not hide your GitHub sign-in, so a worker could then merge, approve or make other GitHub calls as you. It may not hide the other items of your Keychain either.";
+  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. But on macOS the profile may not hide your GitHub sign-in or the other items of your Keychain; nobody has tried it. The hooks refuse only a command whose text shows such a call. So a script the worker writes may use that sign-in also while the hooks run, and then merge, approve or make other GitHub calls as you.";
 
 /** The four keys each session role has; `who` names the role in the text. */
 function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
