@@ -85,6 +85,8 @@ export class FakeSecretPrograms {
   readonly entries = new Map<string, string>();
   made = 0;
   version = "3.10.2";
+  /** An age from before post-quantum keys: it does not know `-pq`, and makes an X25519 key without it. */
+  oldAge = false;
   /** An answer in place of a program's own; undefined lets it run. */
   answer: (name: string, args: readonly string[], input: string | undefined) => Partial<RunResult> | undefined = () => undefined;
   /** Changes what `sops encrypt` returns. */
@@ -113,6 +115,9 @@ export class FakeSecretPrograms {
     const own = async (): Promise<Partial<RunResult>> => {
       if (name === "sops") return this.sops(args, options);
       if (name === "age-keygen") {
+        if (this.oldAge && args.length > 0) return { code: 2, stderr: "flag provided but not defined: -pq\n" };
+        // As age 1.4.0, which makes a post-quantum key unless told not to.
+        if (!this.oldAge && args[0] !== "-pq=false") return { stdout: `# public key: age1pq1${"q".repeat(1950)}\n${PREFIX.replace(/1$/, "PQ-1")}${"Q".repeat(58)}\n` };
         const { key, recipient } = fakePair(this.made++);
         return { stdout: `# created: 2026-12-26T00:00:00Z\n# public key: ${recipient}\n${key}\n`, stderr: `Public key: ${recipient}\n` };
       }

@@ -330,6 +330,16 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
     expect(await w.config()).toEqual([]);
   });
 
+  it("makes an X25519 key with an age that makes post-quantum keys by default, and with one that does not know them", async () => {
+    for (const oldAge of [false, true]) {
+      const w = await world({ platform });
+      w.fake.oldAge = oldAge;
+      expect((await w.klyro(["set", "openai"], V)).error).toBeUndefined();
+      expect([...w.fake.entries.values()]).toEqual([fakePair(0).key]);
+      expect(await w.store().read("openai")).toBe(V);
+    }
+  });
+
   it("makes one key for two first runs at the same time, and keeps both values", async () => {
     const w = await world({ platform });
     const clock = new FakeClock();
@@ -621,7 +631,7 @@ describe.skipIf(REAL.path === undefined)(`with the real sops and age-keygen${REA
 
   it("takes nothing from a .sops.yaml in the config folder", async () => {
     const w = await realWorld();
-    const keygen = await runProcess("age-keygen", [], { env: { PATH: REAL.path } });
+    const keygen = await runProcess("age-keygen", ["-pq=false"], { env: { PATH: REAL.path } });
     const other = /age1[a-z0-9]{58}/.exec(keygen.stdout)![0];
     await mkdir(w.paths.configDir, { recursive: true });
     await writeFile(join(w.paths.configDir, ".sops.yaml"), `creation_rules:\n  - age: ${other}\n    unencrypted_regex: "^openai$"\n`);

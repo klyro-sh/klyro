@@ -250,7 +250,9 @@ export class SopsAgeStore implements SecretStore {
   /** Makes the age key and puts it in the keychain; returns its recipient once it was read back. */
   private async makeKey({ path, roots, keychain }: Tools): Promise<string> {
     const keygen = await this.program("age-keygen", path, roots, "Install age, such as with `brew install age`");
-    const { code, stdout } = await this.isolated(keygen, [], path);
+    // Newer releases of age make a post-quantum key unless asked not to; older ones do not know the flag and make an X25519 key.
+    const classic = await this.isolated(keygen, ["-pq=false"], path);
+    const { code, stdout } = classic.code === 0 ? classic : await this.isolated(keygen, [], path);
     const lines = stdout.split("\n");
     const key = lines.find((line) => AGE_PRIVATE_KEY.test(line));
     const recipient = lines.map((line) => line.replace(/^# public key: /, "")).find((line) => RECIPIENT.test(line));
