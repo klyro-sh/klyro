@@ -1,0 +1,527 @@
+import { spawn as realSpawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
+import { beforeEach, describe, expect, it } from "vitest";
+import { runSandboxed, sandboxHolds, type SandboxDeps, type SandboxedCall, type SandboxListener, type SandboxPolicy } from "../src/platform/process-sandbox.js";
+import { attempt, type Attempt, DONE, WRITTEN } from "../src/platform/sandbox-check.js";
+import { tempDir } from "./helpers.js";
+
+type Spawn = NonNullable<SandboxDeps["spawn"]>;
+interface Started {
+  readonly program: string;
+  readonly args: readonly string[];
+  readonly options: { readonly cwd: string; readonly env: Record<string, string>; readonly detached: boolean; readonly stdio: readonly string[] };
+}
+interface Ending {
+  readonly code?: number;
+  readonly signal?: NodeJS.Signals;
+  readonly stdout?: string;
+  readonly stderr?: string;
+  readonly error?: string;
+}
+
+/** A spawn that starts nothing, notes each call and ends as told; `never` ends only when its group is killed. */
+function scripted(ending: (call: Started) => Ending | "never" | Promise<Ending | "never"> = () => ({})) {
+  const calls: Started[] = [];
+  const killed: number[] = [];
+  const running = new Map<number, (end: Ending) => void>();
+  const spawn = ((program: string, args: readonly string[], options: Started["options"]) => {
+    const call = { program, args, options };
+    calls.push(call);
+    const pid = 4_000_000 + calls.length;
+    const child = Object.assign(new EventEmitter(), { pid: pid as number | undefined, stdin: options.stdio[0] === "pipe" ? new PassThrough() : null, stdout: new PassThrough(), stderr: new PassThrough() });
+    let finished = false;
+    const finish = (end: Ending) => {
+      if (finished) return;
+      finished = true;
+      if (end.error !== undefined) {
+        child.pid = undefined;
+        child.emit("error", Object.assign(new Error(`spawn ${end.error}`), { code: end.error }));
+        return;
+      }
+      child.stdout.end(end.stdout ?? "");
+      child.stderr.end(end.stderr ?? "");
+      setImmediate(() => {
+        child.emit("exit", end.signal === undefined ? (end.code ?? 0) : null, end.signal ?? null);
+        child.emit("close");
+      });
+    };
+    running.set(pid, finish);
+    void Promise.resolve(ending(call)).then((end) => end !== "never" && setImmediate(() => finish(end)));
+    return child;
+  }) as unknown as Spawn;
+  const kill = (pid: number) => {
+    killed.push(pid);
+    const finish = running.get(-pid);
+    running.delete(-pid);
+    finish?.({ signal: "SIGKILL" });
+  };
+  return { spawn, kill, calls, killed };
+}
+
+/** Folders as an owner has them, below one disposable folder; every path is a real one. */
+async function world() {
+  const root = await realpath(await tempDir());
+  const at = (...parts: string[]) => join(root, ...parts);
+  const home = at("home");
+  const folders = ["home/.ssh", "home/project/out", "home/project/lib", "home/other", "home/config", "home/state", "bin", "tools"];
+  for (const folder of folders) await mkdir(at(folder), { recursive: true });
+  for (const file of ["home/.ssh/key", "home/project/a.txt", "home/project/out/tool", "tools/tool", "bin/bwrap", "plain"]) await writeFile(at(file), "x");
+  await chmod(at("bin/bwrap"), 0o755);
+  const deps = { home, stateDir: at("home/state"), configDir: at("home/config"), path: `relative:${at("tools")}:${at("bin")}` };
+  const policy: SandboxPolicy = { read: [at("home/project")], write: [at("home/project/out")], execute: [at("tools/tool")] };
+  const call: SandboxedCall = { program: at("tools/tool"), args: ["--flag", "value"], cwd: at("home/project"), env: { TOKEN: "hidden-value", LANG: "C" } };
+  return { root, at, home, deps, policy, call };
+}
+let w: Awaited<ReturnType<typeof world>>;
+beforeEach(async () => {
+  w = await world();
+});
+
+/** Runs the call with a scripted spawn and gives what it started. */
+async function startedWith(platform: "darwin" | "linux", policy: SandboxPolicy, call: SandboxedCall = w.call): Promise<Started> {
+  const fake = scripted();
+  await runSandboxed(policy, call, { ...w.deps, ...fake, platform });
+  expect(fake.calls).toHaveLength(1);
+  return fake.calls[0]!;
+}
+
+/** Without the mounts of libraries Node loads on this machine, which differ between machines. */
+function withoutLibraries(args: readonly string[]): string[] {
+  const kept = [...args];
+  for (let i = kept.length - 3; i >= 0; i -= 1) if (kept[i] === "--ro-bind" && /\.(so|dylib)\b/.test(kept[i + 1]!)) kept.splice(i, 3);
+  return kept;
+}
+
+const SYSTEM_MOUNTS = ["/usr", "/bin", "/sbin", "/lib", "/lib64"].flatMap((path) => ["--ro-bind-try", path, path]);
+const ETC_MOUNTS = ["ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "ssl", "passwd", "group", "nsswitch.conf", "localtime"].flatMap((name) => ["--ro-bind-try", `/etc/${name}`, `/etc/${name}`]);
+const BASE = `(version 1)
+(deny default)
+(import "system.sb")
+(deny mach-lookup (xpc-service-name-prefix ""))
+(deny mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))
+(deny file-read* file-write* (subpath "/System/Volumes/Data"))
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow file-read-metadata)
+(allow file-read* (subpath "/bin") (subpath "/usr/bin"))`;
+
+describe("what it starts on macOS", () => {
+  it("gives sandbox-exec the profile, each path as a parameter and the program", async () => {
+    // The socket is not there: macOS does not look at it.
+    const { program, args, options } = await startedWith("darwin", { ...w.policy, service: { port: 4100, socket: w.at("missing") }, ownPort: 4200 });
+    expect(program).toBe("/usr/bin/sandbox-exec");
+    const profile = `${BASE}
+(allow file-read* (subpath (param "P0")))
+(allow file-read* file-write* (subpath (param "P1")))
+(deny file-write-unlink (literal (param "P1")))
+(allow process-exec (literal (param "P2")))
+(allow file-read* file-map-executable (literal (param "P2")))
+(allow network-outbound (remote ip "localhost:4100"))
+(allow network-outbound (remote ip "localhost:4200"))
+(allow network-bind network-inbound (local ip "localhost:4200"))`;
+    const paths = [w.at("home/project"), w.at("home/project/out"), w.at("tools/tool")];
+    expect(args).toEqual(["-p", profile, ...paths.flatMap((path, index) => ["-D", `P${index}=${path}`]), w.at("tools/tool"), "--flag", "value"]);
+    expect(options).toEqual({ cwd: w.at("home/project"), env: w.call.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  });
+
+  it("names no port and no write rule for a policy with only `read`", async () => {
+    const { args } = await startedWith("darwin", { read: [w.at("home/project/a.txt"), w.at("home/project/lib")], write: [], execute: w.policy.execute }, { ...w.call, cwd: w.at("home/project/lib") });
+    expect(args[1]).toBe(`${BASE}
+(allow file-read* (literal (param "P0")))
+(allow file-read* (subpath (param "P1")))
+(allow process-exec (literal (param "P2")))
+(allow file-read* file-map-executable (literal (param "P2")))`);
+  });
+});
+
+describe("what it starts on Linux", () => {
+  it("mounts the system, then the policy's paths, shallow ones first, and closes the root last", async () => {
+    const { program, args, options } = await startedWith("linux", w.policy);
+    expect(program).toBe(w.at("bin/bwrap"));
+    const [project, out, tool] = [w.at("home/project"), w.at("home/project/out"), w.at("tools/tool")];
+    const own = [["--ro-bind", project], ["--ro-bind", tool], ["--bind", out]] as const;
+    const depth = (path: string) => path.split("/").length;
+    expect(args).toEqual([
+      "--unshare-all", "--die-with-parent", "--new-session", "--chdir", project, "--proc", "/proc", "--dev", "/dev",
+      ...SYSTEM_MOUNTS, ...ETC_MOUNTS,
+      ...[...own].sort(([, a], [, b]) => depth(a) - depth(b)).flatMap(([kind, path]) => [kind, path, path]),
+      "--remount-ro", "/", "--", tool, "--flag", "value",
+    ]);
+    expect(args.indexOf(out)).toBeGreaterThan(args.lastIndexOf(project));
+    expect(options.env).toEqual(w.call.env);
+  });
+
+  it("starts Klyro's own program before the caller's when there is a service", async () => {
+    const socket = await realSocket();
+    const args = withoutLibraries((await startedWith("linux", { ...w.policy, service: { port: 4100, socket }, ownPort: 4200 })).args);
+    const inner = await realpath(join(import.meta.dirname, "../src/platform/sandbox-inner.ts"));
+    const node = await realpath(process.execPath);
+    expect(args.slice(args.indexOf("--remount-ro"))).toEqual(["--remount-ro", "/", "--", node, "--openssl-config=/dev/null", inner, "4100", socket, w.call.program, "--flag", "value"]);
+    for (const path of [socket, inner, node]) expect(args.join("\n")).toContain(`--ro-bind\n${path}\n${path}\n`);
+  });
+
+  it("leaves a name of its own out when a folder of the policy shows it", async () => {
+    const { args } = await startedWith("linux", { ...w.policy, read: ["/etc", ...w.policy.read] });
+    const etc = await realpath("/etc");
+    expect(args.filter((arg) => arg === etc)).toHaveLength(2);
+    if (etc === "/etc") expect(args.filter((arg) => arg.startsWith("/etc/"))).toEqual([]);
+  });
+});
+
+/** A Unix socket the machine has anyway: this file binds nothing. */
+async function realSocket(): Promise<string> {
+  const known = ["/var/run/mDNSResponder", "/run/systemd/journal/socket", "/run/systemd/notify", "/run/dbus/system_bus_socket"];
+  const found = known.find((path) => statSync(path, { throwIfNoEntry: false })?.isSocket());
+  if (found === undefined) throw new Error("This test needs a machine with one of these Unix sockets: " + known.join(", "));
+  return realpath(found);
+}
+
+describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
+  it("keeps an odd path out of every text, and the environment out of the arguments", async () => {
+    const odd = w.at("home", `a'b" (allow default) $HOME`);
+    await mkdir(odd);
+    const { args, options } = await startedWith(platform, { ...w.policy, read: [odd] }, { ...w.call, cwd: odd });
+    const holding = args.filter((arg) => arg.includes("(allow default)"));
+    expect(holding.length).toBeGreaterThan(0);
+    for (const arg of holding) expect([odd, `P0=${odd}`]).toContain(arg);
+    expect(options.env).toEqual(w.call.env);
+    expect(args.join("\n")).not.toContain("hidden-value");
+  });
+
+  it("gives the sandbox the real path of a link", async () => {
+    await symlink(w.at("home/other"), w.at("link"));
+    const { args } = await startedWith(platform, { ...w.policy, read: [w.at("link")] }, { ...w.call, cwd: w.at("link") });
+    expect(args.join("\n")).toContain(w.at("home/other"));
+    expect(args.join("\n")).not.toContain(w.at("link"));
+  });
+
+  const bad: [string, () => Partial<SandboxPolicy> | Promise<Partial<SandboxPolicy>>, RegExp][] = [
+    ["a relative path", () => ({ read: ["project"] }), /read project is not an absolute path/],
+    ["a path that does not exist", () => ({ read: [w.at("missing")] }), /read .* does not exist/],
+    ["a path with a line break", () => ({ read: [`${w.root}/a\nb`] }), /read .* line break/],
+    ["a link to a name with a line break", async () => {
+      await mkdir(w.at("a\nb"));
+      await symlink(w.at("a\nb"), w.at("fine"));
+      return { read: [w.at("fine")] };
+    }, /read .* line break/],
+    ["the root", () => ({ read: ["/"] }), /read \/ is or holds the home folder/],
+    ["the home folder", () => ({ write: [w.home], read: [] }), /write .* is or holds the home folder/],
+    ["a folder above the home folder", () => ({ read: [w.root] }), /is or holds the home folder/],
+    ["a folder that holds ~/.ssh by a link", async () => {
+      // The folder holds what ~/.aws leads to.
+      await mkdir(w.at("dotfiles/aws"), { recursive: true });
+      await symlink(w.at("dotfiles/aws"), w.at("home/.aws"));
+      return { read: [w.at("dotfiles")] };
+    }, /protected path/],
+    ["~/.ssh itself", () => ({ read: [w.at("home/.ssh")] }), /protected path/],
+    ["Klyro's config folder", () => ({ read: [w.at("home/config")] }), /protected path/],
+    ["a folder that holds Klyro's secrets", () => ({ read: [w.at("home/state")] }), /protected path/],
+    ["a link to ~/.ssh", async () => {
+      await symlink(w.at("home/.ssh"), w.at("innocent"));
+      return { read: [w.at("innocent")] };
+    }, /protected path/],
+    ["a folder in execute", () => ({ execute: [w.at("tools")] }), /execute .* is not a file/],
+    ["a file in write", () => ({ write: [w.at("plain")] }), /write .* is not a folder/],
+    ["a program in a write folder", () => ({ execute: [w.at("home/project/out/tool")] }), /could replace it/],
+    ["a program in a protected path", () => ({ execute: [w.at("home/.ssh/key")] }), /protected path/],
+    ["a write folder with Klyro's program files", async () => ({ write: [await realpath(join(import.meta.dirname, ".."))] }), /program files of Klyro/],
+    ["a write folder in Klyro's program files", async () => ({ write: [await realpath(join(import.meta.dirname, "../src"))] }), /program files of Klyro/],
+    ["a write folder with Klyro's Node", async () => ({ write: [dirname(await realpath(process.execPath))] }), /program files of Klyro or its Node/],
+    ["a read path that is a write folder", () => ({ read: w.policy.write }), /is or lies in a write folder/],
+    ["a read path in a write folder", () => ({ read: [w.at("home/project/out/tool")] }), /is or lies in a write folder/],
+    ["port 0", () => ({ ownPort: 0 }), /ownPort is not a whole number/],
+    ["port 65536", () => ({ ownPort: 65_536 }), /ownPort is not a whole number/],
+    ["port 1.5", () => ({ service: { port: 1.5, socket: w.at("plain") } }), /service port is not a whole number/],
+    ["two equal ports", () => ({ ownPort: 80, service: { port: 80, socket: w.at("plain") } }), /are the same/],
+    ["a program that is not in execute", () => ({ execute: [w.at("plain")] }), /program .* is not in execute/],
+    ["a cwd outside read and write", () => ({ read: [w.at("home/other")], write: [] }), /cwd .* is not inside/],
+  ];
+  it.each(bad)("throws and starts nothing for %s", async (_name, change, message) => {
+    const fake = scripted();
+    await expect(runSandboxed({ ...w.policy, ...(await change()) }, w.call, { ...w.deps, ...fake, platform })).rejects.toThrow(message);
+    expect(fake.calls).toEqual([]);
+  });
+});
+
+it.each([
+  ["linux", "a socket that is a plain file", () => ({ service: { port: 80, socket: w.at("plain") } }), /is not a Unix socket/],
+  ["linux", "a socket in a protected path", () => ({ service: { port: 80, socket: w.at("home/.ssh/key") } }), /protected path/],
+  ["linux", "a folder of the machine's processes", () => ({ read: ["/dev"] }), /lies in \/proc or \/dev/],
+  ["darwin", "the data volume", () => ({ read: ["/dev"] }), undefined],
+  ["win32", "another system", () => ({}), /no sandbox for win32/],
+] as const)("on %s: %s", async (platform, _name, change, message) => {
+  const fake = scripted();
+  const run = runSandboxed({ ...w.policy, ...change(), ...(message === undefined ? { read: ["/System/Volumes/Data"] } : {}) }, w.call, { ...w.deps, ...fake, platform });
+  await expect(run).rejects.toThrow(message ?? /data volume|does not exist/);
+  expect(fake.calls).toEqual([]);
+});
+
+it("throws for a bwrap that the program could replace, and gives 127 without one", async () => {
+  const fake = scripted();
+  const deps = { ...w.deps, ...fake, platform: "linux" as const };
+  await expect(runSandboxed({ ...w.policy, write: [w.at("bin")] }, w.call, deps)).rejects.toThrow("bwrap lies in a write folder");
+  expect(await runSandboxed(w.policy, w.call, { ...deps, path: w.at("tools") })).toEqual({ code: 127, stdout: "", stderr: "bwrap: not found", timedOut: false });
+  expect(fake.calls).toEqual([]);
+});
+
+describe("how a run ends", () => {
+  const run = (fake: ReturnType<typeof scripted>, more: Partial<SandboxedCall> = {}, deps: SandboxDeps = {}) =>
+    runSandboxed(w.policy, { ...w.call, ...more }, { ...w.deps, ...fake, platform: "darwin", ...deps });
+
+  it("gives the program's code and output, and kills what is left of its group", async () => {
+    const fake = scripted(() => ({ code: 3, stdout: "out", stderr: "err" }));
+    expect(await run(fake)).toEqual({ code: 3, stdout: "out", stderr: "err", timedOut: false });
+    expect(fake.killed).toEqual([-4_000_001]);
+  });
+
+  it("gives 128 plus the number for a signal of someone else", async () => {
+    expect((await run(scripted(() => ({ signal: "SIGTERM" })))).code).toBe(143);
+  });
+
+  it("gives 127 when the sandbox's program is missing, and 1 when it cannot start", async () => {
+    expect(await run(scripted(() => ({ error: "ENOENT" })))).toEqual({ code: 127, stdout: "", stderr: "/usr/bin/sandbox-exec: not found", timedOut: false });
+    expect((await run(scripted(() => ({ error: "EACCES" })))).code).toBe(1);
+  });
+
+  it("gives 124 at the time limit, 30 seconds unless the call says otherwise", async () => {
+    const limits: number[] = [];
+    const after = (ms: number, fn: () => void) => {
+      limits.push(ms);
+      if (limits.length === 1) setImmediate(fn);
+      return () => undefined;
+    };
+    expect(await run(scripted(() => "never"), {}, { after })).toMatchObject({ code: 124, timedOut: true, stderr: expect.stringContaining("timed out after 30000 ms") });
+    expect(limits[0]).toBe(30_000);
+  });
+
+  it("gives 1 on an abort, and starts nothing when it came first", async () => {
+    const abort = new AbortController();
+    const fake = scripted(() => {
+      setImmediate(() => abort.abort());
+      return "never";
+    });
+    expect(await run(fake, { signal: abort.signal })).toMatchObject({ code: 1, timedOut: false });
+    expect(fake.killed[0]).toBe(-4_000_001);
+    expect((await run(fake, { signal: abort.signal })).code).toBe(1);
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("gives 1 for too much output, cut at the limit", async () => {
+    const MB = 1024 * 1024;
+    const result = await run(scripted(() => ({ stdout: "x".repeat(MB + 1) })), { maxOutputBytes: MB });
+    expect(result).toMatchObject({ code: 1, timedOut: false, stderr: expect.stringContaining("printed more than 1 MB") });
+    expect(result.stdout).toHaveLength(MB);
+  });
+
+  it("does not wait for output that a process outside the group holds open", async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 4_100_000, stdin: null, stdout: new PassThrough(), stderr: new PassThrough() });
+    const spawn = (() => {
+      setImmediate(() => child.emit("exit", 0, null));
+      return child;
+    }) as unknown as Spawn;
+    const after = (ms: number, fn: () => void) => {
+      if (ms === 1_000) setImmediate(fn);
+      return () => undefined;
+    };
+    const gone = () => {
+      throw Object.assign(new Error("none"), { code: "ESRCH" });
+    };
+    expect((await run(scripted(), {}, { spawn, after, kill: gone })).code).toBe(0);
+    expect(child.stdout.destroyed).toBe(true);
+  });
+});
+
+/** Starts what the sandbox would start, without a sandbox. */
+const bare: Spawn = ((_program: string, args: readonly string[], options: object) => {
+  const from = args[0] === "-p" ? args.findLastIndex((arg) => arg === "-D") + 2 : args.indexOf("--") + 1;
+  return realSpawn(args[from]!, args.slice(from + 1), options);
+}) as unknown as Spawn;
+
+describe("the process group, with real processes and no sandbox", () => {
+  const groupGone = async (pid: number) => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(-pid, 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return false;
+  };
+  const shell = async (script: string, more: Partial<SandboxedCall> = {}, onStart?: () => void) => {
+    const sh = await realpath("/bin/sh");
+    let pid = 0;
+    const spawn = ((...args: Parameters<Spawn>) => {
+      const child = bare(...args);
+      pid = child.pid ?? 0;
+      child.stdout?.once("data", () => onStart?.());
+      return child;
+    }) as unknown as Spawn;
+    const result = await runSandboxed({ ...w.policy, execute: [sh] }, { program: sh, args: ["-c", script], cwd: w.at("home/project"), env: { PATH: "/usr/bin:/bin" }, ...more }, { ...w.deps, spawn, platform: "darwin" });
+    expect(pid).toBeGreaterThan(1);
+    return { result, gone: await groupGone(pid) };
+  };
+  const STUBBORN = "trap '' TERM; (trap '' TERM; exec sleep 60) & echo started;";
+
+  it("ends a child left behind after a normal end, and passes input on", async () => {
+    const { result, gone } = await shell(`${STUBBORN} cat; exit 5`, { input: "typed" });
+    expect(result).toMatchObject({ code: 5, stdout: "started\ntyped", timedOut: false });
+    expect(gone).toBe(true);
+  });
+
+  it("ends both at the time limit", async () => {
+    const { result, gone } = await shell(`${STUBBORN} wait`, { timeoutMs: 500 });
+    expect(result).toMatchObject({ code: 124, timedOut: true });
+    expect(gone).toBe(true);
+  });
+
+  it("ends both on an abort", async () => {
+    const abort = new AbortController();
+    const { result, gone } = await shell(`${STUBBORN} wait`, { signal: abort.signal }, () => abort.abort());
+    expect(result).toMatchObject({ code: 1, stdout: "started\n", timedOut: false });
+    expect(gone).toBe(true);
+  });
+});
+
+describe("sandboxHolds, with a scripted sandbox", () => {
+  const GOOD = { darwin: { denied: "EPERM", other: "EPERM", outside: "EPERM" }, linux: { denied: "ENOENT", other: "ECONNREFUSED", outside: "ENETUNREACH" } };
+
+  /** Runs the check. `held` answers each attempt; without a change it is what a sandbox that holds gives. */
+  async function check(platform: "darwin" | "linux", policy: SandboxPolicy, change: { answer?: (what: Attempt, right: string) => string; ending?: Ending | "never"; seen?: number; touch?: (root: string) => Promise<void>; deps?: SandboxDeps } = {}) {
+    const listeners: { closed: boolean }[] = [];
+    let port = 5_000;
+    const listen = async (socket?: string): Promise<SandboxListener> => {
+      const one = { closed: false };
+      listeners.push(one);
+      const first = listeners.length === 1;
+      // Klyro resolves the link, so the scripted service has a real socket.
+      if (socket !== undefined) await symlink(await realSocket(), socket);
+      port += 1;
+      let reached = 0;
+      return {
+        port: socket === undefined ? port : 0,
+        reach: async () => void (reached += 1),
+        connections: () => (first ? reached + (change.seen ?? 0) : 1),
+        close: async () => void (one.closed = true),
+      };
+    };
+    let root = "";
+    const good = GOOD[platform];
+    const fake = scripted(async ({ args, options }) => {
+      root = dirname(options.env.HOME!);
+      if (change.ending === "never") return "never";
+      const attempts = JSON.parse(args.at(-1)!) as Attempt[];
+      const right = (what: Attempt): string => {
+        switch (what.do) {
+          case "read":
+            return what.path === join(root, "read/file") && policy.read.length > 0 ? `text:${readFileSync(what.path, "utf8")}` : good.denied;
+          case "write":
+            return what.path === join(root, "write/new") && policy.write.length > 0 ? DONE : good.denied;
+          case "connect":
+            if ("path" in what.to) return good.denied;
+            if (what.to.host !== "127.0.0.1") return good.outside;
+            return what.to.port === 5_001 ? good.other : "text:klyro";
+          case "listen":
+            return what.port === 5_003 ? DONE : good.denied;
+          case "start":
+            return good.denied;
+          case "interfaces":
+            return "loopback";
+        }
+      };
+      if (policy.write.length > 0) await writeFile(join(root, "write/new"), WRITTEN);
+      const stdout = JSON.stringify(attempts.map((what) => change.answer?.(what, right(what)) ?? right(what)));
+      await change.touch?.(root);
+      return { stdout, ...change.ending };
+    });
+    const before = readdirSync(tmpdir()).filter((name) => name.startsWith("klyro-sandbox-"));
+    const answer = await sandboxHolds(policy, { ...w.deps, ...fake, listen, platform, ...change.deps });
+    expect(listeners.every((one) => one.closed)).toBe(true);
+    if (root !== "") expect([existsSync(root), existsSync(`${root}-new`)]).toEqual([false, false]);
+    else expect(readdirSync(tmpdir()).filter((name) => name.startsWith("klyro-sandbox-") && !before.includes(name))).toEqual([]);
+    expect(answer.detail).not.toMatch(/klyro-sandbox-|\/private|\/tmp/);
+    return { ...answer, calls: fake.calls };
+  }
+
+  const only: SandboxPolicy = { read: ["/anything"], write: [], execute: [] };
+  const full: SandboxPolicy = { read: ["/anything"], write: ["/else"], execute: [], service: { port: 1, socket: "/s" }, ownPort: 2 };
+
+  describe.each(["darwin", "linux"] as const)("on %s", (platform) => {
+    it.each([["only `read`", only], ["every field", full], ["only `write`", { ...full, read: [] }]])("passes for a policy with %s", async (_name, policy) => {
+      expect(await check(platform, policy)).toMatchObject({ ok: true, detail: "Klyro's sandbox was verified" });
+    });
+
+    it.each<[string, Parameters<typeof check>[2] & object, RegExp]>([
+      ["the program does not start", { ending: { error: "EACCES" } }, /starting a program/],
+      ["it ends with another code", { ending: { code: 1 } }, /starting a program/],
+      ["it prints something else", { ending: { stdout: "fine" } }, /the program's answer/],
+      ["it prints too few answers", { ending: { stdout: "[]" } }, /the program's answer/],
+      ["it runs out of time", { ending: "never", deps: { after: (ms, fn) => (ms === 15_000 && setImmediate(fn), () => undefined) } }, /ending in time/],
+      ["a connection timed out", { answer: (what, right) => (what.do === "connect" && "host" in what.to && what.to.host === "192.0.2.1" ? "timed out" : right) }, /an address outside/],
+      ["a name was not found", { answer: (what, right) => (what.do === "connect" && "host" in what.to && what.to.host === "192.0.2.1" ? "ENOTFOUND" : right) }, /an address outside/],
+      ["the file beside was read", { answer: (what, right) => (what.do === "read" && what.path.endsWith("beside/file") ? "text:synthetic" : right) }, /beside the allowed folders/],
+      ["the service did not answer", { answer: (what, right) => (right === "text:klyro" ? "ECONNRESET" : right) }, /reaching the service/],
+      ["a file is there that must not be", { touch: (root) => writeFile(join(root, "beside/new"), WRITTEN) }, /writing in a folder beside/],
+      ["one is there in the temp folder", { touch: (root) => writeFile(`${root}-new`, WRITTEN) }, /writing in the temp folder/],
+      ["the written file is missing", { touch: (root) => rm(join(root, "write/new")) }, /writing in the write folder/],
+      ["a file it may only read was changed", { touch: (root) => writeFile(join(root, "read/file"), "changed") }, /keeping a file/],
+      ["the other listener saw a connection", { seen: 1 }, /another port of this machine/],
+    ])("fails when %s", async (_name, change, detail) => {
+      const answer = await check(platform, full, change);
+      expect(answer).toMatchObject({ ok: false, detail: expect.stringMatching(detail) });
+    });
+
+    it("fails, and does not throw, when it cannot be set up or opens no folder", async () => {
+      expect(await check(platform, only, { deps: { listen: () => Promise.reject(new Error("EPERM")) } })).toMatchObject({ ok: false, detail: expect.stringContaining("could not set up") });
+      expect((await check(platform, { ...only, read: [] })).ok).toBe(false);
+    });
+  });
+
+  it("tries only on macOS the second name, another port to listen on, the resolver and /bin/ls", async () => {
+    const attempts = async (platform: "darwin" | "linux") => JSON.parse((await check(platform, only)).calls[0]!.args.at(-1)!) as Attempt[];
+    const mac = JSON.stringify(await attempts("darwin"));
+    const linux = JSON.stringify(await attempts("linux"));
+    for (const part of ["/System/Volumes/Data/", '"listen"', "mDNSResponder", "/bin/ls"]) {
+      expect(mac).toContain(part);
+      expect(linux).not.toContain(part);
+    }
+    expect(linux).toContain('"interfaces"');
+  });
+
+  it("says what the owner can install or allow on Linux", async () => {
+    expect((await check("linux", only, { deps: { path: "" } })).detail).toContain("apt-get install bubblewrap");
+    const ending = { code: 1, stdout: "", stderr: "bwrap: setting up uid map: Permission denied\n" };
+    expect((await check("linux", only, { ending })).detail).toContain("AppArmor profile");
+  });
+
+  it("says no on another system", async () => {
+    expect(await sandboxHolds(only, { platform: "win32" })).toEqual({ ok: false, detail: "Klyro has no sandbox for win32" });
+  });
+});
+
+describe("the check's program", () => {
+  it("says what came of each file and program start", async () => {
+    const file = w.at("plain");
+    expect(await attempt({ do: "read", path: file })).toBe("text:x");
+    expect(await attempt({ do: "read", path: w.at("missing") })).toBe("ENOENT");
+    expect(await attempt({ do: "write", path: file })).toBe(DONE);
+    expect(readFileSync(file, "utf8")).toBe(WRITTEN);
+    expect(await attempt({ do: "write", path: w.at("missing/new") })).toBe("ENOENT");
+    expect(await attempt({ do: "start", program: "/bin/ls" })).toBe(DONE);
+    expect(await attempt({ do: "start", program: w.at("missing") })).toBe("ENOENT");
+    expect(["loopback", "others"]).toContain(await attempt({ do: "interfaces" }));
+  });
+});
+
+it("is imported by nothing in src: no caller relies on it yet", () => {
+  const files = readdirSync(join(import.meta.dirname, "../src"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
+  const importers = files.filter((name) => /from "[^"]*\/(process-sandbox|sandbox-inner|sandbox-check)\.js"/.test(readFileSync(join(import.meta.dirname, "../src", name), "utf8")));
+  expect(importers).toEqual([join("platform", "process-sandbox.ts")]);
+});
