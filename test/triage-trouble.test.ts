@@ -284,6 +284,40 @@ describe("what leaves the item and its times", () => {
   });
 });
 
+describe("beside an item for the owner's own merge", () => {
+  const MERGE = `owner-merge:o/k#9:${B}`;
+  const merge = { track: "o/K#1", ticket: "o/K#2", session: "clerk", state: "owner-merge", since: 1, at: 1, text: "Klyro's own words" };
+  /** A world with both items; `o/K#2` has no pull request, so a run that reads the track drops the owner's merge. */
+  const both = async () => {
+    const w = await stuck();
+    const state = await w.state.read();
+    state.escalated[MERGE] = merge;
+    await w.state.write(state, w.clock.now());
+    return { w, item: await w.item(), escalated: async () => (await w.state.read()).escalated };
+  };
+
+  it("a run that cannot reach GitHub keeps both", async () => {
+    const { w, item, escalated } = await both();
+    w.hook.before = refuse;
+    await w.run(25);
+    expect(await escalated()).toEqual({ [KEY]: item, [MERGE]: merge });
+  });
+
+  it("the end of the owner's merge leaves this item", async () => {
+    const { w, item, escalated } = await both();
+    await w.run(25);
+    expect(await escalated()).toEqual({ [KEY]: item });
+  });
+
+  it("the end of this item leaves the owner's merge", async () => {
+    const { w, escalated } = await both();
+    passes(w);
+    w.hook.before = (op) => (op === "KlyroTrack" ? refuse() : undefined);
+    await w.run(25);
+    expect(await escalated()).toEqual({ [MERGE]: merge });
+  });
+});
+
 describe("a record that cannot be read or written", () => {
   const broken = (what: string, fix: string) => `Klyro cannot tell which pull requests of the triage stand still: triage-trouble.json in its state folder cannot be ${what}. ${fix}`;
   const unread = broken("read", "Remove that file, and Klyro starts it afresh.");
