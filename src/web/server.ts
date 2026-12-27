@@ -40,7 +40,7 @@ import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
-import type { EnvironmentsService } from "../environments/service.js";
+import { type EnvironmentsService, ReadAfterChangeError } from "../environments/service.js";
 import { type Recording, recorded } from "./activity.js";
 import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
@@ -716,7 +716,7 @@ function environmentHandlers({ environments, signer, log }: Handling, none: Rout
     try {
       return await answer;
     } catch (error) {
-      if (error instanceof Error && typeof error.cause === "string") log?.(`The environments were changed, but they cannot be read again: ${error.cause}`);
+      if (error instanceof ReadAfterChangeError) log?.(`The environments were changed, but they cannot be read again: ${error.reason}`);
       throw error;
     }
   };

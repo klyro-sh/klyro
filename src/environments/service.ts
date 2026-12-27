@@ -86,6 +86,22 @@ export interface EnvironmentsServiceDeps {
   readonly clock: Clock;
 }
 
+/** The change was made, but the environments could not be read for the answer. No refusal: one says that nothing was changed. */
+export class ReadAfterChangeError extends Error {
+  /** `reason` is for Klyro's log; the answer leaves it out. */
+  constructor(readonly reason: string) {
+    super("the change was made, but the environments cannot be read again; look again to see why");
+    this.name = "ReadAfterChangeError";
+  }
+}
+
+/** Why a read failed. A refusal's text repeats nothing of the file; another error's may, so only its code or name is kept. */
+function reasonOf(error: unknown): string {
+  if (error instanceof Refusal) return error.message.replace("; nothing was changed", "");
+  if (error instanceof Error) return (error as NodeJS.ErrnoException).code ?? error.name;
+  return "unknown error";
+}
+
 /** A track as the page sent it. The parser's own error quotes the text, which may be a key pasted in the wrong field. */
 function trackOf(text: string): TicketRef {
   try {
@@ -173,14 +189,12 @@ export class EnvironmentsService {
     return this.viewAfter();
   }
 
-  /** The view after a write. No refusal may come out of it: one says that nothing was changed. The `cause` is a text for Klyro's log. */
+  /** The view after a write. */
   private async viewAfter(): Promise<EnvironmentsView> {
     try {
       return await this.view();
     } catch (error) {
-      // A refusal's text repeats nothing of the file; another error's may, so only its code or name is kept.
-      const cause = error instanceof Refusal ? error.message.replace("; nothing was changed", "") : ((error as NodeJS.ErrnoException).code ?? (error as Error).name);
-      throw new Error("the change was made, but the environments cannot be read again; look again to see why", { cause });
+      throw new ReadAfterChangeError(reasonOf(error));
     }
   }
 
