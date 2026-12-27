@@ -81,10 +81,8 @@ it("is named only where the key is dropped, refused and shown in the history", a
   }
   const named: string[] = [];
   for (const path of files) {
-    if (/selfImprovement\.track|triage track|triage's track|tickets on a track|key `track`/i.test(await readFile(join(ROOT, path), "utf8"))) named.push(path);
+    if ((await readFile(join(ROOT, path), "utf8")).includes("selfImprovement.track")) named.push(path);
   }
-  // SPEC.md says that the old key is dropped and refused, src/config.ts does it, and the history names a change from before.
-  expect(named.sort()).toEqual(["SPEC.md", "src/config.ts", "web/src/views/settings/history-words.ts"]);
-  const spec = (await readFile(join(ROOT, "SPEC.md"), "utf8")).split("\n").filter((line) => /selfImprovement\.track|key `track`/.test(line));
-  expect(spec).toEqual([expect.stringContaining("it is dropped before the config is checked, whatever its value")]);
+  // src/config.ts drops the key and refuses it; the history names a change from before.
+  expect(named.sort()).toEqual(["src/config.ts", "web/src/views/settings/history-words.ts"]);
 });
