@@ -40,7 +40,7 @@ import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { type Clock, systemClock } from "./clock.js";
 import { recordFetch } from "./update-survey.js";
-import { runUpdate, short, updatedLine, UpdateError, type UpdateResult } from "./update.js";
+import { KeysNotTrusted, runUpdate, short, updatedLine, UpdateError, type UpdateResult } from "./update.js";
 import { QUIET_GIT_ENV, updateDir, UpdateRecorder } from "./updates.js";
 import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
@@ -48,6 +48,7 @@ import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
 import { GATE_OWNER_ONLY, ownerTypes, refuseInSession } from "./owner-only.js";
 import type { TerminalInput } from "./no-echo.js";
+import { confirm } from "./confirm.js";
 import { readUpTo } from "./stdin.js";
 import { atTerminal, TerminalActivity } from "./terminal-activity.js";
 import { KLYRO_VERSION } from "./version.js";
@@ -108,6 +109,7 @@ function commandPath(command: Command): string {
 
 export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   const { paths } = given;
+  const terminalInput = given.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined));
   const err = given.err ?? ((text: string) => process.stderr.write(text));
   const activity = new TerminalActivity({ ...given, err });
   const deps: ProgramDeps = {
@@ -262,10 +264,21 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         const result = await withLock(join(paths.stateDir, "update.lock"), { clock: systemClock, waitMs: 0 }, async () => {
           held = true;
           // Recorded only once the lock is held, so a refused second run never overwrites the running one's status.
-          const record = await UpdateRecorder.start(paths.stateDir, by, clock);
+          // At a terminal it waits until the commit is settled: a first trust the owner refuses leaves the last run's record.
+          const mayAsk = by === "cli" && ownerTypes(deps);
+          let record: UpdateRecorder | undefined;
+          const early: string[] = [];
+          const recording = async () => {
+            if (record !== undefined) return record;
+            record = await UpdateRecorder.start(paths.stateDir, by, clock);
+            for (const line of early) void record.line(line);
+            return record;
+          };
+          if (!mayAsk) await recording();
           const out = (line: string) => {
             deps.out(`${line}\n`);
-            void record.line(line);
+            if (record === undefined) early.push(line);
+            else void record.line(line);
           };
           const { channel, problem } = await readUpdateChannel(paths.configFile);
           if (problem !== undefined) out(`the config cannot be read, so this update follows signed releases (updates.channel release); repair ${paths.configFile}: ${problem}`);
@@ -274,7 +287,15 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
             run: deps.run,
             channel,
             // Only the owner at a terminal can compare the fingerprints it prints.
-            firstTrust: by === "cli" && ownerTypes(deps),
+            ...(mayAsk
+              ? {
+                  askTrust: async (question: string) => {
+                    const terminal = terminalInput();
+                    return terminal !== undefined && (await confirm(terminal, deps.out, question)) === true;
+                  },
+                }
+              : {}),
+            settled: async () => void (await recording()),
             noteFetch: (result) => recordFetch({ root, run: deps.run, env: QUIET_GIT_ENV, timeoutMs: 30_000 }, updateDir(paths.stateDir), result),
             out,
             build: (dir) => deps.run(join(dir, "zuke"), ["smoke"], { cwd: dir, timeoutMs: 30 * 60_000 }),
@@ -294,10 +315,10 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
             ...(autoSha !== undefined ? { env: QUIET_GIT_ENV, expect: autoSha } : {}),
           }).catch(async (error: unknown) => {
             // Recorded while the lock is held, so a run that starts next never has its status overwritten.
-            await record.finish("failed", { message: (error as Error).message });
+            if (!(error instanceof KeysNotTrusted)) await (await recording()).finish("failed", { message: (error as Error).message });
             throw error;
           });
-          await record.finish("succeeded", { ...pick(updated), message: describeUpdate(updated) });
+          await (await recording()).finish("succeeded", { ...pick(updated), message: describeUpdate(updated) });
           return updated;
         });
         await recordAuto({ kind: "succeeded" });
@@ -339,7 +360,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     err,
     fail: deps.fail,
     stdin: deps.stdin ?? readStdin,
-    terminal: deps.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined)),
+    terminal: terminalInput,
   });
   registerDecisionCommands(program, deps, {
     out: deps.out,

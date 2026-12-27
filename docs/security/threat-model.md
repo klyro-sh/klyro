@@ -38,7 +38,7 @@ On both channels `klyro update` fetches only the branch the clone tracks, refuse
 
 - **Open:** the default channel is `branch`, where `klyro update` checks no signature: it trusts whatever the tracked branch holds on GitHub. [klyro-sh/klyro#865](https://github.com/klyro-sh/klyro/issues/865) makes `release` the default.
 - **Accepted:** a remote that leaves out its newest tag cannot be told from one that has no newer release, so whoever controls it can hold an install back, but not make it run code of theirs.
-- **Accepted:** an install without a signers file trusts the keys of the first release it takes. Only the owner at a terminal can do that, and sees the fingerprints first; auto update, the page and a session cannot.
+- **Accepted:** an install without a signers file trusts the keys of the first release it takes. Only the owner at a terminal can do that, by answering yes after `klyro update` printed the fingerprints to compare; auto update, the page and a session cannot.
 - **Open:** a user cannot fully check that their own install matches a published, reviewed commit. `klyro verify` checks the installed dependencies against `package-lock.json` and their registry signatures ([`src/verify.ts`](../../src/verify.ts)). Two checks are still to come: that the clone is a signed release, and that the build output is the one the release published. [klyro-sh/klyro#165](https://github.com/klyro-sh/klyro/issues/165) closes this.
 
 ### CI

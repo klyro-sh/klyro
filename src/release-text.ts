@@ -32,7 +32,7 @@ export function releaseSentence(result: Told, context: SentenceContext): string 
     case "refused":
       return `the release ${result.tag} is refused: ${result.reason}; ${refusedStep(result, context)}`;
     case "untrusted":
-      return `the release ${releaseName(result)} is signed, but the installed version lists no key to trust; run \`klyro update\` in a terminal, which shows the fingerprints of its keys and trusts them`;
+      return `the release ${releaseName(result)} is signed, but the installed version lists no key to trust; run \`klyro update\` in a terminal, which shows the fingerprints of its keys and asks whether to trust them`;
     case "unavailable":
       return `the releases cannot be checked: ${result.reason}; ${UNAVAILABLE_STEP[result.code]}`;
   }

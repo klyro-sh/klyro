@@ -7,6 +7,7 @@ import { runProcess, type RunResult } from "../src/exec.js";
 import { PREVIOUS_DIR, readBuildStamp, runUpdate, STAGING_DIR, UpdateError, type UpdateDeps } from "../src/update.js";
 import { buildProgram } from "../src/cli.js";
 import { readUpdateStatus } from "../src/updates.js";
+import { FakeTerminal } from "./fake-terminal.js";
 import { tempDir, tempPaths } from "./helpers.js";
 import { channelPaths, installed, releaseWorld, type ReleaseWorld, type Repos, git as gitIn, updateCli } from "./release-world.js";
 
@@ -505,9 +506,58 @@ describe("klyro update on the channel release", () => {
       expect(run.builds).toBe(0);
     }
     expect(await installed(root)).toEqual(before);
-    const run = await updateCli(root, paths, [], { isTerminal: true });
+    const shown = [`owner ssh-ed25519 ${w.alice.fingerprint}`, "release v0.2.0", w.commits.next, "gave you another way", "[y/N] "];
+    const inOrder = (out: string) => shown.map((text) => out.indexOf(text));
+    const files = ["status.json", "update.log"].map((name) => join(paths.stateDir, "update", name));
+    for (const file of files) await writeFile(file, "of the last run");
+    const no: readonly (readonly [string, string[], (terminal: FakeTerminal) => void])[] = [
+      ["no", [], (terminal) => void terminal.write("n\r")],
+      ["Enter, with --force", ["--force"], (terminal) => void terminal.write("\r")],
+      ["Ctrl-C", [], (terminal) => void terminal.write("\u0003")],
+      ["the end of input", [], (terminal) => void terminal.end()],
+    ];
+    for (const [name, args, type] of no) {
+      const run = await updateCli(root, paths, args, {
+        isTerminal: true,
+        terminal: () => {
+          const terminal = new FakeTerminal();
+          setImmediate(() => type(terminal));
+          return terminal;
+        },
+      });
+      expect(run, name).toMatchObject({ builds: 0, failed: true });
+      expect(inOrder(run.out), name).toEqual(inOrder(run.out).toSorted((a, b) => a - b));
+      expect(inOrder(run.out), name).not.toContain(-1);
+      expect(run.out.trimEnd().split("\n").at(-1), name).toBe("klyro update: the keys were not trusted, so nothing changed");
+      expect(await installed(root), name).toEqual(before);
+      expect(await Promise.all(files.map((file) => readFile(file, "utf8"))), name).toEqual(["of the last run", "of the last run"]);
+    }
+
+    // It installs the commit it showed, wherever the refs point by the time of the answer.
+    const run = await updateCli(root, paths, [], {
+      isTerminal: true,
+      terminal: () => {
+        const terminal = new FakeTerminal();
+        void (async () => {
+          await gitIn(root, "tag", "-d", "v0.2.0");
+          await gitIn(root, "update-ref", "refs/remotes/origin/main", w.commits.bare);
+          terminal.write("y\r");
+        })();
+        return terminal;
+      },
+    });
     expect(run).toMatchObject({ builds: 1, failed: false });
-    expect(beforeBuild(run.out)).toContain(`owner ssh-ed25519 ${w.alice.fingerprint}`);
+    expect(beforeBuild(run.out)).toContain("Trust these keys and install this release?");
+    expect((await installed(root))[0]).toBe(w.commits.next);
+    expect(JSON.parse(await readFile(files[0] ?? "", "utf8"))).toMatchObject({ state: "succeeded", by: "cli", tag: "v0.2.0" });
+    expect(await readFile(files[1] ?? "", "utf8")).toContain(w.alice.fingerprint);
+  }, 60_000);
+
+  it("asks nothing at a terminal when the installed version lists the key", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    // Without a terminal to ask on, a question fails the run.
+    expect(await updateCli(root, await channelPaths("release"), [], { isTerminal: true })).toMatchObject({ builds: 1, failed: false });
     expect((await installed(root))[0]).toBe(w.commits.next);
   }, 60_000);
 

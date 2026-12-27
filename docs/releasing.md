@@ -165,13 +165,14 @@ git fetch origin refs/tags/v1.2.3:refs/tags/v1.2.3
 signers="$(mktemp)"
 git show HEAD:.github/allowed_signers > "$signers"
 git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.2.3    # must say: Good "git" signature
+git cat-file tag v1.2.3 | head -4    # must be: object, type commit, tag v1.2.3, tagger
 rm "$signers"
 git merge --ff-only 'v1.2.3^{commit}'
 ./zuke smoke
 klyro install    # only if its jobs are scheduled
 ```
 
-If `verify-tag` does not accept the tag, stop: compare the key's fingerprint with its holder first. After this, `klyro update` accepts the newest release. The same steps help an install whose own list cannot be used.
+If `verify-tag` does not accept the tag, stop: compare the key's fingerprint with its holder first. Stop too if the four lines differ: another name after `tag` means that this is another signed tag, such as an older release, under the name `v1.2.3`. After this, `klyro update` accepts the newest release. The same steps help an install whose own list cannot be used.
 
 ### When no trusted key can sign any more
 
@@ -192,6 +193,7 @@ For anyone who wants to know that a release is the owner's and was built from it
    signers="$(mktemp)"
    git show origin/main:.github/allowed_signers > "$signers"
    git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.2.3
+   git cat-file tag v1.2.3 | head -4    # must be: object, type commit, tag v1.2.3, tagger
    commit="$(git rev-parse 'v1.2.3^{commit}')"
    ```
 

@@ -497,7 +497,7 @@ function updateFixes(channel: UpdateChannel, code: StopCode | undefined): readon
   if (channel === "branch") return [UPDATE_FIX];
   switch (code) {
     case "untrusted":
-      return [{ kind: "command", command: "klyro update", why: "trusts the keys of the first signed release, so compare the fingerprints it prints; only a terminal can do that" }];
+      return [{ kind: "command", command: "klyro update", why: "trusts the keys of the first signed release, so compare the fingerprints it prints before you answer yes; only a terminal can do that" }];
     case "refused":
     case "unavailable":
     case "rejected-tag":

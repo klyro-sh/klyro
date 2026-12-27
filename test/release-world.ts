@@ -5,6 +5,7 @@ import { buildProgram } from "../src/cli.js";
 import type { Clock } from "../src/clock.js";
 import { runDoctor } from "../src/doctor.js";
 import { runProcess, type Runner, type RunResult } from "../src/exec.js";
+import type { TerminalInput } from "../src/no-echo.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { SIGNERS_FILE } from "../src/release.js";
 import { PREVIOUS_DIR, STAGING_DIR } from "../src/update.js";
@@ -130,6 +131,8 @@ export async function doctorLine(root: string, paths: KlyroPaths, run: Runner = 
 export interface CliOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly isTerminal?: boolean;
+  /** The terminal a question is asked on; without it, a question fails the test. */
+  readonly terminal?: () => TerminalInput;
   /** Answers a call in the place of the program. */
   readonly answer?: (program: string, args: readonly string[]) => RunResult | undefined;
   readonly clock?: Clock;
@@ -158,6 +161,10 @@ export async function updateCli(root: string, paths: KlyroPaths, args: readonly 
     run,
     clock: options.clock ?? new FakeClock(),
     isTerminal: () => options.isTerminal ?? false,
+    terminalInput: () => {
+      if (options.terminal === undefined) throw new Error("klyro update asked a question");
+      return options.terminal();
+    },
     detach: async (argv) => void result.launched.push(argv.slice(2).join(" ")),
     out: (text) => {
       result.out += text;

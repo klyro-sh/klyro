@@ -67,6 +67,17 @@ export class UpdateError extends Error {
   }
 }
 
+/** The owner did not trust the keys of a first release; nothing changed, the last run's record included. */
+export class KeysNotTrusted extends UpdateError {
+  constructor() {
+    super("the keys were not trusted, so nothing changed");
+    this.name = "KeysNotTrusted";
+  }
+}
+
+const TRUST_QUESTION =
+  "Compare each fingerprint with one that the owner of the release gave you another way.\nTrust these keys and install this release? [y/N] ";
+
 export interface UpdateDeps {
   /** The clone Klyro runs from: the folder holding dist/ and node_modules/. */
   readonly root: string;
@@ -74,10 +85,13 @@ export interface UpdateDeps {
   /** What the update moves to (`updates.channel`). */
   readonly channel: UpdateChannel;
   /**
-   * Whether a release may be trusted by the keys of its own commit when the
-   * installed one lists none: only for `klyro update` that the owner types.
+   * Asks the owner whether to trust a release by the keys of its own commit,
+   * when the installed one lists none; true only for a yes. Absent, no such
+   * release is installed: only `klyro update` that the owner types has it.
    */
-  readonly firstTrust?: boolean;
+  readonly askTrust?: (question: string) => Promise<boolean>;
+  /** Called once the commit to build is settled, before anything changes. */
+  readonly settled?: () => Promise<void>;
   /** Notes what the fetch of the release tags found, for the readers that never fetch. */
   readonly noteFetch?: (result: FetchResult) => Promise<void>;
   readonly out: (line: string) => void;
@@ -128,6 +142,7 @@ export interface UpdateResult {
 export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   const git = gitIn(deps);
   const { head, upstream, target, tag } = await findTarget(deps);
+  await deps.settled?.();
   const stamp = await readBuildStamp(deps.root);
   if (head === target && stamp?.commit === head && !stamp.dirty && deps.force !== true) {
     if (deps.channel === "branch") deps.out(`already up to date at ${short(head)}`);
@@ -194,7 +209,7 @@ async function findTarget(deps: UpdateDeps): Promise<FoundTarget> {
   const found = await surveyClone(access, {
     channel,
     atFirst: true,
-    firstTrust: deps.firstTrust === true,
+    firstTrust: deps.askTrust !== undefined,
     fetch: async (upstream) => {
       deps.out(`fetching ${channel === "release" ? `${upstream} and the release tags` : upstream}`);
       if (channel === "branch") {
@@ -225,6 +240,7 @@ async function findTarget(deps: UpdateDeps): Promise<FoundTarget> {
       for (const key of target.firstTrusted) deps.out(`  ${key.principal} ${key.type} ${key.fingerprint}`);
     }
     deps.out(`release ${target.tag}, commit ${target.commit}, signed by ${target.principal} with ${target.fingerprint}`);
+    if (target.firstTrusted !== undefined && (await deps.askTrust?.(TRUST_QUESTION)) !== true) throw new KeysNotTrusted();
     return { head, upstream, target: target.commit, tag: target.tag };
   }
   if (expect !== undefined && expect !== target.commit) {

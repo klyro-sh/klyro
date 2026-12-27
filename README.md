@@ -366,7 +366,7 @@ What a check finds on `release`:
 | No signed release newer than yours | Nothing to install, also when the branch has newer commits. | Wait for the next release, or set `updates.channel` to `branch`. |
 | The release is refused | The newest tag fails a check. No lower one is taken instead. | Follow the message. A higher good release takes its place. |
 | A tag differs from the remote's | The tag was changed on GitHub after your clone fetched it, or in your clone. | Compare it with the releases on GitHub, then follow the message. |
-| The installed version lists no key to trust | Your version is older than the list of signers. | Run `klyro update` in a terminal, and compare the fingerprints it prints with ones you got from the owner. |
+| The installed version lists no key to trust | Your version is older than the list of signers. | Run `klyro update` in a terminal. It prints the fingerprints and asks: answer yes only if they match ones you got from the owner another way. |
 | The releases cannot be checked | A tool is missing or too old (git 2.34 and OpenSSH 8.2 or newer), or git cannot read the clone. | Follow the message. |
 
 ### Update by hand
@@ -379,11 +379,12 @@ git fetch origin refs/tags/v1.2.3:refs/tags/v1.2.3
 signers="$(mktemp)"
 git show HEAD:.github/allowed_signers > "$signers"    # the list of the version you run
 git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.2.3
+git cat-file tag v1.2.3 | head -4                       # what the signature is about
 git rev-parse 'v1.2.3^{commit}'                       # the commit to move to
 rm "$signers"
 ```
 
-`verify-tag` must say `Good "git" signature`. Then:
+`verify-tag` must say `Good "git" signature`, and the four lines must be `object`, `type commit`, `tag v1.2.3` and `tagger`. The signature does not cover the name you fetched the tag under, so another name there means another signed tag, such as an older release. If anything differs, stop. Then:
 
 ```bash
 git merge --ff-only <commit>
