@@ -46,8 +46,8 @@ import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario 
 import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
-import { FakeGitHub } from "./fake-github.js";
 import type { SecretStore } from "../src/secret-store/store.js";
+import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 

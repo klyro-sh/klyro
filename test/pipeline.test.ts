@@ -8195,26 +8195,6 @@ describe("the budget guard", () => {
 });
 
 describe("gates.acceptResults", () => {
-  it("accepts the next result when the record comment of the first holds a stored secret", async () => {
-    const w = await cliWorld(fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running on /tmp/x" } : undefined)).run);
-    const brief = { ...BRIEF, ships: "none" as const };
-    w.gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: ["o/r#2", "o/r#3"] });
-    const [first] = ["o/r#2", "o/r#3"].map((ref) => {
-      w.gh.addIssue(ref, { labels: ["klyro:review"], body: withBrief("", brief, briefHash(brief, parseTicketRef(ref))) });
-      return w.gh.addComment(ref, `${RESULT_MARKER}\n\n## Acceptance\n- PASS 1: ${brief.acceptance[0]}\n`).id;
-    });
-    await mkdir(w.paths.configDir, { recursive: true });
-    await writeFile(w.paths.configFile, JSON.stringify({ version: 1, gates: { acceptResults: "auto" } }));
-    await new TrackRegistry(join(w.paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(w.clock.now()));
-    const secretStore = new FakeSecretStore();
-    await secretStore.write("line", resultRecordLine(first ?? 0));
-    const report = await (await createClerk({ ...w.deps, secretStore })).run();
-    expect(report.notes.join("\n")).toContain("o/r#2: the gate record comment could not be posted (This was not sent to GitHub: it holds the stored secret line (plain)");
-    const commented = w.gh.requests.filter((r) => r.method === "POST" && r.path.endsWith("/comments")).map((r) => r.path);
-    expect(commented).toEqual(["/repos/o/r/issues/3/comments"]);
-    expect(["o/r#2", "o/r#3"].map((ref) => w.gh.issue(ref).state)).toEqual(["OPEN", "CLOSED"]);
-  });
-
   const T = "o/r#2";
   const DAY = 24 * 60 * 60_000;
   const SHIPS = { ...BRIEF, ships: "none" as const };
@@ -8557,5 +8537,25 @@ describe("gates.acceptResults", () => {
     for (const argv of [["track", "add", TRACK], ["clerk"]]) expect(await klyro(...argv), argv.join(" ")).toMatchObject({ failed: 0, error: undefined });
     expect(gh.issue(T)).toMatchObject({ state: "CLOSED", labels: ["klyro:done"] });
     expect(gh.issue(T).comments.map((c) => c.body)).toEqual([result.body, expect.stringMatching(new RegExp(`^Klyro: accepted result ${result.id} without owner approval: `))]);
+  });
+
+  it("accepts the next result when the record comment of the first holds a stored secret", async () => {
+    const w = await cliWorld(fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running on /tmp/x" } : undefined)).run);
+    const brief = { ...BRIEF, ships: "none" as const };
+    w.gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: ["o/r#2", "o/r#3"] });
+    const [first] = ["o/r#2", "o/r#3"].map((ref) => {
+      w.gh.addIssue(ref, { labels: ["klyro:review"], body: withBrief("", brief, briefHash(brief, parseTicketRef(ref))) });
+      return w.gh.addComment(ref, `${RESULT_MARKER}\n\n## Acceptance\n- PASS 1: ${brief.acceptance[0]}\n`).id;
+    });
+    await mkdir(w.paths.configDir, { recursive: true });
+    await writeFile(w.paths.configFile, JSON.stringify({ version: 1, gates: { acceptResults: "auto" } }));
+    await new TrackRegistry(join(w.paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(w.clock.now()));
+    const secretStore = new FakeSecretStore();
+    await secretStore.write("line", resultRecordLine(first ?? 0));
+    const report = await (await createClerk({ ...w.deps, secretStore })).run();
+    expect(report.notes.join("\n")).toContain("o/r#2: the gate record comment could not be posted (This was not sent to GitHub: it holds the stored secret line (plain)");
+    const commented = w.gh.requests.filter((r) => r.method === "POST" && r.path.endsWith("/comments")).map((r) => r.path);
+    expect(commented).toEqual(["/repos/o/r/issues/3/comments"]);
+    expect(["o/r#2", "o/r#3"].map((ref) => w.gh.issue(ref).state)).toEqual(["OPEN", "CLOSED"]);
   });
 });
