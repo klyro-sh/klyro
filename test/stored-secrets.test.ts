@@ -11,8 +11,8 @@ import type { WorktreeGit } from "../src/sessions/safe-git.js";
 import { safeGitEnv } from "../src/sessions/safe-git.js";
 import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
 
-/** Made up. Its JSON, URL and form-encoded forms all differ from it. */
-const V = 'made-up "one" \\ & a+b/1';
+/** Made up. Its JSON, URL and form-encoded forms all differ from it, and `???` makes its two base64 alphabets differ at every offset. */
+const V = 'made-up "one" \\ & a+b/???1';
 const W = "another made-up value";
 
 const b64 = (text: string, alphabet: "base64" | "base64url" = "base64") => Buffer.from(text).toString(alphabet);
@@ -43,6 +43,14 @@ describe("the forms of a stored value", () => {
   const stored = new StoredValues(new Map([["one", V], ["two", W]]));
   it.each(PLANTED)("finds it %s", (_, form, text) => {
     expect([...stored.find(`first\n${text}\nlast`)]).toEqual([["one", { form, line: 1 }]]);
+  });
+
+  it("needs a needle of its own for each base64 alphabet", () => {
+    for (const before of ["", "x", "xy"]) {
+      // Without the characters a neighbouring byte changes.
+      const [standard, urlSafe] = (["base64", "base64url"] as const).map((alphabet) => b64(`${before}${V}`, alphabet).slice(4, -4));
+      expect(standard).not.toBe(urlSafe);
+    }
   });
 
   it("finds wrapped base64, also indented after a key, with line ends of Windows and text around it", () => {
