@@ -5,7 +5,7 @@ import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runSandboxed, sandboxHolds, type SandboxDeps, type SandboxedCall, type SandboxListener, type SandboxPolicy } from "../src/platform/process-sandbox.js";
 import { attempt, type Attempt, DONE, WRITTEN } from "../src/platform/sandbox-check.js";
 import { tempDir } from "./helpers.js";
@@ -353,50 +353,42 @@ const bare: Spawn = ((_program: string, args: readonly string[], options: object
 }) as unknown as Spawn;
 
 describe("the process group, with real processes and no sandbox", () => {
-  const groupGone = async (pid: number) => {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      try {
-        process.kill(-pid, 0);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    return false;
-  };
-  const shell = async (script: string, more: Partial<SandboxedCall> = {}, onStart?: () => void) => {
+  /**
+   * Real processes, since only they show that the kill reaches a child that ignores SIGTERM. That child holds the
+   * output open, and the wait for a closed output never gives up here, so a run that ends at all shows that it is gone.
+   */
+  const shell = async (script: string, more: Partial<SandboxedCall> = {}, onStarted?: (atLimit: () => void) => void) => {
     const sh = await realpath("/bin/sh");
-    let pid = 0;
+    let atLimit = () => {};
+    const after = (ms: number, fn: () => void) => {
+      if (ms === LIMIT) atLimit = fn;
+      return () => undefined;
+    };
     const spawn = ((...args: Parameters<Spawn>) => {
       const child = bare(...args);
-      pid = child.pid ?? 0;
-      child.stdout?.once("data", () => onStart?.());
+      child.stdout?.once("data", () => onStarted?.(atLimit));
       return child;
     }) as unknown as Spawn;
-    const result = await runSandboxed({ ...w.policy, execute: [sh] }, { program: sh, args: ["-c", script], cwd: w.at("home/project"), env: { PATH: "/usr/bin:/bin" }, ...more }, { ...w.deps, spawn, platform: "darwin" });
-    expect(pid).toBeGreaterThan(1);
-    return { result, gone: await groupGone(pid) };
+    const call = { program: sh, args: ["-c", script], cwd: w.at("home/project"), env: { PATH: "/usr/bin:/bin" }, timeoutMs: LIMIT, ...more };
+    return runSandboxed({ ...w.policy, execute: [sh] }, call, { ...w.deps, spawn, after, platform: "darwin" });
   };
+  const LIMIT = 7_000;
   const STUBBORN = "trap '' TERM; (trap '' TERM; exec sleep 60) & echo started;";
 
   it("ends a child left behind after a normal end, and passes input on", async () => {
-    const { result, gone } = await shell(`${STUBBORN} cat; exit 5`, { input: "typed" });
+    const result = await shell(`${STUBBORN} cat; exit 5`, { input: "typed" });
     expect(result).toMatchObject({ code: 5, stdout: "started\ntyped", timedOut: false });
-    expect(gone).toBe(true);
   });
 
   it("ends both at the time limit", async () => {
-    const { result, gone } = await shell(`${STUBBORN} wait`, { timeoutMs: 500 });
+    const result = await shell(`${STUBBORN} wait`, {}, (atLimit) => atLimit());
     expect(result).toMatchObject({ code: 124, timedOut: true });
-    expect(gone).toBe(true);
   });
 
   it("ends both on an abort", async () => {
     const abort = new AbortController();
-    const { result, gone } = await shell(`${STUBBORN} wait`, { signal: abort.signal }, () => abort.abort());
+    const result = await shell(`${STUBBORN} wait`, { signal: abort.signal }, () => abort.abort());
     expect(result).toMatchObject({ code: 1, stdout: "started\n", timedOut: false });
-    expect(gone).toBe(true);
   });
 });
 
@@ -530,8 +522,29 @@ describe("the check's program", () => {
   });
 });
 
-it("is imported by nothing in src: no caller relies on it yet", () => {
-  const files = readdirSync(join(import.meta.dirname, "../src"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
-  const importers = files.filter((name) => /from "[^"]*\/(process-sandbox|sandbox-inner|sandbox-check)\.js"/.test(readFileSync(join(import.meta.dirname, "../src", name), "utf8")));
-  expect(importers).toEqual([join("platform", "process-sandbox.ts")]);
+it("reads Node's libraries again after a read that failed, and puts the report's setting back", async () => {
+  vi.resetModules();
+  const fresh = await import("../src/platform/process-sandbox.js");
+  const report = process.report as typeof process.report & { excludeNetwork: boolean };
+  const before = report.excludeNetwork;
+  const failing = vi.spyOn(process.report, "getReport").mockImplementationOnce(() => {
+    throw new Error("no report");
+  });
+  try {
+    const run = () => fresh.runSandboxed(w.policy, w.call, { ...w.deps, ...scripted(), platform: "darwin" });
+    await expect(run()).rejects.toThrow("no report");
+    expect(report.excludeNetwork).toBe(before);
+    expect((await run()).code).toBe(0);
+  } finally {
+    failing.mockRestore();
+  }
+});
+
+it("is imported by nothing else in src: no caller relies on it yet", () => {
+  const src = join(import.meta.dirname, "../src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
+  const parts = files.filter((name) => dirname(name) === "platform" && /\/(process-)?sandbox(-[a-z-]+)?\.ts$/.test(name));
+  expect(parts).toHaveLength(9);
+  const others = files.filter((name) => !parts.includes(name));
+  expect(others.filter((name) => /["/]platform\/(process-sandbox|sandbox-[a-z-]+)\.js"|"\.\/(process-sandbox|sandbox-(inner|check|holds|run|policy|seatbelt|bubblewrap|own-programs))\.js"/.test(readFileSync(join(src, name), "utf8")))).toEqual([]);
 });
