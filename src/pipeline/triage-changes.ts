@@ -65,7 +65,8 @@ type Deps = TriageChangesDeps & Required<Pick<ClerkDeps, "inbox" | "triageRepo">
 /** One question about a pull request, with what it was asked about and whether its answer counts. */
 interface Question {
   readonly decision: Decision;
-  readonly about: AskedAbout | undefined;
+  /** Its first evidence line (`aboutFact`). */
+  readonly about: string;
   /** Not acted on and not withdrawn: open or answered. */
   readonly live: boolean;
   /** Its answer, when that counts. */
@@ -90,9 +91,9 @@ class TriageChanges {
     const { headSha, baseRef } = origin;
 
     // First, whatever else changed: from here on the clerk never asks about this head again.
-    const holds = questions.filter((q) => q.live && q.chosen === "hold" && q.about?.head === headSha);
+    const holds = questions.filter((q) => q.live && q.chosen === "hold" && isAboutHead(q, headSha));
     if (!(await this.takeBack(holds, "you answered hold"))) return;
-    const held = holds.length > 0 || questions.some((q) => q.decision.acted?.chosen === "hold" && q.about?.head === headSha);
+    const held = holds.length > 0 || questions.some((q) => q.decision.acted?.chosen === "hold" && isAboutHead(q, headSha));
     questions = questions.filter((q) => !holds.includes(q));
     const live = questions.filter((q) => q.live);
 
@@ -103,7 +104,7 @@ class TriageChanges {
     if (closing?.track === true) return this.leave(change, headSha, live, `${pr} ${closing.why}`);
     if (closing !== undefined) return this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
 
-    const stale = live.filter((q) => q.about?.head !== headSha || q.about.base !== safeText(baseRef));
+    const stale = live.filter((q) => q.about !== aboutFact(origin));
     if (!(await this.takeBack(stale, `${pr} has another head or base branch now: ${headSha.slice(0, 7)} into ${safeText(baseRef)}`))) return;
     const current = live.filter((q) => !stale.includes(q));
     if (origin.draft) return this.run.note(`${pr}: a draft; followed once it is ready for review`);
@@ -114,11 +115,11 @@ class TriageChanges {
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
     // Without `by`, the owner took the question back.
-    if (questions.some((q) => q.about?.head === headSha && q.decision.withdrawn !== undefined && q.decision.withdrawn.by === undefined)) {
+    if (questions.some((q) => isAboutHead(q, headSha) && q.decision.withdrawn !== undefined && q.decision.withdrawn.by === undefined)) {
       return this.run.note(`${pr}: ready, but you withdrew its question for ${headSha.slice(0, 7)}; asked again after a new push`);
     }
     // GitHub merged this head, and this read does not show it yet.
-    if (questions.some((q) => q.about?.head === headSha && q.decision.acted?.chosen === "merge")) return this.run.note(`${pr}: already merged on your answer; read again next run`);
+    if (questions.some((q) => isAboutHead(q, headSha) && q.decision.acted?.chosen === "merge")) return this.run.note(`${pr}: already merged on your answer; read again next run`);
     const question = current.at(-1);
     if (question === undefined) return this.ask(pull);
     const { id } = question.decision.posted;
@@ -150,7 +151,7 @@ class TriageChanges {
   private async questionFrom(decision: Decision): Promise<Question> {
     const live = decision.status !== "withdrawn" && decision.acted === undefined;
     const chosen = live ? await this.chosen(decision) : undefined;
-    return { decision, about: askedAbout(decision), live, ...(chosen !== undefined ? { chosen } : {}) };
+    return { decision, about: decision.posted.evidence[0]?.fact ?? "", live, ...(chosen !== undefined ? { chosen } : {}) };
   }
 
   /** The answer, when it counts: a withdrawn decision has none, and one that is not signed is none. */
@@ -188,7 +189,7 @@ class TriageChanges {
   private async finish(change: ChangeRef, origin: ChangeOrigin, live: readonly Question[]): Promise<void> {
     const pr = formatChangeRef(change);
     const { store } = this.deps.inbox;
-    const approved = live.filter((q) => origin.state === "merged" && q.chosen === "merge" && q.about?.head === origin.headSha);
+    const approved = live.filter((q) => origin.state === "merged" && q.chosen === "merge" && isAboutHead(q, origin.headSha));
     for (const { decision } of approved) {
       if (!this.dry) await store.acted(decision.posted.id, "merge");
       this.run.act(`mark ${decision.posted.id} acted on: ${pr} is merged`);
@@ -306,21 +307,16 @@ class TriageChanges {
   }
 }
 
-/** What a question was asked about: the head's full sha and the base branch, as its text shows them. */
-interface AskedAbout {
-  readonly head: string;
-  readonly base: string;
-}
+/**
+ * A question's first evidence line, which the owner's signature covers. What a
+ * question was asked about is never read out of it: the line is compared with
+ * the one the head and base branch read now give. Changing the words takes back
+ * the questions asked in the old ones, and they are asked again.
+ */
+const headPart = (headSha: string): string => `The head commit is ${headSha}, `;
+const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">): string => `${headPart(headSha)}and the base branch is ${safeText(baseRef)}`;
 
-/** The words `askedAbout` reads back: change both together. A question asked in older words is withdrawn and asked again. */
-export const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">): string => `The head commit is ${headSha}, and the base branch is ${safeText(baseRef)}`;
-const ABOUT = /^The head commit is ([0-9a-f]+), and the base branch is (.+)$/;
-
-/** Read back from the evidence, which the owner's signature covers. Its first fact is Klyro's own text, never a path or a dependency's name. */
-export function askedAbout(decision: { readonly posted: Pick<Decision["posted"], "evidence"> }): AskedAbout | undefined {
-  const [, head, base] = ABOUT.exec(decision.posted.evidence[0]?.fact ?? "") ?? [];
-  return head === undefined || base === undefined ? undefined : { head, base };
-}
+const isAboutHead = (question: Question, headSha: string): boolean => question.about.startsWith(headPart(headSha));
 
 function mergeQuestion(pull: LinkedPull, files: FileChecks): Record<string, unknown> {
   const pr = formatChangeRef(pull.ref);
