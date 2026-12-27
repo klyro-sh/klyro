@@ -197,7 +197,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("verify", () => checkVerify(deps)),
     guard("snapshots", () => checkSnapshots(deps)),
     ...(deps.root !== undefined && deps.checkFreshness !== false
-      ? [guard("klyro", () => checkFreshness(deps, deps.root as string)), guard("klyro command", () => checkEntry(deps.root as string))]
+      ? [guard("klyro", () => checkCloneAndBuild(deps, deps.root as string)), guard("klyro command", () => checkEntry(deps.root as string))]
       : []),
     guard("auto update", () => checkAutoUpdate(deps)),
     guard("triage", () => checkTriage(deps)),
@@ -484,7 +484,7 @@ async function checkSnapshots(deps: DoctorDeps): Promise<Omit<CheckResult, "name
 }
 
 /** Warns when the clone is behind the branch it tracks, or dist/ was built from another commit. */
-async function checkFreshness(deps: DoctorDeps, root: string): Promise<Omit<CheckResult, "name">> {
+async function checkCloneAndBuild(deps: DoctorDeps, root: string): Promise<Omit<CheckResult, "name">> {
   // Never stop at a password, passphrase or host-key prompt: doctor runs unattended too.
   const env = { ...deps.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
   const timeoutMs = 20_000;

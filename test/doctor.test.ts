@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
@@ -1429,20 +1429,16 @@ describe("doctor's verify check", () => {
     expect(calls.filter((call) => call.program === "git").map((call) => call.args)).toEqual([["--version"]]);
   });
 
-  /** `klyro doctor --json`, signed in to a fake GitHub, so that no other check fails. */
+  /** `klyro doctor --json`. gh does not answer, which only warns, so no other check fails and nothing asks GitHub. */
   async function command({ d, root }: Awaited<ReturnType<typeof setUp>>) {
     let out = "";
     const fail = vi.fn();
-    vi.stubGlobal("fetch", fakeGraphQlFetch({ body: viewerBody }).fetch);
     const home = dirname(d.paths.configDir);
-    const program = buildProgram({ env: { HOME: home, GITHUB_TOKEN: "fake-test-token" }, paths: d.paths, run: d.run, root, out: (text) => (out += text), fail, stdin: async () => "", interactive: async () => 0 });
+    const run: DoctorDeps["run"] = async (program, args, options) => (program === "gh" && args[0] === "auth" ? { code: 124, stdout: "", stderr: "" } : d.run(program, args, options));
+    const program = buildProgram({ env: { HOME: home }, paths: d.paths, run, root, out: (text) => (out += text), fail, stdin: async () => "", interactive: async () => 0 });
     await program.parseAsync(["node", "klyro", "doctor", "--json"]);
     return { out, results: JSON.parse(out) as CheckResult[], failed: fail.mock.calls.length > 0 };
   }
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
 
   it("shows neither a stored detail nor a path", async () => {
     const secret = "/Users/fake-owner/clone\u001b[31m";
