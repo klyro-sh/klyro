@@ -42,20 +42,21 @@ interface Host {
   readonly full: boolean;
   /** Whether the owner's actions show on this page: on localhost, or over Tailscale with `remote.full` on. */
   readonly canAct: boolean;
+  /** Whether the dialog is open. */
+  readonly open: boolean;
   /** Opens the dialog: the command, any inputs, Run and Cancel; then what it did. */
   ask(spec: ActionSpec): void;
 }
 
-const HostContext = createContext<Host>({ remote: false, full: false, canAct: true, ask: () => {} });
+const HostContext = createContext<Host>({ remote: false, full: false, canAct: true, open: false, ask: () => {} });
 
 export function useActions(): Host {
   return useContext(HostContext);
 }
 
-/** Renders the caller again as the action dialog opens and closes: a FocusKeeper in it moves the focus only on a render after the close. */
-export function useDialogRenders(): void {
-  // The host gives its users a new value each time it renders, and it renders as the dialog opens and closes.
-  useContext(HostContext);
+/** Whether the action dialog is open. It renders the caller again as that changes, which a FocusKeeper needs: it moves the focus only on a render after the close. */
+export function useDialogOpen(): boolean {
+  return useContext(HostContext).open;
 }
 
 /** Holds the one action dialog of the page. */
@@ -70,6 +71,7 @@ export function ActionHost({ remote, full = false, children }: { remote: boolean
     remote,
     full,
     canAct: !remote || full,
+    open: spec !== undefined,
     ask: (next) => {
       setSpec(next);
       setOpened((n) => n + 1);

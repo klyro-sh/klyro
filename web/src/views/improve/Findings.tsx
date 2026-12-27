@@ -2,7 +2,7 @@ import { type RefObject, useId, useLayoutEffect, useRef, useState } from "react"
 import type { RelatedLink } from "../../../../src/web/shared";
 import { actionCommand } from "../../../../src/web/shared-actions";
 import { EXPIRED_SHOWN_DAYS, type FindingRow } from "../../../../src/web/shared-admin";
-import { useActions, useDialogRenders } from "../../action-dialog";
+import { useActions, useDialogOpen } from "../../action-dialog";
 import { Badge, Button, EmptyState, ErrorState, FactList, Select, TextField } from "../../components";
 import { dayOf } from "../../day";
 import { FocusKeeper } from "../../focus-keeper";
@@ -27,7 +27,8 @@ interface FindingsProps {
  * is shown only as text.
  */
 export function Findings({ rows, error, expired }: FindingsProps) {
-  useDialogRenders();
+  // Renders the section again as the dialog closes, for FocusKeeper.
+  useDialogOpen();
   const [filters, setFilters] = useState(NO_FILTERS);
   const [limit, setLimit] = useState(AT_FIRST);
   // Once there, the filters stay until the owner leaves the tab.
