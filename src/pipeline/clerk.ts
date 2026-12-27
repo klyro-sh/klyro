@@ -240,8 +240,8 @@ export interface ClerkReport {
 
 /**
  * The clerk: follows each ticket's PR, moves its status, merges what is
- * green, approved and settled, and writes events for the managers. It calls
- * no model. One clerk runs at a time; a second exits at once.
+ * green, approved and settled, and writes events for the managers. The
+ * triage's PRs are followed too (./triage-changes.ts). It calls no model. One clerk runs at a time; a second exits at once.
  */
 export class Clerk {
   constructor(private readonly deps: ClerkDeps) {}

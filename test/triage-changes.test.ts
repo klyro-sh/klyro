@@ -1,0 +1,583 @@
+/**
+ * The clerk and the triage's pull requests (klyro-sh/klyro#841), through the
+ * clerk the CLI builds, over a fake GitHub, real files and a real passkey
+ * check. The tests hold when it asks, that only a signed answer about this very
+ * head and base branch merges, and that an answer once taken back stays so.
+ */
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { type ContextDeps, createClerk, trackRegistry } from "../src/context.js";
+import { Inbox } from "../src/decisions/inbox.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { DecisionStore } from "../src/decisions/store.js";
+import { EventBus } from "../src/events/bus.js";
+import { MAX_PULL_FILES } from "../src/pipeline/sensitive-paths.js";
+import { SETTLE_MS } from "../src/pipeline/merge-rules.js";
+import { emptyState } from "../src/pipeline/state.js";
+import { appendBudget } from "../src/github/budget.js";
+import { parseTicketRef } from "../src/refs.js";
+import { sampleTriageDecision } from "./decision-fixtures.js";
+import { isDependencyFact, packageJsonPatch } from "./dependency-fixtures.js";
+import { FakeGitHub, type FakePull } from "./fake-github.js";
+import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
+import { SoftAuthenticator } from "./soft-authenticator.js";
+
+const PR = "o/k#7";
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+
+interface Options {
+  readonly pull?: Partial<FakePull>;
+  readonly config?: Record<string, unknown>;
+  /** Register o/k#1 with the ticket o/k#2 in this status; `closed` for a closed one. */
+  readonly ticket?: string;
+  readonly recorded?: boolean;
+}
+
+async function world(options: Options = {}) {
+  const gh = new FakeGitHub();
+  const paths = await tempPaths();
+  const clock = new FakeClock();
+  await mkdir(dirname(paths.configFile), { recursive: true });
+  await mkdir(paths.stateDir, { recursive: true });
+  await writeFile(paths.configFile, JSON.stringify({ selfImprovement: { repo: "o/k" }, ...options.config }));
+  const pull = gh.addPull(PR, { headRefName: "fix/cause", ...options.pull });
+  const registry = trackRegistry(paths);
+  if (options.ticket !== undefined) {
+    gh.repoLabels.set("o/k", new Set(["new", "ready", "working", "review", "held", "done", "track"].map((n) => `klyro:${n}`)));
+    gh.addIssue("o/k#1", { labels: ["klyro:track"], subIssues: ["o/k#2"] });
+    gh.addIssue("o/k#2", { labels: [`klyro:${options.ticket}`] });
+    await registry.add(parseTicketRef("o/k#1"), new Date(clock.now()));
+  }
+  const file = join(paths.stateDir, "triage-changes.json");
+  const record = (...refs: string[]) =>
+    writeFile(file, JSON.stringify({ version: 1, changes: refs.map((change) => ({ change, at: "2026-12-10T11:00:00.000Z", by: "triage" })) }));
+  if (options.recorded !== false) await record(PR);
+
+  /** Runs before a request is answered: `op` is the GraphQL operation, or `GET /path`. A Response replaces GitHub's. */
+  const hook: { before?: ((op: string) => Promise<Response | void> | Response | void) | undefined; after?: ((op: string) => Promise<void>) | undefined } = {};
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    const op = path === "/graphql" ? (/(?:query|mutation)\s+(\w+)/.exec(JSON.parse(String(init?.body)).query)?.[1] ?? "") : `${init?.method ?? "GET"} ${path}`;
+    const instead = await hook.before?.(op);
+    if (instead !== undefined) return instead as Response;
+    const answer = await gh.fetch(input, init);
+    await hook.after?.(op);
+    return answer;
+  }) as typeof globalThis.fetch;
+  const deps: ContextDeps = { env: { GITHUB_TOKEN: "t" }, paths, clock, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run, github: { fetch, throttle: false } } as ContextDeps;
+
+  const store = new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock });
+  const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
+  const events = new EventBus({ dir: join(paths.stateDir, "events"), clock });
+  const inbox = new Inbox({ store, passkeys, registry, events, blindPick: async () => ({ state: "failed", error: "off" }), url: "http://localhost/inbox", now: () => clock.now() });
+  const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+  const key = new SoftAuthenticator();
+  await signer.register(key.register(await signer.registrationOptions()) as never);
+
+  /** Each question, oldest first, as `<status>[ <answer>][ acted][ by clerk]`. */
+  const questions = async () =>
+    (await store.list()).map((d) => [d.status, d.answer?.chosen, d.acted && "acted", d.withdrawn?.by && "by clerk"].filter((x) => x !== undefined).join(" "));
+  const last = async () => {
+    const decision = (await store.list()).at(-1);
+    if (decision === undefined) throw new Error("no question");
+    return decision;
+  };
+  const answer = async (chosen: string) => {
+    clock.advance(1000);
+    const decision = await last();
+    const assertion = key.sign(await signer.answerOptions(decision, chosen, "")) as never;
+    await inbox.answer(decision.posted.id, { chosen, by: "page", digest: decision.digest, assertion }, signer);
+  };
+  const run = async (dryRun = false) => {
+    clock.advance(60_000);
+    const { notes, actions } = await (await createClerk(deps, { dryRun })).run();
+    return { notes: notes.join("\n"), actions: actions.join("\n") };
+  };
+  /** Runs until a ready pull request has settled. */
+  const settle = async () => {
+    await run();
+    clock.advance(SETTLE_MS);
+    return run();
+  };
+  const push = (sha: string) => Object.assign(pull, { headRefOid: sha, reviews: [{ state: "APPROVED", oid: sha }] });
+  return {
+    gh, pull, paths, clock, file, record, hook, store, registry, questions, last, answer, run, settle, push,
+    recorded: async () => (JSON.parse(await readFile(file, "utf8")) as { changes: Array<{ change: string }> }).changes.map((c) => c.change),
+    writes: () => gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql").map((r) => `${r.method} ${r.path}`),
+  };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+/** A world whose question is posted, and answered when `chosen` is given. */
+async function asked(chosen?: string, options: Options = {}): Promise<World> {
+  const w = await world(options);
+  await w.settle();
+  expect(await w.questions()).toEqual(["open"]);
+  if (chosen !== undefined) await w.answer(chosen);
+  return w;
+}
+
+const changesAsked = (w: World) => Object.assign(w.pull, { reviewDecision: "CHANGES_REQUESTED", reviews: [{ state: "CHANGES_REQUESTED", oid: w.pull.headRefOid }] });
+const approve = (w: World) => Object.assign(w.pull, { reviewDecision: "APPROVED", reviews: [{ state: "APPROVED", oid: w.pull.headRefOid }] });
+const conflict = (w: World) => Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });
+const clean = (w: World) => Object.assign(w.pull, { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" });
+
+describe("a recorded pull request that is ready", () => {
+  it.each<[string, Options]>([["with no track", {}], ["with a track", { ticket: "new" }]])("is asked about once, merged on the signed answer and then taken off the record, %s", async (_, options) => {
+    const w = await world(options);
+    expect((await w.run()).notes).toContain(`${PR}: ready; merges after it settles`);
+    expect(await w.questions()).toEqual([]);
+    await w.settle();
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    expect(w.gh.merges).toEqual([]);
+    const { posted } = await w.last();
+    expect(posted).toMatchObject({ triage: true, pr: PR, track: PR, askFirst: "merge", question: `Merge ${PR} from the triage into main?` });
+    expect(posted.id).toMatch(/^merge-triage-7-[0-9a-f]{10}-a{12}$/);
+    expect(posted.evidence[0]?.fact).toBe(`The head commit is ${A}, and the base branch is main`);
+    expect(JSON.stringify(posted)).not.toContain("fix/cause");
+
+    await w.answer("merge");
+    await w.run();
+    expect(w.gh.merges).toEqual([expect.objectContaining({ pull: PR, merge_method: "squash", sha: A })]);
+    expect(await w.questions()).toEqual(["answered merge acted"]);
+    expect(await w.recorded()).toEqual([PR]);
+    await w.run();
+    expect(await w.recorded()).toEqual([]);
+    expect(w.gh.merges).toHaveLength(1);
+    const events = await readdir(join(w.paths.stateDir, "events")).catch(() => []);
+    const lines = await Promise.all(events.filter((n) => n.endsWith(".jsonl")).map((n) => readFile(join(w.paths.stateDir, "events", n), "utf8")));
+    expect(lines.join("")).not.toContain(PR);
+  });
+
+  it("needs no klyro/proof, and may close issues of no track", async () => {
+    const w = await world({ pull: { gate: "none", closes: ["o/k#50", "o/k#51"] } });
+    for (const context of ["klyro/security", "klyro/review"]) w.gh.statuses.push({ repo: "o/k", sha: A, context, state: "success", creator: "owner" });
+    await w.settle();
+    expect(await w.questions()).toEqual(["open"]);
+  });
+
+  it("is never read without a record, whatever its label", async () => {
+    const w = await world({ recorded: false, pull: { labels: ["klyro:triage"] } });
+    await w.settle();
+    expect(await w.questions()).toEqual([]);
+    expect(w.gh.requests.filter((r) => r.path.includes("/pulls"))).toEqual([]);
+  });
+
+  it("still merges under the budget guard", async () => {
+    const w = await asked("merge", { ticket: "new" });
+    w.clock.advance(60_000);
+    appendBudget(w.paths.stateDir, { src: "client", cmd: "klyro", resource: "graphql", used: 4900, remaining: 100, limit: 5000, reset: Math.floor(w.clock.now() / 1000) + 1800 }, w.clock.now());
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+  });
+});
+
+describe("no question, no merge, and a note that says why", () => {
+  const without = (missing: string, set: Record<string, string> = {}) => (w: World) => {
+    w.pull.gate = "none";
+    for (const context of ["klyro/security", "klyro/review"]) if (context !== missing) w.gh.statuses.push({ repo: "o/k", sha: A, context, state: "success", creator: set[context] ?? "owner" });
+  };
+  it.each<[string, (w: World) => unknown, string]>([
+    ["not approved", (w) => Object.assign(w.pull, { reviews: [], reviewDecision: "REVIEW_REQUIRED" }), "not approved"],
+    ["checks pending", (w) => (w.pull.checks = "PENDING"), "checks pending"],
+    ["checks failed", (w) => (w.pull.checks = "FAILURE"), "checks failure"],
+    ["a conflict", conflict, "conflicts"],
+    ["a change request", changesAsked, "changes requested"],
+    ["a change request in a repo that requires no review", (w) => Object.assign(w.pull, { reviewDecision: null, reviews: [{ state: "CHANGES_REQUESTED", oid: A, id: "PRR_1", at: "2026-12-10T11:30:00Z" }] }), "changes requested"],
+    ["no klyro/security", without("klyro/security"), "klyro/security not reported"],
+    ["no klyro/review", without("klyro/review"), "klyro/review not reported"],
+    ["a status another login set", without("", { "klyro/review": "mallory" }), "klyro/review was set by mallory"],
+    ["a draft", (w) => (w.pull.isDraft = true), "a draft"],
+    ["another author", (w) => (w.pull.author = "mallory"), "opened by mallory"],
+    ["a fork", (w) => (w.pull.headRepo = "mallory/k"), "comes from a fork"],
+    ["a head repo that is gone", (w) => (w.pull.headRepo = null), "repository that is gone"],
+    ["another base branch", (w) => (w.pull.baseRefName = "next"), "goes into next"],
+    ["a worker's branch", (w) => (w.pull.headRefName = "klyro/12"), "branch klyro/12"],
+    ["no list of closed issues", (w) => (w.pull.closedIssues = null), "did not name every issue"],
+    ["a list shorter than its count", (w) => (w.pull.closedIssues = { totalCount: 1, nodes: [null] }), "did not name every issue"],
+    ["files that cannot be read", (w) => (w.hook.before = (op) => (op.endsWith("/files") ? Response.json({ message: "no" }, { status: 403 }) : undefined)), "could not read its files"],
+  ])("%s", async (_, change, why) => {
+    const w = await world();
+    change(w);
+    expect((await w.settle()).notes).toContain(why);
+    expect(await w.questions()).toEqual([]);
+    expect(w.gh.merges).toEqual([]);
+    expect(await w.recorded()).toEqual([PR]);
+  });
+
+  it("one that has not settled", async () => {
+    const w = await world();
+    expect((await w.run()).notes).toContain(`${PR}: ready; merges after it settles`);
+    expect(await w.questions()).toEqual([]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("another repo than selfImprovement.repo", async () => {
+    const w = await world({ config: { selfImprovement: { repo: "o/other" } } });
+    expect((await w.settle()).notes).toContain("is not in o/other (selfImprovement.repo)");
+    expect(await w.questions()).toEqual([]);
+  });
+});
+
+describe("one that closes a track's ticket", () => {
+  it.each(["review", "new", "held"])("is left to the track, with the ticket %s", async (ticket) => {
+    const w = await world({ ticket, pull: { closes: ["o/k#2"] } });
+    expect((await w.settle()).notes).toContain(`${PR} closes o/k#2, which belongs to the track o/k#1`);
+    expect(await w.questions()).toEqual([]);
+  });
+
+  it("is left to the track when the ticket's pull requests cannot be read", async () => {
+    const w = await world({ ticket: "review", pull: { closes: ["o/k#2"] } });
+    w.hook.before = (op) => (op === "KlyroLinkedChanges" ? Response.json({ message: "no" }, { status: 403 }) : undefined);
+    expect((await w.settle()).notes).toContain(`${PR} closes o/k#2, which belongs to the track o/k#1`);
+    expect(await w.questions()).toEqual([]);
+  });
+
+  it("is left to the track when it closes the track's own issue", async () => {
+    const w = await world({ ticket: "new", pull: { closes: ["o/k#1"] } });
+    expect((await w.settle()).notes).toContain(`${PR} closes o/k#1, which belongs to the track o/k#1`);
+    expect(await w.questions()).toEqual([]);
+  });
+
+  it("but not a leftover ticket of a removed track", async () => {
+    const w = await world({ pull: { closes: ["o/k#2"] } });
+    await writeFile(join(w.paths.stateDir, "clerk.json"), JSON.stringify({ ...emptyState(), tickets: { "o/k#2": { track: "o/k#1", status: "review", closed: false, ciPending: false } } }));
+    await w.settle();
+    expect(await w.questions()).toEqual(["open"]);
+  });
+
+  it.each([["no ticket known", false], ["a last read that lacks it", true]])("waits while the track cannot be read, with %s", async (_, known) => {
+    const w = await asked("merge", { ticket: "new", pull: { closes: ["o/k#50"] } });
+    const file = join(w.paths.stateDir, "clerk.json");
+    const state = JSON.parse(await readFile(file, "utf8"));
+    if (known) expect(Object.keys(state.tickets)).toEqual(["o/k#2"]);
+    else await writeFile(file, JSON.stringify({ ...state, tickets: {} }));
+    w.gh.issues.delete("o/k#1");
+    expect((await w.run()).notes).toContain("the track o/k#1 was not read this run");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("but one that closes no issue is asked about while the track cannot be read", async () => {
+    const w = await world({ ticket: "new" });
+    w.gh.issues.delete("o/k#1");
+    await w.settle();
+    expect(await w.questions()).toEqual(["open"]);
+  });
+
+  it.each<[string, FakePull["closedIssues"]]>([["missing", null], ["shorter than its count", { totalCount: 1, nodes: [null] }]])("a list of closed issues that is %s merges and withdraws nothing", async (_, closedIssues) => {
+    const w = await asked("merge");
+    Object.assign(w.pull, { closedIssues });
+    expect((await w.run()).notes).toContain("did not name every issue");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+});
+
+/** Each takes the pull request out of what the clerk merges and gives the way back to the same head. */
+const AWAY: Array<[string, (w: World) => unknown, (w: World) => unknown]> = [
+  ["retargeted and back", (w) => (w.pull.baseRefName = "next"), (w) => (w.pull.baseRefName = "main")],
+  ["a track ticket's closing line added and taken out", (w) => (w.pull.closes = ["o/k#2"]), (w) => (w.pull.closes = [])],
+  ["closed, reopened and recorded again", (w) => (w.pull.state = "CLOSED"), async (w) => { w.pull.state = "OPEN"; await w.record(PR); }],
+  ["off the record and recorded again", (w) => w.record(), (w) => w.record(PR)],
+  ["a draft on another head and back", (w) => Object.assign(w.push(B), { isDraft: true }), (w) => Object.assign(w.push(A), { isDraft: false })],
+  ["a push and back", (w) => w.push(B), (w) => w.push(A)],
+  ["a conflict", conflict, clean],
+  ["a change request", changesAsked, approve],
+];
+
+describe("an answer about a head that went away and came back", () => {
+  it.each(AWAY)("a signed merge is dead after: %s", async (_, away, back) => {
+    const w = await asked("merge", { ticket: "new" });
+    await away(w);
+    await w.run();
+    expect((await w.questions())[0]).toBe("withdrawn merge by clerk");
+    await back(w);
+    await w.settle();
+    await w.run();
+    expect(w.gh.merges).toEqual([]);
+    expect((await w.questions()).filter((q) => q === "open")).toHaveLength(1);
+    expect((await w.last()).posted.evidence[0]?.fact).toContain(A);
+  });
+
+  const DRAFT: (typeof AWAY)[number] = ["a draft on the same head and back", (w) => (w.pull.isDraft = true), (w) => (w.pull.isDraft = false)];
+  const STAYS: (typeof AWAY)[number] = ["nothing else", () => {}, () => {}];
+  it.each([...AWAY, DRAFT, STAYS])("a hold stands after: %s", async (_, away, back) => {
+    const w = await asked("hold", { ticket: "new" });
+    await away(w);
+    await w.run();
+    expect((await w.questions())[0]).toBe("answered hold acted");
+    await back(w);
+    expect((await w.settle()).notes).toContain("you answered hold");
+    expect((await w.questions()).filter((q) => q === "open")).toEqual([]);
+    w.push("c".repeat(40));
+    await w.settle();
+    expect((await w.questions()).filter((q) => q === "open")).toHaveLength(1);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("a signed merge outlasts a draft on the same head", async () => {
+    const w = await asked("merge");
+    w.pull.isDraft = true;
+    await w.run();
+    expect(await w.questions()).toEqual(["answered merge"]);
+    expect(w.gh.merges).toEqual([]);
+    w.pull.isDraft = false;
+    await w.settle();
+    expect(w.gh.merges).toHaveLength(1);
+  });
+
+  it.each([["open", undefined], ["answered merge", "merge"], ["answered hold", "hold"]])("one the owner withdrew, %s, is not asked again on that head", async (_, chosen) => {
+    const w = await asked(chosen);
+    await w.store.withdraw((await w.last()).posted.id, "mine");
+    const { notes } = await w.run();
+    expect(notes).toContain("you withdrew its question");
+    expect(notes).not.toContain("could not be followed");
+    expect(await w.questions()).toHaveLength(1);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it.each<[string, (w: World) => unknown, (w: World) => unknown]>([["a conflict", conflict, clean], ["a change request", changesAsked, approve]])("one the owner withdrew is not asked again after %s", async (_, away, back) => {
+    const w = await asked();
+    await w.store.withdraw((await w.last()).posted.id, "mine");
+    away(w);
+    await w.run();
+    back(w);
+    await w.settle();
+    expect(await w.questions()).toEqual(["withdrawn"]);
+  });
+});
+
+describe("what takes a question back, and what does not", () => {
+  it.each<[string, (w: World) => unknown]>([["a new head", (w) => w.push(B)], ["a close", (w) => (w.pull.state = "CLOSED")], ["a merge by hand", (w) => (w.pull.state = "MERGED")], ["a conflict", conflict], ["a change request", changesAsked], ["leaving the record", (w) => w.record()]])("%s withdraws an open one", async (_, change) => {
+    const w = await asked();
+    change(w);
+    await w.run();
+    expect((await w.questions())[0]).toBe("withdrawn by clerk");
+  });
+
+  it("a merge by hand of the head a signed merge is about marks it acted on", async () => {
+    const w = await asked("merge");
+    w.pull.state = "MERGED";
+    await w.run();
+    expect(await w.questions()).toEqual(["answered merge acted"]);
+    expect(await w.recorded()).toEqual([]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("a failed read withdraws and removes nothing, and stops no other", async () => {
+    const w = await asked("merge");
+    w.gh.addPull("o/k#8", { headRefName: "fix/other" });
+    await w.record(PR, "o/k#8");
+    w.hook.before = (op) => (op === "GET /repos/o/k/pulls/7" ? Response.json({ message: "no" }, { status: 403 }) : undefined);
+    expect((await w.settle()).notes).toContain(`${PR}: could not be followed`);
+    expect(await w.questions()).toEqual(["answered merge", "open"]);
+    expect(await w.recorded()).toEqual([PR, "o/k#8"]);
+  });
+
+  it.each<[string, (w: World) => unknown, (w: World) => unknown]>([
+    ["approval", (w) => Object.assign(w.pull, { reviews: [], reviewDecision: "REVIEW_REQUIRED" }), approve],
+    ["green checks", (w) => (w.pull.checks = "PENDING"), (w) => (w.pull.checks = "SUCCESS")],
+  ])("a lost %s keeps the signed answer, which merges once it is ready again", async (_, lose, regain) => {
+    const w = await asked("merge");
+    lose(w);
+    await w.run();
+    expect(await w.questions()).toEqual(["answered merge"]);
+    expect(w.gh.merges).toEqual([]);
+    regain(w);
+    await w.settle();
+    expect(w.gh.merges).toHaveLength(1);
+  });
+
+  it("a record that does not parse withdraws nothing, and the tracks are followed", async () => {
+    const w = await asked("merge", { ticket: "review" });
+    await writeFile(w.file, "{");
+    w.gh.addPull("o/k#9", { closes: ["o/k#2"] });
+    const { notes } = await w.run();
+    expect(notes.split("\n").filter((n) => n.includes("triage-changes.json"))).toHaveLength(1);
+    expect(notes).toContain("o/k#9: ready");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+});
+
+describe("only this signed answer merges", () => {
+  it.each([["the track's and the gate's requireSignature off", { requireSignature: false }], ["autoMerge on", { autoMerge: true }]])("an unsigned merge never counts, with %s", async (_, gates) => {
+    const w = await asked(undefined, { ticket: "new", config: { selfImprovement: { repo: "o/k" }, gates } });
+    await w.registry.setSwitch(parseTicketRef("o/k#1"), "requireSignature", "false");
+    await w.store.answer((await w.last()).posted.id, { chosen: "merge", by: "cli" });
+    expect((await w.run()).notes).toContain("is not signed; answer it again");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("not one for an earlier head, and the new head is asked about", async () => {
+    const w = await asked("merge");
+    w.push(B);
+    await w.settle();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk", "open"]);
+    expect((await w.last()).posted.evidence[0]?.fact).toContain(B);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("not one for another base branch, when the default branch changed too", async () => {
+    const w = await asked("merge");
+    Object.assign(w.pull, { baseRefName: "next", defaultBranch: "next" });
+    await w.settle();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk", "open"]);
+    expect((await w.last()).posted.evidence[0]?.fact).toContain("the base branch is next");
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("not one for another head with the same first twelve characters", async () => {
+    const w = await asked("merge");
+    w.push(`${"a".repeat(12)}${"c".repeat(28)}`);
+    await w.settle();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk", "open"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("not a decision without the mark, which stays as it is", async () => {
+    const w = await world();
+    const { triage: _mark, ...plain }: Record<string, unknown> = sampleTriageDecision({ id: `merge-7-x-${A.slice(0, 12)}`, pr: PR, track: PR });
+    await w.store.post(plain);
+    await w.answer("merge");
+    await w.settle();
+    expect(await w.questions()).toEqual(["answered merge", "open"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it.each<[string, (w: World) => unknown, string, number]>([
+    ["the withdrawal", conflict, "KlyroPullDetails", 1],
+    ["the merge", () => {}, "GET /repos/o/k/pulls/7", 2],
+  ])("not one the owner changes to hold before %s", async (_, change, at, nth) => {
+    const w = await asked("merge");
+    change(w);
+    let seen = 0;
+    w.hook.before = async (op) => {
+      if (op === at && ++seen === nth) await w.answer("hold");
+    };
+    expect((await w.run()).notes).toContain("changed");
+    expect(await w.questions()).toEqual(["answered hold"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it.each([["the two reads", "KlyroPullDetails", 1], ["them and the merge", "GET /repos/o/k/pulls/7", 2]])("not when it is retargeted between %s", async (_, at, nth) => {
+    const w = await asked("merge");
+    let seen = 0;
+    w.hook.before = (op) => {
+      if (op === at && ++seen === nth) w.pull.baseRefName = "next";
+    };
+    expect((await w.run()).notes).toContain("changed");
+    expect(w.gh.merges).toEqual([]);
+  });
+});
+
+describe("a merge that does not end well", () => {
+  const refuse = (w: World) => (w.hook.before = (op) => (op.endsWith("/merge") ? Response.json({ message: "not now" }, { status: 403 }) : undefined));
+
+  it("is tried again on the next run when GitHub refuses", async () => {
+    const w = await asked("merge");
+    refuse(w);
+    expect((await w.run()).notes).toContain("not now");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    w.hook.before = undefined;
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+  });
+
+  it("is not tried on the old answer after a change request and a new approval", async () => {
+    const w = await asked("merge");
+    refuse(w);
+    await w.run();
+    w.hook.before = undefined;
+    changesAsked(w);
+    await w.run();
+    approve(w);
+    await w.settle();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk", "open"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("is not tried, and not asked again, once the owner withdrew the answer", async () => {
+    const w = await asked("merge");
+    refuse(w);
+    await w.run();
+    w.hook.before = undefined;
+    await w.store.withdraw((await w.last()).posted.id, "mine");
+    await w.settle();
+    expect(await w.questions()).toEqual(["withdrawn merge"]);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("ends with a note when the answer cannot be marked, and leaves the record on the next run", async () => {
+    const w = await asked("merge");
+    const { id } = (await w.last()).posted;
+    const file = join(w.paths.stateDir, "decisions", `${id}.json`);
+    const text = await readFile(file, "utf8");
+    w.hook.after = async (op) => {
+      if (op.endsWith("/merge")) await rm(file);
+    };
+    const { notes } = await w.run();
+    expect(notes).toContain(`merged, but ${id} could not be marked acted on`);
+    expect(notes).not.toContain("did not confirm the merge");
+    await writeFile(file, text);
+    await w.run();
+    expect(await w.questions()).toEqual(["answered merge acted"]);
+    expect(await w.recorded()).toEqual([]);
+  });
+});
+
+describe("what the question names", () => {
+  const sensitive = (n: number) => Array.from({ length: n }, (_, i) => ({ filename: `.github/f${i}.yml`, status: "modified", patch: "" }));
+
+  it("the sensitive files and the dependencies, with holdNewDependencies off", async () => {
+    const files = [{ filename: "build.ts", status: "modified", patch: "" }, { filename: "package.json", status: "modified", patch: packageJsonPatch(1) }];
+    const w = await asked(undefined, { pull: { files }, config: { selfImprovement: { repo: "o/k" }, gates: { holdNewDependencies: false } } });
+    const facts = (await w.last()).posted.evidence.map((e) => e.fact);
+    expect(facts).toContain("Sensitive file: build.ts");
+    expect(facts.some((f) => isDependencyFact(f) && f.includes("dep-01"))).toBe(true);
+  });
+
+  it("at most twelve facts, and how many more there are", async () => {
+    const w = await asked(undefined, { pull: { files: sensitive(500) } });
+    const { evidence } = (await w.last()).posted;
+    expect(evidence).toHaveLength(12);
+    expect(evidence.at(-1)?.fact).toMatch(/\d+ more/);
+  });
+
+  it("that a list at GitHub's limit may be cut off", async () => {
+    const files = Array.from({ length: MAX_PULL_FILES }, (_, i) => ({ filename: `src/f${i}.ts`, status: "modified" }));
+    const w = await asked(undefined, { pull: { files } });
+    expect((await w.last()).posted.evidence.some((e) => e.fact.includes("may be cut off"))).toBe(true);
+  });
+});
+
+it.each<[string, string | undefined, (w: World) => unknown, string]>([
+  ["ask", undefined, () => {}, "would ask in the inbox"],
+  ["merge", "merge", () => {}, "would squash-merge"],
+  ["withdraw", "merge", conflict, "would withdraw"],
+  ["take one off the record", "merge", (w) => (w.pull.state = "MERGED"), "off the triage's record"],
+])("a dry run that would %s writes nothing", async (_, chosen, change, line) => {
+  const w = await world();
+  await w.run();
+  w.clock.advance(SETTLE_MS);
+  if (chosen !== undefined) {
+    await w.run();
+    await w.answer(chosen);
+  }
+  change(w);
+  const dir = join(w.paths.stateDir, "decisions");
+  const files = async () => {
+    const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json"));
+    return Promise.all([w.file, join(w.paths.stateDir, "clerk.json"), ...names.map((n) => join(dir, n))].map((f) => readFile(f, "utf8")));
+  };
+  const before = await files();
+  expect((await w.run(true)).actions).toContain(line);
+  expect(await files()).toEqual(before);
+  expect(w.writes()).toEqual([]);
+});
