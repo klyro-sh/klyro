@@ -257,7 +257,7 @@ describe("the item for the owner's own merge", () => {
     expect(item).toMatchObject({ key: ownerMergeKey(PR, HEAD), track: TRACK, ticket: TICKET, session: "clerk", state: "owner-merge" });
     expect(item?.text).toContain(`${PR} is ready on ccccccc, but Klyro cannot merge it: a maintainer accepted finding ${ID}, and the AI reviewer approves no pull request with an accepted finding.`);
     expect(item?.text).toContain(FILES_SENTENCE);
-    expect(formatChangeRef(ownerMergePull(item?.text ?? "") ?? parseChangeRef("x/y#1"))).toBe(PR);
+    expect(formatChangeRef(ownerMergePull(item?.key ?? "") ?? parseChangeRef("x/y#1"))).toBe(PR);
     expect(JSON.stringify(item)).not.toContain(MARKER);
   });
 
@@ -421,9 +421,9 @@ describe("the text of the item", () => {
     expect(text(["a", "a"])).toContain("you accepted finding a, and");
   });
 
-  it("reads the pull request only from its own text", () => {
-    expect(ownerMergePull(`${PR} is ready on ccccccc, but Klyro cannot merge it: x`)).toEqual(parseChangeRef(PR));
-    for (const text of [`${PR} is ready`, `https://evil.example/o#1 is ready on ccccccc, but Klyro cannot merge it: x`, `x ${PR} is ready on ccccccc, but Klyro cannot merge it: x`]) expect(ownerMergePull(text)).toBeUndefined();
+  it("reads the pull request only from its own key", () => {
+    expect(ownerMergePull(ownerMergeKey("O/r#9", HEAD))).toEqual(parseChangeRef(PR));
+    for (const key of ["", `owner-merge:${PR}`, `owner-merge::${HEAD}`, `review-stuck:${PR}:${HEAD}`, `x owner-merge:${PR}:${HEAD}`, `owner-merge:${PR}:${HEAD.slice(0, 7)}`, `owner-merge:https://github.com/o/r/pull/9:${HEAD}`, `owner-merge:github.com/o/r/pull/9:${HEAD}`, `owner-merge:nothing:${HEAD}`]) expect(ownerMergePull(key), key).toBeUndefined();
   });
 
   const who = async (w: World) => {

@@ -10,7 +10,7 @@ import { EventBus } from "../src/events/bus.js";
 import { JOBS } from "../src/install.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
-import { ownerMergeEntry } from "../src/pipeline/owner-merge.js";
+import { ownerMergeEntry, ownerMergeKey } from "../src/pipeline/owner-merge.js";
 import { type ClerkState, escalationsOf, managerKey, type MergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
@@ -2356,7 +2356,8 @@ describe("GET /now/waiting: the count", () => {
     const pull = { ref: parseChangeRef("O/r#10"), headSha: "a".repeat(40), mergeState: "blocked" as const };
     const entry = ownerMergeEntry(pull, { accepted: [{ findingId: "abc", mention: "@bee" }], byOwner: true, mayBypass });
     const raised = { track: "o/r#1", ticket: "o/r#2", session: "clerk", since: at, at, ...entry };
-    w.setEscalations([raised]);
+    // The entry as clerk.json holds it, under its key.
+    w.setEscalations(escalationsOf({ escalated: { [ownerMergeKey("O/r#10", pull.headSha)]: raised } }));
     expect(await w.count()).toBe(before + 1);
     const items = (await w.views.now()).needsYou.filter((n) => n.id?.startsWith("owner-merge:"));
     expect(items).toEqual([
@@ -2369,14 +2370,18 @@ describe("GET /now/waiting: the count", () => {
         since: new Date(at).toISOString(),
         track: "o/r#1",
         ticket: "o/r#2",
-        link: "https://github.com/O/r/pull/10",
-        related: expect.arrayContaining([expect.objectContaining({ kind: "change", href: "https://github.com/O/r/pull/10" })]),
+        link: "https://github.com/o/r/pull/10",
+        related: expect.arrayContaining([expect.objectContaining({ kind: "change", href: "https://github.com/o/r/pull/10" })]),
       },
     ]);
-    // A text that is not the clerk's gives no link.
-    w.setEscalations([{ ...raised, text: "https://evil.example/o#1 is ready on aaaaaaa" }]);
-    const [odd] = (await w.views.now()).needsYou.filter((n) => n.id?.startsWith("owner-merge:"));
-    expect(odd).not.toHaveProperty("link");
+    // No key, or one that is not the clerk's, gives no link.
+    for (const key of [undefined, `owner-merge:${pull.headSha}`, "owner-merge:o/r#10:aaaaaaa", `owner-merge:https://github.com/o/r/pull/10:${pull.headSha}`]) {
+      w.setEscalations([{ ...raised, ...(key !== undefined ? { key } : {}) }]);
+      const [odd, ...more] = (await w.views.now()).needsYou.filter((n) => n.id?.startsWith("owner-merge:"));
+      expect(more).toEqual([]);
+      expect(odd).toMatchObject({ id: "owner-merge:o/r#1", label: "Merge", title });
+      expect(odd).not.toHaveProperty("link");
+    }
   });
 
   it("is 0 when nothing waits, and answers the time", async () => {

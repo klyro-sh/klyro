@@ -725,8 +725,8 @@ export class FakeGitHub {
           createdAt: c.at ?? this.now,
           lastEditedAt: c.editedBy === undefined ? null : (c.editedAt ?? "2026-12-10T10:00:00Z"),
         })),
+        pageInfo: { hasPreviousPage: this.commentsOf(p).length > lastOf(query, "comments") },
       },
-      commentsPage: { pageInfo: { hasPreviousPage: this.commentsOf(p).length > lastOf(query, "commentsPage: comments") } },
       viewerCanMergeAsAdmin: p.viewerCanMergeAsAdmin === true,
     };
   }
@@ -1551,7 +1551,7 @@ const FINDING_THREADS_NAMES = new Set([
   "query", "KlyroFindingThreads", "owner", "repo", "number", "String", "Int", "name",
   "repository", "pullRequest", "author", "__typename", "login", "headRefOid", "commits", "last", "nodes", "commit", "oid", "committedDate",
   "reviews", "states", "CHANGES_REQUESTED", "submittedAt", "reviewThreads", "first", "id", "path", "line", "comments", "totalCount",
-  "body", "createdAt", "editor", "lastEditedAt", "commentsPage", "changesOrDismissed", "DISMISSED", "pageInfo", "hasPreviousPage", "viewerCanMergeAsAdmin",
+  "body", "createdAt", "editor", "lastEditedAt", "changesOrDismissed", "DISMISSED", "pageInfo", "hasPreviousPage", "viewerCanMergeAsAdmin",
 ]);
 
 /** How many items a query's `last` asks of a connection. */

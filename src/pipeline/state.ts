@@ -32,9 +32,9 @@ export function managerKey(key: string): string {
   return `${MANAGER_KEY}${key}`;
 }
 
-/** Each escalation with whether it is its manager's to clear, not the owner's. */
-export function escalationsOf(state: Pick<ClerkState, "escalated">): Array<Escalation & { readonly forManager: boolean }> {
-  return Object.entries(state.escalated).map(([key, e]) => ({ ...e, forManager: key.startsWith(MANAGER_KEY) }));
+/** Each escalation with its key in `escalated`, and whether it is its manager's to clear, not the owner's. */
+export function escalationsOf(state: Pick<ClerkState, "escalated">): Array<Escalation & { readonly key: string; readonly forManager: boolean }> {
+  return Object.entries(state.escalated).map(([key, e]) => ({ ...e, key, forManager: key.startsWith(MANAGER_KEY) }));
 }
 
 const trustEntrySchema = z.strictObject({

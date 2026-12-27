@@ -70,7 +70,7 @@ export const COUNT_RETRY_MS = 60_000;
 const SHIPPED_DAYS = 7;
 
 /** What the clerk raised, and whether only the track's manager can clear it. */
-export type RaisedItem = Escalation & { readonly forManager?: boolean };
+export type RaisedItem = Escalation & { readonly key?: string; readonly forManager?: boolean };
 
 export interface WebViewDeps {
   readonly registry: Pick<TrackRegistry, "list">;
@@ -640,7 +640,7 @@ export class WebViews {
       }
       if (e.session === CLERK_SESSION && isOwnerMergeState(e.state)) {
         // The owner merges on GitHub, under its rules: no button here merges or approves.
-        const pull = ownerMergePull(e.text);
+        const pull = ownerMergePull(e.key ?? "");
         const link = pull === undefined ? undefined : changeUrl(pull);
         items.push({
           kind: "ticket",

@@ -35,6 +35,19 @@ export function isOwnerMergeKey(key: string): boolean {
   return key.startsWith(OWNER_MERGE_KEY);
 }
 
+/** The pull request an `ownerMergeKey` names, in lower case, or undefined for any other key. */
+export function ownerMergePull(key: string): ChangeRef | undefined {
+  const pr = /^owner-merge:([^\s:]+):(?:[0-9a-f]{40}|[0-9a-f]{64})$/.exec(key)?.[1];
+  if (pr === undefined) return undefined;
+  try {
+    const ref = parseChangeRef(pr);
+    // It takes a link to a pull request too, which no key holds.
+    return formatChangeRef(ref) === pr ? ref : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * What the pull request alone says, before its threads are read: "no" when a
  * condition does not hold, "unknown" when only GitHub's merge state is missing.
@@ -87,10 +100,6 @@ function findingsText(ids: readonly string[]): string {
   return `${ids.length === 1 ? "finding" : "findings"} ${ids.slice(0, NAMED_FINDINGS).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
-/** What stands between the PR and the short sha, and right after it, at the start of the text: `ownerMergePull` reads the PR back by the same words. */
-const READY_ON = " is ready on ";
-const NOT_MERGED = ", but Klyro cannot merge it: ";
-
 const ANOTHER_APPROVES = "have another account with write access approve this head";
 
 /** The entry's state and text. Only Klyro's words, refs, the short sha and checked finding ids go in; no GitHub text does. */
@@ -108,19 +117,6 @@ export function ownerMergeEntry(
   const threads = blocked && (pull.reviewThreads ?? []).some((t) => !t.resolved) ? " Resolve its open review threads on GitHub too." : "";
   return {
     state,
-    text: `${formatChangeRef(pull.ref)}${READY_ON}${pull.headSha.slice(0, 7)}${NOT_MERGED}${facts.byOwner ? "you" : "a maintainer"} accepted ${findingsText(ids)}, and the AI reviewer approves no pull request with an accepted finding. ${way}${threads} Klyro has not checked it for sensitive files or new dependencies, so look at its files first.`,
+    text: `${formatChangeRef(pull.ref)} is ready on ${pull.headSha.slice(0, 7)}, but Klyro cannot merge it: ${facts.byOwner ? "you" : "a maintainer"} accepted ${findingsText(ids)}, and the AI reviewer approves no pull request with an accepted finding. ${way}${threads} Klyro has not checked it for sensitive files or new dependencies, so look at its files first.`,
   };
-}
-
-const OWNER_MERGE_START = new RegExp(`^([^\\s:]+)${READY_ON}[0-9a-f]{7}${NOT_MERGED}`);
-
-/** The pull request an `ownerMergeEntry` text names, or undefined for any other text. */
-export function ownerMergePull(text: string): ChangeRef | undefined {
-  const head = OWNER_MERGE_START.exec(text)?.[1];
-  if (head === undefined) return undefined;
-  try {
-    return parseChangeRef(head);
-  } catch {
-    return undefined;
-  }
 }

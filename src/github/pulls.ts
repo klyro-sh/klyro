@@ -870,8 +870,7 @@ query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
       reviews(last: 50, states: [CHANGES_REQUESTED]) { nodes { author { __typename login } commit { oid } submittedAt } }
       changesOrDismissed: reviews(last: 50, states: [CHANGES_REQUESTED, DISMISSED]) { nodes { author { __typename login } commit { oid } submittedAt } }
       reviewThreads(first: ${FINDING_THREADS}) { nodes { id path line comments(first: ${FINDING_COMMENTS}) { totalCount nodes { author { __typename login } body createdAt } } } }
-      comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }
-      commentsPage: comments(last: ${FINDING_PR_COMMENTS}) { pageInfo { hasPreviousPage } }
+      comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } pageInfo { hasPreviousPage } }
       viewerCanMergeAsAdmin
     }
   }
@@ -899,9 +898,8 @@ interface GqlFindingThreads {
       } | null;
       comments: {
         nodes: Array<{ author: GqlAuthor; editor: GqlAuthor; body: string | null; createdAt: string; lastEditedAt: string | null } | null> | null;
+        pageInfo?: { hasPreviousPage?: boolean } | null;
       } | null;
-      /** Whether there are older comments than `comments` gives. */
-      commentsPage?: { pageInfo?: { hasPreviousPage?: boolean } | null } | null;
       viewerCanMergeAsAdmin?: boolean | null;
     } | null;
   } | null;
@@ -938,7 +936,7 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
     });
   }
   const last = pull.commits?.nodes?.at(-1)?.commit;
-  const moreComments = pull.commentsPage?.pageInfo?.hasPreviousPage;
+  const moreComments = pull.comments?.pageInfo?.hasPreviousPage;
   return {
     author: pull.author?.login ?? "",
     headSha: pull.headRefOid,

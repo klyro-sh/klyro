@@ -634,7 +634,7 @@ describe("GitHub reads and writes", () => {
         { author: BOT, bot: true, body: "t", at: at(6), editedAt: at(7), editedBy: BOT, editedByBot: true },
       ],
     });
-    expect(queries[0]).toContain("comments(last: 100) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }");
+    expect(queries[0]).toContain("comments(last: 100) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } pageInfo { hasPreviousPage } }");
     expect(queries[0]).toContain("commits(last: 1) { nodes { commit { oid committedDate } } }");
   });
 
