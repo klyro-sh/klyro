@@ -2222,10 +2222,14 @@ describe("auto update's skips on the channel release", () => {
     ["release", "unavailable", undefined],
     ["release", "rejected-tag", undefined],
     ["release", "local-changes", undefined],
+    ["release", "local-commits", undefined],
+    ["release", "no-upstream", undefined],
+    ["release", "not-a-clone", undefined],
     ["release", "untrusted", [expect.objectContaining({ kind: "command", command: "klyro update" })]],
     ["release", "fetch-failed", update],
     ["release", undefined, update],
     ["branch", "local-changes", update],
+    ["branch", "not-a-clone", update],
   ] as const)("offers after three skips what can help: on %s with %s", async (channel, skipCode, fixes) => {
     const paths = await channelPaths(channel);
     await mkdir(dirname(autoFile(paths.stateDir)), { recursive: true });

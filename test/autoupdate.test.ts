@@ -10,9 +10,11 @@ import {
   autoUpdateTick,
   autoUpdateView,
   checkDue,
+  newestSkipCounted,
   nextCheckAt,
   readAutoState,
   recordRun,
+  RUNNING_MESSAGE,
   runRecordFor,
 } from "../src/autoupdate.js";
 import { buildProgram } from "../src/cli.js";
@@ -645,6 +647,7 @@ describe("klyro update --scheduled and --auto", () => {
         last: { outcome: "skipped", message: "git fetch failed: fatal: unable to access 'https://***@github.com/o/r/': denied" },
         skips: i,
         skipReason: "git fetch failed: fatal: unable to access 'https://***@github.com/o/r/': denied",
+        lastCounted: true,
       });
     }
     // Each launch of the same commit keeps the count, so a run that keeps failing reaches the doctor's warning.
@@ -837,4 +840,22 @@ describe("auto update on the channel release", () => {
     expect(run.launched).toEqual([`update --auto ${w.commits.next}`]);
     expect(await readAutoState(paths.stateDir)).not.toHaveProperty("failed");
   }, 60_000);
+});
+
+it("knows whether the newest check was a counted skip, whatever its text says", async () => {
+  const { stateDir } = await channelPaths("branch");
+  const clock = new FakeClock();
+  const counted = async () => newestSkipCounted(await readAutoState(stateDir));
+  await recordRun(stateDir, clock, { kind: "skipped", message: RUNNING_MESSAGE });
+  expect(await counted()).toBe(true);
+  // The same text, from a skip that does not count.
+  await recordRun(stateDir, clock, { kind: "locked" });
+  expect(await readAutoState(stateDir)).toMatchObject({ skips: 1, skipReason: RUNNING_MESSAGE, last: { outcome: "skipped", message: RUNNING_MESSAGE } });
+  expect(await counted()).toBe(false);
+  for (const record of [{ kind: "failed", commit: "c".repeat(40), message: "the build failed" }, { kind: "succeeded" }] as const) {
+    await recordRun(stateDir, clock, { kind: "skipped", message: "it has local changes" });
+    expect(await counted()).toBe(true);
+    await recordRun(stateDir, clock, record);
+    expect(await counted(), record.kind).toBe(false);
+  }
 });

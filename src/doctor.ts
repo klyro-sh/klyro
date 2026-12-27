@@ -504,9 +504,16 @@ function updateFixes(channel: UpdateChannel, code: StopCode | undefined): readon
     case "local-changes":
     case "local-commits":
     case "no-upstream":
+    case "not-a-clone":
       return [];
-    default:
+    case "fetch-failed":
+    // A skip that is none of these, such as files an interrupted update left.
+    case undefined:
       return [UPDATE_FIX];
+    default: {
+      const unhandled: never = code;
+      return unhandled;
+    }
   }
 }
 

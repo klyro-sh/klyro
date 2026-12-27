@@ -38,6 +38,8 @@ export interface AutoState {
   readonly skipReason?: string;
   /** Which of the reasons that stop an update that was, when it was one: doctor's fixes go by it. */
   readonly skipCode?: StopCode;
+  /** `last` is that counted skip, so its reason still stands. */
+  readonly lastCounted?: true;
   readonly failed?: AutoFailed;
 }
 
@@ -48,6 +50,7 @@ const autoStateSchema = z.object({
   skipReason: z.string().optional(),
   // A code this version does not know, from a newer one, is no reason to drop the rest of the file.
   skipCode: z.enum(STOP_CODES).optional().catch(undefined),
+  lastCounted: z.literal(true).optional().catch(undefined),
   failed: z.object({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
 });
 // auto.json's schema and AutoState cannot drift apart: this fails to compile when they do.
@@ -123,6 +126,7 @@ async function writeAutoState(stateDir: string, state: AutoState): Promise<void>
     skips: state.skips,
     ...(state.skips > 0 && state.skipReason !== undefined ? { skipReason: redactUrl(state.skipReason) } : {}),
     ...(state.skips > 0 && state.skipCode !== undefined ? { skipCode: state.skipCode } : {}),
+    ...(state.skips > 0 && state.lastCounted === true ? { lastCounted: true as const } : {}),
   };
   await writeFileAtomic(autoFile(stateDir), `${JSON.stringify(clean)}\n`);
 }
@@ -158,6 +162,11 @@ interface Outcome {
   readonly uncounted?: true;
 }
 
+/** `state` with a new newest outcome, which is no counted skip unless `withOutcome` then says so. */
+function withLast({ lastCounted: _old, ...rest }: AutoState, last: AutoLast): AutoState {
+  return { ...rest, last };
+}
+
 /**
  * The state after one outcome of the tick: counted skips add 1, a running
  * update leaves them, current and waiting reset them. Started leaves them
@@ -167,15 +176,15 @@ interface Outcome {
 function withOutcome(state: AutoState, { outcome, message, code, uncounted }: Outcome): AutoState {
   const counted = outcome === "skipped" && uncounted !== true;
   const skips = counted ? state.skips + 1 : outcome === "skipped" || outcome === "started" ? state.skips : 0;
-  const next = { ...state, last: { outcome, message }, skips };
+  const next = { ...withLast(state, { outcome, message }), skips };
   if (!counted) return next;
   const { skipCode: _old, ...rest } = next;
-  return { ...rest, skipReason: message, ...(code !== undefined ? { skipCode: code } : {}) };
+  return { ...rest, lastCounted: true, skipReason: message, ...(code !== undefined ? { skipCode: code } : {}) };
 }
 
 /** Whether the newest check was a skip that counted, so that its reason still stands. */
 export function newestSkipCounted(state: AutoState): boolean {
-  return state.skips > 0 && state.last?.outcome === "skipped" && state.last.message === state.skipReason;
+  return state.skips > 0 && state.lastCounted === true;
 }
 
 function withoutFailed(state: AutoState): AutoState {
@@ -344,9 +353,8 @@ export async function recordRun(stateDir: string, clock: Clock, record: RunRecor
       }
       case "failed":
         return {
-          ...current,
           // The page shows last, so it no longer says the update started.
-          last: { outcome: "waiting", message: waitingMessage(record.commit) },
+          ...withLast(current, { outcome: "waiting", message: waitingMessage(record.commit) }),
           failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message).replace(/:$/, "") },
         };
       case "skipped":
