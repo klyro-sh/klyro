@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ConfigField, type ConfigView, configCommand } from "../../../../src/web/shared-admin";
 import type { RuntimeStatus } from "../../../../src/web/shared-runtime-status";
 import { App } from "../../App";
+import { timeOf } from "../../by-day";
 import { changed } from "../../live";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { removePasskey, stubPasskey } from "../../test-passkey";
@@ -83,8 +84,16 @@ const click = (element: HTMLElement) => act(async () => void fireEvent.click(ele
 const again = () => screen.getByRole("button", { name: "Check again" });
 const type = (label: string, value: string) => fill(screen.getByLabelText(label) as HTMLInputElement, value);
 const asked = (count: number) => waitFor(() => expect(asks()).toHaveLength(count));
-/** Lets every answer on its way arrive. */
-const settled = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+/** Runs what is queued: effects, and the answers they wait for. */
+const settled = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+/** Tells the page that the config changed, and waits until it read it again. */
+async function reread() {
+  const reads = () => calls.filter((c) => c.path === "/api/admin/config" && c.body === undefined).length;
+  const before = reads();
+  await act(async () => changed(false, "config"));
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  await settled();
+}
 
 async function open(path = SAFETY, remote = false) {
   at(path);
@@ -175,17 +184,20 @@ describe("a runtime's card", () => {
 
 describe("when the page asks", () => {
   it("asks anew on Check again, keeps the cards meanwhile and says when it checked", async () => {
+    const [first, second] = ["2026-12-14T10:05:00Z", "2026-12-14T10:17:00Z"] as const;
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(first) });
     await openChecked();
     const status = () => again().parentElement?.querySelector('[role="status"]')?.textContent;
-    expect(status()).toMatch(/^Checked at /);
+    expect(status()).toBe(`Checked at ${timeOf(first)}.`);
     const held = hold(`GET ${PATH}?refresh=1`);
     await click(again());
     expect(asks()).toEqual(["", "?refresh=1"]);
     expect([again().getAttribute("aria-busy"), status(), badgeOf("cx")?.textContent]).toEqual(["true", "Klyro is checking the runtimes.", "Ready"]);
     rows = { cx: { state: "too-old" } };
+    vi.setSystemTime(new Date(second));
     await act(async () => held[0]?.(view()));
     expect(badgeOf("cx")?.textContent).toBe("Too old");
-    expect(status()).toMatch(/^Checked at /);
+    expect(status()).toBe(`Checked at ${timeOf(second)}.`);
   });
 
   it("asks once as Safety opens, and again after another tab and after a search, never while it is hidden", async () => {
@@ -246,8 +258,7 @@ describe("when the page asks", () => {
     await change();
     await asked(2);
     // The same config read again is no change.
-    await act(async () => changed(false, "config"));
-    await settled();
+    await reread();
     expect(asks()).toEqual(["", ""]);
   });
 
