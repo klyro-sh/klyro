@@ -52,16 +52,14 @@ async function inTime(path: string, openFile: (path: string) => Promise<void>): 
 }
 
 /**
- * The listed keychain files that are there. Throws when one is there but does
- * not open: `security` would skip it and say "not found", which proves nothing.
+ * Throws when a listed keychain file is there but does not open: `security`
+ * would skip it and say "not found", which proves nothing.
  */
-async function present(keychains: readonly string[], openFile: (path: string) => Promise<void>): Promise<string[]> {
-  const there = await Promise.all(keychains.map((path) =>
-    inTime(path, openFile).then(() => true, (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return false;
-      throw error;
+async function allOpenOrAbsent(keychains: readonly string[], openFile: (path: string) => Promise<void>): Promise<void> {
+  await Promise.all(keychains.map((path) =>
+    inTime(path, openFile).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
     })));
-  return keychains.filter((_path, index) => there[index]);
 }
 
 /** Never says yes unless it saw both sides: where an item is, and that the profile keeps it closed. */
@@ -73,7 +71,9 @@ export async function sessionKeychain(input: KeychainCheckInput): Promise<Sandbo
     const env = { PATH: path, HOME: home };
     const listed = await listKeychains(run, env);
     if (listed === undefined) return notProved;
-    const pairs = (await present(listed, openFile)).flatMap((keychain) => GITHUB_KEYCHAIN_ITEMS.map((item): HeldItem => ({ item, keychain })));
+    await allOpenOrAbsent(listed, openFile);
+    // In an absent file too: `security` may read another one under the listed name, as with login.keychain and login.keychain-db.
+    const pairs = listed.flatMap((keychain) => GITHUB_KEYCHAIN_ITEMS.map((item): HeldItem => ({ item, keychain })));
     const lookups = await Promise.all(pairs.map(async (pair) => ({ pair, result: await findItem(run, pair.item, pair.keychain, env) })));
     if (lookups.some(({ result }) => result === "unknown")) return notProved;
     const held = lookups.flatMap(({ pair, result }) => (result === "found" ? [pair] : []));

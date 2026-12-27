@@ -45,13 +45,19 @@ export function keychainAnswer(held: readonly HeldItem[], tools: KeychainTools):
   return attempts.length > 0 && attempts.every(({ file, lookup }) => file === "refused" && lookup === "missing") ? KEYCHAIN_CLOSED : undefined;
 }
 
-const realTools: KeychainTools = {
-  open: (path) => closeSync(openSync(path, "r")),
-  find: (item, keychain) => lookupResult(spawnSync(SECURITY, lookupArgs(item, keychain), { stdio: "ignore", timeout: LOOKUP_MS }).status),
-};
+/** Starts a program without output and waits for it, as `spawnSync` does. */
+type Spawn = (program: string, args: string[], options: { stdio: "ignore"; timeout: number }) => { status: number | null };
+
+/** The attempts on this machine; a test passes its own `spawn`, so it starts no `security`. */
+export function systemTools(spawn: Spawn): KeychainTools {
+  return {
+    open: (path) => closeSync(openSync(path, "r")),
+    find: (item, keychain) => lookupResult(spawn(SECURITY, lookupArgs(item, keychain), { stdio: "ignore", timeout: LOOKUP_MS }).status),
+  };
+}
 
 // A program sessionKeychain (./session-keychain.ts) starts under `codex sandbox`: an import runs nothing.
 if (import.meta.main) {
-  const answer = keychainAnswer(JSON.parse(process.argv[2] ?? "[]") as HeldItem[], realTools);
+  const answer = keychainAnswer(JSON.parse(process.argv[2] ?? "[]") as HeldItem[], systemTools(spawnSync));
   if (answer !== undefined) process.stdout.write(answer);
 }

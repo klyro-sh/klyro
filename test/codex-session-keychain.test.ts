@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Runner, RunOptions, RunResult } from "../src/exec.js";
 import { GITHUB_KEYCHAIN_ITEMS } from "../src/github/keychain-items.js";
 import type { ItemLookup } from "../src/platform/keychain-lookup.js";
-import { type HeldItem, KEYCHAIN_CLOSED, KEYCHAIN_OPEN, keychainAnswer } from "../src/runtimes/codex/keychain-check.js";
+import { type HeldItem, KEYCHAIN_CLOSED, KEYCHAIN_OPEN, keychainAnswer, systemTools } from "../src/runtimes/codex/keychain-check.js";
 import { NO_SIGN_IN_TO_TRY, SIGN_IN_CLOSED, SIGN_IN_NOT_PROVED, SIGN_IN_OPEN } from "../src/runtimes/codex/session-keychain.js";
 import { SESSIONS_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 import { tempDir } from "./helpers.js";
@@ -124,10 +124,13 @@ describe("the try at the owner's GitHub sign-in in the macOS Keychain", () => {
     expect(inside).toBeUndefined();
   });
 
-  it("takes a listed keychain that is absent as one without an item, and looks nothing up in it", async () => {
-    const { support, calls } = await check({ unopened: { [LOGIN]: "ENOENT" }, outside: found });
-    expect(support.detail).toBe(`${SESSIONS_HELD}. ${NO_SIGN_IN_TO_TRY}`);
-    expect(calls.some(({ args }) => args.includes(LOGIN))).toBe(false);
+  it("passes with a listed keychain that is absent, but not when security finds an item under its name", async () => {
+    const absent = { unopened: { [LOGIN]: "ENOENT" } };
+    expect((await check(absent)).support).toEqual({ ok: true, detail: `${SESSIONS_HELD}. ${NO_SIGN_IN_TO_TRY}` });
+    // The program in the session cannot open an absent file either, which proves nothing.
+    const { support, inside } = await check({ ...absent, outside: found, inside: ended(0) });
+    expect(JSON.parse(inside!.args[6]!)).toEqual([{ item: GH, keychain: LOGIN }]);
+    expect(support).toEqual({ ok: false, detail: SIGN_IN_NOT_PROVED });
   });
 
   it("fails when a session can get at the item, whatever the exit code", async () => {
@@ -209,6 +212,30 @@ describe("the program in the session", () => {
   const refused = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
   const answer = (open: (path: string) => void, find: (keychain: string) => ItemLookup, items = held) =>
     keychainAnswer(items, { open, find: (_item, keychain) => find(keychain) });
+
+  it("looks up with /usr/bin/security, asks for no password, drops the output and has a time limit", () => {
+    const calls: unknown[][] = [];
+    let status: number | null = 0;
+    const tools = systemTools((...call) => { calls.push(call); return { status }; });
+    expect([tools.find(GH, LOGIN), tools.find(GIT, SYSTEM)]).toEqual(["found", "found"]);
+    const options = { stdio: "ignore", timeout: 5_000 };
+    expect(calls).toEqual([
+      ["/usr/bin/security", ["find-generic-password", "-s", "gh:github.com", LOGIN], options],
+      ["/usr/bin/security", ["find-internet-password", "-s", "github.com", SYSTEM], options],
+    ]);
+    for (const [code, result] of [[44, "missing"], [1, "unknown"], [null, "unknown"]] as const) {
+      status = code;
+      expect(tools.find(GH, LOGIN)).toBe(result);
+    }
+  });
+
+  it("opens a file that is there and throws for one that is not", async () => {
+    const tools = systemTools(() => ({ status: 44 }));
+    const file = join(await tempDir(), "made-up");
+    expect(() => tools.open(file)).toThrow("ENOENT");
+    await writeFile(file, "x");
+    expect(() => tools.open(file)).not.toThrow();
+  });
 
   it("says closed only when every file is refused and every lookup finds nothing", () => {
     for (const code of ["EPERM", "EACCES"]) expect(answer(refused(code), () => "missing")).toBe(KEYCHAIN_CLOSED);
