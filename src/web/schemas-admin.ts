@@ -8,7 +8,6 @@ import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRem
 import {
   type ActionResult,
   type ActivityView,
-  type SettingsHistoryView,
   type ConfigView,
   type DevicesView,
   HEALTH_ACTIONS,
@@ -27,6 +26,7 @@ import {
   STALL_FIX_CAUSES,
   STALL_FIX_OUTCOMES,
   STALL_FIX_ROWS,
+  type SettingsHistoryView,
 } from "./shared-admin.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 

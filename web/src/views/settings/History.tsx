@@ -69,6 +69,7 @@ interface Said {
   /** What More is about, for a screen reader. */
   readonly about: string;
   readonly looser?: boolean;
+  /** A line of the row's own. The log line's note is always under More; only a prompt's row shows it too, since it is all that says what changed. */
   readonly note?: string | undefined;
 }
 

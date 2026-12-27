@@ -73,7 +73,6 @@ import {
 } from "./schemas-actions.js";
 import {
   activityViewSchema,
-  settingsHistorySchema,
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
@@ -99,6 +98,7 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
