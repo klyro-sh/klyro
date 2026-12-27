@@ -92,7 +92,7 @@ export const FINDING_ID = /^N-[0-9a-f]{6}$/;
 
 /** The lock a promotion holds for its whole run, and a dismiss of an unfinished one waits for. */
 export function promoteLockFile(stateDir: string, id: string): string {
-  if (!FINDING_ID.test(id)) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+  if (!FINDING_ID.test(id)) throw notListed(id);
   return join(stateDir, `findings-promote-${id}.lock`);
 }
 
@@ -121,6 +121,11 @@ export function refuseFixed(finding: LoggedFinding): void {
 export function refuseTaken(finding: LoggedFinding): void {
   if (finding.taken === undefined) return;
   throw new Error(`${finding.id} is in ${finding.taken.ticket}; release it first with klyro finding release ${finding.id}`);
+}
+
+/** The error for an id that is in no finding, or is none. */
+export function notListed(id: string): Error {
+  return new Error(`${safeText(id)} is not a finding; see klyro finding list`);
 }
 
 /** Throws what `check` throws, with a note that a command on several findings then changed none of them. */
@@ -326,7 +331,7 @@ export class FindingStore {
     const linked = await this.changeSome((findings) => {
       const linking = wanted.flatMap((id) => {
         const finding = findings.find((f) => f.id === id);
-        if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+        if (finding === undefined) throw notListed(id);
         refuseUntakable(finding, ticket);
         return finding.taken === undefined ? [finding] : [];
       });
@@ -340,7 +345,7 @@ export class FindingStore {
   async release(id: string): Promise<void> {
     await this.changeSome((findings) => {
       const finding = findings.find((f) => f.id === id);
-      if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+      if (finding === undefined) throw notListed(id);
       if (finding.taken === undefined) throw new Error(`${id} is in no ticket`);
       delete finding.taken;
       return [finding];
@@ -433,10 +438,6 @@ export class FindingStore {
     if (!parsed.success) throw broken(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
     return parsed.data.findings;
   }
-}
-
-function notListed(id: string): Error {
-  return new Error(`${safeText(id)} is not a finding; see \`klyro finding list\``);
 }
 
 /** The finding, or why it cannot be dismissed; among several, one with an unfinished promotion cannot. */

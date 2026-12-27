@@ -744,7 +744,7 @@ describe("klyro finding take and release", () => {
   });
 
   it.each<[string, LoggedFinding | undefined, string]>([
-    ["unknown", undefined, "N-bbbbbb is not a finding; see `klyro finding list`"],
+    ["unknown", undefined, "N-bbbbbb is not a finding; see klyro finding list"],
     ["dismissed", one("N-bbbbbb", { dismissed: { at: AT, by: "owner", reason: "fine" } }), "N-bbbbbb is already dismissed: fine"],
     ["promoted", one("N-bbbbbb", { promoted: { ...promotion, issue: "o/r#8", url: "u", at: AT } }), "N-bbbbbb is already promoted to o/r#8"],
     ["fixed", one("N-bbbbbb", { fixed }), "N-bbbbbb is already fixed by o/r#9, for o/r#2"],
@@ -759,7 +759,7 @@ describe("klyro finding take and release", () => {
   it("refuses an argument that is no finding id before findings.json is read", async () => {
     const w = await world([one("N-aaaaaa")]);
     await writeFile(w.file, "not json");
-    await expect(w.run("dismiss", "N-aaaaaa", "../x", "--reason", "x")).rejects.toThrow("../x is not a finding; see `klyro finding list`; nothing was changed");
+    await expect(w.run("dismiss", "N-aaaaaa", "../x", "--reason", "x")).rejects.toThrow("../x is not a finding; see klyro finding list; nothing was changed");
     await expect(w.run("dismiss", "../x", "--reason", "x")).rejects.toThrow("../x is not a finding");
   });
 

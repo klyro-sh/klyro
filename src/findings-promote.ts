@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Clock } from "./clock.js";
-import { allOrNone, FINDING_ID, FINDINGS_LOCK, type FindingStore, findingState, type LoggedFinding, promoteLockFile, refuseExpired, refuseFixed, refuseTaken, refuseUntakable } from "./findings.js";
+import { allOrNone, FINDING_ID, FINDINGS_LOCK, type FindingStore, findingState, type LoggedFinding, notListed, promoteLockFile, refuseExpired, refuseFixed, refuseTaken, refuseUntakable } from "./findings.js";
 import { LockTimeoutError, withLock } from "./lock.js";
-import { dropUnsafe, hasUnsafeChar, safeText } from "./text.js";
+import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepo, ticketRepoKey } from "./refs.js";
 import { parseRepo } from "./github/refs.js";
@@ -26,7 +26,7 @@ const TITLE_CHARS = 80;
 /** The most findings one ticket is made from: with 20, the body stays under GitHub's 65,536 characters. */
 const MAX_FINDINGS = 20;
 /** A line at the start of the body that names a finding of the ticket. */
-const MARKER = /^<!-- klyro:finding (N-[0-9a-f]{6}) -->$/;
+const MARKER = new RegExp(`^<!-- klyro:finding (${FINDING_ID.source.slice(1, -1)}) -->$`);
 
 export function seenTimes(finding: LoggedFinding): string {
   return finding.seen.length === 1 ? "seen once" : `seen ${finding.seen.length} times`;
@@ -179,10 +179,6 @@ function refuseUnpromotable(finding: LoggedFinding): void {
   refuseFixed(finding);
   refuseExpired(finding);
   refuseTaken(finding);
-}
-
-function notListed(id: string): Error {
-  return new Error(`${safeText(id)} is not a finding; see klyro finding list`);
 }
 
 function refuseClosed(finding: LoggedFinding): void {
