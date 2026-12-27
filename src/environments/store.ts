@@ -129,6 +129,13 @@ function whyNot(check: SignatureCheck): string | undefined {
   return check.state === "unsigned" ? "it is not signed" : check.why;
 }
 
+/** The environments file cannot be read. `reason` says why, and repeats nothing the file holds. */
+export class EnvironmentsUnreadable extends Refusal {
+  constructor(readonly reason: string) {
+    super(`${reason}; nothing was changed`);
+  }
+}
+
 export class EnvironmentStore {
   readonly file: string;
 
@@ -357,11 +364,11 @@ export class EnvironmentStore {
     } catch (error) {
       if (isNotFound(error)) return { file: EMPTY, version: versionOf("") };
       // The code alone, such as EACCES.
-      throw new Refusal(`${this.file} cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); nothing was changed`);
+      throw new EnvironmentsUnreadable(`${this.file} cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
     }
-    if (bytes === undefined) throw new Refusal(`${this.file} is over 1 MiB, so Klyro does not read it; nothing was changed`);
+    if (bytes === undefined) throw new EnvironmentsUnreadable(`${this.file} is over 1 MiB, so Klyro does not read it`);
     const file = parseFile(bytes.toString("utf8"));
-    if (file === undefined) throw new Refusal(`${this.file} is not a file Klyro wrote, or it was changed since: put back a copy of it, or move it away to start over; nothing was changed`);
+    if (file === undefined) throw new EnvironmentsUnreadable(`${this.file} is not a file Klyro wrote, or it was changed since: put back a copy of it, or move it away to start over`);
     return { file, version: versionOf(bytes) };
   }
 

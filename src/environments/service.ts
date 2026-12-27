@@ -13,6 +13,7 @@ import {
   checkName,
   checkPlace,
   describeTarget,
+  EnvironmentsUnreadable,
   type EntryView,
   type EnvironmentSecret,
   type EnvironmentsSnapshot,
@@ -95,9 +96,9 @@ export class ReadAfterChangeError extends Error {
   }
 }
 
-/** Why a read failed. A refusal's text repeats nothing of the file; another error's may, so only its code or name is kept. */
+/** Why a read failed. Any other error's text may repeat the file, so only its code or name is kept. */
 function reasonOf(error: unknown): string {
-  if (error instanceof Refusal) return error.message.replace("; nothing was changed", "");
+  if (error instanceof EnvironmentsUnreadable) return error.reason;
   if (error instanceof Error) return (error as NodeJS.ErrnoException).code ?? error.name;
   return "unknown error";
 }
@@ -113,7 +114,8 @@ function trackOf(text: string): TicketRef {
   throw new InvalidRequest("a track is its issue, such as owner/repo#123; what was given is not, and is not repeated here; nothing was changed");
 }
 
-function targetOf(kind: BindingTarget["kind"], text: string): BindingTarget {
+/** A track or a repo as the page sent it, named as `environments.json` names it. */
+export function targetOf(kind: BindingTarget["kind"], text: string): BindingTarget {
   if (kind === "track") return { kind, target: ticketIdentity(trackOf(text)) };
   try {
     const target = parseRepoName(text);

@@ -3,8 +3,8 @@ import type { z } from "zod";
 import { type ActivityLog, idsThatFit } from "../activity-log.js";
 import { noticeSignature } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
-import { parseRepoName } from "../github/refs.js";
-import { formatTicketRef, parseTicketRef, ticketIdentity } from "../refs.js";
+import { targetOf } from "../environments/service.js";
+import { formatTicketRef, parseTicketRef } from "../refs.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
@@ -39,21 +39,18 @@ const fact: RecordedRoute = {
   },
 };
 
-/** A track or a repo as `environments.json` names it, never as typed. */
-const boundName = (target: "track" | "repo", name: string): string => (target === "track" ? ticketIdentity(parseTicketRef(name)) : parseRepoName(name));
-
-/** The names alone: never a host, header, prefix or variable. */
+/** The names alone, a track or a repo as the store names it: never a host, header, prefix or variable. */
 function environmentSubject(change: z.infer<typeof environmentSignBody>["content"] | z.infer<typeof environmentChangeBody>["change"]): string {
   switch (change.kind) {
     case "secret":
     case "remove-secret":
       return `${change.kind} ${change.environment} ${change.secret}`;
     case "bind":
-      return `bind ${change.target} ${boundName(change.target, change.name)} ${change.environment}`;
+      return `bind ${change.target} ${targetOf(change.target, change.name).target} ${change.environment}`;
     case "unbind":
-      return `unbind ${change.target} ${boundName(change.target, change.name)}`;
+      return `unbind ${change.target} ${targetOf(change.target, change.name).target}`;
     case "bind-none":
-      return `bind-none ${boundName("track", change.track)}`;
+      return `bind-none ${targetOf("track", change.track).target}`;
     default:
       return `${change.kind} ${change.environment}`;
   }
