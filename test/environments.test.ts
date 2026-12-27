@@ -553,6 +553,9 @@ describe("klyro env", () => {
     const needs = "Binding an environment gives workers access to its secrets, so it needs your passkey. A page for it comes with klyro-sh/klyro#950.";
     for (const argv of [["bind"], ["bind", "acme/app#1"], ["bind", "acme/app#1", "prod"]]) expect((await w.klyro(argv)).error).toBe(needs);
     for (const argv of [["bind", "--none"], ["bind", "acme/app", "--none"], ["bind", "acme/app#1", "prod", "--none"]]) expect((await w.klyro(argv)).error).toContain("use `klyro env bind <track> --none`");
+    for (const argv of [["list", "x"], ["show", "prod", "x"], ["create", "one", "two"], ["rm", "prod", "openai", "other"], ["unbind", "acme/app#1", "acme/app"]]) {
+      expect((await w.klyro(argv)).error, argv.join(" ")).toContain("too many arguments");
+    }
     expect((await w.klyro(["unbind", "x\u001b"])).error).toBe('"x\\u001b" is not a track or a repo: use owner/repo#123 or owner/repo');
     expect((await w.klyro(["create", "Bad-value"])).error).toContain("is not repeated here");
     expect((await w.klyro([])).error).toContain("use `klyro env list`");

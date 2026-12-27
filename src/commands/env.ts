@@ -27,14 +27,6 @@ export function registerEnvCommands(program: Command, deps: ContextDeps, io: Env
 
   const group = program.command("env").description("The environments: which secrets a track's or a repo's workers may use; no worker can use one yet");
   group
-    .allowUnknownOption()
-    .allowExcessArguments()
-    .action(() => {
-      refuseInSession(deps.env, ENV_OWNER_ONLY);
-      throw new InvalidRequest("use `klyro env list`, `show`, `create`, `rm`, `bind` or `unbind`; `klyro env --help` says what each does");
-    });
-
-  group
     .command("list")
     .description("List the environments, and what each is bound to")
     .action(async () => {
@@ -113,6 +105,15 @@ export function registerEnvCommands(program: Command, deps: ContextDeps, io: Env
       const target = targetOf(text);
       await store.unbind(target);
       print([`Removed the binding of ${target.kind} ${target.target}.`]);
+    });
+
+  // Last: a command made after it would take extra words too, and leave them out without a word.
+  group
+    .allowUnknownOption()
+    .allowExcessArguments()
+    .action(() => {
+      refuseInSession(deps.env, ENV_OWNER_ONLY);
+      throw new InvalidRequest("use `klyro env list`, `show`, `create`, `rm`, `bind` or `unbind`; `klyro env --help` says what each does");
     });
 }
 
