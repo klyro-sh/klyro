@@ -5,6 +5,8 @@ export interface RunResult {
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** The program failed and printed nothing to stderr: the text there is the runner's own. */
+  readonly silentFailure?: true;
 }
 
 export interface RunOptions {
@@ -26,11 +28,6 @@ const DEFAULT_MAX_OUTPUT_BYTES = 16 * MB;
 /** The `stderr` of a run, with code 1, whose program printed more than its cap; its `stdout` is then cut short. */
 export function tooMuchOutput(program: string, maxOutputBytes: number): string {
   return `${program}: printed more than ${maxOutputBytes / MB} MB`;
-}
-
-/** The `stderr` of a run whose program failed and printed nothing there, so that every failure has a text. */
-export function saidNothing(program: string, args: readonly string[]): string {
-  return `Command failed: ${[program, ...args].join(" ")}\n`;
 }
 
 /** Runs a program without a shell. Never throws for a non-zero exit. */
@@ -67,11 +64,9 @@ export const runProcess: Runner = (program, args, options = {}) =>
           resolve({ code: 124, stdout, stderr: `${program}: timed out after ${options.timeoutMs ?? 30_000} ms` });
           return;
         }
-        if (typeof error.code === "number") {
-          resolve({ code: error.code, stdout, stderr: stderr || saidNothing(program, args) });
-          return;
-        }
-        resolve({ code: 1, stdout, stderr: stderr || error.message });
+        // Without an exit code, the program did not start or a signal ended it.
+        const exited = typeof error.code === "number";
+        resolve({ code: exited ? Number(error.code) : 1, stdout, stderr: stderr || error.message, ...(exited && stderr === "" ? { silentFailure: true } : {}) });
       },
     );
     if (options.input !== undefined) {

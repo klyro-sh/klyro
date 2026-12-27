@@ -15,7 +15,8 @@ export interface SecretStore {
   delete(name: string): Promise<boolean>;
   /**
    * Replaces the key that opens the store; names and values stay the same.
-   * It rejects when the store stays on the key it had.
+   * It rejects when it could not rotate the key, and resolves to `unconfirmed`
+   * when it cannot tell which key opens the store.
    */
   rotateKey(): Promise<KeyRotation>;
 }

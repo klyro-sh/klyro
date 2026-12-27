@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { type Runner, type RunResult, saidNothing } from "../exec.js";
+import type { Runner, RunResult } from "../exec.js";
 import { flushToDisk } from "../fsutil.js";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
@@ -119,10 +119,9 @@ function secretService({ run, env }: KeychainDeps, program: string): Keychain {
   const tool = async (args: readonly string[], input?: string): Promise<RunResult> => {
     const result = await run(program, args, { env, cwd: "/", timeoutMs: KEYCHAIN_TIMEOUT_MS, ...(input !== undefined ? { input } : {}) });
     if (result.code !== 0 && NO_SERVICE.test(result.stderr)) throw new Refusal(NO_SECRET_SERVICE);
-    // The runner's own text, not the program's.
-    return result.stderr === saidNothing(program, args) ? { ...result, stderr: "" } : result;
+    return result;
   };
-  const silent = (result: RunResult) => result.stdout === "" && result.stderr === "";
+  const silent = (result: RunResult) => result.stdout === "" && (result.stderr === "" || result.silentFailure === true);
   return {
     find: async (recipient) => {
       const result = await tool(["lookup", ...entry(recipient)]);
