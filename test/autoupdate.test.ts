@@ -135,15 +135,15 @@ interface TickWorld {
   tick(overrides?: Partial<AutoUpdateDeps>): ReturnType<typeof autoUpdateTick>;
   state(): Promise<AutoState>;
   write(state: AutoState): Promise<void>;
-  config: { updates: { auto: boolean; intervalMinutes: number } };
+  config: { updates: { channel: "branch" | "release"; auto: boolean; intervalMinutes: number } };
 }
 
-async function world(root: string, options: { auto?: boolean; intervalMinutes?: number; runner?: ReturnType<typeof recorder> } = {}): Promise<TickWorld> {
+async function world(root: string, options: { channel?: "branch" | "release"; auto?: boolean; intervalMinutes?: number; runner?: ReturnType<typeof recorder> } = {}): Promise<TickWorld> {
   const stateDir = join(await tempDir(), "state");
   const clock = new FakeClock();
   const launched: Array<{ argv: readonly string[]; log: string }> = [];
   const runner = options.runner ?? recorder();
-  const config = { updates: { auto: options.auto ?? true, intervalMinutes: options.intervalMinutes ?? 30 } };
+  const config = { updates: { channel: options.channel ?? ("branch" as const), auto: options.auto ?? true, intervalMinutes: options.intervalMinutes ?? 30 } };
   return {
     stateDir,
     clock,
@@ -240,18 +240,17 @@ describe("the auto update tick", () => {
     expect((await w.state()).skips).toBe(4);
   });
 
-  it("skips with git's error line, and starts nothing, when only its own read of the target fails", async () => {
+  it("skips with git's error line, and starts nothing, when the one read of the target fails", async () => {
     const { root } = await behindClone();
     let reads = 0;
-    // The first read is the one of the view the tick decides on.
     const failing = recorder((_program, args) => {
       if (!args.includes("@{u}^{commit}")) return undefined;
       reads += 1;
-      return reads === 1 ? undefined : { code: 128, stdout: "", stderr: "fatal: bad object\nmore\n" };
+      return { code: 128, stdout: "", stderr: "fatal: bad object\nmore\n" };
     });
     const w = await world(root, { runner: failing });
     expect(await w.tick()).toEqual({ line: "auto update: could not read origin/main: fatal: bad object", outcome: "skipped" });
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
     expect(w.launched).toEqual([]);
   });
 
@@ -282,7 +281,7 @@ describe("the auto update tick", () => {
     await w.write({ lastCheckAt: new Date(w.clock.now()).toISOString(), last: { outcome: "started", message: `started an update to ${target.slice(0, 7)}` }, skips: 1 });
     await recordRun(w.stateDir, w.clock, { kind: "failed", commit: target, message: "the build failed" });
     const state = await w.state();
-    expect(state.last).toEqual({ outcome: "waiting", message: `the update to ${target.slice(0, 7)} failed; waiting for a newer commit or \`klyro update\`` });
+    expect(state.last).toEqual({ outcome: "waiting", message: `the update to ${target.slice(0, 7)} failed; waiting for another version or \`klyro update\`` });
     expect(state.skips).toBe(1);
     expect(state.failed?.commit).toBe(target);
   });
@@ -291,7 +290,7 @@ describe("the auto update tick", () => {
     const { root, target } = await behindClone();
     const w = await world(root);
     await recordRun(w.stateDir, w.clock, { kind: "failed", commit: target, message: `the build of ${target.slice(0, 7)} failed, so nothing changed:\nerror` });
-    expect((await w.tick()).line).toBe(`auto update: the update to ${target.slice(0, 7)} failed; waiting for a newer commit or \`klyro update\``);
+    expect((await w.tick()).line).toBe(`auto update: the update to ${target.slice(0, 7)} failed; waiting for another version or \`klyro update\``);
     expect(w.launched).toEqual([]);
     expect((await w.state()).last?.outcome).toBe("waiting");
 
@@ -394,11 +393,11 @@ describe("the auto update tick", () => {
     };
     const [tick] = await Promise.all([
       w.tick({ clock: yielding }),
-      recordRun(w.stateDir, yielding, { kind: "failed", commit: "f".repeat(40), message: "the build of fffffff failed" }),
+      recordRun(w.stateDir, yielding, { kind: "skipped", message: "the run's own reason" }),
     ]);
     expect(tick.line).toMatch(/^auto update: started an update to /);
     const state = await w.state();
-    expect(state.failed?.commit).toBe("f".repeat(40));
+    expect(state).toMatchObject({ skips: 1, skipReason: "the run's own reason" });
     expect(state.lastCheckAt).toBe(new Date(w.clock.now()).toISOString());
   });
 });
@@ -477,7 +476,7 @@ describe("auto update's state", () => {
     const failed = await checkAutoUpdate({ paths: on });
     expect(failed).toEqual({
       status: "warn",
-      detail: "the update to abc1234 failed: the build of abc1234 failed, so nothing changed; auto update waits for a newer commit or `klyro update`",
+      detail: "the update to abc1234 failed: the build of abc1234 failed, so nothing changed; auto update waits for another version or `klyro update`",
       fixes: [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }],
     });
     expect(await checkAutoUpdate({ paths: await pathsFor(stateDir, "{ not json") })).toEqual({ status: "warn", detail: "not checked: the config cannot be read" });
@@ -681,6 +680,7 @@ describe("klyro update --scheduled and --auto", () => {
     const error = await runUpdate({
       root,
       run: runProcess,
+      channel: "branch",
       out: () => {},
       build: async (dir) => {
         await fakeBuild(dir);
@@ -696,6 +696,7 @@ describe("klyro update --scheduled and --auto", () => {
     const notStarting = await runUpdate({
       root: (await behindClone()).root,
       run: runProcess,
+      channel: "branch",
       out: () => {},
       build: async (dir) => {
         await fakeBuild(dir);
