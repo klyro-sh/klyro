@@ -243,9 +243,7 @@ describe("settings help catalogue", () => {
     expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
   });
 
-  it("asks about the triage's track and the disposable files with a text that is true for every value", () => {
-    const track = entry("selfImprovement.track").confirm?.text;
-    for (const word of [/\bprs\b/, /\bissues\b/, /tickets/, /\bPRs\b/, /\bno track\b/]) expect(track).toMatch(word);
+  it("asks about the disposable files with a text that is true for every value", () => {
     const files = entry("janitor.disposableIgnored").confirm?.text;
     for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);
   });

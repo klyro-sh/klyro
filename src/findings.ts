@@ -87,12 +87,14 @@ export function findingsFile(stateDir: string): string {
 /** The lock options of `findings.lock`, shared by the per-finding promote lock. */
 export const FINDINGS_LOCK = { waitMs: 60_000, retryMs: 100 } as const;
 
+/** The pattern of a finding id, for a regular expression that holds one. */
+export const FINDING_ID_PATTERN = "N-[0-9a-f]{6}";
 /** A finding id; it names a lock file, so nothing else passes. */
-export const FINDING_ID = /^N-[0-9a-f]{6}$/;
+export const FINDING_ID = new RegExp(`^${FINDING_ID_PATTERN}$`);
 
 /** The lock a promotion holds for its whole run, and a dismiss of an unfinished one waits for. */
 export function promoteLockFile(stateDir: string, id: string): string {
-  if (!FINDING_ID.test(id)) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+  if (!FINDING_ID.test(id)) throw notListed(id);
   return join(stateDir, `findings-promote-${id}.lock`);
 }
 
@@ -121,6 +123,20 @@ export function refuseFixed(finding: LoggedFinding): void {
 export function refuseTaken(finding: LoggedFinding): void {
   if (finding.taken === undefined) return;
   throw new Error(`${finding.id} is in ${finding.taken.ticket}; release it first with klyro finding release ${finding.id}`);
+}
+
+/** The error for an id that is in no finding, or is none. */
+export function notListed(id: string): Error {
+  return new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+}
+
+/** Throws what `check` throws, with a note that a command on several findings then changed none of them. */
+export function allOrNone<T>(check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    throw new Error(`${(error as Error).message}; nothing was changed`, { cause: error });
+  }
 }
 
 /** Whether a stored ref names `ticket`; one that does not parse names none. */
@@ -266,24 +282,36 @@ export class FindingStore {
   }
 
   /**
-   * Dismisses a finding. One with an unfinished promotion waits for a running
-   * promote first, and keeps its record, issue included.
+   * Dismisses findings with one reason, all of them or none when one is
+   * refused, and returns them. One with an unfinished promotion is dismissed
+   * only on its own: it waits for a running promote first, and keeps its
+   * record, issue included.
    */
-  async dismiss(id: string, reason: string, by: string): Promise<LoggedFinding> {
+  async dismiss(ids: readonly string[], reason: string, by: string): Promise<LoggedFinding[]> {
     const why = cleanText(reason, "--reason");
+    const wanted = [...new Set(ids)];
+    const [id, ...others] = wanted;
+    if (id === undefined) return [];
+    const several = others.length > 0;
+    const checked = <T>(check: () => T): T => (several ? allOrNone(check) : check());
+    for (const each of wanted) {
+      checked(() => {
+        if (!FINDING_ID.test(each)) throw notListed(each);
+      });
+    }
     const dismiss = () =>
       this.change((findings) => {
-        const finding = findings.find((f) => f.id === id);
-        if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see \`klyro finding list\``);
-        if (finding.dismissed !== undefined) throw new Error(`${id} is already dismissed: ${safeText(finding.dismissed.reason)}`);
-        if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
-        refuseFixed(finding);
-        finding.dismissed = { at: this.now(), by, reason: why };
-        delete finding.taken;
-        // Dismissed by a person now, so a later report no longer opens it.
-        delete finding.expired;
-        return finding;
+        const closing = wanted.map((each) => checked(() => dismissable(findings, each, several)));
+        const at = this.now();
+        for (const finding of closing) {
+          finding.dismissed = { at, by, reason: why };
+          delete finding.taken;
+          // Dismissed by a person now, so a later report no longer opens it.
+          delete finding.expired;
+        }
+        return closing;
       });
+    if (several) return dismiss();
     const known = await this.get(id);
     if (known?.promoted === undefined || known.promoted.at !== undefined) return dismiss();
     try {
@@ -305,7 +333,7 @@ export class FindingStore {
     const linked = await this.changeSome((findings) => {
       const linking = wanted.flatMap((id) => {
         const finding = findings.find((f) => f.id === id);
-        if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+        if (finding === undefined) throw notListed(id);
         refuseUntakable(finding, ticket);
         return finding.taken === undefined ? [finding] : [];
       });
@@ -319,7 +347,7 @@ export class FindingStore {
   async release(id: string): Promise<void> {
     await this.changeSome((findings) => {
       const finding = findings.find((f) => f.id === id);
-      if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+      if (finding === undefined) throw notListed(id);
       if (finding.taken === undefined) throw new Error(`${id} is in no ticket`);
       delete finding.taken;
       return [finding];
@@ -414,8 +442,19 @@ export class FindingStore {
   }
 }
 
+/** The finding, or why it cannot be dismissed; among several, one with an unfinished promotion cannot. */
+function dismissable(findings: readonly LoggedFinding[], id: string, several: boolean): LoggedFinding {
+  const finding = findings.find((f) => f.id === id);
+  if (finding === undefined) throw notListed(id);
+  if (finding.dismissed !== undefined) throw new Error(`${id} is already dismissed: ${safeText(finding.dismissed.reason)}`);
+  if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
+  refuseFixed(finding);
+  if (several && finding.promoted !== undefined) throw new Error(`${id} has an unfinished promotion; dismiss it on its own`);
+  return finding;
+}
+
 /** Throws when the ticket cannot take the finding in: another repo's, closed, being promoted, or in another ticket. */
-function refuseUntakable(finding: LoggedFinding, ticket: TicketRef): void {
+export function refuseUntakable(finding: LoggedFinding, ticket: TicketRef): void {
   const { id, repo, dismissed, promoted, taken } = finding;
   if (repo !== ticketRepoKey(ticket)) throw new Error(`${id} is a finding of ${safeText(repo)}, not of the repo of ${formatTicketRef(ticket)}`);
   if (dismissed !== undefined) throw new Error(`${id} is dismissed: ${safeText(dismissed.reason)}`);

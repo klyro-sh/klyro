@@ -660,6 +660,7 @@ describe("resume: never two copies", () => {
     });
     // A run that ends without listing opens the barrier too, so the test fails on its assertions, not on a timeout.
     const run = () => w.restore(sessions).run({ dryRun: false }).finally(bothListed);
+    w.clock.standStill();
     const [a, b] = await Promise.all([run(), run()]);
     expect(w.tmux.started).toHaveLength(1);
     expect([...a.restored, ...b.restored]).toEqual([{ session: name, ref: "o/r#12" }]);

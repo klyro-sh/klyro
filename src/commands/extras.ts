@@ -26,7 +26,7 @@ import { InvalidRequest } from "../refusal.js";
 import { localDate } from "../local-time.js";
 import { takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
-import { type ChangeRef, parseTicketRef } from "../refs.js";
+import type { ChangeRef } from "../refs.js";
 import { safeText } from "../text.js";
 import { type Examined, shownView } from "../updates.js";
 import type { CommandIo } from "./io.js";
@@ -129,41 +129,25 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
   const recordNote = old.kind === "stopped" && old.recordLeft ? "; the record of the stopped session could not be removed" : "";
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);
   if (state.paused) return `triage: ${stopped ? `stopped the finished ${TRIAGE_SESSION}; ` : ""}${PAUSED(state.idleRuns)}${recordNote}${holdNote}`;
-  const { where, note } = await whereFixesGo(deps, config.selfImprovement);
+  const where = await whereFixesGo(deps, config.selfImprovement);
   const started = await sessions.startTriage(
     `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
   await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced, roleRuntime(config, "triage"));
-  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${stopped ? "; stopped the finished one" : ""}${note}${recordNote}${holdNote}`;
+  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${stopped ? "; stopped the finished one" : ""}${recordNote}${holdNote}`;
 }
 
 /**
  * How the triage sends a fix to Klyro itself, decided here so the session
- * need not work it out: issues only; tickets on `selfImprovement.track` when
- * it runs here and the owner can push to the repo; PRs from a branch there;
- * or PRs from a fork when the owner cannot push. `note` ends the daily line
- * when a setting could not apply.
+ * need not work it out: issues only; PRs from a branch of the repo; or PRs
+ * from a fork when the owner cannot push there.
  */
-async function whereFixesGo(deps: ContextDeps, self: KlyroConfig["selfImprovement"]): Promise<{ where: string; note: string }> {
-  const { repo, track, fixes } = self;
-  if (fixes === "issues") {
-    return { where: `Fixes to Klyro itself are issues in ${repo}: open one per cause with its evidence and the fix you propose, and open no PR.`, note: "" };
-  }
-  const push = await canPush(deps, repo);
-  const onTrack = track !== null && (await trackRegistry(deps.paths).get(parseTicketRef(track))) !== undefined;
-  if (onTrack && push) {
-    return {
-      where: `Fixes to Klyro itself become tickets in ${repo} on the track ${track}: file each with \`klyro ticket add ${track} --repo ${repo}\`, and open no PR yourself.`,
-      note: "",
-    };
-  }
-  const why = track === null ? "" : !onTrack ? `; ${track} is not a track here, so fixes go as PRs` : `; you cannot push to ${repo}, so fixes go as PRs from a fork, not tickets on ${track}`;
-  if (push) return { where: `Fixes to Klyro itself go to ${repo} as PRs.`, note: why };
-  return {
-    where: `Fixes to Klyro itself go to ${repo} as PRs from a fork: the owner cannot push there. Fork it with \`gh repo fork ${repo} --clone=false\`, push your branch to the fork, and open the PR on ${repo} from it.`,
-    note: why,
-  };
+async function whereFixesGo(deps: ContextDeps, self: KlyroConfig["selfImprovement"]): Promise<string> {
+  const { repo, fixes } = self;
+  if (fixes === "issues") return `Fixes to Klyro itself are issues in ${repo}: open one per cause with its evidence and the fix you propose, and open no PR.`;
+  if (await canPush(deps, repo)) return `Fixes to Klyro itself go to ${repo} as PRs.`;
+  return `Fixes to Klyro itself go to ${repo} as PRs from a fork: the owner cannot push there. Fork it with \`gh repo fork ${repo} --clone=false\`, push your branch to the fork, and open the PR on ${repo} from it.`;
 }
 
 /** Whether the owner's GitHub sign-in may push to `repo`; no when gh cannot say. */

@@ -456,8 +456,9 @@ describe("the reviews a session's waits printed", () => {
   it("keeps the ids of two waits of one session that end together", async () => {
     const dir = await tempDir();
     const asked = (id: string) => [review(id, { state: "CHANGES_REQUESTED" })];
-    // The loser of the lock retries on the fake clock, so nothing sleeps for real.
+    // The loser of the lock retries on a clock that stands still, so nothing sleeps for real and the wait never runs out.
     const clock = new FakeClock();
+    clock.standStill();
     await Promise.all([addTold(dir, "w", asked("a"), clock), addTold(dir, "w", asked("b"), clock)]);
     expect(await readTold(dir, "w")).toEqual(new Set(["a", "b"]));
   });

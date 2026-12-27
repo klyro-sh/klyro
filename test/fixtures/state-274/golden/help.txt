@@ -48,18 +48,19 @@ Commands:
                                it is already recorded
   list [options] [repo]        Print open findings, of every repo or the one
                                named
-  dismiss [options] <id>       Close a finding that needs no work
+  dismiss [options] <id...>    Close findings that need no work, all of them or
+                               none
   take <ticket> <id...>        Link findings to the ticket whose brief takes
                                them in; its merge closes them
   release <id>                 Remove a finding's link to its ticket, so it is
                                open for others again
-  promote [options] <id>       Turn a finding into a klyro:new ticket on a track
-                               of its repo
+  promote [options] <id...>    Turn findings of one repo into one klyro:new
+                               ticket on a track of it
   help [command]               display help for command
 
-Usage: klyro finding promote [options] <id>
+Usage: klyro finding promote [options] <id...>
 
-Turn a finding into a klyro:new ticket on a track of its repo
+Turn findings of one repo into one klyro:new ticket on a track of it
 
 Options:
   --track <owner/repo#n>  a track of the finding's repo, registered here

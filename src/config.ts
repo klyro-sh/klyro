@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { MAPPING_FIELDS, mappingSchema } from "./linear/config.js";
-import { CLOCK_TIME, HOST_ENTRY, isRepoName, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "./patterns.js";
+import { CLOCK_TIME, HOST_ENTRY, isRepoName, REPO_NAME, RESERVED_KEYS, RUNTIME_ID } from "./patterns.js";
 import { PROVIDER_IDS, REPO_KEY, TRACKER_IDS, type TrackerId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
@@ -291,16 +291,6 @@ export const configSchema = z.strictObject({
        * it and opens a PR, from a fork when the owner cannot push to `repo`.
        */
       fixes: z.enum(["issues", "prs"]).default("issues"),
-      /**
-       * A track, as owner/repo#n, that the triage files its fixes to Klyro on
-       * as tickets, so they go through briefs, workers and the clerk under
-       * that track's switches. Null: the triage opens its own PRs.
-       */
-      track: z
-        .string()
-        .regex(REPO_NUMBER, "must be owner/repo#number")
-        .nullable()
-        .default(null),
     })
     .prefault({}),
   memoryDigest: z
@@ -573,7 +563,8 @@ export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
   };
 }
 
-export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
+export function parseConfig(written: unknown, file = "config"): KlyroConfig {
+  const raw = withoutTriageTrack(written);
   // zod drops an own `__proto__` record key without an error, so refuse one anywhere first.
   const protoAt = findProtoKey(raw, "config");
   if (protoAt !== undefined) throw new ConfigError(file, `${protoAt} holds a "__proto__" key, which no setting may use`);
@@ -584,6 +575,29 @@ export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
   const problem = localPiProblem(config) ?? legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: configRuntimeOf(config) });
   if (problem !== undefined) throw new ConfigError(file, problem);
   return config;
+}
+
+/** What `setConfigValue` says of the triage's track, a setting that is gone. */
+const TRIAGE_TRACK_GONE =
+  "selfImprovement.track is no longer a setting: the triage opens issues or pull requests, and Klyro merges its pull requests once you said yes in the Inbox. The key in your config file does nothing; you can take it out.";
+
+/**
+ * `raw` without the key `track` of `selfImprovement`, whatever its value, so a
+ * file from before the setting went away still loads. `raw` itself keeps it,
+ * so a save for another reason leaves it in the file, for an older Klyro.
+ */
+function withoutTriageTrack(raw: unknown): unknown {
+  if (!isPlainObject(raw) || !isPlainObject(raw.selfImprovement) || !Object.hasOwn(raw.selfImprovement, "track")) return raw;
+  const { track: _gone, ...selfImprovement } = raw.selfImprovement;
+  return { ...raw, selfImprovement };
+}
+
+/** Whether the change sets the triage's track, alone or in the whole of `selfImprovement`. */
+function setsTriageTrack(keyPath: string, value: string): boolean {
+  if (keyPath === "selfImprovement.track") return true;
+  if (keyPath !== "selfImprovement") return false;
+  const group = parseValue(value);
+  return isPlainObject(group) && Object.hasOwn(group, "track");
 }
 
 /** Why a `local-pi` entry is wrong, or is named where only a session runtime may be, or undefined. */
@@ -771,6 +785,7 @@ export function setConfigValue(raw: RawConfig, keyPath: string, value: string): 
   }
   const replaced = LEGACY_RUNTIME_KEYS[keyPath];
   if (replaced !== undefined) throw new ConfigError("config", `"${keyPath}" is read only for compatibility; set ${replaced} instead`);
+  if (setsTriageTrack(keyPath, value)) throw new ConfigError("config", TRIAGE_TRACK_GONE);
   if (keys[0] === "runtimes" && keys.length > 1) {
     // A runtime id or one setting of it; a new id's entry is checked whole below.
     const setting = keys[2];

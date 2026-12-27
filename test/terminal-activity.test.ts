@@ -116,7 +116,9 @@ const SAMPLES: readonly Sample[] = [
   onId("runtime sign-in", "claude-code", "--sessions"),
   { argv: ["finding", "add", "O/r", M, "--priority", M, "--where", M], subject: "o/r", failed: "o/r" },
   onId("finding dismiss", "N-abc123", "--reason", M),
+  { argv: ["finding", "dismiss", "N-abc123", "N-abc124", "N-abc123", "--reason", M], subject: "N-abc123 N-abc124" },
   { argv: ["finding", "promote", "N-abc123", "--track", URL_OF(1)], subject: "N-abc123 O/r#1", failed: "O/r#1" },
+  { argv: ["finding", "promote", "N-abc123", "N-abc124", "N-abc123", "--track", URL_OF(1)], subject: "N-abc123 N-abc124 O/r#1", failed: "O/r#1" },
   { argv: ["finding", "take", URL_OF(2), "N-abc123", "N-abc124"], subject: "O/r#2 N-abc123 N-abc124", failed: "O/r#2" },
   onId("finding release", "N-abc123"),
   { argv: ["remember", "O/r", M], subject: "o/r", failed: "o/r" },
@@ -144,6 +146,7 @@ const SAMPLES: readonly Sample[] = [
   bare("passkey remove"),
   onId("secret set", "openai"),
   onId("secret rm", "openai"),
+  bare("secret rotate-key"),
   bare("identity code"),
   bare("identity reset"),
   onId("identity clients revoke", "client-1"),
@@ -258,6 +261,27 @@ describe("a line's subject", () => {
         expect(terminalLine({ action, args: args(bad), options }, true), `${action} ${bad}`).toEqual({ action, ok: true });
       }
     }
+  });
+});
+
+describe("a command on more findings than a subject holds", () => {
+  const ids = Array.from({ length: 30 }, (_, i) => `N-0000${String(i).padStart(2, "0")}`);
+  const track = "acme-corp/backend-service#12";
+
+  it.each([
+    ["finding dismiss", [ids], (text: string) => text],
+    ["finding promote", [ids], (text: string) => `${text} ${track}`],
+    ["finding take", [track, ids], (text: string) => `${track} ${text}`],
+  ] as const)("%s names whole ids, how many more, and the whole ref", (action, args, line) => {
+    const subject = terminalLine({ action, args, options: { track } }, true)?.subject ?? "";
+    const kept = ids.filter((id) => subject.includes(id));
+    expect(subject).toBe(line(`${kept.join(" ")} +${30 - kept.length} more`));
+    expect(subject.length).toBeLessThanOrEqual(200);
+    expect(line(`${ids.slice(0, kept.length + 1).join(" ")} +${29 - kept.length} more`).length).toBeGreaterThan(200);
+  });
+
+  it("holds all 20 ids of a promote beside a short track", () => {
+    expect(terminalLine({ action: "finding promote", args: [ids.slice(0, 20)], options: { track: "o/r#1" } }, true)?.subject).toBe(`${ids.slice(0, 20).join(" ")} o/r#1`);
   });
 });
 

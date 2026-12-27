@@ -79,6 +79,8 @@ export interface FakePull {
   /** Review threads, by id: who started each, and whether it is resolved. Resolving one and replying in it change it here. */
   threads?: FakeThread[];
   closes: string[];
+  /** GitHub's answer to which issues it closes (`KlyroClosedIssues`), in place of the one made of `closes`; null leaves the list out. */
+  closedIssues?: { totalCount: number; nodes: Array<Record<string, unknown> | null> } | null;
   title: string;
   body: string;
   /**
@@ -575,6 +577,12 @@ export class FakeGitHub {
         errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: `Could not resolve to a PullRequest with the number of ${v.number}.` }],
       });
       return json(200, { data: { repository: { pullRequest: this.pullFields(pull, body.query, body.variables) } } });
+    }
+    if (operation === "KlyroClosedIssues") {
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, { data: { repository: { pullRequest: null } } });
+      const nodes = pull.closes.map((ref) => ({ number: Number(ref.split("#")[1]), repository: { nameWithOwner: ref.split("#")[0] } }));
+      return json(200, { data: { repository: { pullRequest: { closingIssuesReferences: pull.closedIssues === undefined ? { totalCount: nodes.length, nodes } : pull.closedIssues } } } });
     }
     if (operation === "KlyroChangeChecks") {
       const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());

@@ -37,6 +37,17 @@ const entrySchema = z.strictObject({
 export type ActivityEntry = z.infer<typeof entrySchema>;
 export type ActivityActor = ActivityEntry["actor"];
 
+/** As many whole ids as a subject holds, or the `room` left in one, then how many it leaves out. */
+export function idsThatFit(ids: readonly string[], room = MAX_SUBJECT): string {
+  // Counted as the log writes them, so that no id is cut there.
+  const escaped = ids.map(safeText);
+  for (let kept = escaped.length; kept > 0; kept--) {
+    const text = escaped.slice(0, kept).join(" ") + (kept < escaped.length ? ` +${escaped.length - kept} more` : "");
+    if (text.length <= room) return text;
+  }
+  return `+${escaped.length} more`;
+}
+
 export function activityLogFile(stateDir: string): string {
   return join(stateDir, "activity-log.jsonl");
 }

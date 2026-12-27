@@ -112,7 +112,6 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   unsigned("selfImprovement.triageStopAfter", "integer", "3", { min: 0, max: 30 }),
   signed("selfImprovement.fixes", "enum", '"issues"', { choices: ["issues", "prs"] }),
   signed("selfImprovement.repo", "string", '"klyro-sh/klyro"'),
-  signed("selfImprovement.track", "string", "null", { nullable: true }),
 ];
 
 /** The rows of Access at their defaults. */

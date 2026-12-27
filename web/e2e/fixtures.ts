@@ -934,7 +934,6 @@ export const config = {
     { key: "selfImprovement.triageStopAfter", group: "selfImprovement", type: "integer", nullable: false, min: 0, max: 30, value: "3", default: "3", set: false, signed: false },
     { key: "selfImprovement.fixes", group: "selfImprovement", type: "enum", nullable: false, choices: ["issues", "prs"], value: '"issues"', default: '"issues"', set: false, signed: true },
     { key: "selfImprovement.repo", group: "selfImprovement", type: "string", nullable: false, value: '"klyro-sh/klyro"', default: '"klyro-sh/klyro"', set: false, signed: true },
-    { key: "selfImprovement.track", group: "selfImprovement", type: "string", nullable: true, value: "null", default: "null", set: false, signed: true },
     // The rows of Access and of General's Runner and Providers groups.
     { key: "remote.enabled", group: "remote", type: "boolean", nullable: false, value: "true", default: "false", set: true, signed: true },
     { key: "remote.login", group: "remote", type: "string", nullable: true, value: JSON.stringify(`${TOKEN}@example.com`), default: "null", set: true, signed: true },

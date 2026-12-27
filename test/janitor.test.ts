@@ -671,7 +671,7 @@ describe("Janitor: old findings", () => {
 
   it("says 1 day for one", async () => {
     const { janitor, clock, store, old, fresh } = await withFindings({ config: { findingDays: 1 } });
-    await store.dismiss(old, "x", "owner");
+    await store.dismiss([old], "x", "owner");
     clock.advance(-2 * DAY);
     expect((await janitor.sweep()).actions).toContain(`closed finding ${fresh}: seen once, 1 day ago`);
   });

@@ -64,6 +64,16 @@ describe("the words of a change", () => {
     expect(words(KEY, { before: 3, after: { a: 1 } })).toBe('3 to {"a":1}');
   });
 
+  it("are the same as before for the triage's track, a setting that is gone", () => {
+    const GONE = "selfImprovement.track";
+    expect(words(GONE, { before: null, after: "o/r#1" })).toBe("Set to o/r#1, was not set");
+    expect(words(GONE, { before: "o/r#1", after: "o/r#2" })).toBe("o/r#1 to o/r#2");
+    expect(words(GONE, { before: "o/r#1", after: null })).toBe("Now not set, was o/r#1");
+    // It took one plain value, so one of another shape is its JSON.
+    expect(words(GONE, { before: "o/r#1", after: ["a"] })).toBe('o/r#1 to ["a"]');
+    expect(loosens({ setting: GONE, before: null, after: "o/r#1" })).toBe(false);
+  });
+
   it("expect a list or an object of exactly the keys that hold one", () => {
     const fields = configView().fields.filter((f) => f.key !== "awayHours");
     const structured = fields.filter((f) => f.type === "list" || f.type === "object").map((f) => f.key);
@@ -82,6 +92,8 @@ describe("the name of a setting", () => {
     ["runtimes.second.plugin", undefined, { name: "second: Klyro plugin", row: { key: "runtimes.second.plugin" } }],
     ["runtimes.second", undefined, { name: "runtimes.second" }],
     ["sessions", undefined, { name: "sessions" }],
+    // A setting that is gone keeps its name and leads to no row.
+    ["selfImprovement.track", undefined, { name: "Triage track" }],
     ["constructor", undefined, { name: "constructor" }],
   ])("of %s", (key, track, name) => {
     expect(settingName(key, track, nameOf)).toEqual(name);

@@ -456,7 +456,6 @@ export const SIGNED_CONFIG_PREFIXES = [
   "inbox.blindPickRuntime",
   "janitor.disposableIgnored",
   "selfImprovement.repo",
-  "selfImprovement.track",
   "selfImprovement.fixes",
   "github.acceptedBypass",
   "github.checksApp",

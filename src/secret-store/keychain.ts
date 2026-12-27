@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Runner, RunResult } from "../exec.js";
+import { flushToDisk } from "../fsutil.js";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
 
@@ -35,8 +36,12 @@ export interface Keychain {
   find(recipient: string): Promise<KeyLookup>;
   /** Stores the key; the caller reads it back, since no exit code here proves that it is there. */
   store(recipient: string, key: string): Promise<void>;
-  /** Removes the entry; for the rotation of the key (klyro-sh/klyro#832). */
+  /** Removes the entry. */
   remove(recipient: string): Promise<void>;
+  /** Flushes the keychain to the disk where Klyro can: the Secret Service keeps a file of its own. */
+  flush(): Promise<void>;
+  /** The command the owner removes the entry with by hand. */
+  removeCommand(recipient: string): string;
   /** The command that prints the key, as SOPS splits it into words (`SOPS_AGE_KEY_CMD`). */
   readCommand(recipient: string): string;
 }
@@ -69,8 +74,11 @@ export async function openKeychain(deps: KeychainDeps): Promise<Keychain> {
   return deps.platform === "darwin" ? loginKeychain(deps) : secretService(deps, await deps.secretTool());
 }
 
+/** The login keychain, below the account's home folder. */
+const LOGIN_KEYCHAIN = "Library/Keychains/login.keychain-db";
+
 async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain> {
-  const file = join(home, "Library", "Keychains", "login.keychain-db");
+  const file = join(home, LOGIN_KEYCHAIN);
   if (!(await stat(file).then((s) => s.isFile(), () => false))) {
     throw new Refusal("your login keychain (~/Library/Keychains/login.keychain-db) was not found, and Klyro keeps the key of its secret store only there; nothing was changed");
   }
@@ -90,6 +98,12 @@ async function loginKeychain({ run, home, env }: KeychainDeps): Promise<Keychain
       const { code } = await security(["delete-generic-password", ...entry(recipient), file]);
       if (code !== 0 && code !== ITEM_NOT_FOUND) throw cannotTell();
     },
+    flush: async () => {
+      await flushToDisk(file);
+      // The keychain may replace its file, so the folder's names count too.
+      await flushToDisk(dirname(file));
+    },
+    removeCommand: (recipient) => ["security", "delete-generic-password", ...entry(recipient), `~/${LOGIN_KEYCHAIN}`].join(" "),
     readCommand: (recipient) => [SECURITY, "find-generic-password", ...entry(recipient), "-w", quotedWord(file)].join(" "),
   };
 }
@@ -107,7 +121,7 @@ function secretService({ run, env }: KeychainDeps, program: string): Keychain {
     if (result.code !== 0 && NO_SERVICE.test(result.stderr)) throw new Refusal(NO_SECRET_SERVICE);
     return result;
   };
-  const silent = (result: RunResult) => result.stdout === "" && result.stderr === "";
+  const silent = (result: RunResult) => result.stdout === "" && (result.stderr === "" || result.silentFailure === true);
   return {
     find: async (recipient) => {
       const result = await tool(["lookup", ...entry(recipient)]);
@@ -127,6 +141,8 @@ function secretService({ run, env }: KeychainDeps, program: string): Keychain {
       const { code } = await tool(["clear", ...entry(recipient)]);
       if (code !== 0) throw cannotTell();
     },
+    flush: async () => {},
+    removeCommand: (recipient) => ["secret-tool", "clear", ...entry(recipient)].join(" "),
     readCommand: (recipient) => [quotedWord(program), "lookup", ...entry(recipient)].join(" "),
   };
 }
