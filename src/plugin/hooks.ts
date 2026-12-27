@@ -948,7 +948,9 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
   [klyroCall("mcp"), "klyro mcp is for the owner's own MCP client; read with the klyro CLI."],
   [klyroCall("secret"), SECRET_OWNER_ONLY],
+  // The bare command at the start of a part, and each of its commands anywhere, as for the other owner-only calls.
   [klyroCall("env"), ENV_OWNER_ONLY],
+  [{ ownerCall: ownerCall("env", "(?:list|show|create|rm|bind|unbind)") }, ENV_OWNER_ONLY],
   [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
   [klyroCall("egress"), EGRESS_KLYRO_ONLY],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
