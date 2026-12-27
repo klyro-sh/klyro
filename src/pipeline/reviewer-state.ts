@@ -141,6 +141,17 @@ function editedOnlyByAuthor(comment: FindingComment): boolean {
   return comment.editedBy !== undefined && comment.editedByBot === true && sameLogin(comment.editedBy, comment.author);
 }
 
+/** Each Bot comment that opens with a reviewer's marker, once per reviewer it names: itself, or each member of a panel. */
+function reviewerComments(read: FindingThreadsRead): Array<NewestComment & { readonly reviewer: string }> {
+  return read.comments.flatMap((comment) => {
+    const name = comment.bot ? REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1] : undefined;
+    if (name === undefined) return [];
+    const panel = name.startsWith(PANEL_PREFIX);
+    const at = comment.editedAt ?? comment.at;
+    return (panel ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : [name]).map((reviewer) => ({ reviewer, comment, at, panel }));
+  });
+}
+
 /**
  * The newest Bot comment of each reviewer name, across its own marker and any
  * panel it sits on: a newer panel comment without a member's block means that
@@ -148,16 +159,9 @@ function editedOnlyByAuthor(comment: FindingComment): boolean {
  */
 function newestComments(read: FindingThreadsRead): Map<string, NewestComment> {
   const newestByReviewer = new Map<string, NewestComment>();
-  for (const comment of read.comments) {
-    if (!comment.bot) continue;
-    const name = REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1];
-    if (name === undefined) continue;
-    const panel = name.startsWith(PANEL_PREFIX);
-    const at = comment.editedAt ?? comment.at;
-    for (const reviewer of panel ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : [name]) {
-      const seen = newestByReviewer.get(reviewer);
-      if (seen === undefined || time(at) >= time(seen.at)) newestByReviewer.set(reviewer, { comment, at, panel });
-    }
+  for (const { reviewer, ...found } of reviewerComments(read)) {
+    const seen = newestByReviewer.get(reviewer);
+    if (seen === undefined || time(found.at) >= time(seen.at)) newestByReviewer.set(reviewer, found);
   }
   return newestByReviewer;
 }
@@ -192,12 +196,20 @@ export function reviewerStates(read: FindingThreadsRead): ReviewerState[] {
  * The same states, but undefined when anything that could hold one was not
  * read or does not validate, where `reviewerStates` leaves it out: the PR has
  * (or may have) more comments than were read, a reviewer's or a panel member's
- * newest comment gives no state, or a stored finding was dropped. Pure.
+ * newest comment gives no state, a stored finding was dropped, or more than
+ * one login posts as the same reviewer, so one could hide what the other
+ * stored. Pure.
  */
 export function completeReviewerStates(read: FindingThreadsRead): ReviewerState[] | undefined {
   if (read.moreComments !== false) return undefined;
   // A marker line that does not parse names a reviewer nobody can tell.
   if (read.comments.some((c) => c.bot && c.body.startsWith(MARKER_START) && !REVIEW_MARKER.test(rawLines(c.body)[0] ?? ""))) return undefined;
+  const logins = new Map<string, string>();
+  for (const { reviewer, comment } of reviewerComments(read)) {
+    const login = logins.get(reviewer) ?? comment.author;
+    if (!sameLogin(login, comment.author)) return undefined;
+    logins.set(reviewer, login);
+  }
   const states: ReviewerState[] = [];
   for (const [reviewer, newest] of newestComments(read)) {
     const found = stateIn(reviewer, newest);

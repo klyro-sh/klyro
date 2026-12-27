@@ -569,6 +569,11 @@ const REVIEW_MUTATIONS: readonly Mutation[] = [
     fails: "findingThreads: reviews that ask for changes",
   },
   {
+    broken: "findingThreads leaves the dismissed reviews out",
+    make: misreading("findingThreads", (read) => ({ ...read, changesOrDismissed: read.changesReviews })),
+    fails: "findingThreads: reviews that ask for changes",
+  },
+  {
     broken: "findingThreads gives the time of a commit that is not the head",
     make: misreading("findingThreads", (read) => ({ headCommittedAt: "2026-12-01T10:01:00Z", ...read })),
     fails: "findingThreads: stale head",

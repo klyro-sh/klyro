@@ -658,10 +658,10 @@ export class FakeGitHub {
   }
 
   /** The PR's reviews of these states, or of any, as the query's `last` cuts them, oldest first. */
-  private historyFields(p: FakePull, query: string, state?: string): Array<Record<string, unknown>> {
+  private historyFields(p: FakePull, query: string, states?: string[]): Array<Record<string, unknown>> {
     return (p.reviewHistory ?? [])
       .map((r, i) => ({ id: `PRR_${p.number}_${i}`, state: r.state, submittedAt: r.at, authorCanPushToRepository: r.writer !== false, author: { __typename: r.type ?? "User", login: r.by }, commit: { oid: r.oid } }))
-      .filter((r) => state === undefined || r.state === state)
+      .filter((r) => states === undefined || states.includes(r.state))
       .slice(-lastOf(query, "reviews"));
   }
 
@@ -701,7 +701,8 @@ export class FakeGitHub {
       author: { login: p.author },
       headRefOid: p.headRefOid,
       commits: { nodes: [{ commit: { oid: p.lastCommitOid ?? p.headRefOid, committedDate: p.lastCommittedAt ?? null } }] },
-      reviews: { nodes: this.historyFields(p, query, query.includes("states: [CHANGES_REQUESTED]") ? "CHANGES_REQUESTED" : undefined) },
+      reviews: { nodes: this.historyFields(p, query, query.includes("states: [CHANGES_REQUESTED]") ? ["CHANGES_REQUESTED"] : undefined) },
+      changesOrDismissed: { nodes: this.historyFields(p, query, query.includes("states: [CHANGES_REQUESTED, DISMISSED]") ? ["CHANGES_REQUESTED", "DISMISSED"] : undefined) },
       reviewThreads: {
         nodes: (p.threads ?? []).slice(0, 100).map((t) => {
           const comments = threadComments(t);
@@ -1550,7 +1551,7 @@ const FINDING_THREADS_NAMES = new Set([
   "query", "KlyroFindingThreads", "owner", "repo", "number", "String", "Int", "name",
   "repository", "pullRequest", "author", "__typename", "login", "headRefOid", "commits", "last", "nodes", "commit", "oid", "committedDate",
   "reviews", "states", "CHANGES_REQUESTED", "submittedAt", "reviewThreads", "first", "id", "path", "line", "comments", "totalCount",
-  "body", "createdAt", "editor", "lastEditedAt", "commentsPage", "pageInfo", "hasPreviousPage", "viewerCanMergeAsAdmin",
+  "body", "createdAt", "editor", "lastEditedAt", "commentsPage", "changesOrDismissed", "DISMISSED", "pageInfo", "hasPreviousPage", "viewerCanMergeAsAdmin",
 ]);
 
 /** How many items a query's `last` asks of a connection. */

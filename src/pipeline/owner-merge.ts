@@ -12,7 +12,7 @@ import { type ChangeRef, formatChangeRef, parseChangeRef } from "../refs.js";
 import type { FindingKey } from "./finding-answers.js";
 import { afterHead, storedFindingOf } from "./held-findings.js";
 import { isGreen, isMergeable } from "./merge-rules.js";
-import { completeReviewerStates, type StateStatus } from "./reviewer-state.js";
+import { completeReviewerStates, sameLogin, type StateStatus } from "./reviewer-state.js";
 import type { Escalation } from "./state.js";
 
 /** Starts the key of the item in `escalated`; the clerk's run keeps these over its start, unlike its other entries. */
@@ -64,13 +64,15 @@ const SETTLED: ReadonlySet<StateStatus> = new Set(["accepted", "fixed", "dismiss
  * The accepted findings that keep the reviewer from approving the head, or
  * undefined when the owner's merge is not the one thing left: a finding that
  * is not settled, a state older than the head commit, a trusted thread that
- * is open for anything else, no accepted finding, or a read that is not
- * complete. The caller checks that `read` is about the pull request's head.
+ * is open for anything else, no accepted finding, an accepted one stored by a
+ * Bot that never requested changes here, or a read that is not complete. The caller checks that `read` is about the pull request's head.
  */
 export function acceptedOnly(pull: Pick<LinkedPull, "reviewThreads">, read: FindingThreadsRead): FindingKey[] | undefined {
   const states = completeReviewerStates(read);
   if (states === undefined || !states.every((s) => afterHead(read, s))) return undefined;
   if (!states.every((s) => s.findings.every((f) => SETTLED.has(f.status)))) return undefined;
+  const asked = (login: string) => (read.changesOrDismissed ?? []).some((r) => r.bot && sameLogin(r.author, login));
+  if (states.some((s) => s.findings.some((f) => f.status === "accepted") && !asked(s.by))) return undefined;
   const settledThreads = new Set(read.threads.filter((t) => storedFindingOf(states, t) !== undefined).map((t) => t.id));
   if ((pull.reviewThreads ?? []).some((t) => t.trusted && !t.resolved && !settledThreads.has(t.id))) return undefined;
   const accepted = states.flatMap((s) => s.findings.filter((f) => f.status === "accepted").map((f) => ({ findingId: f.id, mention: s.mention })));

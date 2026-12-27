@@ -10,7 +10,7 @@ import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, t
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingReview, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -868,6 +868,7 @@ query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
       headRefOid
       commits(last: 1) { nodes { commit { oid committedDate } } }
       reviews(last: 50, states: [CHANGES_REQUESTED]) { nodes { author { __typename login } commit { oid } submittedAt } }
+      changesOrDismissed: reviews(last: 50, states: [CHANGES_REQUESTED, DISMISSED]) { nodes { author { __typename login } commit { oid } submittedAt } }
       reviewThreads(first: ${FINDING_THREADS}) { nodes { id path line comments(first: ${FINDING_COMMENTS}) { totalCount nodes { author { __typename login } body createdAt } } } }
       comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }
       commentsPage: comments(last: ${FINDING_PR_COMMENTS}) { pageInfo { hasPreviousPage } }
@@ -878,13 +879,16 @@ query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
 
 type GqlAuthor = { __typename?: string; login: string } | null;
 
+type GqlFindingReviews = { nodes: Array<{ author: GqlAuthor; commit: { oid: string } | null; submittedAt: string | null } | null> | null } | null;
+
 interface GqlFindingThreads {
   repository: {
     pullRequest: {
       author: { login: string } | null;
       headRefOid: string;
       commits: { nodes: Array<{ commit: { oid: string; committedDate: string | null } | null } | null> | null } | null;
-      reviews: { nodes: Array<{ author: GqlAuthor; commit: { oid: string } | null; submittedAt: string | null } | null> | null } | null;
+      reviews: GqlFindingReviews;
+      changesOrDismissed?: GqlFindingReviews;
       reviewThreads: {
         nodes: Array<{
           id: string;
@@ -906,7 +910,7 @@ interface GqlFindingThreads {
 /**
  * A PR's review threads with their comments, its head and that commit's
  * date (only when the last commit read is the head), its
- * CHANGES_REQUESTED reviews and its newest conversation comments (with
+ * CHANGES_REQUESTED reviews, those with the DISMISSED ones, and its newest conversation comments (with
  * their editor, so a Bot comment a person edited can be told apart, and
  * whether there are older ones), and whether the owner may merge it past the
  * branch rules, in one GraphQL read. The comment text is data
@@ -919,6 +923,8 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
   const pull = data.repository?.pullRequest;
   if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
   const who = (author: GqlAuthor) => ({ author: author?.login ?? "", bot: author !== null && author.__typename === "Bot" });
+  const reviews = (read: GqlFindingReviews | undefined): FindingReview[] =>
+    (read?.nodes ?? []).filter((r) => r !== null).map((r) => ({ ...who(r.author), commit: r.commit?.oid ?? "", at: r.submittedAt ?? "" }));
   const threads: FindingThread[] = [];
   for (const t of pull.reviewThreads?.nodes ?? []) {
     if (t === null || typeof t.id !== "string" || !SAFE_ID.test(t.id)) continue;
@@ -937,9 +943,8 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
     author: pull.author?.login ?? "",
     headSha: pull.headRefOid,
     ...(last?.oid === pull.headRefOid && typeof last.committedDate === "string" ? { headCommittedAt: last.committedDate } : {}),
-    changesReviews: (pull.reviews?.nodes ?? [])
-      .filter((r) => r !== null)
-      .map((r) => ({ ...who(r.author), commit: r.commit?.oid ?? "", at: r.submittedAt ?? "" })),
+    changesReviews: reviews(pull.reviews),
+    ...(pull.changesOrDismissed?.nodes ? { changesOrDismissed: reviews(pull.changesOrDismissed) } : {}),
     threads,
     comments: (pull.comments?.nodes ?? [])
       .filter((c) => c !== null)

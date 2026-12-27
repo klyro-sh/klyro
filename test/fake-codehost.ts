@@ -557,13 +557,13 @@ export class FakeCodeHost implements CodeHost {
 
   async findingThreads(ref: ChangeRef): Promise<FindingThreadsRead> {
     const change = this.get(ref);
+    const reviews = (...states: string[]) => change.history.filter((r) => states.includes(r.state)).map((r) => ({ author: r.by, bot: r.bot ?? false, commit: r.commit, at: r.at }));
     return {
       author: change.author,
       headSha: change.headSha,
       ...(change.lastCommitAt !== undefined && !isStale(change) ? { headCommittedAt: change.lastCommitAt } : {}),
-      changesReviews: change.history
-        .filter((r) => r.state === "CHANGES_REQUESTED")
-        .map((r) => ({ author: r.by, bot: r.bot ?? false, commit: r.commit, at: r.at })),
+      changesReviews: reviews("CHANGES_REQUESTED"),
+      changesOrDismissed: reviews("CHANGES_REQUESTED", "DISMISSED"),
       threads: change.threads
         .filter((t) => !isCut(t))
         .map((t) => ({

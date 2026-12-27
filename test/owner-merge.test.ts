@@ -23,6 +23,8 @@ const TICKET = "o/r#2";
 const PR = "o/r#9";
 const HEAD = "c".repeat(40);
 const NEXT = "d".repeat(40);
+const OLD = "b".repeat(40);
+const OTHER_BOT = "other-bee";
 const BOT = "klyro-worker-bee";
 const ID = "2t2aze85fi6kj";
 const SECURITY = "Security review";
@@ -50,11 +52,15 @@ const thread = (id = ID, threadId = THREAD): FindingThread => ({
   id: threadId,
   comments: [{ author: BOT, bot: true, body: `<!-- zuke-ai-finding:a1:${id} -->\nFinding · **medium**\n\n${MARKER}\n\nReply \`@klyro-worker-bee accept <reason>\`.`, at: at(1) }],
 });
+/** A Bot's change request on an earlier head, standing or dismissed. */
+const asked = (author = BOT, bot = true) => ({ author, bot, commit: OLD, at: at(1) });
 const readOf = (comments: FindingComment[] = [accepted(ID)], extra: Partial<FindingThreadsRead> = {}): FindingThreadsRead => ({
   author: "owner",
   headSha: HEAD,
   headCommittedAt: at(5),
   changesReviews: [],
+  // The reviewer dismissed its own change request once the finding was accepted.
+  changesOrDismissed: [asked()],
   threads: [thread()],
   comments: [{ author: "someone", bot: false, body: MARKER, at: at(2) }, ...comments],
   moreComments: false,
@@ -239,6 +245,7 @@ describe("the item for the owner's own merge", () => {
       w.t.pulls = [pullOf({ statuses: [] })];
     }],
     ["another reviewer that stores an empty list", states(accepted(ID), review(SECURITY, []))],
+    ["a change request that still stands on an earlier head", (w) => void (w.t.read = readOf(undefined, { changesReviews: [asked()] }))],
     ["the other findings settled", states(review(GENERAL, [stored(ID, "accepted"), stored("a", "fixed"), stored("b", "dismissed"), stored("c", "refuted")]))],
   ])("is there once with %s", async (_, set) => {
     const w = await world();
@@ -292,6 +299,20 @@ describe("the item for the owner's own merge", () => {
     ["a panel member with no block", states(accepted(ID), review(`panel:${SECURITY} + Other review`, []))],
     ["a panel with an empty member", states(accepted(ID), review(`panel:${SECURITY} + `, [], {}, `<!-- zuke-ai-state@${b64(SECURITY)}:${b64(JSON.stringify({ findings: [] }))} -->`))],
     ["a reviewer's marker that cannot be read", states(accepted(ID), review("x".repeat(101), []))],
+    ["no review by the Bot that stores the accepted finding, as when it only commented", (w) => void (w.t.read = readOf(undefined, { changesOrDismissed: [] }))],
+    ["reviews that the host did not give", (w) => {
+      const { changesOrDismissed: _reviews, ...rest } = readOf();
+      w.t.read = rest;
+    }],
+    ["a change request by another Bot only", (w) => void (w.t.read = readOf(undefined, { changesOrDismissed: [asked(OTHER_BOT)] }))],
+    ["a change request by a person with the Bot's login", (w) => void (w.t.read = readOf(undefined, { changesOrDismissed: [asked(BOT, false)] }))],
+    ["two accepted findings and only one of their Bots asking for changes", states(accepted(ID), review(SECURITY, [stored("a", "accepted")], { author: OTHER_BOT }))],
+    ["a second Bot's newer empty state over a reviewer's open finding", states(accepted(ID), review(SECURITY, [stored("a", "open")]), review(SECURITY, [], { author: OTHER_BOT, at: at(12) }))],
+    ["a second Bot's newer panel over a reviewer's open finding", states(
+      accepted(ID),
+      review(SECURITY, [stored("a", "open")]),
+      review(`panel:${SECURITY} + Other review`, [], { author: OTHER_BOT, at: at(12) }, [SECURITY, "Other review"].map((n) => `<!-- zuke-ai-state@${b64(n)}:${b64(JSON.stringify({ findings: [] }))} -->`).join("\n")),
+    )],
     ["more comments than were read", (w) => void (w.t.read = readOf(undefined, { moreComments: true }))],
     ["not known whether there are more comments", (w) => {
       const { moreComments: _more, ...rest } = readOf();
