@@ -708,7 +708,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   return handlers;
 }
 
-/** The environment routes, which only the localhost page serves: signed with the Mac's passkey, whether or not one is registered yet. */
+/** The environment routes, which only the localhost page serves, with that page's own signer. The service refuses to sign while no passkey is registered. */
 function environmentHandlers({ environments, signer, log }: Handling, none: RouteHandler): Handlers {
   if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
   /** Logs why the environments could not be read again after a change; the answer does not say. */

@@ -264,6 +264,5 @@ function unbindNow(asked: UnbindTrack & At, now: EnvironmentsSnapshot): Now {
   if (before === undefined) throw notBound(target);
   const repos = now.bindings.flatMap(({ kind, target: repo, environment }) => (kind === "repo" && environment !== null ? [{ repo, environment }] : []));
   if (repos.length === 0) throw new Refusal(`no repo has an environment, so removing the binding of ${describeTarget(target)} needs no signature`);
-  const { kind, target: track, name, at } = asked;
-  return { content: { kind, target: track, name, environment: before.environment, at }, before: standing(before), repos };
+  return { content: { ...asked, environment: before.environment }, before: standing(before), repos };
 }
