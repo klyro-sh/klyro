@@ -75,8 +75,8 @@ export interface UnmetReason {
   readonly timed?: true;
 }
 
-/** What the caller found about a PR that is not ready, so its reasons and its settle time follow one reading. */
-export interface NotReady {
+/** What the clerk found about a PR, so its reasons and its settle time follow one reading. It is ready when it is mergeable and nothing is unmet. */
+export interface Readiness {
   /** Its reviews let it merge. */
   readonly approved: boolean;
   /** Its checks passed. */
@@ -103,7 +103,7 @@ export function hasConflicts(pull: LinkedPull): boolean {
  * `qualityGateGaps` gave, empty where no gate is asked for; `more` holds the
  * caller's own reasons, which come last.
  */
-export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: readonly UnmetReason[] = []): NotReady {
+export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: readonly UnmetReason[] = []): Readiness {
   const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
   const green = isGreen(pull);
   return {
@@ -129,7 +129,7 @@ export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: r
 export function notReadyTimer(
   state: SettleState,
   pull: Pick<LinkedPull, "ref" | "headSha" | "mergeState">,
-  { approved, green, mergeable, unmet }: NotReady,
+  { approved, green, mergeable, unmet }: Readiness,
   now: number,
 ): "kept" | "dropped" {
   const key = pullKey(pull.ref);
