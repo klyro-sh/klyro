@@ -126,6 +126,7 @@ describe("the Updates page's service", () => {
       stateDir: stateDir ?? (await tempDir()),
       run: runProcess,
       node: "/usr/bin/node",
+      channel: async () => "branch",
       launch: async (argv) => {
         launched.push([...argv]);
       },
@@ -154,7 +155,7 @@ describe("the Updates page's service", () => {
   /** The service with `read` in place of the read of the update's target. */
   async function serviceReading(read: (...call: Parameters<Runner>) => ReturnType<Runner>) {
     const run: Runner = (program, args, options) => (args.includes("@{u}^{commit}") ? read : runProcess)(program, args, options);
-    return new UpdatesService({ root, stateDir: await tempDir(), run, node: "n", launch: async () => {} });
+    return new UpdatesService({ root, stateDir: await tempDir(), run, node: "n", channel: async () => "branch", launch: async () => {} });
   }
 
   it("counts and lists up to the commit it read first when the tracked ref moves", async () => {
@@ -246,6 +247,7 @@ describe("the Updates page's service", () => {
       stateDir,
       run: runProcess,
       node: "/usr/bin/node",
+      channel: async () => "branch",
       launch: async (_argv, { log }) => {
         logs.push(log);
         await writeFile(log, "Error: Cannot find module dist/bin.js\n", { flag: "a" });
@@ -274,6 +276,7 @@ describe("the Updates page's service", () => {
         return runProcess(p, a, o);
       },
       node: "n",
+      channel: async () => "branch",
       launch: async () => {},
       alive: () => true,
     });
@@ -285,6 +288,7 @@ describe("the Updates page's service", () => {
       stateDir: await tempDir(),
       run: async (p, a, o) => (a.includes("fetch") ? { code: 128, stdout: "", stderr: "offline" } : runProcess(p, a, o)),
       node: "n",
+      channel: async () => "branch",
       launch: async () => {},
     });
     expect(await failing.check()).toMatchObject({ fetchFailed: true, behind: 4 });
@@ -302,7 +306,7 @@ describe("the Updates page's service", () => {
   });
 
   it("finds nothing to read where the clone is not a git checkout", async () => {
-    const svc = new UpdatesService({ root: await tempDir(), stateDir: await tempDir(), run: runProcess, node: "n", launch: async () => {} });
+    const svc = new UpdatesService({ root: await tempDir(), stateDir: await tempDir(), run: runProcess, node: "n", channel: async () => "branch", launch: async () => {} });
     const view = await svc.view();
     expect(view.blocked).toMatch(/not a git checkout/);
     expect(view.available).toEqual([]);
@@ -438,6 +442,7 @@ describe("Updates: related links", () => {
         stateDir: await tempDir(),
         run: runProcess,
         node: "/usr/bin/node",
+        channel: async () => "branch",
         launch: async () => {},
         alive: () => false,
       }).view();

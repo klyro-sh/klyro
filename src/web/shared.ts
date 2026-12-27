@@ -545,17 +545,36 @@ export interface UpdateStatus {
   readonly pid: number;
   readonly from?: string;
   readonly to?: string;
+  /** The release it moved to, when it followed signed releases. */
+  readonly tag?: string;
   /** Why it failed, or what it did. */
   readonly message?: string;
 }
 
+/** What an update moves to; a signed release with its tag and who signed it, a tracked branch with its commit alone. */
+export interface UpdateTargetView {
+  readonly commit: string;
+  readonly tag?: string;
+  readonly principal?: string;
+  readonly fingerprint?: string;
+}
+
+/** Why a fetch failed: the remote gave no answer, it holds another tag under a name the clone has, or anything else git reports. */
+export const FETCH_PROBLEMS = ["offline", "rejected-tag", "other"] as const;
+
 export interface UpdatesView {
+  /** What an update follows (`updates.channel`). */
+  readonly channel: UpdateChannel;
+  /** What an update moves to; on `release` absent while nothing newer is signed or something blocks the update. */
+  readonly target?: UpdateTargetView;
+  /** On `release`, that no newer signed release exists and what to do next. */
+  readonly none?: string;
   /** The commit the clone is at, and the one dist/ was built from. */
   readonly commit?: string;
   readonly built?: string;
   /** The remote branch the clone follows, e.g. `origin/main`. */
   readonly upstream?: string;
-  /** How many PRs (commits on the branch itself) the clone is behind it, as last fetched. */
+  /** How many PRs (commits on the branch itself) the clone is behind the target, as last fetched. */
   readonly behind: number;
   /** When the clone last fetched, ISO 8601. */
   readonly fetchedAt?: string;
@@ -570,6 +589,8 @@ export interface UpdatesView {
   readonly update?: UpdateStatus;
   /** Set when "Check now" could not fetch, so the list may be out of date. */
   readonly fetchFailed?: boolean;
+  /** On `release`, why "Check now" could not fetch. */
+  readonly fetchProblem?: { readonly kind: (typeof FETCH_PROBLEMS)[number]; readonly message: string };
   /** The last lines of the last update's output. */
   readonly log: readonly string[];
   /** Auto update (updates.*) and what its last check found. */

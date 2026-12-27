@@ -91,6 +91,7 @@ describe("klyro update", () => {
     return {
       root,
       run: runProcess,
+      channel: "branch",
       out: (line) => lines.push(line),
       build: async (dir) => {
         builds += 1;
@@ -201,7 +202,7 @@ describe("klyro update", () => {
     await pushNewCommit();
     const run: UpdateDeps["run"] = async (program, args, options) =>
       args.includes("@{u}^{commit}") ? { code, stdout: "", stderr } : runProcess(program, args, options);
-    await expect(runUpdate(deps({ run }))).rejects.toThrow(new UpdateError(message));
+    await expect(runUpdate(deps({ run }))).rejects.toThrow(new UpdateError(message, undefined, "unavailable"));
     expect(builds).toBe(0);
     expectUnchanged();
   });

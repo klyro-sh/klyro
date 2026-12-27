@@ -13,6 +13,8 @@ import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { inSession, refuseInSession, TRIAGE_FOLLOW_TRIAGE_ONLY } from "../owner-only.js";
+import { releaseSentence } from "../release.js";
+import { CLONE_ROOT } from "../root.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
 import { followTriageChange } from "../sessions/triage-change.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
@@ -25,6 +27,7 @@ import { takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { type ChangeRef, parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
+import { type Examined, shownView } from "../updates.js";
 import type { CommandIo } from "./tracks.js";
 
 function friction(deps: ContextDeps): FrictionLog {
@@ -32,13 +35,23 @@ function friction(deps: ContextDeps): FrictionLog {
 }
 
 /** Takes today's snapshot unless one exists; returns what it did, for the log. */
-/** Fetches the clone's branch, so System > Updates lists what an update brings. Code only: no model runs. */
+/** Fetches what updates follow, so System > Updates lists what one brings. Code only: no model runs. */
 export async function checkForUpdates(deps: ContextDeps): Promise<string> {
-  const view = await updatesService(deps).check();
+  const examined = await updatesService(deps).checkClone();
+  const view = shownView(examined);
+  if (view.channel === "release") return `updates: ${releaseLine(examined, deps)}`;
   if (view.upstream === undefined) return `updates: not checked (${view.blocked ?? "no tracked branch"})`;
   if (view.fetchFailed === true) return `updates: could not fetch ${view.upstream}; ${view.behind} change${view.behind === 1 ? "" : "s"} as last fetched`;
   if (view.behind === 0) return `updates: up to date with ${view.upstream}`;
   return `updates: ${view.behind} change${view.behind === 1 ? "" : "s"} on ${view.upstream}; see System > Updates`;
+}
+
+/** The first reason that stops an update to a release, or the sentence for what the check found. */
+function releaseLine({ view, survey }: Examined, deps: ContextDeps): string {
+  if (survey.stop !== undefined) return survey.stop.message;
+  const { target, head = "" } = survey;
+  if (target?.kind !== "target" || target.tag === undefined) return view.none ?? "not checked";
+  return releaseSentence(target, { root: deps.root ?? CLONE_ROOT, head, upstream: view.upstream ?? "" });
 }
 
 export async function snapshotIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {

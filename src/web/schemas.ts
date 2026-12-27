@@ -10,6 +10,7 @@ import {
   type DecisionsResponse,
   type DecisionViewJson,
   FEED_CHANGES,
+  FETCH_PROBLEMS,
   type MetaView,
   type NowView,
   type OAuthRequestView,
@@ -23,6 +24,7 @@ import {
   type TrackNamesView,
   SWITCHES,
   TICKET_STATUSES,
+  UPDATE_CHANNELS,
   type UpdatesView,
   type WaitingView,
   WEB_CONFIG_KEYS,
@@ -273,11 +275,15 @@ const updateStatus = z
     pid: z.number().int(),
     from: z.string().optional(),
     to: z.string().optional(),
+    tag: z.string().optional(),
     message: z.string().optional(),
   })
   .meta({ id: "UpdateStatus" });
 export const updatesSchema = z
   .strictObject({
+    channel: z.enum(UPDATE_CHANNELS),
+    target: z.strictObject({ commit: z.string(), tag: z.string().optional(), principal: z.string().optional(), fingerprint: z.string().optional() }).optional(),
+    none: z.string().optional(),
     commit: z.string().optional(),
     built: z.string().optional(),
     upstream: z.string().optional(),
@@ -289,6 +295,7 @@ export const updatesSchema = z
     blocked: z.string().optional(),
     update: updateStatus.optional(),
     fetchFailed: z.boolean().optional(),
+    fetchProblem: z.strictObject({ kind: z.enum(FETCH_PROBLEMS), message: z.string() }).optional(),
     log: z.array(z.string()),
     auto: z
       .strictObject({

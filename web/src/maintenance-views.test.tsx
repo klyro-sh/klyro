@@ -98,6 +98,7 @@ describe("Health on the shared components", () => {
 
 describe("Updates on the shared components", () => {
   const updates: UpdatesView = {
+    channel: "branch",
     commit: "aaaaaaa1111111",
     built: "aaaaaaa1111111",
     upstream: "origin/main",

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, Option } from "commander";
-import { getConfigValue, loadConfig, parseConfig, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, loadConfig, parseConfig, readUpdateChannel, saveConfig, setConfigValue } from "./config.js";
 import { formatReport, runDoctor } from "./doctor.js";
 import { registerBriefCommands } from "./commands/briefs.js";
 import { registerChangeCommands } from "./commands/changes.js";
@@ -37,13 +37,14 @@ import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { type Clock, systemClock } from "./clock.js";
-import { runUpdate, short, UpdateError, type UpdateResult } from "./update.js";
-import { QUIET_GIT_ENV, UpdateRecorder } from "./updates.js";
+import { recordFetch } from "./release.js";
+import { runUpdate, short, updatedLine, UpdateError, type UpdateResult } from "./update.js";
+import { QUIET_GIT_ENV, updateDir, UpdateRecorder } from "./updates.js";
 import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
-import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { GATE_OWNER_ONLY, ownerTypes, refuseInSession } from "./owner-only.js";
 import type { TerminalInput } from "./no-echo.js";
 import { readUpTo } from "./stdin.js";
 import { atTerminal, TerminalActivity } from "./terminal-activity.js";
@@ -221,10 +222,10 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
 
   program
     .command("update")
-    .description("Pull the branch this clone tracks, build it, swap it in and re-install the jobs")
+    .description("Pull what updates.channel follows (the tracked branch, or the newest signed release), build it, swap it in and re-install the jobs")
     .option("--force", "rebuild even when the clone and its build are current")
     .addOption(new Option("--from-page", "started by the web page's Update button").hideHelp())
-    .addOption(new Option("--scheduled", "the auto update job's tick: check the tracked branch when due").hideHelp())
+    .addOption(new Option("--scheduled", "the auto update job's tick: check for an update when due").hideHelp())
     .addOption(new Option("--auto <sha>", "started by auto update, to update to this commit").hideHelp())
     .action(async (options: { force?: boolean; fromPage?: boolean; scheduled?: boolean; auto?: string }) => {
       const clock = deps.clock ?? systemClock;
@@ -236,7 +237,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         deps.out("klyro update: pick one of --scheduled, --auto, --from-page, and use --force without --scheduled or --auto\n");
         return deps.fail();
       }
-      // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse @{u}` prints it.
+      // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse` prints it.
       if (auto && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.auto ?? "")) {
         deps.out("klyro update: --auto needs a commit sha\n");
         return deps.fail();
@@ -261,13 +262,20 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
           held = true;
           // Recorded only once the lock is held, so a refused second run never overwrites the running one's status.
           const record = await UpdateRecorder.start(paths.stateDir, by, clock);
+          const out = (line: string) => {
+            deps.out(`${line}\n`);
+            void record.line(line);
+          };
+          const { channel, problem } = await readUpdateChannel(paths.configFile);
+          if (problem !== undefined) out(`the config cannot be read, so this update follows signed releases (updates.channel release); repair ${paths.configFile}: ${problem}`);
           const updated = await runUpdate({
             root,
             run: deps.run,
-            out: (line) => {
-              deps.out(`${line}\n`);
-              void record.line(line);
-            },
+            channel,
+            // Only the owner at a terminal can compare the fingerprints it prints.
+            firstTrust: by === "cli" && ownerTypes(deps),
+            noteFetch: (result) => recordFetch({ root, run: deps.run, env: QUIET_GIT_ENV, timeoutMs: 30_000 }, updateDir(paths.stateDir), result),
+            out,
             build: (dir) => deps.run(join(dir, "zuke"), ["smoke"], { cwd: dir, timeoutMs: 30 * 60_000 }),
             klyro,
             // The runner and clerk skip a run while these are held, and an update waits for a run in progress.
@@ -371,14 +379,14 @@ async function runScheduledTick(deps: ProgramDeps, root: string, clock: Clock, n
   if (counted.problem !== undefined) deps.out(`${counted.problem}\n`);
 }
 
-function pick(result: UpdateResult): { from?: string; to?: string } {
-  return { ...(result.from !== undefined ? { from: result.from } : {}), ...(result.to !== undefined ? { to: result.to } : {}) };
+function pick(result: UpdateResult): { from?: string; to?: string; tag?: string } {
+  return { ...(result.from !== undefined ? { from: result.from } : {}), ...(result.to !== undefined ? { to: result.to } : {}), ...(result.tag !== undefined ? { tag: result.tag } : {}) };
 }
 
 function describeUpdate(result: UpdateResult): string {
   if (result.doctorFailed) return "done, but `klyro doctor` found a failure afterwards; see the output";
   if (!result.updated) return "already up to date";
-  return result.from !== result.to ? `updated ${short(result.from ?? "")} to ${short(result.to ?? "")}` : `rebuilt ${short(result.to ?? "")}`;
+  return result.from !== result.to ? updatedLine(result.from ?? "", result.to ?? "", result.tag) : `rebuilt ${short(result.to ?? "")}`;
 }
 
 async function readStdin(maxBytes = Infinity): Promise<string> {

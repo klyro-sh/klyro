@@ -515,7 +515,7 @@ describe("addresses", () => {
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/memory"] = { repos: [], facts: [] };
     routes["GET /api/health"] = { at: new Date().toISOString(), passkey: false, checks: [], fixes: [] } satisfies HealthView;
-    routes["GET /api/updates"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", auto: { enabled: false, intervalMinutes: 30, skips: 0 } } satisfies UpdatesView;
+    routes["GET /api/updates"] = { channel: "branch", behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", auto: { enabled: false, intervalMinutes: 30, skips: 0 } } satisfies UpdatesView;
     routes["GET /api/improve"] = { enabled: true, friction: [], pending: 0, runs: [], triage: { paused: false, idleRuns: 0, stopAfter: 3 }, findings: [] };
   });
 
@@ -1284,6 +1284,7 @@ describe("the Board", () => {
 
 describe("Updates", () => {
   const updatesView: UpdatesView = {
+    channel: "branch",
     commit: "aaaaaaa1111111",
     built: "aaaaaaa1111111",
     upstream: "origin/main",
@@ -1399,7 +1400,7 @@ describe("Updates", () => {
     at("/system?tab=updates");
     routes["GET /api/updates"] = {
       ...updatesView,
-      auto: { enabled: true, intervalMinutes: 30, last: { outcome: "waiting", message: "the update to abc1234 failed; waiting for a newer commit or `klyro update`" }, skips: 0, failed: { commit: "abc1234", at: "2026-12-10T12:00:00Z", message: "the build of abc1234 failed" } },
+      auto: { enabled: true, intervalMinutes: 30, last: { outcome: "waiting", message: "the update to abc1234 failed; waiting for another version or `klyro update`" }, skips: 0, failed: { commit: "abc1234", at: "2026-12-10T12:00:00Z", message: "the build of abc1234 failed" } },
     };
     render(<App />);
     expect((await screen.findByText(part("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check within 10 minutes.");

@@ -40,8 +40,20 @@ export function refuseInSession(env: Env, reason: string, ...allowed: readonly R
   if (inSession(env) && !allowed.some((role) => role === env.KLYRO_ROLE)) throw new Refusal(reason);
 }
 
-/** Refuses a command unless the owner types it: outside every Klyro session, and in a terminal, never from a script. */
-export function refuseUnlessOwnerTypes(deps: { readonly env: Env; readonly isTerminal?: (() => boolean) | undefined }, reason: string): void {
+type TypedDeps = { readonly env: Env; readonly isTerminal?: (() => boolean) | undefined };
+
+/** Whether standard input and output are both terminals. */
+function atBothTerminals(deps: TypedDeps): boolean {
+  return (deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))();
+}
+
+/** Whether the owner types this command: outside every Klyro session, and in a terminal, never from a script. */
+export function ownerTypes(deps: TypedDeps): boolean {
+  return !inSession(deps.env) && atBothTerminals(deps);
+}
+
+/** Refuses a command unless the owner types it, as `ownerTypes` says. */
+export function refuseUnlessOwnerTypes(deps: TypedDeps, reason: string): void {
   refuseInSession(deps.env, reason);
-  if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(reason);
+  if (!atBothTerminals(deps)) throw new Refusal(reason);
 }

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearKey } from "./linear/key.js";
 import { autoUpdateView } from "./autoupdate.js";
@@ -232,6 +232,7 @@ export function updatesService(deps: ContextDeps): UpdatesService {
     stateDir: deps.paths.stateDir,
     run: deps.run,
     node: process.execPath,
+    channel: async () => (await readUpdateChannel(deps.paths.configFile)).channel,
     launch: (argv, options) => detectPlatform({ platform: process.platform, run: deps.run, paths: deps.paths, env: deps.env }).detach(argv, options),
     // A config that cannot be read shows auto update with the defaults; the Health page names the config error.
     auto: async () => autoUpdateView(await loadConfig(deps.paths.configFile).then((c) => c.config, () => configSchema.parse({})), deps.paths.stateDir),
