@@ -103,6 +103,9 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "overlaps accept": { subject: ({ args }) => [ref(args[0]), ref(args[1])] },
   "linear key set": NO_SUBJECT,
   "linear key remove": NO_SUBJECT,
+  // No subject: an argument may be the key.
+  "linear connect": NO_SUBJECT,
+  "linear disconnect": NO_SUBJECT,
   "repo-trust ask": onRepo,
   "repo-trust revoke": onRepo,
   "friction add": NO_SUBJECT,
@@ -191,6 +194,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "secret",
   "secret list",
   "linear key status",
+  "linear teams",
   // They write a report or a copy only.
   "brief checkout",
   "snapshot",

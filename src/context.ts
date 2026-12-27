@@ -6,6 +6,7 @@ import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
+import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
@@ -94,6 +95,8 @@ export interface ContextDeps {
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Lets tests reach a fake local model server. */
   readonly localFetch?: typeof fetch;
+  /** Lets tests reach a fake Linear, for `klyro linear` and doctor's Linear check. */
+  readonly linearFetch?: typeof fetch;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
   /** The folder a command runs in; tests pass their own. Defaults to the process's. */
@@ -206,12 +209,27 @@ export function settingsService(deps: Pick<ContextDeps, "paths" | "clock" | "plu
   });
 }
 
-/** The owner's Linear API key. Its tracks are read without the config's gates, so a broken config does not hide them. */
+/** The registered tracks, read without the config's gates, so a broken config does not hide them. */
+const registeredTracks = (paths: Pick<KlyroPaths, "configDir">) => async (): Promise<TicketRef[]> =>
+  (await new TrackRegistry(tracksFile(paths.configDir)).list()).map((entry) => entry.ref);
+
+/** The owner's Linear API key. */
 export function linearKeyService(deps: Pick<ContextDeps, "paths" | "clock" | "pluginDir">): LinearKey {
   return new LinearKey({
     paths: deps.paths,
-    tracks: async () => (await new TrackRegistry(tracksFile(deps.paths.configDir)).list()).map((entry) => entry.ref),
+    tracks: registeredTracks(deps.paths),
     settings: settingsService(deps),
+  });
+}
+
+/** Connects a Linear team and disconnects it. */
+export function linearConnection(deps: Pick<ContextDeps, "paths" | "clock" | "pluginDir" | "run" | "linearFetch">): LinearConnection {
+  return new LinearConnection({
+    paths: deps.paths,
+    run: deps.run,
+    tracks: registeredTracks(deps.paths),
+    settings: settingsService(deps),
+    linearFetch: deps.linearFetch,
   });
 }
 
@@ -311,6 +329,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         // Health runs no git fetch; System > Updates shows whether the clone is current.
         checkFreshness: false,
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+        ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
       }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),

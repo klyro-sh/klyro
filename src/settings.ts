@@ -1,5 +1,6 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Clock } from "./clock.js";
 import { ConfigError, getConfigValue, type KlyroConfig, loadConfig, parseConfig, type RawConfig, runtimeEntries, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
@@ -11,7 +12,7 @@ import { configRuntimeOf, helperAgentChoices, sessionRoleRuntime } from "./runti
 import { DEFAULT_RUNTIME_ID } from "./runtimes/types.js";
 import type { SwitchName, TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { actionCommand } from "./web/shared-actions.js";
-import type { LoggedChange, SettingsHistoryEntry, SettingsHistoryView } from "./web/shared-admin.js";
+import { configCommand, type LoggedChange, type SettingsHistoryEntry, type SettingsHistoryView } from "./web/shared-admin.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
@@ -36,6 +37,8 @@ export interface SettingsDeps {
 
 /** A line as written to settings.log. `recent`, which a phone may read, leaves `change` out; `history` gives it. */
 export type SettingsLogLine = SettingsHistoryEntry;
+
+type Providers = KlyroConfig["providers"];
 
 /** Where a change came from. */
 export type ChangeSource = "page" | "cli" | "remote";
@@ -74,6 +77,42 @@ export class SettingsService {
     const id = runtimeOfKey(key);
     if (id !== undefined && !hasRuntime(config, id)) return { value: undefined, command, removed: true };
     return { value: getConfigValue(config, key), command, removed: false };
+  }
+
+  /**
+   * Sets `providers.linear` and `providers.tracker` in one write, or one of
+   * them, for a plan made from the settings in `planned`: refuses when either
+   * is another by now. Each value that changed leaves its own line in
+   * settings.log; when none would, nothing is written.
+   */
+  async setProviders(
+    values: { readonly linear?: NonNullable<Providers["linear"]>; readonly tracker: Providers["tracker"] },
+    planned: Pick<Providers, "linear" | "tracker">,
+    by: ChangeSource,
+  ): Promise<{ readonly warning?: string }> {
+    // The mapping first: the Linear tracker is not valid without it.
+    const tracker = { key: "providers.tracker", value: values.tracker } as const;
+    const wanted = values.linear === undefined ? [tracker] : [{ key: "providers.linear", value: JSON.stringify(values.linear) } as const, tracker];
+    const lines = await this.withConfigLock(async () => {
+      const { raw, config: old } = await loadConfig(this.deps.configFile);
+      if (!isDeepStrictEqual(old.providers.linear, planned.linear) || old.providers.tracker !== planned.tracker) {
+        throw new Refusal("The settings changed meanwhile; run it again. Nothing was changed.");
+      }
+      const changed = wanted.reduce((next, { key, value }) => setConfigValue(next, key, value), raw);
+      const next = parseConfig(changed);
+      const changes = wanted
+        .map(({ key, value }) => ({ command: configCommand(key, value), change: configChange(key, old, next) }))
+        .filter(({ change }) => !isDeepStrictEqual(change.before, change.after));
+      if (changes.length > 0) await saveConfig(this.deps.configFile, changed);
+      return changes;
+    });
+    if (lines.length === 0) return {};
+    try {
+      await this.append(by, lines);
+      return {};
+    } catch (error) {
+      return { warning: unloggedWarning(error) };
+    }
   }
 
   async setSwitch(track: string, name: string, value: string, by: ChangeSource): Promise<{ switches: TrackSwitches; command: string }> {
@@ -254,11 +293,22 @@ export class SettingsService {
     return this.log(by, command);
   }
 
-  private async log(by: ChangeSource, command: string, more: Pick<SettingsLogLine, "note" | "change"> = {}): Promise<void> {
-    await ensurePrivateDir(dirname(this.deps.logFile));
-    const entry: SettingsLogLine = { at: new Date(this.deps.clock.now()).toISOString(), by, command, ...more };
-    await appendFile(this.deps.logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  private log(by: ChangeSource, command: string, more: Pick<SettingsLogLine, "note" | "change"> = {}): Promise<void> {
+    return this.append(by, [{ command, ...more }]);
   }
+
+  /** Adds the lines of one change in one write. */
+  private async append(by: ChangeSource, lines: ReadonlyArray<Pick<SettingsLogLine, "command" | "note" | "change">>): Promise<void> {
+    await ensurePrivateDir(dirname(this.deps.logFile));
+    const at = new Date(this.deps.clock.now()).toISOString();
+    const text = lines.map((line): string => `${JSON.stringify({ at, by, ...line } satisfies SettingsLogLine)}\n`).join("");
+    await appendFile(this.deps.logFile, text, { mode: 0o600 });
+  }
+}
+
+/** What to say when a change is made and its line in settings.log could not be written. */
+export function unloggedWarning(error: unknown): string {
+  return `The change is made, but settings.log has no line for it: ${(error as Error).message}`;
 }
 
 /** One line of the log with only the fields Klyro knows; undefined for an empty, torn or foreign one. */
