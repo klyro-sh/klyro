@@ -542,7 +542,7 @@ export class AdminService {
     return { code, expires: new Date(expires).toISOString(), url: `${state.origin}/inbox` };
   }
 
-  /** Whether a usable Linear API key is set, and what its removal would stop; never the value. */
+  /** Whether a usable Linear API key is set, the tracker and the registered Linear tracks; never the value. */
   async linearKey(): Promise<LinearKeyView> {
     return this.deps.linearKey.view();
   }
