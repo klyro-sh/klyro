@@ -3,12 +3,14 @@ import { dirname, join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityLog } from "../src/activity-log.js";
 import { buildProgram } from "../src/cli.js";
+import { parseConfig } from "../src/config.js";
 import type { RunResult } from "../src/exec.js";
 import { RUNTIME_SIGN_IN_OWNER_ONLY } from "../src/owner-only.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
+import { runtimeStatuses, statusLine } from "../src/runtimes/status.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 import { type FakeCall, FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -125,6 +127,16 @@ describe("klyro runtime list", () => {
     const row = rowOf(lines, "claude-code");
     for (const text of [`  ${state}  `, part, sentence]) expect(row).toContain(text);
     expect(rowOf(lines, "cx")).toContain("  ok  ");
+  });
+
+  it("keeps a missing program's install hint out of the row's sentence, and prints it once after it", async () => {
+    const run = async () => ({ code: 127, stdout: "", stderr: "" });
+    const [row = expect.fail("no row")] = await runtimeStatuses({ paths, run, now: clock.now() }, parseConfig(ALL), { ids: ["cx"] });
+    const HINT = "Install Codex CLI from https://developers.openai.com/codex/cli/";
+    expect(row).toMatchObject({ state: "missing", installHint: HINT, sentence: "nothing uses it; cx-cli not found or not working (Codex CLI)" });
+    const line = statusLine(row);
+    expect(line.endsWith(`  ${row.sentence}; ${HINT}`)).toBe(true);
+    expect(line.split(HINT)).toHaveLength(2);
   });
 
   it("says why a local server does not answer", async () => {

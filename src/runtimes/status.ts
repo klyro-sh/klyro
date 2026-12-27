@@ -17,11 +17,15 @@ export const COULD_NOT_CHECK = "Klyro could not check it";
 /** What starts the text of a local runtime nothing uses. */
 export const LOCAL_ASK_ONLY = "only `klyro local-ask` uses it";
 
-/** Why a runtime whose program is missing cannot be used, and where to get it. */
-export const missingText = ({ command, displayName, installHint }: Pick<AgentRuntime, "command" | "displayName" | "installHint">): string =>
-  `${safeText(command)} not found or not working (${displayName}); ${installHint}`;
+/** Why a runtime whose program is missing cannot be used. */
+const missingText = ({ command, displayName }: Pick<AgentRuntime, "command" | "displayName">): string =>
+  `${safeText(command)} not found or not working (${displayName})`;
 
-/** The first thing the probe says about the runtime, in one sentence. A sign-in that only its sessions would not use is neither judged nor named. */
+/** The same, and where to get the program. */
+export const missingTextWithHint = (runtime: Pick<AgentRuntime, "command" | "displayName" | "installHint">): string =>
+  `${missingText(runtime)}; ${runtime.installHint}`;
+
+/** The first thing the probe says about the runtime, in one sentence, without the install hint of a missing one. A sign-in that only its sessions would not use is neither judged nor named. */
 export function probeText(runtime: KnownRuntime, read: RuntimeProbe, needs: SessionNeeds): string {
   const probe = judgedProbe(read, needs);
   const name = runtime.displayName;
@@ -65,9 +69,9 @@ export interface RuntimeStatus {
   /** A role, the blind pick or a bound helper agent uses it. */
   readonly used: boolean;
   readonly state: RuntimeState;
-  /** Safe to print, on one line. */
+  /** Safe to print, on one line. Without `installHint`. */
   readonly sentence: string;
-  /** Only when the program is missing. */
+  /** Where to get the program; only when it is missing. */
   readonly installHint?: string;
   /** Its own sign-in, as the program answers. */
   readonly signIn: SignInState;
@@ -135,7 +139,7 @@ const SIGN_IN_WORDS: Readonly<Record<SignInState, string>> = { yes: "signed in",
 
 /** A row as one line of the terminal, safe to print. */
 export function statusLine(row: RuntimeStatus): string {
-  const { sessions } = row;
+  const { sessions, installHint } = row;
   return [
     `${safeText(row.id)} (${row.displayName}, ${row.kind})`,
     row.state,
@@ -144,6 +148,6 @@ export function statusLine(row: RuntimeStatus): string {
     row.used ? "used" : "not used",
     `sign-in: ${SIGN_IN_WORDS[row.signIn]}`,
     ...(sessions === undefined ? [] : [`sessions' sign-in: ${sessions.used ? SIGN_IN_WORDS[sessions.signIn] : "not needed: no Klyro session runs on it"}`]),
-    row.sentence,
+    installHint === undefined ? row.sentence : `${row.sentence}; ${installHint}`,
   ].join("  ");
 }

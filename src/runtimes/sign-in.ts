@@ -10,7 +10,7 @@ import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
 import { type KnownRuntime, resolveRuntime, type RuntimeProbe } from "./index.js";
 import { sessionsUnknownText } from "./session-needs.js";
-import { COULD_NOT_CHECK, missingText } from "./status.js";
+import { COULD_NOT_CHECK, missingTextWithHint } from "./status.js";
 
 /** `own`: the owner's own sign-in, which asks and helpers use. `sessions`: the one of Klyro's own sessions, where they have one. */
 export type SignInFor = "own" | "sessions";
@@ -75,5 +75,5 @@ async function requireProgram(runtime: KnownRuntime, run: Runner): Promise<void>
     // The error may quote the program.
     throw new Refusal(COULD_NOT_CHECK);
   }
-  if (!probe.installed) throw new Refusal(missingText(runtime));
+  if (!probe.installed) throw new Refusal(missingTextWithHint(runtime));
 }

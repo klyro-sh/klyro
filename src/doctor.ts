@@ -6,7 +6,7 @@ import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
 import { probeRuntimes } from "./runtimes/probes.js";
-import { LOCAL_ASK_ONLY, probeText, roleRefusals } from "./runtimes/status.js";
+import { LOCAL_ASK_ONLY, missingTextWithHint, probeText, roleRefusals } from "./runtimes/status.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -999,7 +999,7 @@ function runtimeResult(runtime: KnownRuntime, read: RuntimeProbe, needs: Session
   const detail = probeText(runtime, read, needs);
   switch (verdict.kind) {
     case "missing":
-      return { status: "fail", detail, ...commandLink(runtime) };
+      return { status: "fail", detail: missingTextWithHint(runtime), ...commandLink(runtime) };
     case "signed-out":
       return {
         status: "fail",
