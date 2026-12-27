@@ -278,6 +278,17 @@ describe("a start", () => {
     await expect(kept.svc.startWorker(TICKET)).rejects.toThrow("lost the answer");
     expect(await exists(kept.file)).toBe(true);
   });
+
+  it("says that the port stays open when a failed start cannot remove its egress file", async () => {
+    const w = await world();
+    vi.spyOn(w.tmux, "newSession").mockImplementationOnce(async () => {
+      await rm(w.file);
+      await mkdir(w.file);
+      throw new Error("no server");
+    });
+    await expect(w.svc.startWorker(TICKET)).rejects.toThrow("no server");
+    expect(w.warned).toEqual([expect.stringContaining(`${W}: could not remove its egress file, so the egress proxy keeps its port open`)]);
+  });
 });
 
 describe("a restore", () => {

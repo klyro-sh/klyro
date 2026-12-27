@@ -768,9 +768,7 @@ export class SessionService {
     const session = await this.find(nameOrRef);
     await this.deps.tmux.kill(session.record.name);
     // Here, not with the folder below: the port and the token end also when git refuses. The janitor removes what this leaves.
-    await removeEgressFile(this.deps.stateDir, session.record.name).catch((error: unknown) => {
-      this.warn(`${session.record.name}: could not remove its egress file, so the egress proxy keeps its port open until the janitor removes the folder: ${(error as Error).message}`);
-    });
+    await dropEgressFile(this.deps, session.record.name);
     const { worktree } = session.record;
     if (worktree !== undefined && options.keepWorktree !== true) {
       await this.deps.workspaces.removeWorktree(worktree, options.force === true);
@@ -1293,8 +1291,7 @@ export class SessionService {
 
   /** Says a problem that stops nothing. */
   private warn(message: string): void {
-    if (this.deps.warn !== undefined) this.deps.warn(message);
-    else process.stderr.write(`${message}\n`);
+    warnWith(this.deps, message);
   }
 }
 
@@ -1447,13 +1444,25 @@ async function egressAnswers({ clock, stateDir, egressPorts }: SessionServiceDep
   throw new SessionError(`Klyro's egress proxy does not answer on port ${port}; run \`klyro install\`, and see ${join(stateDir, "logs", "egress.out.log")}`);
 }
 
+function warnWith({ warn }: SessionServiceDeps, message: string): void {
+  if (warn !== undefined) warn(message);
+  else process.stderr.write(`${message}\n`);
+}
+
+/** Removes the egress file of a session that ended or did not start. A failure stops nothing, but is said, since the port stays open. */
+async function dropEgressFile(deps: SessionServiceDeps, name: string): Promise<void> {
+  await removeEgressFile(deps.stateDir, name).catch((error: unknown) => {
+    warnWith(deps, `${name}: could not remove its egress file, so the egress proxy keeps its port open until the janitor removes the folder: ${(error as Error).message}`);
+  });
+}
+
 /** Runs the rest of a start whose egress file is made. When it fails and tmux has no session of that name, the file goes too, and with it the port and the token. */
 async function orDropEgressFile<T>(deps: SessionServiceDeps, name: string, rest: () => Promise<T>): Promise<T> {
   try {
     return await rest();
   } catch (error) {
     const live = await deps.tmux.list().catch(() => []);
-    if (!live.some((s) => s.name === name)) await removeEgressFile(deps.stateDir, name).catch(() => undefined);
+    if (!live.some((s) => s.name === name)) await dropEgressFile(deps, name);
     throw error;
   }
 }
