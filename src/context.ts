@@ -286,6 +286,8 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         run: deps.run,
         platform: process.platform,
         nodeVersion: process.version,
+        // Not `root`, which would add the checks that run git fetch.
+        verifyRoot: deps.root ?? CLONE_ROOT,
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
       }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,

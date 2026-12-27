@@ -43,6 +43,7 @@ describe("the Health tab's groups", () => {
 
   it.each([
     ["branch protection", "Safety", "Branch protection"],
+    ["verify", "Safety", "Installed packages"],
     ["gh", "Tools", "GitHub CLI"],
     ["job steps", "Jobs", "Job steps"],
     ["session sign-in", "GitHub", "Sign-in for sessions"],

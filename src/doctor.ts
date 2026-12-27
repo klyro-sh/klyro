@@ -31,7 +31,9 @@ import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { resolveUpdateTarget } from "./release.js";
+import { CLONE_ROOT } from "./root.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
+import { lockDigest, readLastVerify } from "./verify.js";
 import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
 import { readAutoState } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
@@ -84,6 +86,8 @@ export interface DoctorDeps {
   readonly clock?: Clock;
   /** The clone Klyro runs from; with it, doctor checks the clone and its build are current. */
   readonly root?: string;
+  /** The clone the verify check is about, for a caller that sets no `root`; defaults to `root`, then CLONE_ROOT. */
+  readonly verifyRoot?: string;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Lets tests reach a fake Linear. */
@@ -190,6 +194,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
       return { status: "ok", detail: `${statuses.map((s) => s.name).join(", ")} scheduled` };
     }),
     guard("scanners", () => checkScanners(deps)),
+    guard("verify", () => checkVerify(deps)),
     guard("snapshots", () => checkSnapshots(deps)),
     ...(deps.root !== undefined
       ? [guard("klyro", () => checkFreshness(deps, deps.root as string)), guard("klyro command", () => checkEntry(deps.root as string))]
@@ -412,6 +417,31 @@ async function checkScanners(deps: DoctorDeps): Promise<Omit<CheckResult, "name"
     return { kind: "command", command, why: `installs a program on your machine with your package manager, which Klyro does not run for you${or}` };
   });
   return { status: "warn", detail: `not installed: ${lines.join(", ")}`, fixes };
+}
+
+const VERIFY_FIX: CheckFix = { kind: "command", command: "klyro verify", why: "checks again and shows what is wrong; it can take a while and uses the network" };
+
+/**
+ * The last `klyro verify` (SPEC "Verifying an install"), as verify.json holds
+ * it. It never starts a run. The detail goes over Tailscale with GET /now, so
+ * it takes only the date and the names of the failed checks from the file.
+ */
+async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  const last = await readLastVerify(deps.paths.stateDir);
+  if (last === "none") return { status: "ok", detail: "never run; `klyro verify` checks the installed packages" };
+  if (last === "unreadable") return { status: "warn", detail: "the last result cannot be read", fixes: [VERIFY_FIX] };
+  const root = deps.verifyRoot ?? deps.root ?? CLONE_ROOT;
+  if (last.root !== root) return { status: "ok", detail: "the last run checked another clone; `klyro verify` checks this one" };
+  const failed = last.checks.filter((check) => check.status === "fail").map((check) => check.name);
+  const outcome = failed.length > 0 ? `the run at ${last.at} failed: ${failed.join(", ")}` : `the run at ${last.at} passed`;
+  const lock = await lockDigest(root);
+  if (last.lock === undefined || lock === undefined || last.lock !== lock) {
+    const known = last.lock !== undefined && lock !== undefined;
+    const why = known ? "the dependencies changed since" : "it is not known whether that still fits what is installed";
+    const detail = `${outcome}, but ${why}; \`klyro verify\` checks again`;
+    return failed.length > 0 ? { status: "warn", detail, fixes: [VERIFY_FIX] } : { status: "ok", detail };
+  }
+  return failed.length > 0 ? { status: "fail", detail: outcome, fixes: [VERIFY_FIX] } : { status: "ok", detail: outcome };
 }
 
 /** Warns when the newest daily snapshot is over 2 days old, or none exists on an install older than that. */
