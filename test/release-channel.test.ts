@@ -224,13 +224,18 @@ describe("the first of two reasons", () => {
   }, SLOW);
 
   it("is that the folder is no clone, on both channels", async () => {
-    const { root } = await w.make();
+    const { root, remote } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
     // Inside a clone, but not its top folder.
     const inside = join(root, "dist");
     await mkdir(inside, { recursive: true });
     for (const channel of ["branch", "release"] as const) {
       const r = readers(inside, await channelPaths(channel), channel);
       for (const said of [(await r.update()).error?.message, (await r.tick()).line, (await r.view()).blocked]) expect(said).toContain("is not a git checkout");
+      expect((await r.check()).blocked).toContain("is not a git checkout");
+      expect(await r.doctor()).toMatchObject({ status: "ok", detail: expect.stringContaining("is not a git checkout; not checked") as string });
+      // Nobody fetched in the repository around it.
+      expect(await git(root, "tag", "--list")).toBe("");
     }
   }, SLOW);
 });

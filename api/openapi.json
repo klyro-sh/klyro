@@ -830,7 +830,7 @@
     "/updates/check": {
       "post": {
         "operationId": "postUpdatesCheck",
-        "summary": "Fetch the tracked branch now",
+        "summary": "Fetch what updates follow now: the tracked branch, and with `updates.channel` on `release` also the release tags",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {

@@ -97,7 +97,7 @@ export type ReleaseTagResult =
 export type BranchTarget =
   | { readonly kind: "target"; readonly commit: string; readonly tag?: undefined }
   /** `reason` is git's first error line; when git did not run, `ran` is false and `reason` says so. */
-  | { readonly kind: "unavailable"; readonly ran: boolean; readonly reason: string };
+  | { readonly kind: "unreadable"; readonly ran: boolean; readonly reason: string };
 
 export type FetchResult =
   | { readonly fetched: true }
@@ -199,10 +199,10 @@ export function resolveUpdateTarget(deps: ReleaseDeps, channel: UpdateChannel, o
 async function branchTarget(deps: ReleaseDeps): Promise<BranchTarget> {
   try {
     const result = await readUpstream(commandsFor(deps));
-    if (result.code !== 0) return { kind: "unavailable", ran: true, reason: quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`) };
+    if (result.code !== 0) return { kind: "unreadable", ran: true, reason: quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`) };
     return { kind: "target", commit: result.stdout.trim() };
   } catch (error) {
-    if (error instanceof Unavailable) return { kind: "unavailable", ran: false, reason: error.message };
+    if (error instanceof Unavailable) return { kind: "unreadable", ran: false, reason: error.message };
     throw error;
   }
 }
@@ -335,7 +335,7 @@ function refusedStep({ tag, code }: Extract<ReleaseResult, { readonly kind: "ref
 
 const UNAVAILABLE_STEP: Readonly<Record<UnavailableCode, string>> = {
   tools: "install or update both, then check again",
-  "no-answer": "see that this program runs in a terminal, then check again",
+  "no-answer": "see that git and ssh-keygen run and answer on this machine, then check again",
   shallow: "then check again",
   "no-upstream": "check out main, then check again",
   "installed-signers": "docs/releasing.md says how to move by hand to a version whose list can be used",
@@ -396,6 +396,12 @@ export interface Survey {
   readonly target?: BranchTarget | ReleaseResult;
 }
 
+/** Whether `root` is the top folder of a git checkout. A folder inside another repository is not: a fetch there would change that one. */
+export async function isClone(deps: ReleaseDeps): Promise<boolean> {
+  const top = await deps.run("git", ["-C", deps.root, "rev-parse", "--show-toplevel"], { env: deps.env, timeoutMs: deps.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+  return top.code === 0 && (await realpath(top.stdout.trim()).catch(() => "")) === (await realpath(deps.root).catch(() => deps.root));
+}
+
 /**
  * What every reader of the update target goes by, on both channels: it looks
  * for the reasons that stop an update in one order, and asks for the target
@@ -410,8 +416,7 @@ export async function surveyClone(deps: ReleaseDeps, options: SurveyOptions): Pr
   // On `branch` the view still lists what the branch holds beside the reason; on `release` the first reason ends it.
   const ends = atFirst || channel === "release";
 
-  const top = await git("rev-parse", "--show-toplevel");
-  if (top.code !== 0 || (await realpath(top.stdout.trim()).catch(() => "")) !== (await realpath(deps.root).catch(() => deps.root))) {
+  if (!(await isClone(deps))) {
     return stopped("not-a-clone", `${deps.root} is not a git checkout; update it by hand`);
   }
   const headRead = await git("rev-parse", "HEAD");
@@ -451,9 +456,8 @@ export async function surveyClone(deps: ReleaseDeps, options: SurveyOptions): Pr
 
   const target = await resolveUpdateTarget(deps, channel, options.firstTrust === true ? { firstTrust: true } : {});
   if (target.kind === "target" || target.kind === "none") return { ...found, target };
-  // Only the branch's read says whether git ran.
-  const message = "ran" in target ? `could not read ${upstream}: ${target.reason}` : releaseSentence(target, context);
-  return { ...stopped(target.kind, message, found), target };
+  if (target.kind === "unreadable") return { ...stopped("unavailable", `could not read ${upstream}: ${target.reason}`, found), target };
+  return { ...stopped(target.kind, releaseSentence(target, context), found), target };
 }
 
 /** The file in the update folder that holds the tag a fetch refused to move, so that a reader that never fetches knows of it. */

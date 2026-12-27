@@ -56,7 +56,7 @@ export class UpdateError extends Error {
   readonly kind: "commit" | undefined;
   /** Which of the reasons that stop an update this is, when it is one of them. */
   readonly stop: StopCode | undefined;
-  constructor(message: string, kind?: "commit", stop?: StopCode) {
+  constructor(message: string, { kind, stop }: { readonly kind?: "commit" | undefined; readonly stop?: StopCode | undefined } = {}) {
     super(message);
     this.name = "UpdateError";
     this.kind = kind;
@@ -131,7 +131,7 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     return { updated: false, doctorFailed: false, from: head, to: head };
   }
   // The survey counted the local commits; this holds for the very commit that is built, should the ref have moved since.
-  if (!(await git.isAncestor(head, target))) throw new UpdateError(localCommits(upstream), undefined, "local-commits");
+  if (!(await git.isAncestor(head, target))) throw new UpdateError(localCommits(upstream), { stop: "local-commits" });
 
   await refuseLeftovers(deps.root);
   const staging = join(deps.root, STAGING_DIR);
@@ -142,10 +142,10 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     deps.out(`building ${short(target)}; this takes a few minutes`);
     const built = await deps.build(staging);
     if (built.code !== 0) {
-      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`, "commit");
+      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`, { kind: "commit" });
     }
     if ((await readBuildStamp(staging))?.commit !== target) {
-      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`, "commit");
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`, { kind: "commit" });
     }
     await makeEntryExecutable(join(staging, "dist", "bin.js"), target);
     deps.out("waiting for any runner or clerk run to finish");
@@ -162,7 +162,7 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   } catch (error) {
     const note = `could not remove ${staging}: ${(error as Error).message}`;
     if (failure === undefined) deps.out(`warning: ${note}`);
-    else if (failure instanceof UpdateError) failure = new UpdateError(`${failure.message}\n(also ${note})`, failure.kind);
+    else if (failure instanceof UpdateError) failure = new UpdateError(`${failure.message}\n(also ${note})`, failure);
   }
   if (failure !== undefined) throw failure;
   deps.out(head === target ? `rebuilt ${short(head)}` : updatedLine(head, target, tag));
@@ -204,7 +204,7 @@ async function findTarget(deps: UpdateDeps): Promise<FoundTarget> {
     },
   });
   const { head = "", upstream = "", stop, target } = found;
-  if (stop !== undefined) throw new UpdateError(channel === "branch" ? branchText(stop, found) : stop.message, undefined, stop.code);
+  if (stop !== undefined) throw new UpdateError(channel === "branch" ? branchText(stop, found) : stop.message, { stop: stop.code });
   if (target?.kind === "none") {
     const sentence = releaseSentence(target, { root: deps.root, head, upstream });
     if (expect !== undefined) throw new UpdateError(`the update to ${short(expect)} was not started: ${sentence}`);
@@ -237,7 +237,7 @@ function localCommits(upstream: string): string {
 function branchText(stop: UpdateStop, { upstream = "", target }: Awaited<ReturnType<typeof surveyClone>>): string {
   if (stop.code === "no-upstream") return `${stop.message} first`;
   if (stop.code === "local-commits") return localCommits(upstream);
-  if (target?.kind === "unavailable" && "ran" in target) return target.ran ? `git rev-parse failed: ${target.reason}` : target.reason;
+  if (target?.kind === "unreadable") return target.ran ? `git rev-parse failed: ${target.reason}` : target.reason;
   return stop.message;
 }
 
@@ -251,7 +251,7 @@ async function makeEntryExecutable(entry: string, target: string): Promise<void>
     await chmod(entry, 0o755);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new UpdateError(`the build of ${short(target)} wrote no dist/bin.js, so nothing changed`, "commit");
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/bin.js, so nothing changed`, { kind: "commit" });
     }
     throw new UpdateError(`could not make the new dist/bin.js executable (${(error as Error).message}), so nothing changed`);
   }
@@ -272,7 +272,7 @@ async function reinstall(deps: UpdateDeps): Promise<void> {
   const installed = await deps.klyro(["install"]);
   print(deps, installed.stdout);
   if (installed.code !== 0) {
-    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`, "commit");
+    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`, { kind: "commit" });
   }
 }
 
@@ -307,7 +307,7 @@ async function swapIn(deps: UpdateDeps, staging: string, head: string, target: s
     }
     const started = await deps.klyro(["--version"]);
     if (started.code !== 0) {
-      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`, "commit");
+      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`, { kind: "commit" });
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -315,9 +315,9 @@ async function swapIn(deps: UpdateDeps, staging: string, head: string, target: s
     const kind = error instanceof UpdateError ? error.kind : undefined;
     const problems = await rollBack(deps, { previous, head, movedOut, movedIn });
     if (problems.length > 0) {
-      throw new UpdateError(`${reason}; putting the previous version back also failed (${problems.join("; ")}), so see README "Update" to recover by hand`, kind);
+      throw new UpdateError(`${reason}; putting the previous version back also failed (${problems.join("; ")}), so see README "Update" to recover by hand`, { kind });
     }
-    throw new UpdateError(`${reason}; the previous version is back in place`, kind);
+    throw new UpdateError(`${reason}; the previous version is back in place`, { kind });
   }
   // The launcher's install marker came from the staging build; the merge made package-lock.json newer.
   const now = new Date();

@@ -221,7 +221,7 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
   const decided = await decide(deps);
   const written = await updateAutoState(deps.stateDir, deps.clock, async (current) => {
     // A failed commit is news only while it is what an update would move to: finding nothing new, or another target, settles it.
-    const settled = decided.kind === "target" ? decided.target !== current.failed?.commit : decided.outcome === "current";
+    const settled = decided.target !== undefined ? decided.target !== current.failed?.commit : decided.kind === "outcome" && decided.outcome === "current";
     const checked = { ...(settled ? withoutFailed(current) : current), lastCheckAt: checkedAt };
     if (decided.kind === "outcome") return withOutcome(checked, decided);
     const target = decided.target;
@@ -260,7 +260,7 @@ function waitingMessage(commit: string): string {
 }
 
 /** What one tick does: record an outcome, or update to a commit, which `name` names for a person. */
-type Decision = ({ readonly kind: "outcome" } & Outcome) | { readonly kind: "target"; readonly target: string; readonly name: string };
+type Decision = ({ readonly kind: "outcome"; /** The commit it found, when something else then stopped it. */ readonly target?: string } & Outcome) | { readonly kind: "target"; readonly target: string; readonly name: string };
 
 /**
  * Decides one tick: an outcome, or the commit to update to. An update already
@@ -288,7 +288,7 @@ async function decide(deps: AutoUpdateDeps): Promise<Decision> {
   }
   const previous = join(deps.root, PREVIOUS_DIR);
   if ((await readdir(previous).catch(() => [])).length > 0) {
-    return { kind: "outcome", outcome: "skipped", message: `${previous} holds what an interrupted update left; see README "Update"` };
+    return { kind: "outcome", target: target.commit, outcome: "skipped", message: `${previous} holds what an interrupted update left; see README "Update"` };
   }
   return { kind: "target", target: target.commit, name: target.tag !== undefined ? releaseName(target) : short(target.commit) };
 }

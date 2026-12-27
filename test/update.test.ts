@@ -203,7 +203,7 @@ describe("klyro update", () => {
     await pushNewCommit();
     const run: UpdateDeps["run"] = async (program, args, options) =>
       args.includes("@{u}^{commit}") ? { code, stdout: "", stderr } : runProcess(program, args, options);
-    await expect(runUpdate(deps({ run }))).rejects.toThrow(new UpdateError(message, undefined, "unavailable"));
+    await expect(runUpdate(deps({ run }))).rejects.toThrow(new UpdateError(message, { stop: "unavailable" }));
     expect(builds).toBe(0);
     expectUnchanged();
   });

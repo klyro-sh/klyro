@@ -425,7 +425,7 @@ describe("auto update's state", () => {
     const lock = new LockTimeoutError("update.lock", "pid 1");
     expect(runRecordFor(lock, sha, false)).toEqual({ kind: "locked" });
     expect(runRecordFor(lock, sha, true)).toEqual({ kind: "skipped", message: lock.message });
-    expect(runRecordFor(new UpdateError("the build failed", "commit"), sha, true)).toEqual({ kind: "failed", commit: sha, message: "the build failed" });
+    expect(runRecordFor(new UpdateError("the build failed", { kind: "commit" }), sha, true)).toEqual({ kind: "failed", commit: sha, message: "the build failed" });
     expect(runRecordFor(new UpdateError("no upstream"), sha, true)).toEqual({ kind: "skipped", message: "no upstream" });
     expect(runRecordFor("odd", sha, true)).toEqual({ kind: "skipped", message: "odd" });
   });
@@ -824,6 +824,14 @@ describe("auto update on the channel release", () => {
 
     for (const repo of [remote, root]) await gitIn(repo, "tag", "-d", "v0.3.0");
     await w.sign(remote, "v0.2.0", w.commits.next);
+    // Another target settles it also when an interrupted update's files then stop the tick.
+    await mkdir(join(root, PREVIOUS_DIR, "dist"), { recursive: true });
+    await check();
+    const left = await readAutoState(paths.stateDir);
+    expect(left).toMatchObject({ last: { outcome: "skipped", message: expect.stringContaining("interrupted update") as string } });
+    expect(left).not.toHaveProperty("failed");
+    await rm(join(root, PREVIOUS_DIR), { recursive: true });
+    await fail();
     expect(await readAutoState(paths.stateDir)).toMatchObject({ failed });
     const run = await check();
     expect(run.launched).toEqual([`update --auto ${w.commits.next}`]);

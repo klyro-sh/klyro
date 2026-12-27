@@ -7,7 +7,7 @@ import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { changeUrl } from "./refs.js";
-import { fetchReleaseTags, type FetchResult, readRejectedTag, recordFetch, type ReleaseDeps, releaseSentence, type Survey, surveyClone } from "./release.js";
+import { fetchReleaseTags, type FetchResult, isClone, readRejectedTag, recordFetch, type ReleaseDeps, releaseSentence, type Survey, surveyClone } from "./release.js";
 import { readBuildStamp, short } from "./update.js";
 import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateChannel, UpdateStatus, UpdatesView, UpdateTargetView } from "./web/shared.js";
 
@@ -201,7 +201,7 @@ export function changeRelated(entry: ChangeEntry, origin: { readonly owner: stri
 
 /** The view for the page. There is none when the tracked branch itself cannot be read. */
 export function shownView({ view, survey }: Examined): UpdatesView {
-  if (survey.target?.kind === "unavailable" && "ran" in survey.target) throw new Error(`could not read ${view.upstream ?? "the tracked branch"}: ${survey.target.reason}`);
+  if (survey.target?.kind === "unreadable") throw new Error(`could not read ${view.upstream ?? "the tracked branch"}: ${survey.target.reason}`);
   return view;
 }
 
@@ -294,6 +294,8 @@ export class UpdatesService {
   async checkClone(): Promise<Examined> {
     // An update fetches too; two fetches at once can fail on git's ref locks.
     if (await updateRunning(this.deps.stateDir, this.deps.alive)) return this.examine();
+    // Never in a repository around the folder, whose refs a fetch would change.
+    if (!(await isClone(this.access(GIT_TIMEOUT_MS)))) return this.examine();
     if ((await this.deps.channel()) === "branch") {
       return this.examine((await fetchQuietly(this.deps.run, this.deps.root)) ? { fetched: true } : { fetched: false, reason: "could not fetch" });
     }

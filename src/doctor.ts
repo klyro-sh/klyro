@@ -30,7 +30,7 @@ import { type Env, type KlyroPaths, passkeyFile, remoteKeysFile } from "./paths.
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
-import { fetchReleaseTags, releaseSentence, resolveUpdateTarget, type StopCode, surveyClone } from "./release.js";
+import { fetchReleaseTags, isClone, releaseSentence, resolveUpdateTarget, type StopCode, surveyClone } from "./release.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { AUTO_SKIP_THRESHOLD, type UpdateChannel } from "./web/shared.js";
 import { newestSkipCounted, readAutoState } from "./autoupdate.js";
@@ -491,9 +491,9 @@ async function staleBuild(root: string, commit: string): Promise<string | undefi
 async function checkRelease(access: Parameters<typeof surveyClone>[0]): Promise<Omit<CheckResult, "name">> {
   const { root } = access;
   // Its own fetch, which it goes by: the record of a rejected tag is the page's and the run's.
+  if (!(await isClone(access))) return { status: "ok", detail: `${root} is not a git checkout; not checked` };
   const fetched = await fetchReleaseTags(access);
   const { head, upstream = "", blocked, target } = await surveyClone(access, { channel: "release", fetch: async () => fetched });
-  if (blocked?.code === "not-a-clone") return { status: "ok", detail: `${root} is not a git checkout; not checked` };
   const context = { root, head: head ?? "", upstream };
   const sentence = blocked?.message ?? (target?.kind === "target" && target.tag !== undefined ? releaseSentence(target, context) : releaseSentence({ kind: "none" }, context));
   const stale = head === undefined ? undefined : await staleBuild(root, head);

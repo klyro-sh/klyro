@@ -187,7 +187,7 @@ describe("resolveUpdateTarget", () => {
   it("gives git's error line alone on a branch with no upstream", async () => {
     const root = await cloneAt();
     await git(root, "checkout", "--quiet", "--no-track", "-b", "local");
-    expect(await targetOf(root)).toEqual({ kind: "unavailable", ran: true, reason: "fatal: no upstream configured for branch 'local'" });
+    expect(await targetOf(root)).toEqual({ kind: "unreadable", ran: true, reason: "fatal: no upstream configured for branch 'local'" });
   });
 
   it.each<[string, RunResult, string, boolean]>([
@@ -897,7 +897,7 @@ describe("releaseSentence", () => {
 
   it.each<[UnavailableCode, string]>([
     ["tools", "install or update both"],
-    ["no-answer", "see that this program runs"],
+    ["no-answer", "see that git and ssh-keygen run"],
     ["shallow", "then check again"],
     ["no-upstream", "check out main"],
     ["installed-signers", "docs/releasing.md says how to move by hand"],
