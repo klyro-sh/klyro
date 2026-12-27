@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { RunResult } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { type BranchTarget, type FetchResult, type ReleaseResult, resolveUpdateTarget } from "./release.js";
-import { type Commands, commandsFor, firstOutputLine, NO_UPSTREAM, quoted, type ReleaseDeps, Unavailable } from "./release-git.js";
+import { type Commands, commandsFor, firstOutputLine, NO_UPSTREAM, quoted, type ReleaseDeps, Unavailable, type UnavailableCode } from "./release-git.js";
 import { releaseSentence, type SentenceContext } from "./release-text.js";
 import type { UpdateChannel } from "./web/shared.js";
 
@@ -85,7 +85,10 @@ export async function surveyClone(deps: ReleaseDeps, options: SurveyOptions): Pr
   const commands = commandsFor(deps);
   const git = (...args: string[]) => commands.git(args);
   const stopped = (code: StopCode, message: string, more: Survey = { reasons: [] }, blocks = true): Survey => ({ ...more, reasons: [...more.reasons, { code, message, blocks }] });
-  const failure = (command: string, result: RunResult, more: Survey) => stopped("unavailable", `git ${command} failed: ${quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`)}`, more);
+  // On `release` every reason ends with a next step; on `branch` these are git's own words, as before.
+  const unavailable = (reason: string, code: UnavailableCode, more: Survey) =>
+    stopped("unavailable", channel === "release" ? releaseSentence({ kind: "unavailable", reason, code }, { root: deps.root, head: more.head ?? "", upstream: more.upstream ?? "" }) : reason, more);
+  const failure = (command: string, result: RunResult, more: Survey) => unavailable(`git ${command} failed: ${quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`)}`, "git-failed", more);
   // On `branch` the view still lists what the branch holds beside the reason; on `release` the first reason ends it.
   const ends = atFirst || channel === "release";
 
@@ -134,7 +137,7 @@ export async function surveyClone(deps: ReleaseDeps, options: SurveyOptions): Pr
     return { ...stopped(target.kind, releaseSentence(target, context), found), target };
   } catch (error) {
     // git gave no answer: the reasons found until then stand before that one.
-    if (error instanceof Unavailable) return stopped("unavailable", error.message, found);
+    if (error instanceof Unavailable) return unavailable(error.message, error.code, found);
     throw error;
   }
 }

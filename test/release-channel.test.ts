@@ -268,15 +268,23 @@ describe("the git calls of the survey", () => {
     }
   });
 
-  it.each(["branch", "release"] as const)("that get no answer stop the update, and say so, on %s", async (channel) => {
+  it.each([
+    ["branch", 124, "did not run: timed out", (said: string) => said],
+    ["release", 124, "did not run: timed out", (said: string) => `the releases cannot be checked: ${said}; see that git and ssh-keygen run and answer on this machine, then check again`],
+    ["branch", 128, "failed: fatal: broken", (said: string) => said],
+    ["release", 128, "failed: fatal: broken", (said: string) => `the releases cannot be checked: ${said}; run \`git fsck\` in the clone, repair what it names, then check again`],
+  ] as const)("that go wrong stop the update, with a next step on release: %s, exit code %i", async (channel, code, said, sentence) => {
     const { root } = await w.make();
-    const survey = (silent: string) =>
-      surveyClone({ root, env: process.env, run: answering((program, args) => (program === "git" && args.includes(silent) ? { code: 124, stdout: "", stderr: "timed out" } : undefined)) }, { channel });
-    for (const [silent, command] of [["--porcelain", "status"], ["--abbrev-ref", "rev-parse"], ["--count", "rev-list"]] as const) {
-      const found = await survey(silent);
-      expect(found.reasons, silent).toEqual([{ code: "unavailable", message: `git ${command} did not run: timed out`, blocks: true }]);
-      expect(found.target, silent).toBeUndefined();
+    const stderr = code === 124 ? "timed out" : "fatal: broken\n";
+    const survey = (broken: string) =>
+      surveyClone({ root, env: process.env, run: answering((program, args) => (program === "git" && args.includes(broken) ? { code, stdout: "", stderr } : undefined)) }, { channel });
+    for (const [broken, command] of [["--porcelain", "status"], ["--count", "rev-list"]] as const) {
+      const found = await survey(broken);
+      expect(found.reasons, broken).toEqual([{ code: "unavailable", message: sentence(`git ${command} ${said}`), blocks: true }]);
+      expect(found.target, broken).toBeUndefined();
     }
+    // A branch that cannot be read is not one that tracks nothing.
+    if (code === 124) expect((await survey("--abbrev-ref")).reasons).toMatchObject([{ code: "unavailable", message: sentence(`git rev-parse ${said}`) }]);
     expect((await survey("--show-toplevel")).reasons).toMatchObject([{ code: "not-a-clone" }]);
   });
 });
