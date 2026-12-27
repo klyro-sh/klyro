@@ -464,35 +464,37 @@ describe("only this signed answer merges", () => {
     expect(w.gh.merges).toEqual([]);
   });
 
-  it.each<[string, (w: World) => unknown, string, number]>([
-    ["the withdrawal", conflict, "KlyroPullDetails", 1],
-    ["the merge", () => {}, "GET /repos/o/k/pulls/7", 2],
-  ])("not one the owner changes to hold before %s", async (_, change, at, nth) => {
+  it.each<[string, (w: World) => unknown, string, number, string]>([
+    ["the withdrawal", conflict, "KlyroPullDetails", 1, "answered hold"],
+    ["the merge", () => {}, "GET /repos/o/k/pulls/7", 2, "answered hold acted"],
+  ])("not one the owner changes to hold before %s", async (_, change, at, nth, left) => {
     const w = await asked("merge");
     change(w);
     let seen = 0;
     w.hook.before = async (op) => {
       if (op === at && ++seen === nth) await w.answer("hold");
     };
-    expect((await w.run()).notes).toContain("changed");
-    expect(await w.questions()).toEqual(["answered hold"]);
+    await w.run();
+    expect(await w.questions()).toEqual([left]);
     expect(w.gh.merges).toEqual([]);
   });
 
   it.each<[string, (w: World) => unknown, (w: World) => unknown, string]>([
-    ["a track ticket's closing line", (w) => (w.pull.closes = ["o/k#2"]), (w) => (w.pull.closes = []), "closes o/k#2, which belongs to the track o/k#1"],
-    ["another base branch", (w) => (w.pull.baseRefName = "next"), (w) => (w.pull.baseRefName = "main"), "its head or base branch changed"],
-    ["another head", (w) => w.push(B), (w) => w.push(A), "its head or base branch changed"],
-    ["a draft on another head", (w) => Object.assign(w.push(B), { isDraft: true }), (w) => Object.assign(w.push(A), { isDraft: false }), "its head or base branch changed"],
+    ["a track ticket's closing line", (w) => (w.pull.closes = ["o/k#2"]), (w) => (w.pull.closes = []), "withdraw"],
+    ["a close", (w) => (w.pull.state = "CLOSED"), async (w) => { w.pull.state = "OPEN"; await w.record(PR); }, "off the triage's record"],
+    ["a draft that closes a track's ticket", (w) => Object.assign(w.pull, { isDraft: true, closes: ["o/k#2"] }), (w) => Object.assign(w.pull, { isDraft: false, closes: [] }), "withdraw"],
+    ["another base branch", (w) => (w.pull.baseRefName = "next"), (w) => (w.pull.baseRefName = "main"), "withdraw"],
+    ["another head", (w) => w.push(B), (w) => w.push(A), "withdraw"],
+    ["a draft on another head", (w) => Object.assign(w.push(B), { isDraft: true }), (w) => Object.assign(w.push(A), { isDraft: false }), "withdraw"],
   ])("not when the read right before the merge shows %s, nor once that is undone", async (_, away, back, why) => {
     const w = await asked("merge", { ticket: "new" });
     let seen = 0;
     w.hook.before = (op) => {
       if (op === "GET /repos/o/k/pulls/7" && ++seen === 2) away(w);
     };
-    expect((await w.run()).notes).toContain(why);
+    expect((await w.run()).actions).toContain(why);
     expect(await w.questions()).toEqual(["withdrawn merge by clerk"]);
-    back(w);
+    await back(w);
     await w.settle();
     expect(await w.questions()).toEqual(["withdrawn merge by clerk", "open"]);
     expect(w.gh.merges).toEqual([]);
@@ -504,18 +506,18 @@ describe("only this signed answer merges", () => {
     w.hook.before = (op) => {
       if (op === "KlyroClosedIssues" && ++seen === 2) w.pull.closedIssues = null;
     };
-    expect((await w.run()).notes).toContain("did not name every issue it closes; not merged this run");
+    expect((await w.run()).notes).toContain("did not name every issue it closes; not asked about or merged this run");
     expect(await w.questions()).toEqual(["answered merge"]);
     expect(w.gh.merges).toEqual([]);
   });
 
-  it.each([["the two reads", "KlyroPullDetails", 1], ["them and the merge", "GET /repos/o/k/pulls/7", 2]])("not when it is retargeted between %s", async (_, at, nth) => {
+  it.each([["the two reads", "KlyroPullDetails", 1, "changed while it was read"], ["them and the merge", "GET /repos/o/k/pulls/7", 2, "goes into next"]])("not when it is retargeted between %s", async (_, at, nth, why) => {
     const w = await asked("merge");
     let seen = 0;
     w.hook.before = (op) => {
       if (op === at && ++seen === nth) w.pull.baseRefName = "next";
     };
-    expect((await w.run()).notes).toContain("changed");
+    expect((await w.run()).notes).toContain(why);
     expect(w.gh.merges).toEqual([]);
   });
 });

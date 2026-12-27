@@ -88,27 +88,10 @@ class TriageChanges {
     const pr = formatChangeRef(change);
     const origin = await this.deps.origin(change, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
-    let questions = await this.questionsOf(change);
+    const standing = await this.standing(change, origin);
+    if (standing === undefined) return;
+    const { questions, current, held } = standing;
     const { headSha, baseRef } = origin;
-
-    // First, whatever else changed: from here on the clerk never asks about this head again.
-    const holds = questions.filter((q) => q.live && q.chosen === "hold" && isAboutHead(q, headSha));
-    if (!(await this.takeBack(holds, "you answered hold"))) return;
-    const held = holds.length > 0 || questions.some((q) => q.decision.acted?.chosen === "hold" && isAboutHead(q, headSha));
-    questions = questions.filter((q) => !holds.includes(q));
-    const live = questions.filter((q) => q.live);
-
-    if (origin.state !== "open") return this.finish(change, origin, live);
-    const refused = notFollowed(change, origin, this.run.viewer, this.deps.triageRepo);
-    if (refused !== undefined) return this.leave(change, headSha, live, `${pr} ${refused}`);
-    const closing = await this.closing(origin);
-    if (closing?.track === true) return this.leave(change, headSha, live, `${pr} ${closing.why}`);
-    if (closing !== undefined) return this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
-
-    const stale = live.filter((q) => q.about !== aboutFact(origin));
-    if (!(await this.takeBack(stale, `${pr} has another head or base branch now: ${headSha.slice(0, 7)} into ${safeText(baseRef)}`))) return;
-    const current = live.filter((q) => !stale.includes(q));
-    if (origin.draft) return this.run.note(`${pr}: a draft; followed once it is ready for review`);
 
     const pull = await this.deps.inFull(change);
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
@@ -126,6 +109,39 @@ class TriageChanges {
     const { id } = question.decision.posted;
     if (question.chosen === "merge") return this.merge(pull, question);
     this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
+  }
+
+  /**
+   * What a read of the pull request does to its questions, the same for the
+   * first read of a run and the one right before a merge: an answer that one of
+   * them ends must not count again once the change is undone. Undefined when the
+   * pull request goes no further in this run; what is left of its questions is
+   * about the head and base branch of this read.
+   */
+  private async standing(change: ChangeRef, origin: ChangeOrigin): Promise<{ readonly questions: readonly Question[]; readonly current: readonly Question[]; readonly held: boolean } | undefined> {
+    const pr = formatChangeRef(change);
+    let questions = await this.questionsOf(change);
+    const { headSha, baseRef } = origin;
+
+    // First, whatever else changed: from here on the clerk never asks about this head again.
+    const holds = questions.filter((q) => q.live && q.chosen === "hold" && isAboutHead(q, headSha));
+    if (!(await this.takeBack(holds, "you answered hold"))) return;
+    const held = holds.length > 0 || questions.some((q) => q.decision.acted?.chosen === "hold" && isAboutHead(q, headSha));
+    questions = questions.filter((q) => !holds.includes(q));
+    const live = questions.filter((q) => q.live);
+
+    if (origin.state !== "open") return void (await this.finish(change, origin, live));
+    const refused = notFollowed(change, origin, this.run.viewer, this.deps.triageRepo);
+    if (refused !== undefined) return void (await this.leave(change, headSha, live, `${pr} ${refused}`));
+    const closing = await this.closing(origin);
+    if (closing?.track === true) return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
+    if (closing !== undefined) return this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
+
+    const stale = live.filter((q) => q.about !== aboutFact(origin));
+    if (!(await this.takeBack(stale, `${pr} has another head or base branch now: ${headSha.slice(0, 7)} into ${safeText(baseRef)}`))) return;
+    const current = live.filter((q) => !stale.includes(q));
+    if (origin.draft) return this.run.note(`${pr}: a draft; followed once it is ready for review`);
+    return { questions, current, held };
   }
 
   /** Withdraws every triage question whose pull request is not on record. */
@@ -284,22 +300,13 @@ class TriageChanges {
     const { id } = answered.posted;
     const { store } = this.deps.inbox;
     const origin = await this.deps.origin(pull.ref, { closes: true });
-    if (origin === undefined || origin.state !== "open") return this.run.note(`${pr}: changed right before the merge; read again next run`);
-    // What this read shows ends the answer as the first read would, so it stays dead when the change is undone before the next run.
-    if (question.about !== aboutFact(origin)) {
-      this.run.note(`${pr}: its head or base branch changed right before the merge; read again next run`);
-      await this.takeBack([question], `${pr} has another head or base branch now: ${origin.headSha.slice(0, 7)} into ${safeText(origin.baseRef)}`);
-      return;
-    }
-    if (origin.draft) return this.run.note(`${pr}: made a draft right before the merge; followed once it is ready for review`);
-    // A closing line can be added without a new head.
-    const closing = await this.closing(origin);
-    if (closing?.track === true) return this.leave(pull.ref, origin.headSha, [question], `${pr} ${closing.why}`);
-    if (closing !== undefined) return this.run.note(`${pr}: ${closing.why}; not merged this run`);
-    // The answer last, since the owner can change it at any moment.
-    const now = await store.get(id);
-    if (now.acted !== undefined || now.digest !== answered.digest || now.answer?.at !== answered.answer?.at || (await this.chosen(now)) !== "merge") {
-      return this.run.note(`${pr}: the answer to ${id} changed right before the merge; read again next run`);
+    if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
+    // Reads the answer again too, after the pull request, since the owner can change it at any moment.
+    const standing = await this.standing(pull.ref, origin);
+    if (standing === undefined) return;
+    const now = standing.current.find((q) => q.decision.posted.id === id);
+    if (now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
+      return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
     }
     if (!this.dry) {
       try {
