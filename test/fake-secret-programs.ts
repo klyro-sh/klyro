@@ -1,6 +1,6 @@
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Runner, RunOptions, RunResult } from "../src/exec.js";
+import { type Runner, type RunOptions, type RunResult, saidNothing } from "../src/exec.js";
 
 /** In-memory `sops`, `age-keygen`, `security` and `secret-tool`, for the tests of the secret store. */
 
@@ -122,7 +122,7 @@ export class FakeSecretPrograms {
         return { stdout: `# created: 2026-12-26T00:00:00Z\n# public key: ${recipient}\n${key}\n`, stderr: `Public key: ${recipient}\n` };
       }
       if (program === "/usr/bin/security") return this.security(args, options.input);
-      if (name === "secret-tool") return this.secretTool(args, options.input);
+      if (name === "secret-tool") return this.secretTool(program, args, options.input);
       return { code: 127, stderr: `${program}: not found` };
     };
     const { code = 0, stdout = "", stderr = "" } = this.answer(name, args, options.input) ?? (await own());
@@ -144,7 +144,7 @@ export class FakeSecretPrograms {
     return { stdout: `${key}\n` };
   }
 
-  private secretTool(args: readonly string[], input: string | undefined): Partial<RunResult> {
+  private secretTool(program: string, args: readonly string[], input: string | undefined): Partial<RunResult> {
     const id = args.slice(args.indexOf("service")).join(" ");
     const key = this.entries.get(id);
     switch (args[0]) {
@@ -152,8 +152,7 @@ export class FakeSecretPrograms {
         this.entries.set(id, input!);
         return {};
       case "lookup":
-        // The runner's own text, as `runProcess` gives it for a program that fails and says nothing.
-        return key === undefined ? { code: 1, stderr: `Command failed: secret-tool ${args.join(" ")}\n` } : { stdout: key };
+        return key === undefined ? { code: 1, stderr: saidNothing(program, args) } : { stdout: key };
       case "search":
         return key === undefined ? {} : { stdout: `[/1]\nsecret = ${key}\n` };
       default:

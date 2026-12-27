@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { runProcess, tooMuchOutput } from "../src/exec.js";
+import { runProcess, saidNothing, tooMuchOutput } from "../src/exec.js";
 
 const children: ChildProcess[] = [];
 
@@ -15,6 +15,12 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 describe("runProcess", () => {
+  it("gives its own text, and no other, for a program that fails and prints nothing", async () => {
+    const args = ["-c", "exit 3", "two words"];
+    expect(await runProcess("sh", args)).toEqual({ code: 3, stdout: "", stderr: saidNothing("sh", args) });
+    expect((await runProcess("sh", ["-c", "echo no >&2; exit 3"])).stderr).toBe("no\n");
+  });
+
   it("kills the program when its signal aborts, with code 1 and not the timeout's 124", async () => {
     const stop = new AbortController();
     const run = runProcess("sleep", ["30"], { signal: stop.signal });

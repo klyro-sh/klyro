@@ -28,6 +28,11 @@ export function tooMuchOutput(program: string, maxOutputBytes: number): string {
   return `${program}: printed more than ${maxOutputBytes / MB} MB`;
 }
 
+/** The `stderr` of a run whose program failed and printed nothing there, so that every failure has a text. */
+export function saidNothing(program: string, args: readonly string[]): string {
+  return `Command failed: ${[program, ...args].join(" ")}\n`;
+}
+
 /** Runs a program without a shell. Never throws for a non-zero exit. */
 export type Runner = (program: string, args: readonly string[], options?: RunOptions) => Promise<RunResult>;
 
@@ -62,8 +67,11 @@ export const runProcess: Runner = (program, args, options = {}) =>
           resolve({ code: 124, stdout, stderr: `${program}: timed out after ${options.timeoutMs ?? 30_000} ms` });
           return;
         }
-        const code = typeof error.code === "number" ? error.code : 1;
-        resolve({ code, stdout, stderr: stderr || error.message });
+        if (typeof error.code === "number") {
+          resolve({ code: error.code, stdout, stderr: stderr || saidNothing(program, args) });
+          return;
+        }
+        resolve({ code: 1, stdout, stderr: stderr || error.message });
       },
     );
     if (options.input !== undefined) {

@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Runner, RunResult } from "../exec.js";
+import { type Runner, type RunResult, saidNothing } from "../exec.js";
 import { flushToDisk } from "../fsutil.js";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
@@ -111,15 +111,13 @@ const NO_SERVICE = /org\.freedesktop\.secrets\b|ServiceUnknown|Could not connect
 export const NO_SECRET_SERVICE =
   "Klyro keeps the key of its secret store only in a Secret Service, such as GNOME Keyring or KWallet, and none can be reached. Start one in this login session and try again; nothing was changed";
 
-/** What the runner puts in the place of an empty standard error when a program fails (src/exec.ts); the program itself said nothing. */
-const NOTHING_SAID = /^Command failed: [^\n]*\n?$/;
-
 function secretService({ run, env }: KeychainDeps, program: string): Keychain {
   const entry = (recipient: string) => ["service", SERVICE, "account", recipient];
   const tool = async (args: readonly string[], input?: string): Promise<RunResult> => {
     const result = await run(program, args, { env, cwd: "/", timeoutMs: KEYCHAIN_TIMEOUT_MS, ...(input !== undefined ? { input } : {}) });
     if (result.code !== 0 && NO_SERVICE.test(result.stderr)) throw new Refusal(NO_SECRET_SERVICE);
-    return NOTHING_SAID.test(result.stderr) ? { ...result, stderr: "" } : result;
+    // The runner's own text, not the program's.
+    return result.stderr === saidNothing(program, args) ? { ...result, stderr: "" } : result;
   };
   const silent = (result: RunResult) => result.stdout === "" && result.stderr === "";
   return {
