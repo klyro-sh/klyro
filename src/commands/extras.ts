@@ -14,6 +14,7 @@ import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { inSession, refuseInSession, TRIAGE_FOLLOW_TRIAGE_ONLY } from "../owner-only.js";
 import { releaseSentence } from "../release-text.js";
+import { firstStop } from "../update-survey.js";
 import { CLONE_ROOT } from "../root.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
 import { followTriageChange } from "../sessions/triage-change.js";
@@ -48,7 +49,8 @@ export async function checkForUpdates(deps: ContextDeps): Promise<string> {
 
 /** The first reason that stops an update to a release, or the sentence for what the check found. */
 function releaseLine({ view, survey }: Examined, deps: ContextDeps): string {
-  if (survey.stop !== undefined) return survey.stop.message;
+  const stop = firstStop(survey);
+  if (stop !== undefined) return stop.message;
   const { target, head = "" } = survey;
   if (target?.kind !== "target" || target.tag === undefined) return view.none ?? "not checked";
   return releaseSentence(target, { root: deps.root ?? CLONE_ROOT, head, upstream: view.upstream ?? "" });

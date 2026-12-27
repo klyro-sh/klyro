@@ -9,7 +9,7 @@ import { writeFileAtomic } from "./fsutil.js";
 import { changeUrl } from "./refs.js";
 import { fetchReleaseTags, type FetchResult, type ReleaseDeps } from "./release.js";
 import { releaseSentence } from "./release-text.js";
-import { isClone, readRejectedTag, recordFetch, type Survey, surveyClone } from "./update-survey.js";
+import { firstBlock, isClone, readRejectedTag, recordFetch, type Survey, surveyClone } from "./update-survey.js";
 import { readBuildStamp, short } from "./update.js";
 import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateChannel, UpdateStatus, UpdatesView, UpdateTargetView } from "./web/shared.js";
 
@@ -240,6 +240,7 @@ export class UpdatesService {
       ...(fetched !== undefined ? { fetch: async (upstream) => (fetched.fetched || channel === "release" ? fetched : { fetched: false, reason: `could not fetch ${upstream}` }) } : {}),
       recorded: () => readRejectedTag(access, updateDir(this.deps.stateDir)),
     });
+    const blocked = firstBlock(survey);
     const base = {
       channel,
       available: [],
@@ -249,7 +250,7 @@ export class UpdatesService {
       log,
       auto,
       ...(update !== undefined ? { update } : {}),
-      ...(survey.blocked !== undefined ? { blocked: survey.blocked.message } : {}),
+      ...(blocked !== undefined ? { blocked: blocked.message } : {}),
       ...(fetched?.fetched === false ? { fetchFailed: true } : {}),
       ...(channel === "release" && fetched?.fetched === false ? { fetchProblem: { kind: fetchKind(fetched), message: fetched.reason } } : {}),
     };

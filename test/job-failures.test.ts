@@ -509,7 +509,7 @@ describe("klyro update --scheduled", () => {
     k.mocks.updates.mockRejectedValueOnce(new Error("no git"));
     expect(await k.klyro("update", "--scheduled")).toMatchObject({ out: "klyro update: no git\n", failed: true });
     expect(await k.records()).toMatchObject({ "autoupdate/tick": { failures: 1, error: "no git" } });
-    k.mocks.updates.mockResolvedValue({ view: {}, survey: { stop: { code: "local-changes", message: "it has local changes" } } } as unknown as Awaited<ReturnType<UpdatesService["checkClone"]>>);
+    k.mocks.updates.mockResolvedValue({ view: {}, survey: { reasons: [{ code: "local-changes", message: "it has local changes", blocks: true }] } } as unknown as Awaited<ReturnType<UpdatesService["checkClone"]>>);
     expect(await k.klyro("update", "--scheduled")).toMatchObject({ out: "auto update: it has local changes\n", failed: false });
     expect(await k.records()).toEqual({});
     const before = await k.seed();

@@ -7,7 +7,7 @@ import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { releaseName } from "./release-text.js";
-import { STOP_CODES, type StopCode } from "./update-survey.js";
+import { firstStop, STOP_CODES, type StopCode } from "./update-survey.js";
 import { firstLine, PREVIOUS_DIR, short, UpdateError } from "./update.js";
 import type { Assert, Matches } from "./web/schema-checks.js";
 import { AUTO_OUTCOMES, AUTO_TICK_MINUTES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
@@ -282,7 +282,8 @@ async function decide(deps: AutoUpdateDeps): Promise<Decision> {
     ...(alive !== undefined ? { alive } : {}),
   });
   const { view, survey } = await service.checkClone();
-  const { stop, target } = survey;
+  const { target } = survey;
+  const stop = firstStop(survey);
   if (stop !== undefined) return { kind: "outcome", outcome: "skipped", message: stop.message, code: stop.code };
   if (target?.kind !== "target" || target.commit === survey.head) {
     return { kind: "outcome", outcome: "current", message: view.none ?? `up to date with ${view.upstream ?? "the tracked branch"}` };

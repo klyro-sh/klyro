@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Runner, RunResult } from "./exec.js";
 import { fetchReleaseTags, type FetchResult, type ReleaseDeps } from "./release.js";
 import { releaseName, releaseSentence } from "./release-text.js";
-import { type StopCode, surveyClone, type UpdateStop } from "./update-survey.js";
+import { firstStop, type StopCode, surveyClone, type UpdateStop } from "./update-survey.js";
 import { SWAP_DIR } from "./reload.js";
 import type { UpdateChannel } from "./web/shared.js";
 
@@ -205,7 +205,8 @@ async function findTarget(deps: UpdateDeps): Promise<FoundTarget> {
       return result;
     },
   });
-  const { head = "", upstream = "", stop, target } = found;
+  const { head = "", upstream = "", target } = found;
+  const stop = firstStop(found);
   if (stop !== undefined) throw new UpdateError(channel === "branch" ? branchText(stop, found) : stop.message, { stop: stop.code });
   if (target?.kind === "none") {
     const sentence = releaseSentence(target, { root: deps.root, head, upstream });

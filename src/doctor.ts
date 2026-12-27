@@ -32,7 +32,7 @@ import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { fetchReleaseTags, resolveUpdateTarget } from "./release.js";
 import { releaseSentence } from "./release-text.js";
-import { isClone, type StopCode, surveyClone } from "./update-survey.js";
+import { firstBlock, isClone, type StopCode, surveyClone } from "./update-survey.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { AUTO_SKIP_THRESHOLD, type UpdateChannel } from "./web/shared.js";
 import { newestSkipCounted, readAutoState } from "./autoupdate.js";
@@ -495,7 +495,9 @@ async function checkRelease(access: Parameters<typeof surveyClone>[0]): Promise<
   // Its own fetch, which it goes by: the record of a rejected tag is the page's and the run's.
   if (!(await isClone(access))) return { status: "ok", detail: `${root} is not a git checkout; not checked` };
   const fetched = await fetchReleaseTags(access);
-  const { head, upstream = "", blocked, target } = await surveyClone(access, { channel: "release", fetch: async () => fetched });
+  const survey = await surveyClone(access, { channel: "release", fetch: async () => fetched });
+  const { head, upstream = "", target } = survey;
+  const blocked = firstBlock(survey);
   const context = { root, head: head ?? "", upstream };
   const sentence = blocked?.message ?? (target?.kind === "target" && target.tag !== undefined ? releaseSentence(target, context) : releaseSentence({ kind: "none" }, context));
   const stale = head === undefined ? undefined : await staleBuild(root, head);
