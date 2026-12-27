@@ -38,7 +38,6 @@ import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
-import { isTriageStuckKey, TriageTrouble } from "../triage-trouble.js";
 import { followTriageChanges } from "./triage-changes.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
@@ -46,6 +45,7 @@ import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { isUrgent, marksFor } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
+import { isTriageStuckKey, TriageTrouble } from "../triage-trouble.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 export { dependencyFacts, mergeEvidence, qualityGateGaps, sensitiveFacts, SETTLE_MS } from "./merge-rules.js";
