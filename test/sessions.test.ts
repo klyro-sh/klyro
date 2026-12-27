@@ -3,6 +3,7 @@ import { tmpdir, userInfo } from "node:os";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SIGN_IN_NOT_PROVED, SIGN_IN_OPEN } from "../src/runtimes/codex/session-keychain.js";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { type Runner, runProcess } from "../src/exec.js";
@@ -474,12 +475,12 @@ describe("SessionService", () => {
     expect(svc.capabilityRefusalFor("worker")).toBe(refusal);
   });
 
-  it("starts no worker on Codex when its sandbox check fails, also with guard-only", async () => {
+  it.each(["it did not hold", SIGN_IN_OPEN, SIGN_IN_NOT_PROVED])("starts no worker on Codex when its sandbox check fails, also with guard-only: %s", async (detail) => {
     const { svc, tmux } = await service(
       { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true }, sandbox: { whenUnavailable: "guard-only" } } },
-      { sandbox: { configDir: "/cfg", support: async () => ({ ok: false, detail: "it did not hold" }) } },
+      { sandbox: { configDir: "/cfg", support: async () => ({ ok: false, detail }) } },
     );
-    await expect(svc.startWorker(ticket)).rejects.toThrow("no worker starts on runtime cx without its sandbox, whatever sessions.sandbox.whenUnavailable says: it did not hold");
+    await expect(svc.startWorker(ticket)).rejects.toThrow(`no worker starts on runtime cx without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${detail}`);
     expect(tmux.sessions.size).toBe(0);
     expect(await svc.list()).toEqual([]);
   });

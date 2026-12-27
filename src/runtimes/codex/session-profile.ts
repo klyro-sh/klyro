@@ -116,7 +116,8 @@ function closedPaths(rules: NonNullable<CodexSessionSettings["rules"]>, place: S
 /**
  * Closes the folder of the macOS Keychain's files, by both its names, whatever
  * the policy says: `gh` keeps its sign-in in the Keychain. Codex still lets a
- * command look up the Keychain's service, which no file rule closes.
+ * command look up the Keychain's service, which no file rule closes, so the
+ * check before a start tries the sign-in itself (`session-keychain.ts`).
  */
 function closeKeychain(closed: Map<string, Mode>, home: string, realpath: (path: string) => string): void {
   for (const path of bothNames(`${home}/Library/Keychains`, realpath)) {

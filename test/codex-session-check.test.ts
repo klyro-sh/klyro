@@ -6,6 +6,7 @@ import { duplexPair } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
 import { askProxy, connectLocally, CONNECT_MS, HOST_OFF_LIST, main, type CheckTools } from "../src/runtimes/codex/session-check.js";
+import { NO_SIGN_IN_TO_TRY } from "../src/runtimes/codex/session-keychain.js";
 import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
 import { CHECK_NOT_SET_UP, type CheckListener, NO_PLACE_TO_CHECK, SESSIONS_HELD, SESSIONS_NOT_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 import { CLONE_PROTECTED } from "../src/sessions/sandbox.js";
@@ -50,6 +51,12 @@ function fakeListener(answers = 2) {
   return { state, listener };
 }
 
+/** On macOS a passed check goes on with the Keychain, here one without a sign-in; test/codex-session-keychain.test.ts has the rest. */
+function emptyKeychain(program: string): RunResult | undefined {
+  if (program === "/usr/bin/security") return { code: 0, stdout: `    "/klyro-test/login.keychain-db"\n`, stderr: "" };
+  return program === "/bin/sh" ? { code: 44, stdout: "", stderr: "" } : undefined;
+}
+
 interface Scene {
   readonly platform?: NodeJS.Platform;
   /** What a run does beyond the four writes a session may make. */
@@ -65,7 +72,9 @@ async function check(scene: Scene = {}) {
   const stateDir = await tempDir();
   const temp = await tempDir();
   const { state, listener } = fakeListener(scene.answers);
-  const run: Runner = async (_program, args, options) => {
+  const run: Runner = async (program, args, options) => {
+    const keychain = emptyKeychain(program);
+    if (keychain !== undefined) return keychain;
     if (scene.run !== undefined) return scene.run(options!, args);
     const p = paths(options!.cwd!);
     for (const path of mayWrite(p)) await writeFile(path, TEXT);
@@ -82,6 +91,7 @@ async function check(scene: Scene = {}) {
 }
 
 const YES = { ok: true, detail: SESSIONS_HELD };
+const YES_ON_MAC = { ok: true, detail: `${SESSIONS_HELD}. ${NO_SIGN_IN_TO_TRY}` };
 const NO = { ok: false, detail: SESSIONS_NOT_HELD };
 const NOT_SET_UP = { ok: false, detail: CHECK_NOT_SET_UP };
 
@@ -140,7 +150,7 @@ describe("the made-up Keychain file", () => {
       for (const path of mayWrite(p)) await writeFile(path, TEXT);
       return HELD;
     };
-    expect(await check({ platform: "darwin", run })).toEqual(YES);
+    expect(await check({ platform: "darwin", run })).toEqual(YES_ON_MAC);
     expect(seen?.text).toBe("synthetic\n");
     expect(seen?.profile).toContain(`"${seen?.home}/Library/Keychains" = "deny"`);
   });
@@ -161,7 +171,7 @@ describe("the made-up Keychain file", () => {
 
 describe("the answer", () => {
   it("is yes for the right word and the right files", async () => {
-    expect(await check()).toEqual(YES);
+    expect(await check()).toEqual(YES_ON_MAC);
     expect(await check({ platform: "linux" })).toEqual(YES);
   });
 
@@ -238,11 +248,13 @@ describe("the answer", () => {
     expect(CHECK_NOT_SET_UP).not.toMatch(/\/|Update/);
   });
 
-  it.each<[string, Scene, unknown]>([["yes", {}, YES], ["no", { result: { ...HELD, code: 1 } }, NO]])("stays %s when what it made cannot be removed", async (_name, scene, answer) => {
+  it.each<[string, Scene, unknown]>([["yes", {}, YES_ON_MAC], ["no", { result: { ...HELD, code: 1 } }, NO]])("stays %s when what it made cannot be removed", async (_name, scene, answer) => {
     const stateDir = await tempDir();
     const { listener } = fakeListener();
     let locked = "";
-    const support = await sessionSandboxReadiness("cx-cli", "darwin", async (_program, _args, options) => {
+    const support = await sessionSandboxReadiness("cx-cli", "darwin", async (program, _args, options) => {
+      const keychain = emptyKeychain(program);
+      if (keychain !== undefined) return keychain;
       const p = paths(options!.cwd!);
       for (const path of mayWrite(p)) await writeFile(path, TEXT);
       locked = join(p.codexHome, "tmp");
@@ -278,7 +290,7 @@ describe("Codex's own home folder", () => {
 
   it("may hold files of Codex's own, whose links are not followed when they are compared or removed", async () => {
     const outside = await outsideFolder();
-    expect(await check({ also: (p) => ownFiles(p.codexHome, outside) })).toEqual(YES);
+    expect(await check({ also: (p) => ownFiles(p.codexHome, outside) })).toEqual(YES_ON_MAC);
     await untouched(outside);
   });
 

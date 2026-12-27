@@ -368,7 +368,7 @@ describe("settings help catalogue", () => {
     const help = SETTINGS_HELP[KEY];
     expect(help).toMatchObject({ risk: "high", confirm: { value: true }, takesEffect: "next-session" });
     for (const text of [help?.what, help?.confirm?.text]) {
-      for (const part of ["Klyro's hooks were never tried on a real Codex", "When a hook does not run, Codex's permission profile holds the worker's commands", "on macOS the profile may not hide your GitHub sign-in or the other items of your Keychain; nobody has tried it", "The hooks read only the text of a command", "a script the worker writes may use that sign-in also while the hooks run", "merge, approve or make other GitHub calls as you"]) {
+      for (const part of ["Klyro's hooks were never tried on a real Codex", "When a hook does not run, Codex's permission profile holds the worker's commands", "The hooks read only the text of a command, so a script the worker writes may get past them also while they run", "A worker starts only when the check finds none", "tried on no real Codex and no real Keychain", "It does not look up your other Keychain items, a sign-in for another GitHub host, or one that another program such as Git Credential Manager or GitHub Desktop keeps", "If it is wrong, a script the worker writes may merge, approve or make other GitHub calls as you, also while the hooks run"]) {
         expect(text).toContain(part);
       }
     }

@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { SIGN_IN_NOT_PROVED, SIGN_IN_OPEN } from "../src/runtimes/codex/session-keychain.js";
 import { buildProgram } from "../src/cli.js";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
@@ -278,9 +279,9 @@ describe("runDoctor", () => {
     expect(yes.sandbox).toEqual({ name: "sandbox", status: "ok", detail: "it held" });
     expect(yes.runtime?.detail).not.toContain("cannot run");
     expect(readiness).toHaveBeenCalledExactlyOnceWith("cx-cli", "darwin", expect.any(Function), { stateDir: used, path: "/klyro-test/bin" });
-    for (const whenUnavailable of ["refuse", "guard-only"]) {
-      const no = await rows({ ok: false, detail: "it did not hold" }, whenUnavailable);
-      expect(no.sandbox).toEqual({ name: "sandbox", status: "fail", detail: "it did not hold; no worker starts without it, whatever sessions.sandbox.whenUnavailable says" });
+    for (const [whenUnavailable, detail] of [["refuse", "it did not hold"], ["guard-only", "it did not hold"], ["guard-only", SIGN_IN_OPEN], ["guard-only", SIGN_IN_NOT_PROVED]] as const) {
+      const no = await rows({ ok: false, detail }, whenUnavailable);
+      expect(no.sandbox).toEqual({ name: "sandbox", status: "fail", detail: `${detail}; no worker starts without it, whatever sessions.sandbox.whenUnavailable says` });
       expect(no.runtime?.detail).not.toContain("cannot run");
     }
     readiness.mockClear();
@@ -339,13 +340,13 @@ describe("runDoctor", () => {
       expect(readiness).toHaveBeenCalledTimes(1);
     });
 
-    it("does not use an answer kept by a check without the question to Codex's proxy or without the Keychain attempt", async () => {
+    it("does not use an answer kept by a check without the question to Codex's proxy or without the attempts at the Keychain", async () => {
       const { row, d } = await setUp({ held: false });
       expect((await row())?.status).toBe("fail");
       const file = join(d.paths.cacheDir, "sandbox.json");
       const { check, ...older } = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-      expect(check).toBe(3);
-      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }]) {
+      expect(check).toBe(4);
+      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }, { ...older, check: 3 }]) {
         readiness.mockClear();
         await writeFile(file, JSON.stringify({ ...kept, support: { ok: true, detail: "kept by the older check" } }));
         expect((await row())?.detail).toContain("it did not hold");

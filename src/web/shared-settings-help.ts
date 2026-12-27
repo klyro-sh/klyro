@@ -112,7 +112,7 @@ const onOff = (on: string, off: string): readonly SettingOption[] => [
 const PREVIEW_SWITCH = "sessions.worker.allowPreviewRuntime";
 /** What the owner accepts with it. */
 const PREVIEW_RISK =
-  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. But on macOS the profile may not hide your GitHub sign-in or the other items of your Keychain; nobody has tried it. The hooks read only the text of a command. So a script the worker writes may use that sign-in also while the hooks run, and then merge, approve or make other GitHub calls as you.";
+  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. The hooks read only the text of a command, so a script the worker writes may get past them also while they run. On macOS, before each start, Klyro checks whether a command in such a session finds a way to the GitHub sign-in that gh or git's osxkeychain helper keeps in your Keychain. A worker starts only when the check finds none. The check was built from the sources and tried on no real Codex and no real Keychain. It does not look up your other Keychain items, a sign-in for another GitHub host, or one that another program such as Git Credential Manager or GitHub Desktop keeps, and it does not see one you add after the check. If it is wrong, a script the worker writes may merge, approve or make other GitHub calls as you, also while the hooks run.";
 
 /** The four keys each session role has; `who` names the role in the text. */
 function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
