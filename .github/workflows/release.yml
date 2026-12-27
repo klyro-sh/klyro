@@ -20,7 +20,7 @@ jobs:
       tagObject: "${{ steps.tag.outputs.tagObject }}"
     steps:
       - name: Harden and check out with Zuke
-        uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1
+        uses: zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6 # v1.0.13
         with:
           egress-policy: audit
           persist-credentials: "false"
@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Harden and check out with Zuke
-        uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1
+        uses: zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6 # v1.0.13
         with:
           egress-policy: audit
           persist-credentials: "false"
