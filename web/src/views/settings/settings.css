@@ -102,7 +102,7 @@
 .setting-bar-list > ul { max-height: 40vh; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 .setting-bar-list .k-button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .setting-bar-list .k-button[aria-current="true"] { font-weight: var(--weight-strong); }
-/* A value longer than its field shows that it is cut. */
+/* A value longer than its field shows that it is cut. In every section, not in forms alone: a row's field, such as a runtime's command, holds long values too. */
 .settings-body input { text-overflow: ellipsis; }
 /* General's config file, below the last group. */
 .setting-config { margin-top: var(--space-6); border-top: 1px solid var(--line); }

@@ -1359,8 +1359,8 @@ async function wideProblems(browser: Browser, paths: readonly string[]): Promise
         const found: Problem[] = [];
         try {
           await prepare?.(page);
-        } catch {
-          found.push({ selector: ".app > main", detail: "cannot be made ready to read" });
+        } catch (error) {
+          found.push({ selector: ".app > main", detail: `cannot be made ready to read: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}` });
         }
         await settle(page);
         found.push(...(await page.evaluate(viewWidth, { held: HELD, expected: holds, fills: path !== "/more", parts: path === "/design" ? [] : FILLED })), ...(await wideLayout(page)));

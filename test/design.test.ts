@@ -901,6 +901,11 @@ describe("the width tokens", () => {
     for (const selector of selectors) expect(declsFor(css, selector)["max-width"], selector).toBe("var(--row-width)");
   });
 
+  it("leave a field in Settings its own width, where a longer value shows that it is cut", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
+    expect(declsFor(css, ".settings-body input")).toEqual({ "text-overflow": "ellipsis" });
+  });
+
   it("hold an open item in the Inbox to --read-width, but not on a phone", async () => {
     const css = await readFile(join(WEB_SRC, "views", "inbox.css"), "utf8");
     const wide = mediaBody(css, "min-width: 721px");
