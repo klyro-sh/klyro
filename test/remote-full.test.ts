@@ -564,7 +564,7 @@ describe("remote.full on", () => {
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(handlers)).toHaveLength(38);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getLinearKey", "postAdminChallenge", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -641,6 +641,10 @@ describe("remote.full on", () => {
       const near = await r.call(path, { body, port: r.local.port });
       expect(near.body.includes(NOT_SERVED), path).toBe(false);
       expect(near.status, `${path}: ${near.body}`).not.toBe(404);
+    }
+    for (const body of [undefined, { action: "linear-key-set", value: "fixture-value" }, { action: "linear-key-remove" }]) {
+      const far = await r.call("/api/v1/admin/linear-key", { method: body === undefined ? "GET" : "POST", body });
+      expect([far.status, far.json().error]).toEqual([403, NOT_SERVED]);
     }
     expect(r.adminCalls).not.toContain("enroll");
   });
@@ -1162,7 +1166,8 @@ describe("what stays on the Mac", () => {
       const refused = await r.call("/api/v1/admin/action", { body: { action: { id: "remote-setup" }, ...(assertion !== undefined ? { assertion } : {}) } });
       expect([refused.status, refused.json().error]).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
     }
-    for (const id of ["remote-setup", "passkey-replace", "remote-enroll"]) expect((await r.challenge({ kind: "admin", action: { id } })).status, id).toBe(400);
+    for (const id of ["remote-setup", "passkey-replace", "remote-enroll", "linear-key-remove"]) expect((await r.challenge({ kind: "admin", action: { id } })).status, id).toBe(400);
+    expect((await r.challenge({ kind: "admin", action: { id: "linear-key-set", digest: "a".repeat(64) } })).status).toBe(400);
     expect(await r.state()).toEqual(before);
   });
 
@@ -2058,7 +2063,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "postPasskeyReplace", "postRemoteEnroll",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };

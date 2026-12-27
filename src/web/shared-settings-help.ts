@@ -864,7 +864,7 @@ const CONFIG_HELP: SettingsHelp = {
   "providers.linear": {
     title: "Linear team mapping",
     what: "Workspace URL key, team prefix, team UUID and GitHub repository for Linear issues.",
-    when: "Set workspace, prefix, team and repo before selecting Linear. Set the API key with klyro linear key set; it is kept only in linear.key.",
+    when: "Set workspace, prefix, team and repo before selecting Linear. Set the API key in its row above, under Settings > General > Providers, or with klyro linear key set; it is kept only in linear.key.",
     default: "null: no Linear team configured.",
     risk: "high",
     confirm: { text: "Changing the team mapping changes which issues Klyro can manage. Change it?" },

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, clerkStateStore, enrollmentStore, findingStore, identityStore, memoryStore, remoteKeyStore, serveRecordStore, settingsService, trackRegistry } from "../context.js";
+import { type ContextDeps, clerkStateStore, enrollmentStore, findingStore, identityStore, linearKeyService, memoryStore, remoteKeyStore, serveRecordStore, settingsService, trackRegistry } from "../context.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import { FrictionLog } from "../friction.js";
 import { readJanitorState } from "../janitor/janitor.js";
@@ -53,6 +53,7 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     remoteKeys: remoteKeyStore(deps),
     identity: identityStore(deps),
     enrollment: enrollmentStore(deps),
+    linearKey: linearKeyService(deps),
     passkeys,
     cache: createReadCache(deps.paths.cacheDir, clock),
     memory: memoryStore(deps),
