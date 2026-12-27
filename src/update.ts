@@ -1,6 +1,7 @@
 import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner, RunResult } from "./exec.js";
+import { resolveUpdateTarget } from "./release.js";
 import { SWAP_DIR } from "./reload.js";
 
 /** Where `klyro update` checks out and builds the new version, inside the clone so the swap is a rename. */
@@ -121,7 +122,9 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   deps.out(`fetching ${upstream}`);
   await git.read(["fetch", "--quiet"]);
   const head = await git.read(["rev-parse", "HEAD"]);
-  const target = await git.read(["rev-parse", "@{u}"]);
+  const resolved = await resolveUpdateTarget({ root: deps.root, run: deps.run, env: deps.env ?? process.env, timeoutMs: GIT_TIMEOUT_MS });
+  if (resolved.kind === "unavailable") throw new UpdateError(resolved.ran ? `git rev-parse failed: ${resolved.reason}` : resolved.reason);
+  const target = resolved.commit;
   if (deps.expect !== undefined && deps.expect !== target) {
     throw new UpdateError(`${upstream} moved to ${short(target)} after the check that started this update to ${short(deps.expect)}; the next check updates to it`);
   }

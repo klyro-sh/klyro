@@ -237,6 +237,10 @@ export const WORKER_DENY: readonly string[] = [
   "klyro secret*",
   "*dist/bin.js secret*",
   "env * klyro secret*",
+  // The Linear API key is the owner's, in their own terminal.
+  "klyro linear*",
+  "*dist/bin.js linear*",
+  "env * klyro linear*",
   // Claude Code runs the plugin's hooks itself, not through Bash: only a worker writing another session's activity matches.
   "klyro hook*",
 ];

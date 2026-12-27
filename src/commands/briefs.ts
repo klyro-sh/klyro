@@ -261,7 +261,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       if (input === undefined) return;
       const codex = options.runtime === "codex";
       // It writes the file of Claude Code's Bash tool; Codex's shell is set up by the session's settings file.
-      if (!codex && deps.env.KLYRO_SESSION) await prepareShell(deps.env);
+      if (!codex && deps.env.KLYRO_SESSION) await prepareShell(deps.env, deps.paths.stateDir);
       await note(input, "start", input.source !== undefined ? { source: input.source } : {});
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {

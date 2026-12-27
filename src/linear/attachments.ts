@@ -26,7 +26,7 @@ export class LinearAttachments implements TicketLinks {
     const links = await readPages(async (after) => {
       const { issue, viewer } = await linearQuery(key, operations.attachments, { id, after }, request);
       if (viewer.organization.urlKey !== mapping.workspace || issue.team.id !== mapping.team || issue.identifier !== id) {
-        throw new Error(`Linear answered for another workspace, team or issue than ${id}; check providers.linear and linear.key`);
+        throw new Error(`Linear answered for another workspace, team or issue than ${id}; check providers.linear, or set a key of that workspace with \`klyro linear key set\``);
       }
       return issue.attachments;
     });

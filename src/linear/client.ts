@@ -16,7 +16,7 @@ export interface LinearOperation<T, V = Readonly<Record<string, unknown>>> {
 /** Linear refused the request with an HTTP status. */
 export class LinearHttpError extends Error {
   constructor(readonly status: number) {
-    super(`Linear HTTP ${status}${status === 401 || status === 403 ? ": check the key in linear.key and its access to the team" : ""}`);
+    super(`Linear HTTP ${status}${status === 401 || status === 403 ? ": check the key's access to the team, or set another key with `klyro linear key set`" : ""}`);
     this.name = "LinearHttpError";
   }
 }

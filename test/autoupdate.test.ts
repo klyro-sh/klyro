@@ -240,6 +240,21 @@ describe("the auto update tick", () => {
     expect((await w.state()).skips).toBe(4);
   });
 
+  it("skips with git's error line, and starts nothing, when only its own read of the target fails", async () => {
+    const { root } = await behindClone();
+    let reads = 0;
+    // The first read is the one of the view the tick decides on.
+    const failing = recorder((_program, args) => {
+      if (!args.includes("@{u}^{commit}")) return undefined;
+      reads += 1;
+      return reads === 1 ? undefined : { code: 128, stdout: "", stderr: "fatal: bad object\nmore\n" };
+    });
+    const w = await world(root, { runner: failing });
+    expect(await w.tick()).toEqual({ line: "auto update: could not read origin/main: fatal: bad object", outcome: "skipped" });
+    expect(reads).toBe(2);
+    expect(w.launched).toEqual([]);
+  });
+
   it("counts three skips in a row as a doctor warning, and a current check clears it", async () => {
     const root = await currentClone();
     const w = await world(root);
