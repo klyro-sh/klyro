@@ -57,7 +57,7 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token.
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token, the signed digest of a Linear API key.
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
@@ -73,6 +73,7 @@ export const CRYPTO_INVENTORY = [
       "src/github/linked-cache.ts",
       "src/github/search-cache.ts",
       "src/identity/common.ts",
+      "src/linear/key.ts",
       "src/linear/tracker.ts",
       "src/pipeline/acceptance.ts",
       "src/pipeline/finished-track.ts",
@@ -89,6 +90,7 @@ export const CRYPTO_INVENTORY = [
       "src/sessions/service.ts",
       "src/tickets/brief.ts",
       "src/tracks/service.ts",
+      "web/src/views/settings/LinearKey.tsx",
       "web/src/views/settings/SigningKey.tsx",
     ],
   },
@@ -172,6 +174,14 @@ export const CRYPTO_INVENTORY = [
     primitive: "kem",
     quantumSafe: true,
     usedIn: ["src/remote/key-exchange.ts"],
+  },
+  {
+    // npm's lockfile integrity is SHA-512; `klyro verify` compares tarballs with it, and keeps the hash of package-lock.json with its result.
+    name: "sha512",
+    primitive: "hash",
+    oid: "2.16.840.1.101.3.4.2.3",
+    quantumSafe: true,
+    usedIn: ["src/verify.ts"],
   },
 ] as const satisfies readonly CryptoAlgorithm[];
 

@@ -54,6 +54,7 @@ export function useConfigServer(): ConfigServer {
         "GET /api/settings": SETTINGS_VIEW,
         "GET /api/admin/remote": remoteView(passkey),
         "GET /api/admin/config": view ?? configView(values, passkey),
+        "GET /api/admin/linear-key": { status: { state: "none" }, tracker: "github", tracks: [] },
         "POST /api/admin/sign": { challenge: "abc" },
         "POST /api/admin/config": ({ key, value }: { key: string; value: string }) => {
           saved[key] = stored(value);

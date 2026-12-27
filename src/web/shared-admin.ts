@@ -1,13 +1,13 @@
 /**
  * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
- * and the Settings page's config rows, Config file, Passkey and Remote access sections.
+ * and the Settings page's config rows, the config file, Passkey and Remote access.
  * Like shared.ts, this file imports only types, from shared.ts and from files that import nothing,
  * so the browser bundle can use it.
  */
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
-import type { OAuthClientKind, OAuthScopeName, RelatedLink } from "./shared.js";
+import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
 
 export type { MemoryDigestRepo };
 
@@ -55,7 +55,7 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
 export type CheckFix =
   | { readonly kind: "setting"; readonly key: string; readonly value: string; readonly add?: boolean | undefined; readonly label: string; readonly command: string; readonly why: string }
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
-  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to Config file when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
+  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to General's part Config file when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
 
 export function actionFix(action: HealthAction, label: string = HEALTH_LABELS[action]): CheckFix {
@@ -73,15 +73,9 @@ export interface HealthCheck {
 export const STALL_FIX_OUTCOMES = ["pending", "cleared", "not-cleared", "raised", "ended", "reported"] as const;
 export type StallFixOutcome = (typeof STALL_FIX_OUTCOMES)[number];
 
-/** Each outcome as the Health page words it. */
-export const STALL_FIX_OUTCOME_LABELS: Readonly<Record<StallFixOutcome, string>> = {
-  pending: "waiting to see if it clears",
-  cleared: "cleared",
-  "not-cleared": "did not clear; raised to you",
-  raised: "raised to you",
-  ended: "the session ended",
-  reported: "reported",
-};
+/** What the stall watchdog did: the same list as the log's in src/pipeline/state.ts, which a type check in schemas-admin.ts keeps equal. */
+export const STALL_FIX_ACTIONS = ["message", "report", "raise", "restart"] as const;
+export type StallFixAction = (typeof STALL_FIX_ACTIONS)[number];
 
 /** The stall causes a fix row names: the same list as STALL_CAUSES in src/pipeline/state.ts, which a type check in schemas-admin.ts keeps equal. */
 export const STALL_FIX_CAUSES = [
@@ -99,19 +93,31 @@ export const STALL_FIX_CAUSES = [
   "ready-short",
   "unclassified",
 ] as const;
+export type StallFixCause = (typeof STALL_FIX_CAUSES)[number];
 
-/** The stall watchdog fixes the Health page lists, at most. */
-export const STALL_FIX_ROWS = 20;
+/** The stall watchdog fixes the Health page gets, at most: as many as the log keeps (STALL_FIXES_KEPT in src/pipeline/state.ts). */
+export const STALL_FIX_ROWS = 100;
 
-/** One row of the Health page's Automatic fixes section: a message, report or raise of the stall watchdog. */
+/** How many days the log keeps a settled fix (STALL_FIX_RETENTION_MS in src/pipeline/state.ts), which the Health page names when it has none. */
+export const STALL_FIX_DAYS = 7;
+
+/** One entry of the stall watchdog's log: a message, report, raise or restart. The Health page groups them into rows. */
 export interface StallFixRow {
   readonly at: string;
   readonly session: string;
   readonly track: string;
   readonly ticket?: string;
-  readonly cause: (typeof STALL_FIX_CAUSES)[number];
+  /** The ticket's title, where a kept read of its track has one. */
+  readonly title?: string;
+  readonly pr?: string;
+  /** The pull request's head commit when there is a `pr`; otherwise the time the stall began. */
+  readonly head?: string;
+  readonly cause: StallFixCause;
+  readonly action: StallFixAction;
   readonly what: string;
   readonly outcome: StallFixOutcome;
+  /** On a raise: the messages or restarts before it. */
+  readonly count?: number;
 }
 
 export interface HealthView {
@@ -121,6 +127,8 @@ export interface HealthView {
   readonly passkey: boolean;
   /** The stall watchdog's last fixes, at most STALL_FIX_ROWS, newest first. */
   readonly fixes: readonly StallFixRow[];
+  /** Set when the clerk's state is there and cannot be opened: `fixes` is then empty. */
+  readonly fixesUnread?: true;
 }
 
 /** What a Health action did: the command it ran and its output, line by line. */
@@ -327,6 +335,33 @@ export interface ActivityView {
   readonly devices: readonly ActivityDevice[];
   /** The sign-in store could not be read, so no device has a label. */
   readonly devicesUnread?: true;
+}
+
+// ---- The history of settings ----
+
+/** How many lines one answer of `GET /admin/settings-history` holds. */
+export const SETTINGS_HISTORY_READ = 1000;
+
+/** What a change did to one setting: JSON values as Klyro uses them, defaults filled in. A side with no value is left out; null is a value. */
+export interface LoggedChange {
+  /** The config key, or `track.<switch>` or `track.name` with `track`. */
+  readonly setting: string;
+  readonly track?: string;
+  readonly before?: unknown;
+  readonly after?: unknown;
+}
+
+/** One line of settings.log, with what it changed where the line holds it. */
+export interface SettingsHistoryEntry extends SettingsLogEntry {
+  readonly change?: LoggedChange;
+}
+
+/** Settings > History. It holds values from before a change, which `GET /settings`, open to a phone, never does. */
+export interface SettingsHistoryView {
+  /** Newest first, at most SETTINGS_HISTORY_READ. */
+  readonly entries: readonly SettingsHistoryEntry[];
+  /** Whether the log has an older line. */
+  readonly more: boolean;
 }
 
 // ---- The config keys and the config file ----
@@ -602,6 +637,9 @@ export type AdminAction =
   | { readonly id: "remote-off" }
   | { readonly id: "remote-enroll" }
   | { readonly id: "remote-key-remove"; readonly key: string }
+  /** Stores the Linear API key whose SHA-256, in lowercase hex, is `digest`: the value itself is never signed. On the localhost page only, as the next. */
+  | { readonly id: "linear-key-set"; readonly digest: string }
+  | { readonly id: "linear-key-remove" }
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -642,6 +680,10 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
       return "klyro remote enroll";
     case "remote-key-remove":
       return `klyro remote keys remove ${action.key}`;
+    case "linear-key-set":
+      return "klyro linear key set";
+    case "linear-key-remove":
+      return "klyro linear key remove";
     case "uninstall":
       return "klyro uninstall";
   }

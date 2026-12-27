@@ -7,6 +7,7 @@ import { type ConfigField, type ConfigView, configCommand } from "../../../../sr
 import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
+import { chosen, fill, optionsOf } from "../../test-select";
 import { settingLabel } from "./SettingRow";
 import { barCommand, barLine, saveKey, saveOf } from "./test-bar";
 import { BLIND_PICK_MODEL, configView, helperRoles, SETTINGS_VIEW } from "./test-defaults";
@@ -129,7 +130,7 @@ const rowOf = (key: string) => {
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const press = saveKey;
 const input = (key: string) => within(rowOf(key)).getByLabelText(settingLabel(key)) as HTMLInputElement;
-const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+const type = fill;
 const resultOf = (key: string) => rowOf(key).querySelector('p.status')?.textContent;
 const bodies = () => calls.filter((c) => c.body !== undefined).map((c) => [c.path, c.body]);
 /** The two requests of one signed change. */
@@ -143,9 +144,9 @@ const formField = (name: string) => within(form()).getByLabelText(`New runtime $
 const addButton = () => within(form()).getByRole("button", { name: "Add runtime" }) as HTMLButtonElement;
 const formStatus = () => form().querySelector('[role="status"]')?.textContent;
 const removeOf = (id: string) => within(cardOf(id)).queryByRole("button", { name: `Remove the runtime ${id}`, hidden: true }) as HTMLButtonElement | null;
-const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value);
+const options = (label: string) => optionsOf(screen.getByLabelText(label)).map((o) => o.value);
 
-const labels = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.textContent);
+const labels = (label: string) => optionsOf(screen.getByLabelText(label)).map((o) => o.label);
 
 async function open(path = "/settings?section=safety") {
   at(path);
@@ -290,7 +291,7 @@ describe("the runtimes in Safety", () => {
 });
 
 describe("the form that adds a runtime", () => {
-  const fill = (id: string, kind: string, more: Readonly<Record<string, string>> = {}) => {
+  const fillForm = (id: string, kind: string, more: Readonly<Record<string, string>> = {}) => {
     type(formField("id"), id);
     type(formField("kind"), kind);
     for (const [name, value] of Object.entries(more)) type(formField(name), value);
@@ -304,7 +305,7 @@ describe("the form that adds a runtime", () => {
     ["local-pi", { server: "openai-compatible", model: "m", address: ADDRESS }, { kind: "local-pi", local: { server: "openai-compatible", model: "m", baseUrl: ADDRESS } }, "pi"],
   ])("posts one signed %s entry as typed (%j), after one question", async (kind, more, entry, program) => {
     await open();
-    fill("new-one", kind, more);
+    fillForm("new-one", kind, more);
     agree = false;
     await click(addButton());
     const asked = String(confirm.mock.calls[0]?.[0]);
@@ -317,7 +318,7 @@ describe("the form that adds a runtime", () => {
     await click(addButton());
     expect(bodies()).toEqual(once("runtimes.new-one", JSON.stringify(entry)));
     expect(formField("id").value).toBe("");
-    expect(formField("kind").value).toBe("claude-code");
+    expect(chosen(formField("kind"))).toBe("claude-code");
     expect(formField("command").value).toBe("");
     expect(cardOf("new-one").querySelectorAll("[data-setting]")).toHaveLength(kind === "claude-code" ? 3 : 1);
     // The lists of Roles have it too, with no event and no poll.
@@ -327,7 +328,7 @@ describe("the form that adds a runtime", () => {
 
   it.each(["second", "claude-code", "Second", "2nd", "constructor"])("shows an error for the id %s and sends nothing", async (id) => {
     await open();
-    fill(id, "codex");
+    fillForm(id, "codex");
     expect(formField("id").getAttribute("aria-invalid")).toBe("true");
     expect(addButton().disabled).toBe(true);
     await act(async () => void fireEvent.submit(form()));
@@ -338,10 +339,10 @@ describe("the form that adds a runtime", () => {
   it("shows the server's refusal and keeps what was typed", async () => {
     await open();
     routes["POST /api/admin/config"] = fail(409, "a runtime with this id is there");
-    fill("new-one", "codex", { command: "/opt/codex" });
+    fillForm("new-one", "codex", { command: "/opt/codex" });
     await click(addButton());
     expect(formStatus()).toBe("Not changed: a runtime with this id is there");
-    expect(["id", "kind", "command"].map((name) => formField(name).value)).toEqual(["new-one", "codex", "/opt/codex"]);
+    expect([formField("id").value, chosen(formField("kind")), formField("command").value]).toEqual(["new-one", "codex", "/opt/codex"]);
     expect(card("new-one")).toBeNull();
   });
 });
@@ -429,7 +430,7 @@ describe("the default runtime", () => {
   it("shows and explains a saved one that runs no sessions, and sends nothing by itself", async () => {
     names[KEY] = "cx";
     await open("/settings?section=roles");
-    expect(input(KEY).value).toBe("cx");
+    expect(chosen(input(KEY))).toBe("cx");
     expect(options("Default runtime")).toEqual(["cx", "claude-code", "second"]);
     expect(within(rowOf(KEY)).getByText(/^cx runs no sessions, so/)).toBeTruthy();
     expect(saveOf(KEY)).toBeNull();
@@ -440,7 +441,7 @@ describe("the default runtime", () => {
     workerOnly = "cx";
     names[KEY] = "cx";
     await open("/settings?section=roles");
-    expect(input(KEY).value).toBe("cx");
+    expect(chosen(input(KEY))).toBe("cx");
     expect(labels("Default runtime")).toEqual(["cx (runs only worker sessions)", "claude-code", "second"]);
     expect(within(rowOf(KEY)).getByText("cx runs only worker sessions, so the other roles cannot start on it. Pick another runtime.")).toBeTruthy();
   });
@@ -451,7 +452,7 @@ describe("the default runtime", () => {
     type(input(KEY), "second");
     await press(KEY);
     expect(resultOf(KEY)).toBe("Not changed: second is gone");
-    expect(input(KEY).value).toBe("second");
+    expect(chosen(input(KEY))).toBe("second");
   });
 });
 
@@ -469,7 +470,7 @@ describe("a session role's runtime", () => {
     names["sessions.manager.runtime"] = "cx";
     await open("/settings?section=roles");
     expect(labels("Manager runtime")).toEqual(["Default (claude-code)", "cx (cannot run manager sessions)", "claude-code", "second"]);
-    expect(input("sessions.manager.runtime").value).toBe("cx");
+    expect(chosen(input("sessions.manager.runtime"))).toBe("cx");
     expect(saveOf("sessions.manager.runtime")).toBeNull();
     expect(bodies()).toEqual([]);
   });

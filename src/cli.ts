@@ -13,6 +13,7 @@ import { registerRepoTrustCommands } from "./commands/repo-trust.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
 import { registerSessionCommands, registerWorkerCommands } from "./commands/sessions.js";
 import { registerTrackCommands } from "./commands/tracks.js";
+import type { Interactive } from "./commands/io.js";
 import { type ContextDeps, settingsService } from "./context.js";
 import { registerExtraCommands } from "./commands/extras.js";
 import { registerFindingCommands } from "./commands/findings.js";
@@ -20,11 +21,14 @@ import { registerMemoryCommands } from "./commands/memory.js";
 import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
+import { registerRuntimeCommands } from "./commands/runtimes.js";
 import { helperCommandDeps, registerHelperCommand } from "./commands/helper.js";
 import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-commands.js";
 import { egressCommandDeps, registerEgressCommands } from "./commands/egress.js";
+import { registerLinearCommands } from "./commands/linear.js";
 import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
+import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
@@ -42,6 +46,8 @@ import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
 import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import type { TerminalInput } from "./no-echo.js";
+import { readUpTo } from "./stdin.js";
 import { atTerminal, TerminalActivity } from "./terminal-activity.js";
 import { KLYRO_VERSION } from "./version.js";
 
@@ -54,12 +60,13 @@ export interface ProgramDeps extends ContextDeps {
   readonly err?: (text: string) => void;
   /** Marks the run as failed (exit code 1) without stopping it. */
   readonly fail: () => void;
-  /** Runs a program attached to this terminal and resolves with its exit code. */
-  readonly interactive: (argv: readonly string[]) => Promise<number>;
+  readonly interactive: Interactive;
   /** What `klyro install` schedules with; tests pass a fake scheduler. */
   readonly install?: InstallDeps;
-  /** Reads standard input; tests pass the text. */
-  readonly stdin?: () => Promise<string>;
+  /** Reads standard input, to its end or at most `maxBytes` of it; tests pass the text. */
+  readonly stdin?: (maxBytes?: number) => Promise<string>;
+  /** Standard input while it is a terminal, to ask the owner on; tests pass a fake one. Defaults to the process's. */
+  readonly terminalInput?: () => TerminalInput | undefined;
   /** Where `klyro mcp` serves and how it exits; tests pass streams and a fake exit. Defaults to the process's. */
   readonly mcpStdio?: McpStdio;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
@@ -77,10 +84,10 @@ export function defaultDeps(): ProgramDeps {
     fail: () => {
       process.exitCode = 1;
     },
-    interactive: ([program = "", ...args]) =>
+    interactive: ([program = "", ...args], extra = {}) =>
       new Promise((resolve) => {
         // Without TMUX, attaching from inside the owner's own tmux is not refused as nesting.
-        const env = { ...process.env };
+        const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
         delete env.TMUX;
         const child = spawn(program, args, { stdio: "inherit", env });
         child.on("error", () => resolve(127));
@@ -314,10 +321,18 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     });
   registerCheckCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRoleCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerRuntimeCommands(program, deps, { out: deps.out, fail: deps.fail, interactive: deps.interactive });
   registerHelperCommand(program, helperCommandDeps(deps, install));
   registerOutsideCommands(program, outsideCommandDeps(deps, install));
   registerEgressCommands(program, egressCommandDeps(deps));
   registerLocalAskCommand(program, deps, { out: deps.out, stdin: deps.stdin ?? readStdin });
+  registerLinearCommands(program, deps, {
+    out: deps.out,
+    err,
+    fail: deps.fail,
+    stdin: deps.stdin ?? readStdin,
+    terminal: deps.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined)),
+  });
   registerDecisionCommands(program, deps, {
     out: deps.out,
     err,
@@ -326,6 +341,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
+  registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   return program;
 }
@@ -367,9 +383,7 @@ function describeUpdate(result: UpdateResult): string {
   return result.from !== result.to ? `updated ${short(result.from ?? "")} to ${short(result.to ?? "")}` : `rebuilt ${short(result.to ?? "")}`;
 }
 
-async function readStdin(): Promise<string> {
+async function readStdin(maxBytes = Infinity): Promise<string> {
   if (process.stdin.isTTY) return "";
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
+  return (await readUpTo(process.stdin, maxBytes)).toString("utf8");
 }

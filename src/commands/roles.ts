@@ -7,7 +7,7 @@ import { checkRole, effectivePrompt, isSessionRole, readAdditions, RoleError, ro
 import { blindPickRuntime } from "../runtimes/index.js";
 import { BLIND_PICK, roleHelp, type RoleHelp, roleHelpParts } from "../web/shared-role-help.js";
 import { type RoleView, unsetModel } from "../web/shared.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 /** The model `klyro role list` names while the owner set none. */
 function unsetModelText(role: RoleView): string {

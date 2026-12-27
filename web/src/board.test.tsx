@@ -8,6 +8,7 @@ import { App } from "./App";
 import { changed } from "./live";
 import { at, type Call, stubFetch } from "./test-fetch";
 import { stubWidth } from "./test-media";
+import { choose, chosen, optionsOf } from "./test-select";
 import { Now } from "./views/Now";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -516,7 +517,7 @@ describe("the focus", () => {
 
   it("stays where it is when ListDetail leaves it there", async () => {
     await show(view([track(1, { done: [11, 12, 13, 14, 15, 16].map((n) => card(n)) })]), "/board?ticket=o%2Fr%2311");
-    const outside = screen.getByRole("button", { name: "Run runner" });
+    const outside = screen.getByRole("button", { name: JOBS[0] });
     outside.focus();
     await act(async () => {
       history.replaceState(null, "", "/board");
@@ -742,7 +743,7 @@ describe("a track's options", () => {
 
   it.each([
     ["Start manager", false, {}, "Start manager", "klyro session start manager o/r#1", "/api/sessions/start", { role: "manager", issue: "o/r#1" }],
-    ["Stop manager", true, {}, "Stop", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
+    ["Stop manager", true, {}, "Stop session", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
     ["Pause", false, {}, "Pause", "klyro track set o/r#1 paused true", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "true" }],
     ["Resume", true, { paused: true }, "Resume", "klyro track set o/r#1 paused false", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "false" }],
     ["Remove track", false, {}, "Remove track", "klyro track remove o/r#1", "/api/tracks/remove", { issue: "o/r#1" }],
@@ -864,12 +865,71 @@ describe("what Klyro could not read", () => {
   });
 });
 
+/** The two jobs' buttons, in their order. */
+const JOBS = ["Start ready tickets", "Check and merge pull requests"] as const;
+const HOW_OFTEN = "By itself, Klyro starts ready tickets every 15 minutes, and checks the pull requests and merges those that are ready every 10 minutes. These buttons only do it now.";
+const WITHOUT_NUMBERS = "By itself, Klyro starts ready tickets, and checks the pull requests and merges those that are ready. These buttons only do it now.";
+const often = { runnerMinutes: 15, clerkMinutes: 10 };
+const strip = () => screen.getByRole("group", { name: "Jobs Klyro runs by itself" });
+/** What a screen reader says of the strip after its name. */
+const described = () => document.getElementById(strip().getAttribute("aria-describedby") ?? "")?.textContent;
+const buttonsIn = (element: HTMLElement) => within(element).getAllByRole("button").map((b) => b.textContent);
+const head = () => document.querySelector<HTMLElement>(".view-head")!;
+
+describe("the jobs' strip", () => {
+  it("stands after the head, which has Add a track alone, with its two buttons and how often Klyro does both", async () => {
+    await show({ ...view([track(1, {})]), jobs: often });
+    expect(buttonsIn(head())).toEqual(["Add a track"]);
+    expect(head().nextElementSibling).toBe(strip());
+    expect(buttonsIn(strip())).toEqual([...JOBS]);
+    expect(described()).toBe(HOW_OFTEN);
+    const add = button("Add a track");
+    expect(strip().contains(add)).toBe(false);
+    expect(add.compareDocumentPosition(button(JOBS[0])) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await answer({ ...view([track(1, {})]), jobs: { runnerMinutes: 60, clerkMinutes: 10 } });
+    await waitFor(() => expect(described()).toContain("starts ready tickets every 60 minutes,"));
+  });
+
+  it("names no number when the answer has none, or when there is no answer", async () => {
+    await show(view([track(1, {})]));
+    expect(described()).toBe(WITHOUT_NUMBERS);
+    expect(buttonsIn(strip())).toEqual([...JOBS]);
+    cleanup();
+    delete routes["GET /api/now"];
+    at("/board");
+    render(<App />);
+    expect(await screen.findByText("Could not load")).toBeTruthy();
+    expect(described()).toBe(WITHOUT_NUMBERS);
+    expect(buttonsIn(strip())).toEqual([...JOBS]);
+  });
+
+  it.each([false, true])("is not there, its sentence neither, where the owner cannot act (phone: %s)", async (phone) => {
+    stubWidth(phone);
+    routes["GET /api/now"] = { ...view([track(1, {}, { paused: true })]), jobs: often };
+    at("/board");
+    render(<ActionHost remote><Now /></ActionHost>);
+    await screen.findByRole("region", { name: "Board" });
+    expect(screen.queryByRole("group", { name: "Jobs Klyro runs by itself" })).toBeNull();
+    expect(document.body.textContent).not.toContain("By itself");
+    expect([...JOBS, "Add a track"].filter((name) => maybe(name) !== null)).toEqual([]);
+    expect(document.querySelector(".now-add")).toBeNull();
+  });
+
+  it.each(JOBS)("moves the focus from %s to the picker as the window gets narrow", async (name) => {
+    const setNarrow = stubWidth(false);
+    await show(view([track(1, {})]));
+    button(name).focus();
+    await act(async () => setNarrow(true));
+    expect(focused()).toBe(screen.getByRole("combobox", { name: "Track" }));
+  });
+});
+
 describe("the head", () => {
   it("adds a track from its dialog, with the typed text trimmed", async () => {
     routes["POST /api/tracks/add"] = { command: "klyro track add o/r#9", text: "Added." };
     await show(view([]));
     expect(screen.getByText("No tracks yet. Add a parent issue to run it as a track.")).toBeTruthy();
-    expect(["Run runner", "Run clerk", "Add a track"].map((name) => button(name).classList.contains("k-button-secondary"))).toEqual([true, true, true]);
+    expect([...JOBS, "Add a track"].map((name) => button(name).classList.contains("k-button-secondary"))).toEqual([true, true, true]);
     await press(button("Add a track"));
     const dialog = within(screen.getByRole("dialog", { name: "Add a track" }));
     const run = dialog.getByRole<HTMLButtonElement>("button", { name: "Add track" });
@@ -886,8 +946,12 @@ describe("the head", () => {
   it("shows a dry run of the clerk before it runs it", async () => {
     routes["POST /api/jobs/clerk"] = (body: { dryRun: boolean }) => ({ command: body.dryRun ? "klyro clerk --dry-run" : "klyro clerk", text: "Ran.", lines: [] });
     await show(view([]));
-    await press(button("Run clerk"));
-    await press(within(screen.getByRole("dialog", { name: "Run the clerk now" })).getByRole("button", { name: "Run clerk now" }));
+    await press(button(JOBS[1]));
+    const dialog = within(screen.getByRole("dialog", { name: "Check and merge pull requests now" }));
+    expect(dialog.getByText("First, what Klyro would do now (a dry run). Running it moves tickets, merges what is ready and writes events. Klyro calls this job the clerk.")).toBeTruthy();
+    expect(dialog.getByText("klyro clerk")).toBeTruthy();
+    expect(calls.filter((c) => c.path === "/api/jobs/clerk").map((c) => c.body)).toEqual([{ dryRun: true }]);
+    await press(dialog.getByRole("button", { name: "Do it now" }));
     expect(calls.filter((c) => c.path === "/api/jobs/clerk").map((c) => c.body)).toEqual([{ dryRun: true }, { dryRun: false }]);
   });
 
@@ -915,10 +979,13 @@ describe("on a phone", () => {
   });
 
   const manager = (n: number, extra: Partial<SessionRow> = {}): SessionRow => ({ name: `m-${n}`, role: "manager", ref: `O/R#${n}`, state: "running", startedAt: AT, attach: "a", ...extra });
-  const picker = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Track" });
-  const choices = () => [...picker().options].map((o) => o.textContent);
-  const pick = (ref: string) => act(async () => void fireEvent.change(picker(), { target: { value: ref } }));
-  const isNamed = (name = "Portal") => waitFor(() => expect(choices().some((c) => c?.startsWith(name))).toBe(true));
+  const picker = () => screen.getByRole("combobox", { name: "Track" });
+  const choices = () => optionsOf(picker()).map((o) => o.label);
+  const pick = async (ref: string) => {
+    choose(picker(), ref);
+    await act(async () => {});
+  };
+  const isNamed = (name = "Portal") => waitFor(() => expect(choices().some((c) => c.startsWith(name))).toBe(true));
   const open = async (now: NowView, address?: string) => {
     await show(now, address);
     if (now.tracks.length > 0) await isNamed();
@@ -927,7 +994,7 @@ describe("on a phone", () => {
   const part = (name: RegExp) => screen.getByRole("region", { name });
   const unread = () => [...document.querySelectorAll(".now-unread p")].map((p) => p.textContent);
   const lines = () => [...document.querySelectorAll(".now-aside > p")].map((p) => p.textContent);
-  const heads = ["Run runner", "Run clerk", "Add a track"];
+  const heads = [...JOBS, "Add a track"];
   const present = (names: readonly string[]) => names.filter((n) => maybe(n) !== null);
   const dialog = () => within(screen.getByRole("dialog"));
   const back = () => press(inItem().getByRole("button", { name: "Back" }));
@@ -1012,8 +1079,8 @@ describe("on a phone", () => {
       await show(view([track(1, { working: [card(2)] }), track(5, {}, { paused: true }), track(6, {})]));
       await isNamed();
       expect(choices()).toEqual(["All tracks", "Calm", "Portal (o/r#1)", "portal (o/r#5)"]);
-      expect(picker().value).toBe("");
-      expect(document.querySelector(".k-list-detail-list select, .k-list-detail-list button, .k-list-detail-list a")).toBe(picker());
+      expect(chosen(picker())).toBe("");
+      expect(document.querySelector(".k-list-detail-list .k-select, .k-list-detail-list button, .k-list-detail-list a")).toBe(picker());
       expect(state(2)).toBe("Building, Portal (o/r#1)");
       expect(lines()).toContain("portal (o/r#5): paused, no manager running");
     });
@@ -1026,7 +1093,7 @@ describe("on a phone", () => {
       expect(inPanel().getByRole("heading", { name: "T3" })).toBeTruthy();
       await back();
       await waitFor(() => expect(panel()).toBeNull());
-      expect(picker().value).toBe("o/r#5");
+      expect(chosen(picker())).toBe("o/r#5");
       expect(focused()).toBe(cardOf(3));
     });
 
@@ -1037,12 +1104,28 @@ describe("on a phone", () => {
       button("Pause").focus();
       await answer(view([track(1, {})]));
       await waitFor(() => expect(choices()).toEqual(["All tracks", "Portal"]));
-      expect(picker().value).toBe("");
+      expect(chosen(picker())).toBe("");
       expect(focused()).toBe(picker());
       await answer(both);
       await waitFor(() => expect(choices()).toHaveLength(3));
-      expect(picker().value).toBe("");
+      expect(chosen(picker())).toBe("");
     });
+  });
+
+  it("has under the stages the lines, the sentence, the two jobs and Add a track, with no track picked", async () => {
+    await open({ ...view([track(1, {}, { paused: true }), track(5, {})]), jobs: often });
+    const tracks = part(/^Tracks$/);
+    const parts = [...tracks.querySelectorAll("p, button")].map((e) => e.textContent);
+    expect(parts).toEqual(["Portal: paused, no manager running", "Calm: no manager running", HOW_OFTEN, ...heads]);
+    expect(buttonsIn(strip())).toEqual([...JOBS]);
+    expect(described()).toBe(HOW_OFTEN);
+    await pick("o/r#1");
+    expect(present(heads)).toEqual([]);
+    expect(document.body.textContent).not.toContain("By itself");
+    cleanup();
+    await open({ ...view([]), jobs: often });
+    expect(present(heads)).toEqual(["Add a track"]);
+    expect(document.body.textContent).not.toContain("By itself");
   });
 
   it("shows a ref on two tracks twice, and opens the pressed one on its own track", async () => {
@@ -1125,7 +1208,7 @@ describe("on a phone", () => {
 
     it.each([
       ["Start manager", false, {}, "Start manager", "klyro session start manager o/r#1", "/api/sessions/start", { role: "manager", issue: "o/r#1" }],
-      ["Stop manager", true, {}, "Stop", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
+      ["Stop manager", true, {}, "Stop session", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
       ["Pause", false, {}, "Pause", "klyro track set o/r#1 paused true", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "true" }],
       ["Resume", true, { paused: true }, "Resume", "klyro track set o/r#1 paused false", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "false" }],
       ["Rename", false, {}, "Rename", "klyro track name o/r#1 Portal", "/api/tracks/name", { issue: "o/r#1", name: "Portal" }],
@@ -1252,24 +1335,25 @@ describe("on a phone", () => {
       await press(button("3 more"));
       expect(focused()).toBe(button("Show fewer"));
       await answer(view([track(1, { ready: many(8) })]));
-      await waitFor(() => expect(picker().value).toBe(""));
+      await waitFor(() => expect(chosen(picker())).toBe(""));
       expect(focused()).toBe(button("3 more"));
     });
   });
 
   it("changes with the window's width, with the open ticket left open and the pick started again", async () => {
     await open(view([track(1, { ready: [card(2)] }), track(5, {})]));
-    expect(within(document.querySelector<HTMLElement>(".view-head")!).queryAllByRole("button")).toEqual([]);
+    expect(within(head()).queryAllByRole("button")).toEqual([]);
     await pick("o/r#1");
     await press(cardOf(2));
     await act(async () => setNarrow(false));
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(document.querySelectorAll(".now-board")).toHaveLength(2);
-    expect(within(document.querySelector<HTMLElement>(".view-head")!).getAllByRole("button").map((b) => b.textContent)).toEqual(heads);
+    expect(buttonsIn(head())).toEqual(["Add a track"]);
+    expect(buttonsIn(strip())).toEqual([...JOBS]);
     expect(inPanel().getByRole("heading", { name: "T2" })).toBeTruthy();
     await act(async () => setNarrow(true));
     expect(document.querySelector(".now-board")).toBeNull();
-    expect(picker().value).toBe("");
+    expect(chosen(picker())).toBe("");
     expect(inPanel().getByRole("heading", { name: "T2" })).toBeTruthy();
   });
 });

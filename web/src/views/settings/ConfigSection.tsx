@@ -1,10 +1,11 @@
-import { type ComponentType, type ReactNode, useMemo } from "react";
+import { type ComponentType, Fragment, type ReactNode, useMemo } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
-import { ErrorState, ListField, LoadingState } from "../../components";
+import { ListField, LoadingState } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
 import { LinearMappingRow } from "./LinearMapping";
+import { RepoCodeHostsRow } from "./RepoCodeHosts";
 import type { SettingResult } from "./bar-state";
 import { useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
@@ -43,15 +44,15 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
 /**
  * The rows of a section built on the config view, under their headings. A row
  * shows only what the server answered, never a default in place of a value the
- * page could not read. With `notices`, each group has its own notice of the
+ * page could not read; the page says above its tabs why it could not. With `notices`, each group has its own notice of the
  * rows that need a passkey, for a section where only some groups are built so.
- * `inPlace` gives what a group shows under its heading in place of its rows, by title.
+ * `inPlace` gives what a group shows under its heading in place of its rows, by title, and `before` what stands above a
+ * key's row, by key.
  */
-export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean; inPlace?: Readonly<Record<string, ReactNode>> }) {
+export function ConfigGroups({ groups, config, notices = false, inPlace = {}, before = {} }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean; inPlace?: Readonly<Record<string, ReactNode>>; before?: Readonly<Record<string, ReactNode>> }) {
   const { view, error, save } = config;
   return (
     <>
-      {error !== undefined && <ErrorState title="Could not load the settings" message={error} />}
       {view === undefined && error === undefined && <LoadingState />}
       {view !== undefined &&
         groups.map((group) => (
@@ -61,7 +62,12 @@ export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: 
             {inPlace[group.title] ??
               group.keys.map((key) => {
                 const field = view.fields.find((f) => f.key === key);
-                return field !== undefined && <ConfigFieldRow key={key} field={field} fields={view.fields} save={save} />;
+                return (
+                  <Fragment key={key}>
+                    {before[key]}
+                    {field !== undefined && <ConfigFieldRow field={field} fields={view.fields} save={save} />}
+                  </Fragment>
+                );
               })}
           </div>
         ))}
@@ -71,6 +77,8 @@ export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: 
 
 export interface RowProps {
   field: ConfigField;
+  /** Every field of the config view, for a row that depends on another setting. */
+  fields: readonly ConfigField[];
   /** The value in use and the default, as `klyro config set` takes them. */
   saved: string;
   fallback: string;
@@ -94,7 +102,7 @@ export function HowChanged({ setting, shown, fields }: { setting: string; shown:
 }
 
 /** The keys whose value has fields of its own. */
-const OWN_ROWS: Readonly<Record<string, ComponentType<RowProps>>> = { "providers.linear": LinearMappingRow };
+const OWN_ROWS: Readonly<Record<string, ComponentType<RowProps>>> = { "providers.linear": LinearMappingRow, "providers.repoCodeHosts": RepoCodeHostsRow };
 
 /** The row of one field of the config view: by its type or its key, or `as` another one; with no control where this page cannot change it. */
 export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"]; as?: ComponentType<RowProps> }) {
@@ -110,6 +118,7 @@ export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField
   return (
     <Row
       field={field}
+      fields={fields}
       saved={asText(field.value)}
       fallback={asText(field.default ?? field.value)}
       save={(value) => save(field, value)}
@@ -139,13 +148,6 @@ function valueText({ type, value }: ConfigField): string | readonly string[] {
     const items = parsed(value);
     if (!Array.isArray(items) || !items.every((item) => typeof item === "string")) return asText(value);
     return items.length > 0 ? items : "None";
-  }
-  if (type === "object") {
-    const map = parsed(value);
-    if (typeof map !== "object" || map === null || Array.isArray(map)) return asText(value);
-    const entries = Object.entries(map);
-    if (!entries.every(([, item]) => typeof item === "string")) return asText(value);
-    return entries.length > 0 ? entries.map(([name, item]) => `${name}: ${item}`) : "None";
   }
   return value === "null" ? "Not set" : asText(value);
 }

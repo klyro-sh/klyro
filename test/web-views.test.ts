@@ -7,6 +7,7 @@ import { buildProgram } from "../src/cli.js";
 import { gatesReader, parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { JOBS } from "../src/install.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
 import { type ClerkState, escalationsOf, managerKey, type MergeHolds, type StallEntry } from "../src/pipeline/state.js";
@@ -2475,6 +2476,22 @@ describe("GET /now/waiting: the count", () => {
     w.setNext(() => broken(3));
     await w.count();
     expect(w.reads()).toBe(2);
+  });
+
+  it("says how often the runner and the clerk run, and answers without it when the config cannot be read", async () => {
+    const clerkMinutes = (JOBS.find((j) => j.name === "clerk")?.intervalSeconds ?? 0) / 60;
+    expect(clerkMinutes).toBeGreaterThan(0);
+    expect((await (await world()).views.now()).jobs).toEqual({ runnerMinutes: 15, clerkMinutes });
+    const w = await world({ config: { runner: { intervalMinutes: 60 } } });
+    const read = await w.views.now();
+    expect(read.jobs).toEqual({ runnerMinutes: 60, clerkMinutes });
+    expect(nowSchema.parse(read)).toEqual(read);
+    const { waiting } = await w.views.waiting();
+    w.failConfig();
+    const unread = await w.views.now();
+    expect(unread).not.toHaveProperty("jobs");
+    expect(unread.tracks).toHaveLength(1);
+    expect(await w.views.waiting()).toMatchObject({ waiting });
   });
 
   it("does not keep the read a drop let go of, when it ends before the next count", async () => {

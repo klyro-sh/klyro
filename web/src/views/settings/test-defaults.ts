@@ -65,6 +65,7 @@ export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("sessions.sandbox.whenUnavailable", "enum", '"refuse"', { choices: ["refuse", "guard-only"] }),
   signed("sessions.sandbox.writable", "list", "[]"),
   signed("sessions.network.allow", "list", "[]"),
+  signed("sessions.network.egressProxy", "boolean", "false"),
   signed("runtimes.claude-code.command", "string", '"claude"'),
   signed("runtimes.claude-code.permissionMode", "enum", "null", { nullable: true, choices: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"] }),
   signed("runtimes.claude-code.plugin", "boolean", "true"),

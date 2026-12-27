@@ -13,6 +13,7 @@ import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.j
 import type { IdentityStore } from "../identity/store.js";
 import { type FindingStore, isClosed, type LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
+import type { LinearKey, LinearKeyChange } from "../linear/key.js";
 import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
@@ -57,7 +58,10 @@ import {
 import type { StallFix } from "../pipeline/state.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { findingRelated } from "./views.js";
+import type { ReadCache } from "../tracker/tracker.js";
+import { keptTicketTitles } from "../tracks/service.js";
+import type { LinearKeyView } from "./shared-linear-key.js";
+import { findingRelated, refKey, titleText } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
 export type InProcessAction = Exclude<HealthAction, "install" | "uninstall">;
@@ -88,9 +92,13 @@ export interface AdminDeps {
   /** Removes what a removed remote passkey leaves: the devices it signed in, the clients it approved and their app signing keys; the two stores say what remains when a step fails. */
   readonly identity: Pick<IdentityStore, "removeForCredential" | "clients" | "appKeys">;
   readonly enrollment: Pick<EnrollmentStore, "issue">;
+  /** The owner's Linear API key: the service behind `klyro linear key`. */
+  readonly linearKey: Pick<LinearKey, "view" | "set" | "remove">;
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
   readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
+  /** The kept reads of the tracks, for the titles of the tickets in the fix log. No GitHub call. */
+  readonly cache: Pick<ReadCache, "peek">;
   /** The repo memory `klyro recall` and `klyro forget` use. */
   readonly memory: Pick<MemoryStore, "facts" | "retire" | "rule">;
 }
@@ -147,29 +155,45 @@ export class AdminService {
   async health(refresh: boolean): Promise<HealthView> {
     const checks = await this.deps.health(refresh);
     const { registered } = await this.passkey();
-    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, fixes: await this.stallFixes() };
+    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, ...(await this.stallFixes()) };
   }
 
-  /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first; none when the file cannot be read. */
-  private async stallFixes(): Promise<StallFixRow[]> {
+  /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first, with the titles kept reads have; none, and `fixesUnread`, when the file is there and cannot be opened. */
+  private async stallFixes(): Promise<Pick<HealthView, "fixes" | "fixesUnread">> {
     let fixes: readonly StallFix[];
     try {
       ({ stallFixes: fixes } = await this.deps.clerkState());
     } catch {
-      return [];
+      return { fixes: [], fixesUnread: true };
     }
-    return fixes
-      .slice(-STALL_FIX_ROWS)
-      .reverse()
-      .map((f) => ({
+    // One read of a track for all its entries. A failed one costs the titles, never the checks.
+    const kept = new Map<string, Promise<ReadonlyMap<string, string>>>();
+    const titleOf = async (f: StallFix): Promise<string | undefined> => {
+      const track = refKey(f.track);
+      const ticket = f.ticket === undefined ? undefined : refKey(f.ticket);
+      if (track === undefined || ticket === undefined) return undefined;
+      const titles = kept.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(f.track)).catch(() => new Map<string, string>());
+      kept.set(track, titles);
+      return titleText((await titles).get(ticket));
+    };
+    const row = async (f: StallFix): Promise<StallFixRow> => {
+      const title = await titleOf(f);
+      return {
         at: new Date(f.at).toISOString(),
         session: f.session,
         track: f.track,
         ...(f.ticket !== undefined ? { ticket: f.ticket } : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...(f.pr !== undefined ? { pr: f.pr } : {}),
+        ...(f.head !== undefined ? { head: f.head } : {}),
         cause: f.cause,
+        action: f.action,
         what: f.what,
         outcome: f.outcome,
-      }));
+        ...(f.count !== undefined ? { count: f.count } : {}),
+      };
+    };
+    return { fixes: await Promise.all(fixes.slice(-STALL_FIX_ROWS).reverse().map(row)) };
   }
 
   /** Runs one Health action; a failure is reported in its lines, not thrown. */
@@ -516,6 +540,16 @@ export class AdminService {
     if (!state.enabled || state.origin === undefined) throw new Refusal("remote access is off; set it up first");
     const { code, expires } = await this.deps.enrollment.issue();
     return { code, expires: new Date(expires).toISOString(), url: `${state.origin}/inbox` };
+  }
+
+  /** Whether a usable Linear API key is set, the tracker and the registered Linear tracks; never the value. */
+  async linearKey(): Promise<LinearKeyView> {
+    return this.deps.linearKey.view();
+  }
+
+  /** Sets the Linear API key, or removes it without a value. */
+  async changeLinearKey(value: string | undefined, by: ChangeSource): Promise<LinearKeyChange> {
+    return value === undefined ? this.deps.linearKey.remove(by) : this.deps.linearKey.set(value, by);
   }
 
   async removeRemoteKey(id: string): Promise<string[]> {

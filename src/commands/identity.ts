@@ -7,7 +7,7 @@ import { Refusal } from "../refusal.js";
 import { refuseUnlessOwnerTypes } from "../owner-only.js";
 import { safeText } from "../text.js";
 import { clientKind } from "../web/shared.js";
-import type { CommandIo } from "./tracks.js";
+import type { CommandIo } from "./io.js";
 
 const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
 

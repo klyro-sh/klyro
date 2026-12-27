@@ -10,6 +10,7 @@ import { findingsFile, FindingStore } from "../src/findings.js";
 import { janitorStatusLines } from "../src/commands/janitor.js";
 import { cleanEndedSession, formatBytes, formatJanitorReport, Janitor, type JanitorDeps, readJanitorState, trackClosures, withoutFinishedRebases } from "../src/janitor/janitor.js";
 import { emptyState } from "../src/pipeline/state.js";
+import { egressFile } from "../src/egress/session-file.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { cloneProblem, driverOff, guardRepo, SAFE_GIT_CONFIG, safeGitEnv } from "../src/sessions/safe-git.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
@@ -595,10 +596,11 @@ describe("Janitor: session files", () => {
       await mkdir(join(stateDir, "sessions", n), { recursive: true });
       await mkdir(join(stateDir, "sent"), { recursive: true });
       await writeFile(sentFile(stateDir, n), "x\n");
+      await writeFile(egressFile(stateDir, n), "{}");
     }
     const report = await janitor.sweep();
     expect(report.counts.sessionFiles).toBe(2);
-    expect(await exists(join(stateDir, "sessions", kept.name))).toBe(true);
+    expect(await exists(egressFile(stateDir, kept.name))).toBe(true);
     expect(await exists(sentFile(stateDir, kept.name))).toBe(true);
     expect(await exists(join(stateDir, "sessions", "klyro-worker-o-r-2-abcdef"))).toBe(false);
     expect(await exists(sentFile(stateDir, "klyro-worker-o-r-2-abcdef"))).toBe(false);

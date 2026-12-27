@@ -10,6 +10,7 @@ import { App, isRemote, viewFor } from "./App";
 import { Now } from "./views/Now";
 import { CHOICES, SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
+import { choose, chosen, optionsOf } from "./test-select";
 import { barButton, barCommand, barLine, flipKey, flipLabel, saveKey, saveLabel } from "./views/settings/test-bar";
 
 // xterm.js needs a real browser's layout; which terminal the Sessions page picks is what is tested here.
@@ -274,7 +275,7 @@ describe("over Tailscale with remote.full", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Parser Ready" }));
       const panel = within(screen.getByRole("complementary", { name: "Parser" }));
       return {
-        buttons: ["Run runner", "Run clerk", "Add a track", "Options for o/r#1"].map((name) => screen.queryByRole("button", { name }) !== null),
+        buttons: ["Start ready tickets", "Check and merge pull requests", "Add a track", "Options for o/r#1"].map((name) => screen.queryByRole("button", { name }) !== null),
         panel: ["Change", "Start worker"].map((name) => panel.queryByRole("button", { name }) !== null),
       };
     };
@@ -312,8 +313,8 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/sessions"] = sessions;
     render(<App remote />);
     fireEvent.click(await screen.findByRole("button", { name: "o/r#2 Running" }));
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Find" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop session" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Search terminal" })).toBeTruthy();
     expect((await screen.findByTestId("terminal")).textContent).toBe("klyro-worker-x live");
     expect(screen.queryByLabelText("Screen of o/r#2")).toBeNull();
     cleanup();
@@ -324,7 +325,7 @@ describe("over Tailscale with remote.full", () => {
     fireEvent.click(await screen.findByRole("button", { name: "o/r#2 Running" }));
     expect(await screen.findByLabelText("Screen of o/r#2")).toBeTruthy();
     expect(screen.queryByTestId("terminal")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop session" })).toBeNull();
   });
 
   it("loads the Sessions page, and leaves it, as a page with full on", async () => {
@@ -464,7 +465,8 @@ describe("over Tailscale with remote.full", () => {
       const theme = await screen.findByRole("combobox", { name: "Theme" });
       const field = screen.getByLabelText("Most workers at once");
       expect(theme.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      await act(async () => fireEvent.change(theme, { target: { value: "dark" } }));
+      choose(theme, "dark");
+      await act(async () => {});
       expect(document.documentElement.dataset.theme).toBe("dark");
       expect(calls.some((c) => c.path === "/api/sign/challenge")).toBe(false);
       expect(calls.some((c) => c.body !== undefined)).toBe(false);
@@ -668,7 +670,7 @@ describe("Settings", () => {
     await saveLabel("Worker model");
     expect(await screen.findByText(/^Ran:/, { selector: "p.status" })).toBeTruthy();
     expect(model.value).toBe("claude-sonnet-5-5");
-    expect((screen.getByLabelText("Worker effort") as HTMLSelectElement).value).toBe("low");
+    expect(chosen(screen.getByLabelText("Worker effort"))).toBe("low");
   });
 
   it("sets the worker's model and effort for small tickets in the worker's card only", async () => {
@@ -690,9 +692,9 @@ describe("Settings", () => {
     await saveLabel("Small-ticket worker model");
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "haiku" });
 
-    const effort = screen.getByLabelText("Small-ticket worker effort") as HTMLSelectElement;
-    expect(effort.options[0]?.textContent).toBe("The worker's");
-    fireEvent.change(effort, { target: { value: "low" } });
+    const effort = screen.getByLabelText("Small-ticket worker effort");
+    expect(optionsOf(effort)[0]?.label).toBe("The worker's");
+    choose(effort, "low");
     await saveLabel("Small-ticket worker effort");
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "low" });
   });
@@ -709,8 +711,8 @@ describe("Settings", () => {
     fireEvent.change(model, { target: { value: "" } });
     await saveLabel("Small-ticket worker model");
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "null" });
-    const effort = screen.getByLabelText("Small-ticket worker effort") as HTMLSelectElement;
-    fireEvent.change(effort, { target: { value: "" } });
+    const effort = screen.getByLabelText("Small-ticket worker effort");
+    choose(effort, "");
     await saveLabel("Small-ticket worker effort");
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "null" });
   });
@@ -722,12 +724,12 @@ describe("Settings", () => {
     render(<App />);
     const compact = (await screen.findByLabelText("Manager auto-compact point")) as HTMLInputElement;
     expect(compact.value).toBe("50");
-    const remote = screen.getByLabelText("Worker Remote Control") as HTMLSelectElement;
-    expect(remote.selectedOptions[0]?.textContent).toBe("Off");
+    const remote = screen.getByLabelText("Worker Remote Control");
+    expect(optionsOf(remote).find((o) => o.value === chosen(remote))?.label).toBe("Off");
     const triage = screen.getByLabelText("Triage auto-compact point") as HTMLInputElement;
     expect(triage.value).toBe("");
     expect(triage.placeholder).toBe("claude-code's default");
-    fireEvent.change(remote, { target: { value: "owner" } });
+    choose(remote, "owner");
     expect(barCommand()).toBe("klyro config set sessions.worker.remoteControl owner");
     fireEvent.change(compact, { target: { value: "60" } });
     expect(barCommand()).toBe("klyro config set sessions.manager.autoCompactPercent 60");
@@ -742,7 +744,7 @@ describe("Settings", () => {
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = rolesView;
     render(<App />);
-    const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+    const texts = (select: HTMLElement) => optionsOf(select).map((o) => o.label);
     await screen.findByLabelText("Manager effort");
     for (const [label, fallback] of [
       ["Manager", "claude-code's default"],
@@ -762,9 +764,9 @@ describe("Settings", () => {
     const worker = { ...settingsView.settings.worker, effort: null, choices };
     routes["GET /api/settings"] = { ...settingsView, settings: { ...settingsView.settings, worker } };
     render(<App />);
-    const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+    const texts = (select: HTMLElement) => optionsOf(select).map((o) => o.label);
     const model = await screen.findByLabelText("Worker model");
-    expect(model.tagName).toBe("SELECT");
+    expect(model.matches(".k-select")).toBe(true);
     expect(texts(model)).toEqual(["fake's default", "m1"]);
     expect(texts(screen.getByLabelText("Worker effort"))).toEqual(["fake's default", "fast"]);
     expect(texts(screen.getByLabelText("Small-ticket worker model"))).toEqual(["The worker's", "m1"]);
@@ -876,7 +878,7 @@ describe("Settings roles", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
     const model = await screen.findByLabelText("klyro-lookup Model");
-    fireEvent.change(model, { target: { value: "sonnet" } });
+    choose(model, "sonnet");
     expect(barCommand()).toBe("klyro role set klyro-lookup model sonnet");
     await saveLabel("klyro-lookup Model");
     expect(calls.find((c) => c.path === "/api/roles" && c.body !== undefined)?.body).toEqual({ kind: "set", role: "klyro-lookup", key: "model", value: "sonnet" });
@@ -893,7 +895,7 @@ describe("Settings roles", () => {
 
 describe("Settings roles: runtimes", () => {
   const twoRuntimes: SettingsView = { ...settingsView, settings: { ...settingsView.settings, runtimes: { ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], roleIds: { manager: ["claude-code", "second"], worker: ["claude-code", "second"], triage: ["claude-code", "second"] }, helperIds: ["claude-code", "second"], default: "claude-code", blindPick: null } } };
-  const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+  const texts = (select: HTMLElement) => optionsOf(select).map((o) => o.label);
   const adminCalls = () => calls.filter((c) => c.path.startsWith("/api/admin/") && c.body !== undefined);
   let get: ReturnType<typeof vi.fn>;
 
@@ -915,7 +917,7 @@ describe("Settings roles: runtimes", () => {
     render(<App />);
     const manager = await screen.findByLabelText("Manager runtime");
     expect(texts(manager)).toEqual(["Default (claude-code)", "claude-code", "second"]);
-    expect((manager as HTMLSelectElement).value).toBe("");
+    expect(chosen(manager)).toBe("");
     expect(texts(screen.getByLabelText("Triage runtime"))[0]).toBe("The manager's (claude-code)");
     expect(texts(screen.getByLabelText("Blind pick runtime"))[0]).toBe("Default (claude-code)");
     const summary = (manager.closest("details") as HTMLElement).querySelector("summary") as HTMLElement;
@@ -943,7 +945,7 @@ describe("Settings roles: runtimes", () => {
     vi.stubGlobal("confirm", confirm);
     render(<App />);
     const manager = await screen.findByLabelText("Manager runtime");
-    fireEvent.change(manager, { target: { value: "second" } });
+    choose(manager, "second");
     expect(barCommand()).toBe("klyro config set sessions.manager.runtime second");
     await saveKey("sessions.manager.runtime");
     expect(await screen.findByText("Ran: klyro config set sessions.manager.runtime second", { selector: "p.status" })).toBeTruthy();
@@ -960,7 +962,7 @@ describe("Settings roles: runtimes", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
     const manager = await screen.findByLabelText("Manager runtime");
-    fireEvent.change(manager, { target: { value: "second" } });
+    choose(manager, "second");
     const save = barButton("Save");
     await act(async () => fireEvent.click(save));
     expect(save.disabled).toBe(true);
@@ -975,7 +977,7 @@ describe("Settings roles: runtimes", () => {
     vi.stubGlobal("confirm", confirm);
     render(<App />);
     const manager = await screen.findByLabelText("Manager runtime");
-    fireEvent.change(manager, { target: { value: "second" } });
+    choose(manager, "second");
     await saveKey("sessions.manager.runtime");
     expect(confirm).toHaveBeenCalledWith(SETTINGS_HELP["sessions.manager.runtime"]?.confirm?.text);
     expect(adminCalls()).toEqual([]);
@@ -986,9 +988,9 @@ describe("Settings roles: runtimes", () => {
     routes["POST /api/admin/config"] = { command: "klyro config set sessions.worker.runtime null", config: {} };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
-    const worker = (await screen.findByLabelText("Worker runtime")) as HTMLSelectElement;
-    expect(worker.value).toBe("second");
-    fireEvent.change(worker, { target: { value: "" } });
+    const worker = await screen.findByLabelText("Worker runtime");
+    expect(chosen(worker)).toBe("second");
+    choose(worker, "");
     await saveKey("sessions.worker.runtime");
     expect(await screen.findByText("Ran: klyro config set sessions.worker.runtime null", { selector: "p.status" })).toBeTruthy();
     const [sign, config] = adminCalls();
@@ -1000,11 +1002,11 @@ describe("Settings roles: runtimes", () => {
     routes["POST /api/admin/config"] = fail(400, "second refuses the manager's model");
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
-    const manager = (await screen.findByLabelText("Manager runtime")) as HTMLSelectElement;
-    fireEvent.change(manager, { target: { value: "second" } });
+    const manager = await screen.findByLabelText("Manager runtime");
+    choose(manager, "second");
     await saveKey("sessions.manager.runtime");
     expect(await screen.findByText("Not changed: second refuses the manager's model", { selector: "p.status" })).toBeTruthy();
-    expect(manager.value).toBe("second");
+    expect(chosen(manager)).toBe("second");
   });
 
   it("posts nothing before a passkey exists", async () => {
@@ -1012,7 +1014,7 @@ describe("Settings roles: runtimes", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
     const manager = await screen.findByLabelText("Manager runtime");
-    fireEvent.change(manager, { target: { value: "second" } });
+    choose(manager, "second");
     await saveKey("sessions.manager.runtime");
     expect(await screen.findByText(/^Not changed: sessions\.manager\.runtime needs your passkey/, { selector: "p.status" })).toBeTruthy();
     expect(adminCalls()).toEqual([]);
@@ -1023,7 +1025,7 @@ describe("Settings roles: runtimes", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
     const blind = await screen.findByLabelText("Blind pick runtime");
-    fireEvent.change(blind, { target: { value: "second" } });
+    choose(blind, "second");
     await saveKey("inbox.blindPickRuntime");
     expect(await screen.findByText("Ran: klyro config set inbox.blindPickRuntime second", { selector: "p.status" })).toBeTruthy();
     expect(adminCalls().at(-1)?.body).toMatchObject({ key: "inbox.blindPickRuntime", value: "second" });
@@ -1046,8 +1048,8 @@ describe("Settings roles: runtimes", () => {
     const serve = (role: RoleView, passkey = true) => (routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles, role], passkey });
     const cardOf = (control: HTMLElement) => control.closest(".setting-role") as HTMLElement;
     const says = (control: HTMLElement) => cardOf(control).querySelector("summary .muted")?.textContent;
-    const runtimeSelect = async () => (await screen.findByLabelText("Code reviewer runtime")) as HTMLSelectElement;
-    const model = () => screen.getByLabelText("klyro-code-reviewer Model") as HTMLInputElement | HTMLSelectElement;
+    const runtimeSelect = () => screen.findByLabelText("Code reviewer runtime");
+    const model = () => screen.getByLabelText("klyro-code-reviewer Model") as HTMLInputElement;
 
     beforeEach(() => {
       vi.stubGlobal("confirm", vi.fn(() => true));
@@ -1059,7 +1061,7 @@ describe("Settings roles: runtimes", () => {
       render(<App />);
       const select = await runtimeSelect();
       expect(texts(select)).toEqual(["In the session that calls it", "claude-code", "second"]);
-      expect(select.value).toBe("");
+      expect(chosen(select)).toBe("");
       expect(says(select)).toBe("opus");
       const lookup = cardOf(screen.getByLabelText("klyro-lookup Model"));
       expect(lookup.querySelector('[data-setting^="sessions.agentRuntimes."]')).toBeNull();
@@ -1069,7 +1071,7 @@ describe("Settings roles: runtimes", () => {
       routes["POST /api/admin/config"] = { command: `klyro config set ${KEY} second`, config: {} };
       render(<App />);
       const select = await runtimeSelect();
-      fireEvent.change(select, { target: { value: "second" } });
+      choose(select, "second");
       await saveKey(KEY);
       expect(await screen.findByText(`Ran: klyro config set ${KEY} second`, { selector: "p.status" })).toBeTruthy();
       expect(window.confirm).toHaveBeenCalledWith(SETTINGS_HELP[KEY]?.confirm?.text);
@@ -1084,8 +1086,8 @@ describe("Settings roles: runtimes", () => {
       routes["POST /api/admin/config"] = { command: `klyro config set ${KEY} null`, config: {} };
       render(<App />);
       const select = await runtimeSelect();
-      expect([select.value, says(select)]).toEqual(["second", "second, opus"]);
-      fireEvent.change(select, { target: { value: "" } });
+      expect([chosen(select), says(select)]).toEqual(["second", "second, opus"]);
+      choose(select, "");
       await saveKey(KEY);
       expect(adminCalls().map((c) => c.body)).toEqual([{ action: { kind: "config", key: KEY, value: "null" } }, { key: KEY, value: "null", assertion: { id: "cred" } }]);
     });
@@ -1094,7 +1096,7 @@ describe("Settings roles: runtimes", () => {
       serve(reviewer(), false);
       render(<App />);
       const select = await runtimeSelect();
-      fireEvent.change(select, { target: { value: "second" } });
+      choose(select, "second");
       await saveKey(KEY);
       expect(await screen.findByText(/^Not changed: sessions\.agentRuntimes\.klyro-code-reviewer needs your passkey/, { selector: "p.status" })).toBeTruthy();
       expect(adminCalls()).toEqual([]);
@@ -1105,10 +1107,10 @@ describe("Settings roles: runtimes", () => {
       routes["POST /api/admin/config"] = fail(400, "second does not have this helper's model");
       render(<App />);
       const select = await runtimeSelect();
-      fireEvent.change(select, { target: { value: "second" } });
+      choose(select, "second");
       await saveKey(KEY);
       expect(await screen.findByText("Not changed: second does not have this helper's model", { selector: "p.status" })).toBeTruthy();
-      expect(select.value).toBe("second");
+      expect(chosen(select)).toBe("second");
       expect(says(select)).toBe("claude-code, opus");
     });
 
@@ -1136,7 +1138,7 @@ describe("Settings roles: runtimes", () => {
       };
       render(<App />);
       await runtimeSelect();
-      expect([model().tagName, model().value, (model() as HTMLInputElement).placeholder]).toEqual(["INPUT", "", "As shipped (opus)"]);
+      expect([model().tagName, model().value, model().placeholder]).toEqual(["INPUT", "", "As shipped (opus)"]);
       fireEvent.change(model(), { target: { value: "vendor-model-5" } });
       await saveKey("sessions.agents", "klyro-code-reviewer");
       expect(await screen.findByText("Ran: klyro role set klyro-code-reviewer model vendor-model-5", { selector: "p.status" })).toBeTruthy();
@@ -1499,25 +1501,30 @@ describe("Health", () => {
     routes["GET /api/health"] = {
       ...health,
       fixes: [
-        { at: at2, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding", what: "<img src=x onerror=1>", outcome: "pending" },
-        { at: at2, session: "klyro-worker-o-r-3", track: "o/r#1", cause: "unsent-prompt", what: "told the manager", outcome: "not-cleared" },
+        { at: at2, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding", action: "message", what: "<img src=x onerror=1>", outcome: "pending" },
+        { at: at2, session: "klyro-worker-o-r-3", track: "o/r#1", cause: "unsent-prompt", action: "report", what: "told the manager", outcome: "reported" },
       ],
     } satisfies HealthView;
     routes["GET /api/health/jobs"] = {};
     const { container } = render(<App />);
     expect(await screen.findByRole("heading", { name: "Automatic fixes" })).toBeTruthy();
-    expect(screen.getByText("5 minutes ago klyro-worker-o-r-2 (o/r#2) review-finding: <img src=x onerror=1>; waiting to see if it clears")).toBeTruthy();
-    expect(screen.getByText(/klyro-worker-o-r-3 \(o\/r#1\) unsent-prompt: told the manager; did not clear; raised to you/)).toBeTruthy();
+    expect(screen.getByText("2 in the last day: 1 waiting, 1 told to a manager.")).toBeTruthy();
+    const lines = [...container.querySelectorAll(".health-fix summary")].map((s) => s.textContent);
+    expect(lines).toEqual([
+      "Waitingo/r#2 The worker had not acted on the review of its pull request, so Klyro sent it a message. 5 minutes ago",
+      "Manager toldo/r#1 A line was typed to the session and not sent, so Klyro told its manager. 5 minutes ago",
+    ]);
+    expect(screen.getByText(/: <img src=x onerror=1>$/)).toBeTruthy();
     expect(container.querySelector('img[src="x"], img[onerror]')).toBeNull();
   });
 
-  it("says there are no automatic fixes yet", async () => {
+  it("says when Klyro made no automatic fix", async () => {
     at("/system?tab=health");
     routes["GET /api/health"] = health;
     routes["GET /api/health/jobs"] = {};
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Automatic fixes" })).toBeTruthy();
-    expect(screen.getByText("No automatic fixes yet.")).toBeTruthy();
+    expect(screen.getByText("Klyro made no automatic fix in the last 7 days.")).toBeTruthy();
   });
 
   it("links a check's fix to the section of Settings that does it", async () => {

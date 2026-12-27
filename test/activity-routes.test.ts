@@ -65,6 +65,10 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
+  postLinearKey: [
+    { body: { action: "linear-key-set", value: M, assertion: ASSERTION }, subject: "linear-key-set" },
+    { body: { action: "linear-key-remove", assertion: ASSERTION }, subject: "linear-key-remove" },
+  ],
 };
 
 /** The names of an answer's own fields, in each of its shapes. */

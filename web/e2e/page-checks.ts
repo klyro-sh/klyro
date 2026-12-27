@@ -102,7 +102,7 @@ export function clipped(): Problem[] {
 }
 
 /** `overlap`: two visible interactive elements whose boxes cross by more than 1px on both axes, where neither holds the other. */
-export function overlap(): Problem[] {
+export function overlap(within = "body"): Problem[] {
   const name = (el: Element): string => {
     if (el.id !== "") return `#${el.id}`;
     const classes = [...el.classList].map((c) => `.${c}`).join("");
@@ -110,7 +110,8 @@ export function overlap(): Problem[] {
     return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
   };
   const items: Array<{ el: Element; r: DOMRect }> = [];
-  for (const el of document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')) {
+  for (const el of document.querySelectorAll('a[href], button, input, .k-select, textarea, [tabindex]:not([tabindex="-1"])')) {
+    if (el.closest(within) === null) continue;
     const style = getComputedStyle(el);
     const r = el.getBoundingClientRect();
     if (style.visibility === "hidden" || style.display === "none" || r.width === 0 || r.height === 0) continue;
@@ -264,18 +265,21 @@ export function controlHeights(): ControlHeight[] {
     if (el.matches(".k-toggle")) return "toggle";
     if (el.matches('input[type="checkbox"]')) return "checkbox";
     if (el.matches('input[type="radio"]')) return "radio";
+    // Before the buttons: a dropdown is as high as a field, whatever element it is.
+    if (el.matches(".k-select")) return "field";
     if (el.matches(".k-icon-button-sm")) return "icon-button-sm";
     if (el.matches(".k-icon-button")) return "icon-button";
     // A text button keeps the full height when small.
     if (el.matches(".k-button-text, .k-button-text-danger")) return "button";
+    // On a phone settings.css makes the buttons of a setting's list as high as any other button.
+    if (innerWidth <= 720 && el.matches(".setting-row .k-list-item .k-button")) return "button";
     if (el.matches(".k-button-sm")) return "small-button";
     if (el.matches("button")) return "button";
-    if (el.matches("select")) return "field";
     // The one-line text types; another input, such as a range or a file, is no text field and is not measured.
     return el instanceof HTMLInputElement && ["text", "search", "email", "password", "tel", "url", "number", "date", "time"].includes(el.type) ? "field" : undefined;
   };
   const out: ControlHeight[] = [];
-  for (const el of document.querySelectorAll("button, input, select, .k-link-row")) {
+  for (const el of document.querySelectorAll("button, input, .k-select, .k-link-row")) {
     const kind = kindOf(el);
     const r = el.getBoundingClientRect();
     if (kind === undefined || r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === "hidden") continue;
@@ -311,7 +315,7 @@ export function lowTargets(least: number): Problem[] {
   };
   const out: Problem[] = [];
   let inMain = 0;
-  for (const el of document.querySelectorAll('button, summary, select, textarea, input, a[href], [role="button"], [role="tab"], [role="menuitem"]')) {
+  for (const el of document.querySelectorAll('button, summary, .k-select, textarea, input, a[href], [role="button"], [role="tab"], [role="menuitem"]')) {
     const own = el.getBoundingClientRect();
     if (own.width <= 1 || own.height <= 1 || getComputedStyle(el).visibility === "hidden" || !el.checkVisibility()) continue;
     if (el.closest("[hidden], [inert], .terminal-screen") !== null) continue;
@@ -325,7 +329,7 @@ export function lowTargets(least: number): Problem[] {
   return out;
 }
 
-/** `field-text`: a select, a textarea or an input that takes text, whose text is under `least` px: iOS zooms into it. */
+/** `field-text`: a dropdown, a textarea or an input that takes text, whose text is under `least` px: iOS zooms into it. */
 export function smallFieldText(least: number): Problem[] {
   const name = (el: Element): string => {
     if (el.id !== "") return `#${el.id}`;
@@ -333,7 +337,7 @@ export function smallFieldText(least: number): Problem[] {
     return `${el.tagName.toLowerCase()}${classes}`;
   };
   const out: Problem[] = [];
-  for (const el of document.querySelectorAll("select, textarea, input")) {
+  for (const el of document.querySelectorAll(".k-select, textarea, input")) {
     if (el instanceof HTMLInputElement && ["checkbox", "radio", "range", "file", "color", "button", "submit", "reset", "image", "hidden"].includes(el.type)) continue;
     const box = el.getBoundingClientRect();
     const style = getComputedStyle(el);
@@ -354,6 +358,20 @@ export function stuckSideways(selector: string): Problem[] {
   const moved = box.scrollLeft > before;
   box.scrollLeft = before;
   return moved ? [] : [{ selector, detail: `does not scroll sideways: scrollWidth ${box.scrollWidth}, clientWidth ${box.clientWidth}` }];
+}
+
+/** `session-open`: the open session's title and its buttons do not share one line, or the buttons take more than one. */
+export function sessionHeadLine(): Problem[] {
+  const selector = ".session-tools";
+  const tools = document.querySelector(selector)?.getBoundingClientRect();
+  const text = document.querySelector(".session-head-text")?.getBoundingClientRect();
+  const tops = [...document.querySelectorAll(`${selector} a, ${selector} button`)].map((el) => el.getBoundingClientRect().top);
+  if (tools === undefined || text === undefined || tops.length === 0) return [{ selector, detail: "missing" }];
+  const out: Problem[] = [];
+  if (tools.top >= text.bottom) out.push({ selector, detail: `starts at ${tools.top}px, under the title, which ends at ${text.bottom}px` });
+  const apart = Math.max(...tops) - Math.min(...tops);
+  if (apart > 1) out.push({ selector, detail: `its controls stand ${apart}px apart, not on one line` });
+  return out;
 }
 
 /** `field-text`: the field `selector` finds, which `smallFieldText` leaves out as it stands out of sight, has text under `least` px, or is not there. */
@@ -390,7 +408,7 @@ export function controlBeside(key: string): Problem[] {
   const row = document.querySelector(selector);
   const name = row?.querySelector(".setting-name")?.getBoundingClientRect();
   const text = row?.querySelector(".setting-text")?.getBoundingClientRect();
-  const control = row?.querySelector(".setting-control input, .setting-control select")?.getBoundingClientRect();
+  const control = row?.querySelector(".setting-control input, .setting-control .k-select")?.getBoundingClientRect();
   if (name === undefined || text === undefined || control === undefined || control.width === 0) return [{ selector, detail: "shows no name or no control" }];
   if (control.left >= name.right && control.left >= text.right && control.top < text.bottom && control.bottom > text.top) return [];
   return [{ selector, detail: `the control at ${Math.round(control.left)},${Math.round(control.top)} is not at the right of the text, which ends at ${Math.round(text.right)},${Math.round(text.bottom)}` }];
@@ -456,20 +474,29 @@ export function boardColumns({ blockSelector }: BoardTools): Problem[] {
   });
 }
 
+/** How `trackBlocks` finds a page's tracks: the selector of a block, and in it that of the track's name. */
+export interface TrackBlocks {
+  readonly tools: BoardTools;
+  readonly block: string;
+  readonly name: string;
+  readonly count: number;
+}
+
 /**
- * `board-open`: there are not `count` tracks, one is no block (`--panel`, a 1px `--line` on four sides, `--radius`),
- * two do not stand `--space-7` apart, there is space before the first or after the last, or a track's name is not the
- * largest text in its block.
+ * `board-open`, `session-list`: there are not `count` tracks, one is no block (`--panel`, a 1px `--line` on four sides,
+ * `--radius`), two do not stand `--space-7` apart, there is space before the first or after the last, or a track's name
+ * is not the largest text in its block.
  */
-export function boardBlocks({ tools: { blockSelector, colour, edge }, count }: { readonly tools: BoardTools; readonly count: number }): Problem[] {
-  const blocks = [...document.querySelectorAll(".now-board")];
-  if (blocks.length !== count) return [{ selector: ".now-board", detail: `${blocks.length} tracks, not ${count}` }];
+export function trackBlocks({ tools: { colour, edge }, block: blocksOf, name: nameOf, count }: TrackBlocks): Problem[] {
+  const blocks = [...document.querySelectorAll(blocksOf)];
+  if (blocks.length !== count) return [{ selector: blocksOf, detail: `${blocks.length} tracks, not ${count}` }];
   const root = getComputedStyle(document.documentElement);
   const px = (token: string) => Number.parseFloat(root.getPropertyValue(token));
   const [panel, line] = [colour("--panel"), colour("--line")];
   const out: Problem[] = [];
   blocks.forEach((block, i) => {
-    const selector = blockSelector(block);
+    const name = block.querySelector(nameOf);
+    const selector = `${blocksOf} "${(name?.textContent ?? "").trim()}"`;
     const add = (detail: string) => void out.push({ selector, detail });
     const style = getComputedStyle(block);
     if (style.backgroundColor !== panel) add(`background ${style.backgroundColor}, not --panel (${panel})`);
@@ -489,7 +516,6 @@ export function boardBlocks({ tools: { blockSelector, colour, edge }, count }: {
     if (i === 0 && list !== undefined && Math.abs(box.top - list.top) > 0.5) add(`${box.top - list.top}px before the first track`);
     if (next === undefined && list !== undefined && Math.abs(list.bottom - box.bottom) > 0.5) add(`${list.bottom - box.bottom}px after the last track`);
 
-    const name = block.querySelector("h2 a");
     const size = name === null ? 0 : Number.parseFloat(getComputedStyle(name).fontSize);
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
@@ -503,16 +529,123 @@ export function boardBlocks({ tools: { blockSelector, colour, edge }, count }: {
   return out;
 }
 
-/** `board-open`: a button of the page's head stands less than `space` px above the first track's block. */
+/** `session-list`: a group of the Sessions list has no heading, or its heading no 1px `--line` under it. */
+export function sessionHeadings({ colour, edge }: BoardTools): Problem[] {
+  const line = `1px solid ${colour("--line")}`;
+  const groups = [...document.querySelectorAll(".session-group")];
+  if (groups.length === 0) return [{ selector: ".session-group", detail: "missing" }];
+  return groups.flatMap((group) => {
+    const heading = group.querySelector("h2");
+    if (heading === null) return [{ selector: ".session-group", detail: "has no heading" }];
+    const found = edge(heading, "bottom");
+    return found === line ? [] : [{ selector: `.session-group "${(heading.textContent ?? "").trim()}"`, detail: `${found} under its heading, not ${line} (--line)` }];
+  });
+}
+
+/**
+ * `session-list`: scrolls until the first row of a group with three rows or more has left the window. Its heading is then
+ * not at the window's top, not on `--panel`, not as wide as the block's inside, or a row shows in the heading's box.
+ */
+export function stuckHeading({ colour, edge }: BoardTools): Problem[] {
+  const group = [...document.querySelectorAll(".session-group")].find((g) => g.querySelectorAll(".k-row").length >= 3);
+  const heading = group?.querySelector("h2");
+  const first = group?.querySelector(".k-row");
+  if (group === undefined || !heading || !first) return [{ selector: ".session-group", detail: "none has a heading and three rows" }];
+  scrollBy(0, first.getBoundingClientRect().bottom + 1);
+  const selector = `.session-group "${(heading.textContent ?? "").trim()}"`;
+  const out: Problem[] = [];
+  const add = (detail: string) => void out.push({ selector, detail });
+  const { bottom } = first.getBoundingClientRect();
+  if (bottom > 0) add(`its first row still ends at ${bottom}px, inside the window`);
+  const box = heading.getBoundingClientRect();
+  if (Math.abs(box.top) > 0.5) add(`its heading is at ${box.top}px, not at the window's top`);
+  const background = getComputedStyle(heading).backgroundColor;
+  if (background !== colour("--panel")) add(`its heading's background is ${background}, not --panel (${colour("--panel")})`);
+  const block = group.getBoundingClientRect();
+  const [left, right] = [block.left + Number.parseFloat(edge(group, "left")), block.right - Number.parseFloat(edge(group, "right"))];
+  if (Math.abs(box.left - left) > 0.5 || Math.abs(box.right - right) > 0.5) add(`its heading goes from ${box.left} to ${box.right}px, not from ${left} to ${right}px`);
+  for (const y of [box.top + 1, (box.top + box.bottom) / 2, box.bottom - 1]) {
+    for (let x = box.left + 1; x < box.right; x += 8) {
+      const row = document.elementFromPoint(x, y)?.closest(".k-row");
+      if (!row) continue;
+      add(`the row "${(row.textContent ?? "").trim().slice(0, 40)}" shows in its heading at ${x},${y}`);
+      return out;
+    }
+  }
+  return out;
+}
+
+/** `session-list`: the row at `index` among all of the list's does not have the focus, or it or its 4px of focus outline is under its group's heading. */
+export function rowUnderHeading(index: number): Problem[] {
+  const row = document.querySelectorAll(".session-group .k-row")[index];
+  const heading = row?.closest(".session-group")?.querySelector("h2");
+  if (row === undefined || !heading) return [{ selector: ".session-group .k-row", detail: `no row ${index + 1} in a group with a heading` }];
+  const selector = `.k-row "${(row.textContent ?? "").trim().slice(0, 40)}"`;
+  if (document.activeElement !== row) return [{ selector, detail: "does not have the focus" }];
+  const [top, end] = [row.getBoundingClientRect().top - 4, heading.getBoundingClientRect().bottom];
+  return top >= end - 0.5 ? [] : [{ selector, detail: `its focus outline starts at ${top}px, under its group's heading, which ends at ${end}px` }];
+}
+
+/**
+ * `session-list`: the open session's row is not on `--accent-soft` with the bar in `--accent` at its left, the row
+ * `hovered` finds, which is not open, is not on `--bg` or has a bar, or the text of the two does not start at one place.
+ */
+export function openRow({ tools: { colour }, hovered }: { readonly tools: BoardTools; readonly hovered: string }): Problem[] {
+  const open = document.querySelector('.session-group .k-row[aria-pressed="true"]');
+  const other = document.querySelector(hovered);
+  if (open === null) return [{ selector: ".session-group .k-row", detail: "none is open" }];
+  if (other === null || other === open) return [{ selector: hovered, detail: "no row that is not open is under the pointer" }];
+  const width = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-2"));
+  const out: Problem[] = [];
+  for (const [row, which, token, bar] of [
+    [open, "the open row", "--accent-soft", `${colour("--accent")} ${width}px 0px 0px 0px inset`],
+    [other, "the row under the pointer", "--bg", "none"],
+  ] as const) {
+    const { backgroundColor, boxShadow } = getComputedStyle(row);
+    if (backgroundColor !== colour(token)) out.push({ selector: ".session-group .k-row", detail: `${which}: background ${backgroundColor}, not ${token} (${colour(token)})` });
+    if (boxShadow !== bar) out.push({ selector: ".session-group .k-row", detail: `${which}: box-shadow ${boxShadow}, not ${bar}` });
+  }
+  const start = (row: Element) => row.querySelector(".k-row-title")?.getBoundingClientRect().left ?? Number.NaN;
+  if (!(Math.abs(start(open) - start(other)) <= 0.5)) out.push({ selector: ".session-group .k-row", detail: `the open row's text starts at ${start(open)}px, the other's at ${start(other)}px` });
+  return out;
+}
+
+/**
+ * `board-open`: a button above the first track's block, in the page's head or in the jobs' strip under it, stands less
+ * than `space` px above the block, the head has no button, or the strip has not its two.
+ */
 export function boardHeadSpace(space: number): Problem[] {
   const block = document.querySelector(".now-board");
-  const buttons = [...document.querySelectorAll(".now-tools button")];
-  if (block === null || buttons.length === 0) return [{ selector: ".now-tools", detail: block === null ? "no track under the head" : "no buttons in the head" }];
+  if (block === null) return [{ selector: ".now-tools", detail: "no track under the head" }];
   const { top } = block.getBoundingClientRect();
-  return buttons.flatMap((button) => {
-    const gap = top - button.getBoundingClientRect().bottom;
-    return gap >= space - 0.5 ? [] : [{ selector: `.now-tools "${(button.textContent ?? "").trim()}"`, detail: `${gap}px above the first track, not at least ${space}px` }];
-  });
+  const head = [...document.querySelectorAll(".now-tools button")];
+  const strip = [...document.querySelectorAll(".now > .now-jobs button")];
+  const out: Problem[] = [];
+  if (head.length === 0) out.push({ selector: ".now-tools", detail: "no buttons in the head" });
+  if (strip.length !== 2) out.push({ selector: ".now-jobs", detail: `${strip.length} buttons in the jobs' strip, not 2` });
+  for (const [where, buttons] of [[".now-tools", head], [".now-jobs", strip]] as const) {
+    for (const button of buttons) {
+      const gap = top - button.getBoundingClientRect().bottom;
+      if (gap < space - 0.5) out.push({ selector: `${where} "${(button.textContent ?? "").trim()}"`, detail: `${gap}px above the first track, not at least ${space}px` });
+    }
+  }
+  return out;
+}
+
+/** `board-open`: the open ticket's panel does not start at the height of the first track's block, with the page at its top. */
+export function boardPanelTop(): Problem[] {
+  const block = document.querySelector(".now-board");
+  const panel = document.querySelector(".k-side-panel");
+  if (block === null || panel === null) return [{ selector: ".k-side-panel", detail: block === null ? "no track beside the open ticket" : "no open ticket" }];
+  const off = panel.getBoundingClientRect().top - block.getBoundingClientRect().top;
+  return Math.abs(off) <= 1 ? [] : [{ selector: ".k-side-panel", detail: `starts ${off}px from the top of the first track` }];
+}
+
+/** `board-open`: a button under a phone's stages has text wider than itself. */
+export function boardButtonText(): Problem[] {
+  return [...document.querySelectorAll(".now-aside .k-button")].flatMap((button) =>
+    button.scrollWidth <= button.clientWidth ? [] : [{ selector: `.now-aside "${(button.textContent ?? "").trim()}"`, detail: `its text is ${button.scrollWidth}px wide in ${button.clientWidth}px` }],
+  );
 }
 
 /**
@@ -607,6 +740,106 @@ export function boardInside({ blockSelector }: BoardTools): Problem[] {
     }
   }
   return out;
+}
+
+/** What each width token holds: no element of these selectors is wider than the token (docs/design.md, "Width"). */
+export const HELD = {
+  "--read-width": [".inbox-decision", ".inbox-need"],
+  "--row-width": [
+    ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".memory-item", ".setting-bar"],
+    ...[".memory-filters", "form.setting-form", ".setting-prompt"],
+    ...[".updates-list", ".setting-history", ".setting-note"],
+  ],
+} as const;
+export type HeldSelector = (typeof HELD)[keyof typeof HELD][number];
+
+/** A part that is as wide as the content of what it stands in: its parent, or the nearest `within` around it. */
+export interface FilledPart {
+  readonly part: string;
+  readonly within?: string;
+}
+
+/** The parts that fill what they stand in on every view but `/design`. */
+export const FILLED: readonly FilledPart[] = [{ part: ".k-tabpanel" }, { part: ".k-list-detail" }, { part: ".now-tracks" }, { part: ".k-table-wrap" }];
+
+/** How `viewWidth` reads a view. */
+export interface ViewWidth {
+  /** HELD, passed in because the function runs in the page. */
+  readonly held: Readonly<Record<string, readonly string[]>>;
+  /** The elements that must show, so that no view passes for lack of them. */
+  readonly expected: readonly string[];
+  /** False where the view has a limit of its own (`/more`). */
+  readonly fills: boolean;
+  /** The parts that must fill what they stand in. */
+  readonly parts: readonly FilledPart[];
+}
+
+/**
+ * `wide`: the view's column does not reach from the sidebar to the window's edge or has unequal paddings, the view or
+ * one of `parts` is not as wide as what it stands in,
+ * or an element a width token holds is wider than the token, or an expected one does not show.
+ */
+export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[] {
+  const main = document.querySelector(".app > main");
+  const side = document.querySelector(".app > .side");
+  if (main === null || side === null) return [{ selector: main === null ? ".app > main" : ".app > .side", detail: "missing" }];
+  const out: Problem[] = [];
+  const px = (value: string): number => Number.parseFloat(value) || 0;
+  /** The left and right edges of an element's content. */
+  const content = (el: Element): readonly [number, number] => {
+    const [box, style] = [el.getBoundingClientRect(), getComputedStyle(el)];
+    const inset = (at: string) => px(style.getPropertyValue(`border-${at}-width`)) + px(style.getPropertyValue(`padding-${at}`));
+    return [box.left + inset("left"), box.right - inset("right")];
+  };
+  const filled = (el: Element, within: Element, selector: string): void => {
+    const [box, [left, right]] = [el.getBoundingClientRect(), content(within)];
+    if (Math.abs(box.left - left) > 1 || Math.abs(box.right - right) > 1) out.push({ selector, detail: `fill: ${box.left} to ${box.right}px, not ${left} to ${right}px` });
+  };
+
+  const [box, start, end] = [main.getBoundingClientRect(), side.getBoundingClientRect().right, document.documentElement.clientWidth];
+  if (Math.abs(box.left - start) > 1) out.push({ selector: ".app > main", detail: `start: ${box.left}px, not the sidebar's edge at ${start}px` });
+  if (Math.abs(box.right - end) > 1) out.push({ selector: ".app > main", detail: `end: ${box.right}px, not the window's ${end}px` });
+  const style = getComputedStyle(main);
+  if (px(style.paddingLeft) !== px(style.paddingRight)) out.push({ selector: ".app > main", detail: `padding: ${style.paddingLeft} at the left, ${style.paddingRight} at the right` });
+
+  const view = [...main.children].findLast((el) => el.checkVisibility());
+  if (view === undefined) out.push({ selector: ".app > main", detail: "view: none shows" });
+  else if (fills) filled(view, main, [view.tagName.toLowerCase(), ...view.classList].join("."));
+  for (const { part, within } of parts) {
+    for (const el of main.querySelectorAll(part)) {
+      const around = within === undefined ? el.parentElement : el.closest(within);
+      if (around === null) out.push({ selector: part, detail: `fill: not in ${within ?? "an element"}` });
+      else if (el.checkVisibility()) filled(el, around, part);
+    }
+  }
+  for (const selector of expected) if (![...main.querySelectorAll(selector)].some((el) => el.checkVisibility())) out.push({ selector, detail: "expected: none shows" });
+
+  const root = getComputedStyle(document.documentElement);
+  for (const [token, selectors] of Object.entries(held)) {
+    const value = root.getPropertyValue(token).trim();
+    const most = /^[\d.]+rem$/.test(value) ? Number.parseFloat(value) * px(root.fontSize) : 0;
+    if (most === 0) out.push({ selector: ":root", detail: `${token} is "${value}", not a width in rem` });
+    for (const selector of selectors) {
+      if (most === 0) continue;
+      for (const el of main.querySelectorAll(selector)) {
+        if (!el.checkVisibility()) continue;
+        const { width } = el.getBoundingClientRect();
+        if (width > most + 0.5) out.push({ selector, detail: `held: ${width}px wide, over ${token} (${most}px)` });
+      }
+    }
+  }
+  return out;
+}
+
+/** `wide`: the parts beside each other under a track's name ("Open terminal" and "Options") stand on two lines, or no track has two. */
+export function trackToolsLine(): Problem[] {
+  const selector = ".now-track-tools";
+  const rows = [...document.querySelectorAll(selector)].map((tools) => [...tools.children].map((part) => part.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0));
+  if (!rows.some((parts) => parts.length > 1)) return [{ selector, detail: "no track has two parts" }];
+  return rows.flatMap((parts) => {
+    const [top, bottom] = [Math.max(...parts.map((r) => r.top)), Math.min(...parts.map((r) => r.bottom))];
+    return parts.length < 2 || top < bottom ? [] : [{ selector, detail: "its parts stand on two lines" }];
+  });
 }
 
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */

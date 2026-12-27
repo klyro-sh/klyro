@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, tabBoxes, tabProblems, textLinkUnderline } from "../e2e/page-checks";
+import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, FILLED, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -75,7 +75,7 @@ describe("smallFieldText", () => {
     allVisible();
     const box = 'data-box="0,0,50,48"';
     layOut(
-      `<input id="a" style="font-size: 14px" ${box}><select id="b" style="font-size: 14px" ${box}></select><textarea id="c" style="font-size: 16px" ${box}></textarea><input type="checkbox" style="font-size: 14px" ${box}>`,
+      `<input id="a" style="font-size: 14px" ${box}><button class="k-input k-select" id="b" style="font-size: 14px" ${box}></button><textarea id="c" style="font-size: 16px" ${box}></textarea><input type="checkbox" style="font-size: 14px" ${box}>`,
     );
     expect(smallFieldText(16).map((p) => p.selector)).toEqual(["#a", "#b"]);
   });
@@ -90,7 +90,7 @@ describe("controlHeights", () => {
         `<button class="k-button k-button-sm" ${box}>c</button><button class="k-button k-button-sm" ${box}>d</button>`,
         `<button class="k-icon-button" ${box}>e</button><button class="k-icon-button k-icon-button-sm" ${box}>f</button>`,
         `<input type="checkbox" class="k-toggle" ${box}><input type="checkbox" ${box}><input type="radio" class="k-checkbox" ${box}>`,
-        `<input ${box}><input type="number" ${box}><input type="time" ${box}><select ${box}></select>`,
+        `<input ${box}><input type="number" ${box}><input type="time" ${box}><button class="k-input k-select" ${box}></button>`,
         `<input type="range" ${box}><input type="file" ${box}><textarea ${box}></textarea><button class="k-tab" ${box}>g</button><button class="k-menu-item" ${box}>h</button>`,
         "<button>not laid out</button>",
       ].join(""),
@@ -113,6 +113,16 @@ describe("controlHeights", () => {
     const found = controlHeights();
     expect(found.map((c) => c.kind)).toEqual(["link-row", "button", "button"]);
     expect(found[0]).toEqual({ kind: "link-row", selector: 'a.k-link-row "Now"', height: 20 });
+  });
+
+  it.each([
+    [720, ["button", "small-button"]],
+    [721, ["small-button", "small-button"]],
+  ])("at %ipx measures the button of a setting's list, and of another list, as %j", (width, kinds) => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
+    const list = '<ul><li class="k-list-item"><button class="k-button k-button-sm" data-box="0,0,50,20">Remove</button></li></ul>';
+    layOut(`<div class="setting-row">${list}</div>${list}`);
+    expect(controlHeights().map((c) => c.kind)).toEqual(kinds);
   });
 });
 
@@ -295,13 +305,14 @@ describe("the Board's checks", () => {
     expect(lines(boardColumns(tools))).toEqual([".now-board columns: no track has stages"]);
   });
 
-  it("boardBlocks passes two blocks alike, and names a missing one, a wrong look, a wrong space and a small name", () => {
+  it("trackBlocks passes two blocks alike, and names a missing one, a wrong look, a wrong space and a small name", () => {
+    const board = (count: number) => trackBlocks({ tools, block: ".now-board", name: "h2 a", count });
     list([track(), track({ box: second })]);
-    expect(boardBlocks({ tools, count: 2 })).toEqual([]);
-    expect(lines(boardBlocks({ tools, count: 5 }))).toEqual([".now-board 2 tracks, not 5"]);
+    expect(board(2)).toEqual([]);
+    expect(lines(board(5))).toEqual([".now-board 2 tracks, not 5"]);
     const broken = (first: Track, wrap?: string) => {
       list([track(first), track({ name: "Calm", box: second })], wrap);
-      return lines(boardBlocks({ tools, count: 2 })).map((l) => l.replace('.now-board "Portal" ', ""));
+      return lines(board(2)).map((l) => l.replace('.now-board "Portal" ', ""));
     };
     expect(broken({ style: BLOCK.replace("(1, 1, 1)", "(9, 9, 9)") })).toEqual(["background rgb(9, 9, 9), not --panel (rgb(1, 1, 1))"]);
     expect(broken({ style: `${BLOCK}; border-left: 2px solid rgb(2, 2, 2)` })).toEqual(["border-left 2px solid rgb(2, 2, 2), not 1px solid --line (rgb(2, 2, 2))"]);
@@ -311,17 +322,46 @@ describe("the Board's checks", () => {
     expect(broken({ nameSize: "14px" })[0]).toBe('its name of 14px is not larger than "no manager running" of 14px');
   });
 
-  it("boardHeadSpace passes a first block clear of the head's buttons, and names a button too near and a missing part", () => {
-    const page = (top: number, button = '<button data-box="0,0,100,40">Run clerk</button>') => {
-      layOut(`<div class="now-tools">${button}</div><article class="now-board" data-box="0,${top},600,124"></article><article class="now-board" data-box="0,300,600,124"></article>`);
+  it("boardHeadSpace passes a first block clear of the buttons above it, and names one too near and a missing part", () => {
+    const ADD = '<button data-box="0,0,100,40">Add a track</button>';
+    const STRIP = '<div class="now-jobs"><button data-box="0,60,100,40">Start</button><button data-box="110,60,100,40">Check</button></div>';
+    const page = (top: number, head = ADD, strip = STRIP) => {
+      layOut(`<section class="now"><div class="now-tools">${head}</div>${strip}<article class="now-board" data-box="0,${top},600,124"></article><article class="now-board" data-box="0,400,600,124"></article></section>`);
       return lines(boardHeadSpace(16));
     };
-    expect(page(56)).toEqual([]);
-    expect(page(60)).toEqual([]);
-    expect(page(40)).toEqual(['.now-tools "Run clerk" 0px above the first track, not at least 16px']);
-    expect(page(56, "")).toEqual([".now-tools no buttons in the head"]);
-    layOut('<div class="now-tools"><button>Run clerk</button></div>');
+    expect(page(116)).toEqual([]);
+    expect(page(120)).toEqual([]);
+    expect(page(100)).toEqual(['.now-jobs "Start" 0px above the first track, not at least 16px', '.now-jobs "Check" 0px above the first track, not at least 16px']);
+    expect(page(116, '<button data-box="0,70,100,40">Add a track</button>')).toEqual(['.now-tools "Add a track" 6px above the first track, not at least 16px']);
+    expect(page(116, "")).toEqual([".now-tools no buttons in the head"]);
+    expect(page(116, ADD, "")).toEqual([".now-jobs 0 buttons in the jobs' strip, not 2"]);
+    expect(page(116, ADD, '<div class="now-jobs"><button data-box="0,60,100,40">Start</button></div>')).toEqual([".now-jobs 1 buttons in the jobs' strip, not 2"]);
+    layOut(`<section class="now"><div class="now-tools">${ADD}</div>${STRIP}</section>`);
     expect(lines(boardHeadSpace(16))).toEqual([".now-tools no track under the head"]);
+  });
+
+  it("boardPanelTop passes an open ticket level with the first block, and names one that is not and a missing part", () => {
+    const page = (block: string, panel: string) => {
+      layOut(`${block}${panel}`);
+      return lines(boardPanelTop());
+    };
+    const block = '<article class="now-board" data-box="0,116,600,124"></article>';
+    const panel = (top: number) => `<aside class="k-side-panel" data-box="620,${top},300,400"></aside>`;
+    expect(page(block, panel(117))).toEqual([]);
+    expect(page(block, panel(100))).toEqual([".k-side-panel starts -16px from the top of the first track"]);
+    expect(page(block, "")).toEqual([".k-side-panel no open ticket"]);
+    expect(page("", panel(116))).toEqual([".k-side-panel no track beside the open ticket"]);
+  });
+
+  it("boardButtonText passes a button as wide as its text, and names one whose text is wider", () => {
+    layOut('<div class="now-aside"><button class="k-button">Start</button><button class="k-button">Check and merge</button></div>');
+    const [start, check] = document.querySelectorAll("button");
+    const widths = (el: Element | undefined, scrollWidth: number) => Object.defineProperties(el, { scrollWidth: { value: scrollWidth, configurable: true }, clientWidth: { value: 100, configurable: true } });
+    widths(start, 100);
+    widths(check, 100);
+    expect(boardButtonText()).toEqual([]);
+    widths(check, 130);
+    expect(lines(boardButtonText())).toEqual(['.now-aside "Check and merge" its text is 130px wide in 100px']);
   });
 
   it("boardStages passes a line in both layouts and none without stages, and names a hidden heading and a wrong line", () => {
@@ -375,6 +415,197 @@ describe("the Board's checks", () => {
     expect(lines(boardInside(tools))).toEqual(['.now-board "Portal" scrollWidth 700 > clientWidth 0']);
     layOut("");
     expect(boardInside(tools)).toHaveLength(1);
+  });
+});
+
+describe("session-list's checks", () => {
+  const TOKENS = { "--panel": "rgb(1, 1, 1)", "--line": "rgb(2, 2, 2)", "--bg": "rgb(3, 3, 3)", "--accent-soft": "rgb(4, 4, 4)", "--accent": "rgb(5, 5, 5)", "--radius": "12px", "--space-2": "4px", "--space-7": "20px" };
+  beforeEach(() => {
+    for (const [name, value] of Object.entries(TOKENS)) document.documentElement.style.setProperty(name, value);
+  });
+  afterEach(() => document.documentElement.removeAttribute("style"));
+  const tools = boardTools();
+  const lines = (problems: ReturnType<typeof stuckHeading>) => problems.map((p) => `${p.selector} ${p.detail}`);
+
+  const LINE = "1px solid rgb(2, 2, 2)";
+  interface Group {
+    readonly name?: string;
+    readonly box?: string;
+    readonly heading?: string;
+    readonly headingBox?: string;
+    readonly rows?: readonly string[];
+  }
+  /** One group: its heading's style and box, and the box of each of its rows. */
+  const group = ({ name = "Portal", box = "0,-60,300,220", heading = `font-size: 16px; background-color: rgb(1, 1, 1); border-bottom: ${LINE}`, headingBox = "1,0,298,40", rows = ["9,-50,282,49", "9,50,282,49", "9,99,282,49"] }: Group = {}) =>
+    `<div class="session-group" style="background-color: rgb(1, 1, 1); border: ${LINE}; border-radius: 12px" data-box="${box}"><h2 style="${heading}" data-box="${headingBox}">${name}</h2>
+      <div class="session-rows">${rows.map((b, i) => `<button class="k-row" data-box="${b}"><span class="k-row-title" style="font-size: 14px">Row ${i + 1}</span></button>`).join("")}</div></div>`;
+
+  it("trackBlocks takes the Sessions list's groups, and names one by its heading", () => {
+    const blocks = (first: Group = {}) => {
+      layOut(`<div class="session-groups" data-box="0,0,300,240">${group({ box: "0,0,300,110", ...first })}${group({ name: "No track", box: "0,130,300,110" })}</div>`);
+      return lines(trackBlocks({ tools, block: ".session-group", name: "h2", count: 2 }));
+    };
+    expect(blocks()).toEqual([]);
+    expect(blocks({ box: "0,0,300,106" })).toEqual(['.session-group "Portal" 24px to the next track, not --space-7 (20px)']);
+  });
+
+  it("sessionHeadings passes a line under each heading, and names a heading without one and a missing part", () => {
+    layOut(group() + group({ name: "No track" }));
+    expect(sessionHeadings(tools)).toEqual([]);
+    layOut(group() + group({ name: "Calm", heading: "border-bottom: 2px solid rgb(2, 2, 2)" }));
+    expect(lines(sessionHeadings(tools))).toEqual(['.session-group "Calm" 2px solid rgb(2, 2, 2) under its heading, not 1px solid rgb(2, 2, 2) (--line)']);
+    layOut('<div class="session-group"></div>');
+    expect(lines(sessionHeadings(tools))).toEqual([".session-group has no heading"]);
+    layOut("");
+    expect(lines(sessionHeadings(tools))).toEqual([".session-group missing"]);
+  });
+
+  it("stuckHeading passes a heading at the window's top over its rows, and names each way it is not", () => {
+    // The boxes are those after the scroll; `shows` is what the browser would find in the heading's box.
+    const stuck = (first: Group = {}, shows = "h2") => {
+      layOut(group({ name: "Short", rows: ["9,-300,282,49"] }) + group(first));
+      const scrolled = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+      const found = [...document.querySelectorAll(`.session-group ${shows}`)].at(-1) ?? null;
+      Object.defineProperty(document, "elementFromPoint", { value: () => found, configurable: true });
+      try {
+        return lines(stuckHeading(tools)).map((l) => l.replace('.session-group "Portal" ', ""));
+      } finally {
+        scrolled.mockRestore();
+        Reflect.deleteProperty(document, "elementFromPoint");
+      }
+    };
+    expect(stuck()).toEqual([]);
+    expect(stuck({ rows: ["9,-20,282,49", "9,50,282,49", "9,99,282,49"] })).toEqual(["its first row still ends at 29px, inside the window"]);
+    expect(stuck({ headingBox: "1,-60,298,40" })).toEqual(["its heading is at -60px, not at the window's top"]);
+    expect(stuck({ heading: "background-color: rgb(9, 9, 9)" })).toEqual(["its heading's background is rgb(9, 9, 9), not --panel (rgb(1, 1, 1))"]);
+    expect(stuck({ headingBox: "9,0,282,40" })).toEqual(["its heading goes from 9 to 291px, not from 1 to 299px"]);
+    expect(stuck({}, ".k-row-title")).toEqual(['the row "Row 3" shows in its heading at 2,1']);
+    expect(stuck({ rows: ["9,-50,282,49"] })).toEqual([".session-group none has a heading and three rows"]);
+  });
+
+  it("rowUnderHeading passes a focused row clear of the heading, and names one whose outline is under it and one without the focus", () => {
+    const focused = (row: string, index = 0) => {
+      layOut(group({ rows: [row, "9,99,282,49"] }));
+      document.querySelector<HTMLElement>(".k-row")?.focus();
+      return lines(rowUnderHeading(index));
+    };
+    expect(focused("9,44,282,49")).toEqual([]);
+    expect(focused("9,42,282,49")).toEqual(['.k-row "Row 1" its focus outline starts at 38px, under its group\'s heading, which ends at 40px']);
+    expect(focused("9,44,282,49", 1)).toEqual(['.k-row "Row 2" does not have the focus']);
+    expect(focused("9,44,282,49", 2)).toEqual([".session-group .k-row no row 3 in a group with a heading"]);
+  });
+
+  it("openRow passes an open row with its bar beside a hovered one, and names a wrong ground, a wrong bar, moved text and a missing row", () => {
+    const BAR = "background-color: rgb(4, 4, 4); box-shadow: rgb(5, 5, 5) 4px 0px 0px 0px inset";
+    const PLAIN = "background-color: rgb(3, 3, 3); box-shadow: none";
+    const read = (open = BAR, other = PLAIN, left = 30) => {
+      const row = (id: string, pressed: boolean, style: string, x: number) => `<button class="k-row" id="${id}" aria-pressed="${pressed}" style="${style}"><span class="k-row-title" data-box="${x},0,100,20">t</span></button>`;
+      layOut(`<div class="session-group">${row("a", true, open, 30)}${row("b", false, other, left)}</div>`);
+      return lines(openRow({ tools, hovered: "#b" })).map((l) => l.replace(".session-group .k-row ", ""));
+    };
+    expect(read()).toEqual([]);
+    expect(read("background-color: rgb(4, 4, 4); box-shadow: none")).toEqual(["the open row: box-shadow none, not rgb(5, 5, 5) 4px 0px 0px 0px inset"]);
+    expect(read(PLAIN.replace("none", "rgb(5, 5, 5) 4px 0px 0px 0px inset"))).toEqual(["the open row: background rgb(3, 3, 3), not --accent-soft (rgb(4, 4, 4))"]);
+    expect(read(BAR, BAR)).toHaveLength(2);
+    expect(read(BAR, PLAIN, 34)).toEqual(["the open row's text starts at 30px, the other's at 34px"]);
+    expect(lines(openRow({ tools, hovered: "#none" }))).toEqual(["#none no row that is not open is under the pointer"]);
+    layOut("");
+    expect(lines(openRow({ tools, hovered: "#b" }))).toEqual([".session-group .k-row none is open"]);
+  });
+});
+
+describe("wide's checks", () => {
+  // The window is 1920px wide and the sidebar 208px, so the view's content goes from 228 to 1900px.
+  const MAIN = "208,0,1712,900";
+  const FULL = "228,20,1672,800";
+  const page = ({ main = MAIN, padding = "20px", view = FULL, part = FULL, row = "228,60,1160,40", held = "setting-row" } = {}) =>
+    layOut(
+      `<div class="app"><header class="side" data-box="0,0,208,900"></header><main style="padding-left: 20px; padding-right: ${padding}" data-box="${main}">
+        <section class="view" data-box="${view}"><div data-box="${FULL}"><div class="k-tabpanel" data-box="${part}"><div class="${held}" data-box="${row}"></div></div></div></section>
+        <p hidden data-box="0,0,0,0"></p>
+      </main></div>`,
+    );
+  const found = (over: Partial<ViewWidth> = {}) => viewWidth({ held: HELD, expected: [".setting-row"], fills: true, parts: FILLED, ...over }).map((p) => `${p.selector} ${p.detail.split(":")[0]}`);
+
+  beforeEach(() => {
+    Element.prototype.checkVisibility = function (this: Element) {
+      return this.closest("[hidden]") === null;
+    };
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1920);
+    // A root of 14.5px, as the app's: --row-width is 1160px and --read-width 652.5px.
+    document.documentElement.style.cssText = "font-size: 14.5px; --read-width: 45rem; --row-width: 80rem";
+  });
+  afterEach(() => document.documentElement.removeAttribute("style"));
+
+  it("viewWidth passes a view from the sidebar to the window's edge with a held row", () => {
+    page();
+    expect(found()).toEqual([]);
+  });
+
+  it("viewWidth names a cap, a gap at the sidebar and an unequal padding", () => {
+    page({ main: "208,0,1200,900", view: "228,20,1160,800", part: FULL });
+    expect(found()).toEqual([".app > main end"]);
+    page({ main: "220,0,1700,900", view: "240,20,1660,800" });
+    expect(found()).toEqual([".app > main start"]);
+    page({ padding: "40px", view: "228,20,1652,800" });
+    expect(found()).toEqual([".app > main padding"]);
+  });
+
+  it("viewWidth names a view and an inner part narrower than what they stand in, but where they may be", () => {
+    page({ view: "228,20,580,800" });
+    expect(found()).toEqual(["section.view fill"]);
+    expect(found({ fills: false })).toEqual([]);
+    page({ part: "228,20,1160,800" });
+    expect(found()).toEqual([".k-tabpanel fill"]);
+    expect(found({ parts: [] })).toEqual([]);
+  });
+
+  it("viewWidth names a held element that is too wide, by its own token, and one that is missing", () => {
+    page({ row: "228,60,1161,40" });
+    expect(found()).toEqual([".setting-row held"]);
+    page({ held: "inbox-need", row: "228,60,652,40" });
+    expect(found({ expected: [".inbox-need"] })).toEqual([]);
+    page({ held: "inbox-need", row: "228,60,660,40" });
+    expect(found({ expected: [".inbox-need"] })).toEqual([".inbox-need held"]);
+    page();
+    expect(found({ expected: [".health-row"] })).toEqual([".health-row expected"]);
+  });
+
+  it("viewWidth names a token that is not there, a page with no view, and one with no sidebar", () => {
+    page();
+    document.documentElement.style.removeProperty("--row-width");
+    expect(viewWidth({ held: HELD, expected: [], fills: true, parts: FILLED })).toEqual([{ selector: ":root", detail: '--row-width is "", not a width in rem' }]);
+    document.documentElement.style.setProperty("--row-width", "80rem");
+    document.querySelector(".view")?.setAttribute("hidden", "");
+    expect(found({ expected: [] })).toEqual([".app > main view"]);
+    document.querySelector(".side")?.remove();
+    expect(found()).toEqual([".app > .side missing"]);
+  });
+
+  it("trackToolsLine passes two parts on one line, and names two lines and a page with nothing to compare", () => {
+    const tools = (second: string) => layOut(`<div class="now-track-tools"><a data-box="0,0,100,24">Open terminal</a><span data-box="${second}">Options</span></div><div class="now-track-tools"><span data-box="0,90,60,24">Options</span></div>`);
+    tools("108,1,60,22");
+    expect(trackToolsLine()).toEqual([]);
+    tools("0,32,60,22");
+    expect(trackToolsLine().map((p) => p.detail)).toEqual(["its parts stand on two lines"]);
+    tools("0,0,0,0");
+    expect(trackToolsLine().map((p) => p.detail)).toEqual(["no track has two parts"]);
+  });
+
+  it("viewWidth takes a part in the nearest place it names, as the terminal in its column, and names a narrower and a missing one", () => {
+    const terminal = { expected: [".terminal-screen"], parts: [{ part: ".terminal-screen", within: ".k-list-detail-item" }] };
+    const session = (box: string, column = "k-list-detail-item") => {
+      page();
+      document.querySelector(".k-tabpanel")?.insertAdjacentHTML("beforeend", `<div class="${column}" style="padding-left: 20px; padding-right: 20px" data-box="600,0,1000,800"><div><div class="terminal-screen" data-box="${box}"></div></div></div>`);
+    };
+    session("620,0,960,700");
+    expect(found(terminal)).toEqual([]);
+    session("620,0,800,700");
+    expect(found(terminal)).toEqual([".terminal-screen fill"]);
+    session("620,0,960,700", "other");
+    expect(found(terminal)).toEqual([".terminal-screen fill"]);
+    page();
+    expect(found(terminal)).toEqual([".terminal-screen expected"]);
   });
 });
 
@@ -495,6 +726,25 @@ describe("session-open's own checks", () => {
     most = 300;
     expect(stuckSideways("#box")).toEqual([]);
     expect(left).toBe(0);
+  });
+
+  it("finds the header's buttons under the title or on two lines, and passes one line", () => {
+    const head = (tools: string, second: string) => {
+      layOut(`<div class="session-head-text" data-box="0,100,200,60"></div><div class="session-tools" data-box="${tools}"><a href="/x" data-box="220,115,90,26">a</a><button data-box="${second}">b</button></div>`);
+      return sessionHeadLine().map((p) => p.detail);
+    };
+    expect(head("220,115,300,26", "320,116,90,26")).toEqual([]);
+    expect(head("0,160,300,26", "320,115,90,26")).toEqual(["starts at 160px, under the title, which ends at 160px"]);
+    expect(head("220,115,300,60", "220,149,90,26")).toEqual(["its controls stand 34px apart, not on one line"]);
+    layOut("<main></main>");
+    expect(sessionHeadLine().map((p) => p.detail)).toEqual(["missing"]);
+  });
+
+  it("finds two of the header's buttons that overlap, and none outside it", () => {
+    allVisible();
+    layOut('<button data-box="0,0,50,20">x</button><button data-box="10,0,50,20">y</button><div class="session-tools"><button id="a" data-box="0,40,50,20">a</button><button id="b" data-box="45,40,50,20">b</button></div>');
+    expect(overlap(".session-tools").map((p) => p.selector)).toEqual(["#a"]);
+    expect(overlap()).toHaveLength(2);
   });
 });
 

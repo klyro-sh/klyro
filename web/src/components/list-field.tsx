@@ -59,7 +59,7 @@ export function ListField({ label, labelHidden, describedBy, items, onChange, va
     if (active !== null && active !== document.body && !root.contains(active)) return;
     const removes = [...root.querySelectorAll<HTMLButtonElement>(".k-list-item button")];
     const at = target.index !== undefined ? removes[target.index] : undefined;
-    const next = at ?? removes[removes.length - 1] ?? root.querySelector<HTMLElement>(".k-list-add input, .k-list-add select");
+    const next = at ?? removes[removes.length - 1] ?? root.querySelector<HTMLElement>(".k-list-add input, .k-list-add .k-select");
     next?.focus();
   }, [items]);
 

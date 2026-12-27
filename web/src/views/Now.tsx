@@ -31,7 +31,7 @@ const keepsFocus = (at: Element) => at.closest(`.k-list-detail-item, ${OPEN_CARD
 /** An open card that moved to another stage hands the focus to its new one. */
 const focusTarget = (lost: Element) => (lost.closest(".now-ticket") === null ? null : document.querySelector<HTMLElement>(OPEN_CARD)) ?? closer();
 
-const keepsInList = (at: Element) => at.closest("[data-stage], .now-board .k-menu-root, .now-picker, .now-aside, .now-tools") !== null;
+const keepsInList = (at: Element) => at.closest("[data-stage], .now-board .k-menu-root, .now-picker, .now-aside, .now-tools, .now-jobs") !== null;
 
 /**
  * Where the focus goes from a control of the list that is gone. From a stage's: another button of its stage, else the
@@ -41,7 +41,7 @@ function targetInList(lost: Element, heading: HTMLElement | null): HTMLElement |
   // Something else has taken it: the open ticket, or the item that ListDetail chose.
   if (document.activeElement !== null && document.activeElement !== document.body) return null;
   const { stage, part } = lost instanceof HTMLElement ? lost.dataset : {};
-  if (stage === undefined) return document.querySelector<HTMLElement>(".now-picker select") ?? heading;
+  if (stage === undefined) return document.querySelector<HTMLElement>(".now-picker .k-select") ?? heading;
   const left = [...document.querySelectorAll<HTMLElement>("[data-stage]")].filter((b) => b.dataset.stage === stage);
   const order: readonly Part[] = part === "more-counted" ? ["count", "fewer", "more"] : ["fewer", "more", "count"];
   return order.map((wanted) => left.find((b) => b.dataset.part === wanted)).find((b) => b !== undefined) ?? heading;
@@ -95,14 +95,10 @@ export function Now() {
         </h1>
         <div className="head-tools now-tools">
           {data !== undefined && <span className="muted">Updated {ago(data.at)}</span>}
-          {!narrow && (
-            <>
-              <Jobs />
-              <AddTrack />
-            </>
-          )}
+          {!narrow && <AddTrack />}
         </div>
       </div>
+      {!narrow && <Jobs jobs={data?.jobs} />}
       {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} onRetry={polled.reload} />}
       <p className="muted now-said" role="status">
         {unknown && (tracks.some((t) => t.error !== undefined) ? "Klyro could not read every track, so it cannot find that ticket now." : "That ticket is on no track here.")}

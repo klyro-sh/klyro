@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { MIN_COLS } from "../web/src/views/terminal/min-cols.js";
 import { themeScriptOrderProblem } from "../web/theme-order.js";
-import { contrast, CSS_NAMED_COLOURS, cssViolations, remoteHtmlUrls, remoteUrls, tsxStyleViolations } from "./design-rules.js";
+import { contrast, CSS_NAMED_COLOURS, cssViolations, dropdownTags, remoteHtmlUrls, remoteUrls, tsxStyleViolations } from "./design-rules.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const WEB_SRC = join(ROOT, "web", "src");
@@ -103,6 +103,8 @@ describe("design tokens", async () => {
     "--control-height": "40px",
     "--side-width": "208px",
     "--side-link-height": "38px",
+    "--read-width": "45rem",
+    "--row-width": "80rem",
     "--safe-bottom": "env(safe-area-inset-bottom, 0px)",
     "--safe-left": "env(safe-area-inset-left, 0px)",
     "--safe-right": "env(safe-area-inset-right, 0px)",
@@ -251,6 +253,15 @@ describe("the literal rule", () => {
     expect(cssViolations(css, "x.css")[0]?.file).toBe("x.css");
   });
 
+  it("accepts the word inset in box-shadow alone, and no literal length after it", () => {
+    const css = [
+      ".ok { box-shadow: inset var(--space-2) 0 0 var(--accent); }",
+      ".a { margin: inset var(--space-2); }",
+      ".b { box-shadow: inset 4px 0 0 var(--accent); }",
+    ].join("\n");
+    expect(cssViolations(css, "x.css").map((v) => `${v.line} ${v.property}: ${v.why}`)).toEqual(["2 margin: not a token: inset", "3 box-shadow: not a token: 4px"]);
+  });
+
   it("refuses a literal font-weight and font-stretch, except in @font-face and the keywords normal and inherit", () => {
     const css = [
       ".a { font-weight: 600; }",
@@ -338,6 +349,86 @@ describe("the literal rule", () => {
     const users = [];
     for (const f of files) if (/var\(--mono\)/.test(await readFile(f, "utf8"))) users.push(relative(ROOT, f));
     expect(users).toEqual([]);
+  });
+});
+
+describe("a dropdown", () => {
+  /** The component, its own test and the two helpers: what klyro-sh/klyro#883 changes with the tag. */
+  const MAY_NAME_IT = ["web/src/components/fields.tsx", "web/src/components/fields.test.tsx", "web/src/test-select.ts", "web/e2e/select.ts"];
+
+  it("is found by its class k-select, and by its tag only in the component, its test and the two helpers", async () => {
+    const files = (await Promise.all([WEB_SRC, join(ROOT, "web", "e2e")].flatMap((dir) => [filesUnder(dir, ".ts"), filesUnder(dir, ".tsx")]))).flat().map((f) => relative(ROOT, f));
+    for (const file of MAY_NAME_IT) expect(files).toContain(file);
+    const found = await Promise.all(files.filter((f) => !MAY_NAME_IT.includes(f)).map(async (f) => dropdownTags(await readFile(join(ROOT, f), "utf8"), f)));
+    expect(found.flat()).toEqual([]);
+  });
+
+  it.each([
+    'const PICKER = ".now-picker select";',
+    'const LIST = ["a[href]", "form.x select"];',
+    'find("input, select");',
+    'find("select, textarea");',
+    'find("dialog :is(button, select)");',
+    'find("dialog[open] :is(button, input, select, textarea)");',
+    'find("select:not([disabled])");',
+    'find("select[name=x] > option");',
+    'find("label>select");',
+    'find("optgroup + option");',
+    'find(".row:has(select)");',
+    'find("li:nth-child(2) > select");',
+    'find("tr:nth-child(odd) select");',
+    'find("li:nth-child(-n+3) select");',
+    "find('.row:text-is(Pick) select');",
+    'find("li:not(:nth-child(2 of .x:is(p, b))) select");',
+    'find("#a\\\\:b select");',
+    'find("x-row > select");',
+    'find("* select");',
+    'find("INPUT, SELECT");',
+    'find(".row SELECT");',
+    "find('[data-setting=\"a b\"] select');",
+    "find('.row:text-is(\"Pick one.\") select');",
+    "find(`[data-setting=\"${key}\"] select`);",
+    "find(`${ROW} option`);",
+    "find(`#${id}\n  select`);",
+    'expect(el.tagName).toBe("SELECT");',
+    'if (el.tagName === "OPTION") go();',
+    "layOut(`<main><select ${box}></select></main>`);",
+    "const el = <select />;",
+    "const el = <p><option value={1}>One</option></p>;",
+  ])("is named by its tag in %s", (source) => {
+    expect(dropdownTags(source, "a.tsx")).toHaveLength(1);
+  });
+
+  it.each([
+    'find(".k-select");',
+    'find("input, .k-select, textarea");',
+    'find(".inbox-select");',
+    'find("[data-option]");',
+    'find("button[data-option]");',
+    "find('[data-kind=\"select\"] button');",
+    "find('button:text-is(\"Choose an option\")');",
+    'const field = { kind: "select", name: "option" };',
+    'it("shows no runtime select before the roles have loaded", go);',
+    'const title = "Choose an option";',
+    'const title = "Pick a select, or type.";',
+    'const label = "Pick a select";',
+    'const label = "Menu option";',
+    'const label = "1 option";',
+    'const label = "option 2";',
+    "const title = `Choose an option in ${name}`;",
+    "// find(\"input, select\")",
+    "const { options, select } = { options: 1, select: 2 };",
+    "const el = <Select options={options} />;",
+  ])("is not named by its tag in %s", (source) => {
+    expect(dropdownTags(source, "a.tsx")).toEqual([]);
+  });
+
+  it("is reported with its file, line and text", () => {
+    expect(dropdownTags('const a = 1;\nconst b = "input, select";\nconst c = <select />;', "web/src/a.tsx")).toEqual(["web/src/a.tsx:2 a selector: input, select", "web/src/a.tsx:3 an element: <select"]);
+  });
+
+  it("is refused in a file that does not parse, so none passes unread", () => {
+    expect(() => dropdownTags("const = ;", "a.ts")).toThrow("a.ts does not parse");
   });
 });
 
@@ -514,8 +605,8 @@ function componentSafetyViolations(source: string, file: string): string[] {
   ];
   for (const [pattern, why] of checks) {
     for (const m of source.matchAll(pattern)) {
-      // LinkRow's one link, whose address linkTarget checked.
-      if (file === "link-row.tsx" && source.startsWith("href={target.href}", m.index)) continue;
+      // The one link of LinkRow and of LinkButton, whose address linkTarget checked.
+      if ((file === "link-row.tsx" || file === "button.tsx") && source.startsWith("href={target.href}", m.index)) continue;
       found.push(`${file}:${line(m.index)} ${why}`);
     }
   }
@@ -694,17 +785,29 @@ describe("a button without the page's own rules", () => {
 });
 
 describe("a track's block", () => {
-  it("has one look in styles.css, its padding in now.css, and nothing set in both", async () => {
+  it("has one look in styles.css, its padding in the view's own file, and nothing set in both", async () => {
     const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
     const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    const terminal = await readFile(join(WEB_SRC, "views", "terminal", "terminal.css"), "utf8");
     const look = declsFor(styles, ".track-block");
     expect(look).toEqual({ background: "var(--panel)", border: "1px solid var(--line)", "border-radius": "var(--radius)" });
     expect(declsFor(styles, ".track-block + .track-block")).toEqual({ "margin-top": "var(--space-7)" });
-    // styles.css loads after now.css, so what both set would be the class's.
-    const both = rules(now).filter((r) => r.selectors.includes(".now-board")).flatMap((r) => Object.keys(r.decls)).filter((p) => /^(background|border|margin)/.test(p));
-    expect(both).toEqual([]);
-    // The list, not the block, keeps the first block off the buttons of the page's head.
-    expect(declsFor(now, ".now-tracks")["margin-top"]).toBe("var(--space-6)");
+    // styles.css loads after a view's own file, so what both set would be the class's.
+    const both = (css: string, block: string) => rules(css).filter((r) => r.selectors.includes(block)).flatMap((r) => Object.keys(r.decls)).filter((p) => /^(background|border|margin)/.test(p));
+    expect(both(now, ".now-board")).toEqual([]);
+    expect(both(terminal, ".session-group")).toEqual([]);
+    // The list, not the block, keeps the first block off the page's head; the Board's space is the next test's.
+    expect(declsFor(terminal, ".session-groups")["margin-top"]).toBe("var(--space-6)");
+  });
+
+  it("has its space above it under the jobs' strip, or under a wide window's head without one, so that the open ticket has it too", async () => {
+    const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    const HEAD = ".now > .view-head:not(:has(+ .now-jobs))";
+    const wide = now.slice(0, now.indexOf("@media (max-width: 720px) {"));
+    expect(Object.keys(declsFor(now, ".now-tracks")).filter((p) => p.startsWith("margin"))).toEqual([]);
+    expect(declsFor(wide, ".now > .now-jobs").margin).toBe("var(--space-5) 0 var(--space-6)");
+    expect(declsFor(wide, HEAD)).toEqual({ "margin-bottom": "var(--space-6)" });
+    expect(declsFor(mediaBody(now, "max-width: 720px"), HEAD)).toEqual({ "margin-bottom": "0" });
   });
 
   it("underlines its name's link under the pointer and on focus alone", async () => {
@@ -758,10 +861,10 @@ describe("the navigation", async () => {
     expect(declsFor(wide, ".side nav a:not(.side-foot) + .side-foot")).toEqual({ "margin-top": "auto" });
   });
 
-  it("gives the sign-in screen and the view one width, and the phone's view none", () => {
-    expect(styles.match(/max-width: 1200px/g)).toHaveLength(1);
-    expect(declsFor(wide, ".app > main")["max-width"]).toBe(declsFor(wide, ".shell")["max-width"]);
-    expect(declsFor(phone, ".app > main")["max-width"]).toBe("none");
+  it("caps the sign-in screen's width, and never the view's", () => {
+    expect(declsFor(wide, ".shell")["max-width"]).toBe("1200px");
+    expect(styles.match(/1200px/g)).toHaveLength(1);
+    for (const css of [wide, phone]) expect(["none", undefined]).toContain(declsFor(css, ".app > main")["max-width"]);
   });
 
   it("changes a link under the pointer, but never the current place", () => {
@@ -779,6 +882,45 @@ describe("the navigation", async () => {
     const used = rules(styles).filter((r) => r.selectors.some((s) => s.startsWith(".side"))).flatMap((r) => ["color", "background", "border-color", "border-top", "outline"].map((p) => r.decls[p])).filter((v) => v !== undefined);
     expect(used.length).toBeGreaterThan(8);
     expect(used.filter((v) => v !== "transparent" && !/var\(--side[\w-]*\)$/.test(v))).toEqual([]);
+  });
+});
+
+describe("the width tokens", () => {
+  /** Each selector a token holds, by the file under web/src/views/ that sets it. */
+  const ROWS: Record<string, readonly string[]> = {
+    "settings/settings.css": [".setting-row", ".setting-bar", "form.setting-form", ".setting-prompt", ".setting-history", ".setting-note"],
+    "health.css": [".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner"],
+    "improve.css": [".improve-row"],
+    "memory.css": [".memory-item", ".memory-filters"],
+    "updates.css": [".updates-list"],
+  };
+  const ITEMS = [".inbox-decision", ".inbox-need"];
+
+  it.each(Object.entries(ROWS))("hold the rows, forms and long texts of %s to --row-width", async (file, selectors) => {
+    const css = await readFile(join(WEB_SRC, "views", file), "utf8");
+    for (const selector of selectors) expect(declsFor(css, selector)["max-width"], selector).toBe("var(--row-width)");
+  });
+
+  it("leave a field in Settings its own width, where a longer value shows that it is cut", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
+    expect(declsFor(css, ".settings-body input")).toEqual({ "text-overflow": "ellipsis" });
+  });
+
+  it("hold an open item in the Inbox to --read-width, but not on a phone", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "inbox.css"), "utf8");
+    const wide = mediaBody(css, "min-width: 721px");
+    for (const selector of ITEMS) {
+      expect(declsFor(wide, selector)["max-width"], selector).toBe("var(--read-width)");
+      expect(declsFor(css.replace(wide, ""), selector)["max-width"], selector).toBeUndefined();
+    }
+  });
+
+  it("hold what the browser check measures", async () => {
+    // Loaded as test/webcheck.test.ts loads it: its siblings' .ts suffixes are not for the root tsconfig.
+    const { HELD } = (await import("../web/e2e/page-checks" + ".ts")) as { HELD: Readonly<Record<string, readonly string[]>> };
+    expect(Object.keys(HELD).sort()).toEqual(["--read-width", "--row-width"]);
+    expect([...(HELD["--read-width"] ?? [])].sort()).toEqual([...ITEMS].sort());
+    expect([...(HELD["--row-width"] ?? [])].sort()).toEqual(Object.values(ROWS).flat().sort());
   });
 });
 
@@ -958,12 +1100,14 @@ describe("the components", async () => {
     expect(tabs).toContain("tabs.tsx:3 a negative tabIndex");
     expect(tabs).toContain("tabs.tsx:16 a style write other than top or left");
     expect(tabs).not.toContain("tabs.tsx:15 a negative tabIndex");
-    // link-row.tsx may link to the address linkTarget checked, in that one form; its test may not.
-    const linkRow = componentSafetyViolations(sample, "link-row.tsx");
-    expect(linkRow).not.toContain("link-row.tsx:17 an href or src attribute");
-    expect(linkRow).toContain("link-row.tsx:7 an href or src attribute");
-    expect(linkRow).toContain("link-row.tsx:8 an href or src attribute");
-    expect(componentSafetyViolations(sample, "link-row.test.tsx")).toContain("link-row.test.tsx:17 an href or src attribute");
+    // link-row.tsx and button.tsx may link to the address linkTarget checked, in that one form; their tests may not.
+    for (const name of ["link-row", "button"]) {
+      const links = componentSafetyViolations(sample, `${name}.tsx`);
+      expect(links).not.toContain(`${name}.tsx:17 an href or src attribute`);
+      expect(links).toContain(`${name}.tsx:7 an href or src attribute`);
+      expect(links).toContain(`${name}.tsx:8 an href or src attribute`);
+      expect(componentSafetyViolations(sample, `${name}.test.tsx`)).toContain(`${name}.test.tsx:17 an href or src attribute`);
+    }
     // A test may read an inline style; every other rule still holds for it.
     const test = componentSafetyViolations(sample, "x.test.tsx");
     expect(test.filter((f) => f.includes("style write"))).toEqual([]);

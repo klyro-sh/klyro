@@ -4,7 +4,7 @@ import { attachedPullNumber } from "../github/refs.js";
 import { parseChangeRef, sameChange, type TicketRef, ticketRepo, ticketShortId, ticketUrl } from "../refs.js";
 import { linearQuery, readPages } from "./client.js";
 import { linearClosings } from "./closing.js";
-import type { Mapping } from "./config.js";
+import { HOW_TO_SET, type Mapping } from "./config.js";
 import { operations } from "./operations.js";
 
 /** The GitHub pull requests Linear's integration attached to the mapped team's issues, and which of them close one. */
@@ -26,7 +26,7 @@ export class LinearAttachments implements TicketLinks {
     const links = await readPages(async (after) => {
       const { issue, viewer } = await linearQuery(key, operations.attachments, { id, after }, request);
       if (viewer.organization.urlKey !== mapping.workspace || issue.team.id !== mapping.team || issue.identifier !== id) {
-        throw new Error(`Linear answered for another workspace, team or issue than ${id}; check providers.linear and linear.key`);
+        throw new Error(`Linear answered for another workspace, team or issue than ${id}; check providers.linear, or set a key of that workspace ${HOW_TO_SET}`);
       }
       return issue.attachments;
     });

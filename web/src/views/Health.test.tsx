@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CheckFix, HEALTH_COMMANDS, HEALTH_LABELS, type HealthAction, type HealthCheck, type HealthView } from "../../../src/web/shared-admin";
+import { type CheckFix, HEALTH_COMMANDS, HEALTH_LABELS, type HealthAction, type HealthCheck, type HealthView, STALL_FIX_CAUSES, type StallFixRow } from "../../../src/web/shared-admin";
 import { App } from "../App";
 import { at, type Call, fail, stubFetch } from "../test-fetch";
 import { removePasskey, stubPasskey } from "../test-passkey";
@@ -286,5 +286,163 @@ describe("Maintenance", () => {
     expect([running.getAttribute("aria-busy"), running.textContent]).toEqual(["true", "Run"]);
     await act(async () => answer({ command: "klyro snapshot", ok: true, lines: [] }));
     await waitFor(() => expect(names.filter((name) => named(name).disabled)).toEqual([]));
+  });
+});
+
+describe("Automatic fixes", () => {
+  const MINUTE = 60_000;
+  const NOT_SOLVED = { outcome: "not-cleared" } as const;
+  /** A stall of its own per `n`, `n` minutes ago: a restart, solved unless told otherwise. */
+  const stall = (n: number, over: Partial<StallFixRow> = {}): StallFixRow => ({
+    at: new Date(Date.now() - n * MINUTE).toISOString(),
+    session: `klyro-worker-o-r-${n}`,
+    track: "o/r#1",
+    ticket: `o/r#${n}`,
+    title: `Ticket ${n}`,
+    head: String(1_000 + n),
+    cause: "api-error",
+    action: "restart",
+    what: `restarted klyro-worker-o-r-${n}`,
+    outcome: "cleared",
+    ...over,
+  });
+  const review = (n: number, over: Partial<StallFixRow> = {}) => stall(n, { cause: "review-finding", action: "message", pr: `o/r#${n + 100}`, head: "abcdef1234567890", ...over });
+  const stalls = (count: number, over: Partial<StallFixRow> = {}) => Array.from({ length: count }, (_, i) => stall(i + 1, over));
+
+  const show = async (fixes: readonly StallFixRow[], over: Partial<HealthView> = {}) => {
+    routes["GET /api/health"] = { ...viewOf([]), fixes, ...over };
+    at("/system?tab=health");
+    render(<App />);
+    await screen.findByText(/^Checked /);
+  };
+  /** The next read of the page brings these. */
+  const readAgain = async (fixes: readonly StallFixRow[]) => {
+    routes["GET /api/health?refresh=1"] = { ...viewOf([]), fixes };
+    await click(named("Check again"));
+  };
+  const section = () => screen.getByRole("heading", { name: "Automatic fixes" }).closest("section") as HTMLElement;
+  const items = () => [...section().querySelectorAll<HTMLElement>(".health-fix")];
+  const names = () => items().map((i) => i.querySelector(".health-fix-name")?.textContent);
+  const rowOf = (name: string) => items().find((i) => i.querySelector(".health-fix-name")?.textContent === name) as HTMLElement;
+  const detailsOf = (name: string) => rowOf(name).querySelector("details") as HTMLDetailsElement;
+  const openRow = (name: string) =>
+    act(async () => {
+      const details = detailsOf(name);
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+    });
+  /** What shows while every row is closed. */
+  const closedText = () => {
+    const copy = section().cloneNode(true) as HTMLElement;
+    for (const inside of copy.querySelectorAll("details > :not(summary)")) inside.remove();
+    return copy.textContent ?? "";
+  };
+
+  it("sums the rows up, and puts what is not solved first, then what waits", async () => {
+    await show([stall(1), review(2, { action: "report", outcome: "reported" }), review(2, { outcome: "pending" }), stall(3, NOT_SOLVED), stall(4, { outcome: "ended" }), review(5, { action: "report", outcome: "reported" }), stall(6, NOT_SOLVED)]);
+    expect(names()).toEqual(["Ticket 3", "Ticket 6", "Ticket 2", "Ticket 1", "Ticket 4", "Ticket 5"]);
+    const summary = section().querySelector(".health-fix-summary")?.textContent ?? "";
+    expect(summary).toBe("6 in the last day: 2 not solved, 1 waiting, 1 solved, 1 told to a manager, 1 ended with its session.");
+    const [total, ...counts] = [...summary.replace("the last day", "").matchAll(/\d+/g)].map((m) => Number(m[0]));
+    expect(total).toBe(items().length);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(total);
+  });
+
+  it("shows ten rows, and the rest with the button, which gives the focus to the first of them", async () => {
+    await show(stalls(14));
+    expect(items()).toHaveLength(10);
+    await click(named("Show all 14"));
+    expect(items()).toHaveLength(14);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+    expect(document.activeElement).toBe(rowOf("Ticket 11").querySelector("summary"));
+  });
+
+  it("always shows every row that is not solved", async () => {
+    await show([...stalls(12, NOT_SOLVED), stall(13), stall(14)]);
+    expect(names()).toContain("Ticket 12");
+    expect(items()).toHaveLength(12);
+    expect(named("Show all 14")).toBeTruthy();
+  });
+
+  it("shows no session and no code name before a row is opened", async () => {
+    const { ticket: _, title: _title, ...short } = stall(5, { session: "klyro-manager-o-r-1", cause: "ready-short", action: "report", outcome: "reported" });
+    await show([stall(1, NOT_SOLVED), review(2), stall(3, { cause: "unclassified", action: "message" }), stall(4, { cause: "unsent-prompt", action: "report", outcome: "reported" }), short]);
+    const text = closedText();
+    expect(text).toContain("Ticket 1");
+    expect(text).toContain("The track had too few tickets ready to start");
+    expect(text).not.toMatch(/klyro-(worker|manager)/);
+    for (const code of STALL_FIX_CAUSES.filter((c) => c.includes("-") || c === "unclassified")) expect(text, code).not.toContain(code);
+  });
+
+  it("holds the names, the pull request and its commit in a review row, and no commit in a restart or a compaction", async () => {
+    await show([review(1, { action: "raise", outcome: "raised", count: 2, what: "raised it" }), stall(2), stall(3, { cause: "unclassified", action: "message" })]);
+    const inside = (name: string) => detailsOf(name).textContent ?? "";
+    for (const text of ["klyro-worker-o-r-1", "review-finding", "o/r#101", "abcdef1", "raised it", "Tries before2"]) expect(inside("Ticket 1")).toContain(text);
+    expect(inside("Ticket 1")).not.toContain("abcdef12");
+    for (const [name, head] of [["Ticket 2", "1002"], ["Ticket 3", "1003"]] as const) {
+      expect(inside(name)).not.toContain("commit");
+      expect(inside(name)).not.toContain(head);
+    }
+  });
+
+  it("names a row by its ticket's ref with no title, and a short track by its short name", async () => {
+    routes["GET /api/tracks/names"] = { names: [{ ref: "o/r#1", name: "providers" }] };
+    const { title: _, ...untitled } = stall(1);
+    const { ticket: _ticket, title: _title, ...short } = stall(2, { cause: "ready-short", action: "report", outcome: "reported" });
+    await show([untitled, short]);
+    await waitFor(() => expect(names()).toEqual(["o/r#1", "providers"]));
+  });
+
+  it("keeps an open row and Show all when a new read brings one more", async () => {
+    const before = stalls(12);
+    await show(before);
+    await openRow("Ticket 10");
+    // The new row takes a place among the first ten; the open one stays.
+    await readAgain([stall(0), ...before]);
+    expect(names()).toContain("Ticket 0");
+    expect(detailsOf("Ticket 10").open).toBe(true);
+    await click(named("Show all 13"));
+    await readAgain([stall(0, { ticket: "o/r#99", title: "Another", session: "klyro-worker-o-r-99" }), stall(0), ...before]);
+    expect(items()).toHaveLength(14);
+    expect(detailsOf("Ticket 10").open).toBe(true);
+    expect(items().filter((i) => i.querySelector("details")?.open)).toHaveLength(1);
+  });
+
+  it("links a row that is not solved to its ticket on the Board, outside its summary", async () => {
+    const { title: _, ...untitled } = stall(2, NOT_SOLVED);
+    await show([stall(1, NOT_SOLVED), untitled, stall(3)]);
+    const link = within(rowOf("Ticket 1")).getByRole("link", { name: "Open on the Board: Ticket 1" });
+    expect(link.getAttribute("href")).toBe("/board?ticket=o%2Fr%231");
+    expect(link.closest("details")).toBeNull();
+    expect(within(rowOf("o/r#2")).getByRole("link", { name: "Open on the Board: o/r#2" })).toBeTruthy();
+    expect(rowOf("Ticket 1").textContent).toContain("Its manager decides what happens next; you are asked if you are needed.");
+    expect(rowOf("Ticket 3").textContent).not.toContain("Its manager decides");
+    expect(rowOf("Ticket 3").querySelector('a[href^="/board"]')).toBeNull();
+  });
+
+  it("links a row to its session, but not one whose session ended", async () => {
+    await show([stall(1), stall(2, { outcome: "ended" })]);
+    expect(within(rowOf("Ticket 1")).getByRole("link", { name: "Open the session", hidden: true }).getAttribute("href")).toBe("/sessions?session=klyro-worker-o-r-1");
+    expect(rowOf("Ticket 2").querySelector("a")).toBeNull();
+  });
+
+  it("shows markup in a title and in the log's text as text", async () => {
+    const title = "<b onclick=alert(1)>title</b>";
+    const what = "<img src=x onerror=1>";
+    await show([stall(1, { title, what, ...NOT_SOLVED })]);
+    expect(names()).toEqual([title]);
+    expect(rowOf(title).textContent).toContain(what);
+    expect(section().querySelector("b, img")).toBeNull();
+    expect(rowOf(title).querySelector(".health-fix-next a")?.getAttribute("href")).toBe("/board?ticket=o%2Fr%231");
+  });
+
+  it("says when there was no fix, and when the record could not be read", async () => {
+    await show([]);
+    expect(section().textContent).toContain("Klyro made no automatic fix in the last 7 days.");
+    expect(section().textContent).toContain("When a session stops making progress, Klyro nudges it or tells its manager.");
+    cleanup();
+    await show([], { fixesUnread: true });
+    expect(section().textContent).toContain("Klyro could not read its record of fixes.");
+    expect(section().textContent).not.toContain("in the last");
   });
 });
