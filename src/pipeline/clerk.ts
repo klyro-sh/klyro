@@ -38,6 +38,7 @@ import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { isTriageStuckKey, TriageTrouble } from "../triage-trouble.js";
 import { followTriageChanges } from "./triage-changes.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
@@ -312,7 +313,8 @@ export class Clerk {
   private async runLocked(): Promise<ClerkReport> {
     const state = await this.deps.state.read();
     // This run rebuilds the clerk's own entries; the session watch keeps the workers' ones.
-    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION) delete state.escalated[key];
+    // Those about the triage's pull requests stay until `trouble.raise` replaces them, since the page shows what a save in the middle of a run holds.
+    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION && !isTriageStuckKey(key)) delete state.escalated[key];
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
     if (this.deps.dryRun !== true) await this.sendOutbox(state, report);
     const sessions = await this.deps.sessions.list();
@@ -472,7 +474,9 @@ export class Clerk {
       note(`the questions about finished tracks could not be read (${errorReason(error)}); tried again next run`);
     }
     // Also under the budget guard, as tickets with an open PR are, and also with no track registered.
-    if (viewer !== undefined) await followTriageChanges(this.deps, { state, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
+    const trouble = await TriageTrouble.open(this.deps);
+    if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
+    await trouble.raise(state, CLERK_SESSION, act);
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:

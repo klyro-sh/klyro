@@ -3,8 +3,10 @@
  * the pull requests on the triage's record, asks the owner about each one that
  * is ready, and merges it on their signed answer. The record only says which
  * ones to look at: everything a merge rests on is read fresh from GitHub, by
- * the rules a ticket's pull request goes through (./merge-rules.ts). It writes
- * no event, since no manager listens, and calls no model.
+ * the rules a ticket's pull request goes through (./merge-rules.ts). What
+ * stands against one, by the same reads, goes on the record of
+ * ../triage-trouble.ts. It writes no event, since no manager listens, and
+ * calls no model.
  */
 import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
@@ -12,6 +14,7 @@ import { type Decision, isTriageQuestion, type postSchema } from "../decisions/m
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
+import type { TriageTrouble, TroubleRead } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { triageQuestionId } from "./merge-hold.js";
@@ -26,6 +29,7 @@ export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" |
 /** What this part shares with the clerk's run. */
 export interface TriageChangesRun {
   readonly state: ClerkState;
+  readonly trouble: TriageTrouble;
   /** The owner's login. */
   readonly viewer: string;
   /** The tracks read fresh on this run, by their identity. */
@@ -46,6 +50,7 @@ export async function followTriageChanges(deps: TriageChangesDeps, run: TriageCh
     run.note(`the triage's pull requests are not followed: ${errorReason(error)}`);
     return;
   }
+  run.trouble.keepOnly(recorded.map((r) => r.change));
   const part = new TriageChanges({ ...deps, inbox, triageRepo, origin: origin.bind(deps.pulls), inFull: inFull.bind(deps.pulls) }, run);
   for (const { change } of recorded) {
     try {
@@ -95,6 +100,7 @@ class TriageChanges {
 
     const pull = await this.deps.inFull(change);
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
+    if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull));
     if (!(await this.isReady(pull, current))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
@@ -120,21 +126,30 @@ class TriageChanges {
    */
   private async standing(change: ChangeRef, origin: ChangeOrigin): Promise<{ readonly questions: readonly Question[]; readonly current: readonly Question[]; readonly held: boolean } | undefined> {
     const pr = formatChangeRef(change);
-    let questions = await this.questionsOf(change);
     const { headSha, baseRef } = origin;
+    const { trouble } = this.run;
+    const refused = notFollowed(change, origin, this.run.viewer, this.deps.triageRepo);
+    // Before anything that can fail: this read alone ends what stood against it.
+    if (origin.state !== "open") await trouble.remove(change);
+    else if (origin.draft || refused !== undefined) trouble.clear(change, headSha);
+    else trouble.sawHead(change, headSha);
+    let questions = await this.questionsOf(change);
 
     // First, whatever else changed: from here on the clerk never asks about this head again.
     const holds = questions.filter((q) => q.live && q.chosen === "hold" && isAboutHead(q, headSha));
-    if (!(await this.takeBack(holds, "you answered hold"))) return;
     const held = holds.length > 0 || questions.some((q) => q.decision.acted?.chosen === "hold" && isAboutHead(q, headSha));
+    if (held) trouble.clear(change, headSha);
+    if (!(await this.takeBack(holds, "you answered hold"))) return;
     questions = questions.filter((q) => !holds.includes(q));
     const live = questions.filter((q) => q.live);
 
     if (origin.state !== "open") return void (await this.finish(change, origin, live));
-    const refused = notFollowed(change, origin, this.run.viewer, this.deps.triageRepo);
     if (refused !== undefined) return void (await this.leave(change, headSha, live, `${pr} ${refused}`));
     const closing = await this.closing(origin);
-    if (closing?.track === true) return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
+    if (closing?.track === true) {
+      trouble.clear(change, headSha);
+      return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
+    }
     if (closing !== undefined) return void this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
 
     const stale = live.filter((q) => q.about !== aboutFact(origin));
@@ -259,8 +274,7 @@ class TriageChanges {
     const gaps = qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, TRIAGE_CONTEXTS);
     const ready = readiness(pull, gaps);
     if (ready.unmet.length > 0 || !ready.mergeable) {
-      // A repo that requires no review has no decision of GitHub's, so a writer's standing request counts by itself.
-      const changesAsked = pull.reviewDecision === "changes_requested" || pull.lastChangesReview !== undefined;
+      const changesAsked = asksForChanges(pull);
       const timer = notReadyTimer(state, pull, ready, now);
       const why = [...ready.unmet.map((u) => u.why), ...(changesAsked ? ["changes requested"] : []), ...gaps, ...(ready.mergeable ? [] : [`merge state ${pull.mergeState}`])];
       this.run.note(timer === "kept" ? `${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run` : `${pr}: not ready (${why.join("; ")})`);
@@ -323,6 +337,19 @@ class TriageChanges {
       this.run.note(`${pr}: merged, but ${id} could not be marked acted on (${errorReason(error)}); done next run`);
     }
   }
+}
+
+/** A repo that requires no review has no decision of GitHub's, so a writer's standing request counts by itself. */
+const asksForChanges = (pull: LinkedPull): boolean => pull.reviewDecision === "changes_requested" || pull.lastChangesReview !== undefined;
+
+/** What a full read shows of each cause. Checks that still run, and a merge state GitHub still works out, show nothing. */
+function troubleOf(pull: LinkedPull): TroubleRead {
+  const conflict = hasConflicts(pull);
+  return {
+    checks: pull.checks === "failure" ? true : pull.checks === "pending" ? undefined : false,
+    changes: asksForChanges(pull),
+    conflict: conflict || pull.mergeState !== "unknown" ? conflict : undefined,
+  };
 }
 
 /**
