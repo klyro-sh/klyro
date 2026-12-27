@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
-import { checkReleaseTag, fetchReleaseTags, readSigners, type ReleaseDeps, type ReleaseResult, resolveRelease, type RefusedCode, releaseSentence, resolveUpdateTarget, SIGNERS_FILE, TOOLS_MESSAGE, type UnavailableCode } from "../src/release.js";
+import { checkReleaseTag, fetchReleaseTags, readSigners, type ReleaseDeps, type ReleaseResult, resolveRelease, type RefusedCode, resolveUpdateTarget, SIGNERS_FILE, TOOLS_MESSAGE, type UnavailableCode } from "../src/release.js";
+import { releaseSentence } from "../src/release-text.js";
 
 /** Holds the keys, the repos and the clones; nothing outside it is read or written. */
 let home: string;

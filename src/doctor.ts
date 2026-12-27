@@ -30,7 +30,9 @@ import { type Env, type KlyroPaths, passkeyFile, remoteKeysFile } from "./paths.
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
-import { fetchReleaseTags, isClone, releaseSentence, resolveUpdateTarget, type StopCode, surveyClone } from "./release.js";
+import { fetchReleaseTags, resolveUpdateTarget } from "./release.js";
+import { releaseSentence } from "./release-text.js";
+import { isClone, type StopCode, surveyClone } from "./update-survey.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { AUTO_SKIP_THRESHOLD, type UpdateChannel } from "./web/shared.js";
 import { newestSkipCounted, readAutoState } from "./autoupdate.js";

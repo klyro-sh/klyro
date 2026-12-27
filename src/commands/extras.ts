@@ -13,7 +13,7 @@ import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { inSession, refuseInSession, TRIAGE_FOLLOW_TRIAGE_ONLY } from "../owner-only.js";
-import { releaseSentence } from "../release.js";
+import { releaseSentence } from "../release-text.js";
 import { CLONE_ROOT } from "../root.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
 import { followTriageChange } from "../sessions/triage-change.js";

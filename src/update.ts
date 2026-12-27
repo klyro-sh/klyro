@@ -1,7 +1,9 @@
 import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner, RunResult } from "./exec.js";
-import { fetchReleaseTags, type FetchResult, type ReleaseDeps, releaseName, releaseSentence, type StopCode, surveyClone, type UpdateStop } from "./release.js";
+import { fetchReleaseTags, type FetchResult, type ReleaseDeps } from "./release.js";
+import { releaseName, releaseSentence } from "./release-text.js";
+import { type StopCode, surveyClone, type UpdateStop } from "./update-survey.js";
 import { SWAP_DIR } from "./reload.js";
 import type { UpdateChannel } from "./web/shared.js";
 

@@ -7,7 +7,9 @@ import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { changeUrl } from "./refs.js";
-import { fetchReleaseTags, type FetchResult, isClone, readRejectedTag, recordFetch, type ReleaseDeps, releaseSentence, type Survey, surveyClone } from "./release.js";
+import { fetchReleaseTags, type FetchResult, type ReleaseDeps } from "./release.js";
+import { releaseSentence } from "./release-text.js";
+import { isClone, readRejectedTag, recordFetch, type Survey, surveyClone } from "./update-survey.js";
 import { readBuildStamp, short } from "./update.js";
 import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateChannel, UpdateStatus, UpdatesView, UpdateTargetView } from "./web/shared.js";
 

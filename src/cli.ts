@@ -37,7 +37,7 @@ import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { type Clock, systemClock } from "./clock.js";
-import { recordFetch } from "./release.js";
+import { recordFetch } from "./update-survey.js";
 import { runUpdate, short, updatedLine, UpdateError, type UpdateResult } from "./update.js";
 import { QUIET_GIT_ENV, updateDir, UpdateRecorder } from "./updates.js";
 import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";

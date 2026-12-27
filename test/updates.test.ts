@@ -11,7 +11,7 @@ import { systemdRunArgs } from "../src/platform/index.js";
 import { changeRelated, readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
 import { updatesSchema } from "../src/web/schemas.js";
 import { safeHref } from "../src/web/views.js";
-import { REJECTED_TAG_FILE } from "../src/release.js";
+import { REJECTED_TAG_FILE } from "../src/update-survey.js";
 import { updateDir } from "../src/updates.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { channelPaths, doctorLine, git as gitIn, releaseWorld, type ReleaseWorld, updateCli } from "./release-world.js";
