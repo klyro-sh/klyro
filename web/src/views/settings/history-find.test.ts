@@ -140,6 +140,15 @@ describe("the search", () => {
     expect(finds(search, line(0, { command: `a ${search} b` }))).toBe(true);
   });
 
+  it("finds a folded row by what it says of all its changes", () => {
+    const back = readRow([change(0, { before: 8, after: 3 }), change(MINUTE)], nameOf);
+    const up = readRow([change(0, { before: 5, after: 9 }), change(MINUTE, { before: 3, after: 5 })], nameOf);
+    const search = (words: string) => matching([back, up], { ...NO_FILTERS, search: words });
+    expect(search("workers back to 3")).toEqual([back]);
+    expect(search("3 to 9")).toEqual([up]);
+    expect(search("back to 7")).toEqual([]);
+  });
+
   it("finds a value of any shape, and nothing breaks on one", () => {
     expect(finds('"team":"x"', change(0, { setting: "providers.linear", before: null, after: { team: "x" } }))).toBe(true);
     expect(finds("nowhere", change(0, { setting: "", before: undefined, after: [null, { a: [] }] }))).toBe(false);

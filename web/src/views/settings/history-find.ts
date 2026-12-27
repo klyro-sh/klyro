@@ -145,12 +145,13 @@ export interface HistoryRow {
   readonly fold?: FoldSaid;
 }
 
-export function readLine(entry: SettingsHistoryEntry, nameOf: NameOf): HistoryLine {
+/** Reads a line; `folded` is what the row that folds it says, which finds each of its lines too. */
+export function readLine(entry: SettingsHistoryEntry, nameOf: NameOf, folded?: string): HistoryLine {
   const { change, command, note, by } = entry;
   const read = commandOf(entry);
   const said = saidOf(entry, read, nameOf);
   const place = placeOf(change, read);
-  const texts = [said.setting?.name, place?.setting, place?.track, command, note, JSON.stringify(change?.before), JSON.stringify(change?.after), said.what];
+  const texts = [said.setting?.name, place?.setting, place?.track, command, note, JSON.stringify(change?.before), JSON.stringify(change?.after), said.what, folded];
   return {
     entry,
     said,
@@ -164,11 +165,9 @@ export function readLine(entry: SettingsHistoryEntry, nameOf: NameOf): HistoryLi
 export function readRow(entries: Lines<SettingsHistoryEntry>, nameOf: NameOf): HistoryRow {
   const [newest, ...older] = entries;
   const [change, ...before] = entries.flatMap((entry) => entry.change ?? []);
-  return {
-    at: newest.at,
-    lines: [readLine(newest, nameOf), ...older.map((entry) => readLine(entry, nameOf))],
-    ...(change === undefined || before.length === 0 ? {} : { fold: foldSaid([change, ...before]) }),
-  };
+  const fold = change === undefined || before.length === 0 ? undefined : foldSaid([change, ...before]);
+  const read = (entry: SettingsHistoryEntry) => readLine(entry, nameOf, fold?.what);
+  return { at: newest.at, lines: [read(newest), ...older.map(read)], ...(fold === undefined ? {} : { fold }) };
 }
 
 // ---- The filters ----
