@@ -74,7 +74,7 @@ const KLYRO_HOSTS: readonly string[] = [...Object.values(repoAccess).flatMap((ac
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A DNS name with a dot. Its last label starts with a letter: one that ends in a number, also as `0x7f`, is an address. */
-const DNS_NAME = new RegExp(`^(?=.{1,253}$)(?:${LABEL}\\.)+(?=[a-z])${LABEL}$`);
+export const DNS_NAME = new RegExp(`^(?=.{1,253}$)(?:${LABEL}\\.)+(?=[a-z])${LABEL}$`);
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal)$/;
 
 /** Hosts as an entry holds them: in lower case, sorted and without repeats. */

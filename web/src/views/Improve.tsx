@@ -1,14 +1,10 @@
 import { type ReactNode, useId, useState } from "react";
-import type { ActionResult, FindingRow, FrictionRow, ImproveView, MemoryDigestRepo, MemoryDigestView, TriageRunRow } from "../../../src/web/shared-admin";
-import { EXPIRED_SHOWN_DAYS, FINDINGS_SHOWN, HEALTH_COMMANDS } from "../../../src/web/shared-admin";
-import { actionCommand } from "../../../src/web/shared-actions";
-import type { RelatedLink } from "../../../src/web/shared";
-import { useActions } from "../action-dialog";
+import type { ActionResult, FrictionRow, ImproveView, MemoryDigestRepo, MemoryDigestView, TriageRunRow } from "../../../src/web/shared-admin";
+import { HEALTH_COMMANDS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { Badge, Button, Card, EmptyState, ErrorState, FactList, LoadingState, Table, type TableColumn } from "../components";
-import { dayOf } from "../day";
-import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
+import { Findings } from "./improve/Findings";
 import { settingHref } from "./settings/areas";
 import "./improve.css";
 
@@ -263,139 +259,6 @@ const RUN_COLUMNS: readonly TableColumn<TriageRunRow>[] = [
       r.usage === undefined ? "unknown" : `${r.usage.requests} requests, ${r.usage.inputTokens.toLocaleString()} in, ${r.usage.outputTokens.toLocaleString()} out`,
   },
 ];
-
-/** A finding's links that lead off this page: its own row (kind `finding`) and links that are missing are left out, since the row already says what they would. */
-function findingLinks(links: readonly RelatedLink[] | undefined): RelatedLink[] {
-  return (links ?? []).filter((l) => l.kind !== "finding" && l.href !== undefined);
-}
-
-/**
- * The open findings, each with Make a ticket and Dismiss, which go through the
- * action dialog and the same code as `klyro finding promote` and `dismiss`.
- * Their text was written by a session, so it is shown only as text.
- */
-function Findings({ rows, error, expired }: { rows: readonly FindingRow[]; error: string | undefined; expired: number }) {
-  const shown = rows.slice(0, FINDINGS_SHOWN);
-  const more = rows.length - shown.length;
-  return (
-    <section aria-labelledby="improve-findings">
-      <h3 id="improve-findings">Findings to promote</h3>
-      {error !== undefined && <ErrorState message={error} />}
-      {rows.length === 0 ? (
-        error === undefined && <EmptyState title="No open findings." />
-      ) : (
-        <ul className="improve-list" aria-labelledby="improve-findings">
-          {shown.map((row) => (
-            <li key={row.id} className="improve-row">
-              <Finding row={row} tracksFailed={error !== undefined} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {more > 0 && (
-        <p className="muted">
-          {more} more open finding{more === 1 ? " is" : "s are"} not listed here; <code>klyro finding list</code> prints them all.
-        </p>
-      )}
-      {expired > 0 && (
-        <p className="muted">
-          Klyro closed {expired} old finding{expired === 1 ? "" : "s"} in the last {EXPIRED_SHOWN_DAYS} days: {expired === 1 ? "one session saw it once" : "one session saw each of them once"}.{" "}
-          <code>klyro finding list --all</code> shows {expired === 1 ? "it" : "them"}.
-        </p>
-      )}
-    </section>
-  );
-}
-
-function Finding({ row, tracksFailed }: { row: FindingRow; tracksFailed: boolean }) {
-  return (
-    <>
-      <div className="improve-text">
-        <p>{row.what}</p>
-        <p className="muted small">
-          <Seen row={row} /> · <code>{row.id}</code> · <code>{row.where}</code> · {row.repo} · {row.priority}
-        </p>
-        {row.promotion !== undefined && (
-          <p className="small">
-            <Badge tone="neutral">Promotion unfinished</Badge> {row.promotion.issue ?? "no issue yet"} on {row.promotion.track}; to finish it:{" "}
-            <code>{actionCommand({ kind: "finding-promote", id: row.id, track: row.promotion.track })}</code>
-          </p>
-        )}
-        {row.taken !== undefined && (
-          <p className="small">
-            <Badge tone="neutral">In a ticket</Badge>
-          </p>
-        )}
-        <RelatedBar links={findingLinks(row.related)} label={`Related to ${row.id}`} />
-        {row.tracks.length === 0 && row.taken === undefined && !tracksFailed && (
-          <p className="muted small">
-            No track of {row.repo}; add one with <code>klyro track add</code>
-          </p>
-        )}
-      </div>
-      <FindingActions row={row} />
-    </>
-  );
-}
-
-/** How often a finding was reported, and on which days. */
-function Seen({ row }: { row: FindingRow }) {
-  const now = new Date();
-  const [first, last] = [dayOf(row.firstSeen, now), dayOf(row.lastSeen, now)];
-  return (
-    <>
-      {row.seen === 1 ? "Seen once, " : `Seen ${row.seen} times, `}
-      {first !== last && (
-        <>
-          <time dateTime={row.firstSeen} title={row.firstSeen}>
-            {first}
-          </time>
-          {" to "}
-        </>
-      )}
-      <time dateTime={row.lastSeen} title={row.lastSeen}>
-        {last}
-      </time>
-    </>
-  );
-}
-
-/** A finding's buttons, each opening the action dialog. The id is in their names and in the dialog, so the owner sees which one it is. */
-function FindingActions({ row }: { row: FindingRow }) {
-  const { ask } = useActions();
-  const promotion = row.promotion;
-  const promote = () =>
-    ask({
-      title: `Make a ticket from ${row.id}`,
-      text: "Opens a klyro:new issue for it in its repo, as a ticket of the track you pick.",
-      fields: [{ name: "track", label: "Track", type: "select", options: row.tracks, initial: row.tracks[0] ?? "" }],
-      build: (v) => (typeof v.track === "string" && v.track !== "" ? { kind: "finding-promote", id: row.id, track: v.track } : undefined),
-      runLabel: "Make a ticket",
-    });
-  const dismiss = () =>
-    ask({
-      title: `Dismiss ${row.id}`,
-      ...(row.taken !== undefined ? { text: `${row.taken.ticket} stays as it is.` } : promotion?.issue !== undefined ? { text: `${promotion.issue} stays open on GitHub.` } : {}),
-      fields: [{ name: "reason", label: "Why it needs no work", type: "textarea" }],
-      build: (v) => {
-        const reason = typeof v.reason === "string" ? v.reason.trim() : "";
-        return reason !== "" ? { kind: "finding-dismiss", id: row.id, reason } : undefined;
-      },
-      runLabel: "Dismiss",
-    });
-  return (
-    <div className="improve-actions">
-      {row.tracks.length > 0 && (
-        <Button variant="text" aria-label={`Make a ticket: ${row.id}`} onClick={promote}>
-          Make a ticket
-        </Button>
-      )}
-      <Button variant="text" aria-label={`Dismiss: ${row.id}`} onClick={dismiss}>
-        Dismiss
-      </Button>
-    </div>
-  );
-}
 
 /** One report: its name and what it is, its state, and the report itself behind Open when there is one. */
 function Report({ title, about, file, action, children, open }: {
