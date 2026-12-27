@@ -309,7 +309,7 @@ describe("the clerk and a worker whose check of the hooks is not done", () => {
     expect(w.events).toHaveLength(1);
 
     const restored = await new SessionRestore({ sessions: w.svc, tracks: () => Promise.reject(new Error("no track is read here")), clock: w.clock }).run({ dryRun: true });
-    expect(restored.restored).toEqual([]);
+    expect(restored).toMatchObject({ restored: [], failed: [], skipped: [{ session: S, why: "it exited before tmux went away" }] });
     expect((await w.svc.list()).map((v) => [v.state, v.endedReason])).toEqual([["gone", RAN_UNASKED]]);
   });
 

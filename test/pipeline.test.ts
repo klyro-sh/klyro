@@ -178,7 +178,13 @@ async function world(
     },
     restart: async () => ({ kind: "not-gone" }) as const,
     compact: async () => ({}) as never,
-    endUnproven: async () => undefined,
+    // As the session service does: the session is gone, and its list says why.
+    endUnproven: async (name: string, _startedAt: string, reason: string) => {
+      const at = sessions.findIndex((s) => s.record.name === name);
+      const { record } = sessions[at] ?? expect.fail(`no session ${name}`);
+      sessions[at] = { record, state: "gone", endedReason: reason };
+      return reason;
+    },
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       if (stopError) throw stopError;
       const at = sessions.findIndex((s) => s.record.name === name);
@@ -5192,6 +5198,22 @@ describe("clerk", () => {
     await w.clerk().run();
     w.clock.advance(WORKER_GRACE_MS);
     await w.clerk().run();
+    expect((await w.log()).map((e) => [e.type, e.ticket, e.detail])).toEqual([["worker-gone", "o/r#2", endedDetail("w-2", "it said no")]]);
+  });
+
+  it("says once that Klyro ended a worker, also when later runs find its working ticket without one", async () => {
+    const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+    const record = { name: "w-2", role: "worker" as const, ref: "o/r#2", track: TRACK, cwd: "/w", startedAt: new Date(w.clock.now()).toISOString() };
+    await holdPrompt({ stateDir: w.dir, clock: w.clock }, { session: "w-2", startedAt: record.startedAt, worktree: record.cwd, prompt: "go" });
+    const file = canaryRecordFile(w.dir, "w-2");
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), state: "failed", reason: "it said no" }));
+    w.sessions.push({ record, state: "running" });
+    await w.clerk().run();
+    expect(w.sessions[0]?.state).toBe("gone");
+    for (const _ of [1, 2]) {
+      w.clock.advance(WORKER_GRACE_MS);
+      await w.clerk().run();
+    }
     expect((await w.log()).map((e) => [e.type, e.ticket, e.detail])).toEqual([["worker-gone", "o/r#2", endedDetail("w-2", "it said no")]]);
   });
 
