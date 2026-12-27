@@ -8,6 +8,7 @@ import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRem
 import {
   type ActionResult,
   type ActivityView,
+  type SettingsHistoryView,
   type ConfigView,
   type DevicesView,
   HEALTH_ACTIONS,
@@ -239,6 +240,27 @@ export const activityViewSchema = z
   })
   .meta({ id: "ActivityView" });
 
+const loggedChange = z
+  .strictObject({
+    setting: z.string().meta({ description: "The config key, or `track.<switch>` or `track.name` with `track`." }),
+    track: z.string().optional(),
+    before: z.unknown().optional().meta({ description: "Absent when the setting had no value; null is a value." }),
+    after: z.unknown().optional().meta({ description: "Absent when the setting has no value now; null is a value." }),
+  })
+  .meta({ id: "LoggedChange" });
+const settingsHistoryEntry = z
+  .strictObject({
+    at: iso,
+    by: z.enum(["page", "cli", "remote"]),
+    command: z.string(),
+    note: z.string().optional(),
+    change: loggedChange.optional().meta({ description: "Absent for a line that holds none, such as one from an older Klyro or of a prompt." }),
+  })
+  .meta({ id: "SettingsHistoryEntry" });
+export const settingsHistorySchema = z
+  .strictObject({ entries: z.array(settingsHistoryEntry), more: z.boolean().meta({ description: "Whether the log has an older line." }) })
+  .meta({ id: "SettingsHistoryView" });
+
 const configField = z
   .strictObject({
     key: z.string(),
@@ -401,6 +423,7 @@ export const passkeyReplaceResult = z
 type Matches<S, T> = [Mutable<S>] extends [Mutable<T>] ? ([Mutable<T>] extends [Mutable<S>] ? true : false) : false;
 type Assert<T extends true> = T;
 export type AdminSchemaChecks = [
+  Assert<Matches<z.infer<typeof settingsHistorySchema>, SettingsHistoryView>>,
   Assert<Matches<z.infer<typeof healthSchema>, HealthView>>,
   Assert<Matches<z.infer<typeof healthActionResultSchema>, ActionResult>>,
   Assert<Matches<NonNullable<z.infer<typeof jobsRunSchema>["run"]>, JobsRun>>,

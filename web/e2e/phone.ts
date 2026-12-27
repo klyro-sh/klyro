@@ -179,7 +179,7 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
       section("safety", "Safety", SECTION_DETAILS),
       { ...section("housekeeping", "Housekeeping", SECTION_DETAILS), changes: PRESSED_SWITCH },
       section("access", "Access", SECTION_DETAILS),
-      section("history", "History"),
+      section("history", "History", SECTION_DETAILS),
     ],
   },
 ];

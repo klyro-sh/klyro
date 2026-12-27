@@ -7,7 +7,7 @@
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
-import type { OAuthClientKind, OAuthScopeName, RelatedLink } from "./shared.js";
+import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
 
 export type { MemoryDigestRepo };
 
@@ -335,6 +335,33 @@ export interface ActivityView {
   readonly devices: readonly ActivityDevice[];
   /** The sign-in store could not be read, so no device has a label. */
   readonly devicesUnread?: true;
+}
+
+// ---- The history of settings ----
+
+/** How many lines one answer of `GET /admin/settings-history` holds. */
+export const SETTINGS_HISTORY_SHOWN = 200;
+
+/** What a change did to one setting: JSON values as Klyro uses them, defaults filled in. A side with no value is left out; null is a value. */
+export interface LoggedChange {
+  /** The config key, or `track.<switch>` or `track.name` with `track`. */
+  readonly setting: string;
+  readonly track?: string;
+  readonly before?: unknown;
+  readonly after?: unknown;
+}
+
+/** One line of settings.log, with what it changed where the line holds it. */
+export interface SettingsHistoryEntry extends SettingsLogEntry {
+  readonly change?: LoggedChange;
+}
+
+/** Settings > History. It holds values from before a change, which `GET /settings`, open to a phone, never does. */
+export interface SettingsHistoryView {
+  /** Newest first, at most SETTINGS_HISTORY_SHOWN. */
+  readonly entries: readonly SettingsHistoryEntry[];
+  /** Whether the log has an older line. */
+  readonly more: boolean;
 }
 
 // ---- The config keys and the config file ----

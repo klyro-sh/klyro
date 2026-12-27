@@ -58,7 +58,7 @@
 /* What a role does, on a line of its own. */
 .setting-role > summary > .setting-does { flex: 1 0 100%; }
 .setting-role > details { margin: var(--space-4) 0; }
-/* History: an entry per line, as long as it is. */
+/* History: a row per change, under its day. */
 .setting-history { margin: 0; padding: 0; list-style: none; }
 .setting-history > li { display: grid; gap: var(--space-1); padding: var(--space-4) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .setting-history > li + li { border-top: 1px solid var(--line); }
@@ -83,6 +83,7 @@
   .setting-row-number .k-field > .k-error { grid-column: 1 / -1; }
   /* What a thumb must hit. */
   .setting-row .k-list-item .k-button { min-height: var(--control-height); }
+  .setting-history .setting-name > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
   .setting-results a { display: inline-flex; align-items: center; min-height: var(--control-height); }
 }
 /* On a phone: the sections, a row each. */

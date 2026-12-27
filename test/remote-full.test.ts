@@ -44,6 +44,7 @@ import { mcpOver, watched } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionTerminals } from "../src/web/terminal.js";
+import { settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
@@ -558,11 +559,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 37 local-only routes' handlers", async () => {
+  it("hands over exactly the 38 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(37);
+    expect(Object.keys(handlers)).toHaveLength(38);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
@@ -2057,7 +2058,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "postPasskeyReplace", "postRemoteEnroll",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "postPasskeyReplace", "postRemoteEnroll",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };
@@ -3011,6 +3012,29 @@ describe("the activity log", () => {
       expect([out.status, out.json()]).toEqual([401, SIGN_IN_FIRST]);
     }
     expect(await readFile(r.activity.file, "utf8")).toBe(before);
+  });
+
+  it("answers Settings > History on both pages, to a session only, and to no phone without remote.full", async () => {
+    const path = "/api/v1/admin/settings-history";
+    const r = await activityRig({ macPasskey: false });
+    expect((await r.mac("/settings", { kind: "config", key: "maxWorkingSessions", value: "8" })).status).toBe(200);
+    const expected = { entries: [{ by: "page", command: "klyro config set maxWorkingSessions 8", change: { setting: "maxWorkingSessions", before: 3, after: 8 } }], more: false };
+    for (const init of [{ port: r.local.port, headers: r.macAuth }, { headers: r.phoneAuth }]) {
+      const answer = await r.call(path, init);
+      expect(answer.status, answer.body).toBe(200);
+      expect(settingsHistorySchema.parse(answer.json())).toMatchObject(expected);
+      const settings = (await r.call("/api/v1/settings", init)).json();
+      expect(settings.log).toHaveLength(1);
+      expect(settings.log[0]).not.toHaveProperty("change");
+    }
+    for (const init of [{}, { port: r.local.port }]) {
+      const out = await r.call(path, init);
+      expect([out.status, out.json()]).toEqual([401, SIGN_IN_FIRST]);
+    }
+    const phone = await serve();
+    const refused = await phone.call(path);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toContain(NOT_SERVED);
   });
 
   it("answers the Activity tab with 500 and no path for a log it cannot read, and with 404 on a server with no log", async () => {

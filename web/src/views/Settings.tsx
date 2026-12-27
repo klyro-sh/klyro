@@ -5,7 +5,7 @@ import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { Badge, Button, EmptyState, ErrorState, LoadingState, type SelectOption, Tabs, TextField, Toggle } from "../components";
-import { ago, api } from "../api";
+import { api } from "../api";
 import { signChange } from "../signed-config";
 import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
@@ -16,6 +16,7 @@ import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
 import { DraftBar, Drafts, useResult } from "./settings/drafts";
+import { History } from "./settings/History";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
 import { SectionList } from "./settings/SectionList";
@@ -94,7 +95,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
       </div>
       <AccessSection section={section} config={config} remote={remote} setRemote={setRemote} reload={reloadRemote} />
       <div hidden={section !== "history"}>
-        <History log={view.log} />
+        <History open={section === "history"} />
       </div>
     </div>
   );
@@ -179,29 +180,6 @@ function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; d
       {tracks.map((t, i) => (
         <TrackDetails key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
       ))}
-    </section>
-  );
-}
-
-function History({ log }: { log: SettingsView["log"] }) {
-  return (
-    <section aria-labelledby="changes">
-      <SectionHeading id="changes">History</SectionHeading>
-      {log.length === 0 ? (
-        <EmptyState title="No changes yet." />
-      ) : (
-        <ul className="setting-history">
-          {log.map((entry, i) => (
-            <li key={i}>
-              <code>{entry.command}</code>
-              {entry.note !== undefined && <span>{entry.note}</span>}
-              <span className="muted">
-                {entry.by === "page" ? "from this page" : entry.by === "remote" ? "over Tailscale" : "from the terminal"}, {ago(entry.at)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   );
 }

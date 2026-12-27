@@ -73,6 +73,7 @@ import {
 } from "./schemas-actions.js";
 import {
   activityViewSchema,
+  settingsHistorySchema,
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
@@ -274,6 +275,14 @@ export const API_ROUTES: readonly ApiRoute[] = [
     summary: "Who made each recent change in the web app or with a command in a terminal: the newest 200 lines of the activity log that match, newest first",
     query: { client: `only lines of this client: ${ACTIVITY_CLIENTS.join(", ")}`, device: "only lines of the device with this id, or none for lines with no device" },
     response: activityViewSchema,
+    remote: "local-only",
+  },
+  {
+    id: "getSettingsHistory",
+    method: "GET",
+    path: "/admin/settings-history",
+    summary: "What each recent change of a setting did, with its value before and after where the log holds them: the newest 200 lines of settings.log, newest first",
+    response: settingsHistorySchema,
     remote: "local-only",
   },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },

@@ -775,11 +775,13 @@ async function helperRuntimeProblems(browser: Browser): Promise<string[]> {
 /** A section of Settings with rows of every kind. At 360px `/settings` is the list of the sections, so its own check sees no row there. */
 const SECTION_VIEW = "/settings?section=general";
 
-/** A section `settings-section` checks: its view, the widths, and for Access and Roles what must show in it, with every `details` open. */
+/** A section `settings-section` checks: its view, the widths, and for Access, Roles and History what must show in it, with every `details` open. */
 interface SectionCheck {
   readonly view: string;
   readonly widths: readonly number[];
   readonly open?: { readonly shows: readonly string[] };
+  /** What a row of the section is; `.setting-row` when left out. */
+  readonly rows?: string;
   /** Two settings are changed first, so that the bar with the one Save shows, with its list open (`changeTwo`). */
   readonly changed?: true;
 }
@@ -795,6 +797,12 @@ const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
   { view: SIGNED_IN_VIEW, widths: [360, 1280], open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
   { view: "/settings?section=roles", widths: [360, 1280], open: { shows: [...ROLE_PARTS.map((label) => `.setting-role .k-fact dt:text-is("${label}")`), '.setting-role p:has-text("A worker for small tickets")'] } },
+  {
+    view: "/settings?section=history",
+    widths: [360, 1280],
+    rows: ".setting-history > li",
+    open: { shows: ['.setting-more code:text-is("klyro config set maxWorkingSessions 8")', ".setting-more time"] },
+  },
 ];
 
 /** Changes two settings of General, opens the bar's list, and looks at where the bar stands while the section's last control has the focus. The page is then left at its end, where the bar is below the section. */
@@ -815,12 +823,12 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
 
 /**
  * `settings-section`: each of SECTION_CHECKS passes every check of checkPage, and its controls have their heights
- * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access and Roles are checked with every `details` open, and at 360px everything to tap in them is THUMB high. No
+ * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access, Roles and History are checked with every `details` open, and at 360px everything to tap in them is THUMB high. No
  * screenshot, and known-issues.json cannot allowlist it.
  */
 async function settingsSectionProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
-  for (const { view, widths, open: opened, changed } of SECTION_CHECKS) {
+  for (const { view, widths, open: opened, rows = ".setting-row", changed } of SECTION_CHECKS) {
     for (const theme of THEMES) {
       for (const width of widths) {
         const own: Problem[] = [];
@@ -839,7 +847,7 @@ async function settingsSectionProblems(browser: Browser): Promise<string[]> {
           if (changed) own.push(...(await changeTwo(page, width)));
           own.push(...sizeProblems(await page.evaluate(controlHeights), await page.evaluate(controlHeightToken)));
           // On the list the checks would prove nothing. Every section is on the page, so only one that shows counts.
-          if (!(await page.locator(".settings-body > div:not([hidden]) .setting-row").first().isVisible())) own.push({ selector: ".setting-row", detail: "the section shows no row" });
+          if (!(await page.locator(`.settings-body > div:not([hidden]) ${rows}`).first().isVisible())) own.push({ selector: rows, detail: "the section shows no row" });
         });
         const found = [...own.map((p) => `${view} ${theme} ${width} settings-section${changed ? " changed" : ""} ${p.selector} ${p.detail}`), ...failures.map(line)];
         lines.push(...found);

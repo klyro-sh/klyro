@@ -25,7 +25,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, StallFixRow } from "../../src/web/shared-admin.ts";
+import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -756,6 +756,26 @@ export const activity = {
   devices: [{ id: PHONE_DEVICE, label: "Phone" }, { id: LONG_DEVICE, label: "b".repeat(80) }, { id: "c41e55aa-1111-4222-8333-444455556666" }],
 } satisfies ActivityView;
 
+/** Each kind of row of Settings > History, with a long value and an unbroken one. */
+export const settingsHistory = {
+  entries: [
+    { at: AT, by: "page", command: "klyro config set maxWorkingSessions 8", change: { setting: "maxWorkingSessions", before: 3, after: 8 } },
+    { at: AT, by: "remote", command: `klyro track set ${LONG_REF} autoMerge true`, change: { setting: "track.autoMerge", track: LONG_REF, before: false, after: true } },
+    { at: AT, by: "cli", command: `klyro config set sessions.network.allow '["${TOKEN}.example"]'`, change: { setting: "sessions.network.allow", before: ["registry.example"], after: [`${TOKEN}.example`] } },
+    { at: AT, by: "cli", command: `klyro config set runtimes.second.command ${LONG_COMMAND}`, change: { setting: "runtimes.second.command", before: "claude", after: LONG_COMMAND } },
+    { at: EARLIER, by: "page", command: "klyro role set klyro-editor model opus", change: { setting: "sessions.agents.klyro-editor", after: "opus" } },
+    { at: EARLIER, by: "page", command: `klyro track name ${TRACK} Portal`, change: { setting: "track.name", track: TRACK, after: "Portal" } },
+    { at: EARLIER, by: "page", command: `klyro config set selfImprovement.track ${LONG_REF}`, change: { setting: "selfImprovement.track", before: null, after: TOKEN } },
+    { at: EARLIER, by: "cli", command: "klyro config set gates '{\"autoMerge\":true}'", change: { setting: "gates", before: { autoMerge: false }, after: { autoMerge: true } } },
+    { at: DAY_BEFORE, by: "page", command: "klyro role prompt worker --file <file>", note: "+120/-4 characters; applies to sessions started from now on" },
+    { at: DAY_BEFORE, by: "cli", command: "klyro config set janitor.intervalMinutes 120" },
+    { at: DAY_BEFORE, by: "remote", command: "klyro uninstall" },
+    { at: DAY_BEFORE, by: "remote", command: `The page over Tailscale: revoking device 1f2e3d4c (${TOKEN})` },
+    { at: DAY_BEFORE, by: "cli", command: `klyro some-new command ${TOKEN}` },
+  ],
+  more: true,
+} satisfies SettingsHistoryView;
+
 export const memoryDigest = {
   enabled: true,
   at: "06:00",
@@ -996,6 +1016,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/improve/memory-digest": memoryDigest,
   "/api/memory": memory,
   "/api/admin/activity": activity,
+  "/api/admin/settings-history": settingsHistory,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
 };
