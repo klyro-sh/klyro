@@ -26,9 +26,11 @@ const result = () => row().querySelector('[role="status"]')?.textContent;
 const type = (value: string) => fireEvent.change(field()!, { target: { value } });
 const reads = () => server.calls.filter((c) => c.path === PATH && c.body === undefined).length;
 const sent = () => server.calls.filter((c) => c.body !== undefined).map(({ path, body }) => [path, body]);
+/** Until the change ended: the digest is worked out off the main thread, so no count of ticks is enough. */
+const settled = () => waitFor(() => expect(field()!.disabled).toBe(false), { timeout: 10_000 });
 const press = async (name: "Save" | "Remove") => {
   await click(button(name)!);
-  await flush();
+  await settled();
 };
 const signedSet = [
   ["/api/admin/sign", { action: { kind: "admin", action: { id: "linear-key-set", digest: DIGEST } } }],
@@ -211,10 +213,11 @@ describe("a hidden General", () => {
     let answer = (_: unknown) => {};
     server.routes[`POST ${PATH}`] = () => new Promise((resolve) => (answer = resolve));
     type(KEY);
-    await press("Save");
+    await click(button("Save")!);
+    await waitFor(() => expect(sent()).toEqual(signedSet), { timeout: 10_000 });
     await tab("Safety");
     await act(async () => answer({ command: "klyro linear key set", status: { state: "set" } }));
-    await flush();
+    await settled();
     expect(reads()).toBe(0);
   });
 });
