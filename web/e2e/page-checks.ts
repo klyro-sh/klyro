@@ -474,20 +474,29 @@ export function boardColumns({ blockSelector }: BoardTools): Problem[] {
   });
 }
 
+/** How `trackBlocks` finds a page's tracks: the selector of a block, and in it that of the track's name. */
+export interface TrackBlocks {
+  readonly tools: BoardTools;
+  readonly block: string;
+  readonly name: string;
+  readonly count: number;
+}
+
 /**
- * `board-open`: there are not `count` tracks, one is no block (`--panel`, a 1px `--line` on four sides, `--radius`),
- * two do not stand `--space-7` apart, there is space before the first or after the last, or a track's name is not the
- * largest text in its block.
+ * `board-open`, `session-list`: there are not `count` tracks, one is no block (`--panel`, a 1px `--line` on four sides,
+ * `--radius`), two do not stand `--space-7` apart, there is space before the first or after the last, or a track's name
+ * is not the largest text in its block.
  */
-export function boardBlocks({ tools: { blockSelector, colour, edge }, count }: { readonly tools: BoardTools; readonly count: number }): Problem[] {
-  const blocks = [...document.querySelectorAll(".now-board")];
-  if (blocks.length !== count) return [{ selector: ".now-board", detail: `${blocks.length} tracks, not ${count}` }];
+export function trackBlocks({ tools: { colour, edge }, block: blocksOf, name: nameOf, count }: TrackBlocks): Problem[] {
+  const blocks = [...document.querySelectorAll(blocksOf)];
+  if (blocks.length !== count) return [{ selector: blocksOf, detail: `${blocks.length} tracks, not ${count}` }];
   const root = getComputedStyle(document.documentElement);
   const px = (token: string) => Number.parseFloat(root.getPropertyValue(token));
   const [panel, line] = [colour("--panel"), colour("--line")];
   const out: Problem[] = [];
   blocks.forEach((block, i) => {
-    const selector = blockSelector(block);
+    const name = block.querySelector(nameOf);
+    const selector = `${blocksOf} "${(name?.textContent ?? "").trim()}"`;
     const add = (detail: string) => void out.push({ selector, detail });
     const style = getComputedStyle(block);
     if (style.backgroundColor !== panel) add(`background ${style.backgroundColor}, not --panel (${panel})`);
@@ -507,7 +516,6 @@ export function boardBlocks({ tools: { blockSelector, colour, edge }, count }: {
     if (i === 0 && list !== undefined && Math.abs(box.top - list.top) > 0.5) add(`${box.top - list.top}px before the first track`);
     if (next === undefined && list !== undefined && Math.abs(list.bottom - box.bottom) > 0.5) add(`${list.bottom - box.bottom}px after the last track`);
 
-    const name = block.querySelector("h2 a");
     const size = name === null ? 0 : Number.parseFloat(getComputedStyle(name).fontSize);
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
@@ -518,6 +526,87 @@ export function boardBlocks({ tools: { blockSelector, colour, edge }, count }: {
       if (!(other < size)) add(`its name of ${size}px is not larger than "${text.slice(0, 40)}" of ${other}px`);
     }
   });
+  return out;
+}
+
+/** `session-list`: a group of the Sessions list has no heading, or its heading no 1px `--line` under it. */
+export function sessionHeadings({ colour, edge }: BoardTools): Problem[] {
+  const line = `1px solid ${colour("--line")}`;
+  const groups = [...document.querySelectorAll(".session-group")];
+  if (groups.length === 0) return [{ selector: ".session-group", detail: "missing" }];
+  return groups.flatMap((group) => {
+    const heading = group.querySelector("h2");
+    if (heading === null) return [{ selector: ".session-group", detail: "has no heading" }];
+    const found = edge(heading, "bottom");
+    return found === line ? [] : [{ selector: `.session-group "${(heading.textContent ?? "").trim()}"`, detail: `${found} under its heading, not ${line} (--line)` }];
+  });
+}
+
+/**
+ * `session-list`: scrolls until the first row of a group with three rows or more has left the window. Its heading is then
+ * not at the window's top, not on `--panel`, not as wide as the block's inside, or a row shows in the heading's box.
+ */
+export function stuckHeading({ colour, edge }: BoardTools): Problem[] {
+  const group = [...document.querySelectorAll(".session-group")].find((g) => g.querySelectorAll(".k-row").length >= 3);
+  const heading = group?.querySelector("h2");
+  const first = group?.querySelector(".k-row");
+  if (group === undefined || !heading || !first) return [{ selector: ".session-group", detail: "none has a heading and three rows" }];
+  scrollBy(0, first.getBoundingClientRect().bottom + 1);
+  const selector = `.session-group "${(heading.textContent ?? "").trim()}"`;
+  const out: Problem[] = [];
+  const add = (detail: string) => void out.push({ selector, detail });
+  const { bottom } = first.getBoundingClientRect();
+  if (bottom > 0) add(`its first row still ends at ${bottom}px, inside the window`);
+  const box = heading.getBoundingClientRect();
+  if (Math.abs(box.top) > 0.5) add(`its heading is at ${box.top}px, not at the window's top`);
+  const background = getComputedStyle(heading).backgroundColor;
+  if (background !== colour("--panel")) add(`its heading's background is ${background}, not --panel (${colour("--panel")})`);
+  const block = group.getBoundingClientRect();
+  const [left, right] = [block.left + Number.parseFloat(edge(group, "left")), block.right - Number.parseFloat(edge(group, "right"))];
+  if (Math.abs(box.left - left) > 0.5 || Math.abs(box.right - right) > 0.5) add(`its heading goes from ${box.left} to ${box.right}px, not from ${left} to ${right}px`);
+  for (const y of [box.top + 1, (box.top + box.bottom) / 2, box.bottom - 1]) {
+    for (let x = box.left + 1; x < box.right; x += 8) {
+      const row = document.elementFromPoint(x, y)?.closest(".k-row");
+      if (!row) continue;
+      add(`the row "${(row.textContent ?? "").trim().slice(0, 40)}" shows in its heading at ${x},${y}`);
+      return out;
+    }
+  }
+  return out;
+}
+
+/** `session-list`: the row at `index` among all of the list's does not have the focus, or it or its 4px of focus outline is under its group's heading. */
+export function rowUnderHeading(index: number): Problem[] {
+  const row = document.querySelectorAll(".session-group .k-row")[index];
+  const heading = row?.closest(".session-group")?.querySelector("h2");
+  if (row === undefined || !heading) return [{ selector: ".session-group .k-row", detail: `no row ${index + 1} in a group with a heading` }];
+  const selector = `.k-row "${(row.textContent ?? "").trim().slice(0, 40)}"`;
+  if (document.activeElement !== row) return [{ selector, detail: "does not have the focus" }];
+  const [top, end] = [row.getBoundingClientRect().top - 4, heading.getBoundingClientRect().bottom];
+  return top >= end - 0.5 ? [] : [{ selector, detail: `its focus outline starts at ${top}px, under its group's heading, which ends at ${end}px` }];
+}
+
+/**
+ * `session-list`: the open session's row is not on `--accent-soft` with the bar in `--accent` at its left, the row
+ * `hovered` finds, which is not open, is not on `--bg` or has a bar, or the text of the two does not start at one place.
+ */
+export function openRow({ tools: { colour }, hovered }: { readonly tools: BoardTools; readonly hovered: string }): Problem[] {
+  const open = document.querySelector('.session-group .k-row[aria-pressed="true"]');
+  const other = document.querySelector(hovered);
+  if (open === null) return [{ selector: ".session-group .k-row", detail: "none is open" }];
+  if (other === null || other === open) return [{ selector: hovered, detail: "no row that is not open is under the pointer" }];
+  const width = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-2"));
+  const out: Problem[] = [];
+  for (const [row, which, token, bar] of [
+    [open, "the open row", "--accent-soft", `${colour("--accent")} ${width}px 0px 0px 0px inset`],
+    [other, "the row under the pointer", "--bg", "none"],
+  ] as const) {
+    const { backgroundColor, boxShadow } = getComputedStyle(row);
+    if (backgroundColor !== colour(token)) out.push({ selector: ".session-group .k-row", detail: `${which}: background ${backgroundColor}, not ${token} (${colour(token)})` });
+    if (boxShadow !== bar) out.push({ selector: ".session-group .k-row", detail: `${which}: box-shadow ${boxShadow}, not ${bar}` });
+  }
+  const start = (row: Element) => row.querySelector(".k-row-title")?.getBoundingClientRect().left ?? Number.NaN;
+  if (!(Math.abs(start(open) - start(other)) <= 0.5)) out.push({ selector: ".session-group .k-row", detail: `the open row's text starts at ${start(open)}px, the other's at ${start(other)}px` });
   return out;
 }
 

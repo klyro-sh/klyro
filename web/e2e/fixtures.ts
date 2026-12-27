@@ -547,7 +547,13 @@ export const roles = {
 /** The session the `session-open` check opens. */
 export const OPEN_SESSION = `klyro-worker-${TOKEN}`;
 
-/** Only the first worker runs: the navigation counts the running ones on every view. */
+/** A session that has ended, so that the navigation does not count it. */
+const endedSession = (role: "manager" | "worker", n: number, track: string, extra: { readonly title?: string } = {}) => {
+  const name = `klyro-${role}-klyro-sh-klyro-${n}`;
+  return { name, role, ref: `klyro-sh/klyro#${n}`, state: "exited", startedAt: EARLIER, attach: `klyro session attach ${name}`, track, ...extra } as const;
+};
+
+/** Five tracks and "No track". Only the first worker runs: the navigation counts the running ones on every view. */
 export const sessionsList = {
   sessions: [
     {
@@ -560,6 +566,11 @@ export const sessionsList = {
     sessions[1],
     { name: "klyro-worker-klyro-sh-klyro-168", role: "worker", ref: "klyro-sh/klyro#168", state: "exited", startedAt: EARLIER, attach: "klyro session attach klyro-worker-klyro-sh-klyro-168", track: TRACK, title: "Add a short ticket" },
     { name: `klyro-worker-${TOKEN}-2`, role: "worker", ref: LONG_REF, state: "exited", startedAt: EARLIER, attach: `klyro session attach klyro-worker-${TOKEN}-2`, track: LONG_REF },
+    endedSession("manager", 148, UNREAD_TRACK),
+    endedSession("manager", 149, EMPTY_TRACK),
+    endedSession("manager", 150, SMALL_TRACK),
+    endedSession("worker", 403, SMALL_TRACK, { title: "Read a fact back by its id" }),
+    endedSession("worker", 404, SMALL_TRACK, { title: "Say which session wrote a fact" }),
     { name: "klyro-triage", role: "triage", ref: "friction", state: "running", startedAt: EARLIER, attach: "klyro session attach klyro-triage", activity: { state: "stalled", since: EARLIER } },
   ],
   workers: { taken: 5, limit: 8, asleep: 2 },
@@ -918,6 +929,9 @@ const trackNames = {
   names: [
     { ref: TRACK, name: "PortalRedesignWithOneLongUnbrokenNameXYZ", set: true },
     { ref: LONG_REF, name: "Make the settings page explain every sw…", set: false },
+    { ref: UNREAD_TRACK, name: "Provider errors", set: true },
+    { ref: EMPTY_TRACK, name: "Release notes", set: true },
+    { ref: SMALL_TRACK, name: "Repo memory", set: true },
   ],
 } satisfies TrackNamesView;
 
@@ -957,11 +971,10 @@ export const INBOX_EMPTY_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/decisions": { decisions: [], passkey: true } satisfies DecisionsResponse,
 };
 
-/** The shared answers with the Board's own tracks, their names and what they merged. */
+/** The shared answers with the Board's own tracks and what they merged. */
 export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {
   ...FIXTURES,
   "/api/now": boardNow,
-  "/api/tracks/names": { names: [...trackNames.names, { ref: UNREAD_TRACK, name: "Provider errors", set: true }, { ref: EMPTY_TRACK, name: "Release notes", set: true }, { ref: SMALL_TRACK, name: "Repo memory", set: true }] } satisfies TrackNamesView,
   // Every track's events were read, so each says when it last merged.
   "/api/shipped": { ...shipped, unread: [] } satisfies ShippedView,
 };

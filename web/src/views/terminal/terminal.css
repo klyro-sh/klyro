@@ -1,5 +1,13 @@
 /* The Sessions page: the list beside the open session's header and terminal. */
-.session-group > h2 { margin: var(--space-6) var(--space-5) var(--space-2); font-size: var(--text-md); overflow-wrap: anywhere; }
+/* Each track is a block: its surface, its edge and the space between two are .track-block in styles.css, which loads after this file. */
+.session-groups { margin-top: var(--space-6); }
+/* In sight while the block's rows scroll under it. Its text starts where the rows' dots do: the space around the rows and a row's own padding. */
+.session-group > h2 { position: sticky; top: 0; margin: 0; padding: var(--space-5) calc(var(--space-4) + var(--space-5)); font-size: var(--text-lead); font-weight: var(--weight-section); line-height: var(--leading-body); overflow-wrap: anywhere; background: var(--panel); border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.session-rows { padding: var(--space-4); }
+/* A row that takes the focus stops clear of the heading: four lines of it, its padding and line, and --space-2 for the row's outline. */
+.session-rows > .k-row { scroll-margin-top: calc(4 * var(--text-lead) * var(--leading-body) + 2 * var(--space-5) + 1px + var(--space-2)); }
+/* In the dark theme --hover is the block's own colour. :enabled makes this win over the row's own rule in components.css, which loads later. */
+.session-group .k-row[aria-pressed="false"]:hover:enabled { background: var(--bg); }
 
 .session-pane { min-width: 0; }
 .session-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5) var(--space-7); margin-bottom: var(--space-5); }

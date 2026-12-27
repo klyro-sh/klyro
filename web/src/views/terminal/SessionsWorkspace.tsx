@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { trackerName } from "../../../../src/refs";
 import type { SessionRow, SessionsResponse } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
@@ -89,16 +89,18 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
       {data === undefined && polled.error === undefined && <LoadingState />}
       {data?.error !== undefined && <ErrorState title="Could not list sessions" message={data.error} />}
       {data !== undefined && data.sessions.length === 0 && <EmptyState title="No sessions are running." />}
-      {data !== undefined &&
-        groupByTrack(data.sessions).map((group) => (
-          <div key={group.track ?? ""} className="session-group">
-            <h2 title={group.track}>{group.track === undefined ? "No track" : nameOf(group.track)}</h2>
-            {group.sessions.map((s) => {
-              const state = sessionState(s, now);
-              return <ListRow key={s.name} title={sessionTitle(s)} meta={state.words} dot={state.dot} chosen={s.name === open} onClick={() => choose(s.name)} />;
-            })}
-          </div>
-        ))}
+      {data !== undefined && data.sessions.length > 0 && (
+        <div className="session-groups">
+          {groupByTrack(data.sessions).map((group) => (
+            <SessionGroup key={group.track ?? ""} track={group.track} name={group.track === undefined ? "No track" : nameOf(group.track)}>
+              {group.sessions.map((s) => {
+                const state = sessionState(s, now);
+                return <ListRow key={s.name} title={sessionTitle(s)} meta={state.words} dot={state.dot} chosen={s.name === open} onClick={() => choose(s.name)} />;
+              })}
+            </SessionGroup>
+          ))}
+        </div>
+      )}
     </>
   );
 
@@ -115,6 +117,19 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
         onClose={close}
       />
     </section>
+  );
+}
+
+/** One track's sessions, a block named by its heading. A group and no landmark, since a page can have many. */
+function SessionGroup({ track, name, children }: { track: string | undefined; name: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div className="session-group track-block" role="group" aria-labelledby={id}>
+      <h2 id={id} title={track}>
+        {name}
+      </h2>
+      <div className="session-rows">{children}</div>
+    </div>
   );
 }
 

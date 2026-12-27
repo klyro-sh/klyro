@@ -11,7 +11,7 @@
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
+ * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
@@ -69,7 +69,6 @@ import {
   controlHeightToken,
   dialogProblems,
   escapes,
-  boardBlocks,
   boardCards,
   boardColumns,
   boardHeadSpace,
@@ -86,8 +85,12 @@ import {
   pageScroll,
   saveBarProblems,
   sessionHeadLine,
+  openRow,
   type Problem,
+  rowUnderHeading,
+  sessionHeadings,
   smallFieldText,
+  stuckHeading,
   stuckSideways,
   terminalCutOff,
   terminalFrame,
@@ -95,6 +98,7 @@ import {
   type TabBox,
   tabBoxes,
   tabProblems,
+  trackBlocks,
 } from "./page-checks.ts";
 import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
 import {
@@ -1004,7 +1008,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
 
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. From 768px on, before it opens, each track is a block (`boardBlocks`), the first clear of the
+ * at each width. From 768px on, before it opens, each track is a block (`trackBlocks`), the first clear of the
  * head's buttons (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
  * (`boardInside`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
@@ -1020,7 +1024,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         const phone = width <= 720;
         const tools = await page.evaluateHandle(boardTools);
         const found: Problem[] = await page.evaluate(boardCards, phone ? { tools, within: ".now-phone", surface: "--panel", open: false } : { tools, within: ".now-board", surface: "--bg", open: false });
-        if (!phone) found.push(...(await page.evaluate(boardBlocks, { tools, count: BOARD_TRACKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
+        if (!phone) found.push(...(await page.evaluate(trackBlocks, { tools, block: ".now-board", name: "h2 a", count: BOARD_TRACKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
         if (width >= 1280) found.push(...(await page.evaluate(boardColumns, tools)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");
@@ -1402,6 +1406,77 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
         }
       }
     }
+  }
+  return lines;
+}
+
+/** How many groups fixtures.ts gives /sessions: five tracks and "No track". */
+const SESSION_GROUPS = 6;
+/** The height of the window in which `session-list` scrolls a group's rows under its heading. */
+const LOW_HEIGHT = 400;
+
+/** The Sessions list in a window LOW_HEIGHT high: a group's heading stays in sight, and no row that takes the focus is under one, from the last row to the first. */
+async function scrolledListProblems(page: Page, width: number): Promise<Problem[]> {
+  await page.setViewportSize({ width, height: LOW_HEIGHT });
+  await settle(page);
+  const found = await page.evaluate(stuckHeading, await page.evaluateHandle(boardTools));
+  const rows = page.locator(".session-group .k-row");
+  const last = (await rows.count()) - 1;
+  await rows.nth(last).focus();
+  for (let i = last; i >= 0; i--) {
+    if (i < last) await page.keyboard.press("Shift+Tab");
+    await settle(page);
+    found.push(...(await page.evaluate(rowUnderHeading, i)));
+  }
+  return found;
+}
+
+/** The list beside an open session at 1280px, with the pointer on a row that is not open. */
+async function openRowProblems(browser: Browser, theme: Theme, label: string): Promise<Problem[]> {
+  const { context, page, errors } = await open(browser, theme, 1280);
+  try {
+    if ((await showSession(context, page, SESSION_VIEWS.full, label)) === undefined) return [{ selector: ".terminal", detail: "no session opened" }];
+    await page.locator('.session-group .k-row[aria-pressed="false"]').first().hover();
+    await settle(page);
+    return [...(await page.evaluate(openRow, { tools: await page.evaluateHandle(boardTools), hovered: ".session-group .k-row:hover" })), ...errors.map((detail) => ({ selector: "page", detail }))];
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * `session-list`: /sessions with no session open, at each width: each track and "No track" is a block (`trackBlocks`)
+ * with a line under its heading (`sessionHeadings`), and in a low window the heading stays in sight while its rows
+ * scroll (`stuckHeading`) and covers no row that takes the focus (`rowUnderHeading`); at 360px each row is at least
+ * `--control-height` high. With a session open at 1280px, its row differs from one under the pointer (`openRow`). With
+ * `shoot` a full-page picture at 1280px goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot
+ * allowlist it.
+ */
+async function sessionListProblems(browser: Browser, shoot: boolean): Promise<string[]> {
+  const lines: string[] = [];
+  const report = (label: string, problems: readonly Problem[]) => {
+    for (const p of problems) lines.push(`${label} session-list ${p.selector} ${p.detail}`);
+    console.log(`session-list ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  };
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/sessions", theme, width, async (page) => {
+        const tools = await page.evaluateHandle(boardTools);
+        const found = [...(await page.evaluate(trackBlocks, { tools, block: ".session-group", name: "h2", count: SESSION_GROUPS })), ...(await page.evaluate(sessionHeadings, tools))];
+        if (width <= 720) {
+          const least = Number.parseFloat(await page.evaluate(controlHeightToken));
+          for (const row of await page.locator(".session-group .k-row").all()) {
+            const height = (await row.boundingBox())?.height ?? 0;
+            if (!(height >= least - 0.5)) found.push({ selector: ".session-group .k-row", detail: `${height}px high, under --control-height (${least}px)` });
+          }
+        }
+        if (shoot && width === 1280) await page.screenshot({ path: join(OUT_DIR, `session-list-${theme}-${width}.png`), fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
+        return [...found, ...(await scrolledListProblems(page, width))];
+      });
+      report(`/sessions ${theme} ${width}`, problems);
+    }
+    const label = `${SESSION_VIEWS.full} ${theme} 1280`;
+    report(label, await openRowProblems(browser, theme, label));
   }
   return lines;
 }
@@ -2019,6 +2094,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await sessionOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await sessionListProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }

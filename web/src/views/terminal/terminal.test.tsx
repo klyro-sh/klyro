@@ -295,6 +295,9 @@ describe("Sessions page", () => {
     expect(list().getByRole("heading", { level: 1 }).parentElement?.textContent).toBe("Sessions5 of 8 workers, 2 asleep");
     expect(list().getAllByRole("heading", { level: 2 }).map((h) => [h.textContent, h.getAttribute("title")])).toEqual([["a/b#2", "a/b#2"], ["o/r#1", "o/r#1"], ["No track", null]]);
     expect([...document.querySelectorAll(".k-row-title")].map((t) => t.textContent)).toEqual(["a/b#9", "Manager", "Fix <img src=x>", "Daily triage"]);
+    const inGroup = (name: string) => [...list().getByRole("group", { name }).querySelectorAll(".k-row-title")].map((t) => t.textContent);
+    expect(list().getAllByRole("group")).toHaveLength(3);
+    expect([inGroup("a/b#2"), inGroup("o/r#1"), inGroup("No track")]).toEqual([["a/b#9"], ["Manager", "Fix <img src=x>"], ["Daily triage"]]);
     const row = list().getByRole("button", { name: /^Fix/ });
     expect(row.textContent).toMatch(/^Fix <img src=x> Waiting for an answer, for /);
     expect(row.querySelector(".k-row-dot-warn")).toBeTruthy();

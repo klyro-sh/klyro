@@ -122,7 +122,7 @@ export function cssViolations(css: string, file: string): Violation[] {
     const system = forcedColours ? undefined : systemColour(property, value);
     if (system !== undefined) add(`system colour ${system} outside @media (forced-colors: active)`);
     if (TOKEN_PROPERTIES.test(property)) {
-      const bad = parts(value).filter((p) => !tokenPart(p));
+      const bad = parts(value).filter((p) => !tokenPart(p) && !(property === "box-shadow" && p === "inset"));
       if (bad.length > 0) add(`not a token: ${bad.join(" ")}`);
     }
     if (FONT_PROPERTIES.test(property) && !fontFace && !FONT_KEYWORDS.has(value) && !/^var\(--[\w-]+\)$/.test(value)) add(`not a token: ${value}`);
