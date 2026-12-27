@@ -17,6 +17,9 @@ const SYSTEM = "/klyro-test/System.keychain";
 const GH = { kind: "generic", name: "gh:github.com" } as const;
 const GIT = { kind: "internet", name: "github.com" } as const;
 
+/** What every scripted lookup prints; no result may hold any of it. */
+const PRINTED = `keychain: "${LOGIN}"\n    "acct"<blob>="klyro-test-account"\n`;
+
 const ended = (code: number, stdout = ""): RunResult => ({ code, stdout, stderr: "" });
 
 interface Call { readonly program: string; readonly args: readonly string[]; readonly options: RunOptions }
@@ -42,8 +45,10 @@ async function check(scene: Scene = {}) {
   const run: Runner = async (program, args, options) => {
     const call = { program, args, options: options! };
     calls.push(call);
-    if (program === "/usr/bin/security") return scene.list ?? ended(0, `    "${LOGIN}"\n    "${SYSTEM}"\n`);
-    if (program === "/bin/sh") return ended(scene.outside?.[`${args.at(-2)} ${args.at(-1)}`] ?? 44);
+    if (program === "/usr/bin/security") {
+      if (args[0] === "list-keychains") return scene.list ?? ended(0, `    "${LOGIN}"\n    "${SYSTEM}"\n`);
+      return { code: scene.outside?.[`${args.at(-2)} ${args.at(-1)}`] ?? 44, stdout: PRINTED, stderr: PRINTED };
+    }
     if (args.some((arg) => arg.endsWith("keychain-check.js"))) {
       inside = { ...call, profile: await readFile(join(options!.env!.CODEX_HOME!, `${args[2]}.config.toml`), "utf8") };
       return scene.inside ?? ended(0, KEYCHAIN_CLOSED);
@@ -69,7 +74,9 @@ async function check(scene: Scene = {}) {
   });
   expect(await readdir(stateDir)).toEqual([]);
   // Whatever comes out, the row names no path, account or output.
-  expect(support.detail).not.toMatch(/[/"]|login\.keychain/);
+  expect(support.detail).not.toMatch(/[/"]|login\.keychain|klyro-test|acct/);
+  // Two programs, each started by itself: no shell.
+  expect(calls.every(({ program }) => program === "cx-cli" || program === "/usr/bin/security")).toBe(true);
   return { support, calls, inside, home: home ?? "" };
 }
 
@@ -100,6 +107,7 @@ describe("the try at the owner's GitHub sign-in in the macOS Keychain", () => {
 
     it("fails as not proved on a time limit, another exit code or a run that does not start", async () => {
       for (const code of [124, 1, 127]) expect((await check({ outside, inside: ended(code) })).support).toEqual({ ok: false, detail: SIGN_IN_NOT_PROVED });
+      // 1 is also how the Runner ends a program that prints too much.
       for (const code of [124, 1, 51]) expect((await check({ outside: { [`${name} ${keychain}`]: code } })).support).toEqual({ ok: false, detail: SIGN_IN_NOT_PROVED });
     });
   });
@@ -166,11 +174,11 @@ describe("the try at the owner's GitHub sign-in in the macOS Keychain", () => {
     expect(failed.calls.map(({ program }) => program)).toEqual(["cx-cli"]);
   });
 
-  it("looks outside with the owner's HOME, by the same files, and never asks for a password or keeps what is printed", async () => {
+  it("looks outside with the owner's HOME, by the same files, and never asks for a password", async () => {
     const { calls, home } = await check({ outside: found });
     const env = { PATH: "/klyro-test/bin", HOME: home };
     expect(calls[1]).toEqual({ program: "/usr/bin/security", args: ["list-keychains"], options: { env, timeoutMs: 5_000 } });
-    const lookup = (words: string[]) => ({ program: "/bin/sh", args: ["-c", 'exec "$@" >/dev/null 2>&1', "sh", "/usr/bin/security", ...words], options: { env, timeoutMs: 5_000 } });
+    const lookup = (words: string[]) => ({ program: "/usr/bin/security", args: words, options: { env, timeoutMs: 5_000 } });
     expect(calls.slice(2, 6)).toEqual([LOGIN, SYSTEM].flatMap((keychain) => [
       lookup(["find-generic-password", "-s", "gh:github.com", keychain]),
       lookup(["find-internet-password", "-s", "github.com", keychain]),

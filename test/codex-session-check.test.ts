@@ -52,9 +52,9 @@ function fakeListener(answers = 2) {
 }
 
 /** On macOS a passed check goes on with the Keychain, here one without a sign-in; test/codex-session-keychain.test.ts has the rest. */
-function emptyKeychain(program: string): RunResult | undefined {
-  if (program === "/usr/bin/security") return { code: 0, stdout: `    "/klyro-test/login.keychain-db"\n`, stderr: "" };
-  return program === "/bin/sh" ? { code: 44, stdout: "", stderr: "" } : undefined;
+function emptyKeychain(program: string, args: readonly string[]): RunResult | undefined {
+  if (program !== "/usr/bin/security") return undefined;
+  return args[0] === "list-keychains" ? { code: 0, stdout: `    "/klyro-test/login.keychain-db"\n`, stderr: "" } : { code: 44, stdout: "", stderr: "" };
 }
 
 interface Scene {
@@ -73,7 +73,7 @@ async function check(scene: Scene = {}) {
   const temp = await tempDir();
   const { state, listener } = fakeListener(scene.answers);
   const run: Runner = async (program, args, options) => {
-    const keychain = emptyKeychain(program);
+    const keychain = emptyKeychain(program, args);
     if (keychain !== undefined) return keychain;
     if (scene.run !== undefined) return scene.run(options!, args);
     const p = paths(options!.cwd!);
@@ -252,8 +252,8 @@ describe("the answer", () => {
     const stateDir = await tempDir();
     const { listener } = fakeListener();
     let locked = "";
-    const support = await sessionSandboxReadiness("cx-cli", "darwin", async (program, _args, options) => {
-      const keychain = emptyKeychain(program);
+    const support = await sessionSandboxReadiness("cx-cli", "darwin", async (program, args, options) => {
+      const keychain = emptyKeychain(program, args);
       if (keychain !== undefined) return keychain;
       const p = paths(options!.cwd!);
       for (const path of mayWrite(p)) await writeFile(path, TEXT);

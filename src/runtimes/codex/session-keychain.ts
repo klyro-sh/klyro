@@ -1,9 +1,9 @@
-import { constants, realpathSync } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner } from "../../exec.js";
 import { GITHUB_KEYCHAIN_ITEMS } from "../../github/keychain-items.js";
-import { findItem, listKeychains, LOOKUP_MS } from "../../platform/keychain-lookup.js";
+import { allOpenOrAbsent, findItem, listKeychains } from "../../platform/keychain-lookup.js";
 import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import { type HeldItem, KEYCHAIN_CLOSED, KEYCHAIN_OPEN } from "./keychain-check.js";
 import { type SessionPlace, sessionProfile } from "./session-profile.js";
@@ -21,7 +21,7 @@ export const SIGN_IN_CLOSED = "A command under it could not get at the GitHub si
 export const SIGN_IN_OPEN = "A command in a Codex session can get at your GitHub sign-in in the macOS Keychain, so no worker starts on Codex here";
 export const SIGN_IN_NOT_PROVED = "Klyro could not check whether a Codex session keeps your GitHub sign-in in the macOS Keychain closed, so no worker starts on Codex here";
 
-export interface KeychainCheckInput {
+interface KeychainCheckInput {
   readonly command: string;
   readonly run: Runner;
   readonly path: string | undefined;
@@ -36,37 +36,11 @@ export interface KeychainCheckInput {
   readonly openFile?: ((path: string) => Promise<void>) | undefined;
 }
 
-const openAndClose = async (path: string): Promise<void> => (await open(path, constants.O_RDONLY | constants.O_NONBLOCK)).close();
-
-/** Rejects when opening the file takes longer than a lookup may, as on a network folder that is gone. */
-async function inTime(path: string, openFile: (path: string) => Promise<void>): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("the file did not open in time")), LOOKUP_MS);
-  });
-  try {
-    await Promise.race([late, openFile(path)]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Throws when a listed keychain file is there but does not open: `security`
- * would skip it and say "not found", which proves nothing.
- */
-async function allOpenOrAbsent(keychains: readonly string[], openFile: (path: string) => Promise<void>): Promise<void> {
-  await Promise.all(keychains.map((path) =>
-    inTime(path, openFile).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    })));
-}
-
 /** Never says yes unless it saw both sides: where an item is, and that the profile keeps it closed. */
 export async function sessionKeychain(input: KeychainCheckInput): Promise<SandboxSupport> {
   const notProved = { ok: false, detail: SIGN_IN_NOT_PROVED };
   try {
-    const { command, run, path, home, place, codexHome, settings, openFile = openAndClose } = input;
+    const { command, run, path, home, place, codexHome, settings, openFile } = input;
     if (!home) return notProved;
     const env = { PATH: path, HOME: home };
     const listed = await listKeychains(run, env);

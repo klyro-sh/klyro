@@ -1,18 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, constants, openSync } from "node:fs";
+import { open } from "node:fs/promises";
 import type { Runner } from "../exec.js";
 
 /**
  * Whether an item is in a macOS keychain, and never what it holds: no call
  * here has `-w` or `-g`, the two options that make `security` ask for the
- * password, and what it prints (an account name among it) goes nowhere.
+ * password, and of a lookup only the exit code is used: what `security`
+ * prints then (an account name among it) is never read, returned or logged.
  */
 
-export const SECURITY = "/usr/bin/security";
+const SECURITY = "/usr/bin/security";
 /** The exit code of `security` for errSecItemNotFound. It also ends so when it had to skip the keychain, so this alone does not say that an item is out of reach. */
-export const ITEM_NOT_FOUND = 44;
+const ITEM_NOT_FOUND = 44;
 /** A lookup asks the owner nothing, so it is quick or stuck. */
-export const LOOKUP_MS = 5_000;
+const LOOKUP_MS = 5_000;
 
 /** An item as `security` finds it: a generic password by its service, an internet password by its server. */
 export interface KeychainItem {
@@ -23,11 +25,11 @@ export interface KeychainItem {
 export type ItemLookup = "found" | "missing" | "unknown";
 
 /** What follows `security` to look for the item in this one keychain file. */
-export function lookupArgs({ kind, name }: KeychainItem, keychain: string): string[] {
+function lookupArgs({ kind, name }: KeychainItem, keychain: string): string[] {
   return [kind === "generic" ? "find-generic-password" : "find-internet-password", "-s", name, keychain];
 }
 
-export function lookupResult(code: number | null): ItemLookup {
+function lookupResult(code: number | null): ItemLookup {
   return code === 0 ? "found" : code === ITEM_NOT_FOUND ? "missing" : "unknown";
 }
 
@@ -39,10 +41,36 @@ export async function listKeychains(run: Runner, env: NodeJS.ProcessEnv): Promis
   return code === 0 && paths.length > 0 && paths.every((path) => path !== undefined) ? paths : undefined;
 }
 
-/** Looks for the item in one keychain file. The shell drops the output, so it never reaches this process. */
+/** Looks for the item in one keychain file. Too much output or a time limit ends with another exit code, so as unknown. */
 export async function findItem(run: Runner, item: KeychainItem, keychain: string, env: NodeJS.ProcessEnv): Promise<ItemLookup> {
-  const { code } = await run("/bin/sh", ["-c", 'exec "$@" >/dev/null 2>&1', "sh", SECURITY, ...lookupArgs(item, keychain)], { env, timeoutMs: LOOKUP_MS });
+  const { code } = await run(SECURITY, lookupArgs(item, keychain), { env, timeoutMs: LOOKUP_MS });
   return lookupResult(code);
+}
+
+const openAndClose = async (path: string): Promise<void> => (await open(path, constants.O_RDONLY | constants.O_NONBLOCK)).close();
+
+/** Rejects when opening the file takes longer than a lookup may, as on a network folder that is gone. */
+async function inTime(path: string, openFile: (path: string) => Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("the file did not open in time")), LOOKUP_MS);
+  });
+  try {
+    await Promise.race([late, openFile(path)]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Throws when a listed keychain file is there but does not open: `security`
+ * would skip it and say "not found", which proves nothing.
+ */
+export async function allOpenOrAbsent(keychains: readonly string[], openFile: (path: string) => Promise<void> = openAndClose): Promise<void> {
+  await Promise.all(keychains.map((path) =>
+    inTime(path, openFile).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    })));
 }
 
 /** What a program inside a session's sandbox tries a keychain with (src/runtimes/codex/keychain-check.ts); tests pass their own. */
