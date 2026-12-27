@@ -2,7 +2,7 @@ import { RUNTIME_ID } from "../../../../src/patterns.js";
 import { SESSION_ROLES } from "../../../../src/runtimes/choices.js";
 import { type LoggedChange, SIGNED_SWITCHES } from "../../../../src/web/shared-admin.js";
 import { runtimeSetting, settingHelp, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
-import { areaOf } from "./areas";
+import { areaOf } from "./areas.js";
 
 /**
  * The words of Settings > History: what a line of settings.log says of a
