@@ -147,12 +147,17 @@ describe("a runtime's card", () => {
     expect(has("cx", "not needed")).toBe(status.sessions?.used === false);
   });
 
-  it("copies the command", async () => {
+  it("copies the command, and says so when it cannot", async () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     rows = { cx: { state: "signed-out", signIn: "no" } };
     await openChecked();
     await click(screen.getByRole("button", { name: "Copy klyro runtime sign-in cx" }));
     expect(writeText).toHaveBeenCalledExactlyOnceWith("klyro runtime sign-in cx");
+    expect(await screen.findByText("Copied")).toBeTruthy();
+    writeText.mockRejectedValue(new Error("refused"));
+    await click(screen.getByRole("button", { name: "Copy klyro runtime sign-in cx" }));
+    expect(await screen.findByText("Could not copy")).toBeTruthy();
+    vi.restoreAllMocks();
   });
 
   it("leaves signing in to the Mac on the Tailscale page, which checks again as well", async () => {

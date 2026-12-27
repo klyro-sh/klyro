@@ -5,12 +5,12 @@
 import { type KlyroConfig, runtimeEntries } from "../config.js";
 import type { KlyroPaths } from "../paths.js";
 import { safeText } from "../text.js";
-import { type RuntimeStatus, SIGN_IN_WORDS, type SignInState } from "../web/shared-runtime-status.js";
 import { roleRefusal } from "./capabilities.js";
 import { SESSION_ROLES } from "./choices.js";
 import { type AgentRuntime, type KnownRuntime, requirementText, resolveRuntime, roleRuntime, type RuntimeProbe, runtimesInUse, runtimeVerdict, versionText } from "./index.js";
 import { type ProbeDeps, probeRuntimes } from "./probes.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./session-needs.js";
+import { type RuntimeStatus, SIGN_IN_WORDS, type SignInState } from "./status-row.js";
 
 /** What Klyro says of a runtime whose probe threw. The error may quote the program, so its text is never shown. */
 export const COULD_NOT_CHECK = "Klyro could not check it";
