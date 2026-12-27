@@ -782,6 +782,8 @@ interface SectionCheck {
   readonly open?: { readonly shows: readonly string[] };
   /** What a row of the section is; `.setting-row` when left out. */
   readonly rows?: string;
+  /** An element whose parts stand two beside each other, and one per line up to 720px. */
+  readonly pairs?: string;
   /** Two settings are changed first, so that the bar with the one Save shows, with its list open (`changeTwo`). */
   readonly changed?: true;
 }
@@ -801,9 +803,16 @@ const SECTION_CHECKS: readonly SectionCheck[] = [
     view: "/settings?section=history",
     widths: [360, 1280],
     rows: ".setting-history > li",
-    open: { shows: ['.setting-more code:text-is("klyro config set maxWorkingSessions 8")', ".setting-more time", '.setting-text > p:has-text("/backups to /ccc")', '.setting-fold > summary:text-is("3 changes of Snapshot folder")', ".setting-fold-lines .setting-more code", ".setting-filters input"] },
+    pairs: ".setting-filters",
+    open: { shows: ['.setting-more code:text-is("klyro config set maxWorkingSessions 8")', ".setting-more time", '.setting-text > p:has-text("/backups to /ccc")', '.setting-fold > summary:has-text("3 changes of Snapshot folder")', ".setting-fold-lines .setting-more code", ".setting-filters input"] },
   },
 ];
+
+/** The most parts of `selector` that stand on one line, by their tops; 0 when it is not there or has none. */
+const mostOnALine = (selector: string): number => {
+  const tops = [...(document.querySelector(selector)?.children ?? [])].map((part) => Math.round(part.getBoundingClientRect().top));
+  return Math.max(0, ...tops.map((top) => tops.filter((other) => other === top).length));
+};
 
 /** Changes two settings of General, opens the bar's list, and looks at where the bar stands while the section's last control has the focus. The page is then left at its end, where the bar is below the section. */
 async function changeTwo(page: Page, width: number): Promise<Problem[]> {
@@ -828,7 +837,7 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
  */
 async function settingsSectionProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
-  for (const { view, widths, open: opened, rows = ".setting-row", changed } of SECTION_CHECKS) {
+  for (const { view, widths, open: opened, rows = ".setting-row", pairs, changed } of SECTION_CHECKS) {
     for (const theme of THEMES) {
       for (const width of widths) {
         const own: Problem[] = [];
@@ -843,6 +852,10 @@ async function settingsSectionProblems(browser: Browser): Promise<string[]> {
             if (count === 0) own.push({ selector: "details", detail: "the section has none" });
             for (const selector of opened.shows) if (!(await page.locator(`.settings-body > div:not([hidden]) ${selector}`).first().isVisible())) own.push({ selector, detail: "does not show" });
             if (width <= 720) own.push(...(await page.evaluate(lowTargets, THUMB)));
+          }
+          if (pairs !== undefined) {
+            const [most, wanted] = [await page.evaluate(mostOnALine, pairs), width <= 720 ? 1 : 2];
+            if (most !== wanted) own.push({ selector: pairs, detail: `${most} parts on one line, not ${wanted}` });
           }
           if (changed) own.push(...(await changeTwo(page, width)));
           own.push(...sizeProblems(await page.evaluate(controlHeights), await page.evaluate(controlHeightToken)));
