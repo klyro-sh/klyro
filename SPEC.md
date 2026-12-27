@@ -731,7 +731,7 @@ The commands that are only the owner's are refused in every Klyro session, whate
 
 ## Secrets
 
-**Planned, not built,** but for [the secret store](#the-secret-store) and the filter of [the egress proxy](#the-egress-proxy). No worker can use a secret yet; klyro-sh/klyro#339 builds the rest. Each ticket that builds a part removes this mark for that part. The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
+**Planned, not built,** but for [the secret store](#the-secret-store) and, of [the egress proxy](#the-egress-proxy), the filter, the session files and `klyro egress serve`, which no job runs yet. No worker can use a secret yet; klyro-sh/klyro#339 builds the rest. Each ticket that builds a part removes this mark for that part. The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
 
 A worker sometimes needs an API key to do its job. Secrets lets the owner give a worker a key that it can use and never see: the worker holds a placeholder, and Klyro puts the value in outside the sandbox, on the way to the hosts the owner signed for.
 

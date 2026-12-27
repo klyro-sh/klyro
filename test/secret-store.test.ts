@@ -631,7 +631,10 @@ describe.skipIf(REAL.path === undefined)(`with the real sops and age-keygen${REA
 
   it("takes nothing from a .sops.yaml in the config folder", async () => {
     const w = await realWorld();
-    const keygen = await runProcess("age-keygen", ["-pq=false"], { env: { PATH: REAL.path } });
+    const make = (args: readonly string[]) => runProcess("age-keygen", args, { env: { PATH: REAL.path } });
+    const classic = await make(["-pq=false"]);
+    // An age from before post-quantum keys does not know the flag.
+    const keygen = classic.code === 0 ? classic : await make([]);
     const other = /age1[a-z0-9]{58}/.exec(keygen.stdout)![0];
     await mkdir(w.paths.configDir, { recursive: true });
     await writeFile(join(w.paths.configDir, ".sops.yaml"), `creation_rules:\n  - age: ${other}\n    unencrypted_regex: "^openai$"\n`);
