@@ -20,8 +20,10 @@ import { TRIAGE_SESSION } from "../sessions/service.js";
 import { followTriageChange } from "../sessions/triage-change.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { roleRuntime, transcriptSources } from "../runtimes/index.js";
-import { forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
+import { forcedStartsToday, newestTriageStart, recordTriageStart, resumeTriage } from "../triage-cost.js";
 import { clearTriageHold, HOLD_WORDS, recordTriageHold } from "../triage-held.js";
+import { TRIAGE_PROMPT, type TriageStateOptions, triageState as readTriageState } from "../triage-start.js";
+import { standingTrouble } from "../triage-trouble.js";
 import { InvalidRequest } from "../refusal.js";
 import { localDate } from "../local-time.js";
 import { takeSnapshot } from "../snapshot.js";
@@ -67,18 +69,8 @@ export async function snapshotIfDue(deps: ContextDeps, ifDue: boolean): Promise<
 }
 
 /** The stop rule's state, from the recorded runs and the friction log. */
-export async function triageState(deps: ContextDeps, stopAfter: number, options: { usageSince?: number } = {}) {
-  const sessions = await createSessionService(deps);
-  const transcripts = options.usageSince !== undefined ? sessions.transcriptsFor("triage") : undefined;
-  const runs = await readTriageRuns({
-    stateDir: deps.paths.stateDir,
-    friction: await friction(deps).read(),
-    ...(transcripts !== undefined ? { transcripts } : {}),
-    usage: options.usageSince !== undefined,
-    ...(options.usageSince !== undefined ? { usageSince: options.usageSince } : {}),
-  });
-  const inFlight = (await sessions.list()).some((v) => v.record.name === TRIAGE_SESSION && v.state !== "exited" && v.state !== "gone");
-  return { runs, inFlight, ...triagePause(runs, stopAfter, await readResumedAt(deps.paths.stateDir), inFlight) };
+export async function triageState(deps: ContextDeps, stopAfter: number, options: TriageStateOptions = {}) {
+  return readTriageState({ sessions: await createSessionService(deps), friction: friction(deps), stateDir: deps.paths.stateDir }, stopAfter, options);
 }
 
 /** Starts an owner-reported entry may force in one day, after the ordinary one. */
@@ -102,6 +94,8 @@ async function ownerForcesStart(stateDir: string, pending: readonly FrictionEntr
  * "not today" check, within `ownerForcesStart`'s limits. The session of an
  * earlier triage is stopped first when it has finished; one that has not
  * holds the start back, which `triage-held.json` records for `klyro doctor`.
+ * The prompt also names the triage's pull requests that something stands
+ * against, since the session that was told about them may be the one that ended.
  */
 export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {
   const { config } = await loadConfig(deps.paths.configFile);
@@ -130,8 +124,10 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);
   if (state.paused) return `triage: ${stopped ? `stopped the finished ${TRIAGE_SESSION}; ` : ""}${PAUSED(state.idleRuns)}${recordNote}${holdNote}`;
   const where = await whereFixesGo(deps, config.selfImprovement);
+  const standing = await standingTrouble(stateDir);
+  const pulls = standing.length === 0 ? "" : ` These pull requests of the triage need work too; do for each what pull-request.md beside that skill says:\n${standing.join("\n")}`;
   const started = await sessions.startTriage(
-    `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}`,
+    `${TRIAGE_PROMPT} ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}${pulls}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
   await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced, roleRuntime(config, "triage"));

@@ -1,6 +1,7 @@
 import { CLAUDE_CODE_CREDENTIAL_PATHS } from "./claude-code/credentials.js";
 import { CODEX_CREDENTIAL_PATHS, CODEX_ENV_CREDENTIALS } from "./codex/credentials.js";
 import { LOCAL_PI_CREDENTIAL_PATHS } from "./local-pi/credentials.js";
+import { OPENCODE_CREDENTIAL_PATHS } from "./opencode/credentials.js";
 import type { RuntimeKind } from "./types.js";
 
 /**
@@ -15,8 +16,13 @@ const CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = {
   "local-pi": LOCAL_PI_CREDENTIAL_PATHS,
 };
 
-/** Every known runtime's credential files: every session denies them, whichever runtime it runs on. */
-export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set(Object.values(CREDENTIALS_BY_KIND).flat())];
+/**
+ * Every known runtime's credential files: every session denies them, whichever
+ * runtime it runs on. OpenCode is not a runtime kind yet, but an owner may use
+ * it already, so its paths follow the kinds' own; klyro-sh/klyro#982 moves
+ * them into the record above.
+ */
+export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set([...Object.values(CREDENTIALS_BY_KIND).flat(), ...OPENCODE_CREDENTIAL_PATHS])];
 
 /** A credential file in a folder that a variable names. */
 export interface EnvCredential {

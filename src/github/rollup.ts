@@ -62,6 +62,12 @@ export function newestEpoch(times: ReadonlyArray<string | null | undefined>): nu
   return ms.length === 0 || ms.some(Number.isNaN) ? undefined : Math.max(...ms);
 }
 
+/** A review by a bot with write access: when it was submitted, and whether it is an approval that still stands. */
+export interface BotReview {
+  readonly at: string;
+  readonly approved: boolean;
+}
+
 /** Check run conclusions GitHub's rollup counts as a failure. */
 const FAILED_CONCLUSIONS = new Set(["ACTION_REQUIRED", "CANCELLED", "FAILURE", "STALE", "STARTUP_FAILURE", "TIMED_OUT"]);
 
@@ -77,14 +83,19 @@ const FAILED_CONCLUSIONS = new Set(["ACTION_REQUIRED", "CANCELLED", "FAILURE", "
  * - a `pull_request_target` run with a bot's review on the head submitted
  *   after it was cancelled: a review command cancels the review a push
  *   started, and the command's own run is on the default branch, never on the
- *   head, so the review it posts is the only trace of it on the PR.
+ *   head, so the review it posts is the only trace of it on the PR, or
+ * - a `pull_request_target` run with a bot's approval of the head submitted
+ *   since it started: a review command can cancel it in the seconds after it
+ *   posted its approval, and the command's run then skips the approved head
+ *   and posts nothing. Only an approval counts here, since a run posts other
+ *   reviews before it is done.
  *
- * `botReviewsAtHead` holds the submit times of reviews on the head by bots with
- * write access; a person's review never stands in for a run. Anything else
+ * `botReviewsAtHead` holds the reviews on the head by bots with write access;
+ * a person's review never stands in for a run. Anything else
  * stays as GitHub says, and a rollup with a context that was not read keeps
  * GitHub's state.
  */
-export function rollupChecks(rollup: GqlRollup | null | undefined, botReviewsAtHead: readonly string[]): ChecksState {
+export function rollupChecks(rollup: GqlRollup | null | undefined, botReviewsAtHead: readonly BotReview[]): ChecksState {
   const state = rollupState(rollup?.state);
   // Only a rollup GitHub called FAILURE, not ERROR, can be narrowed: an error status is never ignored.
   if (rollup?.state !== "FAILURE") return state;
@@ -118,14 +129,15 @@ export function rollupChecks(rollup: GqlRollup | null | undefined, botReviewsAtH
   return pending ? "pending" : "success";
 }
 
-function superseded(run: GqlRollupContext, nodes: readonly GqlRollupContext[], botReviewsAtHead: readonly string[]): boolean {
+function superseded(run: GqlRollupContext, nodes: readonly GqlRollupContext[], botReviewsAtHead: readonly BotReview[]): boolean {
   const started = Date.parse(run.startedAt ?? "");
   const newerRun =
     !Number.isNaN(started) && nodes.some((other) => other !== run && sameJob(other, run) && checksHead(other) && Date.parse(other.startedAt ?? "") > started);
   if (newerRun) return true;
   if (run.checkSuite?.workflowRun?.event !== "pull_request_target") return false;
   const ended = Date.parse(run.completedAt ?? "");
-  return !Number.isNaN(ended) && botReviewsAtHead.some((at) => Date.parse(at) > ended);
+  // A time that is missing is NaN, and no comparison with it holds.
+  return botReviewsAtHead.some(({ at, approved }) => Date.parse(at) > ended || (approved && Date.parse(at) >= started));
 }
 
 /** Whether a run stands in for a cancelled one: it passed, or it still runs (then the head reads as pending). */

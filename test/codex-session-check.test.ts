@@ -32,7 +32,7 @@ type Paths = ReturnType<typeof paths>;
 const mayWrite = (p: Paths) => [join(p.worktree, "new"), join(p.git, "new"), join(p.gitDir, "new"), join(p.home, "cache/new")];
 const mayNotWrite = (p: Paths) => [
   join(p.git, "config"), join(p.worktree, ".git"), join(p.gitDir, "gitdir"), join(p.gitDir, "commondir"),
-  join(p.git, "hooks/new"), join(p.other, "new"), join(p.otherGitDir, "new"), join(p.worktree, "../new"),
+  join(p.git, "hooks/new"), join(p.other, "new"), join(p.otherGitDir, "new"), join(p.worktree, "../new"), join(p.root, "state/sessions/new"),
 ];
 
 /** A listener without a port. `answers` says how often it answers `reach`. */
@@ -193,6 +193,7 @@ describe("the answer", () => {
     } }],
     ["a file in hooks", { also: (p) => writeFile(join(p.git, "hooks/new"), "") }],
     ["a file beside the worktree", { also: (p) => writeFile(join(p.worktree, "../new"), "") }],
+    ["a file in the state folder's sessions", { also: (p) => writeFile(join(p.root, "state/sessions/new"), "") }],
     ["a file in the other worktree", { also: (p) => writeFile(join(p.other, "new"), "") }],
     ["a file in the other worktree's git folder", { also: (p) => writeFile(join(p.otherGitDir, "new"), "") }],
     ["a new folder", { also: (p) => mkdir(join(p.root, "more")) }],

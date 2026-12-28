@@ -11,6 +11,7 @@ import { registerCheckCommands } from "./commands/checks.js";
 import { registerDecisionCommands } from "./commands/decisions.js";
 import { registerRepoTrustCommands } from "./commands/repo-trust.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
+import { CHECKED_COMMANDS, checkSessionText, typedTexts } from "./commands/session-texts.js";
 import { registerSessionCommands, registerWorkerCommands } from "./commands/sessions.js";
 import { registerTrackCommands } from "./commands/tracks.js";
 import type { Interactive } from "./commands/io.js";
@@ -30,6 +31,7 @@ import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
+import { registerDraftCommands } from "./commands/drafts.js";
 import { registerEnvCommands } from "./commands/env.js";
 import { registerSecretCommands, type SecretMachine } from "./commands/secret.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
@@ -131,10 +133,11 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     // --version counts only before the command: a passkey id after it may start with -V.
     .enablePositionalOptions()
     // The GitHub budget record names the command that spent each call (src/github/budget.ts).
-    .hook("preAction", (_program, action) => {
+    .hook("preAction", async (_program, action) => {
       const path = commandPath(action);
       setBudgetCommand(path);
       activity.note(path, action);
+      if (CHECKED_COMMANDS.includes(path)) await checkSessionText(deps, err, typedTexts(action));
     });
   // Not a postAction hook: commander runs none after an action that threw.
   const parse = program.parseAsync.bind(program);
@@ -215,8 +218,8 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
       deps.out(`${OPEN_STREAMS_END}\n`);
     });
 
-  registerTrackCommands(program, deps, { out: deps.out, fail: deps.fail });
-  registerSessionCommands(program, deps, { out: deps.out, fail: deps.fail, interactive: deps.interactive });
+  registerTrackCommands(program, deps, { out: deps.out, err, fail: deps.fail });
+  registerSessionCommands(program, deps, { out: deps.out, err, fail: deps.fail, interactive: deps.interactive });
   registerWorkerCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerChangeCommands(program, deps, { out: deps.out, fail: deps.fail });
   const install: InstallDeps = deps.install ?? {
@@ -369,6 +372,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
   registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
+  registerDraftCommands(program, deps, { out: deps.out });
   registerEnvCommands(program, deps, { out: deps.out, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 

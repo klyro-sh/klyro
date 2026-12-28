@@ -546,6 +546,14 @@ describe("protectedReadPaths", () => {
     expect(isProtectedPath("/home/me/dotfiles/sshx/id_x", list, "linux")).toBe(false);
   });
 
+  it("holds what is in OpenCode's folders, and not a folder beside them or its program", async () => {
+    const list = await protectedReadPaths({ stateDir: base.stateDir, configDir: base.configDir, home: "/Users/me", realPaths, realpath });
+    expect(isProtectedPath("/Users/me/.local/share/opencode/opencode.db-wal", list, "linux")).toBe(true);
+    for (const path of ["/Users/me/.local/share/opencode-notes", "/Users/me/.opencode/bin/opencode"]) {
+      expect(isProtectedPath(path, list, "linux"), path).toBe(false);
+    }
+  });
+
   it("ignores letter case only on darwin", () => {
     expect(isProtectedPath("/Users/Me/.SSH/id", ["/Users/me/.ssh"], "darwin")).toBe(true);
     expect(isProtectedPath("/Users/Me/.SSH/id", ["/Users/me/.ssh"], "linux")).toBe(false);

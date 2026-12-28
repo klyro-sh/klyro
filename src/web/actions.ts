@@ -1,5 +1,5 @@
 import { approveMerge, claimTicket, clerkLines, clerkOnce, handStartLines, runnerOnce, setTicketStatus, startWorkerByHand } from "../pipeline/actions.js";
-import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
+import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore, outgoingCheck } from "../context.js";
 import { otherLines, promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
 import { loadConfig } from "../config.js";
@@ -106,7 +106,7 @@ export function portalActions(deps: ContextDeps): PortalActions {
       return result({ kind: "session-choose", session, option }, `Chose option ${option} in ${chosen.record.name}.`);
     },
     peekSession: async (session, lines) => {
-      const screen = await (await sessions()).capture(session, lines);
+      const { text: screen } = await outgoingCheck(deps).cleanLines(await (await sessions()).capture(session, lines));
       return result({ kind: "session-peek", session, lines }, `The last ${lines} lines of ${session}.`, { screen });
     },
     setTicketStatus: async (issue, status) => {
