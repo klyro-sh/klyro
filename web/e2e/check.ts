@@ -996,6 +996,8 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
 const BOARD_TICKET = "klyro-sh/klyro#205";
 /** The blocks of /board: the five tracks of fixtures.ts and the triage's. */
 const BOARD_BLOCKS = 6;
+/** The name of a block of /board: a track's is the link in its heading, the triage's the heading itself, which leads nowhere. */
+const BOARD_BLOCK_NAME = "h2 a, .now-board:has(.now-triage) h2";
 /** The least space between the buttons of the Board's head and its first track, in px. */
 const BOARD_HEAD_SPACE = 16;
 
@@ -1056,7 +1058,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         const phone = width <= 720;
         const tools = await page.evaluateHandle(boardTools);
         const found: Problem[] = await page.evaluate(boardCards, phone ? { tools, within: ".now-phone", surface: "--panel", open: false } : { tools, within: ".now-board", surface: "--bg", open: false });
-        if (!phone) found.push(...(await page.evaluate(trackBlocks, { tools, block: ".now-board", name: "h2", count: BOARD_BLOCKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
+        if (!phone) found.push(...(await page.evaluate(trackBlocks, { tools, block: ".now-board", name: BOARD_BLOCK_NAME, count: BOARD_BLOCKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
         if (width >= 1280) found.push(...(await page.evaluate(boardColumns, tools)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");
