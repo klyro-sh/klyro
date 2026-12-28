@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { Fences, findBlock } from "../tickets/brief.js";
 import { LINE_END } from "../text.js";
-import type { DraftContent, DraftRevision, DraftTicket } from "./model.js";
+import { type DraftContent, type DraftRevision, type DraftTicket, LOCAL_ID } from "./model.js";
 
 /** The longest title an issue may have, in UTF-16 units as every length here. */
 export const MAX_ISSUE_TITLE = 256;
@@ -48,10 +48,16 @@ export function issueTexts({ draft, number, hash, content }: Pick<DraftRevision,
     parent: { title: titleText(content.title), body: parent.join("\n") },
     tickets: content.tickets.map((ticket) => {
       const section = ["", ...ticketParts(ticket, requirements)];
-      const body = [`<!-- klyro:draft ${draft} ticket ${ticket.id} -->`, "", APPROVED_START, ...section, APPROVED_END, "", origin];
+      const body = [ticketMarker(draft, ticket.id), "", APPROVED_START, ...section, APPROVED_END, "", origin];
       return { id: ticket.id, title: titleText(ticket.title), body: body.join("\n"), sectionHash: hashOf(section) };
     }),
   };
+}
+
+/** The one place where a text of the draft stands as it is, so an id that could end the comment is refused here too, whatever the schema lets through. */
+function ticketMarker(draft: string, id: string): string {
+  if (!LOCAL_ID.test(id)) throw new Error("a ticket's id is not one a draft may hold, so it cannot go into the marker of its issue");
+  return `<!-- klyro:draft ${draft} ticket ${id} -->`;
 }
 
 function parentParts(content: DraftContent): string[] {

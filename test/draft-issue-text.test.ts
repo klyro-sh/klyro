@@ -195,18 +195,16 @@ describe("a text of the draft", () => {
   });
 
   it("escapes what the approval page escapes, and lone surrogates, and nothing else", () => {
-    const different: string[] = [];
-    // Titles take every character on one line, and only `@` and `#` change in them otherwise.
-    for (let code = 0; code <= 0x10ffff; code++) {
-      const char = String.fromCodePoint(code);
-      if (char === "@" || char === "#") continue;
-      const surrogate = code >= 0xd800 && code <= 0xdfff;
-      const expected = surrogate ? `x\\u${code.toString(16)}` : shownName(`x${char}`);
-      const { title } = issueTexts({ draft: DRAFT, number: 1, hash: HASH, content: { ...EMPTY, title: `x${char}` } }).parent;
-      if (title !== expected) different.push(code.toString(16));
+    // Many characters in one title, each between letters so that surrogates stay alone; only `@` and `#` change in a title otherwise.
+    const STEP = 0x1000;
+    for (let from = 0; from <= 0x10ffff; from += STEP) {
+      const chars = Array.from({ length: STEP }, (_, i) => String.fromCodePoint(from + i)).filter((char) => char !== "@" && char !== "#");
+      const title = `x${chars.join("x")}x`;
+      const expected = shownName(title)?.replace(/\p{Cs}/gu, (char) => `\\u${char.charCodeAt(0).toString(16)}`);
+      const given = issueTexts({ draft: DRAFT, number: 1, hash: HASH, content: { ...EMPTY, title } }).parent.title;
+      expect(given === expected, `from U+${from.toString(16)}`).toBe(true);
     }
-    expect(different).toEqual([]);
-  }, 120_000);
+  });
 
   it("cannot pose as a marker or a brief", () => {
     const markers = [
@@ -302,6 +300,12 @@ describe("issueTexts", () => {
     // The section holds all of the ticket's parts and nothing of Klyro's own beside them.
     const lines = body.split("\n");
     expect([lines.indexOf(START), lines.indexOf(END)]).toEqual([2, lines.length - 3]);
+  });
+
+  it.each(["x --> @someone", "x\n#12", "x-->", "X", ""])("refuses an id that no draft may hold in a ticket's marker: %j", (id) => {
+    const content = { ...EMPTY, tickets: [ticket({ id })] };
+    expect(contentSchema.safeParse(content).success).toBe(false);
+    expect(() => issueTexts({ draft: DRAFT, number: 3, hash: HASH, content })).toThrow("a ticket's id is not one a draft may hold");
   });
 
   it("names no one and links no issue in a title", () => {
