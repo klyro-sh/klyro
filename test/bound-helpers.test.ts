@@ -99,7 +99,7 @@ describe("a helper's runtime on the Roles page and in klyro role list", () => {
       "klyro-premise-checker": null,
       "klyro-security-reviewer": null,
     });
-    expect(roles.filter((r) => !("runtime" in r)).map((r) => r.name)).toEqual(["manager", "worker", "triage", "klyro-editor", "klyro-gatherer", "klyro-lookup"]);
+    expect(roles.filter((r) => !("runtime" in r)).map((r) => r.name)).toEqual(["manager", "worker", "triage", "track-author", "klyro-editor", "klyro-gatherer", "klyro-lookup"]);
   });
 
   const list = async (config: unknown) => {
@@ -119,6 +119,8 @@ worker.small  variant  model worker's  effort worker's
   ${ROLE_HELP.worker?.small}
 triage  session  model default  effort default  auto-compact claude-default  remote-control off  no additions
   ${ROLE_HELP.triage?.does}
+track-author  session  model default  effort default  auto-compact claude-default  remote-control off  no additions
+  ${ROLE_HELP["track-author"]?.does}
 klyro-brief-reviewer  agent  model opus (shipped)  no additions
   ${ROLE_HELP["klyro-brief-reviewer"]?.does}
 klyro-code-reviewer  agent  model opus (shipped)  no additions

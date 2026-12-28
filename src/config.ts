@@ -210,6 +210,8 @@ export const configSchema = z.strictObject({
       worker: workerSettings,
       /** The daily triage session; a model or effort left unset uses the manager's, the other two keys never do. */
       triage: roleSettings(ROLE_CAPABILITY_DEFAULTS.triage),
+      /** The track author's session, which Klyro cannot start yet (klyro-sh/klyro#811); a model or effort left unset is its runtime's default, never the manager's. */
+      "track-author": roleSettings(ROLE_CAPABILITY_DEFAULTS["track-author"]),
       /**
        * A model per helper agent (`plugin/agents/<name>.md`), replacing its
        * frontmatter's; an agent left out keeps the shipped one (src/roles.ts).
@@ -634,7 +636,7 @@ function setsTriageTrack(keyPath: string, value: string): boolean {
 
 /** Why a `local-pi` entry is wrong, or is named where only a session runtime may be, or undefined. */
 function localPiProblem(config: KlyroConfig): string | undefined {
-  const { manager, worker, triage } = config.sessions;
+  const { manager, worker, triage, "track-author": author } = config.sessions;
   for (const [id, entry] of Object.entries(config.runtimes)) {
     if (entry.kind !== "local-pi") {
       if (entry.local !== undefined) return `runtimes.${id}.local: only a local-pi runtime takes it`;
@@ -645,7 +647,7 @@ function localPiProblem(config: KlyroConfig): string | undefined {
     const other = (["command", "permissionMode", "plugin"] as const).find((setting) => entry[setting] !== undefined);
     if (other !== undefined) return `runtimes.${id}.${other}: a local-pi runtime takes only local`;
     if (config.defaultRuntime === id) return `defaultRuntime: ${id} answers one-shot prompts only, so it cannot run sessions`;
-    const role = Object.entries({ manager, worker, triage }).find(([, values]) => values.runtime === id)?.[0];
+    const role = Object.entries({ manager, worker, triage, "track-author": author }).find(([, values]) => values.runtime === id)?.[0];
     if (role !== undefined) return `sessions.${role}.runtime: ${id} answers one-shot prompts only, so it cannot run sessions`;
     const { blindPickRuntime, blindPickModel } = config.inbox;
     if (blindPickRuntime === id && blindPickModel !== null && blindPickModel !== entry.local.model) {
@@ -711,6 +713,7 @@ const RUNTIME_USERS: readonly string[] = [
   "sessions.manager.runtime",
   "sessions.worker.runtime",
   "sessions.triage.runtime",
+  "sessions.track-author.runtime",
   "inbox.blindPickRuntime",
   ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`),
 ];

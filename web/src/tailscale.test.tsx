@@ -274,6 +274,7 @@ describe("what stays on the Mac", () => {
       "sessions.manager.runtime",
       "sessions.worker.runtime",
       "sessions.triage.runtime",
+      "sessions.track-author.runtime",
       "sessions.worker.allowPreviewRuntime",
       "inbox.blindPickRuntime",
       "sessions.agentRuntimes.klyro-brief-reviewer",

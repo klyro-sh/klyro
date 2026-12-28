@@ -6,6 +6,7 @@ import type { DeliveryAgent, DeliveryOverride } from "./runtimes/types.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { configRuntimeOf, helperAgentChoices, READ_ONLY_HELPERS, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { RoleError } from "./role-error.js";
+import { SESSION_ROLES, type SessionRole } from "./runtimes/choices.js";
 import { resolveRuntime, roleRuntime } from "./runtimes/index.js";
 import { BLIND_PICK } from "./web/shared-role-help.js";
 import { additionsBlock, effectivePrompt, type RoleView, type RolesView } from "./web/shared.js";
@@ -15,8 +16,8 @@ export { additionsBlock, effectivePrompt };
 /**
  * Per-role settings and the owner's prompt additions (SPEC "Roles").
  *
- * Roles are the three sessions Klyro starts (manager, worker, triage) and the
- * helper agents shipped in `plugin/agents/`. The shipped prompts stay in the
+ * Roles are the sessions in `SESSION_ROLES` (Klyro cannot start a
+ * `track-author` yet) and the helper agents shipped in `plugin/agents/`. The shipped prompts stay in the
  * repo and are never changed here: an install changes only by pulling merged
  * PRs. The owner's additions live in `<config>/prompts/<role>.md` and reach a
  * session as `--append-system-prompt` text (`sessionSystemText`), and a helper agent through the
@@ -24,8 +25,7 @@ export { additionsBlock, effectivePrompt };
  * the plugin, src/runtimes/claude-code/plugin.ts).
  */
 
-export const SESSION_ROLES = ["manager", "worker", "triage"] as const;
-export type SessionRole = (typeof SESSION_ROLES)[number];
+export { SESSION_ROLES, type SessionRole };
 /** The worker variant for a `size: small` brief: a model and an effort only, and the worker's prompt. */
 export const SMALL_WORKER = "worker.small";
 export type AgentModel = (typeof AGENT_MODELS)[number];

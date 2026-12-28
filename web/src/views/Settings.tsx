@@ -1,5 +1,6 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import type { LooserGate, RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
+import type { SessionRole } from "../../../src/runtimes/choices";
 import { roleHelp } from "../../../src/web/shared-role-help";
 import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
@@ -281,7 +282,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
   );
 }
 
-export function RoleSettings({ role, values, defaults, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
+export function RoleSettings({ role, values, defaults, apply }: { role: SessionRole; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
   const fallback = role === "triage" ? "The manager's" : `${values.choices.runtime}'s default`;
   return (
     <>

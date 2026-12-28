@@ -1,6 +1,6 @@
 import { SWITCHES } from "../../../../src/web/shared.js";
 import type { ConfigField } from "../../../../src/web/shared-admin.js";
-import { DEFAULT_RUNTIME_ID } from "../../../../src/runtimes/choices.js";
+import { DEFAULT_RUNTIME_ID, SESSION_ROLES } from "../../../../src/runtimes/choices.js";
 import { runtimeSetting, settingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help.js";
 
 /** A key whose row has no control on any page, and how its value is changed instead. */
@@ -93,11 +93,11 @@ export const AREAS = [
     holds: "Runtime, model, effort and instructions of each role",
     keys: [
       "defaultRuntime",
-      ...(["manager", "worker", "triage"] as const).flatMap((role) => ["model", "effort", "autoCompactPercent", "remoteControl"].map((name) => `sessions.${role}.${name}`)),
+      ...SESSION_ROLES.flatMap((role) => ["model", "effort", "autoCompactPercent", "remoteControl"].map((name) => `sessions.${role}.${name}`)),
       "sessions.worker.small.model",
       "sessions.worker.small.effort",
       "sessions.agents",
-      ...(["manager", "worker", "triage"] as const).map((role) => `sessions.${role}.runtime`),
+      ...SESSION_ROLES.map((role) => `sessions.${role}.runtime`),
       "sessions.worker.allowPreviewRuntime",
       "inbox.blindPickRuntime",
       "inbox.blindPickModel",

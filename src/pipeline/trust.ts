@@ -7,11 +7,11 @@ import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isRepoTrustDecision, isTrustDecision, REPO_TRUST_ASK_EACH_TIME, type TrustTarget } from "../decisions/model.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { FOLDER_TRUST_GATE, folderTrustDetail, onRuntime } from "../gates.js";
+import type { StartedRole } from "../runtimes/choices.js";
 import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
 import type { RuntimeScreen, TrustProblem } from "../runtimes/types.js";
-import type { Role } from "../sessions/registry.js";
 import { type SessionService, type SessionView, TrustKeySentError, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
 import type { TrackService } from "../tracks/service.js";
@@ -112,7 +112,7 @@ export interface TrustDeps {
   /** The repositories whose new worker folders the owner lets the clerk trust without asking; missing means none. */
   readonly gates?: Pick<KlyroConfig["gates"], "folderTrust">;
   /** A role's runtime's screen reader, display name and kind; unset, Claude Code's. */
-  readonly screens?: (role: Role) => RuntimeScreen;
+  readonly screens?: (role: StartedRole) => RuntimeScreen;
 }
 
 export interface TrustReport {
@@ -181,7 +181,7 @@ class TrustWatch {
     this.report.notes.push(line);
   }
 
-  private runtimeOf(role: Role): RuntimeScreen {
+  private runtimeOf(role: StartedRole): RuntimeScreen {
     return this.deps.screens?.(role) ?? DEFAULT_RUNTIME_SCREEN;
   }
 

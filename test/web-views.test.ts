@@ -829,7 +829,7 @@ describe("Settings view: runtimes", () => {
   it("gives each role its configured runtime, null by default, and the configured ids", async () => {
     const view = (await (await world()).views.settings()).settings;
     expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
-    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null });
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"], "track-author": ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null });
   });
 
   it("offers a one-shot runtime to the blind pick and to no session role", async () => {
@@ -842,14 +842,14 @@ describe("Settings view: runtimes", () => {
     const w = await world({ config: { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { sessionIds, roleIds } = (await w.views.settings()).settings.runtimes;
     const both = ["claude-code", "second"];
-    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both } });
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both, "track-author": both } });
   });
 
   it("offers a runtime that runs workers alone to the worker only", () => {
     const runtimeOf = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
     expect(sessionRuntimeIds(["claude-code", "cx"], runtimeOf)).toEqual({
       sessionIds: ["claude-code"],
-      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
+      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"], "track-author": ["claude-code"] },
     });
   });
 
@@ -875,7 +875,7 @@ describe("Settings view: runtimes", () => {
     expect((await w.views.settings()).settings.runtimes).toMatchObject({
       ids: ["claude-code", "cx"],
       sessionIds: ["claude-code"],
-      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
+      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"], "track-author": ["claude-code"] },
     });
   });
 

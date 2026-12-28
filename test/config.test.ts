@@ -295,6 +295,7 @@ describe("config", () => {
         "sessions.worker.runtime",
         "sessions.worker.allowPreviewRuntime",
         "sessions.triage.runtime",
+        "sessions.track-author.runtime",
         ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`),
         "inbox.blindPickRuntime",
       ].sort(),
@@ -613,7 +614,7 @@ describe("config against the runtime catalog", () => {
       }
     });
 
-    it.each(["defaultRuntime", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime", ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`)])(
+    it.each(["defaultRuntime", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "sessions.track-author.runtime", "inbox.blindPickRuntime", ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`)])(
       "refuses one that %s names",
       (key) => {
         const named = setConfigValue(raw, key, "second");

@@ -15,7 +15,7 @@
  */
 
 import { RUNTIME_ID } from "../patterns.js";
-import { DEFAULT_RUNTIME_ID } from "../runtimes/choices.js";
+import { DEFAULT_RUNTIME_ID, type SessionRole } from "../runtimes/choices.js";
 import { NO_REAL_CODEX } from "../runtimes/codex/preview.js";
 import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 
@@ -116,7 +116,7 @@ const PREVIEW_RISK =
   "Klyro's hooks were never tried on a real Codex. At each start Klyro checks one call that its hook must refuse, and the worker gets its task only after that. This shows nothing about another tool or a later call, and this check too was tried on no real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. The hooks read only the text of a command, so a script the worker writes may get past them also while they run. On macOS, before each start, Klyro checks whether a command in such a session finds a way to the GitHub sign-in that gh or git's osxkeychain helper keeps in your Keychain. A worker starts only when the check finds none. The check was built from the sources and tried on no real Codex and no real Keychain. It does not look up your other Keychain items, a sign-in for another GitHub host, or one that another program such as Git Credential Manager or GitHub Desktop keeps, and it does not see one you add after the check. If it is wrong, a script the worker writes may merge, approve or make other GitHub calls as you, also while the hooks run.";
 
 /** The four keys each session role has; `who` names the role in the text. */
-function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
+function roleEntries(role: SessionRole, who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
   const key = `sessions.${role}`;
   const fallback = role === "triage" ? "null: the manager's model is used, or the runtime's default when that is unset too." : "null: the runtime's own default model.";
   const effortFallback = role === "triage" ? "null: the manager's effort is used, or the runtime's default when that is unset too." : "null: the runtime's own default effort.";
@@ -397,7 +397,7 @@ const CONFIG_HELP: SettingsHelp = {
     confirm: { text: `Every new session and blind pick that names no runtime will run this runtime's program. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and what it reads goes to your Codex provider. It starts only with ${PREVIEW_SWITCH} on. Change it?` },
     takesEffect: "next-session",
     source: "src/runtimes/index.ts",
-    related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime", PREVIEW_SWITCH],
+    related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "sessions.track-author.runtime", "inbox.blindPickRuntime", PREVIEW_SWITCH],
   },
   runtimes: {
     title: "Runtimes",
@@ -484,6 +484,7 @@ const CONFIG_HELP: SettingsHelp = {
     related: ["sessions.worker.small.model", "sessions.worker.effort"],
   },
   ...roleEntries("triage", "Triage", "null: the runtime's own threshold.", "off: the triage starts without Remote Control."),
+  ...roleEntries("track-author", "Track author", "null: the runtime's own threshold.", "off: the track author starts without Remote Control."),
   "sessions.agents": {
     title: "Helper agent models",
     what: "A model per helper agent, such as klyro-lookup, replacing the one its file ships with. An agent left out keeps its shipped model. Set it in the Roles section.",
