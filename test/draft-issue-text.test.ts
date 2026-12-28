@@ -150,10 +150,12 @@ describe("a text of the draft", () => {
   });
 
   it("gives one line for each of its lines, whatever ends them", () => {
-    for (const body of bodiesOf(everywhere("a\nb\r\nc\rd\u2028e\u2029f"))) {
-      expect(dataOf(body).join("")).toContain("abcdef");
+    const parts = ["a", "b", "c", "d", "e", "f"];
+    bodiesOf(everywhere("a\nb\r\nc\rd\u2028e\u2029f")).forEach((body, i) => {
+      const given = dataOf(body).filter((text) => !["need", "o/app", "o/lib"].includes(text));
+      expect(given).toEqual(Array.from({ length: PLACES[i] ?? 0 }, () => parts).flat());
       expect(body).not.toContain("\\u");
-    }
+    });
   });
 
   it("never leaves a list mark or a rule alone on a line", () => {
