@@ -13,7 +13,7 @@ import { TRACKER_CASES, trackerContract, type SeedTicket, type TrackerWorld } fr
 /** GitHubTracker over FakeGitHub, through the real Octokit client. */
 function githubWorld(): TrackerWorld {
   const gh = new FakeGitHub();
-  const tracker = createTrackers(createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} })).github;
+  const tracker = createTrackers(createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} })).github;
   const owner = gh.viewer;
   const marks = marksFor("github");
   return {

@@ -84,6 +84,10 @@ const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> 
   ["~/.claude/.credentials.json", "~/.codex/auth.json"],
   ["~/.codex/auth.json", "~/.pi/agent/auth.json"],
   ["~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"],
+  ["~/.local/share/rec/clients/pi/user/auth.json", "~/.local/share/opencode"],
+  ["~/.local/share/opencode", "~/.local/state/opencode"],
+  ["~/.local/state/opencode", "~/.config/opencode"],
+  ["~/.config/opencode", "~/.local/share/opentunnel"],
 ];
 
 /** Every worker deny rule added since that commit, each after the rule it follows, kept apart from the fixtures as ADDED_EXCLUDED is. */
@@ -98,7 +102,10 @@ const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [
   ["Bash(env * klyro secret*)", "Bash(klyro env*)"],
   ["Bash(klyro env*)", "Bash(*dist/bin.js env*)"],
   ["Bash(*dist/bin.js env*)", "Bash(env * klyro env*)"],
-  ["Bash(env * klyro env*)", "Bash(klyro linear*)"],
+  ["Bash(env * klyro env*)", "Bash(klyro draft*)"],
+  ["Bash(klyro draft*)", "Bash(*dist/bin.js draft*)"],
+  ["Bash(*dist/bin.js draft*)", "Bash(env * klyro draft*)"],
+  ["Bash(env * klyro draft*)", "Bash(klyro linear*)"],
   ["Bash(klyro linear*)", "Bash(*dist/bin.js linear*)"],
   ["Bash(*dist/bin.js linear*)", "Bash(env * klyro linear*)"],
 ];
@@ -272,8 +279,17 @@ describe("Claude Code's rendered settings", () => {
 });
 
 describe("credential paths", () => {
-  it("end with each runtime kind's own credential files, Claude Code's first", () => {
-    expect(CREDENTIAL_PATHS.slice(-4)).toEqual(["~/.claude/.credentials.json", "~/.codex/auth.json", "~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"]);
+  it("end with each runtime kind's own credential files, Claude Code's first, and then OpenCode's folders", () => {
+    expect(CREDENTIAL_PATHS.slice(-8)).toEqual([
+      "~/.claude/.credentials.json",
+      "~/.codex/auth.json",
+      "~/.pi/agent/auth.json",
+      "~/.local/share/rec/clients/pi/user/auth.json",
+      "~/.local/share/opencode",
+      "~/.local/state/opencode",
+      "~/.config/opencode",
+      "~/.local/share/opentunnel",
+    ]);
   });
 
   it("are each ~/ and a path with no * and no trailing /", () => {

@@ -714,7 +714,7 @@ function whyUnsettled(step: JobStep, record: JobFailure, noTriage: string | unde
 async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<CheckResult> {
   let credentials;
   try {
-    credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, doctorClock(deps)) });
+    credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, doctorClock(deps)), outgoing: undefined });
   } catch (error) {
     // Says nothing about the sign-in, so it must not send the owner to sign in again.
     if (error instanceof SignInTimeoutError) {
@@ -799,7 +799,7 @@ async function tokenLine(deps: DoctorDeps, host: GitHubCodeHost, repo: string): 
 /** Each provider's own reachable and signed-in check, one per `TrackerId`, so a new provider cannot compile without one. */
 const PROVIDER_CHECKS: Readonly<Record<TrackerId, (deps: DoctorDeps, config: KlyroConfig) => Promise<CheckResult>>> = {
   github: checkGitHub,
-  linear: (deps, config) => guard("linear", () => checkLinear(linearSetup(deps.paths, config.providers), settingLink("providers.linear"), deps.linearFetch)),
+  linear: (deps, config) => guard("linear", () => checkLinear(linearSetup(deps.paths, config.providers, undefined), settingLink("providers.linear"), deps.linearFetch)),
 };
 
 /** Names the tracker, the default code host and the providers in use; the defaults when the config cannot be read. */
@@ -1007,7 +1007,7 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 export const SANDBOX_CACHE_MS = 60 * 60_000;
 
 /** Raise it when a runtime's check tries something new, so no answer of the older check is used. */
-const SANDBOX_CHECK = 4;
+const SANDBOX_CHECK = 5;
 
 async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise<SandboxSupport> {
   // The cache keeps its shape: the runtime's command under `claude`.
@@ -1183,7 +1183,7 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
   if (stale.length > 0) {
     let credentials;
     try {
-      credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, doctorClock(deps)) });
+      credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, doctorClock(deps)), outgoing: undefined });
     } catch (error) {
       return { status: "warn", detail: `not checked: ${error instanceof SignInTimeoutError ? error.message : "no GitHub token"}` };
     }

@@ -2164,6 +2164,241 @@
         }
       }
     },
+    "/drafts/{id}": {
+      "get": {
+        "operationId": "getDraft",
+        "summary": "One draft of a track: its state, its newest revision, and the last approval with whether it still counts and what changed since",
+        "description": "Refused over Tailscale unless `remote.full` is on. The texts of the draft are answered exactly as stored and are untrusted: whoever shows them makes control and invisible characters visible. `approval` is absent when nothing was ever approved; without `changes` Klyro could not compute what changed since, and an empty list means that nothing did.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/drafts/{id}/checks": {
+      "get": {
+        "operationId": "getDraftChecks",
+        "summary": "Run the checks on a draft's newest revision: its errors, the checks that could not run and its warnings",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftChecks"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/drafts/{id}/approve/challenge": {
+      "post": {
+        "operationId": "postDraftApproveChallenge",
+        "summary": "Passkey options to approve a draft's newest revision, named by its hash, and the exact content signed; 409 without a passkey on the Mac",
+        "description": "Refused over Tailscale, with `remote.full` on too: only the Mac's passkey, on the localhost page, approves a draft.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftChallengeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftChallenge"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/drafts/{id}/approve": {
+      "post": {
+        "operationId": "postDraftApprove",
+        "summary": "Approve a draft's newest revision, always with the passkey assertion over the content the challenge named",
+        "description": "Refused over Tailscale, with `remote.full` on too: only the Mac's passkey, on the localhost page, approves a draft. The answer is that of getDraft.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftApproveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/drafts/{id}/return": {
+      "post": {
+        "operationId": "postDraftReturn",
+        "summary": "Send a draft in review back to its author with a reason (`klyro draft return`)",
+        "description": "Refused over Tailscale unless `remote.full` is on. The texts of the draft are answered exactly as stored and are untrusted: whoever shows them makes control and invisible characters visible. `approval` is absent when nothing was ever approved; without `changes` Klyro could not compute what changed since, and an empty list means that nothing did.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftReturnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -5095,6 +5330,656 @@
         ],
         "additionalProperties": false
       },
+      "Draft": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "in-review",
+              "approved",
+              "published",
+              "abandoned"
+            ]
+          },
+          "stateAt": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "revision": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "hash": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              },
+              "author": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "owner"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "session"
+                      },
+                      "session": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "session"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "summary": {
+                "type": "string"
+              },
+              "content": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "objective": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 4000
+                  },
+                  "background": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 20000
+                  },
+                  "approach": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 20000
+                  },
+                  "requirements": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "nonGoals": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  },
+                  "assumptions": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  },
+                  "repositories": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "references": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "decisions": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "decision": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "alternatives": {
+                          "maxItems": 10,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "option": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1000
+                              },
+                              "whyNot": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1000
+                              }
+                            },
+                            "required": [
+                              "option",
+                              "whyNot"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "decision",
+                        "reason",
+                        "alternatives"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "risks": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "risk": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "mitigation": {
+                          "type": "string",
+                          "minLength": 0,
+                          "maxLength": 1000
+                        }
+                      },
+                      "required": [
+                        "risk",
+                        "mitigation"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "openQuestions": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "question": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "blocking": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "question",
+                        "blocking"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "evidence": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "repository": {
+                          "type": "string"
+                        },
+                        "commit": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40}$"
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "line": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "note": {
+                          "type": "string",
+                          "minLength": 0,
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "repository",
+                        "commit",
+                        "path",
+                        "note"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "tickets": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                        },
+                        "repository": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "problem": {
+                          "type": "string",
+                          "minLength": 0,
+                          "maxLength": 8000
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "minLength": 0,
+                          "maxLength": 4000
+                        },
+                        "acceptance": {
+                          "maxItems": 30,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1000
+                          }
+                        },
+                        "outOfScope": {
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        },
+                        "covers": {
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                          }
+                        },
+                        "dependsOn": {
+                          "maxItems": 99,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "repository",
+                        "title",
+                        "problem",
+                        "outcome",
+                        "acceptance",
+                        "outOfScope",
+                        "covers",
+                        "dependsOn"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "title",
+                  "objective",
+                  "background",
+                  "approach",
+                  "requirements",
+                  "nonGoals",
+                  "assumptions",
+                  "repositories",
+                  "references",
+                  "decisions",
+                  "risks",
+                  "openQuestions",
+                  "evidence",
+                  "tickets"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "number",
+              "hash",
+              "at",
+              "author",
+              "summary",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          "approval": {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "hash": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              },
+              "counts": {
+                "type": "boolean"
+              },
+              "why": {
+                "type": "string"
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "revision",
+              "hash",
+              "at",
+              "counts"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "stateAt",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "DraftApproveRequest": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "hash": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "at": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "revision",
+          "hash",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "DraftChallenge": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/WebAuthnOptions"
+          },
+          "content": {
+            "type": "object",
+            "properties": {
+              "draft": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "hash": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              }
+            },
+            "required": [
+              "draft",
+              "revision",
+              "hash",
+              "at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "options",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "DraftChallengeRequest": {
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "hash"
+        ],
+        "additionalProperties": false
+      },
+      "DraftChecks": {
+        "type": "object",
+        "properties": {
+          "draft": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "hash": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "rule": {
+                  "type": "string"
+                },
+                "where": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rule",
+                "where",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "rule": {
+                  "type": "string"
+                },
+                "where": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rule",
+                "where",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "notRun": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "rule": {
+                  "type": "string"
+                },
+                "where": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rule",
+                "where",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "draft",
+          "number",
+          "hash",
+          "errors",
+          "warnings",
+          "notRun"
+        ],
+        "additionalProperties": false
+      },
+      "DraftReturnRequest": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "hash": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "revision",
+          "hash",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
       "Empty": {
         "type": "object",
         "properties": {},
@@ -5306,7 +6191,8 @@
                   "config",
                   "away",
                   "updates",
-                  "improve"
+                  "improve",
+                  "drafts"
                 ]
               },
               "at": {
@@ -5664,6 +6550,29 @@
         ],
         "additionalProperties": false
       },
+      "HelperCount": {
+        "type": "object",
+        "properties": {
+          "helper": {
+            "type": "string"
+          },
+          "runtime": {
+            "type": "string",
+            "description": "The id of the runtime the helper ran on"
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "helper",
+          "runtime",
+          "runs"
+        ],
+        "additionalProperties": false
+      },
       "Identity": {
         "type": "object",
         "properties": {
@@ -5814,6 +6723,33 @@
             "additionalProperties": false
           }
         },
+        "additionalProperties": false
+      },
+      "LaunchedWith": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "type": "string",
+            "description": "The runtime's id"
+          },
+          "model": {
+            "description": "null when the start named none; absent, as effort is, when Klyro cannot tell",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "description": "null when the start named none; absent, as model is, when Klyro cannot tell",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "runtime"
+        ],
         "additionalProperties": false
       },
       "LinearKey": {
@@ -7551,6 +8487,17 @@
           "title": {
             "description": "A worker's ticket title, as Klyro last read it; only GET /sessions sets it",
             "type": "string"
+          },
+          "launchedWith": {
+            "description": "What the session started with, for display only; only GET /sessions sets it, and only when the session's launch record can be read",
+            "$ref": "#/components/schemas/LaunchedWith"
+          },
+          "helpers": {
+            "description": "The ended runs of klyro helper since the session's start, without the refused ones; only GET /sessions sets it, and only when there are some",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HelperCount"
+            }
           }
         },
         "required": [

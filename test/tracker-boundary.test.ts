@@ -41,7 +41,7 @@ async function sourceFiles(dir: string): Promise<string[]> {
 }
 
 function client(gh: FakeGitHub) {
-  return createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
+  return createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
 }
 
 const BRIEF = `## Goal

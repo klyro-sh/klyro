@@ -34,7 +34,7 @@ async function world(switches: Record<string, string> = {}) {
   gh.addIssue("o/r#3", DONE);
   const dir = await tempDir();
   const clock = new FakeClock();
-  const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
+  const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
   const registry = new TrackRegistry(join(dir, "tracks.json"), undefined, async () => parseConfig({}).gates);
   await registry.add(T, new Date(clock.now()));
   for (const [name, value] of Object.entries(switches)) await registry.setSwitch(T, name, value);
@@ -91,6 +91,7 @@ async function world(switches: Record<string, string> = {}) {
         send: async () => ({}) as never,
         restart: async () => ({ kind: "not-gone" }) as const,
         compact: async () => ({}) as never,
+        endUnproven: async () => undefined,
         stop: async (name) => {
           if (fail.stop !== undefined) throw fail.stop;
           order.push(`stop ${name}`);

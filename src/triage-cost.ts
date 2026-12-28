@@ -33,6 +33,8 @@ export interface TriageRun {
   readonly startedAt: number;
   /** Entries that waited when it started. */
   readonly pending: number;
+  /** Set on a run the clerk started for pull requests of the triage: how many. */
+  readonly pulls?: number;
   readonly handled: Readonly<Record<Outcome, number>>;
   /** Entries it fixed or sent as a PR or an issue. */
   readonly acted: number;
@@ -48,13 +50,22 @@ export interface TriageRun {
 
 /** `forced`: an owner-reported entry started it after the triage had already run that day. `runtime`: the id it started on. */
 export async function recordTriageStart(stateDir: string, at: number, pending: number, forced = false, runtime?: string): Promise<void> {
-  await ensurePrivateDir(stateDir);
-  await appendFile(triageRunsFile(stateDir), `${JSON.stringify({ at, pending, ...(forced ? { forced } : {}), ...(runtime !== undefined ? { runtime } : {}) })}\n`, { mode: 0o600 });
+  await appendStart(stateDir, { at, pending, ...(forced ? { forced } : {}), ...(runtime !== undefined ? { runtime } : {}) });
 }
 
-/** When the newest recorded run started; -Infinity when none is recorded. */
+/** A run the clerk started for pull requests of the triage. `pulls`: how many. No friction entry waited for it. */
+export async function recordTriageStartForPulls(stateDir: string, run: { readonly at: number; readonly runtime: string; readonly pulls: number }): Promise<void> {
+  await appendStart(stateDir, { at: run.at, pending: 0, runtime: run.runtime, pulls: run.pulls });
+}
+
+async function appendStart(stateDir: string, line: { readonly at: number; readonly pending: number; readonly forced?: boolean; readonly runtime?: string; readonly pulls?: number }): Promise<void> {
+  await ensurePrivateDir(stateDir);
+  await appendFile(triageRunsFile(stateDir), `${JSON.stringify(line)}\n`, { mode: 0o600 });
+}
+
+/** When the newest recorded run for the friction log started; -Infinity when none is recorded. One for pull requests read no entry. */
 export async function newestTriageStart(stateDir: string): Promise<number> {
-  return (await readStarts(stateDir)).at(-1)?.at ?? Number.NEGATIVE_INFINITY;
+  return (await readStarts(stateDir)).filter((s) => s.pulls === undefined).at(-1)?.at ?? Number.NEGATIVE_INFINITY;
 }
 
 /** Forced starts on the local date of `now`, for the daily cap. */
@@ -114,6 +125,7 @@ export async function readTriageRuns(deps: {
     return {
       startedAt: start.at,
       pending: start.pending,
+      ...(start.pulls !== undefined ? { pulls: start.pulls } : {}),
       handled: counts,
       acted: OUTCOMES.filter((o) => ACTED.has(o)).reduce((sum, o) => sum + counts[o], 0),
       ...(spent !== undefined ? { usage: spent } : {}),
@@ -133,12 +145,14 @@ export interface TriagePause {
 /**
  * The stop rule: after `stopAfter` runs in a row that fixed nothing and sent
  * no PR or issue, the triage stops starting sessions until the owner resumes
- * it. `stopAfter` 0 never stops. Runs before the last resume do not count.
+ * it. `stopAfter` 0 never stops. Runs before the last resume do not count, nor
+ * does one the clerk started for pull requests, which has a limit of its own
+ * (`MAX_NOTICES` in ./triage-trouble.ts).
  */
 export function triagePause(runs: readonly TriageRun[], stopAfter: number, resumedAt: number, newestInFlight = false): TriagePause {
   let idleRuns = 0;
   // A run still working has not had its chance to act yet.
-  const finished = newestInFlight ? runs.slice(0, -1) : runs;
+  const finished = (newestInFlight ? runs.slice(0, -1) : runs).filter((run) => run.pulls === undefined);
   for (const run of [...finished].reverse()) {
     if (run.startedAt <= resumedAt || run.acted > 0) break;
     idleRuns += 1;
@@ -172,7 +186,8 @@ export function describeRun(run: TriageRun, timeZoneDate: (ms: number) => string
   const models = run.models ?? [];
   const more = models.length > SHOWN_MODELS ? `, +${models.length - SHOWN_MODELS} more` : "";
   const on = `${run.runtime !== undefined ? ` on ${tableText(run.runtime)}` : ""}${models.length > 0 ? ` (${models.slice(0, SHOWN_MODELS).join(", ")}${more})` : ""}`;
-  return `- ${timeZoneDate(run.startedAt)}: ${run.pending} waited; handled ${handled.length === 0 ? "none" : handled.join(", ")}; ${spent}${on}.`;
+  const input = run.pulls === undefined ? `${run.pending} waited` : `for ${run.pulls} pull request${run.pulls === 1 ? "" : "s"}`;
+  return `- ${timeZoneDate(run.startedAt)}: ${input}; handled ${handled.length === 0 ? "none" : handled.join(", ")}; ${spent}${on}.`;
 }
 
 function thousands(n: number): string {
@@ -184,6 +199,7 @@ interface TriageStart {
   readonly pending: number;
   readonly forced: boolean;
   readonly runtime?: string;
+  readonly pulls?: number;
 }
 
 async function readStarts(stateDir: string): Promise<TriageStart[]> {
@@ -192,11 +208,12 @@ async function readStarts(stateDir: string): Promise<TriageStart[]> {
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     try {
-      const value = JSON.parse(line) as { at?: unknown; pending?: unknown; forced?: unknown; runtime?: unknown };
+      const value = JSON.parse(line) as { at?: unknown; pending?: unknown; forced?: unknown; runtime?: unknown; pulls?: unknown };
       if (typeof value.at !== "number" || typeof value.pending !== "number") continue;
       // A session can write to the file, so only a runtime id counts as one.
       const runtime = typeof value.runtime === "string" && RUNTIME_ID.test(value.runtime) ? { runtime: value.runtime } : {};
-      starts.push({ at: value.at, pending: value.pending, forced: value.forced === true, ...runtime });
+      const pulls = typeof value.pulls === "number" && Number.isInteger(value.pulls) && value.pulls > 0 ? { pulls: value.pulls } : {};
+      starts.push({ at: value.at, pending: value.pending, forced: value.forced === true, ...runtime, ...pulls });
     } catch {
       // A torn last line from a crash: skip it.
     }

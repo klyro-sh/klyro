@@ -14,6 +14,7 @@ import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
 import { renderCodexSessionSettings } from "../src/runtimes/codex/session-settings.js";
 import type { SessionPrepareInput } from "../src/runtimes/types.js";
 import { activityFile } from "../src/sessions/activity.js";
+import { type Canary, canaryPrompt, canaryRecordFile } from "../src/sessions/canary.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { RESTORE_PROMPT, SessionRestore } from "../src/sessions/restore.js";
 import { buildSecurityPolicy, ownMcpAddresses, settingsFile } from "../src/sessions/sandbox.js";
@@ -420,7 +421,10 @@ it("a worker starts and is restored through the session service", async () => {
   const [first] = started;
   const id = first?.command[first.command.indexOf("--profile") + 1] ?? "";
   const launch = codexLaunchArgs("codex", { name, model: null, effort: "xhigh", settingsFile: settingsFile(state, name), pluginDir: null, appendSystemPrompt: routedHelpersBlock(READ_ONLY_HELPERS, false) }, id);
-  expect(first).toMatchObject({ cwd: worktree, command: [...launch, "--", "-go"], env: { CODEX_HOME: codexHome, KLYRO_SESSION: name } });
+  const canary = async () => JSON.parse(await readFile(canaryRecordFile(state, name), "utf8")) as Canary;
+  const held = await canary();
+  expect(held).toMatchObject({ state: "pending", prompt: "-go" });
+  expect(first).toMatchObject({ cwd: worktree, command: [...launch, "--", canaryPrompt(worktree, held.nonce)], env: { CODEX_HOME: codexHome, KLYRO_SESSION: name } });
   expect(JSON.parse(await readFile(launchRecordFile(state, name), "utf8"))).toMatchObject({ runtime: "cx", argv: launch });
   const text = await written(id);
   expect(readToml(text).get("")?.get("default_permissions")).toBe(id);
@@ -429,7 +433,8 @@ it("a worker starts and is restored through the session service", async () => {
   expect(own).toEqual(expect.arrayContaining(["KLYRO_TRACK", "KLYRO_NODE"]));
   expect([...(readToml(text).get("mcp_servers.klyro")?.get("env_vars") as string[])].sort()).toEqual(own.sort());
 
-  // The session is gone, and its settings file was changed meanwhile.
+  // The session is gone after its check passed, and its settings file was changed meanwhile.
+  await writeFile(canaryRecordFile(state, name), JSON.stringify({ ...held, state: "passed" }));
   live = [];
   await writeFile(join(codexHome, `${id}.config.toml`), "changed");
   const conversation = "01990000-0000-7000-8000-00000000000a";
@@ -445,9 +450,11 @@ it("a worker starts and is restored through the session service", async () => {
   expect(await service.resume(name, record.startedAt, again.start)).toMatchObject({ kind: "started" });
   expect(started[1]).toMatchObject({
     cwd: worktree,
-    command: ["codex", "resume", ...launch.slice(1), conversation, "--", RESTORE_PROMPT.worker],
+    command: ["codex", "resume", ...launch.slice(1), conversation, "--", canaryPrompt(worktree, (await canary()).nonce)],
     env: { CODEX_HOME: codexHome },
   });
+  expect((await canary()).prompt).toBe(RESTORE_PROMPT.worker);
+  expect((await canary()).nonce).not.toBe(held.nonce);
   expect(await written(id)).toBe(text);
   expect(await configs()).toEqual([`${id}.config.toml`]);
   expect(warned).toEqual([]);

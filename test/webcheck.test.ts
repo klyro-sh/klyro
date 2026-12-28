@@ -5,8 +5,9 @@
  * The browser checks themselves are proven by the run's own self-test.
  */
 import { describe, expect, it } from "vitest";
+import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { oauthRequestSchema } from "../src/web/schemas.js";
-import type { DecisionsResponse, NowView, TrackNamesView } from "../src/web/shared.js";
+import type { DecisionsResponse, NowView, SessionsResponse, TrackNamesView } from "../src/web/shared.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
 interface Failure {
@@ -149,6 +150,17 @@ describe("webcheck's API answers", () => {
       for (const [path, body] of Object.entries(FIXTURES)) expect(check.apiAnswer(view, "GET", path), path).toEqual({ status: 200, body });
     }
     expect(FIXTURES["/api/identity"]).toMatchObject({ signIn: false });
+  });
+
+  it("gives the open session its longest lines on the views that check them, and not where the terminal is shot", () => {
+    const open = (view: string) => (check.apiAnswer(view, "GET", "/api/sessions").body as SessionsResponse).sessions[0];
+    for (const view of ["/tailscale/session-launched", "/tailscale/session-screen", "/phone"]) {
+      expect(open(view)?.launchedWith?.model, view).toHaveLength(100);
+      expect(open(view)?.helpers?.map((h) => h.helper), view).toEqual(READ_ONLY_HELPERS);
+      for (const { runtime } of open(view)?.helpers ?? []) expect(runtime).toHaveLength(32);
+    }
+    expect(open("/tailscale/session")).not.toHaveProperty("launchedWith");
+    expect(open("/tailscale/session")).not.toHaveProperty("helpers");
   });
 
   it("answers /inbox from the shared fixtures but for decisions of its own: two open, one of them a trust decision, and one answered", () => {
