@@ -2144,7 +2144,7 @@ describe("the Inbox: what each item is called", () => {
     const w = await world();
     const count = async () => (await w.views.waiting()).waiting;
     const before = await count();
-    const failure = (track: string): RaisedItem => ({ track, session: "clerk", state: "main-failure", since: 60_000, at: 90_000, text: "Klyro's own words" });
+    const failure = (ticket: string): RaisedItem => ({ track: "triage", ticket, session: "clerk", state: "main-failure", since: 60_000, at: 90_000, text: "Klyro's own words" });
     w.setEscalations([failure("O/k#5")]);
     const now = await w.views.now();
     nowSchema.parse(now);

@@ -280,7 +280,7 @@ describe("a session that did not settle it", () => {
     expect(w.prompts).toHaveLength(3);
     expect(await w.item()).toBeUndefined();
     await w.go(3);
-    expect(await w.item()).toEqual({ track: ISSUE, session: "clerk", state: "main-failure", since: w.clock.now(), at: w.clock.now(), text: itemText(THREE) });
+    expect(await w.item()).toEqual({ track: "triage", ticket: ISSUE, session: "clerk", state: "main-failure", since: w.clock.now(), at: w.clock.now(), text: itemText(THREE) });
     await w.go(4);
     expect(w.prompts).toHaveLength(3);
   });

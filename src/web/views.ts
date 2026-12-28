@@ -689,8 +689,7 @@ export class WebViews {
         continue;
       }
       if (e.session === CLERK_SESSION && e.state === MAIN_FAILURE) {
-        // Its `track` is the issue, which may be on no track.
-        const issue = ticketOf(e.track);
+        const issue = ticketOf(e.ticket);
         items.push({
           kind: "ticket",
           text: e.text,

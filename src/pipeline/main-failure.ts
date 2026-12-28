@@ -306,7 +306,7 @@ class MainFailures {
       if (why === undefined) continue;
       const name = formatTicketRef(ref);
       const text = `${FAILURE_TITLE}, and nobody works on ${name}: ${why}. Fix it, or put it on a track.`;
-      state.escalated[key] = { track: name, session, state: MAIN_FAILURE, since, at: stood?.at ?? now, text };
+      state.escalated[key] = { track: "triage", ticket: name, session, state: MAIN_FAILURE, since, at: stood?.at ?? now, text };
       if (stood === undefined) act(`raise in the inbox that nobody fixes ${name}`);
     }
   }
