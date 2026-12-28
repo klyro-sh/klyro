@@ -279,6 +279,7 @@ export class DraftStore {
       if (draft.approvals.at(-1)?.hash !== hash) throw new DraftError(`the last approval of draft ${id} is not for that revision; approve it first`);
       const repository = revision.content.repositories.find((name) => name.toLowerCase() === target.repository.toLowerCase());
       if (repository === undefined) throw new DraftError(`the parent issue of draft ${id} must be in one of the repositories the draft changes`);
+      // Refuses a revision whose tickets have no order, before a record begins for it.
       stepsOf(revision);
       return this.record(draft, { revision: revision.number, hash, at: this.time(), target: { ...target, repository }, steps: [] });
     });

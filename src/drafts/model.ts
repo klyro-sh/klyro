@@ -19,7 +19,7 @@ const LOCAL = "[a-z][a-z0-9-]{0,39}";
 /** The id of a ticket or a requirement within its draft. */
 export const LOCAL_ID = new RegExp(`^${LOCAL}$`);
 /** The name of a publishing step, as `publishSteps` in `publish-steps.ts` writes it. */
-const STEP_NAME = new RegExp(`^(?:(?<alone>parent|register|event)|(?<ticket>ticket|child) ${LOCAL}|(?<link>blocked) ${LOCAL} by ${LOCAL})$`);
+const STEP_NAME = new RegExp(`^(?:(?<alone>parent|register|event)|(?<perTicket>ticket|child) ${LOCAL}|(?<link>blocked) ${LOCAL} by ${LOCAL})$`);
 /** The version of both files this build reads and writes. */
 export const DRAFT_VERSION = 1;
 /** The most revisions one draft keeps. */
@@ -194,8 +194,8 @@ export type StepKind = "parent" | "ticket" | "child" | "blocked" | "register" | 
 
 /** What kind of publishing step has this name; undefined when it is no step's name. */
 export function stepKind(name: string): StepKind | undefined {
-  const { alone, ticket, link } = STEP_NAME.exec(name)?.groups ?? {};
-  return (alone ?? ticket ?? link) as StepKind | undefined;
+  const { alone, perTicket, link } = STEP_NAME.exec(name)?.groups ?? {};
+  return (alone ?? perTicket ?? link) as StepKind | undefined;
 }
 
 /** Whether a step of this kind opens an issue. */
