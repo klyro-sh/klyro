@@ -4,7 +4,7 @@
  * check. The tests hold when it asks, that only a signed answer about this very
  * head and base branch merges, and that an answer once taken back stays so.
  */
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ContextDeps, createClerk, trackRegistry } from "../src/context.js";
@@ -12,12 +12,11 @@ import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
-import { MAX_PULL_FILES } from "../src/pipeline/sensitive-paths.js";
+import { MAX_PULL_FILES, TRIAGE_ALWAYS_ASK } from "../src/pipeline/sensitive-paths.js";
 import { SETTLE_MS } from "../src/pipeline/merge-rules.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { appendBudget } from "../src/github/budget.js";
 import { parseTicketRef } from "../src/refs.js";
-import { TRIAGE_ALWAYS_ASK } from "../src/pipeline/triage-changes.js";
 import { sampleTriageDecision } from "./decision-fixtures.js";
 import { isDependencyFact, packageJsonPatch } from "./dependency-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
@@ -683,14 +682,15 @@ describe("with selfImprovement.autoMerge on", () => {
   });
 
   const ALWAYS = "src/pipeline/triage-changes.ts";
+  const ALWAYS_REASON = "it changes files that always ask, which no `gates.sensitiveExcept` lifts";
   it.each<[string, Options, string, string | undefined]>([
     ["a sensitive file", { pull: { files: changed("build.ts") } }, "it changes sensitive files", "Sensitive file: build.ts"],
     ["a capped file list", { pull: { files: changed(...Array.from({ length: MAX_PULL_FILES }, (_, i) => `docs/f${i}.md`)) } }, "its file list may be cut off", undefined],
     ["the label in another case", { pull: { labels: ["Klyro:Ask-Before-Merge"] } }, "it has the label `klyro:ask-before-merge`", undefined],
-    ["the code that decides these merges, with an exception for it", { config: { ...ON, gates: { sensitiveExcept: [ALWAYS, `o/k:${ALWAYS}`, `klyro-sh/klyro:${ALWAYS}`] } }, pull: { files: changed(ALWAYS) } }, "it changes sensitive files", `Sensitive file: ${ALWAYS}`],
-    ["that code under its old name", { pull: { files: [{ filename: "docs/x.md", previous_filename: ALWAYS, status: "renamed" }] } }, "it changes sensitive files", `Sensitive file: ${ALWAYS}`],
-    ["the quality gate's report", { pull: { files: changed("src/quality/report.ts") } }, "it changes sensitive files", "Sensitive file: src/quality/report.ts"],
-    ["code that guards the machine", { pull: { files: changed("src/egress/proxy.ts") } }, "it changes sensitive files", "Sensitive file: src/egress/proxy.ts"],
+    ["the code that decides these merges, with an exception for it", { config: { ...ON, gates: { sensitiveExcept: [ALWAYS, `o/k:${ALWAYS}`, `klyro-sh/klyro:${ALWAYS}`] } }, pull: { files: changed(ALWAYS) } }, ALWAYS_REASON, `Sensitive file: ${ALWAYS} (always asks)`],
+    ["that code under its old name", { pull: { files: [{ filename: "docs/x.md", previous_filename: ALWAYS, status: "renamed" }] } }, ALWAYS_REASON, `Sensitive file: ${ALWAYS} (always asks)`],
+    ["the quality gate's report", { pull: { files: changed("src/quality/report.ts") } }, ALWAYS_REASON, "Sensitive file: src/quality/report.ts (always asks)"],
+    ["code that guards the machine", { pull: { files: changed("src/egress/proxy.ts") } }, ALWAYS_REASON, "Sensitive file: src/egress/proxy.ts (always asks)"],
     ["Klyro's own sensitive file in a fork", { pull: { files: changed("src/update.ts") } }, "it changes sensitive files", "Sensitive file: src/update.ts"],
     ["an exception for the fork alone", { config: { ...ON, gates: { sensitiveExcept: ["o/k:src/update.ts"] } }, pull: { files: changed("src/update.ts") } }, "it changes sensitive files", "Sensitive file: src/update.ts"],
     ["a dependency that is excepted, with holdNewDependencies on", { config: { ...ON, gates: { sensitiveExcept: ["package.json"] } }, pull: { files: DEPENDENCY } }, "it adds or changes dependencies", undefined],
@@ -705,66 +705,6 @@ describe("with selfImprovement.autoMerge on", () => {
     untouched(w);
   });
 
-  it("the list of files that always ask is exactly this one, and each entry names a file that is there", async () => {
-    expect([...TRIAGE_ALWAYS_ASK].sort()).toEqual(
-      [
-        "src/pipeline/**",
-        "src/decisions/**",
-        "src/codehost/**",
-        "src/github/**",
-        "src/identity/**",
-        "src/crypto/**",
-        "src/quality/**",
-        "src/tracker/**",
-        "src/tracks/**",
-        "src/commands/checks.ts",
-        "src/commands/decisions.ts",
-        "src/gates.ts",
-        "src/config.ts",
-        "src/settings.ts",
-        "src/owner-only.ts",
-        "src/cli.ts",
-        "src/context.ts",
-        "src/sessions/triage-change.ts",
-        "src/plugin/**",
-        "plugin/agents/**",
-        "plugin/skills/triage/**",
-        "src/web/server.ts",
-        "src/web/remote.ts",
-        "src/web/signing-keys.ts",
-        "src/web/shared-admin.ts",
-        "src/web/admin.ts",
-        "src/web/api.ts",
-        "src/web/actions.ts",
-        "src/secret-store/**",
-        "src/egress/**",
-        "src/remote/**",
-        "src/key-relay/**",
-        "src/janitor/**",
-        "src/install.ts",
-        "src/sessions/service.ts",
-        "src/web/signin.ts",
-        "src/web/oauth.ts",
-        "src/web/mcp.ts",
-        "src/web/terminal.ts",
-        "src/mcp/**",
-        "src/environments/**",
-        "src/platform/**",
-        "src/sessions/credential-files.ts",
-        "src/sessions/safe-read.ts",
-        "src/linear/key.ts",
-        "src/autoupdate.ts",
-      ].sort(),
-    );
-    const root = join(import.meta.dirname, "..");
-    const gone: string[] = [];
-    for (const path of TRIAGE_ALWAYS_ASK) {
-      const found = path.endsWith("/**") ? await readdir(join(root, path.slice(0, -3))).then((names) => names.length > 0, () => false) : await stat(join(root, path)).then((s) => s.isFile(), () => false);
-      if (!found) gone.push(path);
-    }
-    expect(gone).toEqual([]);
-  });
-
   it.each(TRIAGE_ALWAYS_ASK)("asks once in klyro-sh/klyro about a change to %s, with no exception set, and names the file", async (entry) => {
     const file = entry.replace("**", "some/file.ts");
     const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
@@ -774,8 +714,8 @@ describe("with selfImprovement.autoMerge on", () => {
     await w.run();
     expect(await w.questions()).toEqual(["open"]);
     const { posted } = await w.last();
-    expect(posted.why).toContain("about this one: it changes sensitive files.");
-    expect(posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${file}`);
+    expect(posted.why).toContain(`about this one: ${ALWAYS_REASON}.`);
+    expect(posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${file} (always asks)`);
     expect(w.gh.merges).toEqual([]);
   });
 
@@ -785,8 +725,27 @@ describe("with selfImprovement.autoMerge on", () => {
     await w.record("klyro-sh/klyro#9");
     await w.settle();
     expect(await w.questions()).toEqual(["open"]);
-    expect((await w.last()).posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${ALWAYS}`);
+    expect((await w.last()).posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${ALWAYS} (always asks)`);
     expect(w.gh.merges).toEqual([]);
+  });
+
+  it("tells the files that always ask from the sensitive ones an exception could lift", async () => {
+    const w = await due({ pull: { files: changed("build.ts", ALWAYS) } });
+    await w.run();
+    const { why, evidence } = (await w.last()).posted;
+    expect(why).toContain(`about this one: ${ALWAYS_REASON}; it changes sensitive files.`);
+    expect(evidence.map((e) => e.fact).filter((f) => f.startsWith("Sensitive file"))).toEqual([`Sensitive file: ${ALWAYS} (always asks)`, "Sensitive file: build.ts"]);
+    untouched(w);
+  });
+
+  it("names a file on both lists once, as one that always asks", async () => {
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed("src/plugin/hooks.ts") });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    const { why, evidence } = (await w.last()).posted;
+    expect(why).toContain(`about this one: ${ALWAYS_REASON}.`);
+    expect(evidence.map((e) => e.fact).filter((f) => f.includes("src/plugin/hooks.ts"))).toEqual(["Sensitive file: src/plugin/hooks.ts (always asks)"]);
   });
 
   it("merges a dependency that is excepted with holdNewDependencies off, and says how many files were", async () => {

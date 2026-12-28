@@ -177,7 +177,7 @@ describe("pullFileChecks", () => {
   const file = (filename: string, patch?: string): PullFile => ({ filename, status: "modified", ...(patch === undefined ? {} : { patch }) });
   const rules = (over: Partial<FileRules> = {}): FileRules => ({ repos: ["O/r"], holdDependencies: false, sensitivePaths: [], sensitiveExcept: [], ...over });
   const hostOf = (...files: PullFile[]) => ({ files: vi.fn(async () => files) });
-  const NOTHING = { dependencies: [], sensitive: [], excepted: 0, capped: false };
+  const NOTHING = { dependencies: [], sensitive: [], alwaysAsk: [], excepted: 0, capped: false };
 
   it("reads the files once per head, and again on a new head", async () => {
     const state = emptyState();
@@ -260,6 +260,7 @@ describe("pullFileChecks", () => {
     expect(filesHold({ ...NOTHING, excepted: 1 })).toBe(false);
     expect(filesHold({ ...NOTHING, dependencies: ["package.json: added a 1.0.0"] })).toBe(true);
     expect(filesHold({ ...NOTHING, sensitive: ["build.ts"] })).toBe(true);
+    expect(filesHold({ ...NOTHING, alwaysAsk: ["src/gates.ts"] })).toBe(true);
     expect(filesHold({ ...NOTHING, capped: true })).toBe(true);
   });
 });

@@ -87,6 +87,68 @@ export const KLYRO_EXTRAS: readonly string[] = [
   "src/pipeline/dependencies.ts",
 ];
 
+/**
+ * Files whose change always asks for a pull request of the triage, in any repo
+ * and whatever `gates.sensitiveExcept` says: the code that decides these
+ * merges, so that a change to it never merges itself, and code that guards the
+ * owner's machine, secrets and devices: auto update would run it unseen. A file
+ * on neither this list nor the sensitive one merges without asking. It counts
+ * only while `selfImprovement.autoMerge` is on, since every pull request of the
+ * triage asks while it is off, and never for a ticket's pull request.
+ */
+export const TRIAGE_ALWAYS_ASK: readonly string[] = [
+  "src/pipeline/**",
+  "src/decisions/**",
+  "src/codehost/**",
+  "src/github/**",
+  "src/identity/**",
+  "src/crypto/**",
+  "src/quality/**",
+  "src/tracker/**",
+  "src/tracks/**",
+  "src/commands/checks.ts",
+  "src/commands/decisions.ts",
+  "src/gates.ts",
+  "src/config.ts",
+  "src/settings.ts",
+  "src/owner-only.ts",
+  "src/cli.ts",
+  "src/context.ts",
+  "src/sessions/triage-change.ts",
+  "src/plugin/**",
+  "plugin/agents/**",
+  "plugin/skills/triage/**",
+  "src/web/server.ts",
+  "src/web/remote.ts",
+  "src/web/signing-keys.ts",
+  "src/web/shared-admin.ts",
+  "src/web/admin.ts",
+  "src/web/api.ts",
+  "src/web/actions.ts",
+  "src/secret-store/**",
+  "src/egress/**",
+  "src/remote/**",
+  "src/key-relay/**",
+  "src/janitor/**",
+  "src/install.ts",
+  "src/sessions/service.ts",
+  "src/web/signin.ts",
+  "src/web/oauth.ts",
+  "src/web/mcp.ts",
+  "src/web/terminal.ts",
+  "src/mcp/**",
+  "src/environments/**",
+  "src/platform/**",
+  "src/sessions/credential-files.ts",
+  "src/sessions/safe-read.ts",
+  "src/linear/key.ts",
+  "src/autoupdate.ts",
+  "src/exec.ts",
+  "src/bin.ts",
+  // Names what may merge: a pull request that adds its own new file there must ask.
+  "test/always-ask.test.ts",
+];
+
 /** A file of a PR as the gate reads it: its name, and a renamed file's old name. */
 export interface NamedFile {
   readonly filename: string;

@@ -22,69 +22,11 @@ import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { triageQuestionId } from "./merge-hold.js";
 import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, pullKey, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
-import { KLYRO_REPO } from "./sensitive-paths.js";
+import { KLYRO_REPO, TRIAGE_ALWAYS_ASK } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
 /** The gate results a triage pull request needs: it is asked for no proof and no scenario. */
 const TRIAGE_CONTEXTS = ["klyro/security", "klyro/review"] as const;
-
-/**
- * Files whose change always asks for a triage pull request, in any repo and
- * whatever `gates.sensitiveExcept` says: the code that decides these merges, so
- * that a change to it never merges itself, and code that guards the owner's
- * machine, secrets and devices: auto update would run it unseen. A file on neither this list nor the sensitive
- * one merges without asking. They come on top of the sensitive
- * files, and only while `selfImprovement.autoMerge` is on, since every pull
- * request asks while it is off.
- */
-export const TRIAGE_ALWAYS_ASK: readonly string[] = [
-  "src/pipeline/**",
-  "src/decisions/**",
-  "src/codehost/**",
-  "src/github/**",
-  "src/identity/**",
-  "src/crypto/**",
-  "src/quality/**",
-  "src/tracker/**",
-  "src/tracks/**",
-  "src/commands/checks.ts",
-  "src/commands/decisions.ts",
-  "src/gates.ts",
-  "src/config.ts",
-  "src/settings.ts",
-  "src/owner-only.ts",
-  "src/cli.ts",
-  "src/context.ts",
-  "src/sessions/triage-change.ts",
-  "src/plugin/**",
-  "plugin/agents/**",
-  "plugin/skills/triage/**",
-  "src/web/server.ts",
-  "src/web/remote.ts",
-  "src/web/signing-keys.ts",
-  "src/web/shared-admin.ts",
-  "src/web/admin.ts",
-  "src/web/api.ts",
-  "src/web/actions.ts",
-  "src/secret-store/**",
-  "src/egress/**",
-  "src/remote/**",
-  "src/key-relay/**",
-  "src/janitor/**",
-  "src/install.ts",
-  "src/sessions/service.ts",
-  "src/web/signin.ts",
-  "src/web/oauth.ts",
-  "src/web/mcp.ts",
-  "src/web/terminal.ts",
-  "src/mcp/**",
-  "src/environments/**",
-  "src/platform/**",
-  "src/sessions/credential-files.ts",
-  "src/sessions/safe-read.ts",
-  "src/linear/key.ts",
-  "src/autoupdate.ts",
-];
 
 export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo" | "triageAutoMerge">;
 
@@ -391,6 +333,7 @@ class TriageChanges {
     // Without the gates, the strict value holds.
     const holdsDependencies = this.deps.gates?.holdNewDependencies !== false && files.dependencies.length > 0;
     return [
+      ...(files.alwaysAsk.length > 0 ? ["it changes files that always ask, which no `gates.sensitiveExcept` lifts"] : []),
       ...(files.sensitive.length > 0 ? ["it changes sensitive files"] : []),
       ...(files.capped ? ["its file list may be cut off"] : []),
       ...(holdsDependencies ? ["it adds or changes dependencies"] : []),
@@ -559,7 +502,7 @@ function mergeQuestion(pull: LinkedPull, files: FileChecks, why: string): z.inpu
     kind: "approval",
     question: `Merge ${pr} from the triage into ${safeText(pull.baseRef)}?`,
     why,
-    evidence: mergeEvidence(fixed, files.dependencies, `${pull.url}/files`, { files: files.sensitive, capped: files.capped }),
+    evidence: mergeEvidence(fixed, files.dependencies, `${pull.url}/files`, { files: [...files.alwaysAsk.map((name) => `${name} (always asks)`), ...files.sensitive], capped: files.capped }),
     options: [
       {
         id: "merge",
