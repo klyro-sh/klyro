@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import { isNotFound, writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
+import { errorReason } from "./pipeline/errors.js";
 import type { ClerkState } from "./pipeline/state.js";
 import { type ChangeRef, formatChangeRef, parseChangeRef, sameChange } from "./refs.js";
 import { isChangeKey } from "./sessions/triage-change.js";
@@ -109,7 +110,7 @@ export async function standingTrouble(stateDir: string): Promise<string[]> {
   return entries.filter((entry) => standingOf(entry).length > 0 && (entry.notices ?? 0) < MAX_NOTICES).map((entry) => troubleLine(entry.change, entry.head, standingOf(entry)));
 }
 
-/** What one pull request adds to a notice, as `mark` counts it. */
+/** What one pull request adds to a notice, as `tell` counts it. */
 export interface TroubleNotice {
   readonly change: string;
   /** Klyro's own words, with the ref, the short sha and the causes. */
@@ -122,26 +123,26 @@ export interface TriageTroubleDeps {
   readonly dryRun?: boolean | undefined;
 }
 
-/** The notices one `mark` counted. When there are any, one of `told` and `untell` says how the telling went. Neither throws. */
-export interface MarkedNotices {
-  /** Empty when there is nothing to tell. */
-  readonly notices: readonly TroubleNotice[];
-  /** The notices went out, so whatever kept a session from starting is over. */
-  told(): void;
-  /**
-   * The notices did not go out, or their send failed: puts back what `mark`
-   * changed, and keeps why no session starts on every entry with an untold
-   * cause. False when that could not be written.
-   */
-  untell(why?: NoStart): Promise<boolean>;
+/** Why the notices did not go out. */
+export interface NotTold {
+  readonly why: string;
+  /** Set when that is why no session starts. */
+  readonly noStart?: NoStart;
 }
 
+/** How `tell` went. `unwritten`: the notices could not be counted, so nothing was sent. `restored`: the entries from before are written back. */
+export type TellResult =
+  | { readonly as: "nothing" | "unwritten" | "told" }
+  | { readonly as: "failed"; readonly notices: readonly TroubleNotice[]; readonly why: string; readonly restored: boolean };
+
 /**
- * The record during one clerk run. Its methods never throw. The order: the
- * reads of every pull request, then `mark` and the telling, and `raise` last,
- * since the items depend on what was told.
+ * The record during one clerk run, in three phases that each method checks:
+ * the reads of every pull request, then `tell` once, then `raise`, since the
+ * items depend on what was told. A call out of that order throws, as it is a
+ * bug in the caller; nothing else makes a method throw.
  */
 export class TriageTrouble {
+  private phase: "reading" | "telling" | "told" = "reading";
   /** The entries as the file holds them. */
   private stored: string;
   /** The entries as the run found them, with the file's text, so that putting them back gives the same file. */
@@ -170,12 +171,14 @@ export class TriageTrouble {
 
   /** The head a read shows: another one than the record's starts the causes afresh. */
   sawHead(change: ChangeRef, head: string): void {
+    this.expect("reading");
     const entry = this.find(change);
     if (entry !== undefined && entry.head !== head) this.clear(change, head);
   }
 
   /** Nothing stands against it now. What was told stays. */
   clear(change: ChangeRef, head: string): void {
+    this.expect("reading");
     const entry = this.find(change);
     this.seen.delete(keyOf(formatChangeRef(change)));
     if (entry !== undefined) this.change(entry, () => reset(entry, head));
@@ -183,6 +186,7 @@ export class TriageTrouble {
 
   /** What a full read of this head shows. `review` is the id of the newest request for changes that stands. */
   judge(change: ChangeRef, head: string, read: TroubleRead, review?: string): void {
+    this.expect("reading");
     this.sawHead(change, head);
     let entry = this.find(change);
     if (entry === undefined) {
@@ -204,14 +208,42 @@ export class TriageTrouble {
 
   /**
    * Counts one notice for each pull request with an untold cause that this
-   * run's own read found, and saves that before anything is told. Undefined
-   * when the record could not be written and stays as it was.
+   * run's own read found, saves that, and only then has `send` tell them.
+   * When they did not go out, or `send` throws, the entries from before are
+   * written back, and why no session starts is kept on every entry with an
+   * untold cause.
    */
-  async mark(): Promise<MarkedNotices | undefined> {
+  async tell(send: (notices: readonly TroubleNotice[]) => Promise<NotTold | undefined>): Promise<TellResult> {
+    this.expect("reading");
+    this.phase = "telling";
+    const result = await this.countAndSend(send);
+    this.phase = "told";
+    return result;
+  }
+
+  private async countAndSend(send: (notices: readonly TroubleNotice[]) => Promise<NotTold | undefined>): Promise<TellResult> {
     const before = structuredClone(this.entries);
+    const notices = this.unreadable ? [] : this.count();
+    if (notices.length === 0) return { as: "nothing" };
+    if (!(await this.save())) {
+      this.entries = before;
+      return { as: "unwritten" };
+    }
+    const failed = await send(notices).catch((error: unknown): NotTold => ({ why: errorReason(error) }));
+    if (failed === undefined) {
+      // A notice went out, so whatever kept a session from starting is over.
+      for (const entry of this.entries) if (entry.noStart !== undefined) this.change(entry, () => delete entry.noStart);
+      return { as: "told" };
+    }
+    this.entries = before;
+    const { why, noStart } = failed;
+    if (noStart !== undefined) for (const entry of this.entries) if (entry.untold !== undefined) this.change(entry, () => (entry.noStart = noStart));
+    return { as: "failed", notices, why, restored: await this.save() };
+  }
+
+  /** Marks what is told now as told, and gives its notices. */
+  private count(): TroubleNotice[] {
     const notices: TroubleNotice[] = [];
-    const marked: MarkedNotices = { notices, told: () => this.told(), untell: (why) => this.untell(before, why) };
-    if (this.unreadable) return marked;
     for (const entry of this.entries) {
       const seen = this.seen.get(keyOf(entry.change));
       const causes = entry.untold?.filter((cause) => seen?.causes.includes(cause) === true) ?? [];
@@ -225,32 +257,19 @@ export class TriageTrouble {
       });
       notices.push({ change: entry.change, line: `${troubleLine(entry.change, entry.head, causes)} (notice ${count} of ${MAX_NOTICES})` });
     }
-    if (notices.length === 0) return marked;
-    if (!(await this.save())) {
-      this.entries = before;
-      return undefined;
-    }
-    return marked;
-  }
-
-  private told(): void {
-    for (const entry of this.entries) if (entry.noStart !== undefined) this.change(entry, () => delete entry.noStart);
-  }
-
-  private async untell(before: Entry[], why: NoStart | undefined): Promise<boolean> {
-    this.entries = before;
-    if (why !== undefined) for (const entry of this.entries) if (entry.untold !== undefined) this.change(entry, () => (entry.noStart = why));
-    return this.save();
+    return notices;
   }
 
   /** It is merged or closed. Saved at once, so its entry goes before the pull request leaves the triage's record. */
   async remove(change: ChangeRef): Promise<void> {
+    this.expect("reading");
     this.entries = this.entries.filter((entry) => !sameChange(parseChangeRef(entry.change), change));
     await this.save();
   }
 
   /** Drops every pull request that is not on the triage's record, but keeps for a time what was told of it. */
   keepOnly(recorded: readonly ChangeRef[]): void {
+    this.expect("reading");
     this.entries = this.entries.filter((entry) => {
       if (recorded.some((change) => sameChange(change, parseChangeRef(entry.change)))) return true;
       if ((entry.notices ?? 0) === 0) return false;
@@ -266,6 +285,7 @@ export class TriageTrouble {
    * a triage session is there.
    */
   async raise(state: Pick<ClerkState, "escalated">, session: string, live: boolean, act: (line: string) => void): Promise<void> {
+    this.expect("told");
     for (const entry of this.entries) {
       const since = oldest(entry);
       // Only a read raises an item for its age, and only a read ends it.
@@ -297,6 +317,10 @@ export class TriageTrouble {
     const text = `Klyro cannot tell which pull requests of the triage stand still: triage-trouble.json in its state folder cannot be ${problem.what}. ${problem.fix}`;
     state.escalated[RECORD_KEY] = { track: "triage", session, state: TRIAGE_STUCK, since, at, text };
     if (!before.has(RECORD_KEY)) act(`raise in the inbox that triage-trouble.json cannot be ${problem.what}`);
+  }
+
+  private expect(phase: TriageTrouble["phase"]): void {
+    if (this.phase !== phase) throw new Error(`a call on the triage's trouble record out of order: it is ${this.phase}, not ${phase}`);
   }
 
   private get at(): string {

@@ -11,7 +11,9 @@ import { buildProgram } from "../src/cli.js";
 import { type ContextDeps, createClerk } from "../src/context.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
+import { parseChangeRef } from "../src/refs.js";
 import { recordTriageStart, TRIAGE_SESSION } from "../src/triage-cost.js";
+import { TriageTrouble } from "../src/triage-trouble.js";
 import { sampleTriageDecision } from "./decision-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
@@ -462,4 +464,39 @@ it("the scorecard shows the run with what it spent", async () => {
   await appendFile(join(folder, "s.jsonl"), `${JSON.stringify({ type: "assistant", timestamp: new Date(w.clock.now() + 1000).toISOString(), requestId: "r", message: { id: "m", usage: { input_tokens: 10, output_tokens: 5 } } })}\n`);
   w.clock.advance(HOUR);
   expect(await w.cli("scorecard")).toContain("for 1 pull request; handled none; 1 model requests, 10 input and 5 output tokens on claude-code");
+});
+
+describe("the order of the calls on the record", () => {
+  const change = parseChangeRef(PR);
+  const failing = { checks: true, changes: false, conflict: false };
+  const open = async () => TriageTrouble.open({ stateDir: (await tempPaths()).stateDir, clock: new FakeClock() });
+  const raise = (trouble: TriageTrouble) => trouble.raise({ escalated: {} }, "clerk", true, () => {});
+
+  it("refuses the items before the telling", async () => {
+    await expect(raise(await open())).rejects.toThrow("out of order");
+  });
+
+  it("refuses a read, a second telling and the items while a notice is sent, and puts the entries back", async () => {
+    const trouble = await open();
+    trouble.judge(change, A, failing);
+    const result = await trouble.tell(async () => {
+      expect(() => trouble.judge(change, B, failing)).toThrow("out of order");
+      await expect(trouble.tell(async () => undefined)).rejects.toThrow("out of order");
+      await expect(raise(trouble)).rejects.toThrow("out of order");
+      throw new Error("no pane");
+    });
+    expect(result).toMatchObject({ as: "failed", why: "no pane", restored: true });
+  });
+
+  it("refuses a read and a second telling after it", async () => {
+    const trouble = await open();
+    expect(await trouble.tell(async () => undefined)).toEqual({ as: "nothing" });
+    expect(() => trouble.judge(change, A, failing)).toThrow("out of order");
+    expect(() => trouble.sawHead(change, A)).toThrow("out of order");
+    expect(() => trouble.clear(change, A)).toThrow("out of order");
+    expect(() => trouble.keepOnly([])).toThrow("out of order");
+    await expect(trouble.remove(change)).rejects.toThrow("out of order");
+    await expect(trouble.tell(async () => undefined)).rejects.toThrow("out of order");
+    await raise(trouble);
+  });
 });
