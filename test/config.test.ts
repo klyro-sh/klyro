@@ -702,7 +702,7 @@ describe("a codex runtime's localModel", () => {
     ["a model with a quote", desk({ ...LOCAL, model: 'x"y' }), "runtimes.desk.localModel.model"],
     ["another blind pick model", desk(LOCAL, { inbox: { blindPickRuntime: "desk", blindPickModel: "gpt-x" } }), "inbox.blindPickModel: it must match desk's model, qwen3.6:35b"],
     ["another blind pick model on the default runtime", desk(LOCAL, { defaultRuntime: "desk", inbox: { blindPickModel: "gpt-x" } }), "inbox.blindPickModel: it must match desk's model, qwen3.6:35b"],
-    ["another model for a bound helper", desk(LOCAL, { sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" }, agents: { "klyro-code-reviewer": "gpt-x" } } }), "klyro role set klyro-code-reviewer model default"],
+    ["another model for a bound helper", desk(LOCAL, { sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" }, agents: { "klyro-code-reviewer": "gpt-x" } } }), "sessions.agents.klyro-code-reviewer: it must be unset, since desk runs only its configured model, qwen3.6:35b; run `klyro role set klyro-code-reviewer model default`"],
   ])("refuses %s, and names the key", (_what, raw, message) => {
     expect(() => parseConfig(raw)).toThrow(message);
   });

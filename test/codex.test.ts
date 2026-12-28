@@ -1,6 +1,7 @@
+import { readdirSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
@@ -246,11 +247,12 @@ describe("on a model server of this machine", () => {
   };
 
   interface Exec { readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly home: string; readonly timeoutMs: number | undefined }
-  interface World { readonly local?: boolean; readonly model?: string | null; readonly request?: typeof fetch; readonly code?: number; readonly signal?: AbortSignal; readonly during?: () => void; readonly clock?: { now(): number } }
+  interface World { readonly local?: boolean; readonly model?: string | null; readonly request?: typeof fetch; readonly code?: number; readonly signal?: AbortSignal; readonly during?: () => void; readonly clock?: { now(): number }; readonly state?: string }
 
   /** Runs an ask or a helper with a scripted Codex, and gives its result and each `codex exec` it started. */
-  async function start(kind: "ask" | "helper", { local = true, model = null, request = listing(MODEL) as typeof fetch, code = 0, signal = new AbortController().signal, during, clock }: World = {}) {
+  async function start(kind: "ask" | "helper", { local = true, model = null, request = listing(MODEL) as typeof fetch, code = 0, signal = new AbortController().signal, during, clock, state: given }: World = {}) {
     const execs: Exec[] = [];
+    const state = given ?? (await tempDir());
     const run: Runner = async (_program, args, options) => {
       if (args[0] === "sandbox") return { code: 0, stdout: HELPER_ISOLATED, stderr: "" };
       const env = options!.env!;
@@ -258,6 +260,8 @@ describe("on a model server of this machine", () => {
       if (local) {
         expect(await readdir(home)).toEqual([]);
         expect((await lstat(home)).mode & 0o777).toBe(0o700);
+        // Never in the temp folder: a sandboxed worker can write there.
+        expect(dirname(home)).toBe(state);
         // What Codex leaves there goes too.
         await writeFile(join(home, "state"), "x");
       }
@@ -265,7 +269,7 @@ describe("on a model server of this machine", () => {
       during?.();
       return { code, stdout: answer, stderr: `${MARKER}\n` };
     };
-    const env = { ...OWNER, HOME: await tempDir(), KLYRO_STATE_DIR: await tempDir() };
+    const env = { ...OWNER, HOME: await tempDir(), KLYRO_STATE_DIR: state };
     const entry = { kind: "codex", ...(local ? { localModel: { baseUrl: BASE, model: MODEL, contextTokens: 65_536 } } : {}) };
     const runtime = resolveRuntime(parseConfig({ runtimes: { desk: entry } }), "desk", { request, ...(clock === undefined ? {} : { clock }) } as RuntimeDeps);
     const result = kind === "ask"
@@ -324,6 +328,30 @@ describe("on a model server of this machine", () => {
       expect(execs).toEqual([]);
       expect(result).toMatchObject(NOT_STARTED);
       expect(result).toMatchObject({ error: expect.stringContaining(reason) });
+    });
+
+    it("has a home its own profile does not deny to Codex", async () => {
+      const { args, home } = (await start(kind)).execs[0]!;
+      const denied = [...args.join(" ").matchAll(/"([^"]+)"="deny"/g)].map(([, path = ""]) => path);
+      expect(denied.some((path) => path.endsWith("/decisions"))).toBe(true);
+      // A helper's profile denies the temp folder, where only this test's state folder lies, so the entries from the state folder down count.
+      const state = dirname(home);
+      expect(denied.filter((path) => path.startsWith(state) && (home === path || home.startsWith(`${path}/`)))).toEqual([]);
+    });
+
+    it("starts no codex exec when a file is in the new home, and removes it", async () => {
+      const state = await tempDir();
+      // The clock is read once more after the home is made.
+      const clock = {
+        now: () => {
+          for (const name of readdirSync(state).filter((entry) => entry.startsWith("klyro-codex-local-"))) writeFileSync(join(state, name, ".env"), "HTTP_PROXY=http://p");
+          return 0;
+        },
+      };
+      const { result, execs } = await start(kind, { state, clock });
+      expect(execs).toEqual([]);
+      expect(result).toMatchObject({ ok: false, error: expect.stringContaining("put a file into its new, empty home folder") });
+      expect(readdirSync(state).filter((entry) => entry.startsWith("klyro-codex-local-"))).toEqual([]);
     });
 
     it("counts the read of the list within the time limit", async () => {

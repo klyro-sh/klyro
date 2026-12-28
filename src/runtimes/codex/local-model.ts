@@ -4,12 +4,13 @@
  * get with it. Written from Codex's source at 0.180.0; no real Codex and no
  * real server has run it.
  */
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { type Clock, systemClock } from "../../clock.js";
 import type { RunResult } from "../../exec.js";
+import { PRIVATE_DIR_MODE } from "../../fsutil.js";
+import { resolvePaths } from "../../paths.js";
 import { isLocalAddress, LOCAL_MODEL } from "../../patterns.js";
 import { modelListProblem, READINESS_TIMEOUT_MS } from "../local-server.js";
 import type { ProbeRun, RuntimeProbe } from "../types.js";
@@ -82,7 +83,9 @@ export interface LocalModelRun {
 /**
  * Starts Codex once the server lists the model, with a new, empty Codex home
  * that is gone afterwards: Codex loads `.env` from its home over the variables
- * it was started with, so the owner's could bring a proxy or a key back.
+ * it was started with, so the owner's could bring a proxy or a key back. It is
+ * in Klyro's state folder and not in the temp folder, where any sandboxed
+ * worker could put a `.env` into it before Codex reads it.
  * An error holds only Klyro's own words, since Codex's stderr can hold the
  * server's text.
  */
@@ -97,16 +100,20 @@ export async function runOnLocalModel(
   if (model !== null && model !== local.model) return notStarted(`it runs only its configured model, ${local.model}`);
   if (signal?.aborted) return stopped;
   const deadline = clock.now() + timeoutMs;
+  // Real time, as the runner's own limit on a process is: the clock counts what of the time limit is left, and nothing waits on it.
   const limit = AbortSignal.timeout(Math.min(READINESS_TIMEOUT_MS, timeoutMs));
   const problem = await modelListProblem(local, request, signal === undefined ? limit : AbortSignal.any([limit, signal]));
   if (signal?.aborted) return stopped;
   if (problem !== undefined) return notStarted(problem);
+  const { stateDir } = resolvePaths(env, env.HOME);
+  await mkdir(stateDir, { recursive: true, mode: PRIVATE_DIR_MODE });
   // mkdtemp makes it for the owner alone.
-  const home = await mkdtemp(join(tmpdir(), "klyro-codex-home-"));
+  const home = await mkdtemp(join(stateDir, "klyro-codex-local-"));
   try {
     if (signal?.aborted) return stopped;
     const remaining = deadline - clock.now();
     if (remaining <= 0) return notStarted(`the time limit of ${timeoutMs / 1000} s passed while Klyro read the model list at ${local.baseUrl}`);
+    if ((await readdir(home)).length > 0) return notStarted("something else put a file into its new, empty home folder");
     const result = await start(localModelEnvironment(env, home), remaining);
     return result.code === 0 ? result : { error: `${command} exited ${result.code} while it used the model server at ${local.baseUrl}` };
   } finally {

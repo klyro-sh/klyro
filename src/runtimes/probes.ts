@@ -55,7 +55,7 @@ export async function probeRuntimes(deps: ProbeDeps, config: KlyroConfig, ids: r
     .catch(() => ({}));
   /** The kept entry for `id` when it is an `ok` probe of `command` under 10 minutes old. */
   const freshEntry = (id: string, { command, signInArgs }: Pick<KnownRuntime, "command" | "signInArgs">): z.infer<typeof KeptProbe> | undefined => {
-    // Without a sign-in it asks a local server, and an entry of the same id and command is from before the config named that server.
+    // `probeOk` keeps no probe of a runtime without a sign-in, so an entry here is from before the config changed what this id is.
     if (force || signInArgs === null) return undefined;
     const entry = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
     return entry.success && entry.data.command === command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe) ? entry.data : undefined;

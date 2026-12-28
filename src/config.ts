@@ -616,7 +616,7 @@ function localModelProblem(config: KlyroConfig): string | undefined {
       return `inbox.blindPickModel: it must match ${id}'s model, ${model}, or be null`;
     }
     const helper = READ_ONLY_HELPERS.find((name) => agentRuntimes[name] === id && agents[name] !== undefined && agents[name] !== model);
-    if (helper !== undefined) return `sessions.agents.${helper}: it must match ${id}'s model, ${model}, or be unset; run \`klyro role set ${helper} model default\``;
+    if (helper !== undefined) return `sessions.agents.${helper}: it must be unset, since ${id} runs only its configured model, ${model}; run \`klyro role set ${helper} model default\``;
   }
   return undefined;
 }

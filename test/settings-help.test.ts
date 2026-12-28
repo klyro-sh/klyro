@@ -153,6 +153,12 @@ describe("settingHelp", () => {
     expect(settingHelp("runtimes.any.plugin")?.confirm?.value).toBe(false);
   });
 
+  it("says of a local model, in its help and before a change, that prompts and code go to its address", () => {
+    const help = settingHelp("runtimes.own.localModel");
+    expect(help?.what).toContain("The blind pick and helpers on this runtime then send prompts and code to that address");
+    expect(help?.confirm?.text).toContain("The blind pick and helpers on the runtime own will send prompts and code to this address");
+  });
+
   it("says for each setting which kinds have it, as the config view lists them", () => {
     const fields = configFields(parseConfig(raw), raw).map((f) => f.key);
     for (const setting of RUNTIME_SETTINGS) {
