@@ -13,6 +13,7 @@ import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, shortRef, unique
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
+import { groupHelperRuns, type HelperRun } from "../helper-runs.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
@@ -37,6 +38,8 @@ import {
   type DecisionSetting,
   duration,
   type HealthItem,
+  type HelperCount,
+  type LaunchedWith,
   type NeedItem,
   type NowView,
   type RelatedLink,
@@ -69,6 +72,7 @@ export const COUNT_TTL_MS = 10 * 60_000;
 /** The count reads a track, or runs the setup checks, again this long after that failed. */
 export const COUNT_RETRY_MS = 60_000;
 const SHIPPED_DAYS = 7;
+const DAY_MS = 24 * 60 * 60_000;
 
 /** What the clerk raised, and whether only the track's manager can clear it. */
 export type RaisedItem = Escalation & { readonly key?: string; readonly forManager?: boolean };
@@ -80,6 +84,10 @@ export interface WebViewDeps {
   /** Signs in to GitHub on first use; a failure shows on the page, not at start. */
   readonly tracks: () => Promise<Pick<TrackService, "read">>;
   readonly sessions: () => Promise<Pick<SessionService, "list">>;
+  /** What a session started with, its model and effort read by the runtime `config` names; it never fails. */
+  readonly launchedWith?: (session: string, config: KlyroConfig | undefined) => Promise<LaunchedWith | undefined>;
+  /** The runs of `klyro helper` of the last `days` days (helper-runs.jsonl). */
+  readonly helperRuns?: (days: number) => Promise<readonly HelperRun[]>;
   readonly store: Pick<DecisionStore, "list">;
   /** Whether a decision's asker may act on its answer: the inbox's own check, its signature included. */
   readonly settled: (decision: Decision) => Promise<boolean>;
@@ -529,20 +537,18 @@ export class WebViews {
 
   /** What `GET /sessions` answers. The titles come from the last reads of the tracks, so it calls no GitHub. */
   async sessionRows(): Promise<{ rows: SessionRow[]; workers?: WorkerCount; error?: string }> {
-    const [listed, limit, pulls] = await Promise.all([
+    const [listed, config, pulls] = await Promise.all([
       this.listSessions(),
-      this.deps.config().then(
-        (config) => config.maxWorkingSessions,
-        () => undefined,
-      ),
+      this.deps.config().catch(() => undefined),
       this.deps.registry
         .list()
         .then((entries) => this.relatedPulls(entries))
         .catch(() => new Map<string, string>()),
     ]);
-    const rows = await this.withTitles(withSessionRelated(listed.rows, pulls));
+    const rows = await this.withLaunches(await this.withTitles(withSessionRelated(listed.rows, pulls)), config);
     if (listed.error !== undefined) return { rows, error: listed.error };
-    if (limit === undefined) return { rows };
+    if (config === undefined) return { rows };
+    const limit = config.maxWorkingSessions;
     const { taken, asleep } = workerSlots(liveWorkers(listed.views), limit, this.deps.clock.now());
     return { rows, workers: { taken, limit, asleep } };
   }
@@ -566,6 +572,33 @@ export class WebViews {
         return title === undefined ? row : { ...row, title };
       }),
     );
+  }
+
+  /** The rows, each with what its session started with and the helpers it ran, where Klyro knows them. */
+  private async withLaunches(rows: readonly SessionRow[], config: KlyroConfig | undefined): Promise<SessionRow[]> {
+    const helpers = await this.helperCounts(rows);
+    return Promise.all(
+      rows.map(async (row) => {
+        const launchedWith = await this.deps.launchedWith?.(row.name, config);
+        const own = helpers.get(row.name);
+        return { ...row, ...(launchedWith !== undefined ? { launchedWith } : {}), ...(own !== undefined ? { helpers: own } : {}) };
+      }),
+    );
+  }
+
+  /** Each session's helper runs since its start, by its name, from one read of the file; none when it cannot be read. */
+  private async helperCounts(rows: readonly SessionRow[]): Promise<ReadonlyMap<string, readonly HelperCount[]>> {
+    const counts = new Map<string, readonly HelperCount[]>();
+    const starts = new Map(rows.map((row) => [row.name, Date.parse(row.startedAt)] as const).filter(([, at]) => !Number.isNaN(at)));
+    if (this.deps.helperRuns === undefined || starts.size === 0) return counts;
+    const oldest = [...starts.values()].reduce((a, b) => Math.min(a, b));
+    const days = Math.max(1, Math.ceil((this.deps.clock.now() - oldest) / DAY_MS));
+    const runs = await this.deps.helperRuns(days).catch(() => []);
+    for (const [name, startedAt] of starts) {
+      const own = runs.filter((run) => run.session === name && run.at >= startedAt && run.result !== "refused");
+      if (own.length > 0) counts.set(name, groupHelperRuns(own).map((group) => ({ helper: group.helper, runtime: group.runtime, runs: group.runs.length })));
+    }
+    return counts;
   }
 
   private boardTitle(track: string, ticket: string): string | undefined {

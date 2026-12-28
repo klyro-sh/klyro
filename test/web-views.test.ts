@@ -107,6 +107,8 @@ async function world(
   let runs: () => ReadonlyMap<string, string> = () => new Map();
   let eventsFail = false;
   let configFails = false;
+  const launchReads: string[] = [];
+  const helperReads: number[] = [];
   let sessionsFail = false;
   let settled: (d: Decision) => boolean = () => false;
   let doctorFails = false;
@@ -161,8 +163,18 @@ async function world(
     mergeHolds: async () => holds(),
     openPulls: async () => pulls(),
     ciRuns: async () => runs(),
+    launchedWith: async (name) => {
+      launchReads.push(name);
+      return { runtime: "claude-code", model: null, effort: null };
+    },
+    helperRuns: async (days) => {
+      helperReads.push(days);
+      return [];
+    },
   });
   return {
+    launchReads,
+    helperReads,
     setSettled: (value: boolean) => (settled = () => value),
     setSettledBy: (fn: (d: Decision) => boolean) => (settled = fn),
     failDoctor: (on = true) => (doctorFails = on),
@@ -1868,6 +1880,22 @@ describe("the Sessions page's titles and worker count", () => {
     expect(now.sessions).toHaveLength(1);
     expect(now.sessions[0]).not.toHaveProperty("title");
     expect(now).not.toHaveProperty("workers");
+  });
+
+  it("reads each launch record and, once, the helper runs since the oldest start, and neither for Now", async () => {
+    const w = await world();
+    const young = five();
+    w.setSessions([{ ...young, record: { ...young.record, startedAt: new Date(w.clock.now() - 60_000).toISOString() } }, session("m", "manager", "o/r#1", "running")]);
+    for (const row of (await w.views.now()).sessions) {
+      expect(row).not.toHaveProperty("launchedWith");
+      expect(row).not.toHaveProperty("helpers");
+    }
+    await w.views.waiting();
+    expect([w.launchReads, w.helperReads]).toEqual([[], []]);
+    for (const row of (await w.views.sessionRows()).rows) expect(row).toHaveProperty("launchedWith");
+    expect(w.launchReads).toEqual(["w5", "m"]);
+    // The manager started at the epoch.
+    expect(w.helperReads).toEqual([Math.ceil(w.clock.now() / (24 * 60 * 60_000))]);
   });
 
   it("counts the workers as the runner does, and leaves the count out when the list or the config fails", async () => {
