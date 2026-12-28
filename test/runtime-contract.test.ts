@@ -6,10 +6,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
+import { resolvePaths } from "../src/paths.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import type { AgentRuntime, DenyRule, McpAddress, ProbeRun } from "../src/runtimes/types.js";
 import { DIM_SCREEN, EMPTY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
-import { resolvePaths } from "../src/paths.js";
 import { isolate, isolateEach, RUNTIME_CASES, runtimeContract, type RuntimeWorld, type SandboxReadBack } from "./runtime-contract.js";
 
 // The contract watches these functions and refuses to run without them (`isolate`).
