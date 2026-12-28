@@ -121,7 +121,6 @@ const MAY_MERGE: readonly string[] = [
   "web/src/fonts.css",
   "web/src/fonts/",
   "web/src/link-target.ts",
-  "web/src/live.ts",
   "web/src/main.tsx",
   "web/src/narrow.ts",
   "web/src/places.ts",
@@ -162,7 +161,6 @@ const MAY_MERGE: readonly string[] = [
   "web/src/views/now/",
   "web/src/views/sessions.css",
   "web/src/views/shipped.css",
-  "web/src/views/terminal/",
   "web/src/views/updates.css",
 ];
 
@@ -289,6 +287,8 @@ describe("the files that always ask in a pull request of the triage", () => {
       "web/src/views/Memory.tsx",
       "web/src/views/Health.tsx",
       "web/src/views/Updates.tsx",
+      "web/src/live.ts",
+      "web/src/views/terminal/**",
       "test/always-ask.test.ts",
     ]);
     const gone: string[] = [];
