@@ -738,7 +738,14 @@ export const improve = {
       lastSeen: AT,
       tracks: [TRACK, LONG_REF],
     },
-    { id: "F2", repo: "klyro-sh/klyro", priority: "unrated", where: "src/a.ts", what: "A short finding", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    // An unfinished promotion, and a file with several.
+    { id: "F2", repo: "klyro-sh/klyro", priority: "low", where: "src/clerk.ts:40", what: "The comment names a flag that is gone", seen: 3, firstSeen: EARLIER, lastSeen: AT, tracks: [TRACK], promotion: { track: TRACK, issue: LONG_REF } },
+    { id: "F3", repo: "klyro-sh/klyro", priority: "low", where: "src/clerk.ts:88", what: "An empty list is read twice", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    { id: "F4", repo: "klyro-sh/klyro", priority: "low", where: "src/clerk.ts", what: "No test for a closed track", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    { id: "F5", repo: LONG_REPO, priority: "low", where: "src/b.ts:7", what: "The error does not name the file", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [] },
+    { id: "F6", repo: "klyro-sh/klyro", priority: "unrated", where: "src/a.ts", what: "A short finding", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    // More than the page shows at first, so that it has "Show more".
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `F${i + 7}`, repo: "klyro-sh/klyro", priority: i < 3 ? "unrated" : "lowest", where: `src/part-${i + 1}.ts:${i + 1}`, what: "A name that says too little", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] })),
   ],
 } satisfies ImproveView;
 

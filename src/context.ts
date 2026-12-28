@@ -108,6 +108,8 @@ export interface ContextDeps {
   readonly isTerminal?: () => boolean;
   /** The home folder the sessions' `~/` deny rules mean; tests pass their own. Defaults to `os.homedir()`. */
   readonly home?: string;
+  /** The store of the owner's API keys; tests pass a fake one. Defaults to the one on this machine. */
+  readonly secretStore?: SecretStore;
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
 }
@@ -240,7 +242,8 @@ export function linearConnection(deps: Pick<ContextDeps, "paths" | "clock" | "pl
 export type StoreMachine = Pick<SopsAgeDeps, "platform" | "home" | "tempRoots">;
 
 /** The store of the owner's API keys, on this machine unless the caller names another. */
-export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine: StoreMachine = { platform: process.platform, home: userInfo().homedir }): SecretStore {
+export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock" | "secretStore">, machine: StoreMachine = { platform: process.platform, home: userInfo().homedir }): SecretStore {
+  if (deps.secretStore !== undefined) return deps.secretStore;
   return secretStoreFor(
     createSecretStores({
       configDir: deps.paths.configDir,

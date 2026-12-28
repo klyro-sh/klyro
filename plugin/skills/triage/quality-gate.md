@@ -27,6 +27,8 @@ Push, then run `klyro check scan --change <link>`. It reads the pull request's h
 
 A missing required scanner is the owner's to install, and a secret that must be revoked is the owner's to revoke: post a decision for each (load `klyro:decision-brief`).
 
+A `secret-store` finding means that a commit holds a value the owner stored. Nothing in a findings file settles it. Post a decision that asks the owner to revoke and replace the secret, then scan and report the same head again. Never rewrite the branch to take the value out, and never repeat the secret's name or its place in the pull request. When `secret-store` is an `error`, do what the scan says; only when it names a commit over the size limit, and there is no such finding, may you rewrite the branch to split that commit.
+
 ## 4. Review
 
 1. In the clone, fetch the base branch, then write the diff to a file beside the brief: `git diff --no-ext-diff <merge-base>..<head> > <file>`. For the first review the merge base is the one the scan printed.
