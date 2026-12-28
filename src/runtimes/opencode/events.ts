@@ -9,16 +9,16 @@ import type { AskResult } from "../types.js";
  */
 
 const base = { timestamp: z.number(), sessionID: z.string() };
-const messageID = z.string();
+const messageIdSchema = z.string();
 
 /** One line of the output. Other fields are ignored; another type is not. */
 const outputLine = z.discriminatedUnion("type", [
-  z.object({ ...base, type: z.literal("step_start"), part: z.object({ messageID }) }),
-  z.object({ ...base, type: z.literal("text"), part: z.object({ messageID, text: z.string() }) }),
-  z.object({ ...base, type: z.literal("reasoning"), part: z.object({ messageID }) }),
-  z.object({ ...base, type: z.literal("tool_use"), part: z.object({ messageID, tool: z.string() }) }),
-  z.object({ ...base, type: z.literal("step_finish"), part: z.object({ messageID, reason: z.string() }) }),
-  z.object({ ...base, type: z.literal("retry"), messageID }),
+  z.object({ ...base, type: z.literal("step_start"), part: z.object({ messageID: messageIdSchema }) }),
+  z.object({ ...base, type: z.literal("text"), part: z.object({ messageID: messageIdSchema, text: z.string() }) }),
+  z.object({ ...base, type: z.literal("reasoning"), part: z.object({ messageID: messageIdSchema }) }),
+  z.object({ ...base, type: z.literal("tool_use"), part: z.object({ messageID: messageIdSchema, tool: z.string() }) }),
+  z.object({ ...base, type: z.literal("step_finish"), part: z.object({ messageID: messageIdSchema, reason: z.string() }) }),
+  z.object({ ...base, type: z.literal("retry"), messageID: messageIdSchema }),
   z.object({ ...base, type: z.literal("background_wait") }),
   z.object({ ...base, type: z.literal("error"), error: z.object({ type: z.string(), status: z.unknown().optional() }) }),
 ]);
@@ -37,8 +37,9 @@ const shownName = (value: string) => safeText(value).slice(0, 64);
 
 /**
  * The answer in the output of one ended run, or why there is none. `tools` are
- * the names of the tools the run may use, from `openCodeTools` in ./launch.ts. It never throws, and an error never
- * holds the provider's message, the answer's text or a tool's input.
+ * the names of the tools the run may use, from `openCodeTools` in ./launch.ts.
+ * It never throws, and an error never holds the provider's message, the
+ * answer's text or a tool's input.
  *
  * OpenCode makes a new message for each step, and after the run it prints what
  * it had not printed yet, so a line of an earlier message can come after the

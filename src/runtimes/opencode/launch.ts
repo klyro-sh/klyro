@@ -80,20 +80,28 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export function openCodeLaunch(input: OpenCodeLaunchInput): OpenCodeLaunch {
   checkInput(input);
   const { base, port, password, model, read } = input;
-  const [home, data, cache, config, state, tmp, start] = ["home", "data", "cache", "config", "state", "tmp", "start"].map((name) => join(base, name)) as
-    [string, string, string, string, string, string, string];
+  // In the order of `folders`.
+  const folders = {
+    home: join(base, "home"),
+    data: join(base, "data"),
+    cache: join(base, "cache"),
+    config: join(base, "config"),
+    state: join(base, "state"),
+    tmp: join(base, "tmp"),
+    start: join(base, "start"),
+  };
   const configPath = join(base, "opencode.json");
   return {
-    folders: [home, data, cache, config, state, tmp, start],
-    startFolder: start,
+    folders: Object.values(folders),
+    startFolder: folders.start,
     configFile: { path: configPath, content: configText(input) },
     env: {
-      HOME: home,
-      XDG_DATA_HOME: data,
-      XDG_CACHE_HOME: cache,
-      XDG_CONFIG_HOME: config,
-      XDG_STATE_HOME: state,
-      TMPDIR: tmp,
+      HOME: folders.home,
+      XDG_DATA_HOME: folders.data,
+      XDG_CACHE_HOME: folders.cache,
+      XDG_CONFIG_HOME: folders.config,
+      XDG_STATE_HOME: folders.state,
+      TMPDIR: folders.tmp,
       PATH: "/usr/bin:/bin",
       OPENCODE_CONFIG: configPath,
       OPENCODE_PASSWORD: password,
