@@ -922,6 +922,45 @@ describe("owner-reported friction", () => {
     }
   });
 
+  it("still forces a start after a newer run for pull requests", async () => {
+    const k = await setup();
+    await k.ranToday();
+    await k.run("friction", "add", "--what", "x", "--by-owner");
+    k.clock.advance(MINUTE);
+    await recordTriageStart(k.paths.stateDir, k.clock.now(), 0, false, "claude-code", 1);
+    expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry, owner-reported");
+  });
+
+  describe("names the triage's pull requests in the daily prompt", () => {
+    const at = "2026-12-10T11:00:00.000Z";
+    const entry = (n: number, extra: object = {}) => ({ change: `o/K#${n}`, head: "a".repeat(40), causes: { checks: at, conflict: at }, ...extra });
+    const prompted = async (text: string) => {
+      const k = await setup();
+      const file = join(k.paths.stateDir, "triage-trouble.json");
+      await writeFile(file, text);
+      await k.log.add({ session: "w", what: "x", status: "open" });
+      expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
+      expect(await readFile(file, "utf8")).toBe(text);
+      return k.prompt();
+    };
+    const file = (...changes: object[]) => JSON.stringify({ version: 1, changes });
+
+    it("each one a cause stands on, with no count, and changes nothing", async () => {
+      const text = await prompted(file(entry(7, { notices: 4 }), entry(8, { causes: {}, notices: 1 }), entry(9, { notices: 5 }), entry(10, { causes: { changes: at } })));
+      expect(text).toContain("pull-request.md");
+      expect(text).toContain("o/K#7 on aaaaaaa: its checks failed; it conflicts with its base branch\no/K#10 on aaaaaaa: changes are asked for");
+      for (const other of ["o/K#8", "o/K#9", "notice "]) expect(text).not.toContain(other);
+    });
+
+    it.each([
+      ["none stands", file(entry(8, { causes: {} }))],
+      ["all were told 5 times", file(entry(9, { notices: 5 }))],
+      ["the record cannot be read", "{"],
+    ])("none when %s", async (_what, text) => {
+      expect(await prompted(text)).not.toContain("pull-request.md");
+    });
+  });
+
   it("keeps a plain entry waiting until tomorrow", async () => {
     const k = await setup();
     await k.ranToday();

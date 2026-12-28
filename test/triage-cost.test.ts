@@ -6,7 +6,7 @@ import { runDoctor } from "../src/doctor.js";
 import { FrictionLog } from "../src/friction.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { TRIAGE_SESSION } from "../src/sessions/service.js";
-import { describeRun, forcedStartsToday, readTriageRuns, recordTriageStart, triagePause, type TriageRun } from "../src/triage-cost.js";
+import { describeRun, forcedStartsToday, newestTriageStart, readTriageRuns, recordTriageStart, triagePause, type TriageRun } from "../src/triage-cost.js";
 import { claudeTranscripts } from "../src/runtimes/claude-code/transcripts.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -220,6 +220,28 @@ describe("triage runs", () => {
     expect(triagePause([...runs, run(5, 1)], 3, Number.NEGATIVE_INFINITY)).toEqual({ paused: false, idleRuns: 0 });
     // A run still working is not idle yet.
     expect(triagePause(runs, 3, Number.NEGATIVE_INFINITY, true)).toEqual({ paused: false, idleRuns: 2 });
+  });
+
+  it("leaves a run for pull requests out of the stop rule, also while it is the run in flight", () => {
+    const pulls = (startedAt: number, acted = 0): TriageRun => ({ ...run(startedAt, acted), pending: 0, pulls: 1 });
+    const never = Number.NEGATIVE_INFINITY;
+    // Neither idle, nor the end of a row of idle runs, whatever it did.
+    expect(triagePause([run(1, 0), pulls(2), run(3, 0), pulls(4, 1)], 2, never)).toEqual({ paused: true, idleRuns: 2 });
+    expect(triagePause([run(1, 0), pulls(2), pulls(3)], 2, never)).toEqual({ paused: false, idleRuns: 1 });
+    // In flight, it is the one dropped: the finished run before it still counts.
+    expect(triagePause([run(1, 0), run(2, 0), pulls(3)], 2, never, true)).toEqual({ paused: true, idleRuns: 2 });
+    expect(triagePause([run(1, 0), pulls(2), run(3, 0)], 2, never, true)).toEqual({ paused: false, idleRuns: 1 });
+  });
+
+  it("records the pull requests a run was for, prints them, and does not count it as the newest start", async () => {
+    const stateDir = await tempDir();
+    await recordTriageStart(stateDir, 1, 2);
+    await recordTriageStart(stateDir, 5, 0, false, "claude-code", 2);
+    await recordTriageStart(stateDir, 6, 0, false, undefined, 1);
+    expect(await newestTriageStart(stateDir)).toBe(1);
+    const runs = await readTriageRuns({ stateDir, friction: [], usage: false });
+    expect(runs.map((r) => r.pulls)).toEqual([undefined, 2, 1]);
+    expect(runs.map((r) => describeRun(r, () => "17 Dec").split(";")[0])).toEqual(["- 17 Dec: 2 waited", "- 17 Dec: for 2 pull requests", "- 17 Dec: for 1 pull request"]);
   });
 });
 
