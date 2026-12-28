@@ -39,6 +39,7 @@ export function helperCommandDeps(deps: ContextDeps & Pick<HelperCommandDeps, "o
     run: deps.run,
     config: async () => (await loadConfig(configFile)).config,
     clock: deps.clock ?? systemClock,
+    localFetch: deps.localFetch,
     env: deps.env,
     get home() {
       return userInfo().homedir;

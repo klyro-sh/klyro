@@ -712,7 +712,9 @@ const READ_CASES: readonly CodeHostCase[] = [
     async run(world) {
       const t100 = world.seedTicket("Zed/App#100");
       const seed = (n: number, fields: Partial<SeedChange> = {}) => world.seedChange(`Zed/App#${n}`, { closes: [], headRef: "fix/x", headSha: B, ...fields });
-      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false };
+      // The title comes as the host has it: whoever shows it escapes it.
+      const title = "feat: a\u001b[2J title";
+      const usual = { title, state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false };
       const cases: Array<[Partial<SeedChange>, object]> = [
         [{}, {}],
         [{ draft: true }, { draft: true }],
@@ -722,7 +724,7 @@ const READ_CASES: readonly CodeHostCase[] = [
         [{ headRepoGone: true }, { head: "gone" }],
         [{ baseRef: "next" }, { baseRef: "next" }],
       ];
-      for (const [i, [fields, expected]] of cases.entries()) expect(await world.host.changeOrigin(seed(110 + i, fields))).toEqual({ ...usual, ...expected });
+      for (const [i, [fields, expected]] of cases.entries()) expect(await world.host.changeOrigin(seed(110 + i, { title, ...fields }))).toEqual({ ...usual, ...expected });
       // What it closes comes only when asked for, with the count.
       const t101 = world.seedTicket("Zed/App#101");
       const closing = seed(131, { closes: [t100, t101] });

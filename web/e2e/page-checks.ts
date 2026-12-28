@@ -651,7 +651,7 @@ export function boardButtonText(): Problem[] {
 /**
  * `board-open`: a track's stage has no heading that shows, no 1px `--line` with space on both sides divides a track's
  * part from its stages (at their left where they stand beside it, else at their top), or a track without stages has a
- * line or empty space.
+ * line or empty space. The triage's block has the line, and no stages.
  */
 export function boardStages({ blockSelector, colour, edge }: BoardTools): Problem[] {
   const line = colour("--line");
@@ -677,7 +677,8 @@ export function boardStages({ blockSelector, colour, edge }: BoardTools): Proble
     }
     withStages++;
     const sections = [...stages.querySelectorAll(".now-stage")];
-    if (sections.length !== 4) add(`${sections.length} stages, not 4`);
+    // The triage's block has its cards in place of the stages.
+    if (!stages.matches(".now-triage") && sections.length !== 4) add(`${sections.length} stages, not 4`);
     for (const section of sections) {
       const heading = section.querySelector("h3");
       const box = heading?.getBoundingClientRect();

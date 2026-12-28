@@ -1,6 +1,6 @@
 # The Local Pi runtime
 
-`local-pi` sends one-shot prompts through [Pi](https://pi.dev) to a model on your own machine. It answers `klyro local-ask` and, when you choose it, the decision inbox's blind pick. It cannot run a manager, worker or triage session or a helper agent, and it has no capability [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) lists.
+`local-pi` sends one-shot prompts through [Pi](https://pi.dev) to a model on your own machine. It answers `klyro local-ask` and, when you choose it, the decision inbox's blind pick. To run a read-only helper on a local model, use [Codex CLI with a model on your own machine](codex.md#use-a-model-on-your-own-machine). `local-pi` cannot run a manager, worker or triage session or a helper agent, and it has no capability [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) lists.
 
 ## What it needs
 
