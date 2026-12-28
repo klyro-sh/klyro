@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { shownName } from "./client-name";
-import { visibleText } from "./visible-text";
+import { visibleReason, visibleText } from "./visible-text";
 
 describe("visibleText", () => {
   it.each([
@@ -22,6 +22,10 @@ describe("visibleText", () => {
   it("keeps line feeds, runs of spaces and every letter, a character outside the first plane too", () => {
     const text = "  one  two\n\n    três 漢字 😀 <b>&amp;</b>\n";
     expect(visibleText(text)).toBe(text);
+  });
+
+  it("gives a reason for whatever was thrown", () => {
+    expect([new Error("a\u200b"), "b\u200b", undefined].map(visibleReason)).toEqual(["a\\u200b", "b\\u200b", "undefined"]);
   });
 
   it("leaves shownName as it was: a line feed is escaped there, and a lone surrogate is not", () => {

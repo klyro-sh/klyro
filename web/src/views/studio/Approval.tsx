@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { DRAFT_ID } from "../../../../src/drafts/id";
 import type { DraftAnswer, DraftProblemView } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
@@ -7,12 +8,10 @@ import { Button, ErrorState, LoadingState } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
 import { DRAFT_NOT_APPROVED, draftFailure, isDraft } from "../../run-action";
 import { usePoll } from "../../usePoll";
-import { visibleText } from "../../visible-text";
+import { visibleReason, visibleText } from "../../visible-text";
 import { DraftText, DraftTexts, WholeRevision } from "./Revision";
 import { type Checks, useChecks } from "./use-checks";
 import "./studio.css";
-
-const DRAFT_ID = /^dr-[0-9a-f]{8}$/;
 
 /** The page where the owner reads the newest revision of a draft, and signs exactly that one or sends it back (SPEC.md "Approving a draft"). */
 export function Approval({ id }: { id: string }) {
@@ -56,7 +55,7 @@ const isChallenge = (data: Partial<Challenge>): boolean => typeof data.content =
 /** Why no passkey signed, in words. */
 function promptFailure(error: unknown): string {
   if (error instanceof PromptError && error.dismissed) return "the passkey prompt was closed or timed out";
-  return visibleText(error instanceof Error ? error.message : String(error));
+  return visibleReason(error);
 }
 
 function Draft({ id }: { id: string }) {

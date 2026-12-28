@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DraftChecksAnswer } from "../../../../src/web/shared";
 import { api } from "../../api";
-import { visibleText } from "../../visible-text";
+import { visibleReason } from "../../visible-text";
 
 /** What the checks say of the revision shown. */
 export type Checks = { readonly kind: "running" } | { readonly kind: "failed"; readonly why: string } | { readonly kind: "answered"; readonly answer: DraftChecksAnswer };
@@ -31,7 +31,7 @@ export function useChecks(id: string, hash: string | undefined, onOther: () => v
         other.current();
       },
       (e: unknown) => {
-        if (live) end({ kind: "failed", why: visibleText((e as Error).message) });
+        if (live) end({ kind: "failed", why: visibleReason(e) });
       },
     );
     return () => {

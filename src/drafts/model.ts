@@ -2,6 +2,7 @@ import { z } from "zod";
 import { canonicalJson, digestOf } from "../decisions/model.js";
 import { isRepoName } from "../patterns.js";
 import { LINE_END } from "../text.js";
+import { DRAFT_ID } from "./id.js";
 
 /**
  * A track that does not exist yet (SPEC "Track Authoring", "The draft"): its
@@ -10,8 +11,7 @@ import { LINE_END } from "../text.js";
  * refused value repeats the value: a draft may hold a secret somebody pasted.
  */
 
-/** A draft's id: `dr-` and 8 lowercase hex characters. */
-export const DRAFT_ID = /^dr-[0-9a-f]{8}$/;
+export { DRAFT_ID };
 /** The version of both files this build reads and writes. */
 export const DRAFT_VERSION = 1;
 /** The most revisions one draft keeps. */

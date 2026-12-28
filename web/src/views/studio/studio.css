@@ -43,7 +43,7 @@
 }
 
 @media (max-width: 720px) {
-  /* Above the phone's own bar. */
-  .studio-sign { bottom: calc(var(--control-height) + 2 * var(--space-4) + var(--safe-bottom)); }
+  /* Above the phone's own bar, which grows by the connection line while the connection is lost: the padding is that line's room. */
+  .studio-sign { bottom: calc(var(--control-height) + 2 * var(--space-4) + var(--safe-bottom)); padding-bottom: calc(var(--text-sm) * var(--leading-body) + 2 * var(--space-3)); }
   .studio-actions .k-button-primary { width: 100%; }
 }

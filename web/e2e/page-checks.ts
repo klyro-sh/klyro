@@ -101,7 +101,7 @@ export function clipped(): Problem[] {
   return out;
 }
 
-/** What hides a part of the revision on the page that approves a draft: a text cut or in a scroll area of its own, anything folded or hidden, and a last line that the bar still covers with the page at its end. */
+/** What hides a part of the revision on the page that approves a draft: a text cut or in a scroll area of its own, anything folded or hidden, a last line that the bar still covers with the page at its end, and a line of the bar under the phone's own bar. */
 export function hiddenRevision(): Problem[] {
   const part = document.querySelector(".studio-whole");
   const bar = document.querySelector(".studio-sign");
@@ -117,6 +117,11 @@ export function hiddenRevision(): Problem[] {
   }
   scrollTo(0, document.documentElement.scrollHeight);
   const [end, top] = [texts[texts.length - 1]?.getBoundingClientRect().bottom ?? 0, bar.getBoundingClientRect().top];
+  // At the top of the page the bar sticks above the phone's own, which holds the connection line here.
+  scrollTo(0, 0);
+  const words = Math.max(...[...bar.querySelectorAll("p, button")].map((el) => el.getBoundingClientRect().bottom));
+  const phoneBar = document.querySelector(".side")?.getBoundingClientRect();
+  if (phoneBar !== undefined && phoneBar.top > 0 && words > phoneBar.top) out.push({ selector: ".studio-sign", detail: `its last line ends at ${words}, under the phone's bar at ${phoneBar.top}` });
   if (end > top) out.push({ selector: ".studio-sign", detail: `covers the revision's last line at the page's end: ${top} is above ${end}` });
   return out;
 }

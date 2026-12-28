@@ -2,7 +2,7 @@ import type { DraftAnswer } from "../../src/web/shared";
 import { actionCommand, type ActionRequest, type ActionResult, type AwayResult } from "../../src/web/shared-actions";
 import { api, ApiError, apiOrNoAnswer } from "./api";
 import { signWithPasskey } from "./passkey";
-import { visibleText } from "./visible-text";
+import { visibleReason } from "./visible-text";
 import { type SignRequest, signChange } from "./signed-config";
 
 /** What a signed action says when it did not go through: that nothing happened, or that the page cannot tell. */
@@ -24,7 +24,7 @@ export function isDraft(data: Partial<DraftAnswer>, id: string): data is DraftAn
 /** What a request about a draft that failed says, the server's reason made visible: a refusal did nothing; after a lost answer or a server error nobody knows. */
 export function draftFailure(failed: Failed, error: unknown): string {
   const refused = error instanceof ApiError && error.fromKlyro && error.status < 500;
-  return `${refused ? failed.nothing : failed.unclear}: ${visibleText((error as Error).message)}`;
+  return `${refused ? failed.nothing : failed.unclear}: ${visibleReason(error)}`;
 }
 
 /** Sends an action, signed when the Mac has a passkey. Every error says whether it can have been done. */

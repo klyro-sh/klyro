@@ -10,6 +10,11 @@ function escaped(char: string): string {
   return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`;
 }
 
+/** Why something failed, made visible: an error's message, or whatever else was thrown. */
+export function visibleReason(error: unknown): string {
+  return visibleText(error instanceof Error ? error.message : String(error));
+}
+
 /** `text` without the characters nobody sees. */
 export function withoutUnseen(text: string): string {
   return text.replace(UNSEEN_CHARS, "");
