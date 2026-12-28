@@ -177,6 +177,14 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/sessions/screen-redact.ts",
   "src/sessions/triage-issue.ts",
   "src/web/merge-answer.ts",
+  "src/commands/session-texts.ts",
+  "src/sessions/tmux.ts",
+  "src/commands/tracks.ts",
+  "src/commands/extras.ts",
+  "src/refs.ts",
+  "src/memory.ts",
+  "web/src/session.ts",
+  "web/src/signed-config.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];
