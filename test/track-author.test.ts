@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -173,6 +173,16 @@ describe("a default runtime that no started role uses", () => {
     expect(roleRefusals(config, cx)).toEqual([]);
     expect(sessionNeeds(config, cx).sessionCheck).toBe(false);
     expect(transcriptSources(config, {}, "/h").roleIds).toEqual({ manager: "claude-code", worker: "second", triage: "claude-code" });
+  });
+
+  it("is listed by `klyro runtime list` as one that nothing uses and no session runs on", async () => {
+    const { printed, paths } = await cli();
+    await mkdir(dirname(paths.configFile), { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify(raw));
+    const lines = (await printed("runtime", "list")).trimEnd().split("\n");
+    expect(lines.map((line) => [line.split(" ")[0], /  (used|not used)  /.exec(line)?.[1]])).toEqual([["claude-code", "used"], ["cx", "not used"], ["second", "used"]]);
+    expect(lines[1]).toContain("not needed: no Klyro session runs on it  nothing uses it");
+    expect(lines.join("\n")).not.toContain("track-author");
   });
 
   it("leaves the helper agents' models as they are, also when it runs helpers and lists other models", () => {
