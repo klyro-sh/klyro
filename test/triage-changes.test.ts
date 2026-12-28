@@ -765,6 +765,20 @@ describe("with selfImprovement.autoMerge on", () => {
     expect(gone).toEqual([]);
   });
 
+  it.each(TRIAGE_ALWAYS_ASK)("asks once in klyro-sh/klyro about a change to %s, with no exception set, and names the file", async (entry) => {
+    const file = entry.replace("**", "some/file.ts");
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed(file) });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    const { posted } = await w.last();
+    expect(posted.why).toContain("about this one: it changes sensitive files.");
+    expect(posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${file}`);
+    expect(w.gh.merges).toEqual([]);
+  });
+
   it("asks in klyro-sh/klyro about the code that decides these merges, whatever the exceptions say", async () => {
     const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true }, gates: { sensitiveExcept: ["klyro-sh/klyro:src/**"] } } });
     w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed(ALWAYS) });
