@@ -15,7 +15,7 @@ export interface Place {
 export const sameRef = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** The short numbers a card shows, in words; one that is not known is absent. */
-export interface Numbers {
+export interface CardNumbers {
   readonly issue?: string;
   readonly pull?: string;
 }
@@ -53,7 +53,7 @@ function issueText(ref: TicketRef, track: string): string {
  * names its repository only where that is another one: the issue's than its
  * track's, the pull request's than its ticket's.
  */
-export function numbersOf({ card, board }: Pick<Place, "card" | "board">): Numbers {
+export function numbersOf({ card, board }: Pick<Place, "card" | "board">): CardNumbers {
   const ticket = read(parseTicketRef, card.ref);
   if (ticket === undefined) return {};
   const label = card.related?.find((entry) => entry.kind === "change" && entry.href !== undefined)?.label;

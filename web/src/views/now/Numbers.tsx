@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import type { Numbers as NumbersOf } from "./ticket-state";
+import type { CardNumbers } from "./ticket-state";
 
 /** The third line of a card: the number of its issue, of its pull request, or of both. Nothing where neither is known. */
-export function Numbers({ issue, pull }: NumbersOf): ReactNode {
+export function Numbers({ issue, pull }: CardNumbers): ReactNode {
   if (issue === undefined && pull === undefined) return null;
   return (
     <>

@@ -197,7 +197,7 @@ describe("a card's numbers", () => {
     expect(found).toHaveLength(1);
     return found[0]!;
   };
-  /** A browser's own style, which happy-dom leaves out: a name gets a space around each element that is not inline. */
+  /** A browser's own style, which happy-dom leaves out: a name gets a space around each element that is not inline. now.css keeps the comma inline too. */
   const inlineSpans = () => {
     const style = document.createElement("style");
     style.textContent = "span { display: inline; }";

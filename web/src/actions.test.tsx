@@ -318,7 +318,7 @@ describe("a ticket's priority on the Board", () => {
     routes["GET /api/now"] = board({ done: [{ ...card(5), closed: true }, card(6)] });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "2 done" }));
-    expect((await cardOf(5)).textContent).toBe("T5 Done");
+    expect((await cardOf(5)).textContent).toBe("T5 Done Issue #5");
     await openTicket(5);
     expect(item("Change")).toBeTruthy();
     expect(item("Prioritize")).toBeNull();
