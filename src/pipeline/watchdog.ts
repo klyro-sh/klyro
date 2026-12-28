@@ -5,10 +5,10 @@ import { isClerkFindingQuestion } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError } from "../lock.js";
+import type { StartedRole } from "../runtimes/choices.js";
 import { type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
-import type { Role } from "../sessions/registry.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
@@ -231,7 +231,7 @@ export interface WatchdogDeps {
   readonly dryRun?: boolean;
   readonly watchdog?: KlyroConfig["watchdog"];
   /** A role's runtime's screen reader and display name; unset, Claude Code's. */
-  readonly screens?: (role: Role) => RuntimeScreen;
+  readonly screens?: (role: StartedRole) => RuntimeScreen;
 }
 
 export interface WatchdogReport {
@@ -304,7 +304,7 @@ class Watchdog {
   }
 
   /** A role's runtime's screen reader and display name. */
-  private screenFor(role: Role): RuntimeScreen {
+  private screenFor(role: StartedRole): RuntimeScreen {
     return this.deps.screens?.(role) ?? DEFAULT_RUNTIME_SCREEN;
   }
 

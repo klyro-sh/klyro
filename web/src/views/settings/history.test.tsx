@@ -87,6 +87,12 @@ describe("Settings > History", () => {
     expect(rows().map((row) => row.querySelector(".setting-text code")?.textContent)).toEqual([undefined, undefined, undefined, undefined, "klyro some-new command", undefined]);
   });
 
+  it("names the track author's prompt additions without the hyphen", async () => {
+    answers([line({ command: "klyro role prompt track-author --file <file>", note: "+3/-0 characters" })]);
+    await open();
+    expect(said(rows()[0])[0]).toBe("Track author: Prompt additions");
+  });
+
   it("leads from a name to its setting's row with no page load", async () => {
     answers([line({ change: { setting: "track.autoMerge", track: "o/r#1", before: false, after: true } })]);
     await open();

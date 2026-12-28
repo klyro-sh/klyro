@@ -5,8 +5,8 @@ import { RUNTIME_ID } from "./config.js";
 import { appendPrivateLine, isNotFound, readTail } from "./fsutil.js";
 import { formatTicketRef, parseTicketRef } from "./refs.js";
 import { READ_ONLY_HELPERS } from "./runtimes/catalog.js";
+import { STARTED_ROLES } from "./runtimes/choices.js";
 import { SAFE_NAME } from "./sessions/activity.js";
-import { ROLES } from "./sessions/registry.js";
 import { localDate, localTime } from "./local-time.js";
 
 /**
@@ -32,7 +32,7 @@ const runSchema = z
     at: z.number().min(0),
     ms: z.number().min(0),
     session: z.string().regex(SAFE_NAME),
-    role: z.enum(ROLES),
+    role: z.enum(STARTED_ROLES),
     ref: z.string(),
     helper: z.enum(READ_ONLY_HELPERS),
     runtime: z.string().regex(RUNTIME_ID),

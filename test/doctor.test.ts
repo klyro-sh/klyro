@@ -130,6 +130,21 @@ describe("runDoctor", () => {
     expect(row).toMatchObject({ status: "fail", detail: expect.stringMatching(/\. manager cannot run on runtime cx: Codex CLI runs only worker sessions in Klyro$/) });
   });
 
+  it("checks no runtime that only the track author, which cannot be started yet, would run on", async () => {
+    const d = await deps();
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    const own = { runtime: "claude-code" };
+    const rows = async (more: object, author?: object) => {
+      const sessions = { manager: own, worker: own, triage: own, ...(author === undefined ? {} : { "track-author": author }) };
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions, inbox: { blindPickRuntime: "claude-code" }, ...more }));
+      return (await runDoctor(d)).filter((r) => r.name.startsWith("runtime "));
+    };
+    const plain = await rows({});
+    expect(plain.map((r) => r.name)).toEqual(["runtime claude-code"]);
+    expect(await rows({ defaultRuntime: "cx" })).toEqual(plain);
+    expect(await rows({}, { runtime: "cx" })).toEqual(plain);
+  });
+
   describe("the sessions of a worker on Codex", () => {
     const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
     const PICK = { ...WORKER, inbox: { blindPickRuntime: "cx" } };
