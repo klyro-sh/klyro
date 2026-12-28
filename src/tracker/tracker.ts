@@ -108,7 +108,7 @@ export interface TicketBrief {
 export interface ListedTicket {
   readonly ref: TicketRef;
   readonly title: string;
-  /** Who opened it, as the tracker's answer names them: GitHub gives an app's login as `<name>[bot]`. Undefined for a deleted account. */
+  /** Who opened it. On GitHub as its answer names them, an app's login as `<name>[bot]`; undefined for a deleted account. On Linear the creator that was asked for, not a name from the answer. */
   readonly author?: string;
   readonly body: string;
   readonly createdAt: string;

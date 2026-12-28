@@ -10,6 +10,7 @@ import { buildProgram } from "../src/cli.js";
 import { type ContextDeps, createClerk } from "../src/context.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { appendBudget } from "../src/github/budget.js";
+import { giveMainFailures, type MainFailureDeps } from "../src/pipeline/main-failure.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { tracksFile } from "../src/tracks/registry.js";
@@ -301,6 +302,30 @@ describe("the owner's item", () => {
     expect(w.prompts).toEqual([expect.stringContaining(lineOf(1))]);
     expect(await w.item()).toBeUndefined();
     expect(await w.entry()).not.toHaveProperty("noStart");
+  });
+
+  it.each([
+    ["is no longer set, which leaves the default", undefined],
+    ["is another one", "o/other"],
+  ])("goes when the triage's repository %s", async (_, repo) => {
+    const w = await world({ self: { enabled: false } });
+    await w.go(0);
+    expect(await w.item()).toBeDefined();
+    await w.configure({ enabled: false, repo });
+    await w.go(1);
+    expect(await w.item()).toBeUndefined();
+  });
+
+  it("goes when the clerk has no repository of the triage, and stays when it only cannot list the issues", async () => {
+    const item = { track: "triage", ticket: ISSUE, session: "clerk", state: "main-failure", since: 1, at: 1, text: "x" };
+    const left = async (triageRepo: string | undefined) => {
+      const state: Parameters<typeof giveMainFailures>[1]["state"] = { escalated: { [KEY]: item, other: item } };
+      const deps = { pulls: {}, ...(triageRepo !== undefined ? { triageRepo } : {}) } as MainFailureDeps;
+      expect(await giveMainFailures(deps, { state, session: "clerk", viewer: "owner", act: () => {}, note: () => {} })).toBe(false);
+      return Object.keys(state.escalated);
+    };
+    expect(await left(undefined)).toEqual(["other"]);
+    expect(await left("o/K")).toEqual([KEY, "other"]);
   });
 
   it("does not say that the triage is off once a start was tried and failed", async () => {

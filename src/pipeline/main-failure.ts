@@ -81,7 +81,12 @@ export interface MainFailureRun {
 export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRun): Promise<boolean> {
   const { triageRepo, pushAccess } = deps;
   const list = deps.pulls.openIssuesBy?.bind(deps.pulls);
-  if (triageRepo === undefined || pushAccess === undefined || list === undefined) return false;
+  if (triageRepo === undefined) {
+    // Without a repository no failure can be due.
+    dropItems(run.state);
+    return false;
+  }
+  if (pushAccess === undefined || list === undefined) return false;
   try {
     // GitHub filters by the creator; the check of each author does not rest on that.
     const failures = (await list(triageRepo, WORKFLOW_CREATOR)).filter((issue) => issue.author === WORKFLOW_LOGIN && issue.title.startsWith(FAILURE_TITLE)).map((issue) => issue.ref);
