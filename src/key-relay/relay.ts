@@ -147,10 +147,19 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
     };
     const own = (status: number, message: string, headers: Record<string, string> = {}): void =>
       answer(status, JSON.stringify(provider.error(errorType(status), message)), { ...headers, "content-type": "application/json" });
+    /** Counts an answer that did not end whole, and ends the request to the provider. */
+    const stop = (): void => {
+      if (!over && sent && !response.writableFinished) counts.failed++;
+      over = true;
+      upstream?.destroy();
+    };
     /** Ends the request with the relay's own answer, or by a cut once an answer has begun. */
     const end = (error: unknown): void => {
-      if (response.headersSent) response.destroy();
-      else if (over || response.destroyed) return;
+      if (response.headersSent) {
+        // Counted now and not at the response's close, which can come after the program has seen the cut.
+        stop();
+        response.destroy();
+      } else if (over || response.destroyed) return;
       else if (error instanceof Refused) own(error.status, error.message);
       else if (sent) own(502, "The key relay got no complete answer from the provider");
       else own(400, "The key relay could not read the request");
@@ -162,9 +171,7 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
     response.once("close", () => {
       open--;
       cancel();
-      if (!over && sent && !response.writableFinished) counts.failed++;
-      over = true;
-      upstream?.destroy();
+      stop();
     });
 
     try {
