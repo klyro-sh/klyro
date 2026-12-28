@@ -40,12 +40,14 @@ import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js
 import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { acceptedOnly, isOwnerMergeKey, mayWaitForOwner, ownerMergeEntry, ownerMergeKey } from "./owner-merge.js";
 import { followTriageChanges } from "./triage-changes.js";
+import { tellTriage } from "./triage-tell.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
 import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { isUrgent, marksFor } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
+import { type StartTriageForPulls, triageIsLive } from "../triage-start.js";
 import { isTriageStuckKey, TriageTrouble } from "../triage-trouble.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
@@ -228,6 +230,8 @@ export interface ClerkDeps {
   readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust">;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
+  /** Starts a triage session for its pull requests that something newly stands against; without it, only one that is there is told. */
+  readonly startTriage?: StartTriageForPulls;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -489,7 +493,8 @@ export class Clerk {
     // Also under the budget guard, as tickets with an open PR are, and also with no track registered.
     const trouble = await TriageTrouble.open(this.deps);
     if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
-    await trouble.raise(state, CLERK_SESSION, act);
+    const triageLive = await tellTriage(this.deps, { trouble, act, note }, triageIsLive(sessions));
+    await trouble.raise(state, CLERK_SESSION, triageLive, act);
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
     for (const key of Object.keys(state.escalated)) if (isOwnerMergeKey(key) && !ownerMerges.has(key)) delete state.escalated[key];

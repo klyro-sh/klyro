@@ -5,8 +5,8 @@
  * ones to look at: everything a merge rests on is read fresh from GitHub, by
  * the rules a ticket's pull request goes through (./merge-rules.ts). What
  * stands against one, by the same reads, goes on the record of
- * ../triage-trouble.ts. It writes no event, since no manager listens, and
- * calls no model.
+ * ../triage-trouble.ts, and ./triage-tell.ts tells the triage. It writes no
+ * event, since no manager listens, and calls no model.
  */
 import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
@@ -100,7 +100,7 @@ class TriageChanges {
 
     const pull = await this.deps.inFull(change);
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
-    if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull));
+    if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull), pull.lastChangesReview?.id);
     if (!(await this.isReady(pull, current))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);

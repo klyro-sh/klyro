@@ -9,7 +9,7 @@ import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
-import { createOutgoingCheck, type OutgoingCheck } from "./secret-store/outgoing.js";
+import { createOutgoingCheck, type StoredSecretCheck } from "./secret-store/outgoing.js";
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
@@ -70,11 +70,12 @@ import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
-import { frictionFile } from "./friction.js";
+import { FrictionLog, frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js";
 
@@ -262,10 +263,10 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
   );
 }
 
-const outgoingChecks = new WeakMap<ContextDeps, OutgoingCheck>();
+const outgoingChecks = new WeakMap<ContextDeps, StoredSecretCheck>();
 
-/** The check of what goes to GitHub and Linear. There is one per `deps`, so that a command decrypts the store once. */
-export function outgoingCheck(deps: ContextDeps): OutgoingCheck {
+/** The check of what goes to GitHub and Linear, of the texts sessions hand in and of a session's screen. There is one per `deps`, so that a command decrypts the store once. */
+export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
   const made = outgoingChecks.get(deps) ?? createOutgoingCheck({ store: secretStore(deps), clock: deps.clock ?? systemClock });
   outgoingChecks.set(deps, made);
   return made;
@@ -689,12 +690,13 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   const linear = linearSetup(deps.paths, config.providers, outgoingCheck(deps));
   const hosts = createCodeHosts(client, linear);
   const trackers = createTrackers(client, linear);
+  const sessions = await createSessionService(deps);
   let login: string | undefined;
   return new Clerk({
     tracks: trackServiceFor(deps, client, linear),
     registry: trackRegistry(deps.paths),
     removeTrack: (ref) => trackServiceFor(deps, client, linear).remove(ref),
-    sessions: await createSessionService(deps),
+    sessions,
     restorer: await createRestore(deps),
     events: eventBus(deps),
     pulls: {
@@ -746,6 +748,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
+    startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });

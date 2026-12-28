@@ -139,7 +139,7 @@ describe("label names outside src/github", () => {
       for (const line of (await readFile(path, "utf8")).split("\n")) for (const _ of line.matchAll(new RegExp(TRIAGE, "g"))) found.push(`${file}: ${line.trim()}`);
     }
     expect(found).toHaveLength(1);
-    expect(found[0]).toMatch(/^commands\/extras\.ts: `You are the Klyro triage session\. Load the klyro:triage skill and follow it\./);
+    expect(found[0]).toMatch(/^triage-start\.ts: export const TRIAGE_PROMPT = "You are the Klyro triage session\. Load the klyro:triage skill and follow it\."/);
   });
 
   it("gives a track's repo no triage label", () => {
