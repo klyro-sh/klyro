@@ -15,7 +15,7 @@ import { type Decision, isTriageQuestion, type postSchema } from "../decisions/m
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
-import { TriageStandings } from "../triage-standing.js";
+import { type TriageSeen, TriageStandings } from "../triage-standing.js";
 import type { TriageTrouble, TroubleRead } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
@@ -96,20 +96,31 @@ class TriageChanges {
   }
 
   async follow(change: ChangeRef): Promise<void> {
+    const seen: TriageSeen = {};
+    try {
+      await this.followSeen(change, seen);
+    } finally {
+      this.standings.record(change, seen);
+    }
+  }
+
+  /** `seen` takes what each read shows, for the Board's record alone: nothing here reads it. */
+  private async followSeen(change: ChangeRef, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(change);
     const origin = await this.deps.origin(change, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
-    const standing = await this.standing(change, origin);
+    const standing = await this.standing(change, origin, seen);
     if (standing === undefined) return;
     const { questions, current, held } = standing;
     const { headSha, baseRef } = origin;
 
     const pull = await this.deps.inFull(change);
-    if (pull.state !== "open") this.standings.remove(change);
+    seen.gone = pull.state !== "open";
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
     if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull), pull.lastChangesReview?.id);
     const { ready, gaps } = this.readinessOf(pull);
-    this.standings.judge(change, origin.title, { pull, held: held || tookBack(questions, headSha), changesAsked: asksForChanges(pull), ready });
+    seen.held = held || tookBack(questions, headSha);
+    seen.full = { pull, changesAsked: asksForChanges(pull), ready };
     if (!(await this.isReady(pull, current, ready, gaps))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
@@ -121,7 +132,7 @@ class TriageChanges {
     const question = current.at(-1);
     if (question === undefined) return this.ask(pull);
     const { id } = question.decision.posted;
-    if (question.chosen === "merge") return this.merge(pull, question);
+    if (question.chosen === "merge") return this.merge(pull, question, seen);
     this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
   }
 
@@ -132,7 +143,7 @@ class TriageChanges {
    * pull request goes no further in this run; what is left of its questions is
    * about the head and base branch of this read.
    */
-  private async standing(change: ChangeRef, origin: ChangeOrigin): Promise<{ readonly questions: readonly Question[]; readonly current: readonly Question[]; readonly held: boolean } | undefined> {
+  private async standing(change: ChangeRef, origin: ChangeOrigin, seen: TriageSeen): Promise<{ readonly questions: readonly Question[]; readonly current: readonly Question[]; readonly held: boolean } | undefined> {
     const pr = formatChangeRef(change);
     const { headSha, baseRef } = origin;
     const { trouble } = this.run;
@@ -141,8 +152,8 @@ class TriageChanges {
     if (origin.state !== "open") await trouble.remove(change);
     else if (origin.draft || refused !== undefined) trouble.clear(change, headSha);
     else trouble.sawHead(change, headSha);
-    // Every return below that comes before what it closes is judged leaves the entry as this call does.
-    this.standings.first(change, origin, { followed: refused === undefined, judged: false });
+    seen.origin = origin;
+    seen.followed = refused === undefined ? undefined : false;
     let questions = await this.questionsOf(change);
 
     // First, whatever else changed: from here on the clerk never asks about this head again.
@@ -156,7 +167,7 @@ class TriageChanges {
     if (origin.state !== "open") return void (await this.finish(change, origin, live));
     if (refused !== undefined) return void (await this.leave(change, headSha, live, `${pr} ${refused}`));
     const closing = await this.closing(origin);
-    this.standings.first(change, origin, { followed: closing?.track !== true, judged: closing === undefined });
+    seen.followed = closing === undefined ? true : closing.track ? false : undefined;
     if (closing?.track === true) {
       trouble.clear(change, headSha);
       return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
@@ -322,7 +333,7 @@ class TriageChanges {
   }
 
   /** Merges on this signed answer, once it and the pull request are read again and are unchanged. */
-  private async merge(pull: LinkedPull, question: Question): Promise<void> {
+  private async merge(pull: LinkedPull, question: Question, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const answered = question.decision;
     const { id } = answered.posted;
@@ -330,9 +341,9 @@ class TriageChanges {
     const origin = await this.deps.origin(pull.ref, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
     // Reads the answer again too, after the pull request, since the owner can change it at any moment.
-    const standing = await this.standing(pull.ref, origin);
+    const standing = await this.standing(pull.ref, origin, seen);
     if (standing === undefined) return;
-    this.standings.first(pull.ref, origin, { followed: true, judged: true, held: standing.held || tookBack(standing.questions, origin.headSha) });
+    seen.held = standing.held || tookBack(standing.questions, origin.headSha);
     const now = standing.current.find((q) => q.decision.posted.id === id);
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);

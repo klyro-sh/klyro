@@ -49,15 +49,22 @@ export async function readTriageStandings(stateDir: string): Promise<readonly Tr
   return (await load(stateDir)).entries;
 }
 
-type OriginRead = Pick<ChangeOrigin, "state" | "draft" | "headSha" | "title">;
-
-/** What a full read of a pull request shows, as `judge` weighs it. */
-export interface StandingRead {
-  readonly pull: LinkedPull;
+/** What the reads of one run showed of a pull request, filled in as they are made; `record` weighs it. */
+export interface TriageSeen {
+  /** The last read of its origin. None when GitHub could not be asked, or shows no such pull request. */
+  origin?: Pick<ChangeOrigin, "state" | "draft" | "headSha" | "title">;
+  /** Whether Klyro follows it, by that read. Undefined while that cannot be told. */
+  followed?: boolean | undefined;
   /** The owner answered "hold" about this head, or took its question back. */
-  readonly held: boolean;
-  readonly changesAsked: boolean;
-  readonly ready: Pick<Readiness, "unmet" | "mergeable">;
+  held?: boolean;
+  /** The full read, unless it showed another head than the one before it. */
+  full?: {
+    readonly pull: LinkedPull;
+    readonly changesAsked: boolean;
+    readonly ready: Pick<Readiness, "unmet" | "mergeable">;
+  };
+  /** The full read shows it as merged or closed. */
+  gone?: boolean;
 }
 
 /** The record during one clerk run. No method but `open` and `save` reads or writes a file, and none throws. */
@@ -83,31 +90,22 @@ export class TriageStandings {
     this.entries = this.entries.filter((entry) => recorded.some((change) => sameChange(change, parseChangeRef(entry.change))));
   }
 
-  /** GitHub shows it as merged or closed. */
-  remove(change: ChangeRef): void {
-    this.entries = this.entries.filter((entry) => !sameChange(parseChangeRef(entry.change), change));
-  }
-
   /**
-   * What a read of its origin alone shows, in the order of the table's rows.
-   * One that may be followed but is not `judged` keeps its entry, or has the
-   * new head without a standing.
+   * Puts down where a pull request stands after everything a run read of it.
+   * Called once per pull request and run, however the run ended for it, so no
+   * early return can leave an entry behind.
    */
-  first(change: ChangeRef, origin: OriginRead, { followed, judged, held = false }: { readonly followed: boolean; readonly judged: boolean; readonly held?: boolean }): void {
-    const { state, draft, headSha: head } = origin;
-    if (state !== "open") return this.remove(change);
-    if (!followed) return this.put(change, { head, standing: "not-followed" });
-    const title = shown(origin.title);
-    if (judged && (draft || held)) this.put(change, { head, title, standing: draft ? "draft" : "held" });
-    else if (this.find(change)?.head !== head) this.put(change, { head, title });
-  }
-
-  /** What a full read of this head shows: the first of the table's rows that fits (SPEC.md "Triage pull requests"). */
-  judge(change: ChangeRef, title: string, read: StandingRead): void {
-    const { pull } = read;
+  record(change: ChangeRef, seen: TriageSeen): void {
+    const { origin } = seen;
+    if (origin === undefined) return;
+    if (origin.state !== "open" || seen.gone === true) return this.remove(change);
+    const head = origin.headSha;
+    if (seen.followed === false) return this.put(change, { head, standing: "not-followed" });
     const before = this.find(change);
-    const standing = standingOf(read, before?.head === pull.headSha ? before.standing : undefined);
-    if (standing !== undefined) this.put(change, { head: pull.headSha, title: shown(title), standing });
+    const known = before?.head === head;
+    const standing = standingOf(seen, known ? before.standing : undefined);
+    if (standing !== undefined) this.put(change, { head, title: shown(origin.title), standing });
+    else if (!known) this.put(change, { head, title: shown(origin.title) });
   }
 
   /** Writes the file when something changed; a failure is a note. */
@@ -118,6 +116,10 @@ export class TriageStandings {
     } catch (error) {
       note(`where the triage's pull requests stand could not be written for the Board (${errorReason(error)}); tried again next run`);
     }
+  }
+
+  private remove(change: ChangeRef): void {
+    this.entries = this.entries.filter((entry) => !sameChange(parseChangeRef(entry.change), change));
   }
 
   private find(change: ChangeRef): TriageStandingEntry | undefined {
@@ -133,14 +135,22 @@ export class TriageStandings {
   }
 }
 
-/** Undefined keeps the entry as it is. `before` is the standing on the same head. */
-function standingOf({ pull, held, changesAsked, ready }: StandingRead, before: TriageStandingName | undefined): TriageStandingName | undefined {
-  if (held) return "held";
+/**
+ * The first of the table's rows that fits one Klyro follows (SPEC.md "Triage
+ * pull requests"). Undefined when the reads cannot tell. `before` is the
+ * standing on the same head.
+ */
+function standingOf({ origin, followed, held, full }: TriageSeen, before: TriageStandingName | undefined): TriageStandingName | undefined {
+  if (followed === true && origin?.draft === true) return "draft";
+  if (followed === true && held === true) return "held";
+  // A head that came after the full read has none of its own.
+  if (full === undefined || full.pull.headSha !== origin?.headSha) return undefined;
+  const { pull, changesAsked, ready } = full;
   if (hasConflicts(pull)) return "conflict";
   if (pull.checks === "failure") return "checks-failed";
   if (changesAsked) return "changes";
   if (pull.checks === "pending") return "checks-running";
   // GitHub works the merge state out again whenever the base branch moves, which says nothing new about this head.
-  if (pull.mergeState === "unknown" && (before === "conflict" || (before === "ready" && ready.unmet.length === 0))) return undefined;
+  if (pull.mergeState === "unknown" && (before === "conflict" || (before === "ready" && ready.unmet.length === 0))) return before;
   return ready.unmet.length > 0 || !ready.mergeable ? "waiting" : "ready";
 }
