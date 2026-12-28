@@ -52,6 +52,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   readonly capabilities: ReadonlySet<RuntimeCapability>;
   /** The session roles Klyro can confine on it, whatever its capabilities; without this member, every one in `SESSION_ROLES`. */
   readonly sessionRoles?: readonly SessionRole[];
+  /** Set when this configured runtime asks a model on this machine in place of its provider, for the blind pick and the read-only helpers alone. An empty `sessionRoles` or a null `signInArgs` does not say so. */
+  readonly runsLocalModel?: true;
   /** Why a worker here is only a preview, as words that follow "it is a preview"; one then starts only with `sessions.worker.allowPreviewRuntime` on. */
   readonly workerPreview?: string;
   /** The CLI it runs: a name on PATH or an absolute path. */

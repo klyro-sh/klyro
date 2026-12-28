@@ -82,6 +82,8 @@ export interface UpdateDeps {
   /** The clone Klyro runs from: the folder holding dist/ and node_modules/. */
   readonly root: string;
   readonly run: Runner;
+  /** Klyro's state folder, for the release check. */
+  readonly stateDir: string;
   /** What the update moves to (`updates.channel`). */
   readonly channel: UpdateChannel;
   /**
@@ -205,7 +207,7 @@ interface FoundTarget {
 /** Fetches, and finds the commit to build; throws the first reason that stops the update, before anything changes. */
 async function findTarget(deps: UpdateDeps): Promise<FoundTarget> {
   const { channel, expect } = deps;
-  const access: ReleaseDeps = { root: deps.root, run: deps.run, env: deps.env ?? process.env, timeoutMs: GIT_TIMEOUT_MS };
+  const access: ReleaseDeps = { root: deps.root, run: deps.run, stateDir: deps.stateDir, env: deps.env ?? process.env, timeoutMs: GIT_TIMEOUT_MS };
   const found = await surveyClone(access, {
     channel,
     atFirst: true,

@@ -445,3 +445,12 @@ it("src/runtimes/sign-in.ts names no runtime kind outside its comments", async (
   expect(code).toContain("signInPlan");
   expect(code).not.toMatch(/claude|codex|local-?pi/i);
 });
+
+it("starts no program to sign in on a local model, and says that it needs no sign-in", async () => {
+  const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+  for (const options of [[], ["--sessions"]]) {
+    const { error } = await klyro(["sign-in", "own", ...options], { config: { runtimes: { own: { kind: "codex", localModel } } } });
+    expect(error?.message).toBe("Codex CLI (own) needs no sign-in: it runs a model on this machine");
+  }
+  expect([calls, started]).toEqual([[], []]);
+});

@@ -473,7 +473,7 @@ describe("klyro verify: the result", () => {
   });
 
   it.each([[[]], [["--json"]]])("warns when the result cannot be kept, with the exit code of the checks (%j)", async (args: string[]) => {
-    writeFileSync(stateDir, "");
+    mkdirSync(join(stateDir, "verify.json"), { recursive: true });
     const clean = await verify({ args });
     expect(clean.lines.at(-1)).toMatch(/^warning: could not record the result: ./);
     expect(clean.fails).toBe(0);
@@ -484,8 +484,8 @@ describe("klyro verify: the result", () => {
     expect(changed.fails).toBe(1);
   });
 
-  it("leaves no temp folder after a pass, a fail or an error, and an error stops neither the other check nor the record", async () => {
-    const left = () => readdirSync(temp).filter((name) => name.startsWith("klyro-verify-"));
+  it("leaves no folder of its own after a pass, a fail or an error, and an error stops neither the other check nor the record", async () => {
+    const left = () => readdirSync(join(stateDir, "run"));
     let during: string[] = [];
     await verify({
       fetchTarballs: async (urls, dir) => {
@@ -508,5 +508,32 @@ describe("klyro verify: the result", () => {
     expect(thrown.fails).toBe(1);
     expect(left()).toEqual([]);
     expect(existsSync(join(stateDir, "verify.json"))).toBe(true);
+  });
+
+  it("gives npm pack and tar folders in the state folder, and none in the temp folder", async () => {
+    const folders: string[] = [];
+    const npm: Runner = async (_program, args, options) => {
+      folders.push(options?.cwd ?? "");
+      return serveAll(args.filter((arg) => arg.startsWith(REGISTRY)), options?.cwd ?? "");
+    };
+    const { calls, fails } = await verify({ fetchTarballs: packTarballs(npm) });
+    expect(fails).toBe(0);
+    folders.push(...calls.filter((call) => call.program === "tar").map((call) => call.args[call.args.indexOf("-C") + 1] ?? ""));
+    // One for npm pack, and one for each of the three packages.
+    expect(new Set(folders).size).toBe(4);
+    for (const folder of folders) expect(dirname(folder)).toBe(join(stateDir, "run"));
+    expect(readdirSync(join(stateDir, "run"))).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("fails the dependencies without a folder of its own, and still checks the signatures", async () => {
+    put(join(stateDir, "run"));
+    const { lines, fails, fetches } = await verify();
+    expect(lines).toEqual([
+      `fail dependencies: error: Klyro could not make a folder of its own in its state folder: ${join(stateDir, "run")} is not a folder`,
+      `pass signatures: ${VERIFIED}`,
+    ]);
+    expect(fails).toBe(1);
+    expect(fetches).toEqual([]);
   });
 });

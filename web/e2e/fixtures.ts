@@ -214,6 +214,13 @@ export const now = {
     { name: "Clerk", status: "warn", detail: LONG_TITLE },
   ],
   jobs: { runnerMinutes: 15, clerkMinutes: 10 },
+  triage: {
+    pulls: [
+      { ref: "klyro-sh/klyro#231", url: "https://github.com/klyro-sh/klyro/pull/231", title: "fix(clerk): read the last page of a long review", standing: "ready", needsYou: true },
+      { ref: "klyro-sh/klyro#232", url: "https://github.com/klyro-sh/klyro/pull/232", title: LONG_TITLE, standing: "checks-failed" },
+      { ref: "klyro-sh/klyro#233", url: "https://github.com/klyro-sh/klyro/pull/233" },
+    ],
+  },
 } satisfies NowView;
 
 /** A track of the Board's own fixtures that could not be read, with no earlier copy. */

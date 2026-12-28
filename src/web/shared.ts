@@ -217,6 +217,22 @@ export function helpersText(helpers: readonly HelperCount[]): string {
   return `Helpers: ${helpers.map(({ helper, runtime, runs }) => `${helper} on ${runtime} (${runs})`).join(", ")}`;
 }
 
+/** Where a pull request of the triage stands, in the order the clerk looks: the first that fits (src/triage-standing.ts). */
+export const TRIAGE_STANDINGS = ["not-followed", "draft", "held", "conflict", "checks-failed", "changes", "checks-running", "waiting", "ready"] as const;
+export type TriageStandingName = (typeof TRIAGE_STANDINGS)[number];
+
+/** A pull request on the triage's record. */
+export interface TriagePull {
+  readonly ref: string;
+  readonly url: string;
+  /** Escaped and cut; absent while Klyro knows none, and on one it does not follow. */
+  readonly title?: string;
+  /** What the clerk's last run saw; absent before one looked at this head. */
+  readonly standing?: TriageStandingName;
+  /** A merge question about it waits for the owner, or the Inbox says that it stands still. */
+  readonly needsYou?: true;
+}
+
 export interface NowView {
   readonly at: string;
   readonly needsYou: readonly NeedItem[];
@@ -226,6 +242,14 @@ export interface NowView {
   readonly health: readonly HealthItem[];
   /** How often the runner and the clerk run by themselves, in minutes; absent when the config could not be read. */
   readonly jobs?: { readonly runnerMinutes: number; readonly clerkMinutes: number };
+  /** The triage's pull requests, those that need the owner first; absent when there is none and nothing went wrong. */
+  readonly triage?: {
+    readonly pulls: readonly TriagePull[];
+    /** The triage's record cannot be read: then there are no pulls. */
+    readonly error?: string;
+    /** The record of where they stand is there but cannot be read: the pulls are complete, without title and standing. Never with `error`. */
+    readonly standingError?: string;
+  };
 }
 
 export interface ShippedItem {

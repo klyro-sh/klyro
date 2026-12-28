@@ -15,8 +15,11 @@ import { type RuntimeStatus, SIGN_IN_WORDS, type SignInState } from "./status-ro
 /** What Klyro says of a runtime whose probe threw. The error may quote the program, so its text is never shown. */
 export const COULD_NOT_CHECK = "Klyro could not check it";
 
-/** What starts the text of a local runtime nothing uses. */
-export const LOCAL_ASK_ONLY = "only `klyro local-ask` uses it";
+/** What starts the text of a `local-pi` runtime nothing uses. */
+const LOCAL_ASK_ONLY = "only `klyro local-ask` uses it";
+
+/** What starts the text of a runtime nothing uses. */
+export const unusedText = ({ kind }: Pick<KnownRuntime, "kind">): string => (kind === "local-pi" ? LOCAL_ASK_ONLY : "nothing uses it");
 
 /** Why a runtime whose program is missing cannot be used. */
 const missingText = ({ command, displayName }: Pick<AgentRuntime, "command" | "displayName">): string =>
@@ -93,7 +96,7 @@ async function statusOf(config: KlyroConfig, runtime: KnownRuntime, probe: Runti
   }
   const verdict = probe === undefined ? "failed" : runtimeVerdict(runtime, judgedProbe(probe, needs)).kind;
   const own = probe === undefined ? [COULD_NOT_CHECK] : ownTooOldLeftOut(runtime, probe, needs) ? [] : [probeText(runtime, probe, needs)];
-  const unused = used ? [] : [runtime.kind === "local-pi" ? LOCAL_ASK_ONLY : "nothing uses it"];
+  const unused = used ? [] : [unusedText(runtime)];
   const runtimeText = [...own, ...refusals].join(". ");
   return {
     id: runtime.id,
