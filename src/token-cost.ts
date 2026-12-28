@@ -85,6 +85,8 @@ export interface TokenCost {
   readonly context: readonly ContextRow[];
   /** The same requests by row, runtime and model: the rows' order, then the most spent first. */
   readonly byRuntime: readonly RuntimeCostRow[];
+  /** What the sources that report compactions say about their spend, each once. */
+  readonly compactionNotes: readonly string[];
   /** The price lists the weights are from, each once. */
   readonly priceLists: readonly string[];
   readonly merged: number;
@@ -251,6 +253,7 @@ export async function readTokenCost(input: {
     byRuntime: [...byRuntime.values()].sort(
       (a, b) => place(a) - place(b) || total(b.now) - total(a.now) || total(b.before) - total(a.before) || compareText(a.runtime, b.runtime) || compareText(a.model, b.model),
     ),
+    compactionNotes: [...new Set(sources.flatMap((source) => (source.reportsCompactions ? (source.compactionNote ?? []) : [])))],
     priceLists: [...new Set(sources.flatMap((source) => source.tokenWeights?.priceList ?? []))],
     merged: [...tickets.values()].filter((t) => inNow(t.merged)).length,
     mergedBefore: [...tickets.values()].filter((t) => inBefore(t.merged)).length,
@@ -336,8 +339,7 @@ function contextLines(cost: TokenCost): string[] {
     `| Role | ${CONTEXT_COLUMNS.map(([name]) => name).join(" | ")} |`,
     `| --- |${" --- |".repeat(CONTEXT_COLUMNS.length)}`,
     ...cost.context.map(line),
-    "",
-    "The call that writes a compaction's summary is not in any spend here: Claude Code records no usage for it. More compactions mean more of it.",
+    ...cost.compactionNotes.flatMap((note) => ["", note]),
   ];
 }
 

@@ -178,6 +178,8 @@ interface TranscriptReads {
   usageLines(text: string): UsageLine[];
   /** Set when `usageLines` gives compactions; without it a report shows them as unknown, never 0. */
   readonly reportsCompactions?: true;
+  /** What a reader of the compactions must know about their spend, as a sentence for a report. */
+  readonly compactionNote?: string;
   /** What its models' tokens weigh; without it a report shows their weighted spend as unknown. */
   readonly tokenWeights?: TokenWeightList;
   /** A helper transcript's agent type, cut and escaped for a Markdown table. */

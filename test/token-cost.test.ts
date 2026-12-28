@@ -978,6 +978,24 @@ describe("context and compaction", () => {
     expect(contextCells(await lines(), "Worker")).toEqual(["2 (1)", "200k (80k)", "50% (0%)", ...["1", "1", "300k", "80k"].map((v, i) => `${unknown[i]} (${v})`)]);
   });
 
+  it("prints what each source that reports compactions says about their spend, once", async () => {
+    const w = await world();
+    const only = claudeOnly(w.projectsDir);
+    const empty = join(await tempDir(), "projects");
+    await mkdir(empty);
+    const [claude] = only.sources;
+    const [other] = claudeOnly(empty).sources;
+    if (claude === undefined || other === undefined) return expect.fail("no source");
+    const notes = async (...sources: (typeof claude)[]) => {
+      const lines = tokenCostLines((await readTokenCost({ transcripts: { ...only, sources }, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost);
+      return lines.slice(lines.indexOf(CONTEXT_TITLE) + 7).filter((l) => l !== "");
+    };
+    const { reportsCompactions: _flag, ...without } = other;
+    expect(await notes(claude, other)).toEqual([SUMMARY_CALL]);
+    expect(await notes(claude, { ...other, compactionNote: "Another note." })).toEqual([SUMMARY_CALL, "Another note."]);
+    expect(await notes(without)).toEqual([]);
+  });
+
   it("repeats no text of a compaction's line", async () => {
     const w = await world();
     const marker = "MARKER-TEXT";

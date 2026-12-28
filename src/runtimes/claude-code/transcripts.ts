@@ -379,6 +379,7 @@ export function claudeTranscripts(env: Env, home: string): TranscriptSource {
     list: (folder, onError) => listTranscripts(join(location, folder), onError),
     usageLines,
     reportsCompactions: true,
+    compactionNote: "The call that writes a compaction's summary is not in any spend here: Claude Code records no usage for it. More compactions mean more of it.",
     tokenWeights: TOKEN_WEIGHTS,
     helperType,
     lastWorkAt: (path) => transcriptWrittenAt(path),
