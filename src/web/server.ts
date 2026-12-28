@@ -42,7 +42,7 @@ import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
-import { type EnvironmentsService, ReadAfterChangeError } from "../environments/service.js";
+import type { EnvironmentsService } from "../environments/service.js";
 import { type Recording, recorded } from "./activity.js";
 import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
@@ -722,17 +722,8 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
 }
 
 /** The environment routes, which only the localhost page serves, with that page's own signer. The service refuses to sign while no passkey is registered. */
-function environmentHandlers({ environments, signer, log }: Handling, none: RouteHandler): Handlers {
+function environmentHandlers({ environments, signer }: Handling, none: RouteHandler): Handlers {
   if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
-  /** Logs why the environments could not be read again after a change; the answer does not say. */
-  const logged = async <T>(answer: Promise<T>): Promise<T> => {
-    try {
-      return await answer;
-    } catch (error) {
-      if (error instanceof ReadAfterChangeError) log?.(`The environments were changed, but they cannot be read again: ${error.reason}`);
-      throw error;
-    }
-  };
   return {
     getEnvironments: async () => environments.view(),
     postEnvironmentChallenge: async ({ body }) => {
@@ -741,9 +732,9 @@ function environmentHandlers({ environments, signer, log }: Handling, none: Rout
     },
     postEnvironmentSign: async ({ body }) => {
       const { content, assertion } = body as z.infer<typeof environmentSignBody>;
-      return logged(environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer));
+      return environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer);
     },
-    postEnvironmentChange: async ({ body }) => logged(environments.change((body as z.infer<typeof environmentChangeBody>).change)),
+    postEnvironmentChange: async ({ body }) => environments.change((body as z.infer<typeof environmentChangeBody>).change),
   };
 }
 

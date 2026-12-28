@@ -43,7 +43,7 @@ async function world(options: { passkey?: boolean } = {}) {
   const environments = environmentsService(deps, { machine: { platform: "darwin", home: paths.stateDir, tempRoots: [] }, log: (line) => void said.push(line) });
   const handling = {
     signer, passkeys, clock, page, port: 6767, environments, identity: identityStore(deps),
-    signInConfig: { signInOn: async () => false }, activity: activityLog(deps), log: (line: string) => void said.push(line),
+    signInConfig: { signInOn: async () => false }, activity: activityLog(deps),
   } as unknown as Handling;
   const call = async (method: "GET" | "POST", path: string, body?: unknown, side: ServerSide = "local"): Promise<{ status: number; body: Body }> => {
     const url = `${API_PREFIX}/environments${path}`;
