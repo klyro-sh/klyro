@@ -706,7 +706,7 @@ describe("with selfImprovement.autoMerge on", () => {
   });
 
   it.each(TRIAGE_ALWAYS_ASK)("asks once in klyro-sh/klyro about a change to %s, with no exception set, and names the file", async (entry) => {
-    const file = entry.replace("**", "some/file.ts");
+    const file = entry.replace("**", "some/file.ts").replace("*", "file.ts");
     const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
     w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed(file) });
     await w.record("klyro-sh/klyro#9");
@@ -716,6 +716,26 @@ describe("with selfImprovement.autoMerge on", () => {
     const { posted } = await w.last();
     expect(posted.why).toContain(`about this one: ${ALWAYS_REASON}.`);
     expect(posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${file} (always asks)`);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it.each(["web/e2e/check.ts", "docs/providers.md", "web/src/theme.ts"])("merges a change to %s in klyro-sh/klyro without a question", async (file) => {
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed(file) });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    await w.run();
+    expect(await w.questions()).toEqual([]);
+    expect(w.gh.merges).toEqual([expect.objectContaining({ pull: "klyro-sh/klyro#9" })]);
+  });
+
+  it("asks about a test of the web app in a folder that always asks", async () => {
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed("web/src/views/terminal/terminal.test.tsx") });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    await w.run();
+    expect((await w.last()).posted.why).toContain(`about this one: ${ALWAYS_REASON}.`);
     expect(w.gh.merges).toEqual([]);
   });
 

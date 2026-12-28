@@ -1,17 +1,19 @@
 // The files whose change makes a pull request of the triage ask while selfImprovement.autoMerge is on:
-// TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts, pinned here, and that no file under src/, plugin/ or web/src/ slips past it unnoticed.
+// TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts, pinned here, and that no file git tracks here slips past it unnoticed.
 // This file is on that list itself, so a pull request that adds its own new file to MAY_MERGE asks.
-import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { runProcess } from "../src/exec.js";
 import { KLYRO_REPO, TRIAGE_ALWAYS_ASK, isSensitive, matchesAny } from "../src/pipeline/sensitive-paths.js";
 
 const ROOT = join(import.meta.dirname, "..");
 
 /**
- * Files under src/, plugin/ and web/src/ on neither list: a pull request of the triage that changes
- * only these merges without asking. An entry that ends in a slash is a whole
- * folder, in which nothing is on a list.
+ * Files on neither list: a pull request of the triage that changes only these
+ * merges without asking. An entry that ends in a slash is a whole folder, in
+ * which nothing is on a list, but for this file in test/. The web app's tests
+ * may merge too (`WEB_TEST`). The clerk never reads this list: it asks about a
+ * file on one of its own lists, whatever stands here.
  */
 const MAY_MERGE: readonly string[] = [
   "src/activity-log.ts",
@@ -162,20 +164,30 @@ const MAY_MERGE: readonly string[] = [
   "web/src/views/sessions.css",
   "web/src/views/shipped.css",
   "web/src/views/updates.css",
+  "docs/",
+  "changes/",
+  "api/",
+  "test/",
+  "web/e2e/",
+  "README.md",
+  "SPEC.md",
+  "SECURITY.md",
+  "LICENSE",
 ];
 
-/** The web app keeps its tests beside its code. Their helpers are sorted like any other file. */
+/** The web app keeps its tests beside its code; one in a folder that always asks still asks. Their helpers are sorted like any other file. */
 const WEB_TEST = /^web\/src\/.*\.test\.tsx?$/;
 
-/** Every file under src/, plugin/ and web/src/ but the web app's tests, as a path from the repo's top folder. */
-async function sources(): Promise<string[]> {
-  const entries = (await Promise.all(["src", "plugin", "web/src"].map((folder) => readdir(join(ROOT, folder), { recursive: true, withFileTypes: true })))).flat();
-  const paths = entries.filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(ROOT.length + 1));
-  return paths.filter((path) => !WEB_TEST.test(path)).sort();
+/** Every file git tracks in the repo, as a path from its top folder. */
+async function tracked(): Promise<string[]> {
+  const listed = await runProcess("git", ["-C", ROOT, "ls-files", "-z"]);
+  expect(listed.code, listed.stderr).toBe(0);
+  return listed.stdout.split("\0").filter((path) => path !== "");
 }
 
 const asks = (path: string) => matchesAny(path, TRIAGE_ALWAYS_ASK) || isSensitive(KLYRO_REPO, path, []);
 const covers = (entry: string, path: string) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry);
+const mayMerge = (path: string) => WEB_TEST.test(path) || MAY_MERGE.some((entry) => covers(entry, path));
 
 describe("the files that always ask in a pull request of the triage", () => {
   it("are exactly these, and each entry names a file that is there", async () => {
@@ -289,18 +301,25 @@ describe("the files that always ask in a pull request of the triage", () => {
       "web/src/views/Updates.tsx",
       "web/src/live.ts",
       "web/src/views/terminal/**",
+      "web/*",
+      "web/public/**",
+      "website/**",
+      "vitest.config.ts",
+      "tsconfig.json",
+      "tsconfig.build.json",
+      ".klyro/**",
+      ".nvmrc",
+      ".gitignore",
+      "AGENTS.md",
       "test/always-ask.test.ts",
     ]);
-    const gone: string[] = [];
-    for (const entry of TRIAGE_ALWAYS_ASK) {
-      const found = entry.endsWith("/**") ? await readdir(join(ROOT, entry.slice(0, -3))).then((names) => names.length > 0, () => false) : await stat(join(ROOT, entry)).then((s) => s.isFile(), () => false);
-      if (!found) gone.push(entry);
-    }
+    const files = await tracked();
+    const gone = TRIAGE_ALWAYS_ASK.filter((entry) => !files.some((path) => matchesAny(path, [entry])));
     expect(gone).toEqual([]);
   });
 
-  it("leave no file under src/, plugin/ or web/src/ that nobody decided about", async () => {
-    const unknown = (await sources()).filter((path) => !asks(path) && !MAY_MERGE.some((entry) => covers(entry, path)));
+  it("leave no file git tracks that nobody decided about", async () => {
+    const unknown = (await tracked()).filter((path) => !asks(path) && !mayMerge(path));
     expect(
       unknown,
       "With selfImprovement.autoMerge on, a triage pull request that changes only these files would merge without asking. If one guards the machine, a secret, a device or these merges, add it to TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts and to the list pinned in this test. If not, add it to MAY_MERGE in this test.",
@@ -308,7 +327,7 @@ describe("the files that always ask in a pull request of the triage", () => {
   });
 
   it("are not named as what may merge, alone or in a whole folder, and nothing named so is gone", async () => {
-    const files = await sources();
+    const files = (await tracked()).filter((path) => path !== "test/always-ask.test.ts");
     const wrong = MAY_MERGE.filter((entry) => {
       const covered = files.filter((path) => covers(entry, path));
       return covered.length === 0 || covered.some(asks);

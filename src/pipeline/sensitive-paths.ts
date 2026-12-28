@@ -206,6 +206,16 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "web/src/views/Updates.tsx",
   "web/src/live.ts",
   "web/src/views/terminal/**",
+  "web/*",
+  "web/public/**",
+  "website/**",
+  "vitest.config.ts",
+  "tsconfig.json",
+  "tsconfig.build.json",
+  ".klyro/**",
+  ".nvmrc",
+  ".gitignore",
+  "AGENTS.md",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];
