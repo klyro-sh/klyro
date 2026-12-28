@@ -401,8 +401,12 @@ const DOWNLOAD_REASON =
 const anyCase = (text: string): string => text.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
 /**
  * OpenCode's folders, and its database, `auth.json` and `service.json` by
- * their last two parts, for a folder that an XDG variable moves. Its settings
- * file is not one of them: a project keeps its own `opencode/opencode.json`.
+ * their last two parts, for a folder that an XDG variable moves. Each matches
+ * anywhere in a path, so a project's own `.config/opencode` (a repository of
+ * dotfiles), `opencode/auth.json` or `opencode/service.json` is refused too:
+ * the guard cannot tell it from the owner's. The settings file has no such
+ * last two parts here, so a project's `opencode.json`, `.opencode/` and
+ * `opencode/opencode.json` outside a `.config` folder stay readable.
  */
 const OPENCODE_CREDENTIALS = String.raw`\.local/share/opencode|\.local/state/opencode|\.config/opencode|\.local/share/opentunnel|opencode/opencode(?:-[\w.-]+)?\.db(?:-wal|-shm)?|opencode/auth\.json|opencode/service(?:-[\w.-]+)?\.json`;
 /** Credential locations, by the path segment that names them anywhere in a path. Only `Library/Keychains` matches in any letter case, as a macOS volume does. */
