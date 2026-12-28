@@ -569,25 +569,28 @@ export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
   };
 }
 
-/** Whether this machine installs what is merged by itself, with no release the owner signed in between. */
-export const installsMerged = ({ updates }: Pick<KlyroConfig, "updates">): boolean => updates.auto && updates.channel === "branch";
+/** Whether this machine updates itself from the branch: it then installs what is merged by itself, with no release the owner signed in between. */
+export const updatesFromBranch = ({ updates }: Pick<KlyroConfig, "updates">): boolean => updates.auto && updates.channel === "branch";
 
-/**
- * What `selfImprovement.autoMerge` lets the clerk do: `off`, it asks; `on`, it
- * merges what nothing asks about; `installs`, it is on but asks about each one,
- * since this machine installs what is merged by itself.
- */
-export type TriageAutoMerge = "off" | "on" | "installs";
+/** What decides whether a ready pull request of the triage merges without asking, from one read of the config. */
+export interface TriageMergeRules {
+  /** `selfImprovement.autoMerge`. */
+  readonly autoMerge: boolean;
+  /** While this holds, each one asks (`updatesFromBranch`). */
+  readonly updatesFromBranch: boolean;
+}
 
-/** Reads `selfImprovement.autoMerge`, `updates.auto` and `updates.channel` afresh on each call. A config that cannot be read counts as off, so the clerk asks. */
-export function triageAutoMergeReader(file: string): () => Promise<TriageAutoMerge> {
+/** The rules when the config cannot be read, or nothing reads it: the clerk asks. */
+export const STRICT_TRIAGE_MERGE_RULES: TriageMergeRules = { autoMerge: false, updatesFromBranch: true };
+
+/** Reads the rules afresh on each call, in one load. */
+export function triageMergeRulesReader(file: string): () => Promise<TriageMergeRules> {
   return async () => {
     try {
       const { config } = await loadConfig(file);
-      if (!config.selfImprovement.autoMerge) return "off";
-      return installsMerged(config) ? "installs" : "on";
+      return { autoMerge: config.selfImprovement.autoMerge, updatesFromBranch: updatesFromBranch(config) };
     } catch {
-      return "off";
+      return STRICT_TRIAGE_MERGE_RULES;
     }
   };
 }

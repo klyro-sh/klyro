@@ -1,6 +1,8 @@
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { triageMergeRulesReader } from "../src/config.js";
 import {
   ASK_FIRST_GATES,
   ConfigError,
@@ -673,3 +675,20 @@ function configError(fn: () => unknown): ConfigError {
   }
   throw new Error("expected a ConfigError, but nothing was thrown");
 }
+
+describe("what decides whether a triage pull request merges without asking", () => {
+  it.each([
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}', true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}', true, false],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":false}}', true, false],
+    ["{}", false, false],
+    ["{", false, true],
+  ])("is read afresh from %s, and strict when it cannot be read", async (text, autoMerge, updatesFromBranch) => {
+    const file = join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json");
+    const read = triageMergeRulesReader(file);
+    await writeFile(file, "{");
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: true });
+    await writeFile(file, text);
+    expect(await read()).toEqual({ autoMerge, updatesFromBranch });
+  });
+});

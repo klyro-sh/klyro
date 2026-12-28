@@ -52,7 +52,7 @@ async function follow(comments: boolean) {
     stateDir,
     clock,
     triageRepo: "o/k",
-    triageAutoMerge: async () => "on",
+    triageMergeRules: async () => ({ autoMerge: true, updatesFromBranch: false }),
   };
   const state = emptyState();
   const notes: string[] = [];

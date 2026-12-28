@@ -12,9 +12,9 @@ const PREVIEW_RUNTIME_PATH = ["sessions", "worker", "allowPreviewRuntime"];
 /** The preview switch and each parent that holds it, as keys of `klyro config set`: setting a parent replaces the switch too. The command and the guard both refuse these. */
 export const PREVIEW_RUNTIME_KEYS: readonly string[] = PREVIEW_RUNTIME_PATH.map((_, at) => PREVIEW_RUNTIME_PATH.slice(0, at + 1).join("."));
 export const MERGE_RULE_OWNER_ONLY =
-  "Only the owner changes whose pull requests Klyro merges by itself, which files make it ask and whose checks count, in a terminal or on the Settings page; a Klyro session never does.";
-/** Keys of `klyro config set` refused in a session as they stand: the triage's merges, and each group that holds a key refused here. The other keys of these groups stay allowed. */
-export const MERGE_RULE_KEYS: readonly string[] = ["selfImprovement", "selfImprovement.autoMerge", "selfImprovement.repo", "github"];
+  "Only the owner changes whose pull requests Klyro merges by itself, which files make it ask, whose checks count and whether this machine updates itself, in a terminal or on the Settings page; a Klyro session never does.";
+/** Keys of `klyro config set` refused in a session as they stand: the triage's merges, the updates that make each of them ask, and each group that holds a key refused here. The other keys of these groups stay allowed. */
+export const MERGE_RULE_KEYS: readonly string[] = ["selfImprovement", "selfImprovement.autoMerge", "selfImprovement.repo", "github", "updates", "updates.auto", "updates.channel"];
 /** Keys refused with everything under them. */
 export const MERGE_RULE_TREES: readonly string[] = ["sensitivePaths", "github.checksApp"];
 

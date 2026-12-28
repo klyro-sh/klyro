@@ -246,6 +246,7 @@ describe("settings help catalogue", () => {
   it("says, also before the triage's own merges are turned on, that they do nothing while auto update follows the branch", () => {
     for (const text of [entry("selfImprovement.autoMerge").confirm?.text, entry("selfImprovement.autoMerge").what]) {
       expect(text).toContain("It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself");
+      expect(text).toContain("Once one of them changes, merges nobody was asked about reach this machine with the next update.");
     }
   });
 

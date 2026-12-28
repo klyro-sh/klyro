@@ -11,7 +11,7 @@
  */
 import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
-import type { TriageAutoMerge } from "../config.js";
+import { STRICT_TRIAGE_MERGE_RULES, type TriageMergeRules } from "../config.js";
 import { type Decision, isTriageQuestion, type postSchema } from "../decisions/model.js";
 import { triageMergeRecordLine } from "../gates.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
@@ -29,7 +29,7 @@ import type { ClerkState } from "./state.js";
 /** The gate results a triage pull request needs: it is asked for no proof and no scenario. */
 const TRIAGE_CONTEXTS = ["klyro/security", "klyro/review"] as const;
 
-export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo" | "triageAutoMerge">;
+export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo" | "triageMergeRules">;
 
 /** What this part shares with the clerk's run. */
 export interface TriageChangesRun {
@@ -125,8 +125,8 @@ class TriageChanges {
     if (mergedOnAnswer(questions, headSha)) return this.run.note(`${pr}: already merged on your answer; read again next run`);
     const question = current.at(-1);
     if (question === undefined) {
-      const autoMerge = await this.autoMerge();
-      return autoMerge === "off" ? this.ask(pull) : this.mergeOrAsk(pull, origin, questions, autoMerge);
+      const rules = await this.mergeRules();
+      return rules.autoMerge ? this.mergeOrAsk(pull, origin, questions, rules) : this.ask(pull);
     }
     const { id } = question.decision.posted;
     if (question.chosen === "merge") return this.merge(pull, question);
@@ -303,8 +303,8 @@ class TriageChanges {
   }
 
   /** `selfImprovement.autoMerge` with the update settings that hold it back, read afresh. */
-  private async autoMerge(): Promise<TriageAutoMerge> {
-    return (await this.deps.triageAutoMerge?.()) ?? "off";
+  private async mergeRules(): Promise<TriageMergeRules> {
+    return (await this.deps.triageMergeRules?.()) ?? STRICT_TRIAGE_MERGE_RULES;
   }
 
   /** What its files hold; notes why when they cannot be read. `for`: a merge without asking, whose rules are stricter, or a question asked anyway. */
@@ -324,10 +324,10 @@ class TriageChanges {
   }
 
   /** With `selfImprovement.autoMerge` on and no question left about this head: asks when something about it does, else merges. */
-  private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[], autoMerge: "on" | "installs"): Promise<void> {
+  private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[], rules: TriageMergeRules): Promise<void> {
     const files = await this.filesOf(pull, { for: "auto-merge" });
     if (files === undefined) return;
-    const reasons = [...(autoMerge === "installs" ? [INSTALLS_MERGED] : []), ...this.askReasons(pull, origin, questions, files)];
+    const reasons = [...(rules.updatesFromBranch ? [INSTALLS_MERGED] : []), ...this.askReasons(pull, origin, questions, files)];
     if (reasons.length > 0) return this.post(pull, files, `The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reasons.join("; ")}.`);
     return this.mergeByItself(pull, files.excepted);
   }
@@ -381,9 +381,9 @@ class TriageChanges {
     const asked = held || ownerWithdrew(questions, headSha) || mergedOnAnswer(questions, headSha) || uncountedHold(questions, headSha) || questions.some((q) => q.live && isAboutHead(q, headSha));
     if (asked || origin.askBeforeMerge || aboutFact(origin) !== aboutFact(pull)) return this.run.note(`${pr}: it, its label or its questions changed right before the merge; read again next run`);
     // Last, so that turning it off, or auto update on, counts up to the end.
-    const autoMerge = await this.autoMerge();
-    if (autoMerge === "off") return this.run.note(`${pr}: selfImprovement.autoMerge is off by now, or the config cannot be read; not merged this run`);
-    if (autoMerge === "installs") return this.run.note(`${pr}: this machine installs what is merged by itself by now (updates.auto is on and updates.channel is branch); not merged this run`);
+    const rules = await this.mergeRules();
+    if (!rules.autoMerge) return this.run.note(`${pr}: selfImprovement.autoMerge is off by now, or the config cannot be read; not merged this run`);
+    if (rules.updatesFromBranch) return this.run.note(`${pr}: this machine installs what is merged by itself by now (updates.auto is on and updates.channel is branch); not merged this run`);
     if (!(await this.recordMerge(pull, excepted))) return;
     await this.squash(pull);
   }

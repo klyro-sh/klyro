@@ -706,7 +706,7 @@ describe("with selfImprovement.autoMerge on", () => {
   });
 
   it("asks about each one while auto update follows the branch, says why, and merges on the signed answer", async () => {
-    const w = await due({ config: { ...ON, updates: { auto: true, channel: "branch" } } });
+    const w = await due({ config: { ...ON, updates: { auto: true, channel: "branch" } }, pull: { files: changed("docs/a.md") } });
     await w.run();
     await w.run();
     expect(await w.questions()).toEqual(["open"]);
@@ -718,10 +718,21 @@ describe("with selfImprovement.autoMerge on", () => {
     expect(w.comments()).toEqual([]);
   });
 
-  it("names auto update and what else asks in one question", async () => {
-    const w = await due({ config: { ...ON, updates: { auto: true } }, pull: { files: changed("build.ts") } });
+  it.each([["build.ts", "it changes sensitive files"], ["src/config.ts", ALWAYS_REASON]])("names auto update and a change to %s in one question", async (file, reason) => {
+    const w = await due({ config: { ...ON, updates: { auto: true } }, pull: { files: changed(file) } });
     await w.run();
-    expect((await w.last()).posted.why).toContain("(`updates.auto` is on and `updates.channel` is `branch`); it changes sensitive files.");
+    expect(await w.questions()).toEqual(["open"]);
+    const { posted } = await w.last();
+    expect(posted.why).toContain(`(\`updates.auto\` is on and \`updates.channel\` is \`branch\`); ${reason}.`);
+    expect(posted.evidence.some((e) => e.fact.includes(file))).toBe(true);
+    untouched(w);
+  });
+
+  it("asks nothing while auto update follows the branch and the files cannot be read", async () => {
+    const w = await open({ config: { ...ON, updates: { auto: true } } });
+    w.hook.before = (op) => (op.endsWith("/files") ? Response.json({ message: "no" }, { status: 403 }) : undefined);
+    expect((await w.settle()).notes).toContain("could not read its files");
+    expect(await w.questions()).toEqual([]);
     untouched(w);
   });
 

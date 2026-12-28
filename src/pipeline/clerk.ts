@@ -29,7 +29,7 @@ import { watchTrust } from "./trust.js";
 import { endedDetail, watchCanaries } from "./canary-watch.js";
 import { MAX_PULL_FILES } from "./sensitive-paths.js";
 import { type TrackFacts, endedTurnOn, type WatchdogDeps, watchStalls } from "./watchdog.js";
-import type { KlyroConfig, TriageAutoMerge } from "../config.js";
+import type { KlyroConfig, TriageMergeRules } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
@@ -232,7 +232,7 @@ export interface ClerkDeps {
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
   /** Reads `selfImprovement.autoMerge` and the update settings afresh: whether a ready PR of the triage merges without asking. Without it, the clerk asks. */
-  readonly triageAutoMerge?: () => Promise<TriageAutoMerge>;
+  readonly triageMergeRules?: () => Promise<TriageMergeRules>;
   /** Starts a triage session for its pull requests that something newly stands against; without it, only one that is there is told. */
   readonly startTriage?: StartTriageForPulls;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
