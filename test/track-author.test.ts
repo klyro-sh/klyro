@@ -11,7 +11,7 @@ import { SESSION_ROLES, STARTED_ROLES } from "../src/runtimes/choices.js";
 import { resolveRuntime, type RuntimeCapability, runtimesInUse, transcriptSources } from "../src/runtimes/index.js";
 import { sessionNeeds } from "../src/runtimes/session-needs.js";
 import { roleRefusals } from "../src/runtimes/status.js";
-import { ROLES, SessionRegistry } from "../src/sessions/registry.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
 import { configChangeSigned, configStaysOnMac } from "../src/web/shared-admin.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -50,12 +50,12 @@ function spellsRoles(source: string): boolean {
   return lists.some(([list]) => STARTED_ROLES.every((role) => list.includes(`"${role}"`)));
 }
 
-/** Klyro's own source files, tests left out, that `matches` says yes to. */
-async function sourcesWhere(matches: (source: string) => boolean): Promise<string[]> {
+/** The files in Klyro's own source folders that `matches` says yes to; the tests too, when `tests` is set. */
+async function sourcesWhere(matches: (source: string) => boolean, { tests = false } = {}): Promise<string[]> {
   const found: string[] = [];
-  for (const folder of ["src", "web/src"]) {
+  for (const folder of ["src", "web/src", ...(tests ? ["test"] : [])]) {
     for (const entry of await readdir(join(ROOT, folder), { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;
+      if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || (!tests && /\.test\.tsx?$/.test(entry.name))) continue;
       const file = join(entry.parentPath, entry.name);
       if (matches(await readFile(file, "utf8"))) found.push(relative(ROOT, file));
     }
@@ -63,13 +63,12 @@ async function sourcesWhere(matches: (source: string) => boolean): Promise<strin
   return found.sort();
 }
 
-/** Whether a source takes `ROLES` or `Role`, the older names of the started roles, from the session registry. */
+/** Whether a source takes `ROLES` or `Role`, the names the session registry once had for the started roles, from it. */
 const takesOlderNames = (source: string): boolean => /\{[^{}]*\b(?:ROLES|Role)\b[^{}]*\}\s*from\s*"[^"]*\/registry\.js"/.test(source);
 
 describe("the two lists of session roles", () => {
   it("are one array each, whatever file gives them", () => {
     expect(TUNED).toBe(SESSION_ROLES);
-    expect(ROLES).toBe(STARTED_ROLES);
     expect(SESSION_ROLES).toEqual([...STARTED_ROLES, "track-author"]);
   });
 
@@ -78,21 +77,11 @@ describe("the two lists of session roles", () => {
     expect(await sourcesWhere(spellsRoles)).toEqual(["src/runtimes/choices.ts", "src/runtimes/codex/session-settings.ts"]);
   });
 
-  it("are taken by their older names, ROLES and Role, only where they already were: new code takes STARTED_ROLES and StartedRole", async () => {
-    expect(['import type { Role } from "./registry.js";', 'import { type SessionRecord } from "./registry.js";'].map(takesOlderNames)).toEqual([true, false]);
-    expect(await sourcesWhere(takesOlderNames)).toEqual([
-      "src/commands/sessions.ts",
-      "src/helper-runs.ts",
-      "src/owner-only.ts",
-      "src/pipeline/login-resume.ts",
-      "src/pipeline/trust.ts",
-      "src/pipeline/watchdog.ts",
-      "src/sessions/failures.ts",
-      "src/sessions/launch-record.ts",
-      "src/sessions/sandbox.ts",
-      "src/sessions/service.ts",
-      "src/terminal-activity.ts",
-    ]);
+  it("have no second name in the session registry, and no file takes one from there", async () => {
+    const taking = (name: string) => `import type { ${name} } from "./registry.js";`;
+    expect(["Role", "ROLES", "SessionRecord, Role", "SessionRecord"].map((name) => takesOlderNames(taking(name)))).toEqual([true, true, true, false]);
+    expect(await sourcesWhere(takesOlderNames, { tests: true })).toEqual([]);
+    expect(await readFile(join(ROOT, "src/sessions/registry.ts"), "utf8")).not.toMatch(/\b(?:ROLES|Role)\b/);
   });
 });
 

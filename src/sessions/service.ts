@@ -24,6 +24,7 @@ import {
   screenChangedAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
+import type { StartedRole } from "../runtimes/choices.js";
 import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type SecurityPolicy, type TranscriptRole } from "../runtimes/index.js";
 import { roleRefusal } from "../runtimes/capabilities.js";
 import { capabilitySettings } from "../runtimes/catalog.js";
@@ -31,7 +32,7 @@ import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustP
 import type { Env } from "../paths.js";
 import { safeText } from "../text.js";
 import { type EgressUse, type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
-import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
+import type { SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
@@ -165,7 +166,7 @@ export interface SessionServiceDeps {
   /** The owner's home folder, for a `~/` path on a session's screen. */
   readonly home?: string;
   /** A role's runtime's screen reader and display name, as one pair; unset, each role's runtime's own (`runtimeScreenFor`). Tests pass stubs. */
-  readonly screens?: (role: Role) => RuntimeScreen;
+  readonly screens?: (role: StartedRole) => RuntimeScreen;
   /** The runtime configured under an id, for everything but screens; default `resolveRuntime`. Tests pass stubs. */
   readonly resolveRuntime?: (config: KlyroConfig, id: string) => KnownRuntime;
   /** Hears of a problem that stops nothing, such as a start the cost reports will not know; default standard error. */
@@ -292,17 +293,17 @@ export class SessionService {
   constructor(private readonly deps: SessionServiceDeps) {}
 
   /** A role's runtime's screen reader and name, from one source so the two never disagree. */
-  private runtimeScreenOf(role: Role): RuntimeScreen {
+  private runtimeScreenOf(role: StartedRole): RuntimeScreen {
     return this.deps.screens?.(role) ?? runtimeScreenFor(this.deps.config, role);
   }
 
   /** The screen reader for a role's sessions. */
-  private screenOf(role: Role): ScreenReader {
+  private screenOf(role: StartedRole): ScreenReader {
     return this.runtimeScreenOf(role).reader;
   }
 
   /** The name owner texts give a role's runtime, such as `Claude Code`. */
-  private displayNameOf(role: Role): string {
+  private displayNameOf(role: StartedRole): string {
     return this.runtimeScreenOf(role).runtimeName;
   }
 
@@ -311,7 +312,7 @@ export class SessionService {
    * readable part can be the same for two issues (`a-b/c#1`, `a/b-c#1`), so
    * a short hash of the issue keeps each name to one issue.
    */
-  static nameFor(role: Role, ref: TicketRef): string {
+  static nameFor(role: StartedRole, ref: TicketRef): string {
     const key = ticketIdentity(ref);
     const slug = ticketPathSegments(ref).join("-").toLowerCase().replace(/[^a-z0-9_-]/g, "-");
     const hash = createHash("sha256").update(key).digest("hex").slice(0, 6);
@@ -1059,7 +1060,7 @@ export class SessionService {
   }
 
   /** Calls the runtime's `prepareSession`, where it has one, and passes its warnings on. `settings` is the settings file's text. */
-  private async prepare(runtime: KnownRuntime, session: { name: string; role: Role; cwd: string; argv: readonly string[]; settings: string }): Promise<void> {
+  private async prepare(runtime: KnownRuntime, session: { name: string; role: StartedRole; cwd: string; argv: readonly string[]; settings: string }): Promise<void> {
     if (runtime.prepareSession === undefined) return;
     const { warnings } = await runtime.prepareSession({
       argv: [...session.argv],
@@ -1103,7 +1104,7 @@ export class SessionService {
   }
 
   /** Why the runtime a role is bound to now may not run it, or undefined when it may (src/runtimes/capabilities.ts). */
-  capabilityRefusalFor(role: Role): string | undefined {
+  capabilityRefusalFor(role: StartedRole): string | undefined {
     return roleRefusal(role, this.runtimeOf(roleRuntime(this.deps.config, role)), this.deps.config);
   }
 
@@ -1126,7 +1127,7 @@ export class SessionService {
   }
 
   /** The owner's additions for a session role, checked again: the file may have been edited by hand. */
-  private async additions(role: Role): Promise<string> {
+  private async additions(role: StartedRole): Promise<string> {
     if (this.deps.roles === undefined) return "";
     try {
       return checkAdditions(await readAdditions(this.deps.roles.configDir, role));
@@ -1143,7 +1144,7 @@ export class SessionService {
    * for it. With no `roles` (no config folder) there is no helper-agent
    * change, so the delivery keeps the shipped plugin and nothing is read.
    */
-  private async deliveryInput(pluginDir: string, role: Role, runtime: KnownRuntime): Promise<DeliveryInput> {
+  private async deliveryInput(pluginDir: string, role: StartedRole, runtime: KnownRuntime): Promise<DeliveryInput> {
     const { roles, stateDir, config } = this.deps;
     if (roles === undefined) return { pluginDir, stateDir, bin: "", agents: [], overrides: new Map(), leaveOut: this.leftOut(role, runtime) };
     const agents = await readAgents(pluginDir);
@@ -1155,7 +1156,7 @@ export class SessionService {
    * read-only ones on a runtime without `helper-agents`, else those bound
    * elsewhere, and none with no `roles`, whose sessions load the shipped plugin.
    */
-  private leftOut(role: Role, runtime: KnownRuntime): readonly string[] {
+  private leftOut(role: StartedRole, runtime: KnownRuntime): readonly string[] {
     if (!runtime.capabilities.has("helper-agents")) return READ_ONLY_HELPERS;
     return this.deps.roles === undefined ? [] : routedHelpers(this.deps.config, role);
   }
@@ -1165,13 +1166,13 @@ export class SessionService {
    * `helper-agents`, one that loads none is told of no helpers; on another
    * runtime the session never has them as agents, so it always is.
    */
-  private systemText(role: Role, additions: string, plugin: string | null, runtime: KnownRuntime): string | null {
+  private systemText(role: StartedRole, additions: string, plugin: string | null, runtime: KnownRuntime): string | null {
     const helperAgents = runtime.capabilities.has("helper-agents");
     return sessionSystemText(role, additions, helperAgents && plugin === null ? [] : this.leftOut(role, runtime), helperAgents);
   }
 
   /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
-  private async plugin(runtime: KnownRuntime, role: Role): Promise<string | null> {
+  private async plugin(runtime: KnownRuntime, role: StartedRole): Promise<string | null> {
     const { pluginDir } = this.deps;
     if (pluginDir === undefined) return null;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
@@ -1192,7 +1193,7 @@ export class SessionService {
 
   private async launch(input: {
     name: string;
-    role: Role;
+    role: StartedRole;
     ref: string;
     cwd: string;
     worktree?: SessionRecord["worktree"];
@@ -1340,7 +1341,7 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
  * @param runtime The runtime the session is launched on. One that may not run
  *   the role (`roleRefusal`) is refused before any other work.
  */
-export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role, runtime: KnownRuntime): Promise<SecurityPolicy> {
+export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: StartedRole, runtime: KnownRuntime): Promise<SecurityPolicy> {
   const { sandbox: host, config, stateDir } = deps;
   const refusal = roleRefusal(role, runtime, config);
   if (refusal !== undefined) throw new SessionError(refusal);
@@ -1387,7 +1388,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role
 export async function sessionSettingsJson(
   deps: SessionServiceDeps,
   _name: string,
-  role: Role,
+  role: StartedRole,
   runtime: KnownRuntime = runtimeFrom(deps, roleRuntime(deps.config, role)),
 ): Promise<Record<string, unknown>> {
   return runtime.security.render(await sessionSecurityPolicy(deps, role, runtime));
@@ -1472,7 +1473,7 @@ async function orDropEgressFile<T>(deps: SessionServiceDeps, name: string, rest:
  * proxy it first makes the egress file and waits for its port; for any other
  * it removes the egress file an earlier run left.
  */
-async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: Role, runtime: KnownRuntime): Promise<WrittenSettings> {
+async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: StartedRole, runtime: KnownRuntime): Promise<WrittenSettings> {
   // Before the policy, and with the deny rules off too: the guard and `klyro check report` read the record.
   await recordCredentialFiles(deps.stateDir, deps.env ?? {}, deps.clock);
   const policy = await sessionSecurityPolicy(deps, role, runtime);

@@ -6,6 +6,7 @@ import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
+import type { StartedRole } from "../runtimes/choices.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
 import { runtimeScreenFor } from "../runtimes/index.js";
@@ -22,7 +23,7 @@ import { activityJson, readActivity, recordActivity } from "../sessions/activity
 import { type Decision, DECISION_ID } from "../decisions/model.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
-import { type Role, SessionRegistry } from "../sessions/registry.js";
+import { SessionRegistry } from "../sessions/registry.js";
 import { SessionError, SessionService, type SessionView } from "../sessions/service.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
@@ -59,7 +60,7 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       // Before the start: a config that fails to load must not make a started session look failed.
       const { runtimeName } = runtimeScreenFor((await loadConfig(deps.paths.configFile)).config, role);
       let started: SessionView;
-      if ((role as Role) === "worker") {
+      if ((role as StartedRole) === "worker") {
         const hand = await startWorkerByHand(deps, ref, start);
         started = hand.view;
         for (const line of handStartLines(ref, hand)) print(line);

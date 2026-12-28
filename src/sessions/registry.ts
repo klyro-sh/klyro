@@ -3,20 +3,12 @@ import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { STARTED_ROLES, type StartedRole } from "../runtimes/choices.js";
-
-/**
- * The roles a session can have: the ones Klyro can start, not every one the owner can tune (`SESSION_ROLES`).
- * @deprecated The older name of `STARTED_ROLES` in src/runtimes/choices.ts, kept for the code that already uses it.
- */
-export const ROLES = STARTED_ROLES;
-
-/** @deprecated The older name of `StartedRole` in src/runtimes/choices.ts, kept for the code that already uses it. */
-export type Role = StartedRole;
+import { STARTED_ROLES } from "../runtimes/choices.js";
 
 const recordSchema = z.strictObject({
   /** The tmux session name. */
   name: z.string().min(1),
+  /** A role Klyro can start, not every one the owner can tune (`SESSION_ROLES`). */
   role: z.enum(STARTED_ROLES),
   /** The track (manager) or ticket (worker), as `owner/repo#n`; "friction" for the triage session. */
   ref: z.string().min(1),

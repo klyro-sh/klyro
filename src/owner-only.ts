@@ -1,6 +1,6 @@
 import type { Env } from "./paths.js";
 import { Refusal } from "./refusal.js";
-import type { Role } from "./sessions/registry.js";
+import type { StartedRole } from "./runtimes/choices.js";
 
 /** Why each of the owner's commands is refused in a session. The guard (src/plugin/hooks.ts) refuses the calls with the same texts. */
 export const TRACK_SET_OWNER_ONLY = "Only the owner changes a track switch, in a terminal or on the Settings page; a Klyro session never does.";
@@ -47,7 +47,7 @@ export function inSession(env: Env): boolean {
  * command only: the web server calls the same services for the owner. A
  * session whose role is one of `allowed` may run it.
  */
-export function refuseInSession(env: Env, reason: string, ...allowed: readonly Role[]): void {
+export function refuseInSession(env: Env, reason: string, ...allowed: readonly StartedRole[]): void {
   if (inSession(env) && !allowed.some((role) => role === env.KLYRO_ROLE)) throw new Refusal(reason);
 }
 

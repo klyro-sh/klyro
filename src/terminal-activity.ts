@@ -3,9 +3,9 @@ import { idsThatFit, MAX_SUBJECT } from "./activity-log.js";
 import { activityLog, type ContextDeps } from "./context.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { inSession } from "./owner-only.js";
+import { STARTED_ROLES } from "./runtimes/choices.js";
 import { SECRET_NAME } from "./secret-store/store.js";
 import { formatChangeRef, formatTicketRef, parseTicketRef } from "./refs.js";
-import { ROLES } from "./sessions/registry.js";
 import { safeText } from "./text.js";
 import { errorAnswer } from "./web/server.js";
 
@@ -53,7 +53,7 @@ const ref = (value: unknown): Part => ({ text: formatTicketRef(parseTicketRef(St
 /** A pull request, by its short form or its link. */
 const pullRef = (value: unknown): Part => ({ text: formatChangeRef(parsePullRef(String(value))), known: true });
 const repo = (value: unknown): Part => ({ text: parseRepoName(String(value)), known: true });
-const roleName = (value: unknown): Part => (ROLES.some((role) => role === value) ? { text: String(value), known: true } : plain(value));
+const roleName = (value: unknown): Part => (STARTED_ROLES.some((role) => role === value) ? { text: String(value), known: true } : plain(value));
 
 /** A session is named by its name or by its issue. */
 function sessionOrIssue(value: unknown): Part {
