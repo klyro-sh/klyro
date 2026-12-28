@@ -21,7 +21,7 @@ import { withLock } from "../lock.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { type TicketRef, ticketIdentity } from "../refs.js";
 import { SECRET_NAME } from "../secret-store/store.js";
-import { entryProblem, type EnvironmentsFile, fileSchema, isRepoKey, isTrackKey, MAX_ENVIRONMENTS, MAX_SECRETS } from "./model.js";
+import { type BindingTarget, entryProblem, type EnvironmentsFile, fileSchema, isRepoKey, isTrackKey, MAX_ENVIRONMENTS, MAX_SECRETS } from "./model.js";
 
 /**
  * The owner's environments (SPEC "Environments"), in `environments.json` in
@@ -39,9 +39,6 @@ export interface EnvironmentStoreDeps {
   readonly passkeys: PasskeyStore;
   readonly clock: Clock;
 }
-
-/** What an environment is bound to: a track by its `ticketIdentity`, or a repo as `parseRepoName` gives it. */
-export type BindingTarget = Pick<EnvironmentBindingContent, "kind" | "target">;
 
 /** What an entry says of its secret. */
 export type EnvironmentSecret = Pick<EnvironmentSecretContent, "secret" | "hosts" | "wildcard" | "header" | "prefix" | "variable">;

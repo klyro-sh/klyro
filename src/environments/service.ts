@@ -1,13 +1,10 @@
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/server";
 import type { Clock } from "../clock.js";
 import { ENVIRONMENT_NEEDS_PASSKEY, ENVIRONMENT_PASSKEY_UNREADABLE, type EnvironmentChange, ENVIRONMENTS_CHANGED, type PasskeyStore, type Signer } from "../decisions/passkey.js";
-import { parseRepoName } from "../github/refs.js";
-import { InvalidRequest, Refusal } from "../refusal.js";
-import { parseTicketRef, type TicketRef, ticketIdentity } from "../refs.js";
+import { Refusal } from "../refusal.js";
 import type { SecretStore } from "../secret-store/store.js";
-import { isRepoKey, isTrackKey, normalHosts } from "./model.js";
+import { type BindingTarget, normalHosts, targetOf, trackOf } from "./model.js";
 import {
-  type BindingTarget,
   type BindingView,
   checkEntry,
   checkName,
@@ -103,29 +100,6 @@ function reasonOf(error: unknown): string {
   if (error instanceof EnvironmentsUnreadable) return error.reason;
   if (error instanceof Error) return (error as NodeJS.ErrnoException).code ?? error.name;
   return "unknown error";
-}
-
-/** A track as the page sent it. The parser's own error quotes the text, which may be a key pasted in the wrong field. */
-function trackOf(text: string): TicketRef {
-  try {
-    const track = parseTicketRef(text);
-    if (isTrackKey(ticketIdentity(track))) return track;
-  } catch {
-    // Refused below.
-  }
-  throw new InvalidRequest("a track is its issue, such as owner/repo#123; what was given is not, and is not repeated here; nothing was changed");
-}
-
-/** A track or a repo as the page sent it, named as `environments.json` names it. */
-export function targetOf(kind: BindingTarget["kind"], text: string): BindingTarget {
-  if (kind === "track") return { kind, target: ticketIdentity(trackOf(text)) };
-  try {
-    const target = parseRepoName(text);
-    if (isRepoKey(target)) return { kind, target };
-  } catch {
-    // Refused below.
-  }
-  throw new InvalidRequest("a repo is owner/repo; what was given is not, and is not repeated here; nothing was changed");
 }
 
 const standing = <T extends { readonly why?: string }>(view: T): T & Standing => (view.why === undefined ? { ...view, counts: true } : view);

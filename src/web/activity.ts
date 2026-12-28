@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { type ActivityLog, idsThatFit } from "../activity-log.js";
 import { noticeSignature } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
-import { targetOf } from "../environments/service.js";
+import { targetOf } from "../environments/model.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
