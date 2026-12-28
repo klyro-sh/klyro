@@ -574,7 +574,7 @@ An older build refuses a config that holds `gates`, or a gate it does not know s
 
 ## Track Authoring
 
-**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), the signature of [Approving a draft](#approving-a-draft), and of [Draft states](#draft-states) the stored state and every move but the one to `published`, which are built in `src/drafts/`. The routes to read, check, approve and send back a draft (see [API](#api), Drafts) and `klyro draft return` reach them (klyro-sh/klyro#842); no page does, and nothing makes a draft yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
+**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), the signature of [Approving a draft](#approving-a-draft), and of [Draft states](#draft-states) the stored state and every move but the one to `published`, which are built in `src/drafts/`. The texts of the issues that publishing opens are built too (`src/drafts/issue-text.ts`, klyro-sh/klyro#1014), and nothing opens an issue yet. The routes to read, check, approve and send back a draft (see [API](#api), Drafts) and `klyro draft return` reach them (klyro-sh/klyro#842); no page does, and nothing makes a draft yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
 
 Everything above starts at a parent issue that somebody wrote by hand. Track Authoring adds the step before it: the owner tells Klyro what they want, works it out with an author session in a conversation, approves one exact revision of the result, and has Klyro publish it as an ordinary track. The runner, the manager, the workers and the clerk then run it like any other track. What stays out of v1 is under [Non-goals for v1](#non-goals-for-v1).
 
@@ -600,6 +600,7 @@ These rules hold across the whole section:
 | klyro-sh/klyro#842 | The routes to read, check, approve and return a draft (see [API](#api), Drafts), with `return` in [Authoring commands](#authoring-commands). Built |
 | klyro-sh/klyro#816 | The page where the owner reads and approves or returns a draft, in [Approving a draft](#approving-a-draft), with `approve` in [Authoring commands](#authoring-commands) |
 | klyro-sh/klyro#704 | [Publishing a draft](#publishing-a-draft), with `publish` in [Authoring commands](#authoring-commands) and its move in [Draft states](#draft-states) |
+| klyro-sh/klyro#1014 | The texts of the issues, in [Publishing a draft](#publishing-a-draft), finding and hashing the approved section, in [After publishing](#after-publishing), and the lengths in [Tracker limits](#tracker-limits). Built |
 | klyro-sh/klyro#706 | [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
 
@@ -734,11 +735,21 @@ Klyro then asks the owner whether to start the track's manager, and never starts
 
 **A second run opens nothing twice.** Klyro records the intent before each write and the result after it. Each issue it creates carries a marker with the draft's id, and a ticket's also has the ticket's local id. When Klyro stopped after the tracker created an issue and before Klyro recorded it, the next run finds an intent with no result. It then looks for that marker before it writes anything, and counts only an issue the owner's login created. When it finds that issue, it records it and goes on. When it cannot tell, it stops and asks the owner.
 
+**What the issues say** (`src/drafts/issue-text.ts`). Each body starts with its marker and ends with a line that names the draft, the revision and its hash. A part with nothing in it, and an empty field, says "None".
+
+- **The parent:** the objective, the requirements with their ids, what is out of scope, the repositories to change and those only read, the approach, the decisions with their reasons and alternatives, and the risks with their mitigations. Background, assumptions, open questions and evidence stay in the draft.
+- **A ticket:** its approved section, which holds the problem, the outcome, the acceptance criteria, what is out of scope, and the requirements it covers, each once, with its id and text.
+- **The markers** are HTML comments, each a line of its own: `<!-- klyro:draft dr-0a1b2c3d -->` in the parent, `<!-- klyro:draft dr-0a1b2c3d ticket <id> -->` in a ticket, and `<!-- klyro:approved -->` and `<!-- /klyro:approved -->` around the section.
+- **A text of the draft goes out as data.** Each of its lines stands in a code span of its own, whose delimiter is longer than every run of backticks in the line, and never on a line with Klyro's own words. So it mentions nobody, links and closes no issue, and poses as no marker, heading or brief. Empty lines at its start and end are left out, and so is a list item with nothing else in it.
+- **Hidden characters** go out as escapes such as `\u200b`, the same ones the approval page shows, and so do lone surrogates.
+- **A title** is the draft's or the ticket's own, with the same escapes, `@` as `＠` and `#` as `＃`.
+
 ### After publishing
 
-Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block. Klyro keeps in its own state which tickets it published and the hash of each approved section. A track with no draft behind it works as it does today.
+Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block. Klyro keeps in its own state which tickets it published and the hash of each approved section. Finding and hashing the section is built (`approvedSection` in `src/drafts/issue-text.ts`); the rest is klyro-sh/klyro#706. A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.** A brief may detail or narrow it and never widen it. Text outside the section is untrusted input, as today, and today's brief-review and last-editor rules still apply to the brief block.
+- **The hash** is the sha256, in lowercase hex, of the lines strictly between the two marker lines, joined with U+000A, with none at the end. The body is split at CRLF and LF alike. A marker counts only on a line of its own, outside code fences and outside the brief block, so a brief never changes the section. A marker that stands twice, alone or in the wrong order, or a brief that starts and does not end, makes the section unreadable.
 - **A material change** is any change to the text inside the section, line endings aside. A missing, duplicated or unreadable section on a ticket Klyro published is one too. A change to the title, the labels, the comments, the brief block or other text is not, and neither is a change to a "blocked by" link, which changes the order and not the scope.
 - **Who made it.** Klyro compares the section's hash with the last approved one, and credits the change to whoever made the edit that changed the section, not to the body's last editor. An owner's edit elsewhere in the body never approves an earlier change to the section by someone else. When Klyro cannot tell which edit changed the section, the editor counts as unknown.
 
@@ -758,6 +769,13 @@ A draft is published on the tracker that `providers.tracker` names. With `linear
 
 - **GitHub:** a draft holds at most 100 tickets, GitHub's limit of sub-issues per parent.
 - **Linear:** a draft changes one repository, the one the mapped team has (`providers.linear.repo`). Its `references` do not count.
+- **On both, an issue's length,** as `string.length` counts it, with each hidden character counted as its escape:
+
+| Text | At most |
+| --- | --- |
+| A title | 256 |
+| The parent's body | 65,536, what GitHub takes |
+| A ticket's body | 45,536, which keeps 20,000 characters free for the brief that a manager writes into it later |
 
 A draft over a limit is refused before its review, not while publishing.
 
