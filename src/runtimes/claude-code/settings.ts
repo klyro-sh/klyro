@@ -179,10 +179,12 @@ function baseSettings({ autoCompactPercent, remoteControl, ownMcpAddresses }: Se
 }
 
 /**
- * The settings JSON passed to `claude --settings` for one session. Key and list order are part of its hash.
- * Throws on a policy with an OS sandbox and no deny rules: the sandbox block would be left out while the
- * launch record, which reads `policy.sandbox`, says the sandbox is on. Throws on a track author's policy without
- * either. `buildSecurityPolicy` never builds one of these.
+ * The settings JSON passed to `claude --settings` for one session. Key and
+ * list order are part of its hash. Throws on a policy with an OS sandbox and
+ * no deny rules: the sandbox block would be left out while the launch record,
+ * which reads `policy.sandbox`, says the sandbox is on. Throws on a track
+ * author's policy without either. `buildSecurityPolicy` never builds one of
+ * these.
  */
 export function renderClaudeSettings(policy: SecurityPolicy): Record<string, unknown> {
   const author = policy.role === "track-author";

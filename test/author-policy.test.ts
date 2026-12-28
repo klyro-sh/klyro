@@ -207,14 +207,14 @@ describe("the commands a track author may run", () => {
     expect([...AUTHOR_COMMANDS, ...AUTHOR_REFUSED].sort()).toEqual([...names].sort());
   });
 
-  it("are refused in every form when they are not on the list, bare and with arguments", () => {
+  it("have a deny pattern in every form when they are not on the list, which matches bare and with arguments by the documented syntax", () => {
     for (const name of AUTHOR_REFUSED) {
       expect(AUTHOR_DENY, name).toEqual(expect.arrayContaining([`klyro ${name}*`, `*dist/bin.js ${name}*`, `env klyro ${name}*`, `env * klyro ${name}*`]));
       for (const call of [`klyro ${name}`, `klyro ${name} x --y`, `node /k/dist/bin.js ${name} x`, `env klyro ${name} x`, `env A=1 klyro ${name} x`]) expect(denied(call), call).toBe(true);
     }
   });
 
-  it("leave out gh and the programs that print a sign-in, and keep recall and git's reads", () => {
+  it("have deny patterns that match gh and the programs that print a sign-in, and none that matches recall or git's reads, by the documented syntax", () => {
     for (const call of ["gh", "gh auth token", "git credential fill", "git credential-osxkeychain get", "git-credential-osxkeychain get", "security find-generic-password -w", "secret-tool lookup a b"]) {
       expect(denied(call), call).toBe(true);
     }

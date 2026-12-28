@@ -10,9 +10,10 @@ import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
 /**
  * Klyro's session security policy, in its own words: deny rules for
  * credentials and Klyro's own secrets, and for a worker and a track author an
- * OS sandbox with a network allowlist, an author's with no host in it. Each runtime renders it in its own settings
- * (`AgentRuntime.security`; Claude Code's in src/runtimes/claude-code/settings.ts,
- * with what each of its keys does).
+ * OS sandbox with a network allowlist, an author's with no host in it. Each
+ * runtime renders it in its own settings (`AgentRuntime.security`; Claude
+ * Code's in src/runtimes/claude-code/settings.ts, with what each of its keys
+ * does).
  *
  * The guard hooks fail open: a hook that crashes or cannot start lets the
  * tool call run. The sandbox and the deny rules here do not depend on them.
@@ -259,12 +260,12 @@ export const WORKER_DENY: readonly string[] = [
 /**
  * Command patterns a track author never runs: `gh`, the programs that print a
  * stored sign-in, and every command of the CLI but those in AUTHOR_COMMANDS,
- * by name, as `dist/bin.js` and behind `env`, with or without a variable. They are a seatbelt: another
- * spelling, such as the path of `klyro`, `npx` or `sh -c`, gets past them. The
- * sandbox still holds such a call, and klyro-sh/klyro#1020 has the guard and
- * the commands themselves refuse it. The sandbox does not cover the macOS
- * Keychain, so there the patterns on `git credential` and `security` are all
- * that is in the way.
+ * by name, as `dist/bin.js` and behind `env`, with or without a variable. They
+ * are a seatbelt: another spelling, such as the path of `klyro`, `npx` or
+ * `sh -c`, gets past them. The sandbox still holds such a call, and
+ * klyro-sh/klyro#1020 has the guard and the commands themselves refuse it. The
+ * sandbox does not cover the macOS Keychain, so there the patterns on
+ * `git credential` and `security` are all that is in the way.
  */
 export const AUTHOR_DENY: readonly string[] = [
   "gh *",
@@ -334,8 +335,9 @@ function sandboxOpens({ role, writable, allowDomains }: SessionSettingsInput): P
 }
 
 /**
- * The security policy of one session with its deny rules on. The order of `rules` is the order of the rendered rules.
- * Throws for a track author without a sandbox, or with one it may start without.
+ * The security policy of one session with its deny rules on. The order of
+ * `rules` is the order of the rendered rules. Throws for a track author
+ * without a sandbox, or with one it may start without.
  */
 export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy {
   if (input.role === "track-author" && !(input.sandbox && input.failIfUnavailable)) {
