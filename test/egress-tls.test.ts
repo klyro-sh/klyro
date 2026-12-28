@@ -503,9 +503,14 @@ describe("a plain request", () => {
   });
 
   it("without a placeholder goes on as before", async () => {
-    const server = createHttpServer((request, response) => response.end(`${request.url} hello`));
+    const asked: (string | undefined)[] = [];
+    const server = createHttpServer((request, response) => {
+      asked.push(request.url);
+      response.end("hello");
+    });
     const instance = await start(await listen(server));
-    expect(bodyOf(await (await open(instance, plain(instance.port, "/a"))).all())).toContain("/a hello");
+    expect(bodyOf(await (await open(instance, plain(instance.port, "/a"))).all())).toContain("hello");
+    expect(asked).toEqual(["/a"]);
   });
 });
 

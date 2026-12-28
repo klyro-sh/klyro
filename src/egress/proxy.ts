@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { Agent, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { connect, createServer, type NetConnectOpts, type Socket } from "node:net";
+import type { Server as TlsServer } from "node:tls";
 import { type PrepareRequestFunctionOpts, type PrepareRequestFunctionResult, RequestError, Server } from "proxy-chain";
 import { type After, realAfter } from "../clock.js";
 import { type Address, allowedAddresses, fixedLookup } from "./addresses.js";
@@ -31,7 +32,7 @@ const DEFAULT_LIMITS = {
   lookupMs: 30_000,
   /** Lookups at once: the system's lookups share 4 threads of the process. */
   lookups: 2,
-  /** For a host whose TLS the instance ends, with its TLS handshake. */
+  /** Each connection to a target; for a host whose TLS the instance ends, this includes the TLS handshake. */
   dialMs: 30_000,
   /** The next three are only for a host whose TLS the instance ends (tls-end.ts). */
   handshakeMs: 10_000,
@@ -133,6 +134,15 @@ function cleanHeaders(request: IncomingMessage, host: string): void {
 function closeAfter(closed: Socket, other: Socket): void {
   if (closed.readableEnded && closed.errored === null) other.setTimeout(AFTER_CLOSE_MS, () => other.destroy());
   else other.destroy();
+}
+
+/**
+ * The TLS server as the `customConnectServer` of proxy-chain, whose type asks for an HTTP one. All proxy-chain does with
+ * it is to emit `connection` with the client's socket, once it answered the CONNECT (dist/custom_connect.js), and a TLS
+ * server takes that as an HTTP one does. Check that file when the pinned version of proxy-chain changes.
+ */
+function asCustomConnectServer(server: Pick<TlsServer, "emit">): HttpServer {
+  return server as HttpServer;
 }
 
 /** Starts one instance, for one session. Rejects when the port is taken or an entry of `hosts` is not a host. */
@@ -256,8 +266,7 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
       report,
       tell,
     };
-    // proxy-chain only emits `connection` on it, which a TLS server takes as an HTTP one does.
-    return endTls(instance, client, host, port, credentials) as unknown as HttpServer;
+    return asCustomConnectServer(endTls(instance, client, host, port, credentials));
   };
 
   // Without keep-alive, so no connection to a target outlives its request.

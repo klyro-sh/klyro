@@ -93,7 +93,12 @@ const ignore = (): void => {};
 /** Written to send a head at once and byte for byte: `flushHeaders` would encode it as UTF-8. */
 const NOTHING = Buffer.alloc(0);
 
-/** A request that never gets a `Transfer-Encoding` of Node's own, which adds one to a method that usually has a body. */
+/**
+ * A request that never gets a `Transfer-Encoding` of Node's own, which adds one to a method that usually has a body.
+ * Node does not document this property. Its constructor sets it and, for a list of headers, reads it before it returns,
+ * so it cannot be set on the request afterwards. Checked on Node 26.7.0; when a later Node reads it another way, the
+ * "adds no framing" tests of test/egress-tls.test.ts fail.
+ */
 class HostRequest extends ClientRequest {}
 Object.defineProperty(HostRequest.prototype, "useChunkedEncodingByDefault", { get: () => false, set: ignore });
 
