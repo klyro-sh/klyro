@@ -44,7 +44,11 @@ async function load(stateDir: string): Promise<{ readonly entries: TriageStandin
   }
 }
 
-/** What the clerk last saw of each pull request of the triage; none when the file cannot be read. */
+/**
+ * What the clerk last saw of each pull request of the triage. It never fails: a
+ * file that cannot be read counts as empty, since the clerk's next run writes
+ * it afresh, and notes when it cannot.
+ */
 export async function readTriageStandings(stateDir: string): Promise<readonly TriageStandingEntry[]> {
   return (await load(stateDir)).entries;
 }

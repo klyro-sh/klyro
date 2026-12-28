@@ -353,7 +353,7 @@ export class WebViews {
       return { pulls: [], error: "Klyro could not read which pull requests the triage opened." };
     }
     if (recorded.length === 0) return undefined;
-    const standings = await (this.deps.triageStandings?.() ?? Promise.resolve([])).catch((): readonly TriageStandingEntry[] => []);
+    const standings = (await this.deps.triageStandings?.()) ?? [];
     const asking = [
       ...waiting.filter((d) => isTriageQuestion(d) && isAnyClerkMergeQuestion(d)).map((d) => d.posted.pr ?? d.posted.track),
       ...raised.filter((e) => e.session === CLERK_SESSION && e.state === TRIAGE_STUCK).map((e) => e.track),
