@@ -924,6 +924,26 @@ describe("the width tokens", () => {
   });
 });
 
+describe("the approval of a draft", () => {
+  /** The properties that cut, clamp or scroll a text; the owner signs what the page shows, so its stylesheet has none. */
+  const HIDES = /(?:^|[;{\s])((?:max-(?:height|block-size))|(?:-webkit-)?line-clamp|text-overflow|overflow(?:-[xy]|-block|-inline)?)\s*:/g;
+  const hiding = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(HIDES)].map((m) => m[1]);
+
+  it("has no style that hides a part of a text", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "studio", "studio.css"), "utf8");
+    expect(hiding(css)).toEqual([]);
+    expect(css).toContain("overflow-wrap: anywhere");
+    for (const property of ["max-height", "line-clamp", "-webkit-line-clamp", "text-overflow", "overflow", "overflow-y"]) expect(hiding(`.a { color: red; ${property}: 1; }`), property).toEqual([property]);
+  });
+
+  it("starts each class of its own with studio-, and uses none that scrolls", async () => {
+    const dir = join(WEB_SRC, "views", "studio");
+    const css = await readFile(join(dir, "studio.css"), "utf8");
+    expect([...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]).filter((c) => !/^(?:studio-|k-)/.test(c ?? ""))).toEqual([]);
+    for (const file of ["Approval.tsx", "Revision.tsx"]) expect(await readFile(join(dir, file), "utf8"), file).not.toMatch(/className="[^"]*\b(?:prompt|log|screen)\b/);
+  });
+});
+
 describe("the components", async () => {
   const COMPONENTS = join(WEB_SRC, "components");
   const css = await readFile(join(COMPONENTS, "components.css"), "utf8");

@@ -101,6 +101,26 @@ export function clipped(): Problem[] {
   return out;
 }
 
+/** What hides a part of the revision on the page that approves a draft: a text cut or in a scroll area of its own, anything folded or hidden, and a last line that the bar still covers with the page at its end. */
+export function hiddenRevision(): Problem[] {
+  const part = document.querySelector(".studio-whole");
+  const bar = document.querySelector(".studio-sign");
+  const texts = part?.querySelectorAll(".studio-text") ?? [];
+  if (part === null || bar === null || texts.length === 0) return [{ selector: ".studio-whole", detail: "the revision or the bar does not show" }];
+  const out: Problem[] = [];
+  for (const el of [part, ...part.querySelectorAll("*")]) {
+    const selector = `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}`;
+    if (el.matches("details, [hidden]")) out.push({ selector, detail: "folded or hidden" });
+    // An inline box has no size of its own.
+    if (getComputedStyle(el).display === "inline") continue;
+    if (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight) out.push({ selector, detail: `scroll size ${el.scrollWidth}x${el.scrollHeight} above ${el.clientWidth}x${el.clientHeight}` });
+  }
+  scrollTo(0, document.documentElement.scrollHeight);
+  const [end, top] = [texts[texts.length - 1]?.getBoundingClientRect().bottom ?? 0, bar.getBoundingClientRect().top];
+  if (end > top) out.push({ selector: ".studio-sign", detail: `covers the revision's last line at the page's end: ${top} is above ${end}` });
+  return out;
+}
+
 /** `overlap`: two visible interactive elements whose boxes cross by more than 1px on both axes, where neither holds the other. */
 export function overlap(within = "body"): Problem[] {
   const name = (el: Element): string => {

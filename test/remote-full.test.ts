@@ -332,7 +332,7 @@ describe("remote.full off", () => {
       const answer = await r.call(c.path, { method: c.method, body: c.body });
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
-    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design"]) {
+    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design", "/studio", "/studio?draft=dr-0a1b2c3d&step=approve"]) {
       const page = await r.call(path);
       expect([page.status, page.location], path).toEqual([404, undefined]);
     }
@@ -544,7 +544,7 @@ describe("old addresses over Tailscale", () => {
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
-    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more", "/oauth/authorize?client_id=c1"]) {
+    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more", "/studio?draft=dr-0a1b2c3d&step=approve", "/oauth/authorize?client_id=c1"]) {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
     }

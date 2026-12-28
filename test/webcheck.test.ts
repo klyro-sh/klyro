@@ -6,7 +6,9 @@
  */
 import { describe, expect, it } from "vitest";
 import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
+import { DRAFT_ID } from "../src/drafts/model.js";
 import { oauthRequestSchema } from "../src/web/schemas.js";
+import { draftChecksSchema, draftViewSchema } from "../src/web/schemas-drafts.js";
 import type { DecisionsResponse, NowView, SessionsResponse, TrackNamesView } from "../src/web/shared.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
@@ -114,13 +116,13 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks the System page's other tabs, /design, the sign-in screens, the approval page and the empty Inbox, which the navigation does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
+  it("checks the System page's other tabs, /design, the sign-in screens, the approval page, the empty Inbox and the approval of a draft, which the navigation does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"]);
   });
 
   it("adds each unlisted view after the navigation's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"]);
   });
 
   it("opens the approval page's address with a query for /authorize, on localhost", () => {
@@ -134,6 +136,19 @@ describe("webcheck's paths", () => {
     expect(check.viewAddress("/inbox-empty")).toBe("/inbox");
     expect(check.viewAddress("/phone")).toBe("/inbox");
     for (const view of ["/board", "/inbox", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
+  });
+});
+
+describe("webcheck's draft", () => {
+  it("is one the server could answer, with a field of 8,000 characters without a space, one of many lines, and every kind of check", () => {
+    const address = new URL(check.viewAddress("/studio-approve"), "http://localhost");
+    const id = address.searchParams.get("draft") ?? "";
+    expect([address.pathname, address.searchParams.get("step"), DRAFT_ID.test(id)]).toEqual(["/studio", "approve", true]);
+    const { revision } = draftViewSchema.parse(check.apiAnswer("/studio-approve", "GET", `/api/drafts/${id}`).body);
+    expect(revision.content.tickets.some((t) => /^\S{8000}$/.test(t.problem))).toBe(true);
+    expect(revision.content.background.split("\n").length).toBeGreaterThan(50);
+    const checks = draftChecksSchema.parse(check.apiAnswer("/studio-approve", "GET", `/api/drafts/${id}/checks`).body);
+    expect([checks.hash === revision.hash, checks.errors.length, checks.notRun.length, checks.warnings.length]).toEqual([true, 1, 1, 1]);
   });
 });
 
@@ -303,17 +318,19 @@ describe("webcheck's actions on a phone", () => {
     expect(phone.requestAllowed(undefined, "POST", peek.path, '{"peek":true}')).toBe(false);
   });
 
-  it("opens every action but the one to copy, each at a place of the run, and only previews may be sent", () => {
+  it("opens every action but the one to copy and the one no link leads to, each at a place of the run, and only previews may be sent", () => {
     const places = phone.PHONE_PLACES.map((p) => p.path);
     const sends: Record<string, unknown> = {};
+    const without: string[] = [];
     for (const [kind, action] of Object.entries(phone.PHONE_ACTIONS)) {
       if ("none" in action) {
-        expect(kind).toBe("session-attach");
+        without.push(kind);
         continue;
       }
       expect(places, kind).toContain(action.place);
       if (action.sends !== undefined) sends[kind] = [action.sends.path, Object.keys(action.sends.body), action.sends.body.peek ?? action.sends.body.dryRun];
     }
+    expect(without.sort()).toEqual(["draft-return", "session-attach"]);
     expect(sends).toEqual({
       "session-choose": ["/api/sessions/peek", ["session", "lines"], undefined],
       "session-peek": ["/api/sessions/peek", ["session", "lines"], undefined],
