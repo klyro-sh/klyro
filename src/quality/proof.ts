@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { lstat, readdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { isEntryFile } from "../changelog.js";
@@ -9,7 +9,7 @@ import { safeText } from "../text.js";
 import { JOURNAL_NAME } from "./journal.js";
 import { defuseMarkers, inline, isTestPath, sha } from "./report.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
-import { type ProveQueue, takeTurn, type Turn, TURN_ENV, TURN_HELD, waitForLoad, type WaitIo } from "./prove-queue.js";
+import { loadIsHigh, type LoadWait, type ProveQueue, takeTurn, type Turn, TURN_ENV, TURN_HELD, waitForLoad, type WaitIo } from "./prove-queue.js";
 
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
@@ -19,7 +19,9 @@ import { type ProveQueue, takeTurn, type Turn, TURN_ENV, TURN_HELD, waitForLoad,
  * the worker's own worktree, inside its sandbox, and puts every file back
  * however it ends: a journal in the worktree's git folder lets the next run
  * undo a run that was killed. Before its runs it waits for its turn on the
- * machine and for a calmer load (prove-queue.ts).
+ * machine and for a calmer load (prove-queue.ts). A run that times out on a busy
+ * machine says nothing: at the head it is started once more, and without the
+ * change the proof ends with COULD_NOT_PROVE and no result.
  */
 
 export const PROOF_SETTINGS = ".klyro/proof.json";
@@ -30,6 +32,8 @@ const TAIL_BYTES = 64 * 1024;
 const TAIL_LINES = 40;
 /** How long a stopped command's group has after SIGTERM before SIGKILL. */
 export const KILL_GRACE_MS = 5_000;
+/** The exit code of a proof that a busy machine kept from giving a result (EX_TEMPFAIL). */
+export const COULD_NOT_PROVE = 75;
 const BASE_REF = /^origin\/[A-Za-z0-9._/-]+$/;
 
 // ---------------------------------------------------------------- settings
@@ -638,14 +642,23 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   });
   try {
     await writeJournal(journalFile, state);
-    const io: WaitIo = { say, interrupted: () => interrupted !== undefined };
+    /** The last load average read above the limit: every run that `busy` marks has one before its end. */
+    let high = { load: 0, cores: 0 };
+    const io: WaitIo = {
+      say,
+      interrupted: () => interrupted !== undefined,
+      above: (load, cores) => {
+        high = { load, cores };
+      },
+    };
     /** Ends a run a signal stopped while it waited: nothing is reverted then, so no file is touched. */
     const finishWait = async (signal: NodeJS.Signals): Promise<ProveEnd> => {
       await unlink(journalFile).catch(() => undefined);
       say(`Interrupted by ${signal} while waiting; nothing was reverted.`);
       return { code: EXIT_ON[signal] ?? 1 };
     };
-    const runOnce = async (): Promise<{ run: GroupRun; rec: RunRecord }> => {
+    /** Runs the test command; `busy` says that it timed out on a busy machine, by the wait before it or the load at its end. */
+    const runOnce = async (waited: LoadWait): Promise<{ run: GroupRun; rec: RunRecord; busy: boolean }> => {
       const started = clock.now();
       const handle = runGroup({ spawn: deps.spawn ?? nodeSpawn, after: deps.after ?? realAfter, kill, command, cwd: top, env: { ...deps.env, [TURN_ENV]: TURN_HELD }, timeoutMs });
       active = handle;
@@ -653,9 +666,10 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       if (interrupted !== undefined) handle.stop();
       const run = await handle.done;
       active = undefined;
+      const highAtEnd = run.timedOut && queue !== undefined && loadIsHigh(queue, io);
       // The group is gone: a recovery must not kill its id once the system gives it to another group.
       if (handle.pgid !== undefined) await writeJournal(journalFile, state);
-      return { run, rec: { code: run.code, timedOut: run.timedOut, seconds: Math.round((clock.now() - started) / 1000) } };
+      return { run, rec: { code: run.code, timedOut: run.timedOut, seconds: Math.round((clock.now() - started) / 1000) }, busy: run.timedOut && (waited === "busy" || highAtEnd) };
     };
     const finishInterrupted = async (signal: NodeJS.Signals): Promise<ProveEnd> => {
       const restored = await restoreFiles(git, top, head, record.reverted);
@@ -668,11 +682,22 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       return { code: EXIT_ON[signal] ?? 1 };
     };
 
+    /** Ends a proof whose run timed out on a busy machine: no result, and none an earlier proof left. The worktree is the head's by now. */
+    const couldNotProve = async (where: string, output: string): Promise<ProveEnd> => {
+      await unlink(journalFile).catch(() => undefined);
+      await rm(outFile, { force: true });
+      say(`Could not prove now: ${shown(command)} timed out ${where} while the machine was busy (load average ${high.load.toFixed(2)} on ${high.cores} cores). This says nothing about the change; run klyro prove again later.`);
+      printTail(say, output);
+      return { code: COULD_NOT_PROVE };
+    };
+
+    // Without a queue the load is not read, so no run counts as one on a busy machine.
+    let waited: LoadWait = "unknown";
     if (queue !== undefined) {
       turn = await takeTurn(queue, io);
-      await waitForLoad(queue, io);
+      waited = await waitForLoad(queue, io);
       if (interrupted !== undefined) return await finishWait(interrupted);
-      const moved = await changedWhileWaiting(git, head);
+      const moved = await changedWhileWaiting(git, head, "normal");
       if (interrupted !== undefined) return await finishWait(interrupted);
       if (moved !== undefined) {
         await unlink(journalFile).catch(() => undefined);
@@ -681,8 +706,23 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     }
 
     // The head run.
-    const first = await runOnce();
+    let first = await runOnce(waited);
     if (interrupted !== undefined) return await finishInterrupted(interrupted);
+    if (first.busy && queue !== undefined) {
+      say("Timed out while the machine was busy; running it once more when the load has fallen.");
+      waited = await waitForLoad(queue, io);
+      if (interrupted !== undefined) return await finishWait(interrupted);
+      const moved = await changedWhileWaiting(git, head, "no");
+      if (interrupted !== undefined) return await finishWait(interrupted);
+      if (moved !== undefined) {
+        await unlink(journalFile).catch(() => undefined);
+        throw new Error(`${moved} since the head run that timed out, so it was not run again; check the worktree with \`git status\`, then run klyro prove again`);
+      }
+      first = await runOnce(waited);
+      if (interrupted !== undefined) return await finishInterrupted(interrupted);
+      // Only the wait counts here: a change that hangs may load the machine itself, and must not hide behind that.
+      if (first.run.timedOut && waited !== "calm") return await couldNotProve("at the head", first.run.output);
+    }
     const runs: { head?: RunRecord; reverted?: RunRecord } = { head: first.rec };
     const headFailed = async (reason: string, output: string | undefined): Promise<ProveEnd> => {
       await unlink(journalFile).catch(() => undefined);
@@ -694,7 +734,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     if (first.run.code !== 0) return await headFailed(`\`${shown(command)}\` fails at the head`, first.run.output);
     if (queue !== undefined) {
       // Before the checks below, so nothing waits between them and the revert.
-      await waitForLoad(queue, io);
+      waited = await waitForLoad(queue, io);
       if (interrupted !== undefined) return await finishWait(interrupted);
     }
     const changed = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
@@ -725,7 +765,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     if (interrupted !== undefined) return await finishInterrupted(interrupted);
 
     // The reverted run.
-    const second = await runOnce();
+    const second = await runOnce(waited);
     if (interrupted !== undefined) return await finishInterrupted(interrupted);
     runs.reverted = second.rec;
 
@@ -746,6 +786,8 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     const made = statusPaths(untracked.stdout);
     if (made.length > 0) say(`The test command left untracked files, kept in place: ${list(made)}.`);
 
+    // Never run again: the stopped run can have left files half written.
+    if (second.busy) return await couldNotProve("without the change", second.run.output);
     const outcome = outcomeOf(runs);
     if (outcome === "proved") {
       const n = record.reverted.length;
@@ -762,12 +804,12 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   }
 }
 
-/** What changed in the worktree since `prove` checked it at `head`, or undefined. */
-async function changedWhileWaiting(git: Git, head: string): Promise<string | undefined> {
+/** What changed in the worktree since `prove` checked it at `head`, or undefined. With `no`, untracked files are left out. */
+async function changedWhileWaiting(git: Git, head: string, untracked: "normal" | "no"): Promise<string | undefined> {
   const now = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
   if (now.code !== 0) return `HEAD stopped resolving (${safeText(now.stderr.trim())})`;
   if (now.stdout.trim() !== head) return `HEAD moved from ${head.slice(0, 7)} to ${now.stdout.trim().slice(0, 7)}`;
-  const status = await git(["status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"]);
+  const status = await git(["status", "--porcelain", "-z", `--untracked-files=${untracked}`, "--ignore-submodules=dirty"]);
   if (status.code !== 0) return `git status started to fail (${safeText(status.stderr.trim())})`;
   return status.stdout === "" ? undefined : `the worktree changed (${list(statusPaths(status.stdout))})`;
 }

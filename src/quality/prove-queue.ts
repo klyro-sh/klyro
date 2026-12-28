@@ -77,6 +77,8 @@ export function realProveQueue(): ProveQueue {
 export interface WaitIo {
   readonly say: (line: string) => void;
   readonly interrupted: () => boolean;
+  /** Told each load average read above the limit, and the number of cores. */
+  readonly above?: (load: number, cores: number) => void;
 }
 
 /** The machine's turn, held until `release`, which never throws. */
@@ -486,20 +488,34 @@ function reading(read: () => number | undefined): number | undefined {
   }
 }
 
-/** Waits while the 1-minute load average is above the limit, up to LOAD_WAIT_MS or a signal. */
-export async function waitForLoad(queue: ProveQueue, io: WaitIo): Promise<void> {
+/** What a wait for the load ended with: at or below the limit, given up while above it, or no load or cores to read. */
+export type LoadWait = "calm" | "busy" | "unknown";
+
+/** Whether the 1-minute load average is above the limit now; one that cannot be read is not. */
+export function loadIsHigh(queue: ProveQueue, io: WaitIo): boolean {
+  const cores = reading(queue.cores);
+  const load = reading(queue.load);
+  if (cores === undefined || load === undefined || load <= LOAD_PER_CORE * cores) return false;
+  io.above?.(load, cores);
+  return true;
+}
+
+/** Waits while the 1-minute load average is above the limit, up to LOAD_WAIT_MS or a signal, after which what it gives means nothing. */
+export async function waitForLoad(queue: ProveQueue, io: WaitIo): Promise<LoadWait> {
   const { clock } = queue;
   const cores = reading(queue.cores);
-  if (cores === undefined) return;
+  if (cores === undefined) return "unknown";
   const limit = LOAD_PER_CORE * cores;
   const deadline = clock.now() + LOAD_WAIT_MS;
   let told = false;
   while (!io.interrupted()) {
     const load = reading(queue.load);
-    if (load === undefined || load <= limit) return;
+    if (load === undefined) return "unknown";
+    if (load <= limit) return "calm";
+    io.above?.(load, cores);
     if (clock.now() >= deadline) {
       io.say(`The load average is still ${load.toFixed(2)} after ${LOAD_WAIT_MS / 60_000} minutes; going on.`);
-      return;
+      return "busy";
     }
     if (!told) {
       io.say(`The machine is busy: the load average is ${load.toFixed(2)}, above ${limit.toFixed(2)} (${LOAD_PER_CORE} for each of ${cores} cores). Waiting up to ${LOAD_WAIT_MS / 60_000} minutes for it to fall.`);
@@ -507,4 +523,5 @@ export async function waitForLoad(queue: ProveQueue, io: WaitIo): Promise<void> 
     }
     await clock.sleep(POLL_MS);
   }
+  return "unknown";
 }

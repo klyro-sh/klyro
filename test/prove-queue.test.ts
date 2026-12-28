@@ -8,8 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { After, Clock } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
-import { JOURNAL_NAME, KILL_GRACE_MS, type OnSignals, prove, type ProveDeps } from "../src/quality/proof.js";
-import { HEARTBEAT_MS, judgeLock, LOAD_WAIT_MS, POLL_MS, type ProveQueue, realProveQueue, removeStale, STALE_MS, takeTurn, teller, type Turn, TURN_ENV, TURN_FILE, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
+import { COULD_NOT_PROVE, JOURNAL_NAME, KILL_GRACE_MS, type OnSignals, prove, type ProveDeps } from "../src/quality/proof.js";
+import { HEARTBEAT_MS, judgeLock, LOAD_WAIT_MS, POLL_MS, type ProveQueue, realProveQueue, removeStale, STALE_MS, takeTurn, teller, type Turn, TURN_ENV, TURN_FILE, TURN_HELD, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
 /** The 1-minute load average the machine's own queue reads, or undefined for the real one. */
@@ -17,6 +17,14 @@ const machine = vi.hoisted(() => ({ load: undefined as number | undefined }));
 vi.mock("node:os", async (importOriginal) => {
   const os = await importOriginal<typeof import("node:os")>();
   return { ...os, loadavg: () => (machine.load === undefined ? os.loadavg() : [machine.load, machine.load, machine.load]) };
+});
+
+/** What the real timer does instead, for a proof the command starts, or undefined for the real one. */
+const timer = vi.hoisted(() => ({ after: undefined as After | undefined }));
+vi.mock("../src/clock.js", async (importOriginal) => {
+  const clock = await importOriginal<typeof import("../src/clock.js")>();
+  const realAfter: After = (ms, fn) => (timer.after ?? clock.realAfter)(ms, fn);
+  return { ...clock, realAfter };
 });
 
 /** The error the next link back fails with, or undefined for the real link, and what runs right before a file is made or moved. */
@@ -66,14 +74,23 @@ async function git(dir: string, ...args: string[]): Promise<string> {
  * Records each run in $LOG (what src/a.txt held, the turn variable, whether $LOCK was there), then does what
  * $DO asks, and passes only with the PR's src/a.txt.
  */
-const CHECK = `import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+const CHECK = `import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 const a = readFileSync("src/a.txt", "utf8").trim();
 appendFileSync(process.env.LOG, JSON.stringify({ a, turn: process.env.KLYRO_PROVE_TURN, lock: existsSync(process.env.LOCK), at: Date.now() }) + "\\n");
 if (process.env.DO === "delete-queue" && a === "old") rmSync(process.env.QUEUE, { recursive: true });
 if (process.env.DO === "head-fails") process.exit(1);
 if (process.env.DO === "always-passes") process.exit(0);
-if (process.env.DO === "hang") setInterval(() => {}, 1000);
-else process.exit(a === "new" ? 0 : 1);
+if (process.env.DO === "edit") appendFileSync("check.mjs", "// edited\\n");
+if (process.env.DO === "litter") appendFileSync("litter.txt", "x");
+if (process.env.DO === "block") {
+  rmSync("src/a.txt");
+  mkdirSync("src/a.txt");
+  appendFileSync("src/a.txt/in-the-way", "x");
+}
+if (["hang", "edit", "litter", "block"].includes(process.env.DO)) {
+  console.log("hanging");
+  setInterval(() => {}, 1000);
+} else process.exit(a === "new" ? 0 : 1);
 `;
 
 /** A repo with origin/main and a PR branch that a proof proves. `gone.gen` is ignored, tracked at the base and deleted by the PR. */
@@ -1214,10 +1231,21 @@ describe("the load", () => {
     };
     const clock = new FakeClock();
     const s = setup({ clock });
-    for (const bad of [() => 0, () => Number.NaN, () => undefined, () => Infinity, boom]) await waitForLoad({ ...s.queue, load: bad }, io(s));
-    for (const bad of [() => 0, () => Number.NaN, boom]) await waitForLoad({ ...s.queue, load: () => 99, cores: bad }, io(s));
+    for (const bad of [() => 0, () => Number.NaN, () => undefined, () => Infinity, boom]) expect(await waitForLoad({ ...s.queue, load: bad }, io(s))).toBe("unknown");
+    for (const bad of [() => 0, () => Number.NaN, boom]) expect(await waitForLoad({ ...s.queue, load: () => 99, cores: bad }, io(s))).toBe("unknown");
     expect(clock.sleeps).toEqual([]);
     expect(s.lines).toEqual([]);
+  });
+
+  it("says whether its wait ended calm, gave up or lost the load", async () => {
+    const wait = (...loads: (number | undefined)[]) => {
+      const s = setup({ queue: { load: () => (loads.length > 1 ? loads.shift() : loads[0]) } });
+      return waitForLoad(s.queue, io(s));
+    };
+    expect(await wait(12)).toBe("calm");
+    expect(await wait(28, 12)).toBe("calm");
+    expect(await wait(12.01)).toBe("busy");
+    expect(await wait(28, undefined)).toBe("unknown");
   });
 
   it("goes on after 10 minutes of load, and counts no wait in the seconds or the timeout", async () => {
@@ -1258,6 +1286,255 @@ describe("the load", () => {
     expect(await s.runs()).toHaveLength(1);
     expect(await readFile(join(repo, "src/gone.gen"), "utf8")).toBe("made while waiting\n");
     await unlink(join(repo, "src/gone.gen"));
+    await expectClean(s);
+  });
+});
+
+describe("a run that times out on a busy machine", () => {
+  const AGAIN = "Timed out while the machine was busy; running it once more when the load has fallen.";
+  const couldNot = (where: string, load = "28.00") =>
+    `Could not prove now: node check.mjs timed out ${where} while the machine was busy (load average ${load} on 10 cores). This says nothing about the change; run klyro prove again later.`;
+  const HEAD_TIMED_OUT = "Head failed: `node check.mjs` timed out at the head after 10 min";
+  type Load = number | undefined;
+  interface Run {
+    /** The load while the wait before this run reads it. */
+    readonly wait: Load;
+    /** The load once the run ended; that of the wait when left out. */
+    readonly end?: Load;
+    /** What the test command does; it hangs until its timeout by default. */
+    readonly does?: "hang" | "check" | "head-fails" | "edit" | "litter" | "block";
+  }
+
+  /**
+   * A proof whose runs go as listed. The timer of a run that hangs fires once the run has logged its
+   * start, so what it does to the worktree is done by then. `poll` runs at each poll of a wait.
+   */
+  function busy(runs: readonly Run[], over: { deps?: Partial<ProveDeps>; env?: NodeJS.ProcessEnv; poll?: () => void } = {}) {
+    let at = 0;
+    let running = false;
+    let reads = 0;
+    let fire: (() => void) | undefined;
+    const does = (i: number) => runs[i]?.does ?? "hang";
+    const clock = new SteppedClock(() => over.poll?.());
+    const s: Setup = setup({
+      clock,
+      ...(over.env !== undefined ? { env: over.env } : {}),
+      queue: {
+        load: () => {
+          reads += 1;
+          const now = runs[running ? at - 1 : at];
+          if (!running) return now?.wait;
+          // Read once right after a run that timed out; the wait for the next one comes after it.
+          running = false;
+          return now !== undefined && "end" in now ? now.end : now?.wait;
+        },
+      },
+      deps: {
+        spawn: ((program: string, args: string[], options: object) => {
+          const what = does(at);
+          at += 1;
+          running = what !== "check" && what !== "head-fails";
+          const child = spawn(program, args, { ...options, env: { ...(options as { env: NodeJS.ProcessEnv }).env, DO: what } });
+          child.stdout?.once("data", () => fire?.());
+          return child;
+        }) as unknown as NonNullable<ProveDeps["spawn"]>,
+        after: (ms, fn) => {
+          if (ms !== KILL_GRACE_MS) fire = running ? fn : undefined;
+          return () => undefined;
+        },
+        ...over.deps,
+      },
+    });
+    return { s, clock, reads: () => reads };
+  }
+
+  const left = async (s: Setup) => {
+    await writeFile(s.out, "an earlier proof\n");
+  };
+
+  it("runs the head once more when the load fell, and only that run counts", async () => {
+    const { s, clock } = busy([{ wait: 28, end: 28 }, { wait: 8, does: "check" }, { wait: 8, does: "check" }]);
+    const end = await run(s);
+    expect(end.code).toBe(0);
+    expect(clock.sleeps).toHaveLength(LOAD_WAIT_MS / POLL_MS);
+    expect(s.lines).toContain(AGAIN);
+    expect(s.lines.at(-1)).toMatch(/^Proved: /);
+    expect(end.result?.runs).toMatchObject({ head: { code: 0, timedOut: false }, reverted: { code: 1, timedOut: false } });
+    expect(JSON.parse(await readFile(s.out, "utf8"))).toEqual(end.result);
+    // One turn for all three.
+    expect(await s.runs()).toMatchObject([{ a: "new", lock: true }, { a: "new", lock: true }, { a: "old", lock: true }]);
+    await expectClean(s);
+  });
+
+  it("runs the head once more after a calm start that ended busy, and after a first wait that could not read the load", async () => {
+    for (const wait of [8, undefined]) {
+      const { s } = busy([{ wait, end: 28 }, { wait: 8, does: "check" }, { wait: 8, does: "check" }]);
+      expect((await run(s)).code, String(wait)).toBe(0);
+      expect(s.lines[0], String(wait)).toBe(AGAIN);
+      expect(await s.runs()).toHaveLength(3);
+    }
+  });
+
+  it("runs the head once more after a wait that gave up, though the load is low at the end", async () => {
+    const { s } = busy([{ wait: 28, end: 8 }, { wait: 8, does: "check" }, { wait: 8, does: "check" }]);
+    expect((await run(s)).code).toBe(0);
+    expect(s.lines).toContain(AGAIN);
+    expect(await s.runs()).toHaveLength(3);
+  });
+
+  it("is a failed head when the second run fails, or times out after a calm wait, whatever the load at its end", async () => {
+    const cases: [Run, string][] = [
+      [{ wait: 8, does: "head-fails" }, "Head failed: `node check.mjs` fails at the head"],
+      [{ wait: 8 }, HEAD_TIMED_OUT],
+      [{ wait: 8, end: 28 }, HEAD_TIMED_OUT],
+    ];
+    for (const [second, line] of cases) {
+      const { s } = busy([{ wait: 8, end: 28 }, second]);
+      const end = await run(s);
+      expect(end.code, line).toBe(1);
+      expect(s.lines, line).toContain(line);
+      expect(end.result, line).toMatchObject({ outcome: "head-failed", runs: { head: { timedOut: second.does === undefined } } });
+      expect(JSON.parse(await readFile(s.out, "utf8")), line).toEqual(end.result);
+      expect(await s.runs(), line).toHaveLength(2);
+      await expectClean(s);
+    }
+  });
+
+  it("could not prove when the second run times out after a wait that gave up or could not read the load", async () => {
+    const seconds: Run[] = [{ wait: 28 }, { wait: 28, end: 8 }, { wait: undefined }];
+    for (const second of seconds) {
+      const { s } = busy([{ wait: 8, end: 28 }, second]);
+      await left(s);
+      expect(await run(s)).toEqual({ code: COULD_NOT_PROVE });
+      expect(s.lines).toContain(couldNot("at the head"));
+      expect(s.lines.at(-1)).toBe("  hanging");
+      expect(await present(s.out)).toBe(false);
+      expect(await s.runs()).toHaveLength(2);
+      await expectClean(s);
+    }
+    expect(COULD_NOT_PROVE).toBe(75);
+  });
+
+  it("names the last load it read above the limit", async () => {
+    const { s } = busy([{ wait: 40, end: 31.257 }, { wait: undefined }]);
+    expect((await run(s)).code).toBe(COULD_NOT_PROVE);
+    expect(s.lines).toContain(couldNot("at the head", "31.26"));
+  });
+
+  it("ends the command with exit 75 and no result", async () => {
+    const loads = [8, 28];
+    const s = setup({ env: { DO: "hang" }, queue: { load: () => loads.shift() } });
+    await left(s);
+    const before = process.exitCode;
+    let output = "";
+    try {
+      timer.after = (ms, fn) => {
+        if (ms !== KILL_GRACE_MS) setImmediate(fn);
+        return () => undefined;
+      };
+      const program = buildProgram({
+        env: s.deps.env as Record<string, string>,
+        paths: await tempPaths(),
+        run: runProcess,
+        out: (text) => (output += text),
+        fail: () => expect.unreachable("exit 1 would say that the change failed"),
+        interactive: async () => 0,
+        clock: new FakeClock(),
+        proveQueue: s.queue,
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "prove", "--dir", repo, "--base", "origin/main", "--out", s.out]);
+      expect(process.exitCode).toBe(75);
+    } finally {
+      timer.after = undefined;
+      process.exitCode = before;
+    }
+    expect(output).toContain(couldNot("at the head"));
+    expect(await present(s.out)).toBe(false);
+    await expectClean(s);
+  });
+
+  it("counts a timeout at once on a calm machine, without a load to read, and inside another proof", async () => {
+    const cases: [Run, NodeJS.ProcessEnv][] = [
+      [{ wait: 8 }, {}],
+      [{ wait: undefined }, {}],
+      [{ wait: 28 }, { [TURN_ENV]: TURN_HELD }],
+    ];
+    for (const [first, env] of cases) {
+      const { s, reads } = busy([first], { env });
+      expect((await run(s)).code).toBe(1);
+      expect(s.lines).toContain(HEAD_TIMED_OUT);
+      expect(s.lines).not.toContain(AGAIN);
+      expect(await s.runs()).toHaveLength(1);
+      if (TURN_ENV in env) expect(reads()).toBe(0);
+      await expectClean(s);
+    }
+  });
+
+  it("counts a head run that fails with an exit code at once, whatever the load", async () => {
+    const { s } = busy([{ wait: 28, does: "head-fails" }]);
+    expect((await run(s)).code).toBe(1);
+    expect(s.lines).toContain("Head failed: `node check.mjs` fails at the head");
+    expect(await s.runs()).toHaveLength(1);
+    await expectClean(s);
+  });
+
+  it("does not run the head again over a tracked file that it changed, or a HEAD that moved", async () => {
+    const { s } = busy([{ wait: 8, end: 28, does: "edit" }, { wait: 8 }]);
+    await expect(run(s)).rejects.toThrow("the worktree changed (check.mjs) since the head run that timed out, so it was not run again");
+    expect(await s.runs()).toHaveLength(1);
+    expect(await present(s.out)).toBe(false);
+    await git(repo, "checkout", "-q", "--", "check.mjs");
+    await expectClean(s);
+
+    let moved: Promise<unknown> | undefined;
+    const other = busy([{ wait: 8, end: 28 }, { wait: 28 }], { poll: () => (moved ??= git(repo, "commit", "-q", "--allow-empty", "-m", "moved")) });
+    await expect(run(other.s)).rejects.toThrow(/^HEAD moved from [0-9a-f]{7} to [0-9a-f]{7} since the head run/);
+    expect(await other.s.runs()).toHaveLength(1);
+    await expectClean(other.s);
+  });
+
+  it("runs the head again beside an untracked file that it left", async () => {
+    const { s } = busy([{ wait: 8, end: 28, does: "litter" }, { wait: 8, does: "check" }, { wait: 8, does: "check" }]);
+    expect((await run(s)).code).toBe(0);
+    expect(await s.runs()).toHaveLength(3);
+    await unlink(join(repo, "litter.txt"));
+    await expectClean(s);
+  });
+
+  it("takes no timeout without the change as proof on a busy machine, and never runs it again", async () => {
+    const seconds: Run[] = [{ wait: 8, end: 28 }, { wait: 28, end: 8 }];
+    for (const second of seconds) {
+      const { s } = busy([{ wait: 8, does: "check" }, second]);
+      await left(s);
+      expect(await run(s)).toEqual({ code: COULD_NOT_PROVE });
+      expect(s.lines).toContain(couldNot("without the change"));
+      expect(s.lines.at(-1)).toBe("  hanging");
+      expect(await present(s.out)).toBe(false);
+      expect((await s.runs()).map((r) => r.a)).toEqual(["new", "old"]);
+      await expectClean(s);
+    }
+    const calm = busy([{ wait: 8, does: "check" }, { wait: 8 }]);
+    expect((await run(calm.s)).code).toBe(0);
+    expect(calm.s.lines.at(-1)).toMatch(/^Proved: .* \(timed out without the change\)$/);
+  });
+
+  it("keeps the journal and exits 1 when the files cannot be put back after a timeout without the change", async () => {
+    const { s } = busy([{ wait: 8, does: "check" }, { wait: 8, end: 28, does: "block" }]);
+    expect((await run(s)).code).toBe(1);
+    expect(s.lines.at(-1)).toContain("The worktree could not be restored after the runs");
+    expect(s.lines.join("\n")).not.toContain("Could not prove now");
+    expect(await present(journal())).toBe(true);
+    expect(await present(s.lock)).toBe(false);
+  });
+
+  it("ends on a signal during the wait before the second head run", async () => {
+    const { signals, send } = signaller();
+    const { s, clock } = busy([{ wait: 8, end: 28 }, { wait: 28 }], { deps: { signals }, poll: () => send("SIGTERM") });
+    expect((await run(s)).code).toBe(143);
+    expect(clock.sleeps).toHaveLength(1);
+    expect(s.lines.at(-1)).toBe("Interrupted by SIGTERM while waiting; nothing was reverted.");
+    expect(await s.runs()).toHaveLength(1);
     await expectClean(s);
   });
 });
