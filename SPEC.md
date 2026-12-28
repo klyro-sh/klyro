@@ -72,7 +72,7 @@ A Linear ticket's worktree is at `<owner>/<repo>/<workspace>/<ID>` and its branc
 
 **Display-only reads.** One read the web app makes to show details is GitHub's own and not part of the code host or tracker interface: a shipped item's details (`src/github/shipped-details.ts`). Nothing in the pipeline decides by it, and the page works without what it adds. A second code host or tracker leaves those fields out until it has a read of its own.
 
-**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, Linear, GitHub, Claude Code, Codex CLI, local Pi and SOPS with age until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as OpenCode.
+**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, Linear, GitHub, Claude Code, Codex CLI, local Pi and SOPS with age until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Gemini.
 
 ### Tracker
 
