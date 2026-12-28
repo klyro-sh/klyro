@@ -770,7 +770,7 @@ export function actionHandlers(actions: PortalActions | undefined, none: RouteHa
 
 /** The handlers of the draft routes. `signer` is the page's own. */
 function draftHandlers(drafts: DraftsService | undefined, none: RouteHandler, signer: Signer): Handlers {
-  if (drafts === undefined) return Object.fromEntries(["getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn"].map((id) => [id, none]));
+  if (drafts === undefined) return Object.fromEntries(API_ROUTES.filter((route) => /^\/drafts(\/|$)/.test(route.path)).map((route) => [route.id, none]));
   return {
     getDraft: async ({ params }) => drafts.view(params.id ?? ""),
     getDraftChecks: async ({ params }) => drafts.checks(params.id ?? ""),
