@@ -6,6 +6,8 @@ import type { Clock } from "../clock.js";
 import { canonicalJson } from "../decisions/model.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import { parseTicketRef } from "../refs.js";
+import { issueTexts } from "./issue-text.js";
 import {
   approvalSchema,
   authorSchema,
@@ -18,16 +20,23 @@ import {
   type DraftAuthor,
   type DraftContent,
   type DraftEntry,
+  type DraftPublishing,
   type DraftRevision,
   draftSchema,
   type DraftState,
   MAX_REVISIONS,
+  openedIssueSchema,
+  opensIssue,
+  type PublishedStep,
+  publishTargetSchema,
   reasonSchema,
   revisionHash,
   revisionSchema,
   schemaProblems,
+  stepKind,
   summarySchema,
 } from "./model.js";
+import { type PublishStep, publishSteps } from "./publish-steps.js";
 
 /** A change or a read of a draft that Klyro refuses. No message repeats what a draft holds. */
 export class DraftError extends Error {
@@ -105,6 +114,10 @@ export interface DraftList {
 const inputSchema = z.strictObject({ author: authorSchema, summary: summarySchema });
 const bySchema = z.strictObject({ by: authorSchema });
 const sendBackSchema = z.strictObject({ by: authorSchema, hash: z.string(), reason: reasonSchema });
+const beginSchema = z.strictObject({ hash: z.string(), target: publishTargetSchema });
+const startSchema = z.strictObject({ step: z.string(), bodyHash: z.string().regex(/^[0-9a-f]{64}$/, "must be a sha256 in lowercase hex").exactOptional() });
+const finishSchema = z.strictObject({ step: z.string(), issue: openedIssueSchema.exactOptional() });
+const stepSchema = z.strictObject({ step: z.string() });
 const versionSchema = z.looseObject({ version: z.number() });
 
 /**
@@ -119,10 +132,17 @@ const versionSchema = z.looseObject({ version: z.number() });
  * checks the owner's signature first. `sendBack` takes the caller's word that
  * the owner asks, as `abandon` does; `DraftsService` in `service.ts` calls it.
  *
+ * The move to `published` is `publish`, once every step of publishing is on
+ * record as done. The record is written by `beginPublishing`, `startStep`,
+ * `finishStep`, `stepUnconfirmed` and `stepRefused`, for the run of
+ * klyro-sh/klyro#1015; only tests call them so far. The store takes the
+ * caller's word for what the tracker answered, and reads the steps themselves
+ * from the approved revision, so none is skipped. It does not verify the
+ * approval's signature: the caller asks `approvalStanding` before each step.
+ *
  * Every write takes the lock file in `<state>/drafts/`: the live feed watches
  * that folder alone (`feedWatch` in `src/context.ts`), so a new write keeps to
- * the lock too. The store has no move to `published`: it comes with
- * the checks that guard it.
+ * the lock too.
  */
 export class DraftStore {
   private readonly dir: string;
@@ -156,6 +176,7 @@ export class DraftStore {
     return this.locked(async () => {
       const draft = await this.get(id);
       if (draft.state !== "draft" && !canMove(draft.state, "draft")) throw new DraftError(`draft ${id} is ${draft.state} and takes no new revision`);
+      if (hasSteps(draft)) throw new DraftError(`publishing draft ${id} has begun, so it takes no new revision`);
       const newest = newestOf(draft);
       if (base !== newest.number) throw new DraftError(`the newest revision of draft ${id} is ${newest.number}, not the one this change was made on; read it again and make the change on that one`);
       const current = await this.readRevision(draft, newest);
@@ -163,7 +184,9 @@ export class DraftStore {
       if (newest.number >= MAX_REVISIONS) throw new DraftError(`draft ${id} has ${MAX_REVISIONS} revisions, the most Klyro keeps; abandon it and start a new one`);
       const at = this.time();
       const state = draft.state === "draft" ? {} : ({ state: "draft", stateAt: at, stateBy: author } as const);
-      return this.append({ ...draft, ...state }, { author, summary, content: checked, at });
+      // A record with no step stands for a run that opened nothing, on the revision before this one.
+      const { publishing: _publishing, ...rest } = draft;
+      return this.append({ ...rest, ...state }, { author, summary, content: checked, at });
     });
   }
 
@@ -175,6 +198,9 @@ export class DraftStore {
     return this.locked(async () => {
       const draft = await this.get(id);
       if (!canMove(draft.state, "abandoned")) throw new DraftError(`draft ${id} is ${draft.state} and cannot be abandoned`);
+      if (draft.publishing?.steps.some(({ name, doneAt }) => name === "register" && doneAt !== undefined)) {
+        throw new DraftError(`the track of draft ${id} is registered already, so the draft cannot be abandoned; run publishing again, which has only its last steps left`);
+      }
       const next: Draft = { ...draft, state: "abandoned", stateAt: this.time(), stateBy: by };
       await this.write(this.draftFile(id), next);
       return next;
@@ -237,7 +263,97 @@ export class DraftStore {
     });
   }
 
-  /** What `draft.json` holds: a draft's state, its list of revisions, and the owner's approvals and returns. */
+  /**
+   * Starts the record of publishing for the revision with this hash, which must
+   * be the newest and the one approved last. A record with no step in it is
+   * replaced: the run that made it opened nothing.
+   */
+  async beginPublishing(id: string, input: z.input<typeof beginSchema>): Promise<Draft> {
+    const { hash, target } = checkFor(id, beginSchema, input);
+    return this.locked(async () => {
+      const draft = await this.get(id);
+      if (draft.state !== "approved") throw new DraftError(`draft ${id} is ${draft.state}, and only an approved one is published`);
+      if (hasSteps(draft)) throw new DraftError(`publishing draft ${id} has begun already; go on with its next step`);
+      const revision = await this.readRevision(draft, newestOf(draft));
+      if (revision.hash !== hash) throw new DraftError(`that is not the newest revision of draft ${id}, which is ${revision.number}`);
+      if (draft.approvals.at(-1)?.hash !== hash) throw new DraftError(`the last approval of draft ${id} is not for that revision; approve it first`);
+      const repository = revision.content.repositories.find((name) => name.toLowerCase() === target.repository.toLowerCase());
+      if (repository === undefined) throw new DraftError(`the parent issue of draft ${id} must be in one of the repositories the draft changes`);
+      stepsOf(revision);
+      return this.record(draft, { revision: revision.number, hash, at: this.time(), target: { ...target, repository }, steps: [] });
+    });
+  }
+
+  /**
+   * Records an attempt at a step, before its request is sent. Only the first
+   * step that is not done may start; one begun before counts one more attempt.
+   * A step that opens an issue names the hash of the body it sends, the same
+   * at each attempt.
+   */
+  async startStep(id: string, input: z.input<typeof startSchema>): Promise<Draft> {
+    const { step: name, bodyHash } = checkFor(id, startSchema, input);
+    return this.locked(async () => {
+      const { draft, publishing, revision, steps } = await this.publishing(id, ["approved"]);
+      const done = publishing.steps.filter(({ doneAt }) => doneAt !== undefined);
+      const next = steps[done.length];
+      if (next === undefined) throw new DraftError(`every step of publishing draft ${id} is done`);
+      if (next.name !== name) throw new DraftError(`that is not the next step of publishing draft ${id}, which is number ${done.length + 1} of ${steps.length}`);
+      if ((bodyHash !== undefined) !== opensIssue(next.kind)) throw new DraftError(`a step of publishing draft ${id} names the hash of a body exactly when it opens an issue`);
+      const at = this.time();
+      const begun = publishing.steps[done.length];
+      if (begun !== undefined) {
+        if (begun.bodyHash !== bodyHash) throw new DraftError(`the body of this issue of draft ${id} is not the one Klyro sent before`);
+        const { unconfirmedAt: _unconfirmedAt, ...kept } = begun;
+        return this.record(draft, { ...publishing, steps: [...done, { ...kept, attemptedAt: at, attempts: begun.attempts + 1 }] });
+      }
+      const sectionHash = next.kind === "ticket" ? issueTexts(revision).tickets.find((ticket) => ticket.id === next.ticket)?.sectionHash : undefined;
+      const first: PublishedStep = { name, startedAt: at, attemptedAt: at, attempts: 1, ...(bodyHash === undefined ? {} : { bodyHash }), ...(sectionHash === undefined ? {} : { sectionHash }) };
+      return this.record(draft, { ...publishing, steps: [...done, first] });
+    });
+  }
+
+  /** Records that the step under way is done, with the issue it opened. Also for an abandoned draft, whose issues must still be listed. */
+  async finishStep(id: string, input: z.input<typeof finishSchema>): Promise<Draft> {
+    const { step: name, issue } = checkFor(id, finishSchema, input);
+    return this.onOpenStep(id, name, (step, { target }) => {
+      if ((issue !== undefined) !== opensIssue(stepKind(name))) throw new DraftError(`a step of publishing draft ${id} is done with an issue exactly when it opens one`);
+      if (issue !== undefined && parseTicketRef(issue.key).provider !== target.tracker) throw new DraftError(`the issue is not on the tracker that draft ${id} is published on`);
+      return { ...step, doneAt: this.time(), ...(issue === undefined ? {} : { issue }) };
+    });
+  }
+
+  /** Records that the attempt under way may or may not have opened its issue. Also for an abandoned draft. */
+  async stepUnconfirmed(id: string, input: z.input<typeof stepSchema>): Promise<Draft> {
+    const { step: name } = checkFor(id, stepSchema, input);
+    return this.onOpenStep(id, name, (step) => {
+      if (!opensIssue(stepKind(name))) throw new DraftError(`that step of publishing draft ${id} opens no issue`);
+      return { ...step, unconfirmedAt: this.time() };
+    });
+  }
+
+  /**
+   * Records that the attempt under way surely opened nothing: the step leaves
+   * the record when that was its only attempt, and stays after an earlier one,
+   * which may still have opened an issue. Also for an abandoned draft.
+   */
+  async stepRefused(id: string, input: z.input<typeof stepSchema>): Promise<Draft> {
+    const { step: name } = checkFor(id, stepSchema, input);
+    return this.onOpenStep(id, name, (step) => (step.attempts === 1 ? undefined : step));
+  }
+
+  /** Moves a draft to `published`, once every step of its approved revision is done. */
+  async publish(id: string): Promise<Draft> {
+    return this.locked(async () => {
+      const { draft, publishing, steps } = await this.publishing(id, ["approved"]);
+      const done = publishing.steps.filter(({ doneAt }) => doneAt !== undefined).length;
+      if (done !== steps.length) throw new DraftError(`publishing draft ${id} is not finished: ${done} of ${steps.length} steps are done`);
+      const next: Draft = { ...draft, state: "published", stateAt: this.time(), stateBy: { kind: "klyro" } };
+      await this.write(this.draftFile(id), next);
+      return next;
+    });
+  }
+
+  /** What `draft.json` holds: a draft's state, its list of revisions, the owner's approvals and returns, and the record of publishing. */
   async get(id: string): Promise<Draft> {
     if (!DRAFT_ID.test(id)) throw new DraftIdError();
     const file = this.draftFile(id);
@@ -279,6 +395,41 @@ export class DraftStore {
     const entry = number === undefined ? newest : draft.revisions.find((e) => e.number === number);
     if (entry === undefined) throw new DraftError(`draft ${id} has no such revision; its newest is ${newest.number}`);
     return this.readRevision(draft, entry);
+  }
+
+  /**
+   * A draft in one of these states, with its record of publishing, the revision
+   * that is for, and every step of that revision. Call it under the lock.
+   */
+  private async publishing(id: string, states: readonly DraftState[]): Promise<{ draft: Draft; publishing: DraftPublishing; revision: DraftRevision; steps: PublishStep[] }> {
+    const draft = await this.get(id);
+    const { state, publishing } = draft;
+    if (!states.includes(state)) throw new DraftError(`draft ${id} is ${state}, so this step of publishing it cannot be recorded`);
+    if (publishing === undefined) throw new DraftError(`publishing draft ${id} has not begun`);
+    const revision = await this.readRevision(draft, newestOf(draft));
+    if (revision.hash !== publishing.hash) throw new DraftError(`the newest revision of draft ${id} is not the one whose publishing began`);
+    const steps = stepsOf(revision);
+    if (publishing.steps.some(({ name }, i) => name !== steps[i]?.name)) throw new DraftDamagedError(this.draftFile(id), "publishing.steps: are not the steps of the approved revision, in order");
+    return { draft, publishing, revision, steps };
+  }
+
+  /** Changes the step under way, which must have this name; `change` gives undefined to take it out of the record. */
+  private onOpenStep(id: string, name: string, change: (step: PublishedStep, publishing: DraftPublishing) => PublishedStep | undefined): Promise<Draft> {
+    return this.locked(async () => {
+      const { draft, publishing } = await this.publishing(id, ["approved", "abandoned"]);
+      // Only the last step may be unfinished.
+      const step = publishing.steps.at(-1);
+      if (step === undefined || step.name !== name || step.doneAt !== undefined) throw new DraftError(`that step of publishing draft ${id} is not under way`);
+      const next = change(step, publishing);
+      if (next === step) return draft;
+      return this.record(draft, { ...publishing, steps: [...publishing.steps.slice(0, -1), ...(next === undefined ? [] : [next])] });
+    });
+  }
+
+  private async record(draft: Draft, publishing: DraftPublishing): Promise<Draft> {
+    const next: Draft = { ...draft, publishing };
+    await this.write(this.draftFile(draft.id), next);
+    return next;
   }
 
   private async readRevision(draft: Draft, entry: DraftEntry): Promise<DraftRevision> {
@@ -351,6 +502,26 @@ export const draftsDir = (stateDir: string): string => join(stateDir, "drafts");
 export function newestOf(draft: Draft): DraftEntry {
   // The schema refuses a draft without a revision.
   return draft.revisions.at(-1) as DraftEntry;
+}
+
+/** Whether publishing began. A record with no step counts as none: nothing was opened. */
+const hasSteps = (draft: Draft): boolean => (draft.publishing?.steps.length ?? 0) > 0;
+
+/** The steps that publish this revision. */
+function stepsOf(revision: DraftRevision): PublishStep[] {
+  try {
+    return publishSteps(revision.content);
+  } catch (error) {
+    throw new DraftError(`revision ${revision.number} of draft ${revision.draft} cannot be published: ${(error as Error).message}`);
+  }
+}
+
+/** `check` for a draft that exists already; the refusal names it. */
+function checkFor<S extends z.ZodType>(id: string, schema: S, input: unknown): z.infer<S> {
+  if (!DRAFT_ID.test(id)) throw new DraftIdError();
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) throw new DraftError(`Klyro did not save this for draft ${id}:\n${schemaProblems(parsed.error, "input").join("\n")}`);
+  return parsed.data;
 }
 
 function check<S extends z.ZodType>(schema: S, value: unknown, root: string): z.infer<S> {
