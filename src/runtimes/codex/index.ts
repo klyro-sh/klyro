@@ -16,7 +16,7 @@ import { NO_REAL_CODEX } from "./preview.js";
 import { CODEX_RULES_APPENDIX } from "./rules.js";
 import { CODEX_NAME, CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
-import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
+import { askProfile, codexHomeProblem, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs, withoutCodexVariables } from "./sandbox.js";
 import { codexSessionEnv, prepareCodexSession } from "./session-file.js";
 import { closedFolders } from "./session-profile.js";
 import { sessionSandboxReadiness } from "./session-readiness.js";
@@ -145,7 +145,7 @@ const HELPER_CHECK_FAILED = "Codex's permission profile for helpers did not pass
 
 /** The check every helper run makes first, for doctor. On a local model a helper has no sign-in, so nothing is said of one. */
 async function codexHelperIsolation(command: string, run: Runner, env: Env, paths: KlyroPaths, onLocalModel: boolean): Promise<AskIsolation> {
-  const kept = helperEnvironment(env);
+  const kept = withoutCodexVariables(env);
   let holds: boolean;
   try {
     holds = await helperProfileHolds(command, run, helperProfile(kept, paths), { path: kept.PATH, stateDir: paths.stateDir });
@@ -279,7 +279,7 @@ const HELPER_TOOLS_NOTE =
  */
 async function codexRunHelper(run: Runner, input: HelperInput, local: LocalModel | undefined): Promise<AskResult> {
   const { command, signal } = input;
-  const env = helperEnvironment(input.env);
+  const env = withoutCodexVariables(input.env);
   let profile: ReturnType<typeof helperProfile>;
   let stateDir: string;
   try {

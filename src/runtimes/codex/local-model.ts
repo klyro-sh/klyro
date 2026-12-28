@@ -15,7 +15,7 @@ import { isLocalAddress, LOCAL_MODEL } from "../../patterns.js";
 import { modelListProblem, READINESS_TIMEOUT_MS } from "../local-server.js";
 import type { ProbeRun, RuntimeProbe } from "../types.js";
 import { codexVersion, MIN_CODEX_LOCAL_MODEL_VERSION } from "./cli.js";
-import { helperEnvironment } from "./sandbox.js";
+import { withoutCodexVariables } from "./sandbox.js";
 import { tomlString } from "./toml.js";
 
 /** Ollama sends the prompts of a model with such a name to its own servers. */
@@ -39,7 +39,10 @@ export interface LocalModelDeps {
   readonly request?: typeof fetch | undefined;
   /** Klyro's state folder, where each run's Codex home is made; this process's own when left out, and never the one a run's environment names. */
   readonly stateDir?: string | undefined;
-  /** Makes a new folder whose name starts with this path, for the owner alone; `mkdtemp` when left out. Only a test sets it. */
+}
+
+/** What a run takes beside that: how to make a new folder whose name starts with `prefix`, for the owner alone. `mkdtemp` when left out; only a test sets it. */
+interface RunDeps extends LocalModelDeps {
   readonly makeHome?: (prefix: string) => Promise<string>;
 }
 
@@ -69,7 +72,7 @@ const LOOPBACK = ["127.0.0.1", "::1"];
 
 /** `env` without a variable that moves Codex to another account, host or proxy, with `home` as its Codex home. */
 function localModelEnvironment(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
-  const kept = Object.fromEntries(Object.entries(helperEnvironment(env)).filter(([name]) => !PROXY_VARIABLES.has(name.toUpperCase())));
+  const kept = Object.fromEntries(Object.entries(withoutCodexVariables(env)).filter(([name]) => !PROXY_VARIABLES.has(name.toUpperCase())));
   const exceptions = (value: string | undefined) => [...(value ? [value] : []), ...LOOPBACK].join(",");
   return { ...kept, NO_PROXY: exceptions(env.NO_PROXY), no_proxy: exceptions(env.no_proxy), CODEX_HOME: home };
 }
@@ -94,7 +97,7 @@ export interface LocalModelRun {
  */
 export async function runOnLocalModel(
   local: LocalModelSettings,
-  { clock = systemClock, request = fetch, stateDir: given, makeHome = mkdtemp }: LocalModelDeps,
+  { clock = systemClock, request = fetch, stateDir: given, makeHome = mkdtemp }: RunDeps,
   { command, model, env, timeoutMs, signal }: LocalModelRun,
   start: (env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<RunResult>,
 ): Promise<RunResult | { readonly error: string }> {
