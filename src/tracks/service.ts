@@ -58,6 +58,9 @@ export interface PriorityChange {
 }
 
 /** Where a ticket on no track goes: the repo and tracker of a ticket, or a repo of the default tracker, GitHub, where no ticket is known yet. */
+/** The login GitHub gives the comments of a workflow's own token, beside its bot flag. */
+const WORKFLOW_BOT = "github-actions";
+
 export type TicketHome = TicketRef | { readonly owner: string; readonly repo: string };
 
 /** Tracks and tickets, read from GitHub and written back as labels. */
@@ -148,6 +151,21 @@ export class TrackService {
   /** A ticket's title, body and all its comments, for `klyro worker issue` and `klyro ticket text`. */
   readConversation(ref: TicketRef): Promise<TicketConversation> {
     return this.tracker(ref).readConversation(ref);
+  }
+
+  /**
+   * The same with only the comments of the CI workflow and of the owner, and how
+   * many others were left out, for `klyro ticket text --trusted`. On GitHub only:
+   * a name on Linear is one its user picked.
+   */
+  async readTrustedConversation(ref: TicketRef): Promise<{ readonly conversation: TicketConversation; readonly leftOut: number }> {
+    if (ref.provider !== "github") throw new Refusal("--trusted reads GitHub issues only: a name on another tracker does not prove who wrote a comment");
+    const tracker = this.tracker(ref);
+    const owner = (await tracker.owner()).toLowerCase();
+    const all = await tracker.readConversation(ref);
+    // The bot flag counts too, not the name alone.
+    const comments = all.comments.filter(({ author, bot }) => (bot ? author === WORKFLOW_BOT : owner !== "" && author.toLowerCase() === owner));
+    return { conversation: { ...all, comments }, leftOut: all.comments.length - comments.length };
   }
 
   /** The open tickets of the repo that the owner's login opened, for `klyro worker follow-up` and `klyro ticket issue`. The tracker may list older ones than `since` too. */

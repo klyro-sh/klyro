@@ -71,6 +71,45 @@ describe("klyro ticket text", () => {
     expect(text).not.toMatch(/zz-brief|[\u001b\u202e]/);
   });
 
+  describe("with --trusted", () => {
+    const issue = async () => {
+      const w = await world();
+      w.gh.addIssue("o/r#2", { title: "CI failed", body: "The run." });
+      const comment = (body: string, author: string, bot: boolean) => Object.assign(w.gh.addComment("o/r#2", body, author), bot ? { type: "Bot" } : {});
+      comment("from-ci", "github-actions", true);
+      comment("from-owner", w.gh.viewer.toUpperCase(), false);
+      comment("zz-stranger", "zz-mallory", false);
+      comment("zz-same-name", "github-actions", false);
+      comment("zz-other-bot", "zz-bot", true);
+      comment("zz-owner-named-bot", w.gh.viewer, true);
+      return w;
+    };
+
+    it("prints only the comments of CI's bot and the owner, and the number of the others", async () => {
+      const w = await issue();
+      const text = await w.klyro(TOKEN, "ticket", "text", "o/r#2", "--trusted");
+      for (const part of ["| CI failed", "| The run.", "comments: 2", "from-ci", "from-owner"]) expect(text).toContain(part);
+      expect(text.trimEnd().split("\n").at(-1)).toBe("  comments left out, by neither CI nor the owner: 4");
+      expect(text).not.toContain("zz-");
+    });
+
+    it("does the same with --json, and says a zero too", async () => {
+      const w = await issue();
+      const text = await w.klyro(TOKEN, "ticket", "text", "o/r#2", "--trusted", "--json");
+      expect(JSON.parse(text)).toMatchObject({ commentsLeftOut: 4, comments: [{ author: "github-actions", bot: true }, { bot: false }] });
+      expect(text).not.toContain("zz-");
+      w.gh.addIssue("o/r#3");
+      expect(JSON.parse(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--trusted", "--json"))).toMatchObject({ commentsLeftOut: 0, comments: [] });
+      expect(JSON.parse(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--json"))).not.toHaveProperty("commentsLeftOut");
+    });
+
+    it("refuses a Linear ticket, where a name proves nothing, and a worker as without it", async () => {
+      const w = await world();
+      await expect(w.klyro(TOKEN, "ticket", "text", "linear:example:o/r:APP-42", "--trusted")).rejects.toThrow("--trusted reads GitHub issues only");
+      await expect(w.klyro(WORKER, "ticket", "text", "o/r#2", "--trusted")).rejects.toThrow(TICKET_TEXT_MANAGER_ONLY);
+    });
+  });
+
   it("reads a Linear issue through the Linear tracker", async () => {
     const w = await world();
     const team = "11111111-1111-4111-8111-111111111111";

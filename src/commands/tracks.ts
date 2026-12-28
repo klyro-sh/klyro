@@ -164,15 +164,17 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
   ticket
     .command("text <issue>")
     .description("Print an issue's title, body without its brief, and all its comments, for a manager, the triage and the owner")
+    .option("--trusted", "print only the comments of GitHub Actions and of the owner, and the number of the others")
     .option("--json", "print them as JSON")
     .allowExcessArguments(false)
-    .action(async (text: string, options: { json?: boolean }) => {
+    .action(async (text: string, options: { json?: boolean; trusted?: boolean }) => {
       refuseInSession(deps.env, TICKET_TEXT_MANAGER_ONLY, "manager", "triage");
       const ref = parseTicketRef(text);
-      const issue = await (await service()).readConversation(ref);
+      const tracks = await service();
+      const { conversation, leftOut } = options.trusted === true ? await tracks.readTrustedConversation(ref) : { conversation: await tracks.readConversation(ref), leftOut: undefined };
       const safe = safePrinter(io);
-      if (options.json === true) return safe.printJson(issueJson(ref, issue));
-      for (const line of issueLines(ref, issue)) safe.print(line);
+      if (options.json === true) return safe.printJson(issueJson(ref, conversation, leftOut));
+      for (const line of issueLines(ref, conversation, leftOut)) safe.print(line);
     });
 
   ticket
