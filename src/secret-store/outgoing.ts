@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.js";
 import { Refusal } from "../refusal.js";
-import { LEFT_OUT, type SecretForm, StoredValues } from "./forms.js";
+import { type SecretForm, StoredValues } from "./forms.js";
 import type { SecretStore } from "./store.js";
 
 /**
@@ -32,7 +32,7 @@ export type FoundSecrets = ReadonlyMap<string, SecretForm>;
 export interface StoredSecretCheck extends OutgoingCheck {
   /** What a payload holds, at any depth; or why the store could not be read, in words that hold no value. */
   look(payload: unknown): Promise<{ readonly found: FoundSecrets } | { readonly unread: string }>;
-  /** The text with LEFT_OUT for each line that holds a value, or for all of it when a value spans lines. As it was, with the reason, when the store could not be read. */
+  /** The text with a fixed marker (forms.ts) in place of each line that holds a value, or for all of it when a value spans lines. As it was, with the reason, when the store could not be read. */
   cleanLines(text: string): Promise<{ readonly text: string; readonly unread?: string }>;
 }
 

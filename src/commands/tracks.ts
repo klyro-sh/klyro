@@ -25,13 +25,8 @@ import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { priorityText } from "../tickets/priority-text.js";
 import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
-import type { CommandIo } from "./io.js";
+import type { ErrIo } from "./io.js";
 import { checkSessionText } from "./session-texts.js";
-
-export interface TrackCommandIo extends CommandIo {
-  /** Writes to standard error. */
-  readonly err: (text: string) => void;
-}
 
 /**
  * The body file's real path, when it lies in the folder the command runs in,
@@ -62,7 +57,7 @@ function signaturesLine(repo: string, branch: string, signatures: BranchProtecti
 }
 
 /** `klyro track …` and `klyro ticket …`. */
-export function registerTrackCommands(program: Command, deps: ContextDeps, io: TrackCommandIo): void {
+export function registerTrackCommands(program: Command, deps: ContextDeps, io: ErrIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const service = () => createTrackService(deps);
 

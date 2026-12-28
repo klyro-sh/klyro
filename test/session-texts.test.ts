@@ -240,7 +240,12 @@ describe("a text without a stored secret", () => {
 });
 
 describe("a session's screen", () => {
-  const SCREEN = EMPTY_SCREEN.replace("\n", `\nthe answer: ${VALUE}\nanother line\n`);
+  /** A screen with an empty input box, and these rows below its first one. */
+  const withRows = (...rows: string[]) => {
+    const [first = "", ...rest] = EMPTY_SCREEN.split("\n");
+    return [first, ...rows, ...rest].join("\n");
+  };
+  const SCREEN = withRows(`the answer: ${VALUE}`, "another line");
   const LAST = peekText(SCREEN).split("\n").at(-1)!;
 
   it("is printed with the lines that hold a value left out, and Klyro's own last line as it is", async () => {
@@ -255,7 +260,7 @@ describe("a session's screen", () => {
 
   it("keeps its last line when a value over several rows leaves out all the others", async () => {
     const encoded = Buffer.from(VALUE).toString("base64");
-    const w = await world({ screen: EMPTY_SCREEN.replace("\n", `\n${encoded.slice(0, 12)}\n${encoded.slice(12)}\n`) });
+    const w = await world({ screen: withRows(encoded.slice(0, 12), encoded.slice(12)) });
     await w.klyro(["session", "peek", S]);
     expect(w.seen.out).toBe(`${LEFT_OUT}\n${LAST}\n`);
   });

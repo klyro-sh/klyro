@@ -22,6 +22,7 @@ import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
+import type { ErrIo } from "./io.js";
 import { createAdminService } from "./admin.js";
 import { checkSessionText } from "./session-texts.js";
 import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
@@ -30,11 +31,9 @@ import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
 import { allFailed, type FailedSteps, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
 
-export interface DecisionIo extends BriefIo {
+export interface DecisionIo extends BriefIo, ErrIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
-  /** Writes to standard error. */
-  readonly err: (text: string) => void;
 }
 
 /** Whether Klyro's launch record of this session confirms its name, its role, and its config and state folders. Any doubt means no; it never throws. */
