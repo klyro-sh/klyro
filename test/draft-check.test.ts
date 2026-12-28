@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { type CheckResult, checkRevision, passed } from "../src/drafts/check.js";
+import { issueTexts } from "../src/drafts/issue-text.js";
 import { type DraftAuthor, type DraftContent, type DraftRevision, DRAFT_STATES, type DraftTicket, revisionHash, revisionSchema } from "../src/drafts/model.js";
 import { requestReview } from "../src/drafts/review.js";
 import { checkSecrets } from "../src/drafts/secret-check.js";
@@ -64,6 +65,9 @@ const withTicket = (i: number, change: Partial<DraftTicket>): DraftContent => {
   const content = complete();
   return { ...content, tickets: content.tickets.map((t, j) => (j === i ? { ...t, ...change } : t)) };
 };
+
+/** `content` with the one repository of `LINEAR`. */
+const oneRepository = (content: DraftContent): DraftContent => ({ ...content, repositories: ["o/app"], tickets: content.tickets.map((t) => ({ ...t, repository: "o/app" })) });
 
 function revisionOf(content: DraftContent): DraftRevision {
   const unsigned = { version: 1, draft: "dr-00000001", number: 1, base: null, author: { kind: "owner" }, at: "2026-12-10T12:00:00.000Z", summary: "first", content } as const;
@@ -228,6 +232,63 @@ describe("checkRevision", () => {
     expect(await limits(one("o/lib"))).toEqual([["tracker-limit", "repositories"]]);
     expect(await limits(complete())).toEqual([["tracker-limit", "repositories"]]);
     expect((await limits(complete({ repositories: [] }))).filter(([rule]) => rule === "tracker-limit")).toEqual([]);
+  });
+
+  describe("a text too long for its issue", () => {
+    const BREAKS = "a\n".repeat(3_999);
+    const HIDDEN = "\u200b".repeat(200);
+    const bodyOf = (content: DraftContent) => issueTexts(revisionOf(content));
+    it.each<[string, DraftContent, string, number]>([
+      ["a ticket's body, by its length", withTicket(0, { problem: BREAKS, outcome: "b\n".repeat(1_999), acceptance: Array.from({ length: 30 }, () => "It prints 3.\n".repeat(20)) }), "tickets[0] (store)", 45_536],
+      ["a ticket's body, by escapes alone", withTicket(1, { problem: `x${"\u200b".repeat(7_999)}` }), "tickets[1] (reader)", 45_536],
+      ["the parent's body", complete({ approach: "a\n".repeat(10_000), objective: "a\n".repeat(2_000) }), "content", 65_536],
+      ["the draft's title", complete({ title: HIDDEN }), "title", 256],
+      ["a ticket's title", withTicket(2, { title: HIDDEN }), "tickets[2].title (remover)", 256],
+    ])("is refused: %s", async (_name, content, where, most) => {
+      for (const [providers, only] of [[PROVIDERS, content], [LINEAR, oneRepository(content)]] as const) {
+        const { parent, tickets } = bodyOf(only);
+        const lengths = [parent.title, parent.body, ...tickets.flatMap((t) => [t.title, t.body])].map((text) => text.length);
+        const { errors } = await check(only, machine().run, providers);
+        expect(places(errors)).toEqual([["tracker-limit", where]]);
+        const length = Number(/would be (\d+) characters/.exec(errors[0]?.message ?? "")?.[1]);
+        expect(lengths).toContain(length);
+        expect(length).toBeGreaterThan(most);
+        expect(errors[0]?.message).toContain(`may be ${most}; hidden characters count as their escapes`);
+      }
+    });
+
+    it("is one character over the limit, and not one of exactly the limit", async () => {
+      // Short lines come near the limit, and the first one's length makes up the rest.
+      const lines = (first: number, count: number) => `${"x".repeat(first)}\n${"x\n".repeat(count)}`;
+      const grown = (make: (first: number) => DraftContent, lengthOf: (content: DraftContent) => number, most: number): DraftContent => make(1 + most - lengthOf(make(1)));
+      const bigTicket = (first: number) => withTicket(0, { problem: lines(first, 2_500), outcome: lines(1, 1_900), acceptance: ["It prints 3."], outOfScope: Array.from({ length: 20 }, () => "x\n".repeat(110)) });
+      const ticketLength = (content: DraftContent) => bodyOf(content).tickets[0]?.body.length ?? 0;
+      const bigParent = (first: number) => complete({ approach: lines(first, 8_500), objective: lines(1, 1_900) });
+      const parentLength = (content: DraftContent) => bodyOf(content).parent.body.length;
+      for (const [make, lengthOf, most, where] of [
+        [bigTicket, ticketLength, 45_536, "tickets[0] (store)"],
+        [bigParent, parentLength, 65_536, "content"],
+      ] as const) {
+        const exact = grown(make, lengthOf, most);
+        expect(lengthOf(exact)).toBe(most);
+        expect((await check(exact)).errors).toEqual([]);
+        expect(places((await check(grown(make, lengthOf, most + 1))).errors)).toEqual([["tracker-limit", where]]);
+      }
+      // 40 hidden characters of 6 and 16 letters are 256.
+      const title = `${"\u200b".repeat(40)}${"x".repeat(16)}`;
+      expect(bodyOf(complete({ title })).parent.title).toHaveLength(256);
+      expect((await check(complete({ title }))).errors).toEqual([]);
+      expect((await check(withTicket(0, { title }))).errors).toEqual([]);
+      expect(places((await check(complete({ title: `${title}x` }))).errors)).toEqual([["tracker-limit", "title"]]);
+      expect(places((await check(withTicket(0, { title: `${title}x` }))).errors)).toEqual([["tracker-limit", "tickets[0].title (store)"]]);
+    });
+
+    it("names a ticket by its index when its id may hold a secret", async () => {
+      const content = complete({ tickets: [ticket("hidden-ticket", { title: HIDDEN, problem: `x${"\u200b".repeat(7_999)}` }), ...complete().tickets] });
+      const result = await check(content, machine({ leaks: (input) => [leak(lineOf(input, "hidden-ticket"))] }).run);
+      expect(places(result.errors)).toEqual([["tracker-limit", "tickets[0].title"], ["tracker-limit", "tickets[0]"], ["secret", "tickets[0].id"]]);
+      expect(wordsOf(result)).not.toContain("hidden-ticket");
+    });
   });
 
   it.each<[string, DraftContent, [string, string]]>([
