@@ -33,10 +33,10 @@ type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "
 /**
  * Why `role` may not run on `runtime` under this config, or undefined when it
  * may. The first that applies: a missing capability; a role the runtime does
- * not run; a track author with the sandbox setting off; a worker with the sandbox setting off, where the sandbox is what
- * holds the runtime's deny rules; a worker on a runtime that is a preview for
- * it. Only the last is lifted by a setting made for it,
- * `sessions.worker.allowPreviewRuntime`.
+ * not run; a track author with the sandbox setting off; a worker with the
+ * sandbox setting off, where the sandbox is what holds the runtime's deny
+ * rules; a worker on a runtime that is a preview for it. Only the last is
+ * lifted by a setting made for it, `sessions.worker.allowPreviewRuntime`.
  */
 export function roleRefusal(role: SessionRole, runtime: GatedRuntime, config: KlyroConfig): string | undefined {
   const missing = missingCapabilities(role, runtime, config);

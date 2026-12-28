@@ -53,9 +53,15 @@ interface Rendered {
 }
 const rendered = async (raw: Raw = {}) => (await sessionSettingsJson(deps(raw), "a", "track-author")) as unknown as Rendered;
 
-/** Whether a deny pattern matches a command: `*` is any text, and ` *` at the end matches the bare command too. */
+/**
+ * Whether a deny pattern matches a command, as Claude Code's documentation has
+ * it: `*` is any text, spaces included, and ` *` at the end matches the bare
+ * command too when it is the pattern's only wildcard.
+ *   https://code.claude.com/docs/en/permissions#wildcard-patterns
+ * It is this file's own reading: no real Claude Code matched these patterns.
+ */
 function matches(pattern: string, command: string): boolean {
-  const bare = pattern.endsWith(" *") ? pattern.slice(0, -2) : pattern;
+  const bare = pattern.endsWith(" *") && pattern.indexOf("*") === pattern.length - 1 ? pattern.slice(0, -2) : pattern;
   const text = bare.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
   return new RegExp(`^${text}${bare === pattern ? "" : "(?: .*)?"}$`).test(command);
 }
