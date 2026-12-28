@@ -3224,6 +3224,7 @@ describe("rules for installed skills and model cost", () => {
     const section = agents.split("\n## Pull requests\n")[1]?.split("\n## ")[0] ?? "";
     expect(section).toContain("`./node_modules/.bin/vitest run <files>`");
     expect(section).toContain("the full check runs in CI, on every pull request");
+    expect(section).toContain("Do not run `./zuke` without a target, `./zuke test` or `./zuke proof` by hand on the owner's machine.");
   });
 });
 
