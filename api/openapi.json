@@ -1886,7 +1886,7 @@
     "/findings/promote": {
       "post": {
         "operationId": "postFindingPromote",
-        "summary": "Turn a finding into a klyro:new ticket on a track of its repo (`klyro finding promote`)",
+        "summary": "Turn a finding, or several of one repo, into one klyro:new ticket on a track of that repo (`klyro finding promote`)",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -1926,7 +1926,7 @@
     "/findings/dismiss": {
       "post": {
         "operationId": "postFindingDismiss",
-        "summary": "Close a finding that needs no work (`klyro finding dismiss`)",
+        "summary": "Close a finding that needs no work, or several with one reason, all or none (`klyro finding dismiss`)",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -6257,6 +6257,14 @@
             "type": "string",
             "pattern": "^N-[0-9a-f]{6}$"
           },
+          "others": {
+            "maxItems": 499,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^N-[0-9a-f]{6}$"
+            }
+          },
           "reason": {
             "type": "string",
             "minLength": 1,
@@ -6275,6 +6283,14 @@
           "id": {
             "type": "string",
             "pattern": "^N-[0-9a-f]{6}$"
+          },
+          "others": {
+            "maxItems": 19,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^N-[0-9a-f]{6}$"
+            }
           },
           "track": {
             "type": "string",

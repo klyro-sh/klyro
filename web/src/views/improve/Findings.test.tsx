@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FindingRow, ImproveView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
 import { changed } from "../../live";
-import { at, type Call, stubFetch } from "../../test-fetch";
+import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { choose, chosen, optionsOf } from "../../test-select";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -43,7 +43,7 @@ const showMore = () => within(section()).queryByRole("button", { name: /^Show mo
 const select = (name: string) => within(section()).getByLabelText(name);
 const search = () => select("Search the problems") as HTMLInputElement;
 const type = (value: string) => fireEvent.change(search(), { target: { value } });
-const status = () => within(section()).queryByRole("status");
+const status = () => section().querySelector<HTMLElement>("[role=status]:not([data-selected-status])");
 const moreOf = (id: string) => section().querySelector(`summary[aria-label="More about ${id}"]`)?.parentElement as HTMLDetailsElement;
 
 async function show(findings: readonly FindingRow[], extra?: Partial<ImproveView>) {
@@ -286,4 +286,219 @@ it("shows markup in a text, a path and a repo as text, everywhere they stand", a
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   }
   expect(section().querySelector("img")).toBeNull();
+});
+
+describe("the selection", () => {
+  const box = (id: string) => within(section()).queryByRole("checkbox", { name: `Select ${id}` }) as HTMLInputElement | null;
+  const all = () => within(section()).queryByRole("checkbox", { name: /^Select all/ }) as HTMLInputElement | null;
+  const tick = (...names: readonly string[]) => names.forEach((id) => fireEvent.click(box(id) as HTMLElement));
+  const bar = () => within(section()).queryByRole("group", { name: "Selected problems" });
+  const inBar = (name: string) => within(bar() as HTMLElement).getByRole("button", { name });
+  const count = () => bar()?.querySelector("p")?.textContent;
+  const said = () => section().querySelector("[data-selected-status]")?.textContent;
+  const ticked = () => rows().filter((li) => li.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).length;
+  const dialog = () => screen.getByRole("dialog");
+  const press = (name: string) => act(async () => fireEvent.click(within(dialog()).getByRole("button", { name })));
+  const sent = (path: string) => calls.filter((c) => c.path === path).map((c) => c.body);
+  /** Presses a button of the bar as a mouse does, which also gives it the focus. */
+  const pressBar = (name: string) => {
+    inBar(name).focus();
+    fireEvent.click(inBar(name));
+  };
+  /** Why a button of the bar is off, by its description; undefined when it is on. */
+  const why = (name: string) => {
+    const b = inBar(name);
+    const id = b.getAttribute("aria-describedby");
+    expect(b.getAttribute("aria-disabled")).toBe(id === null ? null : "true");
+    return id === null ? undefined : document.getElementById(id)?.textContent;
+  };
+  async function dismissSelected(left: readonly FindingRow[]) {
+    pressBar("Dismiss");
+    fireEvent.change(within(dialog()).getByLabelText("Why it needs no work"), { target: { value: "no" } });
+    routes["POST /api/findings/dismiss"] = { command: "klyro finding dismiss", text: "Dismissed." };
+    routes["GET /api/improve"] = view(left);
+    await press("Dismiss");
+    await waitFor(() => expect(rows()).toHaveLength(left.length));
+    await press("Close");
+  }
+
+  it("takes all 43 that match, also those behind Show more, and dismisses exactly those in the page's order", async () => {
+    const mine = many(43, 5);
+    await show([...mine, ...many(3).map((f) => ({ ...f, id: `S-${f.id}`, repo: "o/s" }))]);
+    choose(select("Repo"), "o/r");
+    expect(rows()).toHaveLength(10);
+    fireEvent.click(within(section()).getByRole("checkbox", { name: "Select all 43" }));
+    expect([rows().length, ticked(), all()?.checked, count(), said()]).toEqual([43, 43, true, "43 selected", "43 selected"]);
+    const order = ids();
+    pressBar("Dismiss");
+    expect(dialog().querySelector("h2")?.textContent).toBe("Dismiss 43 problems");
+    fireEvent.change(within(dialog()).getByLabelText("Why it needs no work"), { target: { value: " no " } });
+    routes["POST /api/findings/dismiss"] = { command: "klyro finding dismiss", text: "Dismissed." };
+    await press("Dismiss");
+    expect(sent("/api/findings/dismiss")).toEqual([{ id: order[0], others: order.slice(1), reason: "no" }]);
+    expect(new Set(order)).toEqual(new Set(mine.map((f) => f.id)));
+  });
+
+  it("is ticked in Select all only while all are, and unticking that takes it away", async () => {
+    await show(many(3));
+    tick("N-0", "N-1");
+    expect(all()?.checked).toBe(false);
+    tick("N-2");
+    expect(all()?.checked).toBe(true);
+    fireEvent.click(all() as HTMLElement);
+    expect([ticked(), bar(), said()]).toEqual([0, null, ""]);
+  });
+
+  const twelve = many(12);
+  const changedRow = (extra: Partial<FindingRow>) => twelve.map((f) => (f.id === "N-3" ? { ...f, ...extra } : f));
+  const LINK = { ticket: "o/r#9" } as NonNullable<FindingRow["taken"]>;
+  it.each<[string, () => unknown, () => unknown]>([
+    ["a filter", () => choose(select("Priority"), "lowest"), () => choose(select("Priority"), "")],
+    ["a search", () => type("N-5"), () => type("")],
+    ["a read without it", () => readAgain(twelve.filter((f) => f.id !== "N-3")), () => readAgain(twelve)],
+    ["a read that puts it behind Show more", () => readAgain([...many(9).map((f) => ({ ...f, id: `X-${f.id}` })), ...twelve]), () => readAgain(twelve)],
+    ["a read that puts it in a ticket", () => readAgain(changedRow({ taken: LINK })), () => readAgain(twelve)],
+    ["a read with a promotion of it", () => readAgain(changedRow({ promotion: { track: "o/r#1" } })), () => readAgain(twelve)],
+  ])("loses a finding on %s, and does not get it back", async (name, away, back) => {
+    // The filter needs another priority to offer.
+    await show(name === "a filter" ? [...twelve, finding("L", { priority: "lowest" })] : twelve);
+    tick("N-3");
+    expect(count()).toBe("1 selected");
+    await act(async () => void (await away()));
+    expect([bar(), said()]).toEqual([null, ""]);
+    await act(async () => void (await back()));
+    expect(box("N-3")?.checked).toBe(false);
+    tick("N-4");
+    expect(count()).toBe("1 selected");
+    pressBar("Dismiss");
+    expect(within(dialog()).getByRole("heading").textContent).toBe("Dismiss N-4");
+  });
+
+  it("leaves out one in a ticket or with an unfinished promotion, and says how many", async () => {
+    await show([...many(3), finding("T", { taken: LINK })]);
+    expect(all()?.closest("label")?.textContent).toBe("Select all 3");
+    expect(box("T")).toBeNull();
+    const line = () => section().querySelector(".improve-select-all p")?.textContent;
+    expect(line()).toBe("1 in a ticket or with an unfinished promotion is left out.");
+    await readAgain([...many(3), finding("T", { taken: LINK }), finding("P", { promotion: { track: "o/r#1" } })]);
+    expect(box("P")).toBeNull();
+    expect(line()).toBe("2 in a ticket or with an unfinished promotion are left out.");
+    await readAgain([finding("A"), finding("T", { taken: LINK })]);
+    expect([all(), line()]).toEqual([null, undefined]);
+    expect(box("A")).not.toBeNull();
+  });
+
+  it.each<[string, readonly FindingRow[], string, Partial<ImproveView>?]>([
+    ["two repos", [finding("A"), finding("B", { repo: "o/s" })], "A ticket takes problems of one repo; these are of 2."],
+    ["21 of one repo", many(21), "A ticket takes at most 20 problems."],
+    ["a repo without a track", many(2, 1, { tracks: [] }), "No track of o/r; add one with klyro track add."],
+    ["tracks that could not be read", many(2, 1, { tracks: [] }), "The tracks could not be read.", { findingsError: "tracks.json: not valid JSON" }],
+  ])("makes no ticket of %s, and says why", async (_, findings, sentence, extra) => {
+    await show(findings, extra);
+    fireEvent.click(all() as HTMLElement);
+    expect(why("Make one ticket")).toBe(sentence);
+    expect(why("Dismiss")).toBeUndefined();
+    pressBar("Make one ticket");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(inBar("Make one ticket"));
+  });
+
+  it("makes one ticket of 20", async () => {
+    await show(many(20));
+    fireEvent.click(all() as HTMLElement);
+    const order = ids();
+    expect(why("Make one ticket")).toBeUndefined();
+    pressBar("Make one ticket");
+    expect(within(dialog()).getByRole("heading").textContent).toBe("Make one ticket from 20 problems");
+    expect(within(dialog()).getByText("Opens one klyro:new issue for them, as a ticket of the track you pick. N-0 closes now; the others close when the ticket is merged.")).toBeTruthy();
+    expect(within(dialog()).getByText(/^Runs:/).textContent).toBe(`Runs: klyro finding promote ${order.join(" ")} --track o/r#1`);
+    routes["POST /api/findings/promote"] = { command: "klyro finding promote", text: "Promoted." };
+    await press("Make a ticket");
+    expect(sent("/api/findings/promote")).toEqual([{ id: "N-0", others: order.slice(1), track: "o/r#1" }]);
+  });
+
+  it("dismisses at most 500 at once", async () => {
+    await show(many(501));
+    fireEvent.click(all() as HTMLElement);
+    expect(why("Dismiss")).toBe("At most 500 problems are dismissed at once.");
+    pressBar("Dismiss");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    tick("N-7");
+    expect(why("Dismiss")).toBeUndefined();
+  }, 60_000);
+
+  it("of one opens the row's own dialogs, whose requests name no others", async () => {
+    await show(many(3));
+    tick("N-1");
+    routes["POST /api/findings/promote"] = { command: "x", text: "Done." };
+    routes["POST /api/findings/dismiss"] = { command: "x", text: "Done." };
+    pressBar("Make one ticket");
+    expect(within(dialog()).getByRole("heading").textContent).toBe("Make a ticket from N-1");
+    expect(within(dialog()).getByText('The finding: "text of N-1"')).toBeTruthy();
+    await press("Make a ticket");
+    await press("Close");
+    pressBar("Dismiss");
+    expect(within(dialog()).getByRole("heading").textContent).toBe("Dismiss N-1");
+    fireEvent.change(within(dialog()).getByLabelText("Why it needs no work"), { target: { value: "no" } });
+    await press("Dismiss");
+    expect([sent("/api/findings/promote"), sent("/api/findings/dismiss")]).toEqual([[{ id: "N-1", track: "o/r#1" }], [{ id: "N-1", reason: "no" }]]);
+  });
+
+  it("quotes each finding as text, closed at first, and markup stays text there and in the bar", async () => {
+    const bad = "<img src=x onerror=alert(1)>";
+    await show([finding("A", { what: bad, where: bad, repo: bad, tracks: [] }), finding("B", { what: "plain", repo: bad, tracks: [] })]);
+    fireEvent.click(all() as HTMLElement);
+    expect(why("Make one ticket")).toBe(`No track of ${bad}; add one with klyro track add.`);
+    pressBar("Dismiss");
+    const details = dialog().querySelector("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.querySelector("summary")?.textContent).toBe("Show the 2 problems");
+    expect([...details.querySelectorAll("li")].map((li) => li.textContent)).toEqual([`A ${bad}`, "B plain"]);
+    expect(document.querySelector("img[src=x]")).toBeNull();
+  });
+
+  it("does not change what an open dialog names, whatever a read brings", async () => {
+    await show(many(4));
+    tick("N-0", "N-1", "N-2");
+    pressBar("Dismiss");
+    fireEvent.change(within(dialog()).getByLabelText("Why it needs no work"), { target: { value: "no" } });
+    const shown = () => [dialog().querySelector("h2")?.textContent, dialog().querySelector("details")?.textContent, within(dialog()).getByText(/^Runs:/).textContent];
+    const before = shown();
+    expect(before[2]).toBe("Runs: klyro finding dismiss N-0 N-1 N-2 --reason no");
+    await readAgain(many(4).filter((f) => f.id !== "N-1"));
+    expect(ids()).not.toContain("N-1");
+    expect(shown()).toEqual(before);
+    routes["POST /api/findings/dismiss"] = fail(409, "N-1 is already dismissed: x; nothing was changed");
+    await press("Dismiss");
+    expect(within(dialog()).getByText("Result: N-1 is already dismissed: x; nothing was changed")).toBeTruthy();
+    expect(sent("/api/findings/dismiss")).toEqual([{ id: "N-0", others: ["N-1", "N-2"], reason: "no" }]);
+    await press("Close");
+    expect(count()).toBe("2 selected");
+  });
+
+  it("puts the focus on Select all once the bar is gone, else on the first row, else on the heading", async () => {
+    const six = many(6);
+    await show(six);
+    tick("N-0", "N-1");
+    expect(said()).toBe("2 selected");
+    // Without the focus on the button, as Safari leaves it.
+    fireEvent.click(inBar("Clear the selection"));
+    expect([bar(), said(), document.activeElement]).toEqual([null, "", all()]);
+    tick("N-0", "N-1");
+    await dismissSelected(six.slice(2));
+    expect([bar(), document.activeElement]).toEqual([null, all()]);
+    tick("N-2", "N-3", "N-4");
+    await dismissSelected(six.slice(5));
+    expect([bar(), all(), document.activeElement]).toEqual([null, null, rows()[0]]);
+    tick("N-5");
+    await dismissSelected([]);
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("puts the focus on the first row when Select all goes from under it", async () => {
+    await show(many(3));
+    all()?.focus();
+    await readAgain(many(1));
+    expect(document.activeElement).toBe(rows()[0]);
+  });
 });

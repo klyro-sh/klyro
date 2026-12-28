@@ -20,6 +20,8 @@ export interface ActionSpec {
   readonly title: string;
   /** What the action is about, on a line of its own before `text`: others may have written it. */
   readonly about?: string;
+  /** The problems an action on several is about, closed until the owner opens them; shown as text, before `text`. */
+  readonly quotes?: ReadonlyArray<{ readonly id: string; readonly text: string }>;
   readonly text?: string;
   readonly fields?: readonly Field[];
   /** The request for the values typed; undefined while they are not complete. */
@@ -162,6 +164,18 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
       }
     >
       {spec.about !== undefined && <p>{spec.about}</p>}
+      {spec.quotes !== undefined && (
+        <details className="action-quotes">
+          <summary>Show the {spec.quotes.length} problems</summary>
+          <ul>
+            {spec.quotes.map(({ id, text }) => (
+              <li key={id}>
+                <code>{id}</code> {text}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {spec.text !== undefined && <p>{spec.text}</p>}
       {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
       {outcome === undefined && passkey === true && <p>{spec.signed?.note}</p>}

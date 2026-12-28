@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, FILLED, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
+import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, FILLED, findingButtons, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -607,6 +607,16 @@ describe("wide's checks", () => {
     page();
     expect(found(terminal)).toEqual([".terminal-screen expected"]);
   });
+
+  it("findingButtons names a finding whose buttons stand on two lines or end before its row, and a page where none has two", () => {
+    const row = (...boxes: string[]) => layOut(`<ul><li class="improve-finding" data-box="0,0,1000,60"><div class="improve-actions">${boxes.map((box) => `<button data-box="${box}"></button>`).join("")}</div></li></ul>`);
+    row("780,10,120,24", "920,10,80,24");
+    expect(findingButtons()).toEqual([]);
+    row("780,0,120,24", "780,24,80,24");
+    expect(findingButtons().map((p) => p.detail)).toEqual(["its buttons stand on two lines", "its buttons end 100px before the row"]);
+    row("920,10,80,24");
+    expect(findingButtons().map((p) => p.detail)).toEqual(["no finding has two buttons"]);
+  });
 });
 
 describe("navigationProblems", () => {
@@ -777,7 +787,7 @@ describe("saveBarProblems", () => {
     vi.stubGlobal("innerWidth", 360);
     layOut(`<header class="side" data-box="0,840,360,60"></header><div class="settings-body"><button data-box="${control}"></button></div><div class="setting-bar" data-box="${bar}"></div>`);
     document.querySelector("button")?.focus();
-    return saveBarProblems().map((p) => p.detail);
+    return saveBarProblems({ selector: ".setting-bar", within: ".settings-body" }).map((p) => p.detail);
   };
   afterEach(() => vi.unstubAllGlobals());
 

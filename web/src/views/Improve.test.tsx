@@ -326,6 +326,8 @@ describe("Small problems noticed", () => {
     ]);
     const row = findings()[0] as HTMLElement;
     more.remove();
+    // The name of its checkbox, for a screen reader only.
+    row.querySelector(".k-sr-only")?.remove();
     expect(row.textContent).toBe("a stale commentLowMake a ticketDismiss");
   });
 

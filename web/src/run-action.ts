@@ -35,6 +35,9 @@ export function nothingDone(failed: Failed, error: unknown): string {
   return `${failed.nothing}: ${(error as Error).message}`;
 }
 
+/** The further findings of an action on several; a body without them is about one. */
+const othersOf = ({ others }: { readonly others?: readonly string[] }) => (others !== undefined && others.length > 0 ? { others } : {});
+
 /**
  * The route and body each action sends; the server answers with the command it ran, where there is one.
  * `passkey` is whether the Mac has one (`macPasskey`); only approving a merge and confirming a new device or client go by it.
@@ -81,9 +84,9 @@ export async function runAction(request: ActionRequest, remote = false, passkey 
     case "clerk":
       return api("/api/jobs/clerk", { dryRun: request.dryRun });
     case "finding-promote":
-      return api("/api/findings/promote", { id: request.id, track: request.track });
+      return api("/api/findings/promote", { id: request.id, ...othersOf(request), track: request.track });
     case "finding-dismiss":
-      return api("/api/findings/dismiss", { id: request.id, reason: request.reason });
+      return api("/api/findings/dismiss", { id: request.id, ...othersOf(request), reason: request.reason });
     case "memory-forget":
       return api("/api/memory/forget", { repo: request.repo, id: request.id, reason: request.reason });
     case "track-pause": {

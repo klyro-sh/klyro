@@ -33,9 +33,13 @@ async function setup() {
   for (const ref of ["o/r#1", "o/r#3", "x/y#1"]) await registry.add(parseTicketRef(ref), new Date(clock.now()));
   /** Runs before each GitHub request the fake answers. */
   let before: (method: string, path: string) => Promise<void> = async () => {};
+  /** What reaches Klyro of the fake's answer to a request. */
+  let after: (method: string, path: string, answer: Response) => Response = (_method, _path, answer) => answer;
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    await before((init?.method ?? "GET").toUpperCase(), new URL(String(input)).pathname);
-    return gh.fetch(input, init);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const { pathname } = new URL(String(input));
+    await before(method, pathname);
+    return after(method, pathname, await gh.fetch(input, init));
   }) as typeof globalThis.fetch;
   const as = (env: Record<string, string>) => async (...argv: string[]) => {
     let out = "";
@@ -99,6 +103,9 @@ async function setup() {
     writes,
     setBefore: (fn: typeof before) => {
       before = fn;
+    },
+    setAfter: (fn: typeof after) => {
+      after = fn;
     },
   };
 }
@@ -170,6 +177,23 @@ describe("klyro finding promote", () => {
     k.gh.failSubIssue = false;
     await k.promote(id);
     expect(k.gh.created).toBe(1);
+    expect(k.gh.issue("o/r#1").subIssues).toEqual(["o/r#8"]);
+    expect((await k.find(id)).promoted?.at).toBe(NOW);
+  });
+
+  it("sends one create request when GitHub's answer to it is lost, and the second run links the issue that was opened", async () => {
+    const k = await setup();
+    const id = await k.add();
+    const CREATE = "/repos/o/r/issues";
+    const creates = () => k.gh.requests.filter((r) => r.method === "POST" && r.path === CREATE).length;
+    k.setAfter((method, path, answer) => (method === "POST" && path === CREATE ? Response.json({ message: "zz" }, { status: 500 }) : answer));
+    expect(await failure(k.promote(id))).toMatch(new RegExp(`^the tracker did not confirm the write: .*; run klyro finding promote ${id} --track o/r#1 again$`));
+    expect(creates()).toBe(1);
+    expect(k.gh.created).toBe(1);
+    expect((await k.find(id)).promoted?.issue).toBeUndefined();
+    k.setAfter((_method, _path, answer) => answer);
+    expect(await k.promote(id)).toContain(`Promoted ${id} to o/r#8 on o/r#1`);
+    expect(creates()).toBe(1);
     expect(k.gh.issue("o/r#1").subIssues).toEqual(["o/r#8"]);
     expect((await k.find(id)).promoted?.at).toBe(NOW);
   });

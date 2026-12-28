@@ -759,11 +759,11 @@ export function actionHandlers(actions: PortalActions | undefined, none: RouteHa
     postClerk: async ({ body }) => actions.runClerk((body as z.infer<typeof clerkBody>).dryRun),
     postFindingPromote: async ({ body }) => {
       const input = body as z.infer<typeof findingPromoteBody>;
-      return actions.promoteFinding(input.id, input.track);
+      return actions.promoteFinding(input.id, input.track, input.others);
     },
     postFindingDismiss: async ({ body }) => {
       const input = body as z.infer<typeof findingDismissBody>;
-      return actions.dismissFinding(input.id, input.reason);
+      return actions.dismissFinding(input.id, input.reason, input.others);
     },
   };
 }
