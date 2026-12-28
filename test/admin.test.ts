@@ -631,7 +631,7 @@ describe("the config keys", () => {
     expect(byKey.get("awayHours")).toMatchObject({ type: "object", nullable: true, signed: false });
     expect(byKey.get("sessions.agents")?.readOnly).toBeDefined();
     // Each effort is a select of its role's runtime's levels, as it was while the schema held them as an enum.
-    for (const key of ["sessions.manager.effort", "sessions.worker.effort", "sessions.worker.small.effort", "sessions.triage.effort"]) {
+    for (const key of ["sessions.manager.effort", "sessions.worker.effort", "sessions.worker.small.effort", "sessions.triage.effort", "sessions.track-author.effort"]) {
       expect(byKey.get(key), key).toMatchObject({ type: "enum", nullable: true, choices: ["low", "medium", "high", "xhigh", "max"] });
     }
     // A runtime that takes only listed models makes each of its models a select too; claude-code keeps the effort levels.
@@ -645,7 +645,7 @@ describe("the config keys", () => {
     expect(fakeKey.get("sessions.worker.effort")).toMatchObject({ type: "enum", choices: [], readOnly: "This role's runtime has no effort setting." });
     expect(byKey.get("sessions.worker.effort")?.readOnly).toBeUndefined();
     // claude-code takes any model id, so each model stays free text.
-    for (const key of ["sessions.manager.model", "sessions.worker.model", "sessions.worker.small.model", "sessions.triage.model", "inbox.blindPickModel"]) {
+    for (const key of ["sessions.manager.model", "sessions.worker.model", "sessions.worker.small.model", "sessions.triage.model", "sessions.track-author.model", "inbox.blindPickModel"]) {
       expect(byKey.get(key), key).toMatchObject({ type: "string", nullable: true });
     }
     expect(byKey.get("janitor.warnGb")).toMatchObject({ type: "number", group: "janitor" });
@@ -965,6 +965,7 @@ describe("the config keys", () => {
       "sessions.worker.runtime",
       "sessions.worker.allowPreviewRuntime",
       "sessions.triage.runtime",
+      "sessions.track-author.runtime",
       "inbox.blindPickRuntime",
       "janitor.disposableIgnored",
       "selfImprovement.repo",
@@ -1005,7 +1006,7 @@ describe("the config keys", () => {
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
     // Another kind's setting is not a field of the built-in runtime.
     expect([...keys].filter((key) => key.startsWith("runtimes.")).sort()).toEqual(["runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin"]);
-    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
+    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "sessions.track-author.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
   });
 
   it("refuses identity.signIn while no passkey exists, and the identity group whole, and changes nothing", async () => {
@@ -1144,12 +1145,24 @@ describe("the config keys", () => {
     expect(JSON.parse(await readFile(s.configFile, "utf8")).providers).toEqual({ codeHost: "github" });
   });
 
+  it("refuses the track author's runtime while no passkey exists, and takes it only signed once one does", async () => {
+    const s = await serve();
+    const body = { key: "sessions.track-author.runtime", value: "claude-code" };
+    const before = await readFile(s.configFile, "utf8").catch(() => "none");
+    expect((await s.api("/api/admin/config", body)).status).toBe(409);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", body)).status).toBe(403);
+    expect(await readFile(s.configFile, "utf8").catch(() => "none")).toBe(before);
+    const assertion = await s.sign(key, { kind: "config", ...body });
+    expect((await s.api("/api/admin/config", { ...body, assertion })).status).toBe(200);
+  });
+
   it("signs the newly signed keys once a passkey exists", async () => {
     const s = await serve();
     await s.register();
     expect((await s.api("/api/admin/config", { key: "janitor.disposableIgnored", value: '["*"]' })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "selfImprovement.repo", value: '"o/other"' })).status).toBe(403);
-    for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
+    for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["sessions.track-author.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
       expect((await s.api("/api/admin/config", { key, value })).status, key).toBe(403);
     }
   });

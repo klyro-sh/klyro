@@ -6,6 +6,7 @@ import { REMOTE_KEYS_NAME } from "../paths.js";
 import { type Clock, DAY } from "../clock.js";
 import { publicKeyKind } from "../crypto/passkey-algorithm.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
+import { SESSION_ROLES } from "../runtimes/choices.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
 import type { RuntimeKind } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
@@ -715,7 +716,7 @@ function catalogChoices(config: KlyroConfig, runtimeOf: RuntimeOf): Readonly<Rec
       else if (!acceptsOtherModels) choices[`${prefix}.model`] = models;
     }
   };
-  for (const role of ["manager", "worker", "triage"] as const) add(`sessions.${role}`, sessionRoleRuntime(config, role), ["model", "effort"]);
+  for (const role of SESSION_ROLES) add(`sessions.${role}`, sessionRoleRuntime(config, role), ["model", "effort"]);
   add("sessions.worker.small", sessionRoleRuntime(config, "worker"), ["model", "effort"]);
   const blind = catalog(inboxBlindPickRuntime(config));
   if (!blind.acceptsOtherModels) choices["inbox.blindPickModel"] = blind.models;

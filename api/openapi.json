@@ -8513,12 +8513,20 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "track-author": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
               "manager",
               "worker",
-              "triage"
+              "triage",
+              "track-author"
             ],
             "additionalProperties": false
           },
@@ -8909,7 +8917,11 @@
                   "sessions.triage.model",
                   "sessions.triage.effort",
                   "sessions.triage.autoCompactPercent",
-                  "sessions.triage.remoteControl"
+                  "sessions.triage.remoteControl",
+                  "sessions.track-author.model",
+                  "sessions.track-author.effort",
+                  "sessions.track-author.autoCompactPercent",
+                  "sessions.track-author.remoteControl"
                 ]
               },
               "value": {
@@ -9053,7 +9065,11 @@
                   "sessions.triage.model",
                   "sessions.triage.effort",
                   "sessions.triage.autoCompactPercent",
-                  "sessions.triage.remoteControl"
+                  "sessions.triage.remoteControl",
+                  "sessions.track-author.model",
+                  "sessions.track-author.effort",
+                  "sessions.track-author.autoCompactPercent",
+                  "sessions.track-author.remoteControl"
                 ]
               },
               "value": {
@@ -9175,6 +9191,9 @@
               "triage": {
                 "$ref": "#/components/schemas/RoleValues"
               },
+              "track-author": {
+                "$ref": "#/components/schemas/RoleValues"
+              },
               "runtimes": {
                 "$ref": "#/components/schemas/RuntimeValues"
               }
@@ -9186,6 +9205,7 @@
               "manager",
               "worker",
               "triage",
+              "track-author",
               "runtimes"
             ],
             "additionalProperties": false
@@ -9326,6 +9346,18 @@
                   },
                   "sessions.triage.remoteControl": {
                     "type": "string"
+                  },
+                  "sessions.track-author.model": {
+                    "type": "string"
+                  },
+                  "sessions.track-author.effort": {
+                    "type": "string"
+                  },
+                  "sessions.track-author.autoCompactPercent": {
+                    "type": "string"
+                  },
+                  "sessions.track-author.remoteControl": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -9345,7 +9377,11 @@
                   "sessions.triage.model",
                   "sessions.triage.effort",
                   "sessions.triage.autoCompactPercent",
-                  "sessions.triage.remoteControl"
+                  "sessions.triage.remoteControl",
+                  "sessions.track-author.model",
+                  "sessions.track-author.effort",
+                  "sessions.track-author.autoCompactPercent",
+                  "sessions.track-author.remoteControl"
                 ],
                 "additionalProperties": false
               },

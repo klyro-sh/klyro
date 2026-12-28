@@ -6,7 +6,7 @@ import { type KlyroConfig, runtimeEntries } from "../config.js";
 import type { KlyroPaths } from "../paths.js";
 import { safeText } from "../text.js";
 import { roleRefusal } from "./capabilities.js";
-import { SESSION_ROLES } from "./choices.js";
+import { STARTED_ROLES } from "./choices.js";
 import { type AgentRuntime, type KnownRuntime, requirementText, resolveRuntime, roleRuntime, type RuntimeProbe, runtimesInUse, runtimeVerdict, versionText } from "./index.js";
 import { type ProbeDeps, probeRuntimes } from "./probes.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./session-needs.js";
@@ -50,9 +50,9 @@ export function probeText(runtime: KnownRuntime, read: RuntimeProbe, needs: Sess
   }
 }
 
-/** Why each session role that names the runtime may not run on it. */
+/** Why each session role Klyro can start that names the runtime may not run on it. */
 export const roleRefusals = (config: KlyroConfig, runtime: KnownRuntime): string[] =>
-  SESSION_ROLES.filter((role) => roleRuntime(config, role) === runtime.id).flatMap((role) => roleRefusal(role, runtime, config) ?? []);
+  STARTED_ROLES.filter((role) => roleRuntime(config, role) === runtime.id).flatMap((role) => roleRefusal(role, runtime, config) ?? []);
 
 export interface StatusDeps extends ProbeDeps {
   readonly paths: Pick<KlyroPaths, "cacheDir" | "stateDir">;
