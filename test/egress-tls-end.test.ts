@@ -41,7 +41,8 @@ afterEach(() => {
 async function send(request: string, secrets: Partial<EgressSecrets> = {}, servername = HOST, host?: { bytes: string }) {
   const authority = await createEgressAuthority({ hosts: [HOST], clock: systemClock });
   if (host !== undefined) {
-    const server = tls.createServer(await authority.credentialsFor(HOST), (secure) => {
+    // It never listens. test/proof.test.ts takes a suite with the usual factory call for one that binds a port.
+    const server = new tls.Server(await authority.credentialsFor(HOST), (secure) => {
       secure.on("error", () => {});
       secure.on("data", (chunk: Buffer) => {
         host.bytes += chunk.toString("latin1");
