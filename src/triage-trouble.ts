@@ -67,7 +67,7 @@ const entrySchema = z.looseObject({
   raisedAt: time.optional(),
   /** The standing causes the triage was not told of. */
   untold: z.array(z.enum(CAUSES)).optional(),
-  /** Why the clerk's last try to start a session started none. On every entry with an untold cause, also one that try was not for: no session starts for it either. */
+  /** The last `off` or `paused` that a try to start a session answered; a try that throws leaves it as it was. On every entry with an untold cause, also one that try was not for. */
   noStart: z.enum(["off", "paused"]).optional(),
   // What was told. These outlast a new head and the end of the causes; `changedAt` is there with them.
   notices: z.number().int().min(0).optional(),
