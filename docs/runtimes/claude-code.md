@@ -1,6 +1,6 @@
 # The Claude Code runtime
 
-Claude Code is the AI runtime Klyro uses unless you configure another, and the only kind that runs sessions today ([Codex CLI](codex.md) and [Local Pi](local-pi.md) answer one-shot prompts, and Codex also runs read-only helpers). It supports every role, the manager, the worker, the triage, the helper agents and the decision inbox's blind pick, and has every capability [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) lists but `helper-confinement`: deny rules and a hook hold its helpers instead.
+Claude Code is the AI runtime Klyro uses unless you configure another, and the only kind that runs a manager or the triage ([Codex CLI](codex.md) runs read-only helpers and, as a preview no real Codex has run, workers; it and [Local Pi](local-pi.md) answer one-shot prompts). It supports every role, the manager, the worker, the triage, the helper agents and the decision inbox's blind pick, and has every capability [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) lists but `helper-confinement`: deny rules and a hook hold its helpers instead.
 
 ## What it needs
 

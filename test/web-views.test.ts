@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { configRuntimeOf, type RuntimeOf, sessionRuntimeIds } from "../src/runtimes/catalog.js";
+import { configRuntimeOf, sessionRuntimeIds } from "../src/runtimes/catalog.js";
 import { GITHUB_BUDGET_CHECK } from "../src/github/budget.js";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import { EventBus } from "../src/events/bus.js";
 import { JOBS } from "../src/install.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
+import { ownerMergeEntry, ownerMergeKey } from "../src/pipeline/owner-merge.js";
 import { type ClerkState, escalationsOf, managerKey, type MergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
@@ -825,17 +826,15 @@ describe("Settings view: runtimes", () => {
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
   });
 
-  it("offers every session role the Claude Code runtimes alone, beside a codex and a local one", async () => {
+  it("offers a codex runtime to the worker alone, and a local one to no session role", async () => {
     const w = await world({ config: { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { sessionIds, roleIds } = (await w.views.settings()).settings.runtimes;
     const both = ["claude-code", "second"];
-    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: both, triage: both } });
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both } });
   });
 
   it("offers a runtime that runs workers alone to the worker only", () => {
-    const real = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
-    // Codex's own traits, with the last capability it lacks.
-    const runtimeOf: RuntimeOf = (id) => ({ ...real(id), capabilities: new Set([...real(id).capabilities, "pre-tool-hook"]) });
+    const runtimeOf = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
     expect(sessionRuntimeIds(["claude-code", "cx"], runtimeOf)).toEqual({
       sessionIds: ["claude-code"],
       roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
@@ -859,9 +858,13 @@ describe("Settings view: runtimes", () => {
     expect(helperIds).not.toContain("desk");
   });
 
-  it("offers a codex runtime to no session role, also while a helper is bound to it", async () => {
+  it("offers a codex runtime to the worker and not as the default, also while a helper is bound to it", async () => {
     const w = await world({ config: { runtimes: { cx: { kind: "codex" } }, sessions: { agentRuntimes: { "klyro-code-reviewer": "cx" } } } });
-    expect((await w.views.settings()).settings.runtimes).toMatchObject({ ids: ["claude-code", "cx"], sessionIds: ["claude-code"] });
+    expect((await w.views.settings()).settings.runtimes).toMatchObject({
+      ids: ["claude-code", "cx"],
+      sessionIds: ["claude-code"],
+      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
+    });
   });
 
   it("keeps a role's own runtime apart from the effective one in its choices", async () => {
@@ -2075,6 +2078,40 @@ describe("the Inbox: what each item is called", () => {
     });
   });
 
+  describe("a pull request of the triage that stands still", () => {
+    const stuck = (track: string, text = "Klyro's own words"): RaisedItem => ({ track, session: "clerk", state: "triage-stuck", since: 60_000, at: 90_000, text });
+
+    it("is one item with a link to the pull request alone, counted once", async () => {
+      const w = await world();
+      const count = async () => (await w.views.waiting()).waiting;
+      const before = await count();
+      w.setEscalations([stuck("O/k#7")]);
+      const now = await w.views.now();
+      nowSchema.parse(now);
+      expect(now.needsYou.filter((n) => n.id?.startsWith("triage-stuck:"))).toEqual([
+        {
+          kind: "ticket",
+          id: "triage-stuck:o/k#7",
+          label: "Triage",
+          title: "The triage is stuck on k#7",
+          text: "Klyro's own words",
+          since: iso(60_000),
+          link: "https://github.com/O/k/pull/7",
+          related: [{ kind: "change", label: "O/k#7", href: "https://github.com/O/k/pull/7" }],
+        },
+      ]);
+      expect(await count()).toBe(before + 1);
+    });
+
+    it.each(["triage", "javascript:alert(1)", "https://evil.example/o/k/pull/7"])("has no link and no error with %s in place of the ref, as the record's own item has", async (track) => {
+      const w = await world();
+      w.setEscalations([stuck(track)]);
+      expect((await w.views.now()).needsYou.filter((n) => n.label === "Triage")).toEqual([
+        { kind: "ticket", id: "triage-stuck:record", label: "Triage", title: "Klyro cannot watch the triage's pull requests", text: "Klyro's own words", since: iso(60_000), related: [] },
+      ]);
+    });
+  });
+
   it("never gives out an id twice, also when one looks like a second one", () => {
     const item = (id: string) => ({ kind: "health" as const, text: id, id, label: "x", title: "x" });
     expect(uniqueIds(["a", "a~2", "a", "a"].map(item)).map((n) => n.id)).toEqual(["a", "a~2", "a~3", "a~4"]);
@@ -2342,6 +2379,45 @@ describe("GET /now/waiting: the count", () => {
     const after = (await w.views.now()).needsYou;
     expect(after).toEqual(items);
     expect(after.map((n) => n.id)).toEqual(expect.arrayContaining(["finding:o/r#10", "merge-question:o/r#10"]));
+  });
+
+  it.each([
+    ["the owner can merge", true, "Merge Ticket 2 on GitHub?"],
+    ["GitHub asks for an approval first", false, "Get an approval for Ticket 2?"],
+  ])("shows and counts once a pull request that waits for the owner's own merge, when %s", async (_, mayBypass, title) => {
+    const w = await countWorld();
+    w.setNext(() => trackView([ticket(2, "review", { title: "Ticket 2" })]));
+    const before = await w.count();
+    const at = w.clock.now() - 60_000;
+    const pull = { ref: parseChangeRef("O/r#10"), headSha: "a".repeat(40), mergeState: "blocked" as const };
+    const entry = ownerMergeEntry(pull, { accepted: [{ findingId: "abc", mention: "@bee" }], byOwner: true, mayBypass });
+    const raised = { track: "o/r#1", ticket: "o/r#2", session: "clerk", since: at, at, ...entry };
+    // The entry as clerk.json holds it, under its key.
+    w.setEscalations(escalationsOf({ escalated: { [ownerMergeKey("O/r#10", pull.headSha)]: raised } }));
+    expect(await w.count()).toBe(before + 1);
+    const items = (await w.views.now()).needsYou.filter((n) => n.id?.startsWith("owner-merge:"));
+    expect(items).toEqual([
+      {
+        kind: "ticket",
+        id: "owner-merge:o/r#10",
+        label: "Merge",
+        title,
+        text: entry.text,
+        since: new Date(at).toISOString(),
+        track: "o/r#1",
+        ticket: "o/r#2",
+        link: "https://github.com/o/r/pull/10",
+        related: expect.arrayContaining([expect.objectContaining({ kind: "change", href: "https://github.com/o/r/pull/10" })]),
+      },
+    ]);
+    // No key, or one that is not the clerk's, gives no link.
+    for (const key of [undefined, `owner-merge:${pull.headSha}`, "owner-merge:o/r#10:aaaaaaa", `owner-merge:https://github.com/o/r/pull/10:${pull.headSha}`]) {
+      w.setEscalations([{ ...raised, ...(key !== undefined ? { key } : {}) }]);
+      const [odd, ...more] = (await w.views.now()).needsYou.filter((n) => n.id?.startsWith("owner-merge:"));
+      expect(more).toEqual([]);
+      expect(odd).toMatchObject({ id: "owner-merge:o/r#1", label: "Merge", title });
+      expect(odd).not.toHaveProperty("link");
+    }
   });
 
   it("is 0 when nothing waits, and answers the time", async () => {

@@ -21,7 +21,7 @@ const WHAT = "Klyro coordinates AI coding agents, engineering workflows and deve
 const OWNER = "Your repositories. Your AI providers. Your infrastructure. Your decisions.";
 const INTRO = `Klyro is ${TAGLINE.replace(/^The/, "the")} ${WHAT.replace(/^Klyro/, "It")} The AI, the tracker and the code host are pluggable providers. Today it runs Claude Code sessions and takes GitHub or Linear issues from a brief to a merged pull request.`;
 const DESCRIPTION = `${TAGLINE} ${WHAT}`;
-const PLANNED = "Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
+const PLANNED = "Gemini CLI, and sessions on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 const readme = read("README.md");
@@ -106,8 +106,8 @@ const oldWordingProblems = (text: string, wordings: readonly string[]) => wordin
 const README_OLD = ["Claude Code under tmux", "your Claude Code sign-in"];
 const SPEC_OLD = ["One Claude Code session"];
 
-const ONLY_RUNTIME = "Claude Code is the only AI runtime that runs sessions";
-const onlyRuntimeProblems = (text: string) => (section(text, "What Klyro is").includes(ONLY_RUNTIME) ? [] : [ONLY_RUNTIME]);
+const SESSION_RUNTIMES = "Claude Code is the default AI runtime and runs every session role; a worker can also run on Codex CLI, as a preview no real Codex has run";
+const sessionRuntimeProblems = (text: string) => (section(text, "What Klyro is").includes(SESSION_RUNTIMES) ? [] : [SESSION_RUNTIMES]);
 
 describe("the tagline", () => {
   it("is the README's bold line", () => {
@@ -206,8 +206,8 @@ describe("what ships today", () => {
     expect(oldWordingProblems(change(spec, "One AI session", "One Claude Code session"), SPEC_OLD)).toEqual(SPEC_OLD);
   });
 
-  it('says in AGENTS.md\'s "What Klyro is" that Claude Code is the only AI runtime that runs sessions', () => {
-    expect(onlyRuntimeProblems(agents)).toEqual([]);
-    expect(onlyRuntimeProblems(change(agents, ONLY_RUNTIME, "Claude Code is an AI runtime"))).toHaveLength(1);
+  it('says in AGENTS.md\'s "What Klyro is" that Claude Code is the default and a worker on Codex CLI a preview', () => {
+    expect(sessionRuntimeProblems(agents)).toEqual([]);
+    expect(sessionRuntimeProblems(change(agents, SESSION_RUNTIMES, "Claude Code is an AI runtime"))).toHaveLength(1);
   });
 });

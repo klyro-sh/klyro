@@ -4,6 +4,7 @@ import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
 import { isBlocking, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
+import { FILE_NAME } from "./stored-secrets.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
 export const CHECK_KINDS = ["security", "review", "proof", "scenario"] as const;
@@ -62,6 +63,11 @@ const findingSchema = z
     disposition: dispositionSchema,
   })
   .superRefine((f, ctx) => {
+    // Only the store decides: once the value is replaced or removed there, the next scan finds nothing.
+    if (f.tool === "secret-store" || f.file.trim() === FILE_NAME) {
+      ctx.addIssue({ code: "custom", message: `no entry settles a stored secret in the pull request: the owner replaces it (\`klyro secret set\`) or removes it, and then the same head is scanned and reported again` });
+      return;
+    }
     if (f.source === "scanner" && (f.tool === undefined || f.rule === undefined)) {
       ctx.addIssue({ code: "custom", message: "a scanner finding names its tool and rule, as `klyro check scan` printed them" });
     }
@@ -167,6 +173,23 @@ export interface Settlement {
   readonly problems: readonly string[];
   /** Missing scanners the config lets pass, written in the status and the PR body. */
   readonly gaps: readonly string[];
+  /** The pull request gets `description` alone: no finding, problem or path of this report. */
+  readonly withheld?: true;
+}
+
+/**
+ * What a pull request says while the scan found a stored secret, or could not
+ * look for one. It can be public, and the secret still works: nothing in it may
+ * lead a reader to the value.
+ */
+export const HOLDS_STORED_SECRET = "This pull request holds a stored secret that the owner has to replace.";
+export const STORED_SECRET_CHECK_FAILED = "The check of this pull request for stored secrets failed.";
+
+/** Which of the two holds for a scan; undefined when neither does, or for a scan made before that check. */
+function storedSecretText(scan: ScanRecord | undefined): string | undefined {
+  const runs = scan?.tools ?? [];
+  if (runs.some((run) => run.findings.some((f) => f.tool === "secret-store"))) return HOLDS_STORED_SECRET;
+  return runs.some((run) => run.tool === "secret-store" && run.status === "error") ? STORED_SECRET_CHECK_FAILED : undefined;
 }
 
 /**
@@ -186,6 +209,11 @@ export function settle(input: {
   /** What scans this head, for the problem of a missing scan. */
   scanCommand?: string;
 }): Settlement {
+  const withheld = input.kind === "security" ? storedSecretText(input.scan) : undefined;
+  if (withheld !== undefined) {
+    const problems = [`run \`${input.scanCommand ?? SCAN_COMMAND}\` to see where and what to do; the pull request does not say it, since it can be public`];
+    return { state: "failure", description: withheld, problems, gaps: [], withheld: true };
+  }
   const problems = [...input.history];
   const gaps: string[] = [];
   if (input.kind === "security") {
@@ -408,6 +436,7 @@ export function checkMarkers(body: string): void {
 /** The block a report writes for its kind: the outcome, the scanners, and each finding with its disposition. */
 export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; settlement: Settlement; head: string; scan?: ScanRecord }): string {
   const { kind, file, settlement, head } = input;
+  if (settlement.withheld === true) return `### Security: not passed\n\n${settlement.description}`;
   const title = kind === "security" ? "Security" : "Code review";
   const lines = [`### ${title}: ${settlement.state === "success" ? "passed" : "not passed"} on ${head.slice(0, 7)}`, ""];
   if (kind === "security" && input.scan !== undefined) {

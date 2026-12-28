@@ -2,8 +2,7 @@
  * One ticket from brief to merge on a runtime that is not Claude Code, with no
  * model call: the real runner, session service and clerk over the fake runtime
  * (test/fake-runtime.ts), whose agents are scripts (test/fake-agents.ts).
- * It does not cover `klyro hook`, which reads every call with Claude Code's
- * adapter until klyro-sh/klyro#265.
+ * It does not cover `klyro hook`, which has no adapter for the fake.
  */
 import * as childProcess from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

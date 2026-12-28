@@ -48,7 +48,7 @@ import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autou
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
-import { GATE_OWNER_ONLY, ownerTypes, refuseInSession } from "./owner-only.js";
+import { GATE_OWNER_ONLY, ownerTypes, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, refuseInSession } from "./owner-only.js";
 import type { TerminalInput } from "./no-echo.js";
 import { confirm } from "./confirm.js";
 import { readUpTo } from "./stdin.js";
@@ -203,6 +203,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     .action(async (key: string, value: string) => {
       if (key === "gates" || key.startsWith("gates.")) refuseInSession(deps.env, GATE_OWNER_ONLY);
       if (key === "identity" || key.startsWith("identity.")) refuseInSession(deps.env, SIGN_IN_OWNER_ONLY);
+      if (PREVIEW_RUNTIME_KEYS.includes(key)) refuseInSession(deps.env, PREVIEW_RUNTIME_OWNER_ONLY);
       const result = await settingsService(deps).setConfig(key, value, "cli");
       deps.out(result.removed ? `${key} is removed\n` : `${key} = ${JSON.stringify(result.value)}\n`);
       if (key !== "identity.signIn") return;

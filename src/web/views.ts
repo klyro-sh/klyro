@@ -9,8 +9,9 @@ import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type Klyr
 import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
-import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
+import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, shortRef, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
+import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
@@ -22,6 +23,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
+import { TRIAGE_STUCK } from "../triage-trouble.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
@@ -69,7 +71,7 @@ export const COUNT_RETRY_MS = 60_000;
 const SHIPPED_DAYS = 7;
 
 /** What the clerk raised, and whether only the track's manager can clear it. */
-export type RaisedItem = Escalation & { readonly forManager?: boolean };
+export type RaisedItem = Escalation & { readonly key?: string; readonly forManager?: boolean };
 
 export interface WebViewDeps {
   readonly registry: Pick<TrackRegistry, "list">;
@@ -607,6 +609,8 @@ export class WebViews {
    * They link to the PR (`failedQuestionPull` reads it from the text the
    * clerk wrote), since the question never reached the Decisions page. Each
    * failing run writes them again, so their age shows a clerk that stopped.
+   * A pull request of the triage that stands still (`triage-stuck`) is on no
+   * track, and the clerk's text already says what to do.
    * A PR stuck in review (`review-stuck`) is its manager's to move, so it is no
    * item in any form, an older clerk's owner entry included.
    */
@@ -632,6 +636,31 @@ export class WebViews {
           kind: "ticket",
           text: `${e.text} (raised ${duration(now - e.at)} ago).`,
           ...names.finding(e, pull),
+          ...(link !== undefined ? { link } : {}),
+          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
+        });
+        continue;
+      }
+      if (e.session === CLERK_SESSION && e.state === TRIAGE_STUCK) {
+        // Its `track` is the pull request, which is on no track; the item about the record itself names none.
+        const pull = changeOf(e.track);
+        items.push({
+          kind: "ticket",
+          text: e.text,
+          ...names.stuckTriage(e, pull),
+          ...(pull !== undefined ? { link: changeUrl(pull) } : {}),
+          related: pull !== undefined ? [prLink(formatChangeRef(pull), "no PR named")] : [],
+        });
+        continue;
+      }
+      if (e.session === CLERK_SESSION && isOwnerMergeState(e.state)) {
+        // The owner merges on GitHub, under its rules: no button here merges or approves.
+        const pull = ownerMergePull(e.key ?? "");
+        const link = pull === undefined ? undefined : changeUrl(pull);
+        items.push({
+          kind: "ticket",
+          text: e.text,
+          ...names.ownerMerge(e, pull),
           ...(link !== undefined ? { link } : {}),
           related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
         });
@@ -853,11 +882,6 @@ function ticketOf(ticket: string | undefined): TicketRef | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** A ref without its owner: `klyro-sh/klyro#221` reads `klyro#221`. */
-function shortRef(ref: string): string {
-  return ref.slice(ref.indexOf("/") + 1);
 }
 
 /** A clerk item laid out: the header around the short PR ref, then the reason; `text` is the same words on one line. */

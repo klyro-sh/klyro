@@ -64,7 +64,7 @@ async function show(view: ImproveView) {
   history.replaceState(null, "", "/system?tab=improve");
   routes["GET /api/improve"] = ok(view);
   render(<App />);
-  return (await screen.findByRole("heading", { level: 3, name: "Findings to promote" })).closest("section") as HTMLElement;
+  return (await screen.findByRole("heading", { level: 3, name: "Small problems noticed" })).closest("section") as HTMLElement;
 }
 
 function rowOf(section: HTMLElement, id: string): HTMLElement {
@@ -119,13 +119,6 @@ describe("findings on the Improve page", () => {
     expect(r.textContent).not.toContain("No track of");
   });
 
-  it("lists at most 200 findings, and says how many more there are", async () => {
-    const many = Array.from({ length: 201 }, (_, i) => row(`N-${i.toString(16).padStart(6, "0")}`));
-    const section = await show(improve(many));
-    expect(within(within(section).getByRole("list", { name: "Findings to promote" })).getAllByRole("listitem")).toHaveLength(200);
-    expect(section.textContent).toContain("1 more open finding is not listed here; klyro finding list prints them all.");
-  });
-
   it.each([
     [undefined, undefined],
     [{ count: 1 }, "Klyro closed 1 old finding in the last 30 days: one session saw it once. klyro finding list --all shows it."],
@@ -134,7 +127,7 @@ describe("findings on the Improve page", () => {
     const section = await show(improve([row("N-aaaaaa")], expired === undefined ? {} : { expired }));
     const lines = [...section.querySelectorAll("p")].map((p) => p.textContent ?? "").filter((text) => text.startsWith("Klyro closed"));
     expect(lines).toEqual(line === undefined ? [] : [line]);
-    expect(within(within(section).getByRole("list", { name: "Findings to promote" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(within(section).getByRole("list", { name: "src/a.ts" })).getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("shows a finding's text and an error as text, never as HTML", async () => {

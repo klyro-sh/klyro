@@ -328,8 +328,8 @@ describe("Klyro's code follows the crypto policy", () => {
     }
   });
 
-  it("holds the ten entries in order, with ML-DSA-44 and X25519MLKEM768 quantum-safe", () => {
-    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256", "RSA-SHA256", "X25519MLKEM768", "sha512"]);
+  it("holds the eleven entries in order, with ML-DSA-44 and X25519MLKEM768 quantum-safe", () => {
+    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256", "RSA-SHA256", "ECDSA", "X25519MLKEM768", "sha512"]);
     expect(CRYPTO_INVENTORY.find((e) => e.name === "ML-DSA-44")?.quantumSafe).toBe(true);
     expect(CRYPTO_INVENTORY.find((e) => e.name === HYBRID_GROUP)).toEqual({ name: "X25519MLKEM768", primitive: "kem", quantumSafe: true, usedIn: ["src/remote/key-exchange.ts"] });
     expect(WEBAUTHN_ALGORITHM_IDS).toEqual([-48, -8, -7, -257]);

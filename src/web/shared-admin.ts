@@ -200,7 +200,7 @@ export interface ImproveView {
   readonly triage: { readonly paused: boolean; readonly idleRuns: number; readonly stopAfter: number };
   /** The newest scorecard, as written. */
   readonly scorecard?: { readonly file: string; readonly text: string };
-  /** The open findings, in `klyro finding list`'s order; the page shows the first FINDINGS_SHOWN. */
+  /** The open findings, in `klyro finding list`'s order. */
   readonly findings: readonly FindingRow[];
   /** Why the findings, or the tracks they offer, could not be read. */
   readonly findingsError?: string;
@@ -290,9 +290,6 @@ export interface MemoryView {
   /** Why the repos, or that repo's file, could not be read. */
   readonly error?: string;
 }
-
-/** How many open findings the Improve page lists; `klyro finding list` prints them all. */
-export const FINDINGS_SHOWN = 200;
 
 /** The Improve page counts the findings that expired within this many days. */
 export const EXPIRED_SHOWN_DAYS = 30;
@@ -450,6 +447,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "defaultRuntime",
   "sessions.manager.runtime",
   "sessions.worker.runtime",
+  "sessions.worker.allowPreviewRuntime",
   "sessions.triage.runtime",
   "sessions.agentRuntimes.",
   "inbox.blindPickRuntime",
@@ -499,6 +497,7 @@ const MAC_ONLY_CONFIG_PREFIXES = [
   "defaultRuntime",
   "sessions.manager.runtime",
   "sessions.worker.runtime",
+  "sessions.worker.allowPreviewRuntime",
   "sessions.triage.runtime",
   "sessions.agentRuntimes.",
   "inbox.blindPickRuntime",

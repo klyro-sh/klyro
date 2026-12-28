@@ -76,7 +76,7 @@ export interface SeedPastReview {
   bot?: boolean | undefined;
   /** The reviewer has write access; true by default. */
   writer?: boolean | undefined;
-  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
+  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
   commit: string;
   at: string;
   /** Its text; none by default. */
@@ -122,6 +122,8 @@ export interface SeedChange {
   lastCommitSha?: string | undefined;
   /** When the last commit was made; not known by default. */
   lastCommitAt?: string | undefined;
+  /** The signed-in account may merge the change past the branch rules; false by default. */
+  viewerMayBypassRules?: boolean | undefined;
   /** Each reviewer's newest verdict; none by default. */
   reviews?: readonly SeedReview[] | undefined;
   /**
@@ -977,7 +979,9 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
     async run(world) {
       const t100 = world.seedTicket("Zed/App#100");
       const c110 = world.seedChange("Zed/App#110", { closes: [t100], author: "mallory", headSha: B, lastCommitAt: at(1) });
-      expect(await world.host.findingThreads(c110)).toEqual({ author: "mallory", headSha: B, headCommittedAt: at(1), changesReviews: [], threads: [], comments: [] });
+      expect(await world.host.findingThreads(c110)).toEqual({ author: "mallory", headSha: B, headCommittedAt: at(1), changesReviews: [], changesOrDismissed: [], threads: [], comments: [], moreComments: false, viewerMayBypassRules: false });
+      const c111 = world.seedChange("Zed/App#111", { closes: [t100], viewerMayBypassRules: true });
+      expect((await world.host.findingThreads(c111)).viewerMayBypassRules).toBe(true);
     },
   },
   {
@@ -1001,12 +1005,16 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
           { by: "sam", state: "COMMENTED", commit: H, at: at(2) },
           { by: "rita", state: "CHANGES_REQUESTED", commit: H, at: at(3) },
           { by: "nora", state: "APPROVED", commit: H, at: at(4) },
+          { by: "other-bee", bot: true, state: "DISMISSED", commit: B, at: at(5) },
         ],
       });
-      expect((await world.host.findingThreads(c110)).changesReviews).toEqual([
+      const read = await world.host.findingThreads(c110);
+      const standing = [
         { author: "review-bee", bot: true, commit: B, at: at(1) },
         { author: "rita", bot: false, commit: H, at: at(3) },
-      ]);
+      ];
+      expect(read.changesReviews).toEqual(standing);
+      expect(read.changesOrDismissed).toEqual([...standing, { author: "other-bee", bot: true, commit: B, at: at(5) }]);
     },
   },
   {
@@ -1076,6 +1084,12 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       ];
       expect(comments).toEqual(expected);
       for (const field of ["editedAt", "editedBy", "editedByBot"]) expect(comments[1]).not.toHaveProperty(field);
+      for (let n = 4; n <= 100; n += 1) world.addComment(c110, { by: "rita", text: `${n}`, at: at(7) });
+      const full = await world.host.findingThreads(c110);
+      expect([full.comments.length, full.moreComments]).toEqual([100, false]);
+      world.addComment(c110, { by: "rita", text: "one more", at: at(8) });
+      const cut = await world.host.findingThreads(c110);
+      expect([cut.comments.length, cut.moreComments]).toEqual([100, true]);
     },
   },
   {

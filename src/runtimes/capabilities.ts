@@ -28,13 +28,15 @@ export function capabilityRefusal(role: Role, runtime: Pick<AgentRuntime, "id">,
 }
 
 /** What the gate reads of a runtime. */
-type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "sessionRoles"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> };
+type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "sessionRoles" | "workerPreview"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> };
 
 /**
  * Why `role` may not run on `runtime` under this config, or undefined when it
  * may. The first that applies: a missing capability; a role the runtime does
  * not run; a worker with the sandbox setting off, where the sandbox is what
- * holds the runtime's deny rules. No setting lifts it.
+ * holds the runtime's deny rules; a worker on a runtime that is a preview for
+ * it. Only the last is lifted by a setting made for it,
+ * `sessions.worker.allowPreviewRuntime`.
  */
 export function roleRefusal(role: Role, runtime: GatedRuntime, config: KlyroConfig): string | undefined {
   const missing = missingCapabilities(role, runtime, config);
@@ -45,6 +47,9 @@ export function roleRefusal(role: Role, runtime: GatedRuntime, config: KlyroConf
   }
   if (role === "worker" && runtime.security.sandboxRequired === true && !config.sessions.sandbox.enabled) {
     return `worker cannot run on runtime ${runtime.id}: it needs sessions.sandbox.enabled`;
+  }
+  if (role === "worker" && runtime.workerPreview !== undefined && !config.sessions.worker.allowPreviewRuntime) {
+    return `worker cannot run on runtime ${runtime.id}: it is a preview (${runtime.workerPreview}); sessions.worker.allowPreviewRuntime lets it run`;
   }
   return undefined;
 }

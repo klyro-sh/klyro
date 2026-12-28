@@ -32,7 +32,7 @@ export interface CheckedRepo {
 }
 
 /** The empty tree: attributes are read from it, so a committed `.gitattributes` names no filter, line-end change or export rule. */
-const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9._-]+$/;
 

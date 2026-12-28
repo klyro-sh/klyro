@@ -21,7 +21,7 @@ import { marksFor } from "../tracker/marks.js";
  */
 
 /** Whether `text` is a change as Klyro writes it: the short form, never a link. */
-function isChangeKey(text: string): boolean {
+export function isChangeKey(text: string): boolean {
   try {
     return formatChangeRef(parseChangeRef(text)) === text;
   } catch {

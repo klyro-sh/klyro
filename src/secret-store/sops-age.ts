@@ -128,6 +128,14 @@ export class SopsAgeStore implements SecretStore {
     });
   }
 
+  /** One decryption, however many values there are. */
+  async readAll(): Promise<ReadonlyMap<string, string>> {
+    return this.locked(async () => {
+      const current = await this.current();
+      return current === undefined || current.names.length === 0 ? new Map<string, string>() : this.open(await this.tools(), current);
+    });
+  }
+
   async write(name: string, value: string): Promise<{ readonly replaced: boolean }> {
     checkSecretName(name);
     checkSecretValue(value);
