@@ -10,9 +10,16 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 30; i++) await tick();
 }
 
+/** Below the time a test has in vitest.config.ts, so that a wait in vain says what it waited for. */
+const UNTIL_MS = 15_000;
+
 /** Waits for what real work on the disk or a socket brings, which takes as long as the machine needs. */
-export async function until(holds: () => boolean): Promise<void> {
-  while (!holds()) await tick();
+export async function until(holds: () => boolean, ms = UNTIL_MS): Promise<void> {
+  const end = performance.now() + ms;
+  while (!holds()) {
+    if (performance.now() > end) throw new Error(`waited ${ms} ms in vain for ${holds.toString()}`);
+    await tick();
+  }
 }
 
 export class ManualTimers {

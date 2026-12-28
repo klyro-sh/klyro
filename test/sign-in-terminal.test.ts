@@ -334,3 +334,8 @@ it("writes nothing it is shown or sent to a file", async () => {
     if (entry.isFile()) expect(await readFile(join(entry.parentPath, entry.name), "utf8")).not.toContain("MARKER");
   }
 });
+
+it("says what a test waited for in vain", async () => {
+  const never = false;
+  await expect(until(() => never, 1)).rejects.toThrow(/^waited 1 ms in vain for .*never/);
+});
