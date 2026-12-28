@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { claudeTranscripts, projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
+import { codexTranscripts } from "../src/runtimes/codex/transcripts.js";
 import { resolveRuntime, transcriptSources } from "../src/runtimes/index.js";
 import type { AgentRuntime } from "../src/runtimes/types.js";
 import { tempDir } from "./helpers.js";
@@ -104,6 +105,44 @@ describe("the Claude Code transcript source", () => {
     expect(source.usageLines(JSON.stringify({ type: "assistant", message: { usage: null } }))[0]?.usage).toBeUndefined();
     const odd = JSON.stringify({ type: "assistant", requestId: 5, message: { id: 6, usage: 5 } });
     expect(source.usageLines(odd)).toEqual([{ length: odd.length }]);
+  });
+
+  it("gives the cache writes for 1 hour, never more than all of them", () => {
+    const source = claudeTranscripts({}, "/h");
+    const usage = (cache_creation: unknown) =>
+      source.usageLines(JSON.stringify({ type: "assistant", message: { usage: { cache_creation_input_tokens: 100, cache_creation } } }))[0]?.usage;
+    const all = { input: 0, cacheCreation: 100, cacheRead: 0, output: 0 };
+    expect(usage({ ephemeral_1h_input_tokens: 40 })).toEqual({ ...all, cacheCreation1h: 40 });
+    expect(usage({ ephemeral_1h_input_tokens: 900 })).toEqual({ ...all, cacheCreation1h: 100 });
+    for (const none of [undefined, null, 7, {}, { ephemeral_1h_input_tokens: -1 }, { ephemeral_1h_input_tokens: "40" }]) expect(usage(none)).toEqual(all);
+  });
+
+  it("gives a compaction's id and size, and nothing else of its line", () => {
+    const source = claudeTranscripts({}, "/h");
+    const at = "2026-12-10T12:00:00.000Z";
+    const read = (over: object) => {
+      const line = JSON.stringify({ type: "system", subtype: "compact_boundary", uuid: "u1", timestamp: at, cwd: "/w", requestId: "r", content: "text", message: { id: "m" }, compactMetadata: { preTokens: 400_000, postTokens: 38_000 }, ...over });
+      const [found] = source.usageLines(line);
+      return { length: line.length, found };
+    };
+    const { length, found } = read({});
+    expect(found).toEqual({ length, at: Date.parse(at), cwd: "/w", compaction: { id: "u1", before: 400_000 } });
+    for (const preTokens of [undefined, "400000", -1, 0, 1.5]) expect(read({ compactMetadata: { preTokens } }).found?.compaction).toEqual({ id: "u1" });
+    for (const compactMetadata of [undefined, null, "x"]) expect(read({ compactMetadata }).found?.compaction).toEqual({ id: "u1" });
+    for (const over of [{ uuid: undefined }, { uuid: "" }, { uuid: 7 }, { timestamp: undefined }, { timestamp: "soon" }, { subtype: "other" }, { type: "user" }]) expect(read(over).found?.compaction).toBeUndefined();
+    expect(source.reportsCompactions).toBe(true);
+    expect(codexTranscripts({}, "/h").reportsCompactions).toBeUndefined();
+  });
+
+  it("weighs the listed models by exact id or with a date, and no other", () => {
+    const cached = (model: string) => claudeTranscripts({}, "/h").tokenWeights?.(model)?.cacheRead;
+    for (const id of ["claude-fable-5-1", "claude-fable-5-2"]) expect(cached(id), id).toBe(0.025);
+    for (const id of ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6"]) expect(cached(id), id).toBe(0.05);
+    const tenth = ["claude-fable-5", "claude-opus-5", "claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-haiku-5-5"];
+    for (const id of tenth) expect(cached(id), id).toBe(0.1);
+    expect(claudeTranscripts({}, "/h").tokenWeights?.("claude-opus-5-6-20261101")).toEqual({ cacheWrite5m: 1.25, cacheWrite1h: 2, cacheRead: 0.05, output: 5 });
+    for (const id of ["claude-opus-5-7", "claude-opus-5-60", "claude-opus-5-6-1", "x-claude-opus-5-6", "constructor", "", "gpt-x"]) expect(cached(id), id).toBeUndefined();
+    expect(codexTranscripts({}, "/h").tokenWeights).toBeUndefined();
   });
 
   describe("the conversation a session may resume", () => {
