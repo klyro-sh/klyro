@@ -138,7 +138,7 @@ export const META: MetaView = { version: KLYRO_VERSION, apiVersion: API_VERSION,
  */
 export type RemotePolicy = "read" | "allowed" | "signed" | "local-only" | "local-always" | "remote-only";
 
-export interface ApiRoute {
+interface RouteBase {
   readonly id: string;
   readonly method: "GET" | "POST";
   /** OpenAPI path template under API_PREFIX, e.g. /decisions/{id}/answer. */
@@ -150,10 +150,6 @@ export interface ApiRoute {
   readonly query?: Readonly<Record<string, string>>;
   /** The names in `query` a request must give; the handler refuses one without them. */
   readonly requiredQuery?: readonly string[];
-  /** The JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade. */
-  readonly response: z.ZodType | "event-stream" | "websocket";
-  /** What the document says of a "websocket" response. */
-  readonly socket?: SocketText;
   readonly status?: 200 | 202;
   readonly remote: RemotePolicy;
   /** What Tailscale serves, where the policy's default text would be wrong for this route. */
@@ -161,6 +157,9 @@ export interface ApiRoute {
   /** The scope with which the mobile app's access token opens this route on the Tailscale page; absent, no access token does. */
   readonly appScope?: AppScope;
 }
+
+/** With the JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade and what the document says of it. */
+export type ApiRoute = RouteBase & ({ readonly response: z.ZodType | "event-stream" } | { readonly response: "websocket"; readonly socket: SocketText });
 
 /** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
 const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.";
@@ -475,7 +474,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       ...(route.response === "websocket"
         ? [
             { name: "Upgrade", in: "header", required: true, schema: { type: "string", enum: ["websocket"] } },
-            { name: "Origin", in: "header", required: true, description: route.socket?.origin, schema: { type: "string" } },
+            { name: "Origin", in: "header", required: true, description: route.socket.origin, schema: { type: "string" } },
           ]
         : []),
     ];
@@ -483,7 +482,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       route.response === "event-stream"
         ? { description: "A stream of server-sent events; each `data:` line is one FeedEvent as JSON, `id:` resumes with Last-Event-ID", content: { "text/event-stream": { schema: { $ref: "#/components/schemas/FeedEvent" } } } }
         : route.response === "websocket"
-          ? { description: `Switching Protocols. ${route.socket?.text}` }
+          ? { description: `Switching Protocols. ${route.socket.text}` }
           : { description: "OK", content: { "application/json": { schema: ref(route.response, "output") } } };
     paths[route.path] ??= {};
     (paths[route.path] as Record<string, unknown>)[route.method.toLowerCase()] = {
