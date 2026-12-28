@@ -97,7 +97,7 @@ const NOTHING = Buffer.alloc(0);
  * A request that never gets a `Transfer-Encoding` of Node's own, which adds one to a method that usually has a body.
  * Node does not document this property. Its constructor sets it and, for a list of headers, reads it before it returns,
  * so it cannot be set on the request afterwards. Checked on Node 26.7.0; when a later Node reads it another way, the
- * "adds no framing" tests of test/egress-tls.test.ts fail.
+ * tests on framing in test/egress-tls-end.test.ts, which need no port, and in test/egress-tls.test.ts fail.
  */
 class HostRequest extends ClientRequest {}
 Object.defineProperty(HostRequest.prototype, "useChunkedEncodingByDefault", { get: () => false, set: ignore });

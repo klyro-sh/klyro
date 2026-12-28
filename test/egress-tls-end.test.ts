@@ -1,10 +1,23 @@
 import type { Socket } from "node:net";
-import { duplexPair } from "node:stream";
+import { type Duplex, duplexPair } from "node:stream";
 import * as tls from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { systemClock } from "../src/clock.js";
 import { createEgressAuthority } from "../src/egress/authority.js";
 import { type EgressSecrets, endTls, type SecretMisuse, type TlsEndInstance } from "../src/egress/tls-end.js";
+
+/** Set by a test that has a host: takes the instance's side of a connection to it. */
+let dialed: ((there: Duplex) => void) | undefined;
+vi.mock("node:tls", async (original) => {
+  const actual = await original<typeof import("node:tls")>();
+  const connect = (options: tls.ConnectionOptions): tls.TLSSocket => {
+    if (options.host === undefined || dialed === undefined) return actual.connect(options);
+    const [here, there] = duplexPair();
+    dialed(there);
+    return actual.connect({ ...options, socket: here });
+  };
+  return { ...actual, connect };
+});
 
 // In memory, without a port, so that `klyro prove` can run them. test/egress-tls.test.ts has the rest, with a real host.
 
@@ -21,18 +34,32 @@ class Failure extends Error {
 const open: { destroy(): unknown }[] = [];
 afterEach(() => {
   for (const socket of open.splice(0)) socket.destroy();
+  dialed = undefined;
 });
 
-/** Sends `request` inside TLS as a client that names `servername`, and gives what came back until the end. No request here gets as far as a dial. */
-async function send(request: string, secrets: Partial<EgressSecrets> = {}, servername = HOST) {
+/** Sends `request` inside TLS as a client that names `servername`, and gives what came back until the end. Without `host`, no request may get as far as a dial; with it, one gets the answer of a host that keeps the bytes it was sent in `host.bytes`. */
+async function send(request: string, secrets: Partial<EgressSecrets> = {}, servername = HOST, host?: { bytes: string }) {
   const authority = await createEgressAuthority({ hosts: [HOST], clock: systemClock });
+  if (host !== undefined) {
+    const server = tls.createServer(await authority.credentialsFor(HOST), (secure) => {
+      secure.on("error", () => {});
+      secure.on("data", (chunk: Buffer) => {
+        host.bytes += chunk.toString("latin1");
+        if (host.bytes.includes("\r\n\r\n")) secure.end("HTTP/1.1 204 No Content\r\n\r\n");
+      });
+    });
+    dialed = (there) => {
+      open.push(there);
+      server.emit("connection", there);
+    };
+  }
   const misuses: SecretMisuse[] = [];
   const codes: unknown[] = [];
   const addressesOf = vi.fn(async () => [{ address: "192.0.2.1", family: 4 }]);
   const instance: TlsEndInstance = {
     secrets: { authority, names: ["openai"], current: async () => [OPENAI], value: async () => undefined, onMisuse: (misuse) => misuses.push(misuse), ...secrets },
     names: ["openai"],
-    hostAuthorities: undefined,
+    hostAuthorities: host && [authority.certificate],
     limits: { handshakeMs: 1, nextRequestMs: 1, secretMs: 1, dialMs: 1 },
     after: () => () => {},
     step: (_client, _ms, _late, work) => work(new AbortController().signal),
@@ -40,8 +67,10 @@ async function send(request: string, secrets: Partial<EgressSecrets> = {}, serve
     statusOf: (error) => (error instanceof Failure ? error.status : undefined),
     addressesOf,
     onUpgrade: () => {},
-    track: () => {
-      throw new Error("nothing may be dialed");
+    track: (target) => {
+      if (host === undefined) throw new Error("nothing may be dialed");
+      open.push(target);
+      return target;
     },
     report: (error) => codes.push((error as { code?: unknown }).code),
     tell: (callback) => void callback(),
@@ -84,6 +113,14 @@ describe("a request inside the TLS that the proxy ends", () => {
     const { received, addressesOf } = await send(`GET / HTTP/1.1\r\nHost: ${HOST}\r\n${GOOD}\r\n`);
     expect(received).toMatch(/^HTTP\/1\.1 502 [^]*no usable value/);
     expect(addressesOf).toHaveBeenCalledTimes(1);
+  });
+
+  // HostRequest relies on a property that Node does not document: these fail when a Node reads it another way.
+  it.each(["POST", "PUT", "DELETE", "GET"])("reaches the host with no framing added to a %s without a body", async (method) => {
+    const host = { bytes: "" };
+    const { received } = await send(`${method} /a HTTP/1.1\r\nHost: ${HOST}\r\nX-One: 1\r\nConnection: close\r\n\r\n`, {}, HOST, host);
+    expect(host.bytes).toBe(`${method} /a HTTP/1.1\r\nHost: ${HOST}\r\nX-One: 1\r\nConnection: close\r\n\r\n`);
+    expect(received).toMatch(/^HTTP\/1\.1 204 /);
   });
 
   it("gets no answer from a server the client did not name", async () => {
