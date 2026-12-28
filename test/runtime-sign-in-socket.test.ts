@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import WebSocket from "ws";
 import { buildProgram } from "../src/cli.js";
 import { type ContextDeps, runtimeSignIns } from "../src/context.js";
@@ -198,15 +198,18 @@ describe("the terminal of a runtime's sign-in", () => {
   it("kills at once for a page that never closes its socket, and cuts it after 2 seconds", async () => {
     const s = await serving();
     const t = await s.running();
+    // Only the server cuts here: the page's side never calls it.
+    const cut = vi.spyOn(WebSocket.prototype, "terminate");
+    onTestFinished(() => cut.mockRestore());
     // The page reads nothing any more, so it never answers the close.
     t.ws.pause();
     await s.timers.fire(SIGN_IN_LIMIT_MS);
-    expect(s.kills()).toBe(1);
-    expect(s.timers.count(CUT_AFTER_MS)).toBeGreaterThan(0);
+    expect([s.kills(), cut.mock.calls.length]).toEqual([1, 0]);
     await s.timers.fire(CUT_AFTER_MS);
+    // Still paused: a page that answered the close would need no cut.
+    expect(cut).toHaveBeenCalledTimes(1);
     t.ws.resume();
     await t.closed;
-    expect(s.timers.count(CUT_AFTER_MS)).toBe(0);
   });
 
   it("puts neither the run, what is typed nor what tmux says in the log or a file", async () => {
