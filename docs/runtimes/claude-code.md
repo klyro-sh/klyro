@@ -51,6 +51,18 @@ Replace the path with your second install's. Then run `klyro doctor`: it shows a
 
 A read-only helper agent can run on another runtime than the sessions that call it, for a second opinion: `klyro config set sessions.agentRuntimes.klyro-code-reviewer claude-second` binds the code reviewer to the second install, and the value `null` puts it back in its session. The helper's card in Settings > Roles sets the same. A Codex runtime works too ([Codex CLI](codex.md)). The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. The code and briefs the helper reads then go to that runtime. Sessions started after the change run the helper as its own process with `klyro helper`, which never falls back to another runtime. `sessions.agents.<name>` still sets its model, now one that runtime takes.
 
+## A track author's rules
+
+A `track-author` session, which Klyro cannot start yet, reads repositories nobody at Klyro vouches for, so its settings are the narrowest of any role:
+
+- The Bash sandbox is always on, with no extra folder, no host and no command outside it. `sessions.sandbox.writable` and `sessions.network.allow` add nothing.
+- `WebFetch`, `WebSearch` and `Monitor`, which can open a WebSocket, are denied.
+- So are `mcp__*`, which is every tool of every MCP server, and the built-in tools that reach one: `ListMcpResourcesTool`, `ReadMcpResourceTool`, `McpEvents` and `ReadMcpResourceDirTool`.
+- `gh`, the programs that print a stored sign-in, and every `klyro` command but `klyro recall` are denied. On macOS these patterns are all that keeps the Keychain from a command, since the sandbox does not cover it.
+- `~/.claude/session-env/**`, which holds the proxy tokens of workers, cannot be read.
+
+[SPEC.md "The author role"](../../SPEC.md#the-author-role) has the whole policy. Not tried on a real Claude Code yet: that an empty `allowedDomains` reaches no host, and that `mcp__*` takes the connectors away.
+
 ## How it is built
 
 The implementation is in `src/runtimes/claude-code/`. [Adding an AI runtime](../runtimes.md) says what each file does and how to add another kind.

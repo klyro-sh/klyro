@@ -3,8 +3,8 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
 /**
  * Claude Code's rendering of Klyro's session security policy
  * (src/sessions/sandbox.ts builds it): deny rules for credentials and
- * Klyro's own secrets, and for workers the Bash sandbox with a network
- * allowlist.
+ * Klyro's own secrets, and for a worker and a track author the Bash sandbox
+ * with a network allowlist.
  *
  * What these keys do was checked against Claude Code's documentation
  * (December 2026, Claude Code 2.1.336):
@@ -21,6 +21,18 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *   Write on that path. Subagents inherit the session's permission rules.
  *   https://code.claude.com/docs/en/permissions#read-and-edit
  *   https://code.claude.com/docs/en/sub-agents
+ * - A deny rule that is a bare tool name, such as `WebFetch`, takes the tool
+ *   out of the model's context, and `mcp__*` matches every tool of every MCP
+ *   server. The documentation does not say whether `mcp__*` covers the
+ *   built-in tools that reach a server: `ListMcpResourcesTool`,
+ *   `ReadMcpResourceTool` and `McpEvents`, which subscribes to a server's
+ *   events. So REACH_TOOLS names them, and `Monitor`, which can open a
+ *   WebSocket. `ReadMcpResourceDirTool` is not in the documentation: it was
+ *   only seen in a running Claude Code. The file tools, the web tools and
+ *   local MCP servers run outside the sandbox, so only these rules hold them.
+ *   https://code.claude.com/docs/en/permissions
+ *   https://code.claude.com/docs/en/tools-reference
+ *   https://code.claude.com/docs/en/sandbox-reference
  * - `Read` and `Edit` deny rules are added to the sandbox's `denyRead` and
  *   `denyWrite`, so they also bind every sandboxed command and its children.
  *   https://code.claude.com/docs/en/sandboxing#permission-rules
@@ -33,7 +45,9 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *   `failIfUnavailable: true` makes Claude Code exit at startup when the
  *   sandbox cannot run. `network.allowedDomains` takes hosts and `*.` wildcards;
  *   `network.strictAllowlist: true` (honoured from `--settings`) refuses every
- *   other host instead of prompting, in every permission mode.
+ *   other host instead of prompting, in every permission mode. What an empty
+ *   `allowedDomains` does with it, which a track author gets, the
+ *   documentation does not say; klyro-sh/klyro#811 tries it before one starts.
  *   `network.allowLocalBinding` stays unset: on macOS it lets a command listen
  *   on a local port, but also connect to every port on localhost, Klyro's own
  *   page among them.
@@ -118,11 +132,18 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  * error). The sandbox and the deny rules here do not depend on them.
  */
 
-/** One deny rule in Claude Code's syntax: `//` marks an absolute path, `~/` a home-relative one. */
-function denyRule(rule: DenyRule): string {
-  if (rule.kind === "command") return `Bash(${rule.pattern})`;
+/** The tools a `reach` rule takes away, each by its bare name. */
+const REACH_TOOLS: Readonly<Record<Extract<DenyRule, { kind: "reach" }>["what"], readonly string[]>> = {
+  web: ["WebFetch", "WebSearch", "Monitor"],
+  connectors: ["mcp__*", "ListMcpResourcesTool", "ReadMcpResourceTool", "McpEvents", "ReadMcpResourceDirTool"],
+};
+
+/** The entries of one deny rule in Claude Code's syntax: `//` marks an absolute path, `~/` a home-relative one. */
+function denyRule(rule: DenyRule): readonly string[] {
+  if (rule.kind === "reach") return REACH_TOOLS[rule.what];
+  if (rule.kind === "command") return [`Bash(${rule.pattern})`];
   const path = rule.path.startsWith("/") ? `/${rule.path}` : rule.path;
-  return `${rule.kind === "read" ? "Read" : "Edit"}(${path})`;
+  return [`${rule.kind === "read" ? "Read" : "Edit"}(${path})`];
 }
 
 /**
@@ -160,21 +181,26 @@ function baseSettings({ autoCompactPercent, remoteControl, ownMcpAddresses }: Se
 /**
  * The settings JSON passed to `claude --settings` for one session. Key and list order are part of its hash.
  * Throws on a policy with an OS sandbox and no deny rules: the sandbox block would be left out while the
- * launch record, which reads `policy.sandbox`, says the sandbox is on. `buildSecurityPolicy` never builds one.
+ * launch record, which reads `policy.sandbox`, says the sandbox is on. Throws on a track author's policy without
+ * either. `buildSecurityPolicy` never builds one of these.
  */
 export function renderClaudeSettings(policy: SecurityPolicy): Record<string, unknown> {
+  const author = policy.role === "track-author";
+  if (author && (policy.rules === null || policy.sandbox === null)) {
+    throw new Error("A track-author session's policy needs its deny rules and its OS sandbox; Klyro built an inconsistent policy.");
+  }
   const base = baseSettings(policy);
   if (policy.rules === null) {
     if (policy.sandbox !== null) throw new Error("A session security policy with an OS sandbox needs its deny rules; Klyro built an inconsistent policy.");
     return base;
   }
-  const deny = policy.rules.map(denyRule);
+  const deny = policy.rules.flatMap(denyRule);
   const sandbox = policy.sandbox;
   if (sandbox === null) return { permissions: { deny }, ...base };
   const { egressPort } = sandbox;
   return {
     ...base,
-    permissions: { deny: egressPort === undefined ? deny : [...deny, SESSION_ENV_RULE], blockWritesOutsideWorkingDirectories: true },
+    permissions: { deny: author || egressPort !== undefined ? [...deny, SESSION_ENV_RULE] : deny, blockWritesOutsideWorkingDirectories: true },
     sandbox: {
       enabled: true,
       failIfUnavailable: sandbox.failIfUnavailable,
