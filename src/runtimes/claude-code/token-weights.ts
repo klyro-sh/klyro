@@ -2,11 +2,13 @@ import type { TokenWeights } from "../types.js";
 
 /**
  * What a model's tokens weigh against its own uncached input token: the
- * ratios of Anthropic's price list of 28 December 2026
- * (https://platform.claude.com/docs/en/about-claude/pricing). They are no
- * prices, so the numbers of two models must not be added up. The report names
- * that date too (`byRuntimeLines` in src/token-cost.ts): change both together.
+ * ratios of Anthropic's price list
+ * (https://platform.claude.com/docs/en/about-claude/pricing) on the date
+ * below. They are no prices, so the numbers of two models must not be added up.
  */
+
+/** The date of the price list, as the token cost report names it: change it with the ratios. */
+export const TOKEN_WEIGHTS_AS_OF = "28 December 2026";
 
 /** The same for every model below; only cached input differs. */
 const SHARED = { cacheWrite5m: 1.25, cacheWrite1h: 2, output: 5 } as const;

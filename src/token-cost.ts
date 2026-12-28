@@ -4,7 +4,7 @@ import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
 import { countResult, groupHelperRuns, type HelperRunGroup, readHelperRuns } from "./helper-runs.js";
 import { parseTicketRef, ticketAtPath, ticketIdentity, ticketPathSegments } from "./refs.js";
-import { TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
+import { TOKEN_WEIGHTS_AS_OF, TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
 import type { TranscriptFile, TranscriptSource, UsageLine } from "./runtimes/types.js";
 import { readSessionRuntimes, type SessionStart } from "./session-runtimes.js";
 import { safeText, tableText } from "./text.js";
@@ -370,8 +370,7 @@ function byRuntimeLines(cost: TokenCost): string[] {
       return role !== undefined ? [unknownLine(role)] : (known.get(label) ?? []);
     }),
     "",
-    // The date is that of the ratios in src/runtimes/claude-code/token-weights.ts.
-    "Weighted: in uncached input tokens of the same model, by the ratios of Anthropic's price list of 28 December 2026. Not a price.",
+    `Weighted: in uncached input tokens of the same model, by the ratios of Anthropic's price list of ${TOKEN_WEIGHTS_AS_OF}. Not a price.`,
     "",
     `Merged tickets: ${cost.merged} (before: ${cost.mergedBefore}).`,
   ];

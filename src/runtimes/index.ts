@@ -168,6 +168,7 @@ export function transcriptSources(
 }
 
 export { DEFAULT_SCREEN_READER } from "./default-screen.js";
+export { TOKEN_WEIGHTS_AS_OF } from "./claude-code/token-weights.js";
 
 /**
  * The distinct runtime ids the session roles Klyro can start, the blind pick and the bound helper agents use, sorted,
