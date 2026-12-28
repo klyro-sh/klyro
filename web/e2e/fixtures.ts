@@ -581,6 +581,26 @@ export const sessionsList = {
   workers: { taken: 5, limit: 8, asleep: 2 },
 } satisfies SessionsResponse;
 
+/** Every read-only helper (READ_ONLY_HELPERS, which this file cannot import); test/webcheck.test.ts compares them. */
+const LISTED_HELPERS = ["klyro-brief-reviewer", "klyro-code-reviewer", "klyro-premise-checker", "klyro-security-reviewer"] as const;
+
+/**
+ * The same list, whose open session started with the longest model name that shows and ran every read-only helper on a runtime
+ * with the longest id. Not in `sessionsList`: the screenshots of the terminal show that session's header.
+ */
+const launchedSessions = {
+  ...sessionsList,
+  sessions: sessionsList.sessions.map((session) =>
+    session.name === OPEN_SESSION
+      ? {
+          ...session,
+          launchedWith: { runtime: LOCAL_RUNTIME, model: "m".repeat(100), effort: "high" },
+          helpers: LISTED_HELPERS.map((helper) => ({ helper, runtime: LOCAL_RUNTIME, runs: 12 })),
+        }
+      : session,
+  ),
+} satisfies SessionsResponse;
+
 /** A session's screen, with one line wider than a phone. */
 export const sessionScreen = {
   name: OPEN_SESSION,
@@ -741,7 +761,14 @@ export const improve = {
       lastSeen: AT,
       tracks: [TRACK, LONG_REF],
     },
-    { id: "F2", repo: "klyro-sh/klyro", priority: "unrated", where: "src/a.ts", what: "A short finding", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    // An unfinished promotion, and a file with several.
+    { id: "F2", repo: "klyro-sh/klyro", priority: "low", where: "src/clerk.ts:40", what: "The comment names a flag that is gone", seen: 3, firstSeen: EARLIER, lastSeen: AT, tracks: [TRACK], promotion: { track: TRACK, issue: LONG_REF } },
+    { id: "F3", repo: "klyro-sh/klyro", priority: "low", where: "src/clerk.ts:88", what: "An empty list is read twice", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    { id: "F4", repo: "klyro-sh/klyro", priority: "low", where: "src/clerk.ts", what: "No test for a closed track", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    { id: "F5", repo: LONG_REPO, priority: "low", where: "src/b.ts:7", what: "The error does not name the file", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [] },
+    { id: "F6", repo: "klyro-sh/klyro", priority: "unrated", where: "src/a.ts", what: "A short finding", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+    // More than the page shows at first, so that it has "Show more".
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `F${i + 7}`, repo: "klyro-sh/klyro", priority: i < 3 ? "unrated" : "lowest", where: `src/part-${i + 1}.ts:${i + 1}`, what: "A name that says too little", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] })),
   ],
 } satisfies ImproveView;
 
@@ -1101,9 +1128,13 @@ export const TAILSCALE_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": configOnTailscale,
 };
 
-/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen. */
+/** TAILSCALE_FIXTURES with the longest lines the open session's header can have. */
+export const TAILSCALE_LAUNCHED_FIXTURES: Readonly<Record<string, unknown>> = { ...TAILSCALE_FIXTURES, "/api/sessions": launchedSessions };
+
+/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen, and the open session's header its longest lines. */
 export const TAILSCALE_READ_FIXTURES: Readonly<Record<string, unknown>> = {
   ...FIXTURES,
+  "/api/sessions": launchedSessions,
   "/api/decisions": { ...decisions, remote: true, full: false } satisfies DecisionsResponse,
 };
 
@@ -1198,7 +1229,7 @@ const peeked = { command: `klyro session peek ${OPEN_SESSION} --lines 40`, text:
 
 /** The Tailscale page's answers to a signed-in browser with the Inbox's own decisions and one that needs no signature, a new device to confirm, and the previews of the actions' dialogs, for the run through the portal on a phone (`/phone` in check.ts). */
 export const PHONE_FIXTURES: Readonly<Record<string, unknown>> = {
-  ...TAILSCALE_FIXTURES,
+  ...TAILSCALE_LAUNCHED_FIXTURES,
   "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
   "/api/admin/devices": phoneDevices,
   "/api/now": phoneNow,

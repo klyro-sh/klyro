@@ -1,5 +1,5 @@
 import type { Env } from "../paths.js";
-import { DEFAULT_HOOK_KIND, hookAdapter } from "../runtimes/hook-adapters.js";
+import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { type ActivityInput, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
@@ -31,7 +31,8 @@ export function hookActivity(event: HookEvent): ActivityInput | undefined {
 /**
  * Records one activity hook for the Klyro session in `env`, and returns what
  * the hook prints: "" but for a manager's turn that ends on a question in
- * chat, which goes on once so the question reaches the inbox. `kind` is the
+ * chat, which goes on once so the question reaches the inbox, and for a worker
+ * whose canary is not settled, which goes on with what it gets next. `kind` is the
  * runtime kind that sent the call; one without an adapter records nothing.
  * Never fails: a hook must not break the session.
  */
@@ -46,6 +47,14 @@ export async function runActivityHook(hook: string, env: Env, stdin: string, sta
   const event = ACTIVITY_HOOKS.has(hook) ? adapter.event(hook, stdin) : undefined;
   const activity = event !== undefined ? hookActivity(event) : undefined;
   if (activity === undefined) return "";
+  // A worker on a kind that fails closed gets its own prompt only here, once its canary passed (src/sessions/canary.ts).
+  if (event?.kind === "stop" && failsClosed(kind)) {
+    const { settleCanary } = await import("../sessions/canary.js");
+    // An error hands nothing over; the clerk then ends the session.
+    const reason = await settleCanary({ stateDir, session, worktree: env.KLYRO_ROOT, clock }).catch(() => undefined);
+    // Not recorded as a turn's end: the turn goes on.
+    if (reason !== undefined) return adapter.reply("stop", { kind: "go-on", reason });
+  }
   // Not recorded as a turn's end, since the turn goes on; at most once a turn, so it always ends.
   if (event?.kind === "stop" && env.KLYRO_ROLE === "manager" && event.continued !== true && asksInChat(event.lastMessage ?? "")) {
     // Counted for the scorecard: what the extra turns cost against what they brought.

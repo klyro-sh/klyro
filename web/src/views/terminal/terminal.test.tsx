@@ -453,6 +453,31 @@ describe("Sessions page", () => {
     expect(outside()).toEqual([["Ticket on Linear (opens in a new tab)", issue, "_blank", "noopener noreferrer"]]);
   });
 
+  it("says in the header what the session started with and which helpers it ran, as text, and nothing when neither is known", async () => {
+    const lines = () => [...document.querySelectorAll(".session-head-text > .muted")].slice(1).map((line) => line.textContent);
+    const withFields = (fields: Partial<SessionRow>) => ({ sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, ...fields } : s)) });
+    await show();
+    fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
+    expect(lines()).toEqual([]);
+    const html = "<img src=x>";
+    for (const [fields, wanted] of [
+      [{ launchedWith: { runtime: "codex", model: "gpt-6.3", effort: "high" } }, ["codex, gpt-6.3, high effort"]],
+      [{ launchedWith: { runtime: "codex", model: null, effort: null } }, ["codex, default model"]],
+      [{ launchedWith: { runtime: "codex" } }, ["codex"]],
+      [{ helpers: [] }, []],
+      [
+        { launchedWith: { runtime: "claude-code", model: "opus", effort: null }, helpers: [{ helper: "klyro-brief-reviewer", runtime: "codex", runs: 3 }, { helper: "klyro-premise-checker", runtime: "claude-code", runs: 1 }] },
+        ["claude-code, opus", "Helpers: klyro-brief-reviewer on codex (3), klyro-premise-checker on claude-code (1)"],
+      ],
+      [{ launchedWith: { runtime: html, model: html, effort: html }, helpers: [{ helper: html, runtime: html, runs: 1 }] }, [`${html}, ${html}, ${html} effort`, `Helpers: ${html} on ${html} (1)`]],
+    ] as const) {
+      await readAgain(withFields(fields));
+      expect(lines()).toEqual(wanted);
+      expect(list().queryByText(/codex|claude-code|Helpers/)).toBeNull();
+    }
+    expect(document.querySelector("img")).toBeNull();
+  });
+
   it.each([1280, 720])("offers Stop session for every session, and in More what its state allows, each with its dialog and command, at %ipx", async (width) => {
     window_.resize(width);
     // As over Tailscale with remote.full on, where More has every item.

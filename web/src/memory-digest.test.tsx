@@ -110,7 +110,7 @@ describe("the Improve page's memory digest", () => {
   it("shows a failed route in its own section and the rest of the page", async () => {
     const section = await show({ status: 500, body: { error: "boom" } });
     expect(within(section).getByText(/Could not load the memory digest:/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Findings to promote" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Small problems noticed" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Weekly scorecard" })).toBeTruthy();
   });
 });

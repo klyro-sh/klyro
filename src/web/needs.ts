@@ -7,6 +7,7 @@ import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type 
 import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
+import { triageStuckKey } from "../triage-trouble.js";
 import { type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from "./shared.js";
 
 /**
@@ -70,6 +71,17 @@ export class NeedNames {
   failedQuestion(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
     const { subject, ticket, fields } = this.raised(e, pull);
     return { id: `merge-question:${subject}`, label: "Merge", title: `Klyro could not ask you to merge ${ticket}`, ...fields };
+  }
+
+  /** A pull request of the triage that stands still, or, with no pull request, the clerk's record of them. */
+  stuckTriage(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
+    const pr = pull === undefined ? undefined : formatChangeRef(pull);
+    return {
+      id: triageStuckKey(pull),
+      label: "Triage",
+      title: pr === undefined ? "Klyro cannot watch the triage's pull requests" : `The triage is stuck on ${shown(shortRef(pr))}`,
+      ...sinceField(e.since),
+    };
   }
 
   /** A pull request that waits for nothing but the owner's own merge on GitHub, or for an approval GitHub asks for first. */
@@ -189,6 +201,11 @@ export function uniqueIds(items: readonly NeedDraft[]): NeedDraft[] {
     used.add(id);
     return id === item.id ? item : { ...item, id };
   });
+}
+
+/** A ref without its owner: `klyro-sh/klyro#221` reads `klyro#221`. */
+export function shortRef(ref: string): string {
+  return ref.slice(ref.indexOf("/") + 1);
 }
 
 /** The ref as Klyro writes it, or undefined when the text is none. */

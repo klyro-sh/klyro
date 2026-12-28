@@ -4,7 +4,7 @@ import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import type { CodeHost, LinkedPull } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
+import { type ContextDeps, createTrackService, outgoingCheck, secretStore, signInCodeHosts } from "../context.js";
 import { appKeyProblem, installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import type { GitHubClient } from "../github/codehost.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, changeFindingProblems, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
@@ -14,9 +14,10 @@ import { realProveQueue } from "../quality/prove-queue.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
-import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND } from "../quality/scan.js";
+import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ToolRun } from "../quality/scan.js";
 import { CHECK_CHANGE_TRIAGE_ONLY, refuseInSession } from "../owner-only.js";
 import { Refusal } from "../refusal.js";
+import { NotSentError } from "../secret-store/outgoing.js";
 import { Workspaces } from "../sessions/git.js";
 import { protectedReadPathsFor, readCheckFile } from "../sessions/protected-paths.js";
 import { readOpenTriageChange, recordedTriageChange } from "../sessions/triage-change.js";
@@ -67,6 +68,21 @@ interface ReportHints {
 function changeHints(change: ChangeRef): ReportHints {
   const scanCommand = `${SCAN_COMMAND} --change ${formatChangeRef(change)}`;
   return { scanCommand, rescan: `run \`${scanCommand}\` again`, missing: HEAD_GONE };
+}
+
+/** What to do about the scan's check for stored secrets, one text per thing that blocks; none when it passed or had nothing to look for. */
+function storedSecretHelp({ status, detail, findings, cause }: ToolRun): string[] {
+  const found = findings.length > 0;
+  const texts = found
+    ? ["the pull request holds a stored secret. The owner has to revoke it where it was made and store the new one with `klyro secret set`; then scan and report this same head again. Neither a later commit nor a rewritten branch takes the value back."]
+    : [];
+  if (status !== "error") return texts;
+  const help = {
+    store: "The owner has to look at the secret store.",
+    commit: "Scan again.",
+    "commit-size": found ? "Do not rewrite the branch while it holds a stored secret." : "Rewrite the branch so that this commit is split into smaller ones, push it and scan again.",
+  }[cause ?? "store"];
+  return [...texts, `the check for stored secrets failed: ${detail}. ${help}`];
 }
 
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
@@ -136,7 +152,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
 
   check
     .command("scan")
-    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base; no model runs")
+    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .option("--base <ref>", "the branch the PR goes into, such as origin/main; the remote's default branch when omitted")
     .option("--change <change>", CHANGE_OPTION)
@@ -154,6 +170,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         ...(change !== undefined ? await changeToScan(change) : await worktree()),
         checked: (owner, repo) => checkedRepo(owner, repo, change !== undefined ? HEAD_GONE : undefined),
         semgrepConfig: config.qualityGate.semgrepConfig,
+        secretStore: secretStore(deps),
         now: (deps.clock ?? systemClock).now(),
       });
       const file = await saveScan(deps.paths.stateDir, record);
@@ -170,10 +187,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       }
       const required = config.qualityGate.requiredScanners;
       const missing = record.tools.filter((t) => (t.status === "not-installed" || t.status === "error") && (required as readonly string[]).includes(t.tool));
-      const blocking = record.tools.flatMap((t) => t.findings).filter(isBlocking);
+      const blocking = record.tools.flatMap((t) => t.findings).filter((f) => isBlocking(f) && f.tool !== "secret-store");
+      const stored = record.tools.flatMap((t) => (t.tool === "secret-store" ? storedSecretHelp(t) : []));
       if (missing.length > 0) print(`BLOCKING: required scanner ${missing.map((t) => `${t.tool} ${t.status}`).join(", ")}; \`klyro doctor\` shows how to install it.`);
       if (blocking.length > 0) print(`BLOCKING: ${blocking.length} high or critical finding${blocking.length === 1 ? "" : "s"}; fix and scan again, or record each in the security report.`);
-      if (missing.length > 0 || blocking.length > 0) io.fail();
+      for (const text of stored) print(`BLOCKING: ${safeText(text)}`);
+      if (missing.length > 0 || blocking.length > 0 || stored.length > 0) io.fail();
     });
 
   check
@@ -297,25 +316,35 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const key = await readAppKey(deps.paths.configDir);
     const now = Math.floor((deps.clock ?? systemClock).now() / 1000);
     const parts = githubParts(pull.ref);
-    const client = await installationClient({ appId, key, repo: parts, now, github: deps.github });
+    const client = await installationClient({ appId, key, repo: parts, now, github: deps.github, outgoing: outgoingCheck(deps) });
     return client !== undefined ? { client } : { notInstalledOn: `${parts.owner}/${parts.repo}` };
   };
 
   /**
    * Writes the block into the PR body, then sets the status, or posts the
    * check run as the owner's Klyro GitHub App: a passed gate always has its
-   * record written down.
+   * record written down. `source` is what the block was made from, as it was
+   * read. It is checked for stored secrets first: the block's texts are cut
+   * and changed, and could hold a part of a value that no comparison finds.
    */
   const publish = async (
     at: Reported,
     kind: CheckKind,
-    block: string,
-    outcome: { state: "success" | "failure"; description: string; problems: readonly string[] },
-    findings?: readonly Finding[],
+    { block, outcome, source, findings }: {
+      readonly block: string;
+      readonly outcome: { state: "success" | "failure"; description: string; problems: readonly string[]; withheld?: true };
+      /** What the block was made from, as it was read: never the block, whose texts are cut and changed. */
+      readonly source: unknown;
+      readonly findings?: readonly Finding[];
+    },
   ): Promise<void> => {
     const { host, pull, head } = at;
+    const withheld = outcome.withheld === true;
+    // A withheld report sends fixed texts alone, and nothing of its source.
+    await outgoingCheck(deps).check("GitHub", withheld ? [outcome] : [outcome, source]);
     const { client: app, notInstalledOn } = await appClientFor(kind, pull);
     const targetUrl = `${pull.url}#security-and-review`;
+    let bodyNotSent: NotSentError | undefined;
     try {
       const fresh = await host.readChange(pull.ref);
       if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
@@ -323,7 +352,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (at.recheck && fresh.state !== "open") throw new Error(`${formatChangeRef(pull.ref)} was ${fresh.state} meanwhile; nothing was reported`);
       // The report measured its history against the base first read: a retarget since then voids it.
       if (at.recheck && fresh.baseRef !== pull.baseRef) throw new Error(`${formatChangeRef(pull.ref)} was retargeted to ${safeText(fresh.baseRef)} meanwhile; report again`);
-      await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
+      try {
+        await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
+      } catch (error) {
+        // The body already holds the value, so Klyro cannot write it. The gate has to fail all the same.
+        if (!withheld || !(error instanceof NotSentError)) throw error;
+        bodyNotSent = error;
+      }
       if (app !== undefined && kind !== "scenario") {
         await postCheckRun(app, githubParts(pull.ref), {
           name: CHECK_CONTEXT[kind],
@@ -345,6 +380,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (app !== undefined) await revokeInstallationToken(app);
     }
     for (const problem of outcome.problems) print(`  open: ${safeText(problem)}`);
+    if (bodyNotSent !== undefined) throw bodyNotSent;
     if (outcome.state !== "success") io.fail();
   };
 
@@ -390,7 +426,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       history: [...(await scanCoverage(git, scan, base, head, hints.rescan)), ...(await historyProblems(git, findings, head, base))],
       ...(rollback !== undefined ? { rollback } : {}),
     });
-    await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement, findings.findings);
+    await publish(at, kind, {
+      block: renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }),
+      outcome: settlement,
+      source: { findings, scan },
+      findings: settlement.withheld === true ? [] : findings.findings,
+    });
   };
 
   /**
@@ -426,7 +467,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const plan = await proofPlan(git, mergeBase, head);
     const refusal = proofRefusal(result, plan);
     if (refusal !== undefined) throw new Error(refusal);
-    await publish(at, "proof", renderProofBlock(result, plan, head), settleProof(result, plan));
+    await publish(at, "proof", { block: renderProofBlock(result, plan, head), outcome: settleProof(result, plan), source: { result, plan } });
   };
 
   const reportScenario = async (text: string, path: string, ticketRef: () => TicketRef, dir: string): Promise<void> => {
@@ -465,12 +506,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     if (scenario === "") {
       const left = at.pull.statuses.find((s) => s.context === CHECK_CONTEXT.scenario);
       if (left === undefined || left.state === "success") throw new Error(`${formatTicketRef(ticket)}'s brief has no "## Scenario", so there is nothing to report`);
-      return publish(at, "scenario", "### Scenario: none\n\nThe brief has no scenario any more.", NO_SCENARIO);
+      return publish(at, "scenario", { block: "### Scenario: none\n\nThe brief has no scenario any more.", outcome: NO_SCENARIO, source: file });
     }
     const steps = numberedSteps(scenario);
     if (steps === 0) throw new Error(`${formatTicketRef(ticket)}'s "## Scenario" has no numbered steps, so a run cannot be checked for every step; ask your manager with \`klyro worker ask\` to number them ("1. ", "2. ")`);
     if (file.steps.length < steps) throw new Error(`the scenario has ${steps} numbered steps but the result lists ${file.steps.length}; list every step, with \`not-run\` for one the helper did not run`);
     const outcome = settleScenario(file, scenario);
-    await publish(at, "scenario", renderScenarioBlock(file, outcome), outcome);
+    await publish(at, "scenario", { block: renderScenarioBlock(file, outcome), outcome, source: file });
   };
 }

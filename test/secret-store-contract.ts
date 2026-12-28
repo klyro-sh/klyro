@@ -16,7 +16,7 @@ import { MAX_SECRET_LENGTH, type SecretStore } from "../src/secret-store/store.j
 /** Something behind a store that can fail, such as a program or a service. */
 export interface SecretStorePart {
   readonly name: string;
-  /** Whether a `read` needs it; a `write`, a `delete` and a `rotateKey` need every part. */
+  /** Whether a `read` and a `readAll` need it; a `write`, a `delete` and a `rotateKey` need every part. */
   readonly neededByRead: boolean;
 }
 
@@ -95,6 +95,28 @@ export const SECRET_STORE_CASES: readonly SecretStoreCase[] = [
         expect(await store.read(name), name).toBe(value);
       }
       await expectSecrets(world, values);
+    },
+  },
+  {
+    name: "reading all",
+    async run(world) {
+      const store = world.store();
+      expect([...(await store.readAll())], "nothing is stored").toEqual([]);
+      const values = { b: `it's "made" \\ \\n 100% %41`, a: "one space  two spaces", constructor: "x".repeat(MAX_SECRET_LENGTH) };
+      for (const [name, value] of Object.entries(values)) await store.write(name, value);
+      const sorted = (all: ReadonlyMap<string, string>) => [...all].sort(([a], [b]) => (a < b ? -1 : 1));
+      const expected = sorted(new Map(Object.entries(values)));
+      expect(sorted(await store.readAll())).toEqual(expected);
+      expect(sorted(await world.store().readAll()), "a new instance").toEqual(expected);
+
+      const said = [...Object.values(values), "made-up-marker-of-a-program"];
+      for (const part of world.parts.filter((p) => p.neededByRead)) {
+        const what = `readAll while ${part.name} fails`;
+        world.failWith(part, said.join("\n"));
+        expectHoldsNone(await rejection(world.store().readAll(), what), said, what);
+        world.works();
+        expect(sorted(await store.readAll()), `after a ${what}`).toEqual(expected);
+      }
     },
   },
   {

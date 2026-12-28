@@ -76,9 +76,9 @@ const RUNS: Readonly<Record<SecretStoreId, readonly [Run, ...Run[]]>> = {
 };
 
 describe("the secret store contract", () => {
-  it("has 9 cases with distinct names", () => {
-    expect(SECRET_STORE_CASES).toHaveLength(9);
-    expect(new Set(SECRET_STORE_CASES.map((c) => c.name)).size).toBe(9);
+  it("has 10 cases with distinct names", () => {
+    expect(SECRET_STORE_CASES).toHaveLength(10);
+    expect(new Set(SECRET_STORE_CASES.map((c) => c.name)).size).toBe(10);
   });
 });
 
@@ -170,6 +170,13 @@ class ReadsNothing extends FakeSecretStore {
   }
 }
 
+/** Reads nothing at all while the part fails, as if the store were empty. */
+class ReadsAllAsEmpty extends FakeSecretStore {
+  override async readAll() {
+    return this.data.failure === undefined ? super.readAll() : new Map<string, string>();
+  }
+}
+
 /** Loses the last value when the key is rotated. */
 class RotationLosesValue extends FakeSecretStore {
   override async rotateKey() {
@@ -210,6 +217,7 @@ describe("FakeSecretStore with the network off", () => {
       { broken: "writes all back without a lock", Store: NoLock, fails: "writes at the same time" },
       { broken: "puts the failing part's text into the cause", Store: TextInCause, fails: "failures" },
       { broken: "read gives undefined while its part fails", Store: ReadsNothing, fails: "failures" },
+      { broken: "readAll gives an empty map while its part fails", Store: ReadsAllAsEmpty, fails: "reading all" },
       { broken: "loses a value when the key is rotated", Store: RotationLosesValue, fails: "rotating the key" },
     ];
     for (const { broken, Store, fails } of mutations) {
