@@ -80,7 +80,7 @@ describe("the client's budget recording", () => {
     const stateDir = await tempDir();
     const fake = fakeFetch(limitHeaders());
     setBudgetCommand("clerk");
-    const client = createGitHubClient({ token: TOKEN, fetch: fake.fetch, throttle: false, budget: { stateDir, session: "klyro-worker-a-1", now: () => NOW } });
+    const client = createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: fake.fetch, throttle: false, budget: { stateDir, session: "klyro-worker-a-1", now: () => NOW } });
     await client.graphql("query { viewer { login } }");
     const written = lines(stateDir);
     expect(written).toHaveLength(1);
@@ -98,7 +98,7 @@ describe("the client's budget recording", () => {
 
   it("writes nothing for a client without budget", async () => {
     const stateDir = await tempDir();
-    const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false });
+    const client = createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false });
     await client.graphql("query { viewer { login } }");
     expect(allRecordText(stateDir)).toBe("");
     expect(readdirSync(stateDir)).toEqual([]);
@@ -118,7 +118,7 @@ describe("the client's budget recording", () => {
     const stateDir = await tempDir();
     const headers = limitHeaders();
     delete headers["x-ratelimit-remaining"];
-    const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(headers).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
+    const client = createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: fakeFetch(headers).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
     await client.graphql("query { viewer { login } }");
     expect(lines(stateDir)).toEqual([]);
   });
@@ -126,6 +126,7 @@ describe("the client's budget recording", () => {
   it("records a 403 answer with remaining 0", async () => {
     const stateDir = await tempDir();
     const client = createGitHubClient({
+      outgoing: undefined,
       token: TOKEN,
       fetch: fakeFetch(limitHeaders({ "x-ratelimit-remaining": "0", "x-ratelimit-used": "5000", "x-ratelimit-resource": "core" }), 403).fetch,
       throttle: false,
@@ -141,7 +142,7 @@ describe("the client's budget recording", () => {
     const stateDir = await tempDir();
     chmodSync(stateDir, 0o500);
     try {
-      const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
+      const client = createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
       const data = await client.graphql<{ viewer: { login: string } }>("query { viewer { login } }");
       expect(data.viewer.login).toBe(BODY_MARK);
     } finally {
@@ -153,7 +154,7 @@ describe("the client's budget recording", () => {
   it("writes a command path that fails the pattern as klyro", async () => {
     const stateDir = await tempDir();
     setBudgetCommand("Bad/Command; rm -rf");
-    const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
+    const client = createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
     await client.graphql("query { viewer { login } }");
     expect(lines(stateDir)[0]).toMatchObject({ cmd: "klyro" });
   });

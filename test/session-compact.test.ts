@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { wasSentByKlyro } from "../src/away.js";
+import type { StartedRole } from "../src/runtimes/choices.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
-import { type Role, SessionRegistry } from "../src/sessions/registry.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
@@ -143,7 +144,7 @@ describe("klyro session compact", () => {
   const TRACK = "o/r#1";
   const MANAGER = "klyro-manager-o-r-1";
 
-  async function run(env: Record<string, string>, target: string, records: Array<{ name: string; role: Role; ref: string; track?: string }>) {
+  async function run(env: Record<string, string>, target: string, records: Array<{ name: string; role: StartedRole; ref: string; track?: string }>) {
     const paths = await tempPaths();
     const registry = new SessionRegistry(join(paths.stateDir, "sessions.json"));
     for (const r of records) await registry.put({ ...r, cwd: "/w", startedAt: new Date(T0).toISOString() });

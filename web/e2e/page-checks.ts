@@ -748,7 +748,7 @@ export const HELD = {
   "--row-width": [
     ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".improve-bar", ".memory-item", ".setting-bar"],
     ...[".memory-filters", "form.setting-form", ".setting-prompt"],
-    ...[".updates-list", ".setting-history", ".setting-note"],
+    ...[".updates-list", ".setting-history", ".setting-note", ".setting-runtime-status"],
   ],
 } as const;
 export type HeldSelector = (typeof HELD)[keyof typeof HELD][number];

@@ -11,6 +11,7 @@ import { callingSession, type HelperDeps, programFolders, requireDefaultFolders,
 import { type BudgetGuardModule, CHECK_FAILED_REASON, guardContext, loadBudgetGuard, shellCallReason } from "./plugin/guard-hook.js";
 import { NOT_LISTED_REASON, readListedCommand } from "./plugin/listed-commands.js";
 import { Refusal } from "./refusal.js";
+import { CANARY_PENDING_REASON, heldByCanary } from "./sessions/canary.js";
 import { credentialFiles } from "./sessions/credential-files.js";
 import type { SessionRecord } from "./sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "./sessions/sandbox.js";
@@ -315,6 +316,8 @@ async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, comm
   requireDefaultFolders(deps, CALLER);
   const { record } = await readable("sessions.json in its state folder", callingSession(deps, CALLER, "use it"));
   if (record.role !== "worker") throw new Refusal(`${CALLER} did not run: only a worker's session uses it`);
+  // Asked here too, since this holds also when the hooks do not run.
+  if (await heldByCanary(deps.stateDir, record.name)) throw new Refusal(CANARY_PENDING_REASON);
 
   const reason = await guardReason(deps, budget, record, command);
   if (reason !== undefined) throw new Refusal(reason);

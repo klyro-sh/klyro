@@ -184,6 +184,37 @@ export interface SessionRow {
   readonly related?: readonly RelatedLink[];
   /** A worker's ticket title, as Klyro last read it; only `GET /sessions` sets it. */
   readonly title?: string;
+  /** What it started with, when its launch record says so; only `GET /sessions` sets it. */
+  readonly launchedWith?: LaunchedWith;
+  /** The runs of `klyro helper` it made since it started, without the refused ones; only `GET /sessions` sets it, and never empty. */
+  readonly helpers?: readonly HelperCount[];
+}
+
+/** The runtime a session started on. `model` and `effort` are null when the start named none, and both absent when Klyro cannot tell. */
+export interface LaunchedWith {
+  readonly runtime: string;
+  readonly model?: string | null;
+  readonly effort?: string | null;
+}
+
+/** How often a session ran one helper on one runtime. */
+export interface HelperCount {
+  readonly helper: string;
+  readonly runtime: string;
+  readonly runs: number;
+}
+
+/** What a session started with in words, for the Sessions page and `klyro session list`: "codex, gpt-6.3, high effort". */
+export function launchedText({ runtime, model, effort }: LaunchedWith): string {
+  const parts = [runtime];
+  if (model !== undefined) parts.push(model ?? "default model");
+  if (effort !== undefined && effort !== null) parts.push(`${effort} effort`);
+  return parts.join(", ");
+}
+
+/** The helpers a session ran in words: "Helpers: klyro-brief-reviewer on codex (3)". */
+export function helpersText(helpers: readonly HelperCount[]): string {
+  return `Helpers: ${helpers.map(({ helper, runtime, runs }) => `${helper} on ${runtime} (${runs})`).join(", ")}`;
 }
 
 export interface NowView {
@@ -293,7 +324,9 @@ export interface WebSettings {
   readonly worker: RoleValues & { readonly small: SmallWorkerValues; readonly allowPreviewRuntime: boolean };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
-  /** The configured runtime ids, `claude-code` first; `sessionIds`, those all three session roles may run on; `roleIds`, those each of them may; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
+  /** Tuned ahead: Klyro cannot start a track author yet. Unset fields never use the manager's. */
+  readonly "track-author": RoleValues;
+  /** The configured runtime ids, `claude-code` first; `sessionIds`, those every session role Klyro can start may run on; `roleIds`, those each of them may; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
   readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly roleIds: Readonly<Record<SessionRole, readonly string[]>>; readonly helperIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
 }
 
@@ -414,6 +447,10 @@ export const WEB_CONFIG_KEYS = [
   "sessions.triage.effort",
   "sessions.triage.autoCompactPercent",
   "sessions.triage.remoteControl",
+  "sessions.track-author.model",
+  "sessions.track-author.effort",
+  "sessions.track-author.autoCompactPercent",
+  "sessions.track-author.remoteControl",
 ] as const;
 export type WebConfigKey = (typeof WEB_CONFIG_KEYS)[number];
 
@@ -512,7 +549,7 @@ export interface WorkerCount {
 }
 
 /** What the live stream's `changed` event names: data a view shows that has no event of its own (SPEC "Live updates"). */
-export const FEED_CHANGES = ["tracks", "switches", "sessions", "config", "away", "updates", "improve"] as const;
+export const FEED_CHANGES = ["tracks", "switches", "sessions", "config", "away", "updates", "improve", "drafts"] as const;
 export type FeedChange = (typeof FEED_CHANGES)[number];
 
 /** What a changelog entry says a PR did. */

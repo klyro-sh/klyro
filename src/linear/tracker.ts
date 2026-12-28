@@ -15,6 +15,7 @@ import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers
 import { marksFor } from "../tracker/marks.js";
 import { type ListedTicket, RateLimitedError, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, TicketWriteUnconfirmedError, type Tracker } from "../tracker/tracker.js";
 import { LinearHttpError, type LinearOperation, linearQuery, readPages } from "./client.js";
+import { NotSentError, onlyReads } from "../secret-store/outgoing.js";
 import type { LinearSetup, Mapping } from "./config.js";
 import { ISSUE_LABELS_PAGE, type IssueChange, type LinearConversationComment, type LinearIssue, type LinearIssueDetail, type LinearTicketIssue, operations, TEAM_LABELS_PAGE } from "./operations.js";
 import { linearRef } from "./refs.js";
@@ -128,7 +129,9 @@ export class LinearTracker implements Tracker {
     };
   }
 
+  /** Every operation goes through here: one that writes is first checked for stored secrets. */
   private async api<T, V>(operation: LinearOperation<T, V>, variables: V): Promise<T> {
+    if (!onlyReads(operation.query)) await this.setup.outgoing?.check("Linear", { document: operation.query, variables });
     return linearQuery(this.read().key, operation, variables, this.request);
   }
 
@@ -371,8 +374,10 @@ export class LinearTracker implements Tracker {
   }
 
   async createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
-    const ref = await this.create(repo, title, body);
-    return { ref, url: ticketUrl(ref) };
+    this.checkRepo(repo);
+    // Read before `createOnce`, so that a failed read is no unconfirmed write.
+    const stateId = await this.stateId(marks.status("new"));
+    return this.createOnce({ title, description: body, stateId });
   }
 
   async createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
@@ -385,15 +390,15 @@ export class LinearTracker implements Tracker {
     return this.createOnce({ title, description: body, labelIds: [await this.label(marks.track)] });
   }
 
-  /** Opens an issue in the team's own default state, with one request: the client never repeats one. */
-  private async createOnce(fields: { title: string; description: string; labelIds?: string[] }): Promise<{ ref: TicketRef; url: string }> {
+  /** Opens an issue in the state the caller names, or else in the team's own default state, with one request: the client never repeats one. */
+  private async createOnce(fields: { title: string; description: string; stateId?: string; labelIds?: string[] }): Promise<{ ref: TicketRef; url: string }> {
     const input = { teamId: this.mapping().team, ...fields };
     try {
       const { issueCreate } = await this.api(operations.createIssue, { input });
       const ref = this.ref(issueCreate.issue);
       return { ref, url: ticketUrl(ref) };
     } catch (error) {
-      if (error instanceof RateLimitedError || (error instanceof LinearHttpError && error.status >= 400 && error.status < 500)) throw error;
+      if (error instanceof NotSentError || error instanceof RateLimitedError || (error instanceof LinearHttpError && error.status >= 400 && error.status < 500)) throw error;
       throw new TicketWriteUnconfirmedError(error instanceof Error ? error.message : String(error), { cause: error });
     }
   }

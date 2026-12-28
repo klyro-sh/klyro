@@ -107,6 +107,8 @@ async function world(
   let runs: () => ReadonlyMap<string, string> = () => new Map();
   let eventsFail = false;
   let configFails = false;
+  const launchReads: string[] = [];
+  const helperReads: number[] = [];
   let sessionsFail = false;
   let settled: (d: Decision) => boolean = () => false;
   let doctorFails = false;
@@ -161,8 +163,18 @@ async function world(
     mergeHolds: async () => holds(),
     openPulls: async () => pulls(),
     ciRuns: async () => runs(),
+    launchedWith: async (name) => {
+      launchReads.push(name);
+      return { runtime: "claude-code", model: null, effort: null };
+    },
+    helperRuns: async (days) => {
+      helperReads.push(days);
+      return [];
+    },
   });
   return {
+    launchReads,
+    helperReads,
     setSettled: (value: boolean) => (settled = () => value),
     setSettledBy: (fn: (d: Decision) => boolean) => (settled = fn),
     failDoctor: (on = true) => (doctorFails = on),
@@ -817,7 +829,7 @@ describe("Settings view: runtimes", () => {
   it("gives each role its configured runtime, null by default, and the configured ids", async () => {
     const view = (await (await world()).views.settings()).settings;
     expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
-    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null });
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"], "track-author": ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null });
   });
 
   it("offers a one-shot runtime to the blind pick and to no session role", async () => {
@@ -830,14 +842,14 @@ describe("Settings view: runtimes", () => {
     const w = await world({ config: { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { sessionIds, roleIds } = (await w.views.settings()).settings.runtimes;
     const both = ["claude-code", "second"];
-    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both } });
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both, "track-author": both } });
   });
 
   it("offers a runtime that runs workers alone to the worker only", () => {
     const runtimeOf = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
     expect(sessionRuntimeIds(["claude-code", "cx"], runtimeOf)).toEqual({
       sessionIds: ["claude-code"],
-      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
+      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"], "track-author": ["claude-code"] },
     });
   });
 
@@ -863,7 +875,7 @@ describe("Settings view: runtimes", () => {
     expect((await w.views.settings()).settings.runtimes).toMatchObject({
       ids: ["claude-code", "cx"],
       sessionIds: ["claude-code"],
-      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
+      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"], "track-author": ["claude-code"] },
     });
   });
 
@@ -1870,6 +1882,22 @@ describe("the Sessions page's titles and worker count", () => {
     expect(now).not.toHaveProperty("workers");
   });
 
+  it("reads each launch record and, once, the helper runs since the oldest start, and neither for Now", async () => {
+    const w = await world();
+    const young = five();
+    w.setSessions([{ ...young, record: { ...young.record, startedAt: new Date(w.clock.now() - 60_000).toISOString() } }, session("m", "manager", "o/r#1", "running")]);
+    for (const row of (await w.views.now()).sessions) {
+      expect(row).not.toHaveProperty("launchedWith");
+      expect(row).not.toHaveProperty("helpers");
+    }
+    await w.views.waiting();
+    expect([w.launchReads, w.helperReads]).toEqual([[], []]);
+    for (const row of (await w.views.sessionRows()).rows) expect(row).toHaveProperty("launchedWith");
+    expect(w.launchReads).toEqual(["w5", "m"]);
+    // The manager started at the epoch.
+    expect(w.helperReads).toEqual([Math.ceil(w.clock.now() / (24 * 60 * 60_000))]);
+  });
+
   it("counts the workers as the runner does, and leaves the count out when the list or the config fails", async () => {
     const w = await world({ config: { maxWorkingSessions: 4 } });
     const asleep: SessionView = { ...session("w6", "worker", "o/r#6", "running"), activity: { state: "idle", since: w.clock.now() - 10 * 60_000 } };
@@ -2075,6 +2103,40 @@ describe("the Inbox: what each item is called", () => {
       expect(new Set(first).size).toBe(first.length);
       w.clock.advance(5 * 60_000);
       expect(await ids()).toEqual(first);
+    });
+  });
+
+  describe("a pull request of the triage that stands still", () => {
+    const stuck = (track: string, text = "Klyro's own words"): RaisedItem => ({ track, session: "clerk", state: "triage-stuck", since: 60_000, at: 90_000, text });
+
+    it("is one item with a link to the pull request alone, counted once", async () => {
+      const w = await world();
+      const count = async () => (await w.views.waiting()).waiting;
+      const before = await count();
+      w.setEscalations([stuck("O/k#7")]);
+      const now = await w.views.now();
+      nowSchema.parse(now);
+      expect(now.needsYou.filter((n) => n.id?.startsWith("triage-stuck:"))).toEqual([
+        {
+          kind: "ticket",
+          id: "triage-stuck:o/k#7",
+          label: "Triage",
+          title: "The triage is stuck on k#7",
+          text: "Klyro's own words",
+          since: iso(60_000),
+          link: "https://github.com/O/k/pull/7",
+          related: [{ kind: "change", label: "O/k#7", href: "https://github.com/O/k/pull/7" }],
+        },
+      ]);
+      expect(await count()).toBe(before + 1);
+    });
+
+    it.each(["triage", "javascript:alert(1)", "https://evil.example/o/k/pull/7"])("has no link and no error with %s in place of the ref, as the record's own item has", async (track) => {
+      const w = await world();
+      w.setEscalations([stuck(track)]);
+      expect((await w.views.now()).needsYou.filter((n) => n.label === "Triage")).toEqual([
+        { kind: "ticket", id: "triage-stuck:record", label: "Triage", title: "Klyro cannot watch the triage's pull requests", text: "Klyro's own words", since: iso(60_000), related: [] },
+      ]);
     });
   });
 

@@ -162,6 +162,7 @@ async function world(options: WorldOptions = {}) {
     send: svc.send.bind(svc),
     restart: svc.restart.bind(svc),
     compact: svc.compact.bind(svc),
+    endUnproven: svc.endUnproven.bind(svc),
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       stops.push({ name, keepWorktree: options.keepWorktree === true });
       if (fail.stop !== undefined) throw fail.stop;

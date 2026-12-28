@@ -81,6 +81,8 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
+  postDraftApprove: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, at: M, assertion: ASSERTION }, subject: "dr-0a1b2c3d revision 2" }],
+  postDraftReturn: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, reason: M }, subject: "dr-0a1b2c3d revision 2" }],
   postLinearKey: [
     { body: { action: "linear-key-set", value: M, assertion: ASSERTION }, subject: "linear-key-set" },
     { body: { action: "linear-key-remove", assertion: ASSERTION }, subject: "linear-key-remove" },

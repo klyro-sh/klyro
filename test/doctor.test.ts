@@ -130,6 +130,21 @@ describe("runDoctor", () => {
     expect(row).toMatchObject({ status: "fail", detail: expect.stringMatching(/\. manager cannot run on runtime cx: Codex CLI runs only worker sessions in Klyro$/) });
   });
 
+  it("checks no runtime that only the track author, which cannot be started yet, would run on", async () => {
+    const d = await deps();
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    const own = { runtime: "claude-code" };
+    const rows = async (more: object, author?: object) => {
+      const sessions = { manager: own, worker: own, triage: own, ...(author === undefined ? {} : { "track-author": author }) };
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions, inbox: { blindPickRuntime: "claude-code" }, ...more }));
+      return (await runDoctor(d)).filter((r) => r.name.startsWith("runtime "));
+    };
+    const plain = await rows({});
+    expect(plain.map((r) => r.name)).toEqual(["runtime claude-code"]);
+    expect(await rows({ defaultRuntime: "cx" })).toEqual(plain);
+    expect(await rows({}, { runtime: "cx" })).toEqual(plain);
+  });
+
   describe("the sessions of a worker on Codex", () => {
     const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
     const PICK = { ...WORKER, inbox: { blindPickRuntime: "cx" } };
@@ -345,8 +360,8 @@ describe("runDoctor", () => {
       expect((await row())?.status).toBe("fail");
       const file = join(d.paths.cacheDir, "sandbox.json");
       const { check, ...older } = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-      expect(check).toBe(4);
-      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }, { ...older, check: 3 }]) {
+      expect(check).toBe(5);
+      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }, { ...older, check: 3 }, { ...older, check: 4 }]) {
         readiness.mockClear();
         await writeFile(file, JSON.stringify({ ...kept, support: { ok: true, detail: "kept by the older check" } }));
         expect((await row())?.detail).toContain("it did not hold");
@@ -1291,7 +1306,7 @@ describe("resolveToken", () => {
 describe("GitHub client", () => {
   it("sends the token and reads the viewer", async () => {
     const fake = fakeGraphQlFetch({ body: viewerBody });
-    const client = createGitHubClient({ token: "secret", fetch: fake.fetch, onWarn: () => {}, throttle: false });
+    const client = createGitHubClient({ outgoing: undefined, token: "secret", fetch: fake.fetch, onWarn: () => {}, throttle: false });
     expect((await fetchViewer(client)).login).toBe("octo");
     expect(fake.requests[0]).toEqual({ url: "https://api.github.com/graphql", authorization: "token secret" });
   });

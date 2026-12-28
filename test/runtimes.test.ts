@@ -74,7 +74,7 @@ describe("runtime config", () => {
     expect(resolveRuntime(same, "claude-code").command).toBe("/a");
   });
 
-  it.each(["defaultRuntime", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"])(
+  it.each(["defaultRuntime", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "sessions.track-author.runtime", "inbox.blindPickRuntime"])(
     "refuses %s naming a runtime that does not resolve",
     (key) => {
       const [first, second, third] = key.split(".") as [string, string?, string?];
@@ -180,7 +180,7 @@ describe("runtime config", () => {
     const raw = { sessions: { claude: "/opt/claude" } };
     const keys = configFields(load(raw), raw).map((f) => f.key);
     for (const old of ["sessions.claude", "sessions.permissionMode", "sessions.plugin"]) expect(keys).not.toContain(old);
-    for (const key of ["defaultRuntime", "runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"]) {
+    for (const key of ["defaultRuntime", "runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "sessions.track-author.runtime", "inbox.blindPickRuntime"]) {
       expect(keys).toContain(key);
     }
     expect(keys).not.toContain("sessions.worker.small.runtime");

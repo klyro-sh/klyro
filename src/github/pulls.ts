@@ -5,13 +5,14 @@ import type { GitHubClient } from "./client.js";
 import { TRIAGE_SPEC } from "./labels.js";
 import { hasLabel, labelNames, labelOf } from "./repo-labels.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
-import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
+import { type BotReview, type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
 import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingReview, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
+import { NotSentError } from "../secret-store/outgoing.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -201,7 +202,7 @@ function toPull(node: GqlPull): LinkedPull {
   // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
   const rollup = head?.oid === node.headRefOid ? head.statusCheckRollup : undefined;
   const changedAt = head?.oid === node.headRefOid ? lastChange(node, rollup, reviews) : undefined;
-  const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending";
+  const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewsAt(reviews, node.headRefOid)) : "pending";
   return {
     ...toListed(node),
     checks,
@@ -279,8 +280,8 @@ function checkRuns(suites: ReadonlyArray<GqlCheckSuite | null>): CheckRunSummary
  * When each bot's review on the head was submitted. A review workflow posts as
  * a bot, and `reviews` holds only accounts with write access.
  */
-function botReviewTimesAt(reviews: readonly GqlReview[], head: string): string[] {
-  return reviews.filter((r) => r?.commit?.oid === head && r.author?.__typename === "Bot" && typeof r.submittedAt === "string").map((r) => r?.submittedAt ?? "");
+function botReviewsAt(reviews: readonly GqlReview[], head: string): BotReview[] {
+  return reviews.filter((r) => r?.commit?.oid === head && r.author?.__typename === "Bot" && typeof r.submittedAt === "string").map((r) => ({ at: r?.submittedAt ?? "", approved: r?.state === "APPROVED" }));
 }
 
 /** The newest writer `CHANGES_REQUESTED` review with a safe id and a submit time. */
@@ -405,9 +406,10 @@ export async function listOpenPulls(client: GitHubClient, { owner, repo }: { rea
 /**
  * What to throw for a write that failed: GitHub's own error when it refused
  * the request, else a ChangeWriteUnconfirmedError. Only a 4xx says it refused; the
- * client gives a lost connection the status 500.
+ * client gives a lost connection the status 500. A NotSentError stays as it is.
  */
 export function writeFailure(error: unknown): unknown {
+  if (error instanceof NotSentError) return error;
   const { status, message } = error as { status?: number; message?: string };
   if (status !== undefined && status >= 400 && status < 500) return error;
   return new ChangeWriteUnconfirmedError(message ?? "no answer", { cause: error });
@@ -640,6 +642,7 @@ async function mutateOnce(client: GitHubClient, { query, id, field, done, action
   try {
     answer = { data: await client.graphql<MutationAnswer["data"]>(query, { id, request: { retries: 0 } }) };
   } catch (error) {
+    if (error instanceof NotSentError) throw error;
     failure = error;
     const { status, message } = error as { status?: number; message?: string };
     if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeWriteUnconfirmedError(message ?? "", { cause: error }) : writeFailure(error);

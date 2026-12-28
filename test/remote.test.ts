@@ -64,7 +64,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock });
   const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
   const ROLE = { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
-  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null }, allowPreviewRuntime: false }, triage: ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null } },
+  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null }, allowPreviewRuntime: false }, triage: ROLE, "track-author": ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"], "track-author": ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null } },
     tracks: [],
     log: await settings.recent(),
     defaults: { config: Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, "null"])) as Record<(typeof WEB_CONFIG_KEYS)[number], string>, switches: DEFAULT_SWITCHES },
@@ -81,7 +81,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
       trackNames: async () => ({ names: [{ ref: "o/r#1", name: "portal", set: false }] }),
       shippedDetails: async (pr) => ({ pr: pr ?? "", track: "o/r#1", mergedAt: "2026-12-10T11:00:00.000Z" }),
       settings: settingsView,
-      sessionRows: async () => ({ rows: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] }),
+      sessionRows: async () => ({ rows: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a", launchedWith: { runtime: "cx", model: null, effort: "high" }, helpers: [{ helper: "klyro-code-reviewer", runtime: "cx", runs: 2 }] }] }),
     },
     settings,
     updates: {
@@ -228,7 +228,10 @@ describe("remote server: what each route does", () => {
     expect((await r.call("/api/v1/now/waiting")).json()).toEqual({ at: "2026-12-10T12:00:00.000Z", waiting: 3 });
     expect((await r.call("/api/v1/shipped/details?pr=o/r%2310")).json()).toMatchObject({ pr: "o/r#10", track: "o/r#1" });
     expect((await r.call("/api/decisions")).json()).toMatchObject({ remote: true, passkey: false, decisions: [{ decision: { posted: { id: "cache" } } }] });
-    expect((await r.call("/api/v1/sessions")).json().sessions[0].name).toBe("klyro-worker-x");
+    // The whole row, so that nothing the views did not give gets out here.
+    expect((await r.call("/api/v1/sessions")).json().sessions).toEqual([
+      { name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a", launchedWith: { runtime: "cx", model: null, effort: "high" }, helpers: [{ helper: "klyro-code-reviewer", runtime: "cx", runs: 2 }] },
+    ]);
     expect((await r.call("/api/v1/updates/check", { body: {} })).status).toBe(403);
     // Roles and their prompts are the localhost page's only: a prompt reaches every later session.
     expect((await r.call("/api/v1/roles")).status).toBe(403);

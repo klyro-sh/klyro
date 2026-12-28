@@ -6,6 +6,7 @@ import { isNotFound } from "../fsutil.js";
 import { parseRepoName } from "../github/refs.js";
 import type { KlyroPaths } from "../paths.js";
 import { LINEAR_PREFIX, UUID } from "../patterns.js";
+import type { OutgoingCheck } from "../secret-store/outgoing.js";
 import { WORKSPACE } from "./refs.js";
 
 /** How the owner sets the API key, for messages: the command, and the page's row. */
@@ -39,13 +40,15 @@ export interface LinearSetup {
   /** The API key; throws when there is no usable linear.key. */
   key(): string;
   readonly cacheDir: string;
+  /** Looks for stored secrets in every operation that writes. Undefined only where none is sent. */
+  readonly outgoing: OutgoingCheck | undefined;
 }
 
 const notSetUp = (): never => {
   throw new Error("This part of Klyro was started for GitHub tickets only. That is a fault in Klyro, not in your settings");
 };
 /** For a registry made without a LinearSetup: the first Linear ticket says so. */
-export const NO_SETUP: LinearSetup = { mapping: notSetUp, key: notSetUp, cacheDir: "" };
+export const NO_SETUP: LinearSetup = { mapping: notSetUp, key: notSetUp, cacheDir: "", outgoing: undefined };
 
 /** The repo Linear tickets are worked on in, when Linear is the tracker. */
 export function mappedRepo({ tracker, linear }: KlyroConfig["providers"]): string | undefined {
@@ -53,7 +56,7 @@ export function mappedRepo({ tracker, linear }: KlyroConfig["providers"]): strin
 }
 
 /** `providers` is what loadConfig read, or the error it gave. */
-export function linearSetup(paths: Pick<KlyroPaths, "configDir" | "configFile" | "cacheDir">, providers: KlyroConfig["providers"] | Error): LinearSetup {
+export function linearSetup(paths: Pick<KlyroPaths, "configDir" | "configFile" | "cacheDir">, providers: KlyroConfig["providers"] | Error, outgoing: OutgoingCheck | undefined): LinearSetup {
   return {
     mapping: () => {
       if (providers instanceof Error) throw providers;
@@ -68,6 +71,7 @@ export function linearSetup(paths: Pick<KlyroPaths, "configDir" | "configFile" |
       return key;
     },
     cacheDir: paths.cacheDir,
+    outgoing,
   };
 }
 

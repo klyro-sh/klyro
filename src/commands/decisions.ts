@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { activityLog, askAgainDeps, type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -22,18 +22,18 @@ import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
+import type { ErrIo } from "./io.js";
 import { createAdminService } from "./admin.js";
+import { checkSessionText } from "./session-texts.js";
 import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
 import { askAgain } from "../pipeline/ask-again.js";
 import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
 import { allFailed, type FailedSteps, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
 
-export interface DecisionIo extends BriefIo {
+export interface DecisionIo extends BriefIo, ErrIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
-  /** Writes to standard error. */
-  readonly err: (text: string) => void;
 }
 
 /** Whether Klyro's launch record of this session confirms its name, its role, and its config and state folders. Any doubt means no; it never throws. */
@@ -120,9 +120,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       let input: unknown;
       try {
         input = JSON.parse(text);
-      } catch (error) {
-        throw new Error(`the decision is not JSON: ${(error as Error).message}`);
+      } catch {
+        // The parser's message can quote the text, and so a stored secret in it.
+        throw new Error("the decision is not JSON");
       }
+      await checkSessionText(deps, io.err, input);
       const { inbox: box, config } = await createInbox(deps);
       const askFirst = decidesWithoutAsking(input, config.gates);
       if (askFirst !== undefined && (await decidePathAllowed(deps, box.store, input))) {
@@ -287,7 +289,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
       // One for both listeners.
       const activity = activityLog(deps);
-      const running = await startInboxServer({ activity, inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      const running = await startInboxServer({ activity, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.

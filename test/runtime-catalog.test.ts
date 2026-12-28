@@ -35,6 +35,7 @@ const problem = (
     manager?: Partial<Role>;
     worker?: Partial<Role> & { small?: Partial<Sessions["worker"]["small"]> };
     triage?: Partial<Role>;
+    "track-author"?: Partial<Role>;
     agents?: Record<string, string>;
     agentRuntimes?: Partial<Sessions["agentRuntimes"]>;
     inbox?: Partial<CatalogInput["inbox"]>;
@@ -51,6 +52,7 @@ const input = (given: Parameters<typeof problem>[0], runtimeOf: RuntimeOf): Cata
       manager: role(given.manager, { autoCompactPercent: 50, remoteControl: "owner" }),
       worker: { ...role(worker), small: { model: null, effort: null, ...small } },
       triage: role(given.triage),
+      "track-author": role(given["track-author"]),
       agents: given.agents ?? {},
       agentRuntimes: { ...config().sessions.agentRuntimes, ...given.agentRuntimes },
     },
@@ -67,11 +69,11 @@ describe("runtime catalogs", () => {
     expect([...RUNTIME_CAPABILITY_SETS["claude-code"]].sort()).toEqual(RUNTIME_CAPABILITIES.filter((c) => c !== "helper-confinement").sort());
   });
 
-  it("gives each kind the session roles its runtime names, and all three when it names none", () => {
+  it("gives each kind the session roles its runtime names, and every role when it names none", () => {
     const local = { server: "rec", model: "flint" };
     const runtimes = config({ runtimes: { codex: { kind: "codex" }, "local-pi": { kind: "local-pi", local } } });
     for (const kind of RUNTIME_KINDS) expect(RUNTIME_SESSION_ROLES[kind], kind).toEqual(resolveRuntime(runtimes, kind).sessionRoles ?? SESSION_ROLES);
-    expect(RUNTIME_SESSION_ROLES).toEqual({ "claude-code": ["manager", "worker", "triage"], codex: ["worker"], "local-pi": ["manager", "worker", "triage"] });
+    expect(RUNTIME_SESSION_ROLES).toEqual({ "claude-code": SESSION_ROLES, codex: ["worker"], "local-pi": SESSION_ROLES });
   });
 
   it("finds no problem in the default config", () => {
@@ -108,6 +110,17 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
   it("checks the triage's effort after its fallback to the manager's, naming the manager's key", () => {
     expect(problem({ triage: { runtime: "fake" }, manager: { effort: "high" } })).toBe('sessions.manager.effort: "high" is not an effort level of runtime fake (it has none)');
     expect(problem({ triage: { runtime: "fake", effort: "low" }, manager: { effort: "high" } })).toBe('sessions.triage.effort: "low" is not an effort level of runtime fake (it has none)');
+  });
+
+  it("checks the track author's own values on its runtime, right after the triage's, and never the manager's", () => {
+    const author = (own: Partial<Role>, more: Parameters<typeof problem>[0] = {}) => problem({ ...more, "track-author": { runtime: "fake", ...own } });
+    expect(author({ model: "opus" })).toBe('sessions.track-author.model: "opus" is not a model of runtime fake (m1)');
+    expect(author({ effort: "low" })).toBe('sessions.track-author.effort: "low" is not an effort level of runtime fake (it has none)');
+    expect(author({ autoCompactPercent: 40 })).toContain("sessions.track-author.autoCompactPercent: runtime fake");
+    expect(author({ remoteControl: "owner" })).toContain("sessions.track-author.remoteControl: runtime fake");
+    expect(author({ model: "m1" }, { manager: { model: "opus", effort: "high" } })).toBeUndefined();
+    expect(author({ model: "opus" }, { triage: { effort: "bogus" } })).toContain("sessions.triage.effort");
+    expect(author({ model: "opus" }, { inbox: { blindPickRuntime: "fake", blindPickModel: "x" } })).toContain("sessions.track-author.model");
   });
 
   it("checks a small worker against the worker's runtime, the worker's own model first", () => {

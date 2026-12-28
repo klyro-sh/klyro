@@ -46,6 +46,16 @@ Changed by [klyro-sh/klyro#205](https://github.com/klyro-sh/klyro/issues/205), w
 - **Ref checked out:** the event's own commit, no `ref`.
 - **Code that runs:** the pull request's own `./zuke webcheck` (web/e2e/check.ts) in the runner's Google Chrome. Its last step, on failure only (`if: failure()`), uploads `dist/webshots/` (the screenshots that do not match their baselines) as the `webshots` artifact with `actions/upload-artifact` pinned to `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2), kept 7 days. The upload uses the runner's own artifact token; the job token stays `contents: read`. No workflow downloads this artifact: only a worker does, with `./zuke webshots` on its own machine, which copies only valid PNGs with the expected names into web/e2e/screenshots/. `test/workflows.test.ts` refuses `actions/download-artifact` in every workflow but one that starts on a push of tags alone, which today is `release.yml`, and there it takes files of the same run only.
 
+## `ci.yml`: `sandboxLinux`
+
+Added by [klyro-sh/klyro#987](https://github.com/klyro-sh/klyro/issues/987).
+
+- **Triggers:** the same as `check`: `push` to `main` and `pull_request` into any branch.
+- **Secrets:** none. The job names no `secrets.` value.
+- **Job token:** `contents: read`, at the top and on the job itself. The checkout keeps no credentials (`persist-credentials: "false"`).
+- **Ref checked out:** the event's own commit, no `ref`.
+- **Code that runs:** first a step with `sudo` that installs `bubblewrap` from Ubuntu's own packages, unpinned on purpose, since the point is to try what Ubuntu ships. No setting of the runner is loosened: the first run, on Ubuntu 26.04, passed with `kernel.apparmor_restrict_unprivileged_userns` as the image sets it. Should a later image refuse namespaces, the job fails. Then the pull request's own `./zuke sandboxLive` (`test/process-sandbox-live.test.ts`), with `KLYRO_SANDBOX_LIVE=required`, which makes a refused sandbox a failure instead of a skip. What `sudo` changes stays on that runner: every job gets a machine of its own, which GitHub throws away after the job. A pull request's code could use `sudo` in any job on GitHub's runners, so this job gives it nothing new. Safe for the same reason as `check`: no secret and a read-only token.
+
 ## `ci.yml`: `reportFailure`
 
 - **Triggers:** `push` to `main` only: the job's `if` skips it on every pull request, and it runs only when another job of the run failed or was cancelled.

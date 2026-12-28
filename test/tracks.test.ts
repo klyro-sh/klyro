@@ -31,7 +31,7 @@ import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 function client(gh: FakeGitHub) {
-  return createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
+  return createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
 }
 
 function sampleTrack(gh: FakeGitHub) {
@@ -104,7 +104,7 @@ describe("fetchTrack", () => {
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       )) as typeof fetch;
-    const c = createGitHubClient({ token: "t", fetch: nested, throttle: false, onWarn: () => {} });
+    const c = createGitHubClient({ outgoing: undefined, token: "t", fetch: nested, throttle: false, onWarn: () => {} });
     const error = await fetchTrack(c, parseTicketRef("octo/app#1"), () => 0).catch((e: unknown) => e);
     expect(error).not.toBeInstanceOf(TicketNotFoundError);
     expect(String(error)).toMatch(/Could not resolve to a node/);
@@ -170,7 +170,7 @@ describe("labels", () => {
       (init?.method ?? "GET").toUpperCase() === "DELETE"
         ? new Response(JSON.stringify({ message: "Resource not accessible by integration" }), { status: 403, headers: { "content-type": "application/json" } })
         : realFetch(input, init)) as typeof fetch;
-    const flaky = createGitHubClient({ token: "t", fetch: failingDelete, throttle: false, onWarn: () => {} });
+    const flaky = createGitHubClient({ outgoing: undefined, token: "t", fetch: failingDelete, throttle: false, onWarn: () => {} });
     await expect(setTicketStatus(flaky, parseTicketRef("octo/app#3"), "working")).rejects.toThrow();
     expect(gh.issue("octo/app#3").labels).toEqual(["klyro:ready", "klyro:working"]);
     const track = await fetchTicket(c, parseTicketRef("octo/app#3"));
@@ -360,7 +360,7 @@ describe("TrackService", () => {
       if (init?.method === "DELETE") await registry.setSwitch(ref, "autoMerge", "false");
       return gh.fetch(input, init);
     };
-    const api = createGitHubClient({ token: "t", fetch, throttle: false, onWarn: () => {} });
+    const api = createGitHubClient({ outgoing: undefined, token: "t", fetch, throttle: false, onWarn: () => {} });
     const svc = new TrackService({ trackers: createTrackers(api), registry, cache: new SearchCache({ dir: await tempDir(), clock, spacingMs: 0 }), clock });
     await svc.add(ref);
     await expect(svc.remove(ref, { keepOwnGates: true })).rejects.toThrow("octo/app#1 has its own autoMerge setting, which removing the track would drop");
@@ -637,7 +637,7 @@ describe("who last edited an issue body", () => {
   it("is refused by the fake when the query names a field GitHub does not have", async () => {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#2");
-    const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
+    const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
     await expect(
       client.graphql(ISSUE_BRIEF_QUERY.replace("lastEditedAt", "lastEditedBy { login }"), { owner: "o", repo: "r", number: 2 }),
     ).rejects.toThrow(/Field 'lastEditedBy' doesn't exist on type 'Issue'/);

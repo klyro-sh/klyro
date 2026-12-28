@@ -6,6 +6,7 @@ import type { IdentityStore } from "../identity/store.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
+import type { draftApproveBody, draftReturnBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
 import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
 import { findingIds } from "./shared-actions.js";
@@ -37,6 +38,8 @@ const fact: RecordedRoute = {
     return `${repo} ${id}`;
   },
 };
+
+const draft: RecordedRoute = { subject: ({ params, body }) => `${params.id} revision ${(body as z.infer<typeof draftApproveBody> | z.infer<typeof draftReturnBody>).revision}` };
 
 export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postDecisionAnswer: decision,
@@ -108,6 +111,8 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postPasskeyReplace: {},
   postRemoteEnroll: {},
   postLinearKey: { subject: ({ body }) => (body as z.infer<typeof linearKeyBody>).action },
+  postDraftApprove: draft,
+  postDraftReturn: draft,
 };
 
 /** The POST routes that leave no line: they make a challenge, only read, or sign in and out. */
@@ -120,6 +125,7 @@ export const UNRECORDED_ROUTES: readonly string[] = [
   "postMemoryForgetChallenge",
   "postMemoryRulingChallenge",
   "postAdminChallenge",
+  "postDraftApproveChallenge",
   "postPasskeyOptions",
   "postSignInOptions",
   "postOAuthRequest",

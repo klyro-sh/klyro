@@ -292,6 +292,7 @@ async function trustWorld() {
       send: svc.send.bind(svc),
       restart: svc.restart.bind(svc),
       compact: svc.compact.bind(svc),
+      endUnproven: svc.endUnproven.bind(svc),
       stop: async () => ({}) as never,
     },
     events: {

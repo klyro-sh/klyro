@@ -23,7 +23,10 @@ import {
   type SessionActivity,
   screenChangedAt,
 } from "./activity.js";
+import { dropCanary, failCanary, holdPrompt, readCanary, type UndoCanary, unproven } from "./canary.js";
 import type { Workspaces } from "./git.js";
+import type { StartedRole } from "../runtimes/choices.js";
+import { failsClosed } from "../runtimes/hook-adapters.js";
 import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type SecurityPolicy, type TranscriptRole } from "../runtimes/index.js";
 import { roleRefusal } from "../runtimes/capabilities.js";
 import { capabilitySettings } from "../runtimes/catalog.js";
@@ -31,7 +34,7 @@ import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustP
 import type { Env } from "../paths.js";
 import { safeText } from "../text.js";
 import { type EgressUse, type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
-import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
+import type { SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
@@ -89,6 +92,8 @@ export interface SessionView {
    * (src/sessions/activity.ts). Set by `list`; only "working" means it works.
    */
   readonly activity?: SessionActivity;
+  /** Why Klyro ended this run (`endUnproven`), for an exited or gone session. Set by `list`. */
+  readonly endedReason?: string;
 }
 
 /** What a session's screen says about its input box, right before a line is typed into it. */
@@ -165,7 +170,7 @@ export interface SessionServiceDeps {
   /** The owner's home folder, for a `~/` path on a session's screen. */
   readonly home?: string;
   /** A role's runtime's screen reader and display name, as one pair; unset, each role's runtime's own (`runtimeScreenFor`). Tests pass stubs. */
-  readonly screens?: (role: Role) => RuntimeScreen;
+  readonly screens?: (role: StartedRole) => RuntimeScreen;
   /** The runtime configured under an id, for everything but screens; default `resolveRuntime`. Tests pass stubs. */
   readonly resolveRuntime?: (config: KlyroConfig, id: string) => KnownRuntime;
   /** Hears of a problem that stops nothing, such as a start the cost reports will not know; default standard error. */
@@ -262,12 +267,22 @@ export interface Exited {
   readonly at: string;
   readonly startedAt: string;
   readonly exitCode?: number | undefined;
+  /** Why Klyro ended it itself (`endUnproven`); unset for a session that ended in any other way. */
+  readonly reason?: string | undefined;
 }
 
-const exitedSchema = z.object({ at: z.string(), startedAt: z.string(), exitCode: z.number().int().optional() });
+const exitedSchema = z.object({ at: z.string(), startedAt: z.string(), exitCode: z.number().int().optional(), reason: z.string().optional() });
 
 export function exitedFile(stateDir: string, session: string): string {
   return join(sessionDir(stateDir, session), "exited.json");
+}
+
+/** Why Klyro ended this run of the session itself, or undefined when it did not. */
+export async function endedReason(stateDir: string, record: Pick<SessionRecord, "name" | "startedAt">): Promise<string | undefined> {
+  // A name that is no folder's (an entry another tool wrote) has no such file.
+  if (!SAFE_NAME.test(record.name)) return undefined;
+  const exited = await readExited(exitedFile(stateDir, record.name));
+  return exited?.startedAt === record.startedAt ? exited.reason : undefined;
 }
 
 /** The `exited.json` at `file`, or undefined when there is none or it does not parse. */
@@ -292,17 +307,17 @@ export class SessionService {
   constructor(private readonly deps: SessionServiceDeps) {}
 
   /** A role's runtime's screen reader and name, from one source so the two never disagree. */
-  private runtimeScreenOf(role: Role): RuntimeScreen {
+  private runtimeScreenOf(role: StartedRole): RuntimeScreen {
     return this.deps.screens?.(role) ?? runtimeScreenFor(this.deps.config, role);
   }
 
   /** The screen reader for a role's sessions. */
-  private screenOf(role: Role): ScreenReader {
+  private screenOf(role: StartedRole): ScreenReader {
     return this.runtimeScreenOf(role).reader;
   }
 
   /** The name owner texts give a role's runtime, such as `Claude Code`. */
-  private displayNameOf(role: Role): string {
+  private displayNameOf(role: StartedRole): string {
     return this.runtimeScreenOf(role).runtimeName;
   }
 
@@ -311,7 +326,7 @@ export class SessionService {
    * readable part can be the same for two issues (`a-b/c#1`, `a/b-c#1`), so
    * a short hash of the issue keeps each name to one issue.
    */
-  static nameFor(role: Role, ref: TicketRef): string {
+  static nameFor(role: StartedRole, ref: TicketRef): string {
     const key = ticketIdentity(ref);
     const slug = ticketPathSegments(ref).join("-").toLowerCase().replace(/[^a-z0-9_-]/g, "-");
     const hash = createHash("sha256").update(key).digest("hex").slice(0, 6);
@@ -347,10 +362,7 @@ export class SessionService {
 
   private async startInWorktree(ref: TicketRef, options: StartOptions, name: string, runtime: KnownRuntime, settings: WrittenSettings): Promise<SessionView> {
     const worktree = await this.deps.workspaces.ensureWorktree(ref);
-    const playbook = runtime.delivery.playbookInText === true ? "Follow the worker playbook in this session's instructions" : "Load the klyro:worker skill and follow it";
-    const prompt =
-      options.prompt ??
-      `You are the Klyro worker for ${formatTicketRef(ref)}. ${playbook} to deliver this ticket as one pull request from branch ${worktree.branch}.`;
+    const prompt = options.prompt ?? workerPrompt(formatTicketRef(ref), worktree.branch, runtime);
     return this.launch({
       name,
       role: "worker",
@@ -402,9 +414,21 @@ export class SessionService {
     const record = options.record !== false;
     const [records, live] = await Promise.all([this.deps.registry.list(), this.deps.tmux.list()]);
     const byName = new Map(live.map((s) => [s.name, s]));
-    const views = await Promise.all(records.map((r) => this.withScreen(view(r, byName.get(r.name)), record)));
+    const views = await Promise.all(records.map(async (r) => this.withEndedReason(await this.withScreen(view(r, byName.get(r.name)), record))));
     if (record) await Promise.all(views.filter((v) => v.state === "exited").map((v) => this.recordExited(v)));
     return views;
+  }
+
+  private async withEndedReason(v: SessionView): Promise<SessionView> {
+    if (v.state !== "exited" && v.state !== "gone") return v;
+    const reason = await endedReason(this.deps.stateDir, v.record);
+    return reason === undefined ? v : { ...v, endedReason: reason };
+  }
+
+  /** Refuses to type into a session whose canary has not passed: it must get nothing before its hooks are proven. */
+  private async refuseUnproven({ name, startedAt }: SessionRecord): Promise<void> {
+    if (!unproven(await readCanary(this.deps.stateDir, name), startedAt)) return;
+    throw new SessionError(`${name} has not passed Klyro's check of its hooks, which comes before its task; nothing was typed. Klyro ends the session when the check does not pass.`);
   }
 
   /** Writes `exited.json` for an exited pane, once per run of the session. A failure is ignored. */
@@ -541,6 +565,7 @@ export class SessionService {
       );
     }
     if (session.state !== "running") throw new SessionError(`${session.record.name} is ${session.state}; start it again first`);
+    await this.refuseUnproven(session.record);
     const reader = this.screenOf(session.record.role);
     const problem = reader.messageProblem?.(text);
     if (problem !== undefined) throw new SessionError(problem);
@@ -565,6 +590,7 @@ export class SessionService {
     const session = await this.find(nameOrRef);
     const name = session.record.name;
     if (session.state !== "running") throw new SessionError(`${name} is ${session.state}; only an idle session is compacted`);
+    await this.refuseUnproven(session.record);
     const activity = session.activity?.state;
     if (activity === undefined) throw new SessionError(`${name} has no activity record; only an idle session is compacted`);
     if (activity !== "idle" && activity !== "waiting-manager") throw new SessionError(`${name} is ${activity}; only an idle session is compacted`);
@@ -780,6 +806,32 @@ export class SessionService {
     return session;
   }
 
+  /**
+   * Ends the run of a worker that began at `startedAt` and whose canary did
+   * not pass (src/sessions/canary.ts), for the clerk. Returns the reason
+   * recorded, or undefined, with nothing done, when the canary passed
+   * meanwhile or the record is of another run. The canary is failed and
+   * `exited.json` written first, so no restore starts it again; when either
+   * cannot be written nothing is stopped, and it throws. It also throws when
+   * tmux does not end the session; a later call then tries again. The
+   * session's record and worktree stay.
+   */
+  endUnproven(name: string, startedAt: string, reason: string): Promise<string | undefined> {
+    return this.locked(async () => {
+      const record = await this.deps.registry.get(name);
+      if (record === undefined || record.startedAt !== startedAt) return undefined;
+      const prompt = workerPrompt(record.ref, record.worktree?.branch ?? "", this.runtimeOf(roleRuntime(this.deps.config, record.role)));
+      const stands = await failCanary(this.deps, { session: name, startedAt, worktree: record.cwd, prompt }, reason);
+      if (stands === undefined) return undefined;
+      const exited: Exited = { at: new Date(this.deps.clock.now()).toISOString(), startedAt, reason: stands };
+      await writeFileAtomic(exitedFile(this.deps.stateDir, name), `${JSON.stringify(exited, null, 2)}\n`);
+      await this.deps.tmux.kill(name);
+      if (!(await this.leftTmux(name))) throw new SessionError(STILL_LISTED);
+      await dropEgressFile(this.deps, name);
+      return stands;
+    });
+  }
+
   /** Removes an ended session's record and the files Klyro keeps for it, never the folder it worked in. */
   private async forget(record: SessionRecord): Promise<void> {
     await this.deps.registry.remove(record.name);
@@ -939,14 +991,16 @@ export class SessionService {
       if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
       if ((await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
       let runtime: KnownRuntime;
+      let first: FirstPrompt;
       try {
         runtime = this.resumeRuntime(start);
         await this.renewEgress(name, start);
         await this.prepareAgain(runtime, record, start);
+        first = await this.firstPromptAgain(record, start, runtime);
       } catch (error) {
         return { kind: "prepare-failed", message: (error as Error).message };
       }
-      return this.startAgain(name, record, start, runtime);
+      return this.startAgain(name, record, start, runtime, first);
     });
   }
 
@@ -988,17 +1042,34 @@ export class SessionService {
       } catch (error) {
         return { kind: "prepare-failed", message: (error as Error).message };
       }
+      let first: FirstPrompt;
       try {
         // The preparation and the wait for the proxy can take a while, and the session may have gone on meanwhile.
         if (prepared && !(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
-        await this.deps.tmux.kill(name);
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };
       }
+      // Before the kill, so that a record that cannot be written leaves the old process as it is. Until the kill that
+      // process is held by the new record: its calls are refused, which is the safe side, and a turn that ends then gets the canary prompt.
+      try {
+        first = await this.firstPromptAgain(record, start, runtime);
+      } catch (error) {
+        return { kind: "prepare-failed", message: (error as Error).message };
+      }
+      // The old process goes on when it is not killed, so it gets its own canary back.
+      const notKilled = async (message: string): Promise<ResumeOutcome> => {
+        await first.undo?.().catch((error: unknown) => this.warn(`${name}: the record of its check of the hooks could not be put back: ${(error as Error).message}`));
+        return { kind: "kill-failed", message };
+      };
+      try {
+        await this.deps.tmux.kill(name);
+      } catch (error) {
+        return notKilled((error as Error).message);
+      }
       // Killed: an error from here on is a start that did not happen, never a throw the caller would take for no kill.
       try {
-        if (!(await this.leftTmux(name))) return { kind: "kill-failed", message: STILL_LISTED };
-        return await this.startAgain(name, record, start, runtime);
+        if (!(await this.leftTmux(name))) return await notKilled(STILL_LISTED);
+        return await this.startAgain(name, record, start, runtime, first);
       } catch (error) {
         return { kind: "tmux-failed", message: (error as Error).message };
       }
@@ -1059,7 +1130,7 @@ export class SessionService {
   }
 
   /** Calls the runtime's `prepareSession`, where it has one, and passes its warnings on. `settings` is the settings file's text. */
-  private async prepare(runtime: KnownRuntime, session: { name: string; role: Role; cwd: string; argv: readonly string[]; settings: string }): Promise<void> {
+  private async prepare(runtime: KnownRuntime, session: { name: string; role: StartedRole; cwd: string; argv: readonly string[]; settings: string }): Promise<void> {
     if (runtime.prepareSession === undefined) return;
     const { warnings } = await runtime.prepareSession({
       argv: [...session.argv],
@@ -1075,13 +1146,42 @@ export class SessionService {
     for (const warning of warnings) this.warn(`${session.name}: ${safeText(warning)}`);
   }
 
+  /**
+   * The start time and first message of a new process, made before it: for a
+   * worker on a kind that fails closed the canary prompt, with `prompt` held
+   * in its record; for any other session `prompt`, once the canary an earlier
+   * run of the name left is gone. Throws when that cannot be written.
+   */
+  private async firstPrompt(session: Pick<SessionRecord, "name" | "role">, worktree: string, prompt: string, runtime: KnownRuntime): Promise<FirstPrompt> {
+    const startedAt = new Date(this.deps.clock.now()).toISOString();
+    try {
+      if (session.role === "worker" && failsClosed(runtime.kind)) {
+        return { startedAt, ...(await holdPrompt(this.deps, { session: session.name, startedAt, worktree, prompt })) };
+      }
+      await dropCanary(this.deps, session.name);
+      return { startedAt, prompt };
+    } catch (error) {
+      throw new SessionError(`the record of the check of its hooks could not be written, so nothing was started: ${(error as Error).message}`, { cause: error });
+    }
+  }
+
+  /** `firstPrompt` of a session that starts again. A worker whose last check did not pass never got its task, so that is held again, not the restore's prompt. */
+  private async firstPromptAgain(record: SessionRecord, start: ResumeStart, runtime: KnownRuntime): Promise<FirstPrompt> {
+    // No other role is ever checked, so a record in its folder says nothing about its prompt.
+    if (record.role !== "worker") return this.firstPrompt(record, start.cwd, start.prompt, runtime);
+    const before = await readCanary(this.deps.stateDir, record.name);
+    let { prompt } = start;
+    if (before.kind === "unreadable") prompt = workerPrompt(record.ref, record.worktree?.branch ?? "", runtime);
+    else if (before.kind === "ok" && before.canary.state !== "passed") prompt = before.canary.prompt;
+    return this.firstPrompt(record, start.cwd, prompt, runtime);
+  }
+
   /** The start steps `resume` and `restart` share, under the sessions lock, once tmux no longer lists the session. */
-  private async startAgain(name: string, record: SessionRecord, start: ResumeStart, runtime: KnownRuntime): Promise<ResumeOutcome> {
-    const now = new Date(this.deps.clock.now()).toISOString();
-    const argv = [...start.argv, ...runtime.promptArgs(start.prompt)];
+  private async startAgain(name: string, record: SessionRecord, start: ResumeStart, runtime: KnownRuntime, { startedAt, prompt }: FirstPrompt): Promise<ResumeOutcome> {
+    const argv = [...start.argv, ...runtime.promptArgs(prompt)];
     const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     // Klyro's prompt, not the owner's: it must not end away mode.
-    await recordSent(this.deps.stateDir, name, start.prompt);
+    await recordSent(this.deps.stateDir, name, prompt);
     await rm(exitedFile(this.deps.stateDir, name), { force: true });
     try {
       await this.deps.tmux.newSession({ name, cwd: start.cwd, command, env: { ...start.env } });
@@ -1090,11 +1190,11 @@ export class SessionService {
     }
     const { leftTrustAt: _old, ...rest } = record;
     try {
-      await this.deps.registry.put({ ...rest, startedAt: now });
+      await this.deps.registry.put({ ...rest, startedAt });
     } catch (error) {
       return { kind: "record-failed", message: (error as Error).message };
     }
-    return { kind: "started", startedAt: now };
+    return { kind: "started", startedAt };
   }
 
   /** The runtime configured under `id`, from the service's config. Throws for an id the config does not name. */
@@ -1103,7 +1203,7 @@ export class SessionService {
   }
 
   /** Why the runtime a role is bound to now may not run it, or undefined when it may (src/runtimes/capabilities.ts). */
-  capabilityRefusalFor(role: Role): string | undefined {
+  capabilityRefusalFor(role: StartedRole): string | undefined {
     return roleRefusal(role, this.runtimeOf(roleRuntime(this.deps.config, role)), this.deps.config);
   }
 
@@ -1126,7 +1226,7 @@ export class SessionService {
   }
 
   /** The owner's additions for a session role, checked again: the file may have been edited by hand. */
-  private async additions(role: Role): Promise<string> {
+  private async additions(role: StartedRole): Promise<string> {
     if (this.deps.roles === undefined) return "";
     try {
       return checkAdditions(await readAdditions(this.deps.roles.configDir, role));
@@ -1143,7 +1243,7 @@ export class SessionService {
    * for it. With no `roles` (no config folder) there is no helper-agent
    * change, so the delivery keeps the shipped plugin and nothing is read.
    */
-  private async deliveryInput(pluginDir: string, role: Role, runtime: KnownRuntime): Promise<DeliveryInput> {
+  private async deliveryInput(pluginDir: string, role: StartedRole, runtime: KnownRuntime): Promise<DeliveryInput> {
     const { roles, stateDir, config } = this.deps;
     if (roles === undefined) return { pluginDir, stateDir, bin: "", agents: [], overrides: new Map(), leaveOut: this.leftOut(role, runtime) };
     const agents = await readAgents(pluginDir);
@@ -1155,7 +1255,7 @@ export class SessionService {
    * read-only ones on a runtime without `helper-agents`, else those bound
    * elsewhere, and none with no `roles`, whose sessions load the shipped plugin.
    */
-  private leftOut(role: Role, runtime: KnownRuntime): readonly string[] {
+  private leftOut(role: StartedRole, runtime: KnownRuntime): readonly string[] {
     if (!runtime.capabilities.has("helper-agents")) return READ_ONLY_HELPERS;
     return this.deps.roles === undefined ? [] : routedHelpers(this.deps.config, role);
   }
@@ -1165,13 +1265,13 @@ export class SessionService {
    * `helper-agents`, one that loads none is told of no helpers; on another
    * runtime the session never has them as agents, so it always is.
    */
-  private systemText(role: Role, additions: string, plugin: string | null, runtime: KnownRuntime): string | null {
+  private systemText(role: StartedRole, additions: string, plugin: string | null, runtime: KnownRuntime): string | null {
     const helperAgents = runtime.capabilities.has("helper-agents");
     return sessionSystemText(role, additions, helperAgents && plugin === null ? [] : this.leftOut(role, runtime), helperAgents);
   }
 
   /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
-  private async plugin(runtime: KnownRuntime, role: Role): Promise<string | null> {
+  private async plugin(runtime: KnownRuntime, role: StartedRole): Promise<string | null> {
     const { pluginDir } = this.deps;
     if (pluginDir === undefined) return null;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
@@ -1192,7 +1292,7 @@ export class SessionService {
 
   private async launch(input: {
     name: string;
-    role: Role;
+    role: StartedRole;
     ref: string;
     cwd: string;
     worktree?: SessionRecord["worktree"];
@@ -1219,9 +1319,6 @@ export class SessionService {
       pluginDir: plugin,
       appendSystemPrompt: this.systemText(input.role, additions, plugin, runtime),
     });
-    // The runtime ends the options first, so a prompt that starts with `-` stays a prompt.
-    const argv = [...launchArgv, ...runtime.promptArgs(input.prompt)];
-    const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     const ref = input.ref;
     const env: Record<string, string> = {
       ...runtimeSessionEnv(runtime, this.deps.stateDir),
@@ -1237,6 +1334,16 @@ export class SessionService {
       // A manager may decide without asking only on the folders it was started with (src/commands/decisions.ts).
       ...(input.role === "manager" && this.deps.roles !== undefined ? { KLYRO_CONFIG_DIR: this.deps.roles.configDir, KLYRO_STATE_DIR: this.deps.stateDir } : {}),
     };
+    // Before anything is recorded: a session its runtime refuses leaves no record of a start.
+    try {
+      await this.prepare(runtime, { name: input.name, role: input.role, cwd: input.cwd, argv: launchArgv, settings: settings.bytes });
+    } catch (error) {
+      throw new SessionError((error as Error).message);
+    }
+    const { startedAt, prompt } = await this.firstPrompt(input, input.cwd, input.prompt, runtime);
+    // The runtime ends the options first, so a prompt that starts with `-` stays a prompt.
+    const argv = [...launchArgv, ...runtime.promptArgs(prompt)];
+    const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     const record: SessionRecord = {
       name: input.name,
       role: input.role,
@@ -1245,14 +1352,8 @@ export class SessionService {
       ...(input.worktree !== undefined ? { worktree: input.worktree } : {}),
       ...(input.track !== undefined ? { track: input.track } : {}),
       ...(plugin !== null && plugin !== this.deps.pluginDir ? { plugin } : {}),
-      startedAt: new Date(this.deps.clock.now()).toISOString(),
+      startedAt,
     };
-    // Before anything is recorded: a session its runtime refuses leaves no record of a start.
-    try {
-      await this.prepare(runtime, { name: input.name, role: input.role, cwd: input.cwd, argv: launchArgv, settings: settings.bytes });
-    } catch (error) {
-      throw new SessionError((error as Error).message);
-    }
     // How it starts, kept for a later restore to check (src/sessions/launch-record.ts). A failed write starts nothing.
     // The runtime id only off the default, so a default setup's record stays readable by an older Klyro.
     const launchRecord: LaunchRecord = { version: 1, ...(runtime.id !== DEFAULT_RUNTIME_ID ? { runtime: runtime.id } : {}), argv: launchArgv, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
@@ -1261,7 +1362,7 @@ export class SessionService {
     // Recorded first: a session that starts is never left untracked.
     await this.deps.registry.put(record);
     // The first prompt is Klyro's, not the owner's: it must not end away mode.
-    await recordSent(this.deps.stateDir, input.name, input.prompt);
+    await recordSent(this.deps.stateDir, input.name, prompt);
     // A new run: an earlier run's exit no longer says anything about this one.
     await rm(exitedFile(this.deps.stateDir, input.name), { force: true });
     try {
@@ -1293,6 +1394,21 @@ export class SessionService {
   private warn(message: string): void {
     warnWith(this.deps, message);
   }
+}
+
+/** What a new process of a session starts with. */
+interface FirstPrompt {
+  /** For the session's record and its canary alike. */
+  readonly startedAt: string;
+  readonly prompt: string;
+  /** Set when a canary was made. */
+  readonly undo?: UndoCanary;
+}
+
+/** A worker's first message, unless its caller gives another. */
+function workerPrompt(ref: string, branch: string, runtime: KnownRuntime): string {
+  const playbook = runtime.delivery.playbookInText === true ? "Follow the worker playbook in this session's instructions" : "Load the klyro:worker skill and follow it";
+  return `You are the Klyro worker for ${ref}. ${playbook} to deliver this ticket as one pull request from branch ${branch}.`;
 }
 
 /** A running session's state from what its screen shows: a menu waits on `needs-attention`. */
@@ -1340,7 +1456,7 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
  * @param runtime The runtime the session is launched on. One that may not run
  *   the role (`roleRefusal`) is refused before any other work.
  */
-export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role, runtime: KnownRuntime): Promise<SecurityPolicy> {
+export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: StartedRole, runtime: KnownRuntime): Promise<SecurityPolicy> {
   const { sandbox: host, config, stateDir } = deps;
   const refusal = roleRefusal(role, runtime, config);
   if (refusal !== undefined) throw new SessionError(refusal);
@@ -1387,7 +1503,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role
 export async function sessionSettingsJson(
   deps: SessionServiceDeps,
   _name: string,
-  role: Role,
+  role: StartedRole,
   runtime: KnownRuntime = runtimeFrom(deps, roleRuntime(deps.config, role)),
 ): Promise<Record<string, unknown>> {
   return runtime.security.render(await sessionSecurityPolicy(deps, role, runtime));
@@ -1472,7 +1588,7 @@ async function orDropEgressFile<T>(deps: SessionServiceDeps, name: string, rest:
  * proxy it first makes the egress file and waits for its port; for any other
  * it removes the egress file an earlier run left.
  */
-async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: Role, runtime: KnownRuntime): Promise<WrittenSettings> {
+async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: StartedRole, runtime: KnownRuntime): Promise<WrittenSettings> {
   // Before the policy, and with the deny rules off too: the guard and `klyro check report` read the record.
   await recordCredentialFiles(deps.stateDir, deps.env ?? {}, deps.clock);
   const policy = await sessionSecurityPolicy(deps, role, runtime);

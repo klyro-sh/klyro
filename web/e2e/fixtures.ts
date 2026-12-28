@@ -28,6 +28,7 @@ import type {
 } from "../../src/web/shared.ts";
 import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
+import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -492,7 +493,8 @@ export const settings = {
     manager: role,
     worker: { ...role, small: { model: "sonnet", effort: null }, allowPreviewRuntime: false },
     triage: { ...role, model: null, effort: null },
-    runtimes: { ids: ["claude-code", "second", LOCAL_RUNTIME], sessionIds: ["claude-code", "second"], roleIds: { manager: ["claude-code", "second"], worker: ["claude-code", "second"], triage: ["claude-code", "second"] }, helperIds: ["claude-code", "second", LOCAL_RUNTIME], default: "claude-code", blindPick: "second" },
+    "track-author": { ...role, model: null, effort: null },
+    runtimes: { ids: ["claude-code", "second", LOCAL_RUNTIME], sessionIds: ["claude-code", "second"], roleIds: { manager: ["claude-code", "second"], worker: ["claude-code", "second"], triage: ["claude-code", "second"], "track-author": ["claude-code", "second"] }, helperIds: ["claude-code", "second", LOCAL_RUNTIME], default: "claude-code", blindPick: "second" },
   },
   tracks: [
     { ref: LONG_REF, switches, looser: [] },
@@ -509,6 +511,7 @@ export const settings = {
       "sessions.worker.model": "null", "sessions.worker.effort": "null", "sessions.worker.autoCompactPercent": "null", "sessions.worker.remoteControl": "off",
       "sessions.worker.small.model": "null", "sessions.worker.small.effort": "null",
       "sessions.triage.model": "null", "sessions.triage.effort": "null", "sessions.triage.autoCompactPercent": "null", "sessions.triage.remoteControl": "off",
+      "sessions.track-author.model": "null", "sessions.track-author.effort": "null", "sessions.track-author.autoCompactPercent": "null", "sessions.track-author.remoteControl": "off",
     },
     switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
   },
@@ -524,6 +527,7 @@ export const roles = {
     { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices, shipped: LONG_TITLE, additions: "" },
     { name: "worker", kind: "session", model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices, shipped: "Builds one ticket.", additions: "" },
     { name: "triage", kind: "session", model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices, shipped: "Finds causes.", additions: "" },
+    { name: "track-author", kind: "session", model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices, shipped: "Works out a track.", additions: "" },
     { ...shippedHelper("klyro-brief-reviewer", "opus", READS), runtime: null },
     {
       name: "klyro-code-reviewer",
@@ -576,6 +580,26 @@ export const sessionsList = {
     { name: "klyro-triage", role: "triage", ref: "friction", state: "running", startedAt: EARLIER, attach: "klyro session attach klyro-triage", activity: { state: "stalled", since: EARLIER } },
   ],
   workers: { taken: 5, limit: 8, asleep: 2 },
+} satisfies SessionsResponse;
+
+/** Every read-only helper (READ_ONLY_HELPERS, which this file cannot import); test/webcheck.test.ts compares them. */
+const LISTED_HELPERS = ["klyro-brief-reviewer", "klyro-code-reviewer", "klyro-premise-checker", "klyro-security-reviewer"] as const;
+
+/**
+ * The same list, whose open session started with the longest model name that shows and ran every read-only helper on a runtime
+ * with the longest id. Not in `sessionsList`: the screenshots of the terminal show that session's header.
+ */
+const launchedSessions = {
+  ...sessionsList,
+  sessions: sessionsList.sessions.map((session) =>
+    session.name === OPEN_SESSION
+      ? {
+          ...session,
+          launchedWith: { runtime: LOCAL_RUNTIME, model: "m".repeat(100), effort: "high" },
+          helpers: LISTED_HELPERS.map((helper) => ({ helper, runtime: LOCAL_RUNTIME, runs: 12 })),
+        }
+      : session,
+  ),
 } satisfies SessionsResponse;
 
 /** A session's screen, with one line wider than a phone. */
@@ -970,6 +994,15 @@ export const config = {
   passkey: true,
 } satisfies ConfigView;
 
+/** One runtime that is ready, one that is signed out with sessions of its own, and one that is not found, with long texts. */
+const runtimesStatus = {
+  runtimes: [
+    { id: "claude-code", kind: "claude-code", displayName: "Claude Code", program: `/opt/${TOKEN}/${TOKEN}/claude`, version: "2.1.350", used: true, state: "ok", sentence: "Claude Code 2.1.350, signed in", signIn: "yes" },
+    { id: "second", kind: "claude-code", displayName: "Claude Code", program: LONG_COMMAND, version: "2.1.350", used: true, state: "signed-out", sentence: `Claude Code (${LONG_COMMAND}) 2.1.350 is not signed in`, signIn: "no", sessions: { signIn: "no", used: true } },
+    { id: LOCAL_RUNTIME, kind: "local-pi", displayName: "Local Pi", program: "pi", version: null, used: false, state: "missing", sentence: "only `klyro local-ask` uses it; pi not found or not working (Local Pi)", installHint: "install Pi: https://pi.dev", signIn: "none" },
+  ],
+} satisfies RuntimesView;
+
 export const remote = {
   enabled: true,
   login: "owner@example.com",
@@ -1042,6 +1075,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": config,
   "/api/admin/remote": remote,
   "/api/admin/linear-key": linearKey,
+  "/api/admin/runtimes": runtimesStatus,
 };
 
 /** The shared answers with the Inbox's own decisions. */
@@ -1105,9 +1139,13 @@ export const TAILSCALE_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": configOnTailscale,
 };
 
-/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen. */
+/** TAILSCALE_FIXTURES with the longest lines the open session's header can have. */
+export const TAILSCALE_LAUNCHED_FIXTURES: Readonly<Record<string, unknown>> = { ...TAILSCALE_FIXTURES, "/api/sessions": launchedSessions };
+
+/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen, and the open session's header its longest lines. */
 export const TAILSCALE_READ_FIXTURES: Readonly<Record<string, unknown>> = {
   ...FIXTURES,
+  "/api/sessions": launchedSessions,
   "/api/decisions": { ...decisions, remote: true, full: false } satisfies DecisionsResponse,
 };
 
@@ -1202,7 +1240,7 @@ const peeked = { command: `klyro session peek ${OPEN_SESSION} --lines 40`, text:
 
 /** The Tailscale page's answers to a signed-in browser with the Inbox's own decisions and one that needs no signature, a new device to confirm, and the previews of the actions' dialogs, for the run through the portal on a phone (`/phone` in check.ts). */
 export const PHONE_FIXTURES: Readonly<Record<string, unknown>> = {
-  ...TAILSCALE_FIXTURES,
+  ...TAILSCALE_LAUNCHED_FIXTURES,
   "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
   "/api/admin/devices": phoneDevices,
   "/api/now": phoneNow,

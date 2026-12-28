@@ -4,6 +4,7 @@ import { CODEX_INHERITED_ENV_PREFIXES, type CodexDeps, type CodexRuntime, codexR
 import { CLAUDE_CODE_NAME, CLAUDE_CODE_SCREEN } from "./claude-code/screen.js";
 import { CODEX_NAME, CODEX_SCREEN } from "./codex/screen.js";
 import { boundHelperRuntimes, inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
+import { type SessionRole, STARTED_ROLES, type StartedRole } from "./choices.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
 import type { Env } from "../paths.js";
 import type { AgentRuntime, RuntimeKind, RuntimeScreen, ScreenReader, TranscriptSource } from "./types.js";
@@ -90,7 +91,7 @@ export function resolveRuntime(config: KlyroConfig, id: string, deps: RuntimeDep
  *   `sessionParams`. It never changes the answer: a small worker has no
  *   runtime of its own and runs on the worker's.
  */
-export function roleRuntime(config: KlyroConfig, role: "manager" | "worker" | "triage", _size?: "small"): string {
+export function roleRuntime(config: KlyroConfig, role: SessionRole, _size?: "small"): string {
   return sessionRoleRuntime(config, role);
 }
 
@@ -100,12 +101,12 @@ export function blindPickRuntime(config: KlyroConfig): string {
 }
 
 /** The screen reader of the runtime a session role uses (`roleRuntime`). */
-export function screenReaderFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): ScreenReader {
+export function screenReaderFor(config: KlyroConfig, role: StartedRole): ScreenReader {
   return runtimeScreenFor(config, role).reader;
 }
 
 /** The screen reader and display name of the runtime a session role uses, resolved once: the one place both are picked. */
-export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): RuntimeScreen {
+export function runtimeScreenFor(config: KlyroConfig, role: StartedRole): RuntimeScreen {
   const runtime = resolveRuntime(config, roleRuntime(config, role));
   return { reader: runtime.screen, runtimeName: runtime.displayName, kind: runtime.kind };
 }
@@ -120,8 +121,8 @@ export const SESSION_SCREENS = {
 } as const satisfies Partial<Record<RuntimeKind, RuntimeScreen>>;
 
 /** The session roles whose transcripts the cost reports read. */
-export type TranscriptRole = "manager" | "worker" | "triage";
-export const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
+export type TranscriptRole = StartedRole;
+export const TRANSCRIPT_ROLES: readonly TranscriptRole[] = STARTED_ROLES;
 
 /** The transcript sources of the session roles' runtimes, and the runtimes and roles whose spend is unknown. */
 export interface TranscriptSources {
@@ -169,11 +170,11 @@ export function transcriptSources(
 export { DEFAULT_SCREEN_READER } from "./default-screen.js";
 
 /**
- * The distinct runtime ids the session roles, the blind pick and the bound helper agents use, sorted,
+ * The distinct runtime ids the session roles Klyro can start, the blind pick and the bound helper agents use, sorted,
  * as `providersInUse` lists providers (src/config.ts): what doctor and the
  * setup wizard probe (klyro-sh/klyro#263).
  */
 export function runtimesInUse(config: KlyroConfig): string[] {
-  const roles = (["manager", "worker", "triage"] as const).map((role) => roleRuntime(config, role));
+  const roles = STARTED_ROLES.map((role) => roleRuntime(config, role));
   return [...new Set([...roles, blindPickRuntime(config), ...boundHelperRuntimes(config)])].sort();
 }

@@ -9,20 +9,23 @@ import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type Klyr
 import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
-import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
+import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, shortRef, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
+import { groupHelperRuns, type HelperRun } from "../helper-runs.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import type { ShippedGitHub } from "../github/shipped-details.js";
+import type { SessionRole } from "../runtimes/choices.js";
 import { configRuntimeOf, missingHelperCapabilities, runtimeChoices, sessionRoleRuntime, sessionRuntimeIds } from "../runtimes/catalog.js";
 import { shown } from "../shown.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
+import { TRIAGE_STUCK } from "../triage-trouble.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
@@ -36,6 +39,8 @@ import {
   type DecisionSetting,
   duration,
   type HealthItem,
+  type HelperCount,
+  type LaunchedWith,
   type NeedItem,
   type NowView,
   type RelatedLink,
@@ -68,6 +73,7 @@ export const COUNT_TTL_MS = 10 * 60_000;
 /** The count reads a track, or runs the setup checks, again this long after that failed. */
 export const COUNT_RETRY_MS = 60_000;
 const SHIPPED_DAYS = 7;
+const DAY_MS = 24 * 60 * 60_000;
 
 /** What the clerk raised, and whether only the track's manager can clear it. */
 export type RaisedItem = Escalation & { readonly key?: string; readonly forManager?: boolean };
@@ -79,6 +85,10 @@ export interface WebViewDeps {
   /** Signs in to GitHub on first use; a failure shows on the page, not at start. */
   readonly tracks: () => Promise<Pick<TrackService, "read">>;
   readonly sessions: () => Promise<Pick<SessionService, "list">>;
+  /** What a session started with, its model and effort read by the runtime `config` names; it never fails. */
+  readonly launchedWith?: (session: string, config: KlyroConfig | undefined) => Promise<LaunchedWith | undefined>;
+  /** The runs of `klyro helper` of the last `days` days (helper-runs.jsonl). */
+  readonly helperRuns?: (days: number) => Promise<readonly HelperRun[]>;
   readonly store: Pick<DecisionStore, "list">;
   /** Whether a decision's asker may act on its answer: the inbox's own check, its signature included. */
   readonly settled: (decision: Decision) => Promise<boolean>;
@@ -450,10 +460,11 @@ export class WebViews {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
     // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers the blind pick and, of those, the session roles and the read-only helpers, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
-    const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
+    const choices = (role: SessionRole) => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
     const manager = { ...config.sessions.manager, choices: choices("manager") };
     const worker = { ...config.sessions.worker, choices: choices("worker") };
     const triage = { ...config.sessions.triage, choices: choices("triage") };
+    const author = { ...config.sessions["track-author"], choices: choices("track-author") };
     const ids = Object.keys(runtimeEntries(config));
     const runtimes = {
       ids,
@@ -470,6 +481,7 @@ export class WebViews {
         manager,
         worker,
         triage,
+        "track-author": author,
         runtimes,
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches, looser: looserGates(entry) })),
@@ -528,20 +540,18 @@ export class WebViews {
 
   /** What `GET /sessions` answers. The titles come from the last reads of the tracks, so it calls no GitHub. */
   async sessionRows(): Promise<{ rows: SessionRow[]; workers?: WorkerCount; error?: string }> {
-    const [listed, limit, pulls] = await Promise.all([
+    const [listed, config, pulls] = await Promise.all([
       this.listSessions(),
-      this.deps.config().then(
-        (config) => config.maxWorkingSessions,
-        () => undefined,
-      ),
+      this.deps.config().catch(() => undefined),
       this.deps.registry
         .list()
         .then((entries) => this.relatedPulls(entries))
         .catch(() => new Map<string, string>()),
     ]);
-    const rows = await this.withTitles(withSessionRelated(listed.rows, pulls));
+    const rows = await this.withLaunches(await this.withTitles(withSessionRelated(listed.rows, pulls)), config);
     if (listed.error !== undefined) return { rows, error: listed.error };
-    if (limit === undefined) return { rows };
+    if (config === undefined) return { rows };
+    const limit = config.maxWorkingSessions;
     const { taken, asleep } = workerSlots(liveWorkers(listed.views), limit, this.deps.clock.now());
     return { rows, workers: { taken, limit, asleep } };
   }
@@ -565,6 +575,33 @@ export class WebViews {
         return title === undefined ? row : { ...row, title };
       }),
     );
+  }
+
+  /** The rows, each with what its session started with and the helpers it ran, where Klyro knows them. */
+  private async withLaunches(rows: readonly SessionRow[], config: KlyroConfig | undefined): Promise<SessionRow[]> {
+    const helpers = await this.helperCounts(rows);
+    return Promise.all(
+      rows.map(async (row) => {
+        const launchedWith = await this.deps.launchedWith?.(row.name, config);
+        const own = helpers.get(row.name);
+        return { ...row, ...(launchedWith !== undefined ? { launchedWith } : {}), ...(own !== undefined ? { helpers: own } : {}) };
+      }),
+    );
+  }
+
+  /** Each session's helper runs since its start, by its name, from one read of the file; none when it cannot be read. */
+  private async helperCounts(rows: readonly SessionRow[]): Promise<ReadonlyMap<string, readonly HelperCount[]>> {
+    const counts = new Map<string, readonly HelperCount[]>();
+    const starts = new Map(rows.map((row) => [row.name, Date.parse(row.startedAt)] as const).filter(([, at]) => !Number.isNaN(at)));
+    if (this.deps.helperRuns === undefined || starts.size === 0) return counts;
+    const oldest = [...starts.values()].reduce((a, b) => Math.min(a, b));
+    const days = Math.max(1, Math.ceil((this.deps.clock.now() - oldest) / DAY_MS));
+    const runs = await this.deps.helperRuns(days).catch(() => []);
+    for (const [name, startedAt] of starts) {
+      const own = runs.filter((run) => run.session === name && run.at >= startedAt && run.result !== "refused");
+      if (own.length > 0) counts.set(name, groupHelperRuns(own).map((group) => ({ helper: group.helper, runtime: group.runtime, runs: group.runs.length })));
+    }
+    return counts;
   }
 
   private boardTitle(track: string, ticket: string): string | undefined {
@@ -608,6 +645,8 @@ export class WebViews {
    * They link to the PR (`failedQuestionPull` reads it from the text the
    * clerk wrote), since the question never reached the Decisions page. Each
    * failing run writes them again, so their age shows a clerk that stopped.
+   * A pull request of the triage that stands still (`triage-stuck`) is on no
+   * track, and the clerk's text already says what to do.
    * A PR stuck in review (`review-stuck`) is its manager's to move, so it is no
    * item in any form, an older clerk's owner entry included.
    */
@@ -635,6 +674,18 @@ export class WebViews {
           ...names.finding(e, pull),
           ...(link !== undefined ? { link } : {}),
           related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
+        });
+        continue;
+      }
+      if (e.session === CLERK_SESSION && e.state === TRIAGE_STUCK) {
+        // Its `track` is the pull request, which is on no track; the item about the record itself names none.
+        const pull = changeOf(e.track);
+        items.push({
+          kind: "ticket",
+          text: e.text,
+          ...names.stuckTriage(e, pull),
+          ...(pull !== undefined ? { link: changeUrl(pull) } : {}),
+          related: pull !== undefined ? [prLink(formatChangeRef(pull), "no PR named")] : [],
         });
         continue;
       }
@@ -867,11 +918,6 @@ function ticketOf(ticket: string | undefined): TicketRef | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** A ref without its owner: `klyro-sh/klyro#221` reads `klyro#221`. */
-function shortRef(ref: string): string {
-  return ref.slice(ref.indexOf("/") + 1);
 }
 
 /** A clerk item laid out: the header around the short PR ref, then the reason; `text` is the same words on one line. */

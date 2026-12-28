@@ -1,5 +1,6 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import type { LooserGate, RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
+import type { SessionRole } from "../../../src/runtimes/choices";
 import { roleHelp } from "../../../src/web/shared-role-help";
 import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
@@ -11,7 +12,7 @@ import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { AccessSection, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Roles } from "./Roles";
-import { GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, sectionLabelOf, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
+import { GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, type SectionId, sectionHref, sectionLabelOf, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
@@ -76,11 +77,13 @@ export function Settings({ moved = false }: { moved?: boolean }) {
     }
   };
 
+  /** Whether the section `id` is on screen: false while another section, a search or the phone's list hides it. */
+  const shows = (id: SectionId) => section === id && !searching;
   // Every section stays mounted, so a draft survives a look at another section.
   const sections = view !== undefined && (
     <div className="settings-body">
       <div hidden={section !== "general"}>
-        <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} shown={section === "general" && !searching} />
+        <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} shown={shows("general")} />
       </div>
       <div hidden={section !== "roles"}>
         <Roles settings={view.settings} defaults={view.defaults} apply={apply} config={config} changed={runtimeChanged} />
@@ -89,7 +92,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
         <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
       </div>
       <div hidden={section !== "safety"}>
-        <Safety config={config} />
+        <Safety config={config} shown={shows("safety")} />
       </div>
       <div hidden={section !== "housekeeping"}>
         <ConfigSection id="housekeeping" title="Housekeeping" headingHidden groups={HOUSEKEEPING_GROUPS} config={config} />
@@ -281,7 +284,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
   );
 }
 
-export function RoleSettings({ role, values, defaults, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
+export function RoleSettings({ role, values, defaults, apply }: { role: SessionRole; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
   const fallback = role === "triage" ? "The manager's" : `${values.choices.runtime}'s default`;
   return (
     <>

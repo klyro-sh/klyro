@@ -1,5 +1,5 @@
 /**
- * Creating a track and adding a "blocked by" link on GitHub, and `klyro ticket
+ * Creating a track or a ticket on no track, and adding a "blocked by" link on GitHub, and `klyro ticket
  * block` (klyro-sh/klyro#698). test/tracker-contract.ts holds what every
  * tracker does, and test/linear.test.ts what is Linear's own.
  */
@@ -26,7 +26,7 @@ function github(answer: (method: string, path: string) => Response | undefined =
     calls.push(`${method} ${pathname}`);
     return answer(method, pathname) ?? gh.fetch(input, init);
   }) as typeof fetch;
-  const tracker = createTrackers(createGitHubClient({ token: "t", fetch: fetcher, throttle: false, onWarn: () => {} })).github;
+  const tracker = createTrackers(createGitHubClient({ outgoing: undefined, token: "t", fetch: fetcher, throttle: false, onWarn: () => {} })).github;
   return { gh, calls, tracker };
 }
 
@@ -34,7 +34,7 @@ const writes = (gh: FakeGitHub) => gh.requests.filter((r) => r.method !== "GET" 
 const T = parseTicketRef("o/r#2");
 const B = parseTicketRef("o/r#3");
 
-describe("createTrack on GitHub", () => {
+describe.each(["createTrack", "createUnlinked"] as const)("%s on GitHub", (create) => {
   const REPO = { owner: "o", repo: "r" };
   const CREATE = "POST /repos/o/r/issues";
   const on = (call: string, response: () => Response) => github((method, path) => (`${method} ${path}` === call ? response() : undefined));
@@ -42,21 +42,24 @@ describe("createTrack on GitHub", () => {
   it.each<[string, () => Response]>([
     ["a 500", () => Response.json({ message: "zz" }, { status: 500 })],
     ["an answer that is cut short", () => Response.json({ number: 7 }, { status: 201 })],
+    ["a lost connection", () => {
+      throw new TypeError("fetch failed");
+    }],
   ])("sends its create request once on %s, and says the write is unconfirmed", async (_, response) => {
     const { calls, tracker } = on(CREATE, response);
-    await expect(tracker.createTrack(REPO, "t", "b")).rejects.toBeInstanceOf(TicketWriteUnconfirmedError);
+    await expect(tracker[create](REPO, "t", "b")).rejects.toBeInstanceOf(TicketWriteUnconfirmedError);
     expect(calls.filter((call) => call === CREATE)).toHaveLength(1);
   });
 
   it("gives GitHub's own error for a refusal", async () => {
     const { calls, tracker } = on(CREATE, () => Response.json({ message: "zz" }, { status: 403 }));
-    await expect(tracker.createTrack(REPO, "t", "b")).rejects.toMatchObject({ name: "HttpError", status: 403 });
+    await expect(tracker[create](REPO, "t", "b")).rejects.toMatchObject({ name: "HttpError", status: 403 });
     expect(calls.filter((call) => call === CREATE)).toHaveLength(1);
   });
 
   it.each([["read", "GET"], ["creation", "POST"]])("gives GitHub's own error for a failed label %s, and creates no issue", async (_, method) => {
     const { calls, tracker } = on(`${method} /repos/o/r/labels`, () => Response.json({ message: "zz" }, { status: 403 }));
-    await expect(tracker.createTrack(REPO, "t", "b")).rejects.toMatchObject({ name: "HttpError", status: 403 });
+    await expect(tracker[create](REPO, "t", "b")).rejects.toMatchObject({ name: "HttpError", status: 403 });
     expect(calls).not.toContain(CREATE);
   });
 });

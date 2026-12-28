@@ -10,6 +10,7 @@ import type { GitHubClient } from "./client.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, PER_PAGE, readEveryPage, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers.js";
+import { NotSentError } from "../secret-store/outgoing.js";
 import { type FollowUpOptions, type OpenedFollowUp, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
@@ -513,8 +514,8 @@ export async function listOpenIssuesBy(client: GitHubClient, repo: { owner: stri
 /** Opens an issue as a new ticket (`klyro:new`), without linking it to a track. */
 export async function createNewIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
   await ensureKlyroLabels(client, repo.owner, repo.repo);
-  const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
-  return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: data.number }), url: data.html_url };
+  const { ref, url } = await createIssueOnce(client, { ...repo, title, body, labels: [statusLabel("new")] });
+  return { ref, url };
 }
 
 /**
@@ -557,7 +558,7 @@ async function createIssueOnce(client: GitHubClient, issue: { owner: string; rep
     made = (await client.rest.issues.create({ ...issue, request: { retries: 0 } })).data;
   } catch (error) {
     const { status, message } = error as { status?: number; message?: string };
-    if (status !== undefined && status >= 400 && status < 500) throw error;
+    if (error instanceof NotSentError || (status !== undefined && status >= 400 && status < 500)) throw error;
     throw new TicketWriteUnconfirmedError(message ?? "no answer", { cause: error });
   }
   const { number, html_url: url } = made ?? {};

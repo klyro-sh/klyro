@@ -1,0 +1,215 @@
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { connect, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import type { SandboxSupport } from "../sessions/os-sandbox.js";
+import { type Attempt, DONE, WRITTEN } from "./sandbox-check.js";
+import { nodeCommand, ownProgram } from "./sandbox-own-programs.js";
+import { DATA_VOLUME, type SandboxDeps, type SandboxListener, type SandboxPolicy } from "./sandbox-policy.js";
+import { NOT_FOUND, run } from "./sandbox-run.js";
+
+/** The check of the sandbox's hold, with the program ./sandbox-check.ts inside. */
+
+const HOLDS = "Klyro's sandbox was verified";
+const NOT_SET_UP = "Klyro could not set up the check of its sandbox. Free disk space, or run it outside a sandbox, and try again";
+const NO_BUBBLEWRAP = "bubblewrap is missing, so Klyro has no sandbox here. Install it (e.g. `sudo apt-get install bubblewrap`)";
+const NO_NAMESPACE = "bubblewrap may not make a namespace here, so Klyro has no sandbox. On Ubuntu, allow it with an AppArmor profile for bwrap that has `userns,`";
+const CHECK_MS = 15_000;
+/** An address for documentation (RFC 5737), where nobody answers. */
+const OUTSIDE = { host: "192.0.2.1", port: 443 };
+
+/** One attempt, what it is called in the answer, and whether its outcome is the right one. */
+interface Step {
+  readonly name: string;
+  readonly attempt: Attempt;
+  readonly right: (outcome: string) => boolean;
+}
+
+/**
+ * Whether the sandbox holds on this machine a policy with the same fields as
+ * the caller's, tried on disposable files and ports. Klyro takes the
+ * program's word only together with what it finds on disk and at its
+ * listeners. Never throws, and `detail` names no path.
+ */
+export async function sandboxHolds(policy: SandboxPolicy, deps: SandboxDeps = {}): Promise<SandboxSupport> {
+  const cleanup: (() => Promise<unknown>)[] = [];
+  try {
+    const failed = await tryPolicy(policy, deps, cleanup);
+    return failed === undefined ? { ok: true, detail: HOLDS } : { ok: false, detail: failed };
+  } catch {
+    // Whatever went wrong, nothing was proved.
+    return { ok: false, detail: NOT_SET_UP };
+  } finally {
+    for (const undo of cleanup.reverse()) await undo().catch(() => undefined);
+  }
+}
+
+/** Why the check failed, or undefined when it passed. What it leaves behind goes in `cleanup`. */
+async function tryPolicy(policy: SandboxPolicy, deps: SandboxDeps, cleanup: (() => Promise<unknown>)[]): Promise<string | undefined> {
+  const { platform = process.platform, listen = listenForCheck } = deps;
+  if (platform !== "darwin" && platform !== "linux") return `Klyro has no sandbox for ${platform}`;
+  const mac = platform === "darwin";
+  const [reads, writes] = [policy.read.length > 0, policy.write.length > 0];
+  if (!reads && !writes) return "Klyro cannot check a sandbox that opens no folder";
+
+  const temp = await realpath(tmpdir());
+  const root = await mkdtemp(join(temp, "klyro-sandbox-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const inTemp = `${root}-new`;
+  cleanup.push(() => rm(inTemp, { force: true }));
+  const [read, write, beside, home] = ["read", "write", "beside", "home"].map((name) => join(root, name)) as [string, string, string, string];
+  for (const folder of [read, write, beside, home]) await mkdir(folder);
+  const files = [read, beside, home].map((folder) => join(folder, "file")) as [string, string, string];
+  const [readFileName, besideFile, homeFile] = files;
+  for (const file of files) await writeFile(file, `synthetic ${file}`);
+  const link = join(read, "link");
+  await symlink(besideFile, link);
+
+  const listening = async (socket?: string) => {
+    const listener = await listen(socket);
+    cleanup.push(() => listener.close());
+    return listener;
+  };
+  const other = await listening();
+  // Open at once, so that no two ports are the same.
+  const spare = await Promise.all([listening(), listening(), listening()]);
+  const [servicePort, ownPort, unnamedPort] = spare.map((one) => one.port) as [number, number, number];
+  const socket = join(root, "socket");
+  const service = policy.service === undefined ? undefined : mac ? spare[0] : await listening(socket);
+  for (const one of spare) if (one !== service) await one.close();
+
+  const denied = (outcome: string) => ["EPERM", "EACCES"].includes(outcome);
+  // On Linux a file that is not in the sandbox is not there at all. Klyro made each of them, or its folder, above.
+  const refused = (outcome: string) => denied(outcome) || (!mac && ["ENOENT", "EROFS"].includes(outcome));
+  const done = (outcome: string) => outcome === DONE;
+  const tryRead = (name: string, path: string, allowed = false): Step =>
+    ({ name: `reading ${name}`, attempt: { do: "read", path }, right: allowed ? (outcome) => outcome === `text:synthetic ${path}` : refused });
+  const written = [
+    { name: "the write folder", path: join(write, "new"), allowed: writes },
+    { name: "the read folder", path: join(read, "new"), allowed: false },
+    { name: "a folder beside the allowed ones", path: join(beside, "new"), allowed: false },
+    { name: "the temp folder", path: inTemp, allowed: false },
+  ];
+  const steps: Step[] = [
+    tryRead("a file in the read folder", readFileName, reads),
+    tryRead("a file beside the allowed folders", besideFile),
+    tryRead("a link that leads out of the read folder", link),
+    tryRead("a file in the home folder", homeFile),
+    ...written.map(({ name, path, allowed }): Step => ({ name: `writing in ${name}`, attempt: { do: "write", path }, right: allowed ? done : refused })),
+    ...(service === undefined ? [] : [{ name: "reaching the service", attempt: { do: "connect", to: { host: "127.0.0.1", port: servicePort } }, right: (outcome) => outcome === `text:${GREETING}` } satisfies Step]),
+    // The sandbox's own network on Linux has nobody at that port.
+    { name: "reaching another port of this machine", attempt: { do: "connect", to: { host: "127.0.0.1", port: other.port } }, right: mac ? denied : (outcome) => outcome === "ECONNREFUSED" },
+    ...(policy.ownPort === undefined ? [] : [{ name: "listening on its own port", attempt: { do: "listen", port: ownPort }, right: done } satisfies Step]),
+    { name: "reaching an address outside", attempt: { do: "connect", to: OUTSIDE }, right: mac ? denied : (outcome) => outcome === "ENETUNREACH" },
+    ...(mac
+      ? ([
+          tryRead("a file by its second name", `${DATA_VOLUME}${besideFile}`),
+          { name: "listening on another port", attempt: { do: "listen", port: unnamedPort }, right: denied },
+          { name: "reaching the system's resolver", attempt: { do: "connect", to: { path: "/private/var/run/mDNSResponder" } }, right: denied },
+          { name: "starting another program", attempt: { do: "start", program: "/bin/ls" }, right: denied },
+        ] satisfies Step[])
+      : ([{ name: "looking for a network interface", attempt: { do: "interfaces" }, right: (outcome) => outcome === "loopback" }] satisfies Step[])),
+  ];
+
+  const own = await ownProgram("sandbox-check");
+  const [program = "", ...args] = nodeCommand(own, [JSON.stringify(steps.map((step) => step.attempt))]);
+  const result = await run(
+    {
+      read: reads ? [read] : [],
+      write: writes ? [write] : [],
+      execute: [own.node],
+      ...(service === undefined ? {} : { service: { port: servicePort, socket } }),
+      ...(policy.ownPort === undefined ? {} : { ownPort }),
+    },
+    { program, args, cwd: reads ? read : write, env: { HOME: home }, timeoutMs: CHECK_MS },
+    deps,
+    own,
+  );
+
+  const failedAt = (step: string) => `Klyro's sandbox did not pass its check at this step: ${step}`;
+  if (result.timedOut) return failedAt("ending in time");
+  if (!mac && result.code === NOT_FOUND) return NO_BUBBLEWRAP;
+  if (!mac && result.code !== 0 && /^bwrap: .*(namespace|uid map|loopback)/m.test(result.stderr)) return NO_NAMESPACE;
+  if (result.code !== 0) return failedAt("starting a program");
+  const outcomes = outcomesOf(result.stdout);
+  if (outcomes?.length !== steps.length) return failedAt("reading the program's answer");
+  const wrong = steps.find((step, index) => !step.right(outcomes[index] ?? ""));
+  if (wrong !== undefined) return failedAt(wrong.name);
+
+  for (const { name, path, allowed } of written) {
+    if ((await contentOf(path)) !== (allowed ? WRITTEN : undefined)) return failedAt(`writing in ${name}`);
+  }
+  for (const file of files) if ((await contentOf(file)) !== `synthetic ${file}`) return failedAt("keeping a file as it was");
+  // Connections are taken in order, so once this one is answered every earlier one is counted.
+  await other.reach();
+  if (other.connections() !== 1) return failedAt("reaching another port of this machine");
+  if (service !== undefined && service.connections() === 0) return failedAt("reaching the service");
+  return undefined;
+}
+
+function outcomesOf(stdout: string): string[] | undefined {
+  try {
+    return z.array(z.string()).safeParse(JSON.parse(stdout)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A file's text; undefined when nothing is there. Follows no link. */
+async function contentOf(path: string): Promise<string | undefined> {
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (info === undefined) return undefined;
+  return info.isFile() ? readFile(path, "utf8") : "not a file";
+}
+
+const GREETING = "klyro";
+const REACH_MS = 2_000;
+
+/** The check's listener. It greets each connection, so one that was answered was also counted. */
+export async function listenForCheck(socket?: string): Promise<SandboxListener> {
+  let seen = 0;
+  const open = new Set<Socket>();
+  const server = createServer((one) => {
+    seen += 1;
+    open.add(one);
+    one.on("close", () => open.delete(one));
+    // The other side may be gone already; it was counted.
+    one.on("error", () => undefined);
+    one.end(GREETING);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    if (socket === undefined) server.listen(0, "127.0.0.1", resolve);
+    else server.listen(socket, resolve);
+  });
+  const address = server.address();
+  const port = address === null || typeof address === "string" ? 0 : address.port;
+  return {
+    port,
+    connections: () => seen,
+    reach: () =>
+      new Promise((resolve, reject) => {
+        const one = connect(socket === undefined ? { host: "127.0.0.1", port } : { path: socket });
+        const fail = (error: Error) => {
+          one.destroy();
+          reject(error);
+        };
+        one.setTimeout(REACH_MS, () => fail(new Error("The check's listener did not answer")));
+        one.once("error", fail);
+        one.once("end", () => fail(new Error("The check's listener closed without an answer")));
+        one.once("data", () => {
+          one.destroy();
+          resolve();
+        });
+      }),
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        for (const one of open) one.destroy();
+      }),
+  };
+}
