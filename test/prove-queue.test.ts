@@ -1231,8 +1231,8 @@ describe("the load", () => {
     };
     const clock = new FakeClock();
     const s = setup({ clock });
-    for (const bad of [() => 0, () => Number.NaN, () => undefined, () => Infinity, boom]) expect(await waitForLoad({ ...s.queue, load: bad }, io(s))).toBe("unknown");
-    for (const bad of [() => 0, () => Number.NaN, boom]) expect(await waitForLoad({ ...s.queue, load: () => 99, cores: bad }, io(s))).toBe("unknown");
+    for (const bad of [() => 0, () => Number.NaN, () => undefined, () => Infinity, boom]) expect(await waitForLoad({ ...s.queue, load: bad }, io(s))).toEqual({ ended: "unknown" });
+    for (const bad of [() => 0, () => Number.NaN, boom]) expect(await waitForLoad({ ...s.queue, load: () => 99, cores: bad }, io(s))).toEqual({ ended: "unknown" });
     expect(clock.sleeps).toEqual([]);
     expect(s.lines).toEqual([]);
   });
@@ -1242,10 +1242,10 @@ describe("the load", () => {
       const s = setup({ queue: { load: () => (loads.length > 1 ? loads.shift() : loads[0]) } });
       return waitForLoad(s.queue, io(s));
     };
-    expect(await wait(12)).toBe("calm");
-    expect(await wait(28, 12)).toBe("calm");
-    expect(await wait(12.01)).toBe("busy");
-    expect(await wait(28, undefined)).toBe("unknown");
+    expect(await wait(12)).toEqual({ ended: "calm" });
+    expect(await wait(30, 28, 12)).toEqual({ ended: "calm", high: { load: 28, cores: 10 } });
+    expect(await wait(12.01)).toEqual({ ended: "busy", high: { load: 12.01, cores: 10 } });
+    expect(await wait(28, undefined)).toEqual({ ended: "unknown", high: { load: 28, cores: 10 } });
   });
 
   it("goes on after 10 minutes of load, and counts no wait in the seconds or the timeout", async () => {
@@ -1419,6 +1419,16 @@ describe("a run that times out on a busy machine", () => {
     const { s } = busy([{ wait: 40, end: 31.257 }, { wait: undefined }]);
     expect((await run(s)).code).toBe(COULD_NOT_PROVE);
     expect(s.lines).toContain(couldNot("at the head", "31.26"));
+  });
+
+  it("still says that it could not prove when what is at --out cannot be removed", async () => {
+    const { s } = busy([{ wait: 8, end: 28 }, { wait: undefined }]);
+    await mkdir(s.out);
+    expect(await run(s)).toEqual({ code: COULD_NOT_PROVE });
+    expect(s.lines).toContain(couldNot("at the head"));
+    expect(s.lines).toContainEqual(expect.stringMatching(/^What is at --out .* could not be removed \(.*\); do not report it\.$/));
+    expect(await present(s.out)).toBe(true);
+    await expectClean(s);
   });
 
   it("ends the command with exit 75 and no result", async () => {

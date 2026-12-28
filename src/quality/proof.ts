@@ -9,7 +9,7 @@ import { safeText } from "../text.js";
 import { JOURNAL_NAME } from "./journal.js";
 import { defuseMarkers, inline, isTestPath, sha } from "./report.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
-import { loadIsHigh, type LoadWait, type ProveQueue, takeTurn, type Turn, TURN_ENV, TURN_HELD, waitForLoad, type WaitIo } from "./prove-queue.js";
+import { type HighLoad, highLoad, type LoadWait, type ProveQueue, takeTurn, type Turn, TURN_ENV, TURN_HELD, waitForLoad, type WaitIo } from "./prove-queue.js";
 
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
@@ -642,23 +642,15 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   });
   try {
     await writeJournal(journalFile, state);
-    /** The last load average read above the limit: every run that `busy` marks has one before its end. */
-    let high = { load: 0, cores: 0 };
-    const io: WaitIo = {
-      say,
-      interrupted: () => interrupted !== undefined,
-      above: (load, cores) => {
-        high = { load, cores };
-      },
-    };
+    const io: WaitIo = { say, interrupted: () => interrupted !== undefined };
     /** Ends a run a signal stopped while it waited: nothing is reverted then, so no file is touched. */
     const finishWait = async (signal: NodeJS.Signals): Promise<ProveEnd> => {
       await unlink(journalFile).catch(() => undefined);
       say(`Interrupted by ${signal} while waiting; nothing was reverted.`);
       return { code: EXIT_ON[signal] ?? 1 };
     };
-    /** Runs the test command; `busy` says that it timed out on a busy machine, by the wait before it or the load at its end. */
-    const runOnce = async (waited: LoadWait): Promise<{ run: GroupRun; rec: RunRecord; busy: boolean }> => {
+    /** Runs the test command. `busy` is there when it timed out on a busy machine: the load at its end, or the one the wait before it gave up at. */
+    const runOnce = async (waited: LoadWait): Promise<{ run: GroupRun; rec: RunRecord; busy?: HighLoad }> => {
       const started = clock.now();
       const handle = runGroup({ spawn: deps.spawn ?? nodeSpawn, after: deps.after ?? realAfter, kill, command, cwd: top, env: { ...deps.env, [TURN_ENV]: TURN_HELD }, timeoutMs });
       active = handle;
@@ -666,10 +658,11 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       if (interrupted !== undefined) handle.stop();
       const run = await handle.done;
       active = undefined;
-      const highAtEnd = run.timedOut && queue !== undefined && loadIsHigh(queue, io);
+      const highAtEnd = run.timedOut && queue !== undefined ? highLoad(queue) : undefined;
+      const busy = highAtEnd ?? (run.timedOut && waited.ended === "busy" ? waited.high : undefined);
       // The group is gone: a recovery must not kill its id once the system gives it to another group.
       if (handle.pgid !== undefined) await writeJournal(journalFile, state);
-      return { run, rec: { code: run.code, timedOut: run.timedOut, seconds: Math.round((clock.now() - started) / 1000) }, busy: run.timedOut && (waited === "busy" || highAtEnd) };
+      return { run, rec: { code: run.code, timedOut: run.timedOut, seconds: Math.round((clock.now() - started) / 1000) }, ...(busy !== undefined ? { busy } : {}) };
     };
     const finishInterrupted = async (signal: NodeJS.Signals): Promise<ProveEnd> => {
       const restored = await restoreFiles(git, top, head, record.reverted);
@@ -683,16 +676,17 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     };
 
     /** Ends a proof whose run timed out on a busy machine: no result, and none an earlier proof left. The worktree is the head's by now. */
-    const couldNotProve = async (where: string, output: string): Promise<ProveEnd> => {
+    const couldNotProve = async (where: string, high: HighLoad, output: string): Promise<ProveEnd> => {
       await unlink(journalFile).catch(() => undefined);
-      await rm(outFile, { force: true });
+      const kept = await rm(outFile, { force: true }).then(() => undefined, (error: unknown) => (error as Error).message);
       say(`Could not prove now: ${shown(command)} timed out ${where} while the machine was busy (load average ${high.load.toFixed(2)} on ${high.cores} cores). This says nothing about the change; run klyro prove again later.`);
+      if (kept !== undefined) say(`What is at --out ${safeText(outFile)} is not from this proof and could not be removed (${safeText(kept)}); do not report it.`);
       printTail(say, output);
       return { code: COULD_NOT_PROVE };
     };
 
     // Without a queue the load is not read, so no run counts as one on a busy machine.
-    let waited: LoadWait = "unknown";
+    let waited: LoadWait = { ended: "unknown" };
     if (queue !== undefined) {
       turn = await takeTurn(queue, io);
       waited = await waitForLoad(queue, io);
@@ -708,7 +702,8 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     // The head run.
     let first = await runOnce(waited);
     if (interrupted !== undefined) return await finishInterrupted(interrupted);
-    if (first.busy && queue !== undefined) {
+    if (first.busy !== undefined && queue !== undefined) {
+      const { busy } = first;
       say("Timed out while the machine was busy; running it once more when the load has fallen.");
       waited = await waitForLoad(queue, io);
       if (interrupted !== undefined) return await finishWait(interrupted);
@@ -721,7 +716,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       first = await runOnce(waited);
       if (interrupted !== undefined) return await finishInterrupted(interrupted);
       // Only the wait counts here: a change that hangs may load the machine itself, and must not hide behind that.
-      if (first.run.timedOut && waited !== "calm") return await couldNotProve("at the head", first.run.output);
+      if (first.run.timedOut && waited.ended !== "calm") return await couldNotProve("at the head", first.busy ?? waited.high ?? busy, first.run.output);
     }
     const runs: { head?: RunRecord; reverted?: RunRecord } = { head: first.rec };
     const headFailed = async (reason: string, output: string | undefined): Promise<ProveEnd> => {
@@ -787,7 +782,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     if (made.length > 0) say(`The test command left untracked files, kept in place: ${list(made)}.`);
 
     // Never run again: the stopped run can have left files half written.
-    if (second.busy) return await couldNotProve("without the change", second.run.output);
+    if (second.busy !== undefined) return await couldNotProve("without the change", second.busy, second.run.output);
     const outcome = outcomeOf(runs);
     if (outcome === "proved") {
       const n = record.reverted.length;
