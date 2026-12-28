@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { type FileHandle, link, lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
+import { getSystemErrorMessage } from "node:util";
 import { type Clock, systemClock } from "../clock.js";
 import { safeText } from "../text.js";
 
@@ -246,12 +247,19 @@ interface Place {
   leave(): Promise<void>;
 }
 
+/** What went wrong with a file, without its path, which the message of a system error holds. */
+function withoutPath(error: unknown): string {
+  const { code, errno, message } = error as NodeJS.ErrnoException;
+  if (code === undefined) return message;
+  return errno === undefined ? code : `${code}: ${getSystemErrorMessage(errno)}`;
+}
+
 async function joinLine(queue: ProveQueue, came: number): Promise<Place> {
   const name = `wait-${String(came).padStart(13, "0")}-${randomUUID()}`;
   const file = join(queue.folder, name);
   const token = randomUUID();
   /** Any problem with the file, told without its name. */
-  const failed = (error: unknown) => new Error(`its own file in ${queue.folder} cannot be used: ${(error as Error).message.split(", ")[0]}`);
+  const failed = (error: unknown) => new Error(`its own file in ${queue.folder} cannot be used: ${withoutPath(error)}`);
   const make = () =>
     makeFile(file, token).catch((error: unknown) => {
       throw failed(error);
@@ -298,15 +306,16 @@ interface Sighting {
   readonly since: number;
 }
 
-/** What a waiter counts from one poll to the next. All of it starts afresh when the machine slept. */
-interface Counts {
-  /** The other waiters' files, by name. */
-  files: ReadonlyMap<string, Sighting>;
-  lock?: Sighting | undefined;
+/** What a waiter saw of the other waiters' files, by name. */
+type Files = ReadonlyMap<string, Sighting>;
+
+/** What a waiter counts about the lock from one poll to the next. */
+export interface LockCounts {
+  readonly lock?: Sighting;
   /** The token in the lock and when it was first seen there, whatever the lock's modification time does. */
-  held?: { readonly token: string; readonly since: number } | undefined;
+  readonly held?: { readonly token: string; readonly since: number };
   /** Since when every poll found no lock. */
-  free?: number | undefined;
+  readonly free?: number;
 }
 
 const sight = (before: Sighting | undefined, file: { readonly token: string; readonly mtimeMs: number }, now: number): Sighting =>
@@ -317,7 +326,7 @@ const sight = (before: Sighting | undefined, file: { readonly token: string; rea
  * file that cannot be read or removed is ignored for this poll. Undefined when
  * `late` says that the machine slept since the poll began: then nothing counts.
  */
-async function readLine(folder: string, own: string, before: Counts["files"], now: number, late: () => boolean): Promise<{ ahead: number; files: Counts["files"] } | undefined> {
+async function readLine(folder: string, own: string, before: Files, now: number, late: () => boolean): Promise<{ ahead: number; files: Files } | undefined> {
   const files = new Map<string, Sighting>();
   let ahead = 0;
   for (const name of await readdir(folder)) {
@@ -338,6 +347,52 @@ async function readLine(folder: string, own: string, before: Counts["files"], no
 }
 
 /**
+ * What a waiter with `ahead` live files before its own does about the lock it
+ * found: `make` one, `remove` a dead one, `pass` a holder that kept the turn too
+ * long, or `wait`. A file in front that beats and never takes the turn costs
+ * those behind it STALE_MS each, and does not hold them up for ever.
+ */
+export function judgeLock(before: LockCounts, lock: Exclude<LockState, { kind: "unusable" }>, ahead: number, now: number): { act: "make" | "remove" | "pass" | "wait"; counts: LockCounts } {
+  const grace = ahead * STALE_MS;
+  if (lock.kind === "none") {
+    const free = before.free ?? now;
+    return { act: now - free >= grace ? "make" : "wait", counts: { free } };
+  }
+  const seen = sight(before.lock, lock, now);
+  const held = before.held?.token === lock.token ? before.held : { token: lock.token, since: now };
+  const counts = { lock: seen, held };
+  if (now - seen.since >= STALE_MS) return { act: "remove", counts };
+  return { act: now - held.since >= TURN_WAIT_MS + grace ? "pass" : "wait", counts };
+}
+
+/** What a waiter says about its wait, at most one count of those ahead in SAY_MS. */
+export interface Teller {
+  waits(ahead: number, now: number): void;
+  /** The clock may have gone back: the next line waits no longer than SAY_MS from now. */
+  clockMoved(now: number): void;
+  took(waitedMs: number, beside: boolean): void;
+}
+
+export function teller(say: (line: string) => void): Teller {
+  let said: { readonly ahead: number; readonly at: number } | undefined;
+  return {
+    waits: (ahead, now) => {
+      if (ahead === 0 || ahead === said?.ahead || (said !== undefined && now - said.at < SAY_MS)) return;
+      say(`Waiting for another klyro prove on this machine to end: ${ahead} ahead.`);
+      said = { ahead, at: now };
+    },
+    clockMoved: (now) => {
+      if (said !== undefined) said = { ahead: said.ahead, at: Math.min(said.at, now) };
+    },
+    took: (waitedMs, beside) => {
+      const minutes = Math.floor(waitedMs / 60_000);
+      if (beside) say(`Another klyro prove has held the turn for ${TURN_WAIT_MS / 60_000} minutes; going on beside it.`);
+      else if (said !== undefined && minutes >= 1) say(`Its turn came after ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+    },
+  };
+}
+
+/**
  * Waits in the line for the machine's turn and takes it. A holder that keeps it
  * for TURN_WAIT_MS is passed: the lock is taken over, and this proof runs beside
  * it. Undefined when the proof goes on without the turn: it cannot be taken
@@ -351,10 +406,11 @@ export async function takeTurn(queue: ProveQueue, io: WaitIo): Promise<Turn | un
     return undefined;
   };
   const came = clock.now();
+  const tell = teller(io.say);
   let place: Place | undefined;
-  let counts: Counts = { files: new Map() };
+  let files: Files = new Map();
+  let counts: LockCounts = {};
   let last = came;
-  let said: { ahead: number; at: number } | undefined;
   try {
     while (!io.interrupted()) {
       const start = clock.now();
@@ -363,8 +419,9 @@ export async function takeTurn(queue: ProveQueue, io: WaitIo): Promise<Turn | un
         return now < start || now - start > GAP_MS;
       };
       if (start < last || start - last > GAP_MS) {
-        counts = { files: new Map() };
-        if (said !== undefined) said.at = Math.min(said.at, start);
+        files = new Map();
+        counts = {};
+        tell.clockMoved(start);
       }
       last = start;
       const problem = await folderProblem(queue.folder);
@@ -372,59 +429,41 @@ export async function takeTurn(queue: ProveQueue, io: WaitIo): Promise<Turn | un
       if (place === undefined) place = await joinLine(queue, came);
       else await place.keep();
 
-      const line = await readLine(queue.folder, place.name, counts.files, start, late);
+      const line = await readLine(queue.folder, place.name, files, start, late);
       if (line === undefined) {
         await clock.sleep(POLL_MS);
         continue;
       }
-      counts.files = line.files;
-      // A file in front that beats and never takes the turn costs those behind it this much, not for ever.
-      const grace = line.ahead * STALE_MS;
-
+      files = line.files;
       const lock = await readLock(file);
       if (lock.kind === "unusable") return goOn(`${file} is not a lock file klyro prove made`);
+      const judged = judgeLock(counts, lock, line.ahead, start);
+      counts = judged.counts;
+
       let turn: Turn | undefined;
       let beside = false;
-      if (lock.kind === "none") {
-        counts.lock = undefined;
-        counts.held = undefined;
-        counts.free ??= start;
-        if (start - counts.free >= grace) {
-          turn = await createLock(file, queue);
-          // Another proof made it first.
-          counts.free = undefined;
+      if (judged.act === "make") {
+        turn = await createLock(file, queue);
+        // Without a turn another proof made it first, so there was a lock.
+        counts = {};
+      } else if (lock.kind === "lock" && judged.act !== "wait") {
+        if (late()) {
+          await clock.sleep(POLL_MS);
+          continue;
         }
-      } else {
-        counts.free = undefined;
-        counts.lock = sight(counts.lock, lock, start);
-        if (counts.held?.token !== lock.token) counts.held = { token: lock.token, since: start };
-        const dead = start - counts.lock.since >= STALE_MS;
-        if (dead || start - counts.held.since >= TURN_WAIT_MS + grace) {
-          if (late()) {
-            await clock.sleep(POLL_MS);
-            continue;
-          }
-          if (dead) {
-            await removeStale(file, counts.lock);
-            counts.lock = undefined;
-            continue;
-          }
-          // Its holder lives, so its modification time may have moved since the read: only the token counts.
-          beside = await removeStale(file, { token: lock.token });
-          turn = await createLock(file, queue);
+        if (judged.act === "remove") {
+          await removeStale(file, lock);
+          continue;
         }
+        // Its holder lives, so its modification time may have moved since the read: only the token counts.
+        beside = await removeStale(file, { token: lock.token });
+        turn = await createLock(file, queue);
       }
       if (turn !== undefined) {
-        const minutes = Math.floor((start - came) / 60_000);
-        if (beside) io.say(`Another klyro prove has held the turn for ${TURN_WAIT_MS / 60_000} minutes; going on beside it.`);
-        else if (said !== undefined && minutes >= 1) io.say(`Its turn came after ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+        tell.took(start - came, beside);
         return turn;
       }
-      const ahead = line.ahead + (lock.kind === "lock" ? 1 : 0);
-      if (ahead > 0 && ahead !== said?.ahead && (said === undefined || start - said.at >= SAY_MS)) {
-        io.say(`Waiting for another klyro prove on this machine to end: ${ahead} ahead.`);
-        said = { ahead, at: start };
-      }
+      tell.waits(line.ahead + (lock.kind === "lock" ? 1 : 0), start);
       await clock.sleep(POLL_MS);
     }
     return undefined;

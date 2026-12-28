@@ -1,14 +1,15 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import { getSystemErrorMessage } from "node:util";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { After, Clock } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
 import { JOURNAL_NAME, KILL_GRACE_MS, type OnSignals, prove, type ProveDeps } from "../src/quality/proof.js";
-import { HEARTBEAT_MS, LOAD_WAIT_MS, POLL_MS, type ProveQueue, realProveQueue, removeStale, STALE_MS, takeTurn, type Turn, TURN_ENV, TURN_FILE, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
+import { HEARTBEAT_MS, judgeLock, LOAD_WAIT_MS, POLL_MS, type ProveQueue, realProveQueue, removeStale, STALE_MS, takeTurn, teller, type Turn, TURN_ENV, TURN_FILE, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
 /** The 1-minute load average the machine's own queue reads, or undefined for the real one. */
@@ -1146,11 +1147,11 @@ describe("the line", () => {
   it("goes on without a turn when its own file cannot be made or another has its name, and never prints the name", async () => {
     const line = new Line();
     broken.beforeOpen = async (path) => {
-      if (path.includes("wait-")) throw Object.assign(new Error(`EDQUOT: disk quota exceeded, open '${path}'`), { code: "EDQUOT" });
+      if (path.includes("wait-")) throw Object.assign(new Error(`'${path}' met EDQUOT`), { code: "EDQUOT", errno: -constants.errno.EDQUOT });
     };
     try {
       const w = await line.join();
-      expect([w.done, w.turn, w.lines]).toEqual([true, undefined, [`Running without waiting for other proofs: its own file in ${line.folder} cannot be used: EDQUOT: disk quota exceeded.`]]);
+      expect([w.done, w.turn, w.lines]).toEqual([true, undefined, [`Running without waiting for other proofs: its own file in ${line.folder} cannot be used: EDQUOT: ${getSystemErrorMessage(-constants.errno.EDQUOT)}.`]]);
     } finally {
       broken.beforeOpen = undefined;
     }
@@ -1162,6 +1163,38 @@ describe("the line", () => {
     await line.round();
     expect([w.done, w.turn, w.lines.at(-1)]).toEqual([true, undefined, `Running without waiting for other proofs: its own file in ${line.folder} cannot be used: another file has its name.`]);
     expect(await readFile(file, "utf8")).toBe("someone else");
+  });
+});
+
+describe("the rules of the line, without files", () => {
+  it("makes a missing lock at once in front, and 60 seconds later for each live file before it", () => {
+    const none = { kind: "none" } as const;
+    expect(judgeLock({}, none, 0, 5)).toEqual({ act: "make", counts: { free: 5 } });
+    expect(judgeLock({ free: 5 }, none, 2, 4 + 2 * STALE_MS)).toEqual({ act: "wait", counts: { free: 5 } });
+    expect(judgeLock({ free: 5 }, none, 2, 5 + 2 * STALE_MS).act).toBe("make");
+  });
+
+  it("removes a lock that stood still, passes one whose token stayed, and counts afresh for another token", () => {
+    const lock = { kind: "lock", token: "a", mtimeMs: 1 } as const;
+    const { counts } = judgeLock({ free: 1 }, lock, 0, 5);
+    expect(counts).toEqual({ lock: { token: "a", mtimeMs: 1, since: 5 }, held: { token: "a", since: 5 } });
+    expect(judgeLock(counts, lock, 0, 4 + STALE_MS).act).toBe("wait");
+    expect(judgeLock(counts, lock, 0, 5 + STALE_MS).act).toBe("remove");
+    const beaten = { ...lock, mtimeMs: 2 };
+    expect(judgeLock(counts, beaten, 1, 4 + TURN_WAIT_MS + STALE_MS).act).toBe("wait");
+    expect(judgeLock(counts, beaten, 1, 5 + TURN_WAIT_MS + STALE_MS).act).toBe("pass");
+    expect(judgeLock(counts, { ...beaten, token: "b" }, 0, 5 + TURN_WAIT_MS)).toMatchObject({ act: "wait", counts: { held: { token: "b", since: 5 + TURN_WAIT_MS } } });
+  });
+
+  it("says a new number again within 5 minutes after the clock went back", () => {
+    const said: string[] = [];
+    const tell = teller((line) => void said.push(line));
+    tell.waits(3, 100 * MINUTE);
+    tell.clockMoved(10 * MINUTE);
+    tell.waits(2, 15 * MINUTE - 1);
+    expect(said).toEqual([waiting(3)]);
+    tell.waits(2, 15 * MINUTE);
+    expect(said).toEqual([waiting(3), waiting(2)]);
   });
 });
 
