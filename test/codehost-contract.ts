@@ -712,7 +712,7 @@ const READ_CASES: readonly CodeHostCase[] = [
     async run(world) {
       const t100 = world.seedTicket("Zed/App#100");
       const seed = (n: number, fields: Partial<SeedChange> = {}) => world.seedChange(`Zed/App#${n}`, { closes: [], headRef: "fix/x", headSha: B, ...fields });
-      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false };
+      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false, askBeforeMerge: false };
       const cases: Array<[Partial<SeedChange>, object]> = [
         [{}, {}],
         [{ draft: true }, { draft: true }],

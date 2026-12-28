@@ -673,7 +673,24 @@ const CONFIG_HELP: SettingsHelp = {
     confirm: { text: "With prs, the triage writes and pushes code changes to Klyro on its own; with issues, it only files an issue. Change what it does with fixes?" },
     takesEffect: "now",
     source: "src/commands/extras.ts",
-    related: ["selfImprovement.repo"],
+    related: ["selfImprovement.repo", "selfImprovement.autoMerge"],
+  },
+  "selfImprovement.autoMerge": {
+    title: "Merge the triage's pull requests by itself",
+    what:
+      "Whether the clerk merges a pull request of the daily triage without asking you, once a reviewer approved it, its checks and Klyro's security and code review passed, and it settled. " +
+      "It still asks about sensitive files, the code that decides these merges, new dependencies while gates.holdNewDependencies is on, and an ask-before-merge label on the pull request. Each merge leaves a comment on the pull request. No track's switch and no gate changes this.",
+    when: "Turn it on once you trust the triage's fixes and their reviews.",
+    default: "false: the clerk asks you before each merge, and your answer needs the passkey.",
+    options: onOff("A ready pull request of the triage merges without asking, unless something in it asks.", "The clerk asks you about each one."),
+    risk: "high",
+    confirm: {
+      value: true,
+      text: "Klyro will merge the triage's changes to its own code without asking you. With updates.auto on and updates.channel at branch, this machine then builds and runs the merged code with nobody looking at it. Turn it on?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/triage-changes.ts",
+    related: ["selfImprovement.fixes", "selfImprovement.repo", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"],
   },
 
   // ---- Memory digest ----

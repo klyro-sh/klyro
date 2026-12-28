@@ -1,7 +1,8 @@
 /**
  * The triage's part of a clerk run (SPEC.md "Triage pull requests"): follows
  * the pull requests on the triage's record, asks the owner about each one that
- * is ready, and merges it on their signed answer. The record only says which
+ * is ready, and merges it on their signed answer, or without asking while
+ * `selfImprovement.autoMerge` is on and nothing about it asks. The record only says which
  * ones to look at: everything a merge rests on is read fresh from GitHub, by
  * the rules a ticket's pull request goes through (./merge-rules.ts). What
  * stands against one, by the same reads, goes on the record of
@@ -11,20 +12,58 @@
 import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
 import { type Decision, isTriageQuestion, type postSchema } from "../decisions/model.js";
+import { triageMergeRecordLine } from "../gates.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
+import { marksFor } from "../tracker/marks.js";
 import type { TriageTrouble, TroubleRead } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { triageQuestionId } from "./merge-hold.js";
 import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, pullKey, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { KLYRO_REPO } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
 /** The gate results a triage pull request needs: it is asked for no proof and no scenario. */
 const TRIAGE_CONTEXTS = ["klyro/security", "klyro/review"] as const;
 
-export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo">;
+/**
+ * Files whose change always asks for a triage pull request, in any repo and
+ * whatever `gates.sensitiveExcept` says: the code that decides these merges, so
+ * that a change to it never merges itself. They come on top of the sensitive
+ * files, and only while `selfImprovement.autoMerge` is on, since every pull
+ * request asks while it is off.
+ */
+export const TRIAGE_ALWAYS_ASK: readonly string[] = [
+  "src/pipeline/**",
+  "src/decisions/**",
+  "src/codehost/**",
+  "src/github/**",
+  "src/identity/**",
+  "src/crypto/**",
+  "src/quality/**",
+  "src/tracker/**",
+  "src/tracks/**",
+  "src/commands/checks.ts",
+  "src/commands/decisions.ts",
+  "src/gates.ts",
+  "src/config.ts",
+  "src/settings.ts",
+  "src/owner-only.ts",
+  "src/cli.ts",
+  "src/context.ts",
+  "src/sessions/triage-change.ts",
+  "src/plugin/**",
+  "plugin/agents/**",
+  "plugin/skills/triage/**",
+  "src/web/server.ts",
+  "src/web/remote.ts",
+  "src/web/signing-keys.ts",
+  "src/web/shared-admin.ts",
+];
+
+export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo" | "triageAutoMerge">;
 
 /** What this part shares with the clerk's run. */
 export interface TriageChangesRun {
@@ -36,6 +75,8 @@ export interface TriageChangesRun {
   readonly fresh: ReadonlySet<string>;
   readonly act: (line: string) => void;
   readonly note: (line: string) => void;
+  /** Writes `state` to disk at once; does nothing on a dry run. */
+  readonly save: () => Promise<void>;
 }
 
 /** Follows every recorded pull request, then takes back the questions about those off the record. Never throws: a failure is a note. */
@@ -79,6 +120,13 @@ interface Question {
   readonly chosen?: string;
 }
 
+/** What a read of the pull request left of its questions (`TriageChanges.standing`). */
+interface Standing {
+  readonly questions: readonly Question[];
+  readonly current: readonly Question[];
+  readonly held: boolean;
+}
+
 class TriageChanges {
   constructor(
     private readonly deps: Deps,
@@ -104,14 +152,13 @@ class TriageChanges {
     if (!(await this.isReady(pull, current))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
-    // Without `by`, the owner took the question back.
-    if (questions.some((q) => isAboutHead(q, headSha) && q.decision.withdrawn !== undefined && q.decision.withdrawn.by === undefined)) {
+    if (ownerWithdrew(questions, headSha)) {
       return this.run.note(`${pr}: ready, but you withdrew its question for ${headSha.slice(0, 7)}; asked again after a new push`);
     }
     // GitHub merged this head, and this read does not show it yet.
-    if (questions.some((q) => isAboutHead(q, headSha) && q.decision.acted?.chosen === "merge")) return this.run.note(`${pr}: already merged on your answer; read again next run`);
+    if (mergedOnAnswer(questions, headSha)) return this.run.note(`${pr}: already merged on your answer; read again next run`);
     const question = current.at(-1);
-    if (question === undefined) return this.ask(pull);
+    if (question === undefined) return (await this.mergesByItself()) ? this.mergeOrAsk(pull, origin, questions) : this.ask(pull);
     const { id } = question.decision.posted;
     if (question.chosen === "merge") return this.merge(pull, question);
     this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
@@ -124,7 +171,7 @@ class TriageChanges {
    * pull request goes no further in this run; what is left of its questions is
    * about the head and base branch of this read.
    */
-  private async standing(change: ChangeRef, origin: ChangeOrigin): Promise<{ readonly questions: readonly Question[]; readonly current: readonly Question[]; readonly held: boolean } | undefined> {
+  private async standing(change: ChangeRef, origin: ChangeOrigin): Promise<Standing | undefined> {
     const pr = formatChangeRef(change);
     const { headSha, baseRef } = origin;
     const { trouble } = this.run;
@@ -286,25 +333,129 @@ class TriageChanges {
     return settle.settled;
   }
 
-  private async ask(pull: LinkedPull): Promise<void> {
-    const pr = formatChangeRef(pull.ref);
+  /** `selfImprovement.autoMerge`, read afresh. */
+  private async mergesByItself(): Promise<boolean> {
+    return (await this.deps.triageAutoMerge?.()) === true;
+  }
+
+  /** What its files hold; notes why when they cannot be read. `own`: by the rules of `selfImprovement.autoMerge`. */
+  private async filesOf(pull: LinkedPull, own: boolean): Promise<FileChecks | undefined> {
+    const repo = changeRepo(pull.ref);
     const read = await pullFileChecks(this.deps.pulls, this.run.state, pull, this.deps.clock.now(), {
-      repos: [changeRepo(pull.ref)],
-      // Named whatever `gates.holdNewDependencies` says: this question is always asked.
+      // A fork of Klyro holds Klyro's own sensitive files too.
+      repos: own ? [repo, KLYRO_REPO] : [repo],
+      // Named in every question, whatever `gates.holdNewDependencies` says.
       holdDependencies: true,
       sensitivePaths: this.deps.sensitivePaths ?? [],
       sensitiveExcept: this.deps.gates?.sensitiveExcept ?? [],
+      ...(own ? { alwaysAsk: TRIAGE_ALWAYS_ASK } : {}),
     });
-    if (read.files === undefined) return this.run.note(read.note);
+    if (read.files === undefined) this.run.note(read.note);
+    return read.files;
+  }
+
+  /** With `selfImprovement.autoMerge` on and no question left about this head: asks when something about it does, else merges. */
+  private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[]): Promise<void> {
+    const files = await this.filesOf(pull, true);
+    if (files === undefined) return;
+    const reasons = this.askReasons(pull, origin, questions, files);
+    if (reasons.length > 0) return this.post(pull, files, `The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reasons.join("; ")}.`);
+    return this.mergeByItself(pull, files.excepted);
+  }
+
+  /** Why this one still asks while `selfImprovement.autoMerge` is on, in Klyro's own words. */
+  private askReasons(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[], files: FileChecks): string[] {
+    // Without the gates, the strict value holds.
+    const holdsDependencies = this.deps.gates?.holdNewDependencies !== false && files.dependencies.length > 0;
+    return [
+      ...(files.sensitive.length > 0 ? ["it changes sensitive files"] : []),
+      ...(files.capped ? ["its file list may be cut off"] : []),
+      ...(holdsDependencies ? ["it adds or changes dependencies"] : []),
+      ...(origin.askBeforeMerge ? [`it has the label \`${marksFor(pull.ref.provider).askBeforeMerge}\``] : []),
+      ...(uncountedHold(questions, pull.headSha) ? ['an earlier question about this head was answered "hold", and that answer did not count'] : []),
+    ];
+  }
+
+  private async ask(pull: LinkedPull): Promise<void> {
+    const files = await this.filesOf(pull, false);
+    if (files !== undefined) await this.post(pull, files, ALWAYS_ASKED);
+  }
+
+  private async post(pull: LinkedPull, files: FileChecks, why: string): Promise<void> {
+    const pr = formatChangeRef(pull.ref);
     if (!this.dry) {
       try {
         // Every earlier question under this id is settled, so this one takes the next number.
-        await this.deps.inbox.post(mergeQuestion(pull, read.files), { clerk: true, fresh: true });
+        await this.deps.inbox.post(mergeQuestion(pull, files, why), { clerk: true, fresh: true });
       } catch (error) {
         return this.run.note(`${pr}: the merge question could not be posted (${errorReason(error)}); asked again next run`);
       }
     }
     this.run.act(`ask in the inbox whether to merge ${pr}`);
+  }
+
+  /**
+   * Merges without asking, once everything that could stop it is read again.
+   * The record comes first, as a comment and then its mark in `clerk.json`:
+   * a record too many is better than a merge nobody can trace.
+   */
+  private async mergeByItself(pull: LinkedPull, excepted: number): Promise<void> {
+    const pr = formatChangeRef(pull.ref);
+    const { headSha } = pull;
+    const origin = await this.deps.origin(pull.ref, { closes: true });
+    if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
+    const standing = await this.standing(pull.ref, origin);
+    if (standing === undefined) return;
+    const { questions, held } = standing;
+    // `live` is as this read found it, so a question that `standing` just took back counts too.
+    const asked = held || ownerWithdrew(questions, headSha) || mergedOnAnswer(questions, headSha) || uncountedHold(questions, headSha) || questions.some((q) => q.live && isAboutHead(q, headSha));
+    if (asked || origin.askBeforeMerge || aboutFact(origin) !== aboutFact(pull)) return this.run.note(`${pr}: it, its label or its questions changed right before the merge; read again next run`);
+    // Last, so that turning it off counts up to the end.
+    if (!(await this.mergesByItself())) return this.run.note(`${pr}: selfImprovement.autoMerge is off by now, or the config cannot be read; not merged this run`);
+    if (!(await this.recordMerge(pull, excepted))) return;
+    await this.squash(pull);
+  }
+
+  /** Leaves the comment that this head merges without asking, once for each text. False when it or its mark could not be written. */
+  private async recordMerge(pull: LinkedPull, excepted: number): Promise<boolean> {
+    const pr = formatChangeRef(pull.ref);
+    const { state, save } = this.run;
+    const key = `triage-record:${pullKey(pull.ref)}:${pull.headSha}:automerge:${excepted}`;
+    if (state.sent[key] !== undefined) return true;
+    if (!this.dry) {
+      try {
+        if (this.deps.pulls.comment === undefined) throw new Error("this code host cannot post comments");
+        await this.deps.pulls.comment(pull.ref, triageMergeRecordLine(excepted));
+      } catch (error) {
+        this.run.note(`${pr}: the record of this merge could not be posted (${errorReason(error)}); not merged this run`);
+        return false;
+      }
+      // Stays when the save fails: the comment is there, so a later save of this run may still record it.
+      state.sent[key] = this.deps.clock.now();
+      try {
+        await save();
+      } catch (error) {
+        this.run.note(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
+        return false;
+      }
+    }
+    this.run.act(`post the record of a merge without asking on ${pr}`);
+    return true;
+  }
+
+  /** The merge itself, at the head that was read. False when it is not confirmed. */
+  private async squash(pull: LinkedPull): Promise<boolean> {
+    const pr = formatChangeRef(pull.ref);
+    if (!this.dry) {
+      try {
+        await this.deps.pulls.merge(pull.ref, pull.headSha);
+      } catch (error) {
+        this.run.note(`${pr}: GitHub did not confirm the merge (${errorReason(error)}); tried again next run`);
+        return false;
+      }
+    }
+    this.run.act(`squash-merge ${pr} at ${pull.headSha.slice(0, 7)}`);
+    return true;
   }
 
   /** Merges on this signed answer, once it and the pull request are read again and are unchanged. */
@@ -322,15 +473,7 @@ class TriageChanges {
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
     }
-    if (!this.dry) {
-      try {
-        await this.deps.pulls.merge(pull.ref, pull.headSha);
-      } catch (error) {
-        return this.run.note(`${pr}: GitHub did not confirm the merge (${errorReason(error)}); tried again next run`);
-      }
-    }
-    this.run.act(`squash-merge ${pr} at ${pull.headSha.slice(0, 7)}`);
-    if (this.dry) return;
+    if (!(await this.squash(pull)) || this.dry) return;
     try {
       await store.acted(id, "merge");
     } catch (error) {
@@ -364,7 +507,20 @@ const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">
 
 const isAboutHead = (question: Question, headSha: string): boolean => question.about.startsWith(headPart(headSha));
 
-function mergeQuestion(pull: LinkedPull, files: FileChecks): z.input<typeof postSchema> {
+/** The owner took a question about this head back: without `by`, it was not the clerk. */
+const ownerWithdrew = (questions: readonly Question[], headSha: string): boolean =>
+  questions.some((q) => isAboutHead(q, headSha) && q.decision.withdrawn !== undefined && q.decision.withdrawn.by === undefined);
+
+const mergedOnAnswer = (questions: readonly Question[], headSha: string): boolean => questions.some((q) => isAboutHead(q, headSha) && q.decision.acted?.chosen === "merge");
+
+/** A "hold" about this head that did not count, also one in a question the clerk took back since: the owner did not want it merged. */
+const uncountedHold = (questions: readonly Question[], headSha: string): boolean =>
+  questions.some((q) => isAboutHead(q, headSha) && q.decision.answer?.chosen === "hold" && q.chosen !== "hold" && q.decision.acted === undefined);
+
+/** The question's `why` while `selfImprovement.autoMerge` is off. */
+const ALWAYS_ASKED = "The daily triage opened this pull request and it is on no track, so Klyro merges it only with your go-ahead.";
+
+function mergeQuestion(pull: LinkedPull, files: FileChecks, why: string): z.input<typeof postSchema> {
   const pr = formatChangeRef(pull.ref);
   const fixed = [
     { fact: aboutFact(pull), source: pull.url },
@@ -379,7 +535,7 @@ function mergeQuestion(pull: LinkedPull, files: FileChecks): z.input<typeof post
     session: "clerk",
     kind: "approval",
     question: `Merge ${pr} from the triage into ${safeText(pull.baseRef)}?`,
-    why: "The daily triage opened this pull request and it is on no track, so Klyro merges it only with your go-ahead.",
+    why,
     evidence: mergeEvidence(fixed, files.dependencies, `${pull.url}/files`, { files: files.sensitive, capped: files.capped }),
     options: [
       {

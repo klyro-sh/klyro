@@ -1099,8 +1099,8 @@ const managerGates: { readonly [K in DecidableAskFirst]: `gates.${(typeof ASK_FI
  */
 export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSetting[] {
   const { askFirst, track, trust } = decision.posted;
-  // Always asked and always signed; the settings below are about tracks' tickets.
-  if (isTriageQuestion(decision)) return [];
+  // Always signed, and no other setting stops the question: the ones below are about tracks' tickets.
+  if (isTriageQuestion(decision)) return [{ key: "selfImprovement.autoMerge" }];
   if (isTicketMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];
   if (askFirst === "message-people" || askFirst === "breaking-changes") return [{ key: managerGates[askFirst] }];

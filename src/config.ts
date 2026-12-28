@@ -291,6 +291,12 @@ export const configSchema = z.strictObject({
        * it and opens a PR, from a fork when the owner cannot push to `repo`.
        */
       fixes: z.enum(["issues", "prs"]).default("issues"),
+      /**
+       * Merge the triage's own pull requests without asking once they are ready
+       * (src/pipeline/triage-changes.ts); on is looser. No track's switch and no
+       * gate changes it, and only the owner sets it (src/owner-only.ts).
+       */
+      autoMerge: z.boolean().default(false),
     })
     .prefault({}),
   memoryDigest: z
@@ -559,6 +565,17 @@ export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
       return (await loadConfig(file)).config.gates;
     } catch {
       return { ...DEFAULT_GATES };
+    }
+  };
+}
+
+/** Reads `selfImprovement.autoMerge` afresh on each call. A config that cannot be read counts as off, so the clerk asks. */
+export function triageAutoMergeReader(file: string): () => Promise<boolean> {
+  return async () => {
+    try {
+      return (await loadConfig(file)).config.selfImprovement.autoMerge;
+    } catch {
+      return false;
     }
   };
 }

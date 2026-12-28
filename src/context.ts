@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageAutoMergeReader } from "./config.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -732,6 +732,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
+    triageAutoMerge: triageAutoMergeReader(deps.paths.configFile),
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),

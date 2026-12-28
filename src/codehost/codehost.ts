@@ -499,6 +499,8 @@ export interface ChangeOrigin {
   readonly draft: boolean;
   /** It has the triage's mark (`marksFor(…).triage`), found ignoring case. */
   readonly triageMark: boolean;
+  /** It has the mark that keeps it for the owner's go-ahead (`marksFor(…).askBeforeMerge`), found ignoring case. */
+  readonly askBeforeMerge: boolean;
   /** The tickets of the host itself it closes on merge. Unset when not asked for, and when the host's answer lacks them: never read that as none. */
   readonly closes?: ClosedTickets;
 }

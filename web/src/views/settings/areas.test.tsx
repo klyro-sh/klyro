@@ -78,6 +78,7 @@ describe("settings areas", () => {
       "selfImprovement.enabled",
       "selfImprovement.triageStopAfter",
       "selfImprovement.fixes",
+      "selfImprovement.autoMerge",
       "selfImprovement.repo",
     ]);
     expect(keysOf("housekeeping").filter(configChangeSigned)).toEqual([
@@ -85,6 +86,7 @@ describe("settings areas", () => {
       "updates.channel",
       "updates.auto",
       "selfImprovement.fixes",
+      "selfImprovement.autoMerge",
       "selfImprovement.repo",
     ]);
   });

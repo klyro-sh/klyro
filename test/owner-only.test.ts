@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, MERGE_RULE_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
@@ -31,6 +31,13 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["config set gates.messagePeople decide", GATE_OWNER_ONLY],
   ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
   ['config set gates.folderTrust ["o/r"]', GATE_OWNER_ONLY],
+  ["config set selfImprovement.autoMerge true", MERGE_RULE_OWNER_ONLY],
+  ["config set selfImprovement.repo o/k", MERGE_RULE_OWNER_ONLY],
+  ['config set selfImprovement {"autoMerge":true}', MERGE_RULE_OWNER_ONLY],
+  ["config set sensitivePaths []", MERGE_RULE_OWNER_ONLY],
+  ["config set github.checksApp.id 1", MERGE_RULE_OWNER_ONLY],
+  ['config set github.checksApp {"id":1}', MERGE_RULE_OWNER_ONLY],
+  ['config set github {"checksApp":{"id":1}}', MERGE_RULE_OWNER_ONLY],
   ["config set sessions.worker.allowPreviewRuntime true", PREVIEW_RUNTIME_OWNER_ONLY],
   ['config set sessions.worker {"allowPreviewRuntime":true}', PREVIEW_RUNTIME_OWNER_ONLY],
   ['config set sessions {"worker":{"allowPreviewRuntime":true}}', PREVIEW_RUNTIME_OWNER_ONLY],
@@ -135,6 +142,20 @@ describe("the owner's commands", () => {
     }
     expect(guardBash(`klyro config set gates.folderTrust '["o/r"]'`, "manager")).toBe(GATE_OWNER_ONLY);
     expect((await readFile(files.config)).equals(before)).toBe(true);
+  });
+
+  it.each(["manager", "worker", "triage"] as const)("refuse what decides a merge that asks nobody in a session of the %s, and leave the other keys of its groups alone", async (role) => {
+    const { klyro, files } = await world();
+    const before = await readFile(files.config);
+    const values: ReadonlyArray<readonly [string, string]> = [["selfImprovement.autoMerge", "true"], ["selfImprovement.repo", "o/k"], ["selfImprovement", '{"autoMerge":true}'], ["sensitivePaths", "[]"], ["github.checksApp.id", "12"], ["github.checksApp", '{"id":12}'], ["github", '{"checksApp":{"id":12}}']];
+    for (const [key, value] of values) {
+      await expect(klyro({ KLYRO_ROLE: role }, "config", "set", key, value), key).rejects.toThrow(MERGE_RULE_OWNER_ONLY);
+      expect(guardBash(`klyro config set ${key} '${value}'`, role), key).toBeDefined();
+    }
+    expect((await readFile(files.config)).equals(before)).toBe(true);
+    await klyro({ KLYRO_ROLE: role }, "config", "set", "selfImprovement.enabled", "false");
+    for (const [key, value] of values) await klyro({}, "config", "set", key, value);
+    expect(JSON.parse(await readFile(files.config, "utf8"))).toMatchObject({ selfImprovement: { autoMerge: true }, sensitivePaths: [], github: { checksApp: { id: 12 } } });
   });
 
   it("refuse a ticket's priority in every session, by its name too, with no tracker call", async () => {
@@ -258,6 +279,18 @@ describe("guard", () => {
       expect(guardBash(`klyro config set ${key} x`, "manager"), key).toBeUndefined();
     }
     expect(guardBash("klyro config get sessions.worker.allowPreviewRuntime", "manager")).toBeUndefined();
+  });
+
+  it("refuses the keys of a merge that asks nobody in every spelling the shell joins, and no other key of their groups", () => {
+    for (const key of ["selfImprovement", "selfImprovement.autoMerge", "selfImprovement.repo", "github", "github.checksApp", "github.checksApp.id", "sensitivePaths", "sensitivePaths.0"]) {
+      for (const form of [key, `"${key}"`, `'${key}'`, `-- ${key}`, key.replaceAll(".", '"."'), key.replaceAll(".", "\\.")]) {
+        for (const role of roles) expect(guardBash(`klyro config set ${form} x`, role), `${role} ${form}`).toBe(MERGE_RULE_OWNER_ONLY);
+      }
+    }
+    for (const key of ["selfImprovement.enabled", "selfImprovement.fixes", '"selfImprovement".enabled', "selfImprovement.triageStopAfter", "github.searchSpacingMs", "github.budgetGuardPercent", "github.acceptedBypass", "githubx", "sensitivePathsX", "github.checksAppX"]) {
+      expect(guardBash(`klyro config set ${key} x`, "manager"), key).toBeUndefined();
+    }
+    expect(guardBash("klyro config get selfImprovement.autoMerge", "manager")).toBeUndefined();
   });
 
   it("refuses every POST route of the page but the update check, for every role", () => {

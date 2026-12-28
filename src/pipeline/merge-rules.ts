@@ -11,7 +11,7 @@ import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { dependencyChanges, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
-import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
+import { fileNames, isExcepted, matchesAny, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
 /** A PR must be ready on the same head this long before it merges, so a quick follow-up push or a late review is not raced. */
@@ -182,6 +182,8 @@ export interface FileRules {
   readonly sensitivePaths: readonly string[];
   /** The owner's `gates.sensitiveExcept`. */
   readonly sensitiveExcept: readonly string[];
+  /** Globs of files that count as sensitive in every repo, whatever `sensitiveExcept` says; none for a ticket's PR. */
+  readonly alwaysAsk?: readonly string[];
 }
 
 /**
@@ -202,7 +204,7 @@ export async function pullFileChecks(
   const pr = formatChangeRef(pull.ref);
   if (host.files === undefined) return { files: undefined, note: `${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run` };
   const key = pullKey(pull.ref);
-  const { holdDependencies, sensitivePaths: extra, sensitiveExcept: except } = rules;
+  const { holdDependencies, sensitivePaths: extra, sensitiveExcept: except, alwaysAsk = [] } = rules;
   let kept = state.pullFiles[key];
   let changes = state.dependencies[key];
   if (kept?.head !== pull.headSha || (holdDependencies && changes?.head !== pull.headSha)) {
@@ -223,12 +225,12 @@ export async function pullFileChecks(
   const repos = new Set(rules.repos.map((repo) => repo.toLowerCase()));
   const listed = [...repos].flatMap((repo) => sensitiveFiles(repo, names, extra).map((name) => ({ name, excepted: isExcepted(repo, name, extra, except) })));
   // Sensitive for one of the repos with no exception there is enough to ask.
-  const sensitive = new Set(listed.filter((f) => !f.excepted).map((f) => f.name));
+  const sensitive = new Set([...listed.filter((f) => !f.excepted).map((f) => f.name), ...names.filter((name) => matchesAny(name, alwaysAsk))]);
   return {
     files: {
       dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
       sensitive: names.filter((name) => sensitive.has(name)),
-      excepted: new Set(listed.map((f) => f.name)).size - sensitive.size,
+      excepted: new Set(listed.map((f) => f.name).filter((name) => !sensitive.has(name))).size,
       capped,
     },
   };

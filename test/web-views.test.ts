@@ -1948,7 +1948,7 @@ describe("the Inbox: what each item is called", () => {
       [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
       [clerk("finding-4-x", "merge"), undefined],
       [clerk("close-track-1-x", "merge"), undefined],
-      [sampleTriageDecision(), undefined],
+      [sampleTriageDecision(), [{ key: "selfImprovement.autoMerge" }]],
       ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),
       [sampleDecision({ id: "merge-own", kind: "approval", askFirst: "merge", ...text }), undefined],
       [sampleDecision({ id: "accept-own", kind: "approval", ...text }), undefined],

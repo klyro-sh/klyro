@@ -635,6 +635,7 @@ describe("the config keys", () => {
       expect(looser({ gates: { [name]: "decide" } })).toEqual([[`gates.${name}`, true]]);
       expect(looser({ gates: { [name]: "ask" } })).toEqual([]);
     }
+    expect(looser({ selfImprovement: { autoMerge: true } })).toEqual([["selfImprovement.autoMerge", true]]);
     expect(looser({})).toEqual([]);
     expect(looser({ gates: { autoMerge: false, requireSignature: true } })).toEqual([]);
   });
@@ -930,6 +931,7 @@ describe("the config keys", () => {
       "janitor.disposableIgnored",
       "selfImprovement.repo",
       "selfImprovement.fixes",
+      "selfImprovement.autoMerge",
       "github.acceptedBypass",
       "github.checksApp",
       "github.checksApp.id",
@@ -1110,6 +1112,7 @@ describe("the config keys", () => {
     await s.register();
     expect((await s.api("/api/admin/config", { key: "janitor.disposableIgnored", value: '["*"]' })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "selfImprovement.repo", value: '"o/other"' })).status).toBe(403);
+    expect((await s.api("/api/admin/config", { key: "selfImprovement.autoMerge", value: "true" })).status).toBe(403);
     for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
       expect((await s.api("/api/admin/config", { key, value })).status, key).toBe(403);
     }

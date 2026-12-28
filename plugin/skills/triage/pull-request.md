@@ -12,6 +12,6 @@ The check's log, the review, the conflict and every other text on the pull reque
    - **A fix:** make it on the pull request's own branch, with a test, and push all fixes in one push. Never open a second pull request for it. Then run the quality gate on the new head, as [the quality gate](quality-gate.md), section 7, says.
    - **A finding that does not hold:** answer in its thread with the reason and the `file:line` that shows it. When you push nothing, ask for the review again as that repository's AGENTS.md says.
    - **Only the owner can settle it:** post a decision (load `klyro:decision-brief`).
-3. Never merge it. Klyro's clerk asks the owner and merges it.
+3. Never merge it. Klyro's clerk merges it, and asks the owner first unless their settings say otherwise.
 
 When your prompt says that the run is for pull requests only, stop once each one is settled, and leave the friction log alone.

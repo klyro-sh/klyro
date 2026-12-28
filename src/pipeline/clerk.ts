@@ -178,7 +178,7 @@ export interface PullHost {
   findingThreads?(pull: ChangeRef): Promise<FindingThreadsRead>;
   /**
    * Posts a top-level comment on the PR from the owner's login: only the accept of a held finding the owner signed,
-   * and the record of a merge that skipped a gate the owner loosened (src/gates.ts).
+   * and the record of a merge that skipped a gate the owner loosened, or of one `selfImprovement.autoMerge` let through (src/gates.ts).
    */
   comment?(pull: ChangeRef, body: string): Promise<void>;
   /** Replaces the PR's body: only to record an accepted held finding. */
@@ -227,9 +227,11 @@ export interface ClerkDeps {
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
   /** The config's gates with no track switch that the clerk uses, as this run read them; missing means their defaults. */
-  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust">;
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies">>;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
+  /** Reads `selfImprovement.autoMerge` afresh: whether a ready PR of the triage merges without asking. Without it, the clerk asks. */
+  readonly triageAutoMerge?: () => Promise<boolean>;
   /** Starts a triage session for its pull requests that something newly stands against; without it, only one that is there is told. */
   readonly startTriage?: StartTriageForPulls;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
@@ -492,7 +494,8 @@ export class Clerk {
     }
     // Also under the budget guard, as tickets with an open PR are, and also with no track registered.
     const trouble = await TriageTrouble.open(this.deps);
-    if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
+    const saveState = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
+    if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note, save: saveState });
     const triageLive = await tellTriage(this.deps, { trouble, act, note }, triageIsLive(sessions));
     await trouble.raise(state, CLERK_SESSION, triageLive, act);
     // Under the budget guard the default branches wait for a later run.

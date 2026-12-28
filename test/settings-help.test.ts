@@ -231,7 +231,7 @@ describe("settings help catalogue", () => {
 
   it("asks about the guard only when it is turned off, and about remote access, the full portal and auto update only when turned on", () => {
     expect(entry("runtimes.claude-code.plugin").confirm?.value).toBe(false);
-    for (const key of ["remote.enabled", "remote.full", "updates.auto"]) expect(entry(key).confirm?.value, key).toBe(true);
+    for (const key of ["remote.enabled", "remote.full", "updates.auto", "selfImprovement.autoMerge"]) expect(entry(key).confirm?.value, key).toBe(true);
     for (const key of ["runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "selfImprovement.fixes"]) expect(entry(key).confirm?.value, key).toBeUndefined();
   });
 
@@ -241,6 +241,10 @@ describe("settings help catalogue", () => {
     expect(command).not.toContain("instead of Claude Code");
     expect(entry("runtimes").confirm?.text).toContain("guard");
     expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
+  });
+
+  it("says before the triage's own merges are turned on that auto update may then run the code unseen", () => {
+    expect(entry("selfImprovement.autoMerge").confirm?.text).toContain("With updates.auto on and updates.channel at branch, this machine then builds and runs the merged code with nobody looking at it.");
   });
 
   it("asks about the disposable files with a text that is true for every value", () => {

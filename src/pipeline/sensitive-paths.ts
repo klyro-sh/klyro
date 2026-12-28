@@ -154,6 +154,11 @@ export function isSensitive(repo: string, path: string, extra: readonly string[]
   return isDependencyFile(path, true) || sensitiveGlobs(repo, extra).some((glob) => matches(path, glob));
 }
 
+/** Whether the path matches one of the globs, read as the sensitive list is. */
+export function matchesAny(path: string, globs: readonly string[]): boolean {
+  return globs.some((glob) => matches(path, glob));
+}
+
 /** An entry of `gates.sensitiveExcept` that names its repo: `owner/repo:glob`. */
 const REPO_ENTRY = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+):(.+)$/s;
 
