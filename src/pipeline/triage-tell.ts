@@ -6,7 +6,7 @@
  */
 import type { SessionService } from "../sessions/service.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
-import { type StartTriageForPulls, triageIsLive, TRIAGE_PROMPT } from "../triage-start.js";
+import { type StartTriage, triageIsLive, TRIAGE_PROMPT } from "../triage-start.js";
 import type { NoStart, TriageTrouble, TroubleNotice } from "../triage-trouble.js";
 
 const PLAYBOOK = "Do for each what pull-request.md beside the triage skill says:";
@@ -14,7 +14,7 @@ const PLAYBOOK = "Do for each what pull-request.md beside the triage skill says:
 export interface TriageTellDeps {
   readonly sessions: Pick<SessionService, "list" | "send">;
   /** Without it, no session is started and only one that is there is told. */
-  readonly startTriage?: StartTriageForPulls;
+  readonly startTriage?: StartTriage;
   readonly dryRun?: boolean;
 }
 
@@ -37,7 +37,7 @@ export async function tellTriage(deps: TriageTellDeps, run: { readonly trouble: 
       return undefined;
     }
     if (deps.startTriage === undefined) return { why: "this clerk cannot start a triage session" };
-    const answer = await deps.startTriage(prompt(notices), notices.length, note);
+    const answer = await deps.startTriage(prompt(notices), { pulls: notices.length }, note);
     if (answer !== "started") return { why: NO_START[answer], noStart: answer };
     there = true;
     act(`start ${TRIAGE_SESSION} for what stands against ${names}`);

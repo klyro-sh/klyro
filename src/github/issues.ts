@@ -494,6 +494,9 @@ export async function createTicket(client: GitHubClient, track: TicketRef, repo:
 
 export interface ListedIssue {
   readonly number: number;
+  readonly title: string;
+  /** Undefined for a deleted account. */
+  readonly author?: string;
   readonly body: string;
   readonly createdAt: string;
   readonly url: string;
@@ -508,7 +511,14 @@ export async function listOpenIssuesBy(client: GitHubClient, repo: { owner: stri
   const items = await client.paginate(client.rest.issues.listForRepo, { owner: repo.owner, repo: repo.repo, creator, state: "open", since, per_page: 100 });
   return items
     .filter((item) => item.pull_request === undefined || item.pull_request === null)
-    .map((item) => ({ number: item.number, body: item.body ?? "", createdAt: item.created_at, url: item.html_url }));
+    .map((item) => ({
+      number: item.number,
+      title: item.title,
+      ...(item.user ? { author: item.user.login } : {}),
+      body: item.body ?? "",
+      createdAt: item.created_at,
+      url: item.html_url,
+    }));
 }
 
 /** Opens an issue as a new ticket (`klyro:new`), without linking it to a track. */

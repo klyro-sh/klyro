@@ -314,6 +314,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/overlaps.json`)),
     // The triage's pull requests are recorded only through `klyro triage follow`, which checks each one.
     ...states.map((d) => edit(`${d}/triage-changes.json`)),
+    // What the triage was told of a failure on `main` changes only through a clerk run.
+    ...states.map((d) => edit(`${d}/main-failures.json`)),
     // The runner's waits change only through a runner run.
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.

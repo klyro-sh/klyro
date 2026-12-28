@@ -2140,6 +2140,24 @@ describe("the Inbox: what each item is called", () => {
     });
   });
 
+  it("shows a failure on main that nobody works on as one item with a link to the issue alone, counted once", async () => {
+    const w = await world();
+    const count = async () => (await w.views.waiting()).waiting;
+    const before = await count();
+    const failure = (track: string): RaisedItem => ({ track, session: "clerk", state: "main-failure", since: 60_000, at: 90_000, text: "Klyro's own words" });
+    w.setEscalations([failure("O/k#5")]);
+    const now = await w.views.now();
+    nowSchema.parse(now);
+    const item = { kind: "ticket", label: "Failure on main", text: "Klyro's own words", since: iso(60_000) };
+    const shownItems = (needs: typeof now.needsYou) => needs.filter((n) => n.label === "Failure on main");
+    expect(shownItems(now.needsYou)).toEqual([
+      { ...item, id: "main-failure:o/k#5", title: "Nobody fixes the failure on main of O/k", link: "https://github.com/O/k/issues/5", related: [{ kind: "ticket", label: "O/k#5", href: "https://github.com/O/k/issues/5" }] },
+    ]);
+    expect(await count()).toBe(before + 1);
+    w.setEscalations([failure("javascript:alert(1)")]);
+    expect(shownItems((await w.views.now()).needsYou)).toEqual([{ ...item, id: "main-failure", title: "Nobody fixes the failure on main", related: [] }]);
+  });
+
   it("never gives out an id twice, also when one looks like a second one", () => {
     const item = (id: string) => ({ kind: "health" as const, text: id, id, label: "x", title: "x" });
     expect(uniqueIds(["a", "a~2", "a", "a"].map(item)).map((n) => n.id)).toEqual(["a", "a~2", "a~3", "a~4"]);

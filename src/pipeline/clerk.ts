@@ -17,6 +17,8 @@ import { isStartable, type Ticket } from "../tickets/model.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo, ticketRepoKey } from "../refs.js";
 import { DEFAULT_SWITCHES, type GateSources, type TrackEntry, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
+import type { PushAccess } from "../codehost/access.js";
+import type { ListedTicket } from "../tracker/tracker.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isClerkFindingQuestion } from "../decisions/model.js";
 import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
@@ -39,6 +41,7 @@ import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-fin
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { acceptedOnly, isOwnerMergeKey, mayWaitForOwner, ownerMergeEntry, ownerMergeKey } from "./owner-merge.js";
+import { giveMainFailures, isMainFailureKey } from "./main-failure.js";
 import { followTriageChanges } from "./triage-changes.js";
 import { tellTriage } from "./triage-tell.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
@@ -47,7 +50,7 @@ import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { isUrgent, marksFor } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
-import { type StartTriageForPulls, triageIsLive } from "../triage-start.js";
+import { type StartTriage, triageIsLive } from "../triage-start.js";
 import { isTriageStuckKey, TriageTrouble } from "../triage-trouble.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
@@ -181,6 +184,8 @@ export interface PullHost {
    * and the record of a merge that skipped a gate the owner loosened (src/gates.ts).
    */
   comment?(pull: ChangeRef, body: string): Promise<void>;
+  /** The open issues of `repo` (`owner/repo`) that `creator` opened, however old. Without it, no failure on `main` is given to anybody. */
+  openIssuesBy?(repo: string, creator: string): Promise<ListedTicket[]>;
   /** Replaces the PR's body: only to record an accepted held finding. */
   writeBody?(pull: ChangeRef, body: string): Promise<void>;
 }
@@ -230,8 +235,12 @@ export interface ClerkDeps {
   readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust">;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
-  /** Starts a triage session for its pull requests that something newly stands against; without it, only one that is there is told. */
-  readonly startTriage?: StartTriageForPulls;
+  /** The owner's push access to `triageRepo`: only a machine whose owner may push there takes its failures on `main`. Without it, none does. */
+  readonly pushAccess?: (repo: string) => Promise<PushAccess>;
+  /** `selfImprovement.fixes`; at `issues`, its default, no failure on `main` is given to the triage and the owner gets the item. */
+  readonly triageFixes?: KlyroConfig["selfImprovement"]["fixes"];
+  /** Starts a triage session for its pull requests that something newly stands against, or for failures on `main`; without it, only one that is there is told. */
+  readonly startTriage?: StartTriage;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -318,9 +327,9 @@ export class Clerk {
   private async runLocked(): Promise<ClerkReport> {
     const state = await this.deps.state.read();
     // This run rebuilds the clerk's own entries; the session watch keeps the workers' ones.
-    // Those about the triage's pull requests stay until `trouble.raise` replaces them, since the page shows what a save in the middle of a run holds.
+    // Those about the triage's pull requests stay until `trouble.raise` replaces them, and those about failures on `main` until a run that read the issues does, since the page shows what a save in the middle of a run holds.
     // An item for the owner's own merge stays until the tracks are read: it outlives a run that could not judge its PR.
-    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION && !isTriageStuckKey(key) && !isOwnerMergeKey(key)) delete state.escalated[key];
+    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION && !isTriageStuckKey(key) && !isMainFailureKey(key) && !isOwnerMergeKey(key)) delete state.escalated[key];
     /** The keys of the owner-merge items this run wrote again, or keeps because it could not judge their PR. */
     const ownerMerges = new Set<string>();
     const keepOwnerMerges = (track: string) => {
@@ -493,7 +502,9 @@ export class Clerk {
     // Also under the budget guard, as tickets with an open PR are, and also with no track registered.
     const trouble = await TriageTrouble.open(this.deps);
     if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
-    const triageLive = await tellTriage(this.deps, { trouble, act, note }, triageIsLive(sessions));
+    // Before the pull requests are told, so that one session takes both.
+    const given = viewer !== undefined && low === undefined && (await giveMainFailures(this.deps, { state, session: CLERK_SESSION, viewer, act, note }));
+    const triageLive = await tellTriage(this.deps, { trouble, act, note }, given || triageIsLive(sessions));
     await trouble.raise(state, CLERK_SESSION, triageLive, act);
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);

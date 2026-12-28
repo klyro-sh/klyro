@@ -437,7 +437,8 @@ export class LinearTracker implements Tracker {
     const issues = await readPages(async (after) => (await this.api(operations.issuesSince, { filter, after })).issues);
     return issues.filter((issue) => STATUS_OF_STATE.get(issue.state.name) !== "done").map((issue) => {
       const ref = this.ref(issue);
-      return { ref, url: ticketUrl(ref), body: issue.description ?? "", createdAt: issue.createdAt };
+      // The filter asks for this creator alone.
+      return { ref, url: ticketUrl(ref), title: issue.title, author: creator, body: issue.description ?? "", createdAt: issue.createdAt };
     });
   }
 }

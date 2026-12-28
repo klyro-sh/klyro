@@ -107,6 +107,9 @@ export interface TicketBrief {
 /** An open ticket as a list of a repo's tickets gives it. */
 export interface ListedTicket {
   readonly ref: TicketRef;
+  readonly title: string;
+  /** Who opened it, as the tracker's answer names them: GitHub gives an app's login as `<name>[bot]`. Undefined for a deleted account. */
+  readonly author?: string;
   readonly body: string;
   readonly createdAt: string;
   readonly url: string;
