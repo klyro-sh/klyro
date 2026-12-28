@@ -21,7 +21,9 @@ export interface TriageTellDeps {
 
 /**
  * Tells the triage once, for every pull request of the run. Never throws: a
- * notice that did not go out is a note, and the next run tries again. Answers
+ * notice that did not go out is a note, and the next run tries again. A send
+ * that failed after the text was typed is tried again too, so that notice can
+ * arrive twice. Answers
  * whether a triage session is there, or `live` when that was not looked up.
  */
 export async function tellTriage(deps: TriageTellDeps, run: { readonly trouble: TriageTrouble; readonly act: (line: string) => void; readonly note: (line: string) => void }, live: boolean): Promise<boolean> {

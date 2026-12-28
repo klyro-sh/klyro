@@ -67,7 +67,7 @@ const entrySchema = z.looseObject({
   raisedAt: time.optional(),
   /** The standing causes the triage was not told of. */
   untold: z.array(z.enum(CAUSES)).optional(),
-  /** What the last try to start a session for an untold cause answered. */
+  /** Why the clerk's last try to start a session started none. On every entry with an untold cause, also one that try was not for: no session starts for it either. */
   noStart: z.enum(["off", "paused"]).optional(),
   // What was told. These outlast a new head and the end of the causes; `changedAt` is there with them.
   notices: z.number().int().min(0).optional(),
@@ -221,7 +221,11 @@ export class TriageTrouble {
     for (const entry of this.entries) if (entry.noStart !== undefined) this.change(entry, () => delete entry.noStart);
   }
 
-  /** The notice did not go out: puts back what `mark` changed, and keeps why no session starts. False when that could not be written. */
+  /**
+   * The notice did not go out, or its send failed: puts back what `mark`
+   * changed, and keeps why no session starts on every entry with an untold
+   * cause. False when that could not be written.
+   */
   async untell(why?: NoStart): Promise<boolean> {
     this.entries = this.unmarked ?? this.entries;
     if (why !== undefined) for (const entry of this.entries) if (entry.untold !== undefined) this.change(entry, () => (entry.noStart = why));
