@@ -559,11 +559,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 38 local-only routes' handlers", async () => {
+  it("hands over exactly the 43 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(38);
+    expect(Object.keys(handlers)).toHaveLength(43);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getLinearKey", "postAdminChallenge", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
@@ -2065,7 +2065,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };

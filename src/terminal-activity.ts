@@ -153,6 +153,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "secret set": onName,
   "secret rm": onName,
   "secret rotate-key": NO_SUBJECT,
+  "draft return": onPlain,
   "env create": onName,
   "env rm": { subject: ({ args }) => args.filter((arg) => arg !== undefined).map(storedName) },
   "env bind": onRef,

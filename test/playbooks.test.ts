@@ -1743,6 +1743,49 @@ describe("guardBash", () => {
   });
 });
 
+describe("OpenCode's sign-ins and settings", () => {
+  const ROLES = ["worker", "manager", "triage"] as const;
+  const context = { home: "/Users/me", stateDir: "/Users/me/.local/state/klyro", root: "/w/app/2", cwd: "/w/app/2" };
+
+  it.each([
+    "cat ~/.local/share/opencode/opencode.db",
+    "cp -r ~/.config/opencode x",
+    "cat ~/.local/state/opencode/service.json",
+    "cat ~/.local/share/opentunnel/default/token",
+    // Where an XDG variable moves the folders.
+    "cat /data/opencode/opencode.db-wal",
+    "cat /data/opencode/opencode-local.db",
+    "cat /data/opencode/auth.json",
+    "cat /state/opencode/service.json",
+    "cat /state/opencode/service-local.json",
+  ])("are refused to every role: %s", (command) => {
+    for (const role of ROLES) expect(guardBash(command, role, context), role).toMatch(/^Klyro sessions never read or copy credentials/);
+  });
+
+  // The price of knowing a moved folder: the guard cannot tell it from a project's folder of the same name.
+  it.each(["cat test/fixtures/opencode/auth.json", "cat src/opencode/service.json", "cat dotfiles/.config/opencode/opencode.json"])(
+    "are refused by name in a project's own folder too, as an accepted cost: %s",
+    (command) => {
+      expect(guardBash(command, "worker", context)).toMatch(/^Klyro sessions never read or copy credentials/);
+    },
+  );
+
+  it.each(["Read", "Write"])("are refused to the file tool %s", async (tool) => {
+    for (const path of ["~/.local/share/opencode/opencode.db", "/Users/me/.local/share/opencode/opencode.db"]) {
+      expect(guardFile(path, context), path).toMatch(/^Klyro sessions never read or copy credentials/);
+      const input = JSON.stringify({ tool_name: tool, tool_input: { file_path: path } });
+      expect(await runGuardHook("guard-file", { KLYRO_ROOT: "/w" }, input, "/s", "/c"), path).toMatch(/"permissionDecision":"deny"/);
+    }
+  });
+
+  it.each(["cat src/runtimes/opencode/credentials.ts", "cat test/fixtures/opencode/run-2.6.7.jsonl", "cat opencode.json", "cat .opencode/opencode.json", "ls .opencode/agents"])(
+    "leave a project's own files alone: %s",
+    (command) => {
+      for (const role of ROLES) expect(guardBash(command, role, context), role).toBeUndefined();
+    },
+  );
+});
+
 describe("the keychain folder and the credential tools", () => {
   const ROLES = ["worker", "manager", "triage"] as const;
 

@@ -14,6 +14,7 @@ export const PREVIEW_RUNTIME_KEYS: readonly string[] = PREVIEW_RUNTIME_PATH.map(
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
 export const SECRET_OWNER_ONLY = "Only the owner stores, lists and removes secrets, in a terminal; a Klyro session never does.";
+export const DRAFT_OWNER_ONLY = "Only the owner edits, approves, sends back, publishes or abandons a draft, in a terminal or on the web page; a Klyro session never does.";
 export const ENV_OWNER_ONLY = "Only the owner lists, makes, binds or removes environments, in a terminal; a Klyro session never does.";
 export const LINEAR_KEY_OWNER_ONLY = "Only the owner checks, sets or removes the Linear API key, in a terminal; a Klyro session never does.";
 export const LINEAR_CONNECT_OWNER_ONLY = "Only the owner lists the Linear teams, connects one or disconnects Linear, in a terminal; a Klyro session never does.";
