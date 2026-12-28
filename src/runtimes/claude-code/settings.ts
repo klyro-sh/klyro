@@ -198,9 +198,10 @@ export function renderClaudeSettings(policy: SecurityPolicy): Record<string, unk
   const sandbox = policy.sandbox;
   if (sandbox === null) return { permissions: { deny }, ...base };
   const { egressPort } = sandbox;
+  const hideSessionEnv = author || egressPort !== undefined;
   return {
     ...base,
-    permissions: { deny: author || egressPort !== undefined ? [...deny, SESSION_ENV_RULE] : deny, blockWritesOutsideWorkingDirectories: true },
+    permissions: { deny: hideSessionEnv ? [...deny, SESSION_ENV_RULE] : deny, blockWritesOutsideWorkingDirectories: true },
     sandbox: {
       enabled: true,
       failIfUnavailable: sandbox.failIfUnavailable,

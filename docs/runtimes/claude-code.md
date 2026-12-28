@@ -58,7 +58,7 @@ A `track-author` session, which Klyro cannot start yet, reads repositories nobod
 - The Bash sandbox is always on, with no extra folder, no host and no command outside it. `sessions.sandbox.writable` and `sessions.network.allow` add nothing.
 - `WebFetch`, `WebSearch` and `Monitor`, which can open a WebSocket, are denied.
 - So are `mcp__*`, which is every tool of every MCP server, and the built-in tools that reach one: `ListMcpResourcesTool`, `ReadMcpResourceTool`, `McpEvents` and `ReadMcpResourceDirTool`.
-- `gh`, the programs that print a stored sign-in, and every `klyro` command but `klyro recall` are denied. On macOS these patterns are all that keeps the Keychain from a command, since the sandbox does not cover it.
+- `gh`, the programs that print a stored sign-in, and every `klyro` command but `klyro recall` are denied, by patterns that another spelling, such as a path or `sh -c`, gets past; the sandbox still holds such a call. On macOS these patterns are all that keeps the Keychain from a command, since the sandbox does not cover it.
 - `~/.claude/session-env/**`, which holds the proxy tokens of workers, cannot be read.
 
 [SPEC.md "The author role"](../../SPEC.md#the-author-role) has the whole policy. Not tried on a real Claude Code yet: that an empty `allowedDomains` reaches no host, and that `mcp__*` takes the connectors away.
