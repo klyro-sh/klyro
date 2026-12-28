@@ -3,10 +3,8 @@
  * session role needs under this config, and why its runtime may not run it.
  */
 import type { KlyroConfig } from "../config.js";
-import { rolesText } from "./choices.js";
-import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability, type SecurityPolicy } from "./types.js";
-
-type Role = SecurityPolicy["role"];
+import { rolesText, type StartedRole } from "./choices.js";
+import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "./types.js";
 
 /**
  * The capabilities `role` needs that `runtime` lacks, in the order of
@@ -14,7 +12,7 @@ type Role = SecurityPolicy["role"];
  * sandbox setting is on; and then, for a worker, the OS sandbox too, unless
  * `whenUnavailable` is "guard-only".
  */
-export function missingCapabilities(role: Role, runtime: Pick<AgentRuntime, "capabilities">, config: KlyroConfig): RuntimeCapability[] {
+export function missingCapabilities(role: StartedRole, runtime: Pick<AgentRuntime, "capabilities">, config: KlyroConfig): RuntimeCapability[] {
   const { enabled, whenUnavailable } = config.sessions.sandbox;
   const needed = new Set<RuntimeCapability>(["pre-tool-hook"]);
   if (enabled) needed.add("file-deny-rules");
@@ -23,7 +21,7 @@ export function missingCapabilities(role: Role, runtime: Pick<AgentRuntime, "cap
 }
 
 /** Why a role does not start on a runtime that lacks `missing`. */
-export function capabilityRefusal(role: Role, runtime: Pick<AgentRuntime, "id">, missing: readonly RuntimeCapability[]): string {
+export function capabilityRefusal(role: StartedRole, runtime: Pick<AgentRuntime, "id">, missing: readonly RuntimeCapability[]): string {
   return `${role} cannot run on runtime ${runtime.id}: it lacks ${missing.join(", ")}`;
 }
 
@@ -38,7 +36,7 @@ type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "
  * it. Only the last is lifted by a setting made for it,
  * `sessions.worker.allowPreviewRuntime`.
  */
-export function roleRefusal(role: Role, runtime: GatedRuntime, config: KlyroConfig): string | undefined {
+export function roleRefusal(role: StartedRole, runtime: GatedRuntime, config: KlyroConfig): string | undefined {
   const missing = missingCapabilities(role, runtime, config);
   if (missing.length > 0) return capabilityRefusal(role, runtime, missing);
   const { sessionRoles } = runtime;

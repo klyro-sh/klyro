@@ -1,12 +1,13 @@
 import { fileURLToPath } from "node:url";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, clerkStateStore, enrollmentStore, findingStore, identityStore, linearKeyService, memoryStore, remoteKeyStore, serveRecordStore, settingsService, trackRegistry } from "../context.js";
+import { type ContextDeps, clerkStateStore, enrollmentStore, findingStore, identityStore, linearKeyService, memoryStore, remoteKeyStore, runtimeStatusDeps, serveRecordStore, settingsService, trackRegistry } from "../context.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import { FrictionLog } from "../friction.js";
 import { readJanitorState } from "../janitor/janitor.js";
 import { detectPlatform } from "../platform/index.js";
 import { createReadCache } from "../tracker/registry.js";
+import { runtimeStatuses } from "../runtimes/status.js";
 import { Tailscale } from "../remote/tailscale.js";
 import { AdminService } from "../web/admin.js";
 import type { WebViews } from "../web/views.js";
@@ -31,6 +32,7 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     configFile: deps.paths.configFile,
     stateDir: deps.paths.stateDir,
     health: (refresh) => views.checks(refresh),
+    runtimes: (current, force) => runtimeStatuses(runtimeStatusDeps(deps), current, { force }),
     actions: {
       "janitor-run": async () => (await janitorRun(deps, false)).lines,
       "janitor-dry-run": async () => (await janitorRun(deps, true)).lines,

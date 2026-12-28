@@ -2,6 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionRole } from "../../../../src/runtimes/choices";
 import type { RolesView, SettingsView } from "../../../../src/web/shared";
 import { type ConfigField, type ConfigView, configCommand } from "../../../../src/web/shared-admin";
 import { settingHelp } from "../../../../src/web/shared-settings-help";
@@ -22,13 +23,15 @@ const FOUR: Readonly<Record<string, Entry>> = {
   desk: { kind: "local-pi", local: { server: "openai-compatible", model: "tiny", baseUrl: ADDRESS } },
 };
 /** What names a runtime, by key; null names none. */
-const NAMES = ["sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime", "sessions.agentRuntimes.klyro-code-reviewer"];
+const NAMES = ["sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "sessions.track-author.runtime", "inbox.blindPickRuntime", "sessions.agentRuntimes.klyro-code-reviewer"];
 
 let entries: Record<string, Entry>;
 let names: Record<string, string | null>;
 let allowPreview: boolean;
 /** The id of a runtime that runs workers alone, if there is one. */
 let workerOnly: string | undefined;
+/** The id of a runtime without an OS sandbox, if there is one. */
+let unsandboxed: string | undefined;
 let passkey: boolean;
 let calls: Call[];
 let routes: Record<string, unknown>;
@@ -57,9 +60,9 @@ function settings(): SettingsView {
   const { settings: base } = SETTINGS_VIEW;
   const ids = ["claude-code", ...Object.keys(entries)];
   const sessionIds = ids.filter((id) => (entries[id]?.kind ?? "claude-code") === "claude-code");
-  const roleIds = { manager: sessionIds, worker: ids.filter((id) => sessionIds.includes(id) || id === workerOnly), triage: sessionIds };
-  const own = (role: "manager" | "worker" | "triage") => ({ ...base[role], runtime: names[`sessions.${role}.runtime`] ?? null });
-  const roles = { manager: own("manager"), worker: { ...base.worker, ...own("worker"), allowPreviewRuntime: allowPreview }, triage: own("triage") };
+  const roleIds = { manager: sessionIds, worker: ids.filter((id) => sessionIds.includes(id) || id === workerOnly), triage: sessionIds, "track-author": sessionIds.filter((id) => id !== unsandboxed) };
+  const own = (role: SessionRole) => ({ ...base[role], runtime: names[`sessions.${role}.runtime`] ?? null });
+  const roles = { manager: own("manager"), worker: { ...base.worker, ...own("worker"), allowPreviewRuntime: allowPreview }, triage: own("triage"), "track-author": own("track-author") };
   return { ...SETTINGS_VIEW, settings: { ...base, ...roles, runtimes: { ids, sessionIds, roleIds, helperIds: ids, default: names.defaultRuntime ?? "claude-code", blindPick: names["inbox.blindPickRuntime"] ?? null } } };
 }
 const roles = (): RolesView => ({ passkey, maxAdditions: 100, roles: helperRoles() });
@@ -85,6 +88,7 @@ beforeEach(() => {
   entries = { ...FOUR };
   names = { defaultRuntime: "claude-code", ...Object.fromEntries(NAMES.map((key) => [key, null])) };
   workerOnly = undefined;
+  unsandboxed = undefined;
   allowPreview = false;
   model = null;
   passkey = true;
@@ -313,7 +317,7 @@ describe("the form that adds a runtime", () => {
     await click(addButton());
     const asked = String(confirm.mock.calls[0]?.[0]);
     expect(confirm).toHaveBeenCalledTimes(1);
-    for (const text of [`the program ${program} as you`, "new-one", "Nothing uses it until a role, a helper agent, the default runtime or the blind pick names it"]) expect(asked).toContain(text);
+    for (const text of [`the program ${program} as you`, "runs it at once to check it", "new-one", "Nothing uses it until a role, a helper agent, the default runtime or the blind pick names it"]) expect(asked).toContain(text);
     expect(asked.includes("klyro local-ask")).toBe(kind === "local-pi");
     expect(bodies()).toEqual([]);
     expect(formField("id").value).toBe("new-one");
@@ -494,7 +498,7 @@ describe("a session role's runtime", () => {
     workerOnly = "cx";
     await open("/settings?section=roles");
     expect(options("Worker runtime")).toEqual(["", "claude-code", "second", "cx"]);
-    for (const label of ["Manager runtime", "Triage runtime"]) expect(options(label)).toEqual(["", "claude-code", "second"]);
+    for (const label of ["Manager runtime", "Triage runtime", "Track author runtime"]) expect(options(label)).toEqual(["", "claude-code", "second"]);
     expect(options("Default runtime")).toEqual(["claude-code", "second"]);
   });
 
@@ -506,6 +510,23 @@ describe("a session role's runtime", () => {
     expect(chosen(input("sessions.manager.runtime"))).toBe("cx");
     expect(saveOf("sessions.manager.runtime")).toBeNull();
     expect(bodies()).toEqual([]);
+  });
+
+  it("shows a track author's saved one that has no sandbox, and offers it no more, while the default row stays as it is", async () => {
+    unsandboxed = "second";
+    names["sessions.track-author.runtime"] = "second";
+    await open("/settings?section=roles");
+    expect(labels("Track author runtime")).toEqual(["Default (claude-code)", "second (cannot run track-author sessions)", "claude-code"]);
+    expect(options("Default runtime")).toEqual(["claude-code", "second"]);
+  });
+
+  it("signs and posts a change of the track author's", async () => {
+    const key = "sessions.track-author.runtime";
+    await open("/settings?section=roles");
+    type(input(key), "second");
+    await press(key);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
+    expect(bodies()).toEqual(once(key, "second"));
   });
 });
 

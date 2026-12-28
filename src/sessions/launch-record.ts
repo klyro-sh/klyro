@@ -2,10 +2,11 @@ import { join, sep } from "node:path";
 import { z } from "zod";
 import type { Runner } from "../exec.js";
 import { parseTicketRef, ticketPathSegments } from "../refs.js";
+import { STARTED_ROLES } from "../runtimes/choices.js";
 import { type AgentRuntime, DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
 import { Workspaces } from "./git.js";
-import { ROLES, type SessionRecord } from "./registry.js";
+import type { SessionRecord } from "./registry.js";
 import { settingsFile } from "./sandbox.js";
 import { SessionService } from "./service.js";
 
@@ -116,7 +117,7 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
   const { name } = parsed;
   // 4. The role.
   const { role } = registryRecord;
-  if (!(ROLES as readonly string[]).includes(role)) return mismatch;
+  if (!(STARTED_ROLES as readonly string[]).includes(role)) return mismatch;
   // 5. The name Klyro derives for the role and ref, and 6. the folder.
   let cwd: string;
   if (role === "triage") {

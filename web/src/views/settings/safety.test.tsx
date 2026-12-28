@@ -36,7 +36,8 @@ const settingsView: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null }, allowPreviewRuntime: false },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null },
+    "track-author": { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"], "track-author": ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [],
   log: [],
@@ -70,6 +71,7 @@ beforeEach(() => {
     "GET /api/settings": settingsView,
     "GET /api/admin/remote": remoteView(true),
     "GET /api/admin/config": configView(),
+    "GET /api/admin/runtimes": { runtimes: [] },
     "POST /api/admin/sign": { challenge: "abc" },
     "POST /api/admin/config": ({ key, value }: { key: string; value: string }) => {
       values[key] = asJson(value);

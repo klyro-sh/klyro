@@ -970,8 +970,8 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
 
 /**
  * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, must not
- * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, each
- * Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, "Check
+ * again", each Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function runtimeFormProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -988,7 +988,7 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
         ["page-scroll", await page.evaluate(pageScroll)],
         ["escapes", await page.evaluate(escapes)],
       ];
-      for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
+      for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-runtimes-head button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
       await page.evaluate(axeCore.source);
       found.push(["axe", await page.evaluate(axeCheck)]);
       // A form the page does not take as filled in would hide its command, the longest text here.
@@ -1328,7 +1328,7 @@ const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
         for (const details of document.querySelectorAll<HTMLDetailsElement>(".settings-body > div:not([hidden]) details")) details.open = true;
       }),
   },
-  "/settings?section=safety": { holds: [".setting-row", ".setting-note", "form.setting-form"] },
+  "/settings?section=safety": { holds: [".setting-row", ".setting-note", "form.setting-form", ".setting-runtime-status"] },
   "/settings?section=access": { holds: [".setting-row"] },
   "/settings?section=history": { holds: [".setting-history"] },
 };

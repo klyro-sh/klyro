@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
-import { DEFAULT_RUNTIME_ID, rolesText, SESSION_ROLES, type SessionRole } from "../../../src/runtimes/choices";
+import { DEFAULT_RUNTIME_ID, rolesText, SESSION_ROLES, type SessionRole, STARTED_ROLES } from "../../../src/runtimes/choices";
 import { BLIND_PICK, roleHelp, roleHelpParts } from "../../../src/web/shared-role-help";
 import { effectivePrompt, roleCommand, sentValue, unsetModel } from "../../../src/web/shared";
 import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
@@ -73,7 +73,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
     }
   };
 
-  const sessionValues = { manager: settings.manager, worker: settings.worker, triage: settings.triage } as const;
+  const sessionValues = { manager: settings.manager, worker: settings.worker, triage: settings.triage, "track-author": settings["track-author"] } as const;
   const { runtimes } = settings;
   const blindPickModel = config.view?.fields?.find((f) => f.key === "inbox.blindPickModel");
   const byName = new Map((view?.roles ?? []).map((r) => [r.name, r]));
@@ -94,7 +94,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
           <DefaultRuntimeRow saved={runtimes.default} ids={runtimes.sessionIds} roleIds={runtimes.roleIds} save={(key, value) => changeRuntime(key, value, view.passkey)} />
         </div>
       )}
-      {(["manager", "worker", "triage"] as const).map((name) => {
+      {SESSION_ROLES.map((name) => {
         const role = byName.get(name);
         return (
           <details className="setting-role" key={name}>
@@ -244,14 +244,14 @@ function PreviewRow({ saved, save }: { saved: boolean; save: (key: string, value
 }
 
 /**
- * The runtime of every role that names none. It offers only runtimes that run all three session roles. The config also
+ * The runtime of every role that names none. It offers only runtimes that run every session role Klyro can start. The config also
  * takes one that runs some or none: such a saved value is shown with what is wrong with it, and stays until the owner picks another.
  */
 function DefaultRuntimeRow({ saved, ids, roleIds, save }: { saved: string; ids: readonly string[]; roleIds: WebSettings["runtimes"]["roleIds"]; save: (key: string, value: string) => Promise<Result> }) {
   const setting = "defaultRuntime";
   const staysOnMac = useStaysOnMac();
   const runs = ids.includes(saved);
-  const some = rolesText(SESSION_ROLES.filter((role) => roleIds[role].includes(saved)));
+  const some = rolesText(STARTED_ROLES.filter((role) => roleIds[role].includes(saved)));
   const [what, blocked] = some === "" ? ["runs no sessions", "no session can"] : [`runs only ${some} sessions`, "the other roles cannot"];
   const note = runs ? undefined : `${saved} ${what}, so ${blocked} start on it. Pick another runtime.`;
   if (staysOnMac(setting)) return <MacSettingRow setting={setting} value={saved} changed={saved !== DEFAULT_RUNTIME_ID} note={note} />;
