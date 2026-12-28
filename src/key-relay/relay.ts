@@ -7,8 +7,9 @@ import { type After, realAfter } from "../clock.js";
 import { isSecretValue } from "../secret-store/store.js";
 import { failureOf, KeyFilter } from "./answers.js";
 import { parseBody, readBody, Refused } from "./body.js";
+import { Exchange, type Tally } from "./exchange.js";
 import { listen, type RelayAddress } from "./listen.js";
-import { errorType, PROVIDERS, type RelayProvider } from "./providers.js";
+import { PROVIDERS, type RelayProvider } from "./providers.js";
 
 /**
  * The key relay (SPEC.md "The key relay"): it serves one run of a program in a
@@ -93,7 +94,7 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
   // Of its own and with these settings, since variables of the environment change Node's defaults.
   const agent = new Agent({ keepAlive: false, rejectUnauthorized: true });
 
-  const counts = { requests: 0, refused: 0, failed: 0 };
+  const counts: Tally = { requests: 0, refused: 0, failed: 0 };
   let open = 0;
   let totalBytes = 0;
 
@@ -134,50 +135,20 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
 
   /** Serves one request with the right token, from its head until its answer has ended. */
   const serve = async (request: IncomingMessage, response: ServerResponse, target: string): Promise<void> => {
-    let upstream: ClientRequest | undefined;
-    let sent = false;
-    let over = false;
-
-    const answer = (status: number, body: string, headers: Record<string, string> = {}): void => {
-      over = true;
-      counts[sent ? "failed" : "refused"]++;
-      upstream?.destroy();
-      response.writeHead(status, { "content-type": "application/json", ...headers, "content-length": Buffer.byteLength(body), connection: "close" });
-      response.end(body);
-    };
-    const own = (status: number, message: string, headers: Record<string, string> = {}): void =>
-      answer(status, JSON.stringify(provider.error(errorType(status), message)), { ...headers, "content-type": "application/json" });
-    /** Counts an answer that did not end whole, and ends the request to the provider. */
-    const stop = (): void => {
-      if (!over && sent && !response.writableFinished) counts.failed++;
-      over = true;
-      upstream?.destroy();
-    };
-    /** Ends the request with the relay's own answer, or by a cut once an answer has begun. */
-    const end = (error: unknown): void => {
-      if (response.headersSent) {
-        // Counted now and not at the response's close, which can come after the program has seen the cut.
-        stop();
-        response.destroy();
-      } else if (over || response.destroyed) return;
-      else if (error instanceof Refused) own(error.status, error.message);
-      else if (sent) own(502, "The key relay got no complete answer from the provider");
-      else own(400, "The key relay could not read the request");
-    };
-
+    const exchange = new Exchange(response, provider, counts);
     counts.requests++;
     open++;
-    const cancel = after(limits.requestMs, () => end(new Refused(504, "The key relay ended the request: its time is over")));
+    const cancel = after(limits.requestMs, () => exchange.end(new Refused(504, "The key relay ended the request: its time is over")));
     response.once("close", () => {
       open--;
       cancel();
-      stop();
+      exchange.closed();
     });
 
     try {
       checkHead(request, target);
       const { body, stream } = checkedBody(await readBody(request, limits.bodyBytes, takeBytes));
-      if (over || secret === undefined) return;
+      if (exchange.over || secret === undefined) return;
       const { key, filter } = secret;
       const headers = {
         host: provider.host,
@@ -187,27 +158,21 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
         "accept-encoding": "identity",
         ...provider.headers(key, request.headers),
       };
-      const reply = await new Promise<IncomingMessage>((resolve, reject) => {
-        sent = true;
-        upstream = send({ method: "POST", host: provider.host, port: 443, path: provider.path, headers, agent, rejectUnauthorized: true });
-        upstream.on("response", resolve);
-        upstream.on("error", reject);
-        upstream.on("close", () => reject(new Error("the provider closed the connection")));
-        upstream.end(body);
-      });
+      const ask = (): ClientRequest => send({ method: "POST", host: provider.host, port: 443, path: provider.path, headers, agent, rejectUnauthorized: true });
+      const reply = await exchange.send(ask, body);
       reply.on("error", () => {});
       const failure = await failureOf(reply, filter);
-      if (over) return;
+      if (exchange.over) return;
       if (failure === undefined) {
         response.writeHead(reply.statusCode!, { ...filter.headers(reply.headers), connection: "close" });
         response.flushHeaders();
-        // Not a pipeline: when the provider breaks off, that would cut the program before `end` has counted it.
+        // Not a pipeline: when the provider breaks off, that would cut the program before `exchange.end` has counted it.
         reply.pipe(response);
         await finished(reply);
-      } else if (failure.body === undefined) own(failure.status, "The provider's answer is not one that the key relay passes on", failure.headers);
-      else answer(failure.status, failure.body, failure.headers);
+      } else if (failure.body === undefined) exchange.answerOwn(failure.status, "The provider's answer is not one that the key relay passes on", failure.headers);
+      else exchange.answer(failure.status, failure.body, failure.headers);
     } catch (error) {
-      end(error);
+      exchange.end(error);
     }
   };
 
