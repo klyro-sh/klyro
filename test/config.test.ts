@@ -2,7 +2,6 @@ import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { triageMergeRulesReader } from "../src/config.js";
 import {
   ASK_FIRST_GATES,
   ConfigError,
@@ -16,6 +15,7 @@ import {
   readUpdateChannel,
   saveConfig,
   setConfigValue,
+  triageMergeRulesReader,
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configFields } from "../src/web/admin.js";
