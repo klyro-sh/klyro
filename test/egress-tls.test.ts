@@ -835,18 +835,26 @@ describe("the host's answer", () => {
     expect(instance.uses).toHaveLength(1);
   });
 
-  // Between one buffer's worth and several, so that the end of the answer waits in the instance while the host closes.
-  it.each([50, 100, 150, 200, 300, 400, 600, 800])("of %i kB comes back whole to a client that reads it after the host closed", async (size) => {
-    const host = await httpsHost((_request, response) => response.end("x".repeat(size * 1000)));
+  // More than the buffers on the way to the client hold, so that the host is done while the end still waits in the instance.
+  it("comes back whole to a client that reads it slower than the host sends it", async () => {
+    const size = 12_000_000;
+    const host = await httpsHost((_request, response) => response.end("x".repeat(size)));
     const instance = await start(host.port);
     const client = await inside(instance);
+    const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
     client.socket.pause();
     client.socket.write(head(instance, "GET /"));
-    await vi.waitFor(() => expect(host.requests).toHaveLength(1));
-    // A host with more than the buffers on the way hold cannot close before the client reads.
-    await Promise.race([once(host.raws[0]!, "close"), new Promise((resolve) => setTimeout(resolve, 200))]);
+    const closed = new Promise((resolve) => client.socket.once("close", resolve));
+    while (bodyOf(client.received).length < size && !client.socket.destroyed) {
+      const more = Promise.race([new Promise((resolve) => client.socket.once("data", resolve)), closed]);
+      client.socket.resume();
+      await more;
+      client.socket.pause();
+      // Time for the host's close to arrive.
+      for (let i = 0; i < 50; i++) await turn();
+    }
     client.socket.resume();
-    await vi.waitFor(() => expect(bodyOf(client.received).length).toBe(size * 1000), { timeout: 5000 });
+    expect(bodyOf(client.received).length).toBe(size);
     expect([client.error, client.socket.destroyed]).toEqual([undefined, false]);
     await vi.waitFor(() => expect(instance.uses).toMatchObject([{ status: 200 }]));
   });

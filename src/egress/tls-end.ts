@@ -47,7 +47,7 @@ export interface EgressSecrets {
 }
 
 export interface TlsEndLimits {
-  /** From the answer to a CONNECT to the end of the client's TLS handshake. */
+  /** From the answer to a CONNECT to the end of the client's TLS handshake; and as long before that answer, to make the certificate for it. */
   readonly handshakeMs: number;
   /** From the end of the handshake, or of the last answer, to the next whole request head. */
   readonly nextRequestMs: number;

@@ -35,6 +35,7 @@ const DEFAULT_LIMITS = {
   /** Each connection to a target; for a host whose TLS the instance ends, this includes the TLS handshake. */
   dialMs: 30_000,
   /** The next three are only for a host whose TLS the instance ends (tls-end.ts). */
+  /** The client's TLS handshake, and on its own before it, making the certificate for it. */
   handshakeMs: 10_000,
   nextRequestMs: 60_000,
   secretMs: 10_000,
