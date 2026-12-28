@@ -62,6 +62,8 @@ import { LockTimeoutError, withLock } from "../lock.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { keptTicketTitles } from "../tracks/service.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
+import { type CheckRuntimes, RuntimeChecks } from "./runtime-checks.js";
+import type { RuntimesView } from "./shared-runtime-status.js";
 import { findingRelated, refKey, titleText } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
@@ -73,6 +75,8 @@ export interface AdminDeps {
   readonly stateDir: string;
   /** The doctor's checks, kept for a few minutes unless `refresh`. */
   readonly health: (refresh: boolean) => Promise<readonly HealthCheck[]>;
+  /** The status of every configured runtime, as `klyro runtime list` reads it. */
+  readonly runtimes: CheckRuntimes;
   /** What each in-process action runs: the same function its `klyro` command calls. */
   readonly actions: Readonly<Record<InProcessAction, () => Promise<readonly string[]>>>;
   /**
@@ -151,7 +155,15 @@ const SCORECARD_MAX = 200_000;
  * before it calls a method that needs one.
  */
 export class AdminService {
+  private readonly runtimeChecks = new RuntimeChecks((config, force) => this.deps.runtimes(config, force));
+
   constructor(private readonly deps: AdminDeps) {}
+
+  /** Every configured runtime's status; reads share a check in flight. `refresh` asks each program again. */
+  async runtimes(refresh: boolean): Promise<RuntimesView> {
+    const { config } = await loadConfig(this.deps.configFile);
+    return { runtimes: await this.runtimeChecks.read(config, refresh) };
+  }
 
   async health(refresh: boolean): Promise<HealthView> {
     const checks = await this.deps.health(refresh);

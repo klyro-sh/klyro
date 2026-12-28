@@ -7,9 +7,10 @@ import type { KlyroPaths } from "../paths.js";
 import { safeText } from "../text.js";
 import { roleRefusal } from "./capabilities.js";
 import { STARTED_ROLES } from "./choices.js";
-import { type AgentRuntime, type KnownRuntime, requirementText, resolveRuntime, roleRuntime, type RuntimeKind, type RuntimeProbe, runtimesInUse, type RuntimeVerdict, runtimeVerdict, versionText } from "./index.js";
+import { type AgentRuntime, type KnownRuntime, requirementText, resolveRuntime, roleRuntime, type RuntimeProbe, runtimesInUse, runtimeVerdict, versionText } from "./index.js";
 import { type ProbeDeps, probeRuntimes } from "./probes.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./session-needs.js";
+import { type RuntimeStatus, SIGN_IN_WORDS, type SignInState } from "./status-row.js";
 
 /** What Klyro says of a runtime whose probe threw. The error may quote the program, so its text is never shown. */
 export const COULD_NOT_CHECK = "Klyro could not check it";
@@ -55,32 +56,6 @@ export function probeText(runtime: KnownRuntime, read: RuntimeProbe, needs: Sess
 /** Why each session role Klyro can start that names the runtime may not run on it. */
 export const roleRefusals = (config: KlyroConfig, runtime: KnownRuntime): string[] =>
   STARTED_ROLES.filter((role) => roleRuntime(config, role) === runtime.id).flatMap((role) => roleRefusal(role, runtime, config) ?? []);
-
-/** A probe's verdict; `failed` when the probe threw; `unusable` when the verdict is `ok` but something that uses the runtime cannot. */
-export type RuntimeState = RuntimeVerdict["kind"] | "failed" | "unusable";
-
-/** Whether a sign-in is there; `none` for a runtime that has no sign-in. */
-export type SignInState = "yes" | "no" | "unknown" | "none";
-
-export interface RuntimeStatus {
-  readonly id: string;
-  readonly kind: RuntimeKind;
-  readonly displayName: string;
-  /** The program Klyro runs, as the config names it. */
-  readonly program: string;
-  readonly version: string | null;
-  /** A role, the blind pick or a bound helper agent uses it. */
-  readonly used: boolean;
-  readonly state: RuntimeState;
-  /** Safe to print, on one line. Without `installHint`. */
-  readonly sentence: string;
-  /** Where to get the program; only when it is missing. */
-  readonly installHint?: string;
-  /** Its own sign-in, as the program answers. */
-  readonly signIn: SignInState;
-  /** Only on a runtime whose sessions have a sign-in of their own: that one, and whether a session role runs there. */
-  readonly sessions?: { readonly signIn: SignInState; readonly used: boolean };
-}
 
 export interface StatusDeps extends ProbeDeps {
   readonly paths: Pick<KlyroPaths, "cacheDir" | "stateDir">;
@@ -137,8 +112,6 @@ async function statusOf(config: KlyroConfig, runtime: KnownRuntime, probe: Runti
     ...(sessionSignIn === undefined ? {} : { sessions: { signIn: signInState(sessionSignIn.signedIn), used: needs.sessionCheck } }),
   };
 }
-
-const SIGN_IN_WORDS: Readonly<Record<SignInState, string>> = { yes: "signed in", no: "not signed in", unknown: "could not tell", none: "none" };
 
 /** A row as one line of the terminal, safe to print. */
 export function statusLine(row: RuntimeStatus): string {
