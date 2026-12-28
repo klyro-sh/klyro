@@ -107,7 +107,8 @@ export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRu
     const asked = decisions.flatMap(({ posted }) => (posted.ticket === undefined ? [] : [parseTicketRef(posted.ticket)]));
     const read: Array<{ readonly ref: TicketRef; readonly due: boolean }> = [];
     for (const ref of failures) {
-      const inHands = (await isInHands(deps, tracks, run.viewer, ref)) || asked.some((ticket) => sameTicket(ticket, ref));
+      // The decisions are on this machine, so GitHub is asked only when none names the issue.
+      const inHands = asked.some((ticket) => sameTicket(ticket, ref)) || (await isInHands(deps, tracks, run.viewer, ref));
       if (inHands === "closed") continue;
       read.push({ ref, due: !inHands && !hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) });
     }

@@ -210,6 +210,15 @@ describe("nothing is given, and no item is there, for", () => {
     expect(w.calls).toContain(LIST);
   });
 
+  it("one an open decision names, without asking GitHub more than the list", async () => {
+    const w = await world();
+    await w.store.post(sampleDecision({ ticket: ISSUE }));
+    await w.go(0);
+    // The list is the last request: before it comes only the one for the owner's login and the rate limit.
+    expect(w.calls).toEqual(["", LIST]);
+    expect(w.told()).toEqual([]);
+  });
+
   it("an issue of another author that the list's answer holds", async () => {
     const w = await world({ issue: { author: "mallory" } });
     w.hook.before = (op) => (op === LIST ? Response.json([{ number: 5, title: "CI failed on main: x", body: "", user: { login: "mallory" }, created_at: "2026-12-10T10:00:00Z", html_url: "https://github.com/o/K/issues/5" }]) : undefined);
