@@ -28,6 +28,7 @@ const A = "a".repeat(40);
 const B = "b".repeat(40);
 const TITLE = "Pull o/k#7";
 const READ_ERROR = "Klyro could not read which pull requests the triage opened.";
+const STANDING_ERROR = "Klyro could not read where these pull requests stand.";
 
 async function world(options: { readonly pull?: Partial<FakePull>; readonly track?: boolean } = {}) {
   const gh = new FakeGitHub();
@@ -390,25 +391,34 @@ describe("GET /now", () => {
     expect(JSON.stringify(now)).not.toContain("Secret");
   });
 
-  it.each([["is missing", undefined], ["does not parse", "{"]])("names every recorded one, those that need the owner first, when triage-standing.json %s", async (_, text) => {
+  it.each<[string, (w: World) => Promise<unknown>, boolean]>([
+    ["is missing", async () => {}, false],
+    ["does not parse", (w) => writeFile(w.file, "{"), true],
+    ["cannot be read", (w) => mkdir(w.file), true],
+  ])("names every recorded one without title and standing, those that need the owner first, when triage-standing.json %s", async (_, breaks, broken) => {
     const w = await world();
     await w.record(PR, "o/k#8", "o/k#9");
-    if (text !== undefined) await writeFile(w.file, text);
+    await breaks(w);
     await w.store.post(sampleTriageDecision({ id: "merge-triage-9-x", track: "o/k#9", pr: "o/k#9" }) as never);
-    expect((await w.now()).triage).toEqual({ pulls: [{ ref: "o/k#9", url: url(9), needsYou: true }, { ref: PR, url: url(7) }, { ref: "o/k#8", url: url(8) }] });
+    expect((await w.now()).triage).toEqual({
+      pulls: [{ ref: "o/k#9", url: url(9), needsYou: true }, { ref: PR, url: url(7) }, { ref: "o/k#8", url: url(8) }],
+      ...(broken ? { standingError: STANDING_ERROR } : {}),
+    });
   });
 
-  it("names every recorded one without title and standing, and no error, when triage-standing.json cannot be read", async () => {
+  it("says no more that it cannot read where they stand once a clerk run wrote the file afresh", async () => {
     const w = await world();
-    await w.record(PR, "o/k#8");
-    await mkdir(w.file);
-    await expect(readFile(w.file)).rejects.toThrow("EISDIR");
-    expect((await w.now()).triage).toEqual({ pulls: [{ ref: PR, url: url(7) }, { ref: "o/k#8", url: url(8) }] });
+    await writeFile(w.file, "{");
+    expect((await w.now()).triage?.standingError).toBe(STANDING_ERROR);
+    await w.run();
+    expect((await w.now()).triage).toEqual({ pulls: [{ ref: PR, url: url(7), title: TITLE, standing: "ready" }] });
   });
 
   it("says that the triage's record cannot be read, and answers everything else", async () => {
     const w = await world({ track: true });
     await writeFile(w.at("triage-changes.json"), "{");
+    // Alone, also with both files broken.
+    await writeFile(w.file, "{");
     const now = await w.now();
     expect(now.triage).toEqual({ pulls: [], error: READ_ERROR });
     expect(now.tracks.map((t) => t.ref)).toEqual(["o/k#1"]);

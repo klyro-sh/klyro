@@ -34,7 +34,12 @@ function triageStandingFile(stateDir: string): string {
   return join(stateDir, "triage-standing.json");
 }
 
-/** The entries, and whether the file is there but holds no record: then it counts as an empty one. */
+/** The entries, and whether the file is there but cannot be read or does not parse: then it counts as an empty one. A missing file is not broken. */
+export interface TriageStandingsRead {
+  readonly entries: readonly TriageStandingEntry[];
+  readonly broken: boolean;
+}
+
 async function load(stateDir: string): Promise<{ readonly entries: TriageStandingEntry[]; readonly broken: boolean }> {
   try {
     const parsed = fileSchema.safeParse(JSON.parse(await readFile(triageStandingFile(stateDir), "utf8")));
@@ -46,11 +51,11 @@ async function load(stateDir: string): Promise<{ readonly entries: TriageStandin
 
 /**
  * What the clerk last saw of each pull request of the triage. It never fails: a
- * file that cannot be read counts as empty, since the clerk's next run writes
- * it afresh, and notes when it cannot.
+ * broken file gives no entries and says so, for the Board to show, until the
+ * clerk's next run writes it afresh. When that write fails, the run notes it.
  */
-export async function readTriageStandings(stateDir: string): Promise<readonly TriageStandingEntry[]> {
-  return (await load(stateDir)).entries;
+export async function readTriageStandings(stateDir: string): Promise<TriageStandingsRead> {
+  return load(stateDir);
 }
 
 /** What a read of a pull request's origin showed, with what the owner's answers say about that head. */

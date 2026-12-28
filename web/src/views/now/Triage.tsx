@@ -23,7 +23,10 @@ const WORDS: Readonly<Record<TriageStandingName, string>> = {
 };
 
 /** A server newer than the page can send a standing it does not know. */
-const wordsOf = (standing: string | undefined): string => (standing !== undefined && Object.hasOwn(WORDS, standing) ? WORDS[standing as TriageStandingName] : "Not checked yet");
+const wordsOf = (standing: string | undefined, unread: boolean): string => {
+  if (standing !== undefined && Object.hasOwn(WORDS, standing)) return WORDS[standing as TriageStandingName];
+  return unread ? "Not known" : "Not checked yet";
+};
 
 /** The triage's pull requests on a wide window: a block of their own under the tracks'. */
 export function TriageBlock({ triage }: TriageProps) {
@@ -33,7 +36,7 @@ export function TriageBlock({ triage }: TriageProps) {
     <article className="now-board track-block" aria-labelledby={id}>
       <header className="now-track">
         <h2 id={id}>{NAME}</h2>
-        <p className="muted">{ABOUT}</p>
+        <About triage={triage} />
       </header>
       <div className="now-stages now-triage">
         <Pulls triage={triage} />
@@ -52,26 +55,36 @@ export function TriageGroup({ triage }: TriageProps) {
         {NAME}
         {triage.error === undefined && <> <span className="now-number">{triage.pulls.length}</span></>}
       </h2>
-      <p className="muted">{ABOUT}</p>
+      <About triage={triage} />
       <Pulls triage={triage} />
     </section>
   );
 }
 
+/** What the block is, and that nothing is known of where its pull requests stand while that cannot be read. */
+function About({ triage }: { readonly triage: NonNullable<NowView["triage"]> }) {
+  return (
+    <>
+      <p className="muted">{ABOUT}</p>
+      {triage.standingError !== undefined && <p>{triage.standingError}</p>}
+    </>
+  );
+}
+
 function Pulls({ triage }: { readonly triage: NonNullable<NowView["triage"]> }): ReactNode {
   if (triage.error !== undefined) return <ErrorState title="Could not list the pull requests" message={triage.error} />;
-  return triage.pulls.map((pull) => <Pull key={pull.ref} pull={pull} />);
+  return triage.pulls.map((pull) => <Pull key={pull.ref} pull={pull} unread={triage.standingError !== undefined} />);
 }
 
 /** A pull request's card: its title and where it stands, a link to it on GitHub. */
-function Pull({ pull }: { readonly pull: TriagePull }) {
+function Pull({ pull, unread }: { readonly pull: TriagePull; readonly unread: boolean }) {
   const needs = pull.needsYou === true;
   return (
     <a className={needs ? "now-ticket now-ticket-needs" : "now-ticket"} href={pull.url} title={pull.ref} target="_blank" rel="noreferrer">
       <span className="now-ticket-title">{pull.title ?? pull.ref}</span>{" "}
       <span className="now-ticket-state">
         {needs && "Needs you: "}
-        {wordsOf(pull.standing)}
+        {wordsOf(pull.standing, unread)}
       </span>
     </a>
   );

@@ -159,7 +159,11 @@ export const nowSchema = z
       .optional()
       .describe("How often the runner and the clerk run by themselves; absent when the config could not be read"),
     triage: z
-      .strictObject({ pulls: z.array(triagePull), error: z.string().optional() })
+      .strictObject({
+        pulls: z.array(triagePull),
+        error: z.string().optional().describe("The triage's record cannot be read; pulls is then empty"),
+        standingError: z.string().optional().describe("Where they stand cannot be read; pulls is complete, without title and standing. Never with error"),
+      })
       .optional()
       .describe("The pull requests the daily triage opened, those that need the owner first; absent when there is none"),
   })

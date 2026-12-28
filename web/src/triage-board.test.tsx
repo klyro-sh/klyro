@@ -112,6 +112,17 @@ describe.each([["wide", false], ["on a phone", true]] as const)("the triage's pu
     expect(within(part(phone)!).queryAllByRole("link")).toEqual([]);
   });
 
+  it("stay, with their refs, when where they stand cannot be read, and the block says so once", async () => {
+    const sentence = "Klyro could not read where these pull requests stand.";
+    const bare = (n: number): TriagePull => ({ ref: `o/k#${n}`, url: `https://github.com/o/k/pull/${n}` });
+    await show(view([track(1)], { pulls: [{ ...bare(7), needsYou: true }, bare(8)], standingError: sentence }));
+    expect(screen.getAllByText(sentence)).toHaveLength(1);
+    expect(within(part(phone)!).getByText(ABOUT).nextElementSibling?.textContent).toBe(sentence);
+    expect(within(part(phone)!).queryByRole("alert")).toBeNull();
+    expect(within(part(phone)!).getByRole("heading", { level: 2 }).textContent).toBe(phone ? "Triage 2" : "Triage");
+    expect(links(phone).map((a) => [a.querySelector(".now-ticket-title")?.textContent, state(a)])).toEqual([["o/k#7", "Needs you: Not known"], ["o/k#8", "Not known"]]);
+  });
+
   it("show under the sentence that says there is no track", async () => {
     await show(view([], { pulls: [pull(7)] }));
     expect(follows(screen.getByText(NO_TRACKS), part(phone)!)).toBe(true);

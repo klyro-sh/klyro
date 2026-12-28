@@ -7598,6 +7598,11 @@
                 }
               },
               "error": {
+                "description": "The triage's record cannot be read; pulls is then empty",
+                "type": "string"
+              },
+              "standingError": {
+                "description": "Where they stand cannot be read; pulls is complete, without title and standing. Never with error",
                 "type": "string"
               }
             },

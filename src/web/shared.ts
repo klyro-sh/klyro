@@ -243,7 +243,13 @@ export interface NowView {
   /** How often the runner and the clerk run by themselves, in minutes; absent when the config could not be read. */
   readonly jobs?: { readonly runnerMinutes: number; readonly clerkMinutes: number };
   /** The triage's pull requests, those that need the owner first; absent when there is none and nothing went wrong. */
-  readonly triage?: { readonly pulls: readonly TriagePull[]; readonly error?: string };
+  readonly triage?: {
+    readonly pulls: readonly TriagePull[];
+    /** The triage's record cannot be read: then there are no pulls. */
+    readonly error?: string;
+    /** The record of where they stand is there but cannot be read: the pulls are complete, without title and standing. Never with `error`. */
+    readonly standingError?: string;
+  };
 }
 
 export interface ShippedItem {

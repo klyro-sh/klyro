@@ -24,7 +24,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
-import type { TriageStandingEntry } from "../triage-standing.js";
+import type { TriageStandingsRead } from "../triage-standing.js";
 import { TRIAGE_STUCK } from "../triage-trouble.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
@@ -118,7 +118,7 @@ export interface WebViewDeps {
   /** The pull requests on the triage's record (triage-changes.json), oldest first. */
   readonly triagePulls?: () => Promise<readonly ChangeRef[]>;
   /** What the clerk last saw of each of them (triage-standing.json). */
-  readonly triageStandings?: () => Promise<readonly TriageStandingEntry[]>;
+  readonly triageStandings?: () => Promise<TriageStandingsRead>;
   /** What GitHub knows about a merged PR and its ticket, read or kept, when the owner opens a shipped item. */
   readonly shippedDetail?: (pr: ChangeRef, ticket: TicketRef | undefined) => Promise<ShippedGitHub>;
 }
@@ -353,13 +353,13 @@ export class WebViews {
       return { pulls: [], error: "Klyro could not read which pull requests the triage opened." };
     }
     if (recorded.length === 0) return undefined;
-    const standings = (await this.deps.triageStandings?.()) ?? [];
+    const { entries, broken } = (await this.deps.triageStandings?.()) ?? { entries: [], broken: false };
     const asking = [
       ...waiting.filter((d) => isTriageQuestion(d) && isAnyClerkMergeQuestion(d)).map((d) => d.posted.pr ?? d.posted.track),
       ...raised.filter((e) => e.session === CLERK_SESSION && e.state === TRIAGE_STUCK).map((e) => e.track),
     ].flatMap((pr) => changeOf(pr) ?? []);
     const pulls = recorded.map((change): TriagePull => {
-      const seen = standings.find((entry) => sameChange(parseChangeRef(entry.change), change));
+      const seen = entries.find((entry) => sameChange(parseChangeRef(entry.change), change));
       return {
         ref: formatChangeRef(change),
         url: changeUrl(change),
@@ -368,7 +368,10 @@ export class WebViews {
         ...(asking.some((pr) => sameChange(pr, change)) ? { needsYou: true } : {}),
       };
     });
-    return { pulls: pulls.sort((a, b) => Number(b.needsYou === true) - Number(a.needsYou === true)) };
+    return {
+      pulls: pulls.sort((a, b) => Number(b.needsYou === true) - Number(a.needsYou === true)),
+      ...(broken ? { standingError: "Klyro could not read where these pull requests stand." } : {}),
+    };
   }
 
   /** How often the runner and the clerk run; undefined when the config cannot be read, which must fail neither the board nor the count. */
