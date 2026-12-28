@@ -1761,6 +1761,14 @@ describe("OpenCode's sign-ins and settings", () => {
     for (const role of ROLES) expect(guardBash(command, role, context), role).toMatch(/^Klyro sessions never read or copy credentials/);
   });
 
+  // The price of knowing a moved folder: the guard cannot tell it from a project's folder of the same name.
+  it.each(["cat test/fixtures/opencode/auth.json", "cat src/opencode/service.json", "cat dotfiles/.config/opencode/opencode.json"])(
+    "are refused by name in a project's own folder too, as an accepted cost: %s",
+    (command) => {
+      expect(guardBash(command, "worker", context)).toMatch(/^Klyro sessions never read or copy credentials/);
+    },
+  );
+
   it.each(["Read", "Write"])("are refused to the file tool %s", async (tool) => {
     for (const path of ["~/.local/share/opencode/opencode.db", "/Users/me/.local/share/opencode/opencode.db"]) {
       expect(guardFile(path, context), path).toMatch(/^Klyro sessions never read or copy credentials/);
