@@ -202,6 +202,12 @@ describe("labelHidden and describedBy", () => {
     expect(describedBy(screen.getByLabelText("Name"))).toEqual(["A hint"]);
   });
 
+  it("Checkbox hides only the text of its label", () => {
+    render(<Checkbox label="Name" labelHidden checked={false} onChange={nothing} />);
+    expect(screen.getByText("Name").className).toBe("k-sr-only");
+    expect(screen.getByRole("checkbox", { name: "Name" }).closest(".k-sr-only")).toBeNull();
+  });
+
   it("ListField names and describes its group, and its add field keeps its label", () => {
     const list = (p: FieldContext) => <ListField label="Hosts" items={["a"]} onChange={nothing} {...p} />;
     const { rerender } = render(list({}));

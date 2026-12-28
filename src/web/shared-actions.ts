@@ -52,14 +52,24 @@ export type ActionRequest =
   | { readonly kind: "runner"; readonly peek: boolean }
   | { readonly kind: "clerk"; readonly dryRun: boolean }
   | { readonly kind: "away"; readonly on: boolean }
-  | { readonly kind: "finding-promote"; readonly id: string; readonly track: string }
-  | { readonly kind: "finding-dismiss"; readonly id: string; readonly reason: string }
+  | { readonly kind: "finding-promote"; readonly id: string; readonly others?: readonly string[]; readonly track: string }
+  | { readonly kind: "finding-dismiss"; readonly id: string; readonly others?: readonly string[]; readonly reason: string }
   | { readonly kind: "memory-forget"; readonly repo: string; readonly id: string; readonly reason: string }
   /** Shown to copy, never run by the page: the terminal's way into a session. */
   | { readonly kind: "session-attach"; readonly session: string };
 
 /** The actions a klyro command does too. */
 export type CommandRequest = Exclude<ActionRequest, { readonly kind: "settle-notice" }>;
+
+/** The most findings one ticket is made from: with 20, the body stays under GitHub's 65,536 characters. */
+export const MAX_TICKET_FINDINGS = 20;
+/** The most findings the page dismisses at once. */
+export const MAX_DISMISSED_FINDINGS = 500;
+
+/** The findings an action is about, each id once: `id` first, then the others as they came. */
+export function findingIds({ id, others = [] }: { readonly id: string; readonly others?: readonly string[] | undefined }): string[] {
+  return [...new Set([id, ...others])];
+}
 
 /** What an action did, as its dialog shows it: the command it ran, if there is one, what it says, and any lines it printed. */
 export interface ActionResult {
@@ -145,9 +155,9 @@ export function actionCommand(request: ActionRequest): string | undefined {
       case "away":
         return ["away", request.on ? "on" : "off"];
       case "finding-promote":
-        return ["finding", "promote", request.id, "--track", request.track];
+        return ["finding", "promote", ...findingIds(request), "--track", request.track];
       case "finding-dismiss":
-        return ["finding", "dismiss", request.id, "--reason", request.reason];
+        return ["finding", "dismiss", ...findingIds(request), "--reason", request.reason];
       case "memory-forget":
         return ["forget", request.repo, request.id, "--reason", request.reason];
       case "session-attach":

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_MESSAGE } from "./shared.js";
-import { NEED_ACTIONS } from "./shared-actions.js";
+import { MAX_DISMISSED_FINDINGS, MAX_TICKET_FINDINGS, NEED_ACTIONS } from "./shared-actions.js";
 import type { AwayResult, AwayView, CommandResult } from "./shared-actions.js";
 import type { Assert, Matches } from "./schema-checks.js";
 
@@ -43,8 +43,10 @@ export const ticketIssueBody = z.strictObject({ issue }).meta({ id: "TicketIssue
 export const withdrawBody = z.strictObject({ reason: z.string().trim().min(1).max(500) }).meta({ id: "WithdrawRequest" });
 /** A finding's id, as `klyro finding list` shows it. */
 const findingId = z.string().regex(/^N-[0-9a-f]{6}$/);
-export const findingPromoteBody = z.strictObject({ id: findingId, track: issue }).meta({ id: "FindingPromoteRequest" });
-export const findingDismissBody = z.strictObject({ id: findingId, reason: z.string().trim().min(1).max(500) }).meta({ id: "FindingDismissRequest" });
+/** Further findings for the same action, at most `most` with the first one. */
+const otherFindings = (most: number) => z.array(findingId).max(most - 1).optional();
+export const findingPromoteBody = z.strictObject({ id: findingId, others: otherFindings(MAX_TICKET_FINDINGS), track: issue }).meta({ id: "FindingPromoteRequest" });
+export const findingDismissBody = z.strictObject({ id: findingId, others: otherFindings(MAX_DISMISSED_FINDINGS), reason: z.string().trim().min(1).max(500) }).meta({ id: "FindingDismissRequest" });
 export const runnerBody = z.strictObject({ peek: z.boolean().default(false) }).meta({ id: "RunnerRequest" });
 export const clerkBody = z.strictObject({ dryRun: z.boolean().default(false) }).meta({ id: "ClerkRequest" });
 

@@ -1,7 +1,7 @@
-import { type MouseEvent, useContext, useRef, useState } from "react";
+import { type ComponentType, type MouseEvent, useContext, useRef, useState } from "react";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "../../../../src/runtimes/choices";
 import { type ConfigField, configChangeSigned, configCommand } from "../../../../src/web/shared-admin";
-import { RUNTIME_SETTINGS } from "../../../../src/web/shared-settings-help";
+import { RUNTIME_SETTINGS, type RuntimeSetting } from "../../../../src/web/shared-settings-help";
 import { Badge, Button, Select, TextField } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { namesRuntime, settingHref } from "./areas";
@@ -10,7 +10,7 @@ import type { SettingResult } from "./bar-state";
 import { useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
 import { type RuntimeCheckState, RuntimesHead, RuntimeStatusLines, useRuntimeChecks } from "./RuntimeStatus";
-import { confirmed, SettingLinks, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { confirmed, SettingLinks, SettingRow, settingLabel, ShownSettingRow, useDraft } from "./SettingRow";
 import { invalid, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, type LocalDraft, type LocalServer, localValue, REC_MODEL, RUNTIME_PROGRAMS } from "./validate";
 
 interface Runtime {
@@ -35,7 +35,7 @@ function runtimesOf(fields: readonly ConfigField[]): readonly Runtime[] {
 
 /** What a check of the runtimes depends on, as one text: each id with its kind and its program or server. */
 const configuredText = (runtimes: readonly Runtime[], fields: readonly ConfigField[]): string =>
-  JSON.stringify(runtimes.map(({ id, kind }) => [id, kind, ...["command", "local"].map((setting) => fields.find((f) => f.key === `runtimes.${id}.${setting}`)?.value ?? null)]));
+  JSON.stringify(runtimes.map(({ id, kind }) => [id, kind, ...["command", "local", "localModel"].map((setting) => fields.find((f) => f.key === `runtimes.${id}.${setting}`)?.value ?? null)]));
 
 /** The Runtimes group of Safety: every configured runtime with its status and its own settings, then the form that adds one. The Tailscale page only shows them. */
 export function Runtimes({ fields, save, shown }: { fields: readonly ConfigField[]; save: Save; shown: boolean }) {
@@ -84,7 +84,7 @@ function RuntimeCard({ runtime: { id, kind }, checks, fields, save, onMac, onRem
       <RuntimeStatusLines id={id} checks={checks} />
       {RUNTIME_SETTINGS.map((setting) => {
         const field = fields.find((f) => f.key === `runtimes.${id}.${setting}`);
-        return field !== undefined && <ConfigFieldRow key={setting} field={field} fields={fields} save={save} {...(setting === "local" ? { as: LocalRow } : {})} />;
+        return field !== undefined && <ConfigFieldRow key={setting} field={field} fields={fields} save={save} {...(OWN_ROWS[setting] !== undefined ? { as: OWN_ROWS[setting] } : {})} />;
       })}
       {id === DEFAULT_RUNTIME_ID ? (
         <p className="muted small setting-note">{id} always exists, so it cannot be removed.</p>
@@ -94,6 +94,25 @@ function RuntimeCard({ runtime: { id, kind }, checks, fields, save, onMac, onRem
     </section>
   );
 }
+
+/** A codex runtime's model server on this machine: its value as text, with the command that changes it. */
+function LocalModelRow({ field: { key, value, set }, saved }: RowProps) {
+  return (
+    <ShownSettingRow
+      setting={key}
+      value={saved}
+      changed={set}
+      how={
+        <>
+          Change it in a terminal: <code>{configCommand(key, value)}</code>
+        </>
+      }
+    />
+  );
+}
+
+/** The settings whose row is not the one of their type. */
+const OWN_ROWS: Readonly<Partial<Record<RuntimeSetting, ComponentType<RowProps>>>> = { local: LocalRow, localModel: LocalModelRow };
 
 /** Removes a runtime, once nothing names it: until then it links to each row that does. */
 function RemoveRuntime({ id, kind, fields, save, onRemoved }: Runtime & { fields: readonly ConfigField[]; save: Save; onRemoved: (result: SettingResult) => void }) {

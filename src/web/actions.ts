@@ -10,7 +10,7 @@ import { SessionError } from "../sessions/service.js";
 import { TmuxError } from "../sessions/tmux.js";
 import { BriefError } from "../tickets/brief.js";
 import { priorityText } from "../tickets/priority-text.js";
-import { type AwayView, actionCommand, type CommandRequest, type CommandResult } from "./shared-actions.js";
+import { type AwayView, actionCommand, type CommandRequest, type CommandResult, findingIds } from "./shared-actions.js";
 
 /**
  * What the web page's action routes run. Each one calls the same service, or
@@ -31,10 +31,10 @@ export interface PortalActions {
   approveMerge(issue: string): Promise<CommandResult>;
   runRunner(peek: boolean): Promise<CommandResult>;
   runClerk(dryRun: boolean): Promise<CommandResult>;
-  /** `klyro finding promote`, as the owner. */
-  promoteFinding(id: string, track: string): Promise<CommandResult>;
-  /** `klyro finding dismiss`, as the owner. */
-  dismissFinding(id: string, reason: string): Promise<CommandResult>;
+  /** `klyro finding promote`, as the owner; `others` go into the same ticket. */
+  promoteFinding(id: string, track: string, others?: readonly string[]): Promise<CommandResult>;
+  /** `klyro finding dismiss`, as the owner; `others` close with it, all or none. */
+  dismissFinding(id: string, reason: string, others?: readonly string[]): Promise<CommandResult>;
 }
 
 /** Away mode for the page's header: read it, and turn the owner's flag on or off. */
@@ -129,17 +129,17 @@ export function portalActions(deps: ContextDeps): PortalActions {
       const { report, janitor } = await clerkOnce(deps, { dryRun });
       return result({ kind: "clerk", dryRun }, dryRun ? "What the clerk would do now; nothing changed." : "The clerk ran.", { lines: clerkLines(report, janitor, dryRun) });
     },
-    promoteFinding: (id, track) =>
+    promoteFinding: (id, track, others = []) =>
       findingRefusal(async () => {
-        const promoted = await promoteFinding(findingPromoteDeps(deps, "owner"), id, track);
+        const promoted = await promoteFinding(findingPromoteDeps(deps, "owner"), id, track, others);
         // An unfinished promotion of several findings can be finished here too.
         const lines = otherLines(promoted);
-        return result({ kind: "finding-promote", id, track }, promotedText(promoted), lines.length > 0 ? { lines } : {});
+        return result({ kind: "finding-promote", id, others, track }, promotedText(promoted), lines.length > 0 ? { lines } : {});
       }),
-    dismissFinding: (id, reason) =>
+    dismissFinding: (id, reason, others = []) =>
       findingRefusal(async () => {
-        await findingStore(deps).dismiss([id], reason, "owner");
-        return result({ kind: "finding-dismiss", id, reason }, `Dismissed ${id}.`);
+        const dismissed = await findingStore(deps).dismiss(findingIds({ id, others }), reason, "owner");
+        return result({ kind: "finding-dismiss", id, others, reason }, `Dismissed ${dismissed.map((f) => f.id).join(", ")}.`);
       }),
   });
 }
@@ -181,8 +181,8 @@ function refusing(actions: PortalActions): PortalActions {
     approveMerge: (issue) => guard(actions.approveMerge(issue)),
     runRunner: (peek) => guard(actions.runRunner(peek)),
     runClerk: (dryRun) => guard(actions.runClerk(dryRun)),
-    promoteFinding: (id, track) => guard(actions.promoteFinding(id, track)),
-    dismissFinding: (id, reason) => guard(actions.dismissFinding(id, reason)),
+    promoteFinding: (id, track, others) => guard(actions.promoteFinding(id, track, others)),
+    dismissFinding: (id, reason, others) => guard(actions.dismissFinding(id, reason, others)),
   };
 }
 

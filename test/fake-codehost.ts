@@ -491,9 +491,9 @@ export class FakeCodeHost implements CodeHost {
   async changeOrigin(ref: ChangeRef, options: { closes?: boolean } = {}): Promise<ChangeOrigin | undefined> {
     const change = this.changes.get(changeIdentity(ref));
     if (change === undefined) return undefined;
-    const { state, author, headRepoGone, fork, headRef, headSha, baseRef, triageMark, draft, closes } = change;
+    const { title, state, author, headRepoGone, fork, headRef, headSha, baseRef, triageMark, draft, closes } = change;
     if (author === "") throw new Error(`fake code host: ${formatChangeRef(ref)} has no author`);
-    return { state, author, head: headRepoGone ? "gone" : fork ? "fork" : "own", headRef, headSha, baseRef, defaultBranch: this.repoOfChange(ref).defaultBranch, draft, triageMark, ...(options.closes === true ? { closes: { tickets: [...closes], count: closes.length } } : {}) };
+    return { title, state, author, head: headRepoGone ? "gone" : fork ? "fork" : "own", headRef, headSha, baseRef, defaultBranch: this.repoOfChange(ref).defaultBranch, draft, triageMark, ...(options.closes === true ? { closes: { tickets: [...closes], count: closes.length } } : {}) };
   }
 
   async changeInFull(ref: ChangeRef, _options?: { checksApp?: number | null }): Promise<LinkedPull> {

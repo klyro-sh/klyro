@@ -94,6 +94,9 @@ textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2
 
 /* The action dialog: its body and what an action answered space their own parts. */
 .action-dialog :is(p, pre, .notice) { margin: 0; }
+.action-quotes > summary { width: fit-content; min-height: var(--control-height); align-content: center; cursor: pointer; }
+.action-quotes > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.action-quotes > ul { display: grid; gap: var(--space-3); max-height: 40vh; overflow-y: auto; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .action-dialog :is(.action-result, .notice) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .screen { max-height: 24rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 
