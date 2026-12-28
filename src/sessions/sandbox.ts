@@ -259,7 +259,7 @@ export const WORKER_DENY: readonly string[] = [
 /**
  * Command patterns a track author never runs: `gh`, the programs that print a
  * stored sign-in, and every command of the CLI but those in AUTHOR_COMMANDS,
- * by name, as `dist/bin.js` and behind `env`. They are a seatbelt: another
+ * by name, as `dist/bin.js` and behind `env`, with or without a variable. They are a seatbelt: another
  * spelling, such as the path of `klyro`, `npx` or `sh -c`, gets past them. The
  * sandbox still holds such a call, and klyro-sh/klyro#1020 has the guard and
  * the commands themselves refuse it. The sandbox does not cover the macOS
@@ -272,7 +272,7 @@ export const AUTHOR_DENY: readonly string[] = [
   "git-credential-*",
   "security *",
   "secret-tool *",
-  ...AUTHOR_REFUSED.flatMap((name) => [`klyro ${name}*`, `*dist/bin.js ${name}*`, `env * klyro ${name}*`]),
+  ...AUTHOR_REFUSED.flatMap((name) => [`klyro ${name}*`, `*dist/bin.js ${name}*`, `env klyro ${name}*`, `env * klyro ${name}*`]),
 ];
 
 /** What takes the tools away from a track author that run outside its sandbox and could send out what it reads. */

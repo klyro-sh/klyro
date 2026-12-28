@@ -201,10 +201,10 @@ describe("the commands a track author may run", () => {
     expect([...AUTHOR_COMMANDS, ...AUTHOR_REFUSED].sort()).toEqual([...names].sort());
   });
 
-  it("are refused in all three forms when they are not on the list, bare and with arguments", () => {
+  it("are refused in every form when they are not on the list, bare and with arguments", () => {
     for (const name of AUTHOR_REFUSED) {
-      expect(AUTHOR_DENY, name).toEqual(expect.arrayContaining([`klyro ${name}*`, `*dist/bin.js ${name}*`, `env * klyro ${name}*`]));
-      for (const call of [`klyro ${name}`, `klyro ${name} x --y`, `node /k/dist/bin.js ${name} x`, `env A=1 klyro ${name} x`]) expect(denied(call), call).toBe(true);
+      expect(AUTHOR_DENY, name).toEqual(expect.arrayContaining([`klyro ${name}*`, `*dist/bin.js ${name}*`, `env klyro ${name}*`, `env * klyro ${name}*`]));
+      for (const call of [`klyro ${name}`, `klyro ${name} x --y`, `node /k/dist/bin.js ${name} x`, `env klyro ${name} x`, `env A=1 klyro ${name} x`]) expect(denied(call), call).toBe(true);
     }
   });
 
