@@ -166,6 +166,10 @@ export interface AttachOptions {
   readonly rows: number;
   /** Runs `fn` after `ms` and returns a cancel; tests pass their own timers. */
   readonly after?: After;
+  /** The tmux server's socket name; Klyro's own, `TMUX_SOCKET`, when absent. */
+  readonly socket?: string;
+  /** The configuration file of a server this call may start; absent, tmux reads its usual ones. */
+  readonly configFile?: string;
 }
 
 export class ControlError extends Error {
@@ -201,7 +205,7 @@ export class ControlAttachment {
   constructor(private readonly options: AttachOptions) {
     if (!SAFE_NAME.test(options.session)) throw new ControlError(`not a session name: ${options.session}`);
     this.after = options.after ?? realAfter;
-    this.process = options.spawn("tmux", ["-L", TMUX_SOCKET, "-C", "attach-session", "-t", `=${options.session}`], { env: options.env });
+    this.process = options.spawn("tmux", ["-L", options.socket ?? TMUX_SOCKET, ...(options.configFile !== undefined ? ["-f", options.configFile] : []), "-C", "attach-session", "-t", `=${options.session}`], { env: options.env });
     let failed: (error: Error) => void = () => {};
     this.ready = new Promise<Buffer>((resolve, reject) => {
       failed = reject;
@@ -257,6 +261,15 @@ export class ControlAttachment {
   resize(cols: number, rows: number): void {
     if (this.exited) return;
     this.command(`refresh-client -C ${cols}x${rows}`);
+  }
+
+  /** Resolves once tmux has answered one more command, so all output before it has been handed on, or once the client has ended. */
+  settled(): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.exited) return resolve();
+      this.pending.push(() => resolve());
+      this.process.write("display-message -p settled");
+    });
   }
 
   /** Detaches; the session keeps running. A client that does not exit soon after is killed. */

@@ -3303,6 +3303,101 @@
           }
         }
       }
+    },
+    "/admin/runtime-sign-in": {
+      "post": {
+        "operationId": "postRuntimeSignIn",
+        "summary": "Start one sign-in to a configured AI runtime (`klyro runtime sign-in`), which runs once its terminal opens; needs a passkey registered first and its signature; 409 while one of that runtime or to the same folder is open",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeSignInRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeSignInResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/runtime-sign-in/{run}/terminal": {
+      "get": {
+        "operationId": "getRuntimeSignInTerminal",
+        "summary": "The terminal of one started sign-in as a WebSocket: what its program shows, and keys typed into it",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "security": [],
+        "parameters": [
+          {
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          },
+          {
+            "name": "Upgrade",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "websocket"
+              ]
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "description": "The page's own origin, http://localhost:<inbox.port>",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols. A WebSocket (RFC 6455), served on the localhost page only. The browser sends `Origin`, which must be the page's own. The first message is text, a TerminalSize, within 10 seconds; while `identity.signIn` is on, it must hold the `token` of a sign-in session of that page. It starts the sign-in; a run is taken once. Later text messages resize. Binary messages are keys typed into the sign-in (at most 1 MiB each); those sent before its first screen are dropped. The server sends the screen, then everything the program writes, as binary messages. When the program ends it sends one text message `{\"ended\": <exit code, or null>}` and closes with 1000, which does not say whether the owner is signed in: GET /admin/runtimes?refresh=1 does. On a refusal or a failure it sends one text message `{\"error\": \"…\"}` and closes: 4404 for a run that is unknown, taken or dropped, 1011 when no size came, otherwise 1008, also for such a run while `identity.signIn` is on. Closing the socket ends the sign-in, and so do 10 minutes."
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3697,6 +3792,31 @@
             },
             "required": [
               "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "runtime-sign-in"
+              },
+              "runtime": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "The id of a configured runtime"
+              },
+              "sessions": {
+                "type": "boolean",
+                "description": "true: the sign-in of Klyro's own sessions on it, where they have one of their own"
+              }
+            },
+            "required": [
+              "id",
+              "runtime",
+              "sessions"
             ],
             "additionalProperties": false
           }
@@ -8389,6 +8509,56 @@
             "type": "boolean"
           }
         },
+        "additionalProperties": false
+      },
+      "RuntimeSignInRequest": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The id of a configured runtime"
+          },
+          "sessions": {
+            "type": "boolean",
+            "description": "true: the sign-in of Klyro's own sessions on it, where they have one of their own"
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "runtime",
+          "sessions"
+        ],
+        "additionalProperties": false
+      },
+      "RuntimeSignInResult": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "Opens the sign-in's terminal, once and within 30 seconds"
+          },
+          "command": {
+            "type": "string",
+            "description": "The command that does the same in a terminal"
+          },
+          "sentence": {
+            "type": "string",
+            "description": "What is signed in, for the owner"
+          }
+        },
+        "required": [
+          "run",
+          "command",
+          "sentence"
+        ],
         "additionalProperties": false
       },
       "RuntimeStatus": {

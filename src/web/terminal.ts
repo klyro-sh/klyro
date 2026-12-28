@@ -10,6 +10,7 @@ import type { SessionRecord } from "../sessions/registry.js";
 import { ControlAttachment, type ControlSpawn, spawnControl } from "../sessions/tmux-control.js";
 import { sessionEnv, TMUX_SOCKET } from "../sessions/tmux.js";
 import { apiPath, matchRoute } from "./api.js";
+import type { OpenSignIn, RuntimeSignIns } from "./runtime-sign-ins.js";
 import { CUT_AFTER_MS, type OpenEntry, type OpenSessions } from "./open-sessions.js";
 import { terminalSizeMessage } from "./schemas-terminal.js";
 import { HttpError, refuseUpgrade, surviveReset } from "./server.js";
@@ -25,6 +26,13 @@ export const MAX_TERMINALS = 16;
 export const MAX_BUFFERED = 16 * 1024 * 1024;
 /** A gated terminal's one refusal: the same for a bad token and an unknown session, so it does not say which sessions exist. */
 const NOT_SIGNED_IN = "not signed in, or no such session";
+/** The same for the terminal of a runtime's sign-in. */
+const NO_SIGN_IN_GATED = "not signed in, or no such sign-in";
+const NO_SIGN_IN = "no such sign-in";
+const NOT_A_SIZE = "a text message must be the terminal's size: {cols, rows}, each 1 to 1000";
+const SIZE_TOO_LATE = "the terminal's size did not come within 10 seconds";
+/** The program of a sign-in ended by itself. */
+const SIGN_IN_ENDED = 1000;
 
 type TerminalSize = z.infer<typeof terminalSizeMessage>;
 
@@ -58,6 +66,8 @@ export interface SessionTerminalsDeps {
   readonly authorize: (token: string, host: string) => Promise<boolean>;
   /** What is open on both pages; a terminal here lives only as long as its session. */
   readonly openSessions: Pick<OpenSessions, "open">;
+  /** The sign-ins to AI runtimes the localhost page started; absent, their terminal answers 404. */
+  readonly signIns?: Pick<RuntimeSignIns, "ready" | "take">;
   /** Starts the tmux control client; tests pass a fake. */
   readonly spawn?: ControlSpawn;
   /** Runs `fn` after `ms` and returns a cancel; tests pass their own timers. */
@@ -72,6 +82,8 @@ export interface SessionTerminalsDeps {
  * The web terminal (SPEC "Web UI", "API"): each session's screen, and a
  * WebSocket that streams a session's pane to the localhost page and types
  * the page's keys into it, through tmux control mode (no pseudo-terminal).
+ * On the localhost listener alone, a second WebSocket does the same for an AI
+ * runtime's own sign-in that the page started (runtime-sign-ins.ts).
  */
 export class SessionTerminals {
   private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_INPUT_BYTES, perMessageDeflate: false });
@@ -97,10 +109,10 @@ export class SessionTerminals {
 
   /**
    * An HTTP upgrade on the localhost listener. Only a WebSocket to
-   * /api[/v1]/sessions/<name>/terminal is taken, from the loopback, with the
-   * Host localhost or 127.0.0.1 on Klyro's port and the Origin of that same
-   * page; anything else is refused before the upgrade. While sign-in is on,
-   * the terminal is gated.
+   * /api[/v1]/sessions/<name>/terminal, or to the terminal of a runtime's
+   * sign-in, is taken, from the loopback, with the Host localhost or
+   * 127.0.0.1 on Klyro's port and the Origin of that same page; anything else
+   * is refused before the upgrade. While sign-in is on, the terminal is gated.
    */
   async upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, port: number): Promise<void> {
     const remote = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
@@ -109,11 +121,12 @@ export class SessionTerminals {
     if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return refuseUpgrade(socket, 421, "this server answers only as localhost");
     if (req.headers.origin !== `http://${host}`) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
     surviveReset(socket);
-    return this.attach(req, socket, head, `http://${host}`, {
+    const access: TerminalAccess = {
       gate: (await this.signInNeeded()) ? (token) => this.deps.authorize(token, host) : undefined,
       // A session's origin is always localhost, so on 127.0.0.1 no token matches one.
       claim: (token) => ({ token, origin: `http://${host}` }),
-    });
+    };
+    return this.accept(req, socket, head, `http://${host}`, access, true);
   }
 
   /** Fails closed: when nobody can say whether sign-in is on, the terminal needs it. */
@@ -133,16 +146,22 @@ export class SessionTerminals {
    * MAX_TERMINALS. `base` is the page's origin, to read the request's path.
    * With `gate`, its first message must hold a token `gate` accepts; undefined,
    * the listener's page needs no sign-in. Once let in, the terminal ends with
-   * the session `claim` names for its token.
+   * the session `claim` names for its token. It never takes the terminal of a
+   * runtime's sign-in, which only the localhost page has.
    */
-  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gate, claim }: TerminalAccess): Promise<void> {
+  attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, access: TerminalAccess): Promise<void> {
+    return this.accept(req, socket, head, base, access, false);
+  }
+
+  private async accept(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gate, claim }: TerminalAccess, localhost: boolean): Promise<void> {
     surviveReset(socket);
     // Gone while its listener checked it: its "close" has passed, so a slot taken now would never be freed.
     if (socket.destroyed) return;
     const url = new URL(req.url ?? "/", base);
     const path = apiPath(url.pathname);
     const match = path === undefined ? undefined : matchRoute("GET", path);
-    if (match?.route === undefined || match.route.id !== "getSessionTerminal" || (req.headers.upgrade ?? "").toLowerCase() !== "websocket") {
+    const signIns = localhost && match?.route?.id === "getRuntimeSignInTerminal" ? this.deps.signIns : undefined;
+    if (match?.route === undefined || (match.route.id !== "getSessionTerminal" && signIns === undefined) || (req.headers.upgrade ?? "").toLowerCase() !== "websocket") {
       return refuseUpgrade(socket, 404, "not found");
     }
     const name = match.params.name ?? "";
@@ -157,12 +176,21 @@ export class SessionTerminals {
     };
     socket.once("close", free);
     const place: Place = { free, claim: (token) => (token === undefined ? undefined : claim?.(token)) };
+    if (signIns !== undefined) {
+      await signIns.ready;
+      if (socket.destroyed) return;
+      this.sockets.handleUpgrade(req, socket, head, (ws) => {
+        ws.on("error", () => {});
+        this.signIn(ws, () => signIns.take(match.params.run ?? ""), gate, place);
+      });
+      return;
+    }
     const record = await this.deps.registry.get(name).catch(() => undefined);
     if (socket.destroyed) return;
     try {
       this.sockets.handleUpgrade(req, socket, head, (ws) => {
         ws.on("error", () => {});
-        if (gate !== undefined) return this.gate(ws, record, gate, place);
+        if (gate !== undefined) return this.gate(ws, gate, NOT_SIGNED_IN, () => (record === undefined ? undefined : (size) => this.serve(ws, record, place, size)));
         if (record === undefined) return refuse(ws, `no Klyro session named ${name}`, TERMINAL_CLOSE.gone);
         this.serve(ws, record, place);
       });
@@ -182,9 +210,10 @@ export class SessionTerminals {
   /**
    * A gated terminal: the first message must be a size with a token that
    * `accepts` takes, all within HELLO_TIMEOUT_MS, and nothing may follow it
-   * until then. Every refusal reads the same, whether the session is known or not.
+   * until then. Only then `admit` is asked for what serves it. Every refusal
+   * reads the same, whether what the socket asks for is there or not.
    */
-  private gate(ws: WebSocket, record: SessionRecord | undefined, accepts: TerminalGate, place: Place): void {
+  private gate(ws: WebSocket, accepts: TerminalGate, refusal: string, admit: () => ((size: TerminalSize) => void) | undefined): void {
     let state: "waiting" | "checking" | "settled" = "waiting";
     const settle = () => {
       state = "settled";
@@ -193,7 +222,7 @@ export class SessionTerminals {
     const refuseSignIn = () => {
       if (state === "settled") return;
       settle();
-      refuse(ws, NOT_SIGNED_IN);
+      refuse(ws, refusal);
     };
     const cancelHello = (this.deps.after ?? realAfter)(HELLO_TIMEOUT_MS, refuseSignIn);
     const onMessage = (data: RawData, isBinary: boolean) => {
@@ -207,14 +236,93 @@ export class SessionTerminals {
       check().then((signedIn) => {
         // Refused, closed or closing meanwhile: a late yes starts nothing.
         if (ws.readyState !== ws.OPEN) return;
-        if (!signedIn || record === undefined) return refuseSignIn();
+        const serve = signedIn ? admit() : undefined;
+        if (serve === undefined) return refuseSignIn();
         settle();
         ws.off("message", onMessage);
-        this.serve(ws, record, place, size);
+        serve(size);
       }, refuseSignIn);
     };
     ws.on("close", settle);
     ws.on("message", onMessage);
+  }
+
+  /**
+   * The terminal of a runtime's sign-in. `take` uses the run up, so it is asked
+   * only once the first valid size is there and, with sign-in on, its token
+   * was accepted.
+   */
+  private signIn(ws: WebSocket, take: () => OpenSignIn | undefined, gate: TerminalGate | undefined, place: Place): void {
+    const admit = () => {
+      const open = take();
+      return open === undefined ? undefined : (size: TerminalSize) => this.showSignIn(ws, open, place, size);
+    };
+    if (gate !== undefined) return this.gate(ws, gate, NO_SIGN_IN_GATED, admit);
+    const cancelHello = (this.deps.after ?? realAfter)(HELLO_TIMEOUT_MS, () => refuse(ws, SIZE_TOO_LATE, TERMINAL_CLOSE.failed));
+    ws.on("close", cancelHello);
+    ws.once("message", (data: RawData, isBinary: boolean) => {
+      cancelHello();
+      // Refused for its silence, it may still deliver what the page sent before it heard.
+      if (ws.readyState !== ws.OPEN) return;
+      const size = isBinary ? undefined : parseSize(toBuffer(data).toString("utf8"));
+      if (size === undefined) return refuse(ws, NOT_A_SIZE);
+      const serve = admit();
+      if (serve === undefined) return refuse(ws, NO_SIGN_IN, TERMINAL_CLOSE.gone);
+      serve(size);
+    });
+  }
+
+  /** Runs a taken sign-in on its page. However it ends, the sign-in ends at once, whatever the page does then. */
+  private showSignIn(ws: WebSocket, open: OpenSignIn, place: Place, { cols, rows, token }: TerminalSize): void {
+    let closed = false;
+    const leave = (message: object, code: number): void => {
+      if (closed) return;
+      closed = true;
+      entry.release();
+      place.free();
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify(message));
+        ws.close(code, "ended");
+      }
+      const cancelCut = (this.deps.after ?? realAfter)(CUT_AFTER_MS, () => ws.terminate());
+      ws.on("close", cancelCut);
+    };
+    const refuseAndEnd = (error: string): void => {
+      screen.end();
+      leave({ error }, TERMINAL_CLOSE.refused);
+    };
+    const entry = this.deps.openSessions.open(place.claim(token), () => refuseAndEnd(NO_SIGN_IN_GATED));
+    const screen = open(
+      { cols, rows },
+      {
+        output: (data) => {
+          if (closed) return true;
+          if (ws.bufferedAmount > (this.deps.maxBuffered ?? MAX_BUFFERED)) return false;
+          ws.send(data, { binary: true });
+          return true;
+        },
+        ended: (code) => leave({ ended: code }, SIGN_IN_ENDED),
+        failed: (error) => leave({ error }, TERMINAL_CLOSE.refused),
+      },
+    );
+    ws.on("close", () => {
+      closed = true;
+      entry.release();
+      screen.end();
+    });
+    ws.on("message", (data: RawData, isBinary: boolean) => {
+      if (closed) return;
+      const bytes = toBuffer(data);
+      if (isBinary) {
+        if (bytes.length === 0) return;
+        screen.input(bytes);
+        entry.used();
+        return;
+      }
+      const size = parseSize(bytes.toString("utf8"));
+      if (size === undefined) return refuseAndEnd(NOT_A_SIZE);
+      screen.resize({ cols: size.cols, rows: size.rows });
+    });
   }
 
   /** Streams the session once its size is known: `first`, or the first message. */
@@ -226,7 +334,7 @@ export class SessionTerminals {
       first !== undefined
         ? () => {}
         : (this.deps.after ?? realAfter)(HELLO_TIMEOUT_MS, () => {
-            if (attachment === undefined) refuse(ws, "the terminal's size did not come within 10 seconds", TERMINAL_CLOSE.failed);
+            if (attachment === undefined) refuse(ws, SIZE_TOO_LATE, TERMINAL_CLOSE.failed);
           });
     ws.on("close", () => {
       closed = true;
@@ -289,7 +397,7 @@ export class SessionTerminals {
         return;
       }
       const size = parseSize(bytes.toString("utf8"));
-      if (size === undefined) return refuse(ws, "a text message must be the terminal's size: {cols, rows}, each 1 to 1000");
+      if (size === undefined) return refuse(ws, NOT_A_SIZE);
       if (attachment !== undefined) return attachment.resize(size.cols, size.rows);
       cancelHello();
       start(size);

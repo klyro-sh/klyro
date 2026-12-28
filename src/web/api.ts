@@ -48,7 +48,7 @@ import {
   updatesSchema,
   webauthnOptionsSchema,
 } from "./schemas.js";
-import { screenSchema, terminalSocketText } from "./schemas-terminal.js";
+import { screenSchema, sessionSocket, signInSocket, type SocketText } from "./schemas-terminal.js";
 import {
   actionResultSchema,
   awayBody,
@@ -101,6 +101,8 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  runtimeSignInBody,
+  runtimeSignInResultSchema,
   runtimesViewSchema,
   settingsHistorySchema,
   signedBody,
@@ -150,6 +152,8 @@ export interface ApiRoute {
   readonly requiredQuery?: readonly string[];
   /** The JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade. */
   readonly response: z.ZodType | "event-stream" | "websocket";
+  /** What the document says of a "websocket" response. */
+  readonly socket?: SocketText;
   readonly status?: 200 | 202;
   readonly remote: RemotePolicy;
   /** What Tailscale serves, where the policy's default text would be wrong for this route. */
@@ -210,7 +214,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postOAuthAnswer", method: "POST", path: "/oauth/answer", summary: "Approve or deny an OAuth client's request; a new client, or a scope it was not approved for, needs the passkey assertion; 409 while sign-in is off", body: oauthAnswerBody, response: oauthRedirectSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
   // The web terminal (src/web/terminal.ts).
   { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read", appScope: "read" },
-  { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", remote: "local-only" },
+  { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", socket: sessionSocket, remote: "local-only" },
   // The owner's actions: each runs what its `klyro` command runs and answers with that command.
   { id: "postTrackAdd", method: "POST", path: "/tracks/add", summary: "Run a parent issue as a track (`klyro track add`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTrackRemove", method: "POST", path: "/tracks/remove", summary: "Stop running a track here (`klyro track remove`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
@@ -326,6 +330,17 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: linearKeyResultSchema,
     remote: "local-always",
   },
+  // A runtime's own sign-in (src/web/runtime-sign-ins.ts), shown by a terminal of its own.
+  {
+    id: "postRuntimeSignIn",
+    method: "POST",
+    path: "/admin/runtime-sign-in",
+    summary: "Start one sign-in to a configured AI runtime (`klyro runtime sign-in`), which runs once its terminal opens; needs a passkey registered first and its signature; 409 while one of that runtime or to the same folder is open",
+    body: runtimeSignInBody,
+    response: runtimeSignInResultSchema,
+    remote: "local-always",
+  },
+  { id: "getRuntimeSignInTerminal", method: "GET", path: "/admin/runtime-sign-in/{run}/terminal", summary: "The terminal of one started sign-in as a WebSocket: what its program shows, and keys typed into it", response: "websocket", socket: signInSocket, remote: "local-always" },
 ];
 
 /** The routes each page answers without a session while sign-in is on: signing in, and registering a passkey. */
@@ -460,7 +475,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       ...(route.response === "websocket"
         ? [
             { name: "Upgrade", in: "header", required: true, schema: { type: "string", enum: ["websocket"] } },
-            { name: "Origin", in: "header", required: true, description: "The page's own origin, http://localhost:<inbox.port>, or with remote.full on, the Tailscale page's https://<machine>.ts.net[:port]", schema: { type: "string" } },
+            { name: "Origin", in: "header", required: true, description: route.socket?.origin, schema: { type: "string" } },
           ]
         : []),
     ];
@@ -468,7 +483,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       route.response === "event-stream"
         ? { description: "A stream of server-sent events; each `data:` line is one FeedEvent as JSON, `id:` resumes with Last-Event-ID", content: { "text/event-stream": { schema: { $ref: "#/components/schemas/FeedEvent" } } } }
         : route.response === "websocket"
-          ? { description: `Switching Protocols. ${terminalSocketText}` }
+          ? { description: `Switching Protocols. ${route.socket?.text}` }
           : { description: "OK", content: { "application/json": { schema: ref(route.response, "output") } } };
     paths[route.path] ??= {};
     (paths[route.path] as Record<string, unknown>)[route.method.toLowerCase()] = {

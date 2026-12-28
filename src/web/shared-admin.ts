@@ -643,6 +643,8 @@ export type AdminAction =
   /** Stores the Linear API key whose SHA-256, in lowercase hex, is `digest`: the value itself is never signed. On the localhost page only, as the next. */
   | { readonly id: "linear-key-set"; readonly digest: string }
   | { readonly id: "linear-key-remove" }
+  /** Starts the runtime's own sign-in, or with `sessions` that of Klyro's own sessions on it. On the localhost page only. */
+  | { readonly id: "runtime-sign-in"; readonly runtime: string; readonly sessions: boolean }
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -687,13 +689,17 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
       return "klyro linear key set";
     case "linear-key-remove":
       return "klyro linear key remove";
+    case "runtime-sign-in":
+      return `klyro runtime sign-in ${quote(action.runtime)}${action.sessions ? " --sessions" : ""}`;
     case "uninstall":
       return "klyro uninstall";
   }
 }
 
-/** The command for a change of a config key; a value is quoted only when the shell needs it. */
+/** One word of a command, quoted only when the shell needs it. */
+const quote = (word: string) => (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
+
+/** The command for a change of a config key. */
 export function configCommand(key: string, value: string): string {
-  const quote = (word: string) => (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
   return ["klyro", "config", "set", key, value].map(quote).join(" ");
 }

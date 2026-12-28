@@ -358,6 +358,10 @@ const linearKeyActions = [
   z.strictObject({ id: z.literal("linear-key-set"), digest: z.string().regex(/^[0-9a-f]{64}$/, "must be a SHA-256 in lowercase hex").describe("The SHA-256 of the key in lowercase hex, never the key") }),
   z.strictObject({ id: z.literal("linear-key-remove") }),
 ] as const;
+const runtimeSignIn = {
+  runtime: z.string().min(1).max(100).describe("The id of a configured runtime"),
+  sessions: z.boolean().describe("true: the sign-in of Klyro's own sessions on it, where they have one of their own"),
+};
 /** An admin action to sign on the local page: those, and the ones with a route of their own. */
 export const adminActionSchema = z
   .discriminatedUnion("id", [
@@ -371,6 +375,7 @@ export const adminActionSchema = z
     signOutEverywhereAction,
     deviceKeyAddAction,
     ...linearKeyActions,
+    z.strictObject({ id: z.literal("runtime-sign-in"), ...runtimeSignIn }),
   ])
   .meta({ id: "AdminAction" });
 /** What the local page asks to sign: an admin action, a config key, a track switch, or the approval of a ticket's merge. */
@@ -466,6 +471,15 @@ export const linearKeyBody = z
 export const linearKeyResultSchema = z
   .strictObject({ command: z.string(), status: linearKeyStatusSchema, warning: z.string().optional().describe("The change is made, but settings.log has no line for it") })
   .meta({ id: "LinearKeyResult" });
+/** Starts one sign-in to an AI runtime, with the passkey's assertion over both fields. It names no program, argument, variable or folder. */
+export const runtimeSignInBody = z.strictObject({ ...runtimeSignIn, assertion: webauthnResponse.optional() }).meta({ id: "RuntimeSignInRequest" });
+export const runtimeSignInResultSchema = z
+  .strictObject({
+    run: z.string().describe("Opens the sign-in's terminal, once and within 30 seconds"),
+    command: z.string().describe("The command that does the same in a terminal"),
+    sentence: z.string().describe("What is signed in, for the owner"),
+  })
+  .meta({ id: "RuntimeSignInResult" });
 /** A request whose only content is the passkey's assertion over it. */
 export const signedBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "SignedRequest" });
 export const passkeyReplaceResult = z
