@@ -274,6 +274,8 @@ Guarantees Klyro relies on:
 - **Errors** name the step that failed: Pi or Rec missing, the server unreachable, the model not listed, a timeout, too much output, an exit code, or a reply that cannot be read. They never hold model output or a program's own text.
 - **Versions.** Pi 1.10.0 is known to work with a compatible server; Rec picks its own version. Doctor reports the version it found with the known ones, and an unknown version is not a failure.
 
+**OpenCode (planned).** OpenCode is planned as a runtime for the decision inbox's blind pick and the read-only helpers (klyro-sh/klyro#982). Two parts of it are built, both without file, network or process access, and **nothing uses them yet**: `opencode` is no runtime kind, and no setting or command reaches them. `src/runtimes/opencode/launch.ts` gives what OpenCode is started with: its folders, its config file, its whole environment and its two command lines. The config's agent denies every action and, with a folder to read, allows only reading and searching there; the sandbox Klyro supplies, and not these rules, is what will hold it. `src/runtimes/opencode/events.ts` reads its output as one whole answer or a failure with a reason, and drops a run that used another tool or whose answer may be cut or repeated. Both are written from the source of OpenCode v2.6.7, and no real OpenCode has run them.
+
 ## GitHub model
 
 This section describes the GitHub Issues tracker and the GitHub code host, the defaults in "Providers".
