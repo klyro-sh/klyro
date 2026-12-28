@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { RunResult } from "./exec.js";
 import { type Commands, commandsFor, didNotRun, failed, firstOutputLine, NO_UPSTREAM, quoted, type ReleaseDeps, Unavailable, type UnavailableCode } from "./release-git.js";
+import { RunFolderError, withRunFolder } from "./run-folder.js";
 import type { UpdateChannel } from "./web/shared.js";
 
 /**
@@ -186,7 +186,7 @@ export async function resolveRelease(deps: ReleaseDeps, options: { readonly firs
     candidate = newest;
     if (candidate === undefined) return { kind: "none" };
     const installed = await signersAt(deps, commands, head, "installed-signers");
-    for (const held of heldAbove) if (installed !== undefined && (await isRelease(commands, held, installed))) return { kind: "none" };
+    for (const held of heldAbove) if (installed !== undefined && (await isRelease(deps, commands, held, installed))) return { kind: "none" };
     return await check(deps, commands, { candidate, head, upstream, installed, firstTrust: options.firstTrust === true });
   } catch (error) {
     if (error instanceof Refused && candidate !== undefined) return { kind: "refused", tag: candidate.tag, code: error.code, reason: error.message };
@@ -225,7 +225,7 @@ export async function checkReleaseTag(deps: ReleaseDeps, tag: string): Promise<R
 
     const keys = await signersAt(deps, commands, main, "installed-signers");
     if (keys === undefined) throw new Unavailable(`main has no ${SIGNERS_FILE}`);
-    const { signer, commit } = await signedCommit(commands, { tag, object }, keys, "main's");
+    const { signer, commit } = await signedCommit(deps, commands, { tag, object }, keys, "main's");
     if (!(await isAncestor(git, commit, main))) throw new Refused("its commit is not on main");
     if (commit !== head) throw new Refused("its commit is not the one checked out");
     await requireVersion(commands, commit, tag.slice(1));
@@ -328,9 +328,9 @@ async function splitTags({ git, read }: Commands, head: string): Promise<SplitTa
  * other could hide every later release: an unsigned tag with a high number on
  * an old commit, or one by a key that was removed from the list.
  */
-async function isRelease(commands: Commands, held: Candidate, installed: readonly SignerEntry[]): Promise<boolean> {
+async function isRelease(deps: ReleaseDeps, commands: Commands, held: Candidate, installed: readonly SignerEntry[]): Promise<boolean> {
   try {
-    await signedCommit(commands, held, installed, INSTALLED);
+    await signedCommit(deps, commands, held, installed, INSTALLED);
     return true;
   } catch (error) {
     if (error instanceof Refused) return false;
@@ -367,7 +367,7 @@ async function check(deps: ReleaseDeps, commands: Commands, { candidate, head, u
   const { git } = commands;
   const { tag, object } = candidate;
   const keys = installed ?? (await ownSigners(deps, commands, candidate));
-  const { signer, commit } = await signedCommit(commands, candidate, keys, installed !== undefined ? INSTALLED : "its own");
+  const { signer, commit } = await signedCommit(deps, commands, candidate, keys, installed !== undefined ? INSTALLED : "its own");
   if (!(await isAncestor(git, head, commit))) throw new Refused("its commit does not descend from the installed commit", "not-ahead");
   if (!(await isAncestor(git, commit, upstream))) throw new Refused("its commit is not on the tracked branch", "not-on-branch");
 
@@ -385,6 +385,7 @@ async function check(deps: ReleaseDeps, commands: Commands, { candidate, head, u
 
 /** Checks (a) and (b): who signed the tag, and the commit it names. `whose` says whose signers file holds `keys`. */
 async function signedCommit(
+  deps: ReleaseDeps,
   commands: Commands,
   { tag, object }: Candidate,
   keys: readonly SignerEntry[],
@@ -393,7 +394,7 @@ async function signedCommit(
   const { read } = commands;
   if ((await read(["cat-file", "-t", object])).trim() !== "tag") throw new Refused("it is a lightweight tag, which carries no signature");
   const content = await read(["cat-file", "tag", object]);
-  const signer = await verifySignature(commands, { object, content, keys, whose });
+  const signer = await verifySignature(deps, commands, { object, content, keys, whose });
   return { signer, commit: taggedCommit(content, tag) };
 }
 
@@ -478,8 +479,8 @@ interface Signature {
 }
 
 /** Check (a): an SSH signature by one of `keys`, and which. */
-async function verifySignature({ git }: Commands, { object, content, keys, whose }: Signature): Promise<SignerKey> {
-  const result = await withSignersFile(keys, (file) =>
+async function verifySignature({ stateDir }: ReleaseDeps, { git }: Commands, { object, content, keys, whose }: Signature): Promise<SignerKey> {
+  const result = await withSignersFile(stateDir, keys, (file) =>
     git(["verify-tag", object], [
       `gpg.ssh.allowedSignersFile=${file}`,
       "gpg.ssh.program=ssh-keygen",
@@ -508,23 +509,22 @@ function signatureProblem(content: string, stderr: string, whose: string): Refus
 }
 
 /**
- * Runs `use` with a file that holds exactly `keys`, in a temp folder only the
- * owner can open. It is written from the keys read, not copied, so ssh-keygen
- * cannot read a line another way.
+ * Runs `use` with a file that holds exactly `keys`, in a folder of its own
+ * in Klyro's state folder that only the owner can open. It is written from the
+ * keys read, not copied, so ssh-keygen cannot read a line another way.
  */
-async function withSignersFile<T>(keys: readonly SignerEntry[], use: (file: string) => Promise<T>): Promise<T> {
+async function withSignersFile<T>(stateDir: string, keys: readonly SignerEntry[], use: (file: string) => Promise<T>): Promise<T> {
   const cannot = (error: unknown): never => {
     throw new Unavailable(`could not write the signers file to check against: ${(error as Error).message}`, "temp-file");
   };
-  // mkdtemp makes the folder with mode 0700.
-  const dir = await mkdtemp(join(tmpdir(), "klyro-release-")).catch(cannot);
-  try {
+  return withRunFolder(stateDir, "release", async (dir) => {
     const file = join(dir, "allowed_signers");
     await writeFile(file, keys.map((key) => `${key.principal} namespaces="git" ${key.type} ${key.base64}\n`).join(""), { mode: 0o600 }).catch(cannot);
-    return await use(file);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+    return use(file);
+  }).catch((error: unknown) => {
+    if (error instanceof RunFolderError) return cannot(error);
+    throw error;
+  });
 }
 
 /**

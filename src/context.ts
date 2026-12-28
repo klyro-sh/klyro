@@ -298,6 +298,7 @@ export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">
     passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
     clock,
     run: deps.run,
+    stateDir: deps.paths.stateDir,
     providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
   });
 }
@@ -568,7 +569,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch }), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });

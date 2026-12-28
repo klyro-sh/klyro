@@ -552,7 +552,7 @@ async function checkCloneAndBuild(deps: DoctorDeps, root: string, channel: Updat
   // Never stop at a password, passphrase or host-key prompt: doctor runs unattended too.
   const env = { ...deps.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
   const timeoutMs = 20_000;
-  if (channel === "release") return checkRelease({ root, run: deps.run, env, timeoutMs });
+  if (channel === "release") return checkRelease({ root, run: deps.run, stateDir: deps.paths.stateDir, env, timeoutMs });
   const git = (...args: string[]) => deps.run("git", ["-C", root, ...args], { timeoutMs, env });
   const top = await git("rev-parse", "--show-toplevel");
   const isClone =
@@ -565,7 +565,7 @@ async function checkCloneAndBuild(deps: DoctorDeps, root: string, channel: Updat
   if (upstream.code === 0) {
     const name = upstream.stdout.trim();
     const fetched = await git("fetch", "--quiet");
-    const target = await resolveUpdateTarget({ root, run: deps.run, env, timeoutMs }, "branch");
+    const target = await resolveUpdateTarget({ root, run: deps.run, stateDir: deps.paths.stateDir, env, timeoutMs }, "branch");
     const behind = target.kind === "target" ? await git("rev-list", "--count", `HEAD..${target.commit}`) : undefined;
     const count = Number(behind?.stdout.trim());
     const stale = fetched.code === 0 ? "" : " as last fetched (could not fetch it now)";
