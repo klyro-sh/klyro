@@ -1,13 +1,15 @@
 /**
  * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
  * and the Settings page's config rows, the config file, Passkey and Remote access.
- * Like shared.ts, this file imports only types, from shared.ts and from files that import nothing,
+ * Like shared.ts, this file imports only types, from files that take nothing of Node's,
  * so the browser bundle can use it.
  */
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
+import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
+import type { TeamMapping } from "./shared-linear-connect.js";
 
 export type { MemoryDigestRepo };
 
@@ -630,6 +632,48 @@ export type DeviceAction =
   | { readonly id: "device-key-add"; readonly client: string; readonly publicKey: string; readonly proof: string; readonly label: string }
   | { readonly id: "sign-out-everywhere" };
 
+/** The most tracks a save signed on the page may stop: one that stops more is made in a terminal. */
+export const MAX_LINEAR_STOPS = 500;
+
+/** The state a tested Linear connection was made from, and what saving it stops: the owner signs it, and a save is refused once it is another. */
+export interface LinearSeen {
+  readonly tracker: TrackerId;
+  readonly linear: TeamMapping | null;
+  /** The registered Linear tracks a save stops; null when the tracks cannot be read. */
+  readonly stops: readonly string[] | null;
+}
+
+/** What `POST /admin/linear-connection` saves, on the localhost page only. */
+export type LinearConnectionAction =
+  | { readonly id: "linear-connect"; readonly mapping: TeamMapping; readonly seen: LinearSeen }
+  | { readonly id: "linear-disconnect"; readonly seen: LinearSeen };
+
+/** What `GET /admin/linear-teams` answers. */
+export interface LinearTeamsView {
+  readonly workspace: string;
+  /** Sorted by prefix. */
+  readonly teams: ReadonlyArray<{ readonly id: string; readonly prefix: string; readonly name: string }>;
+  /** The repos of the registered tracks and of the saved mapping, sorted. */
+  readonly repos: readonly string[];
+}
+
+/** What `POST /admin/linear-plan` answers for a disconnect. */
+export interface LinearDisconnectView {
+  /** Whether a save would change a setting. */
+  readonly changes: boolean;
+  readonly seen: LinearSeen;
+}
+
+/** What it answers for a team and a repo that passed the test. */
+export interface LinearConnectView extends LinearDisconnectView {
+  readonly mapping: TeamMapping;
+  readonly teamName: string;
+  /** Whether it takes the place of another mapping. */
+  readonly replaces: boolean;
+  /** Set when the repo was not checked. */
+  readonly note?: string;
+}
+
 /**
  * An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`,
  * `remote-key-remove`, `uninstall` and those of `POST /admin/devices` but `device-key-add`.
@@ -643,6 +687,7 @@ export type AdminAction =
   /** Stores the Linear API key whose SHA-256, in lowercase hex, is `digest`: the value itself is never signed. On the localhost page only, as the next. */
   | { readonly id: "linear-key-set"; readonly digest: string }
   | { readonly id: "linear-key-remove" }
+  | LinearConnectionAction
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -687,6 +732,10 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
       return "klyro linear key set";
     case "linear-key-remove":
       return "klyro linear key remove";
+    case "linear-connect":
+      return `klyro linear connect ${action.mapping.prefix} ${action.mapping.repo}`;
+    case "linear-disconnect":
+      return "klyro linear disconnect";
     case "uninstall":
       return "klyro uninstall";
   }

@@ -16,6 +16,9 @@ const idsFrom = (first: number, count: number) => Array.from({ length: count }, 
 /** 100 characters, as a repo's name on GitHub may be long. */
 const LONG_NAME = `o/${"r".repeat(98)}`;
 
+/** A workspace's and a repo's name are in lower case, so the marker is too. */
+const LINEAR_MAPPING = { workspace: M.toLowerCase(), prefix: "APP", team: DEVICE, repo: `o/${M.toLowerCase()}` };
+
 interface Sample {
   readonly body: unknown;
   readonly params?: Record<string, string>;
@@ -86,6 +89,10 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postLinearKey: [
     { body: { action: "linear-key-set", value: M, assertion: ASSERTION }, subject: "linear-key-set" },
     { body: { action: "linear-key-remove", assertion: ASSERTION }, subject: "linear-key-remove" },
+  ],
+  postLinearConnection: [
+    { body: { action: { id: "linear-connect", mapping: LINEAR_MAPPING, seen: { tracker: "github", linear: null, stops: [M] } }, assertion: ASSERTION }, subject: "linear-connect" },
+    { body: { action: { id: "linear-disconnect", seen: { tracker: "linear", linear: LINEAR_MAPPING, stops: [M] } }, assertion: ASSERTION }, subject: "linear-disconnect" },
   ],
 };
 

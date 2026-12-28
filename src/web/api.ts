@@ -87,9 +87,14 @@ import {
   healthSchema,
   improveSchema,
   jobsRunSchema,
+  linearConnectionBody,
+  linearConnectionResultSchema,
   linearKeyBody,
   linearKeyResultSchema,
   linearKeySchema,
+  linearPlanBody,
+  linearPlanSchema,
+  linearTeamsSchema,
   memoryDigestSchema,
   memoryForgetBody,
   memoryForgetChallengeBody,
@@ -123,6 +128,9 @@ export const API_PREFIX = `/api/v${API_VERSION}`;
 
 /** What `GET /meta` answers. `oldestAppApi` rises only when an app built for an older version no longer works here. */
 export const META: MetaView = { version: KLYRO_VERSION, apiVersion: API_VERSION, oldestAppApi: "1" };
+
+/** Ends the refusals of a body of the two Linear connection routes. */
+const LINEAR_WITHOUT_PAGE = "Without the page, use `klyro linear connect` or `klyro linear disconnect` in a terminal";
 
 /**
  * What a route does over Tailscale (SPEC "Remote access"):
@@ -324,6 +332,27 @@ export const API_ROUTES: readonly ApiRoute[] = [
     body: linearKeyBody,
     bodyRefusal: "the body is not a change of the Linear API key; nothing was changed",
     response: linearKeyResultSchema,
+    remote: "local-always",
+  },
+  { id: "getLinearTeams", method: "GET", path: "/admin/linear-teams", summary: "The Linear workspace and the teams the key can read, as `klyro linear teams` lists them, and the repos Klyro knows; asks Linear, changes nothing", response: linearTeamsSchema, remote: "local-always" },
+  {
+    id: "postLinearPlan",
+    method: "POST",
+    path: "/admin/linear-plan",
+    summary: "Test a Linear team and a repo, or a disconnect, and answer what a save would change, replace and stop; changes nothing and needs no signature",
+    body: linearPlanBody,
+    bodyRefusal: `the body is not a Linear team and repo to test, or a disconnect; nothing was changed. ${LINEAR_WITHOUT_PAGE}`,
+    response: linearPlanSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postLinearConnection",
+    method: "POST",
+    path: "/admin/linear-connection",
+    summary: "Connect the tested Linear team or disconnect Linear (`klyro linear connect`, `klyro linear disconnect`), in one write; needs a passkey registered first and its signature over the mapping and what the test answered, and is refused once either is another",
+    body: linearConnectionBody,
+    bodyRefusal: `the body is not a tested Linear connection or a disconnect; nothing was changed. ${LINEAR_WITHOUT_PAGE}`,
+    response: linearConnectionResultSchema,
     remote: "local-always",
   },
 ];

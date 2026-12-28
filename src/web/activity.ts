@@ -8,7 +8,7 @@ import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { draftApproveBody, draftReturnBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
-import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
+import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearConnectionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
 import { findingIds } from "./shared-actions.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
 
@@ -111,6 +111,7 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postPasskeyReplace: {},
   postRemoteEnroll: {},
   postLinearKey: { subject: ({ body }) => (body as z.infer<typeof linearKeyBody>).action },
+  postLinearConnection: { subject: ({ body }) => (body as z.infer<typeof linearConnectionBody>).action.id },
   postDraftApprove: draft,
   postDraftReturn: draft,
 };
@@ -125,6 +126,7 @@ export const UNRECORDED_ROUTES: readonly string[] = [
   "postMemoryForgetChallenge",
   "postMemoryRulingChallenge",
   "postAdminChallenge",
+  "postLinearPlan",
   "postDraftApproveChallenge",
   "postPasskeyOptions",
   "postSignInOptions",

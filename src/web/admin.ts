@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { REMOTE_KEYS_NAME } from "../paths.js";
 import { type Clock, DAY } from "../clock.js";
@@ -14,9 +15,10 @@ import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.j
 import type { IdentityStore } from "../identity/store.js";
 import { type FindingStore, isClosed, type LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
+import type { DisconnectPlan, LinearConnection, LinearConnectionChange } from "../linear/connect.js";
 import type { LinearKey, LinearKeyChange } from "../linear/key.js";
 import { safeText } from "../text.js";
-import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
+import { formatTicketRef, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, removeRemotePasskey, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
@@ -43,6 +45,12 @@ import {
   type HealthView,
   type ImproveView,
   type JobsRun,
+  type LinearConnectionAction,
+  type LinearConnectView,
+  type LinearDisconnectView,
+  type LinearSeen,
+  type LinearTeamsView,
+  MAX_LINEAR_STOPS,
   type MemoryDigestView,
   type MemoryFactRow,
   type MemoryRepoRow,
@@ -99,6 +107,10 @@ export interface AdminDeps {
   readonly enrollment: Pick<EnrollmentStore, "issue">;
   /** The owner's Linear API key: the service behind `klyro linear key`. */
   readonly linearKey: Pick<LinearKey, "view" | "set" | "remove">;
+  /** Connects a Linear team and disconnects it: the service behind `klyro linear connect` and `disconnect`. */
+  readonly linearConnection: Pick<LinearConnection, "teams" | "prepare" | "connect" | "prepareDisconnect" | "disconnect">;
+  /** The registered tracks, read without the config, which `registry` needs: a broken one does not hide them. */
+  readonly linearTracks: () => Promise<readonly TicketRef[]>;
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
   readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
@@ -565,11 +577,74 @@ export class AdminService {
     return value === undefined ? this.deps.linearKey.remove(by) : this.deps.linearKey.set(value, by);
   }
 
+  /** The teams the Linear key can read, and the repos to offer for one. */
+  async linearTeams(): Promise<LinearTeamsView> {
+    const { workspace, teams } = await this.deps.linearConnection.teams();
+    // Only a help to pick one: what cannot be read is left out.
+    const [ofTracks, ofMapping] = await Promise.all([
+      this.deps.linearTracks().then((refs) => refs.map(ticketRepoKey)).catch(() => []),
+      loadConfig(this.deps.configFile).then(({ config }) => config.providers.linear?.repo).catch(() => undefined),
+    ]);
+    return {
+      workspace: safeText(workspace),
+      teams: teams.map(({ id, prefix, name }) => ({ id: safeText(id), prefix: safeText(prefix), name: safeText(name) })),
+      repos: [...new Set([...ofTracks, ...(ofMapping !== undefined ? [ofMapping] : [])])].sort(),
+    };
+  }
+
+  /** Tests a team and a repo, and says what saving them would do. It changes nothing. */
+  async planLinearConnect(team: string, repo: string): Promise<LinearConnectView> {
+    const plan = await this.deps.linearConnection.prepare(team, repo);
+    const { mapping, teamName, replaces, note } = plan;
+    return {
+      mapping: { ...mapping, workspace: safeText(mapping.workspace), prefix: safeText(mapping.prefix) },
+      teamName: safeText(teamName),
+      replaces,
+      ...(note !== undefined ? { note } : {}),
+      ...planned(plan),
+    };
+  }
+
+  /** Says what disconnecting Linear would do. It changes nothing. */
+  async planLinearDisconnect(): Promise<LinearDisconnectView> {
+    return planned(await this.deps.linearConnection.prepareDisconnect());
+  }
+
+  /** Saves what the owner signed, once a new plan shows that it is still what they were shown. */
+  async saveLinearConnection(action: LinearConnectionAction, by: ChangeSource): Promise<LinearConnectionChange> {
+    const { linearConnection } = this.deps;
+    if (action.id === "linear-connect") {
+      const plan = await linearConnection.prepare(action.mapping.team, action.mapping.repo);
+      needSame({ mapping: plan.mapping, seen: seenOf(plan) }, { mapping: action.mapping, seen: action.seen });
+      return linearConnection.connect(plan, by);
+    }
+    const plan = await linearConnection.prepareDisconnect();
+    needSame(seenOf(plan), action.seen);
+    return linearConnection.disconnect(plan, by);
+  }
+
   async removeRemoteKey(id: string): Promise<string[]> {
     const removed = await removeRemotePasskey(this.deps, id);
     if (removed === undefined) throw new Refusal(`no remote passkey matches ${id}`);
     return removed.lines;
   }
+}
+
+/** What the owner is shown of a plan and signs. */
+function seenOf({ providers: { tracker, linear }, stops }: DisconnectPlan): LinearSeen {
+  return { tracker, linear, stops };
+}
+
+/** What every plan answers. One the page could not save is refused here, before the owner signs it. */
+function planned(plan: DisconnectPlan): LinearDisconnectView {
+  if (plan.changes && plan.stops !== null && plan.stops.length > MAX_LINEAR_STOPS) {
+    throw new Refusal(`This stops ${plan.stops.length} registered tracks, more than the ${MAX_LINEAR_STOPS} the page can save. Use \`klyro linear connect\` or \`klyro linear disconnect\` in a terminal. Nothing was changed.`);
+  }
+  return { changes: plan.changes, seen: seenOf(plan) };
+}
+
+function needSame(now: unknown, signed: unknown): void {
+  if (!isDeepStrictEqual(now, signed)) throw new Refusal("The settings, the tracks or the team in Linear changed since the test. Test it again. Nothing was changed.");
 }
 
 /** One fact for the Memory page. Text a session wrote passes through `safeText`. */

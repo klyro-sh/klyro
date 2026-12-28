@@ -3303,6 +3303,116 @@
           }
         }
       }
+    },
+    "/admin/linear-teams": {
+      "get": {
+        "operationId": "getLinearTeams",
+        "summary": "The Linear workspace and the teams the key can read, as `klyro linear teams` lists them, and the repos Klyro knows; asks Linear, changes nothing",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearTeams"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/linear-plan": {
+      "post": {
+        "operationId": "postLinearPlan",
+        "summary": "Test a Linear team and a repo, or a disconnect, and answer what a save would change, replace and stop; changes nothing and needs no signature",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinearPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearPlan"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/linear-connection": {
+      "post": {
+        "operationId": "postLinearConnection",
+        "summary": "Connect the tested Linear team or disconnect Linear (`klyro linear connect`, `klyro linear disconnect`), in one write; needs a passkey registered first and its signature over the mapping and what the test answered, and is refused once either is another",
+        "description": "Refused over Tailscale, even with `remote.full` on.",
+        "x-klyro-remote": "local-always",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinearConnectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearConnectionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3697,6 +3807,198 @@
             },
             "required": [
               "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "linear-connect"
+              },
+              "mapping": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "type": "string",
+                    "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9]*$"
+                  },
+                  "team": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "workspace",
+                  "prefix",
+                  "team",
+                  "repo"
+                ],
+                "additionalProperties": false
+              },
+              "seen": {
+                "type": "object",
+                "properties": {
+                  "tracker": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "linear"
+                    ]
+                  },
+                  "linear": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Z0-9]*$"
+                          },
+                          "team": {
+                            "type": "string",
+                            "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                          },
+                          "repo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "workspace",
+                          "prefix",
+                          "team",
+                          "repo"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stops": {
+                    "anyOf": [
+                      {
+                        "maxItems": 500,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 300
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "tracker",
+                  "linear",
+                  "stops"
+                ],
+                "additionalProperties": false,
+                "description": "What the owner was shown, as `POST /admin/linear-plan` answered it"
+              }
+            },
+            "required": [
+              "id",
+              "mapping",
+              "seen"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "linear-disconnect"
+              },
+              "seen": {
+                "type": "object",
+                "properties": {
+                  "tracker": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "linear"
+                    ]
+                  },
+                  "linear": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Z0-9]*$"
+                          },
+                          "team": {
+                            "type": "string",
+                            "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                          },
+                          "repo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "workspace",
+                          "prefix",
+                          "team",
+                          "repo"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stops": {
+                    "anyOf": [
+                      {
+                        "maxItems": 500,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 300
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "tracker",
+                  "linear",
+                  "stops"
+                ],
+                "additionalProperties": false,
+                "description": "What the owner was shown, as `POST /admin/linear-plan` answered it"
+              }
+            },
+            "required": [
+              "id",
+              "seen"
             ],
             "additionalProperties": false
           }
@@ -6809,6 +7111,234 @@
         ],
         "additionalProperties": false
       },
+      "LinearConnectionRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "const": "linear-connect"
+                  },
+                  "mapping": {
+                    "type": "object",
+                    "properties": {
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                      },
+                      "prefix": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9]*$"
+                      },
+                      "team": {
+                        "type": "string",
+                        "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                      },
+                      "repo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "workspace",
+                      "prefix",
+                      "team",
+                      "repo"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "seen": {
+                    "type": "object",
+                    "properties": {
+                      "tracker": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "linear"
+                        ]
+                      },
+                      "linear": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "workspace": {
+                                "type": "string",
+                                "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                              },
+                              "prefix": {
+                                "type": "string",
+                                "pattern": "^[A-Z][A-Z0-9]*$"
+                              },
+                              "team": {
+                                "type": "string",
+                                "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                              },
+                              "repo": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "workspace",
+                              "prefix",
+                              "team",
+                              "repo"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "stops": {
+                        "anyOf": [
+                          {
+                            "maxItems": 500,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 300
+                            }
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "tracker",
+                      "linear",
+                      "stops"
+                    ],
+                    "additionalProperties": false,
+                    "description": "What the owner was shown, as `POST /admin/linear-plan` answered it"
+                  }
+                },
+                "required": [
+                  "id",
+                  "mapping",
+                  "seen"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "const": "linear-disconnect"
+                  },
+                  "seen": {
+                    "type": "object",
+                    "properties": {
+                      "tracker": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "linear"
+                        ]
+                      },
+                      "linear": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "workspace": {
+                                "type": "string",
+                                "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                              },
+                              "prefix": {
+                                "type": "string",
+                                "pattern": "^[A-Z][A-Z0-9]*$"
+                              },
+                              "team": {
+                                "type": "string",
+                                "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                              },
+                              "repo": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "workspace",
+                              "prefix",
+                              "team",
+                              "repo"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "stops": {
+                        "anyOf": [
+                          {
+                            "maxItems": 500,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 300
+                            }
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "tracker",
+                      "linear",
+                      "stops"
+                    ],
+                    "additionalProperties": false,
+                    "description": "What the owner was shown, as `POST /admin/linear-plan` answered it"
+                  }
+                },
+                "required": [
+                  "id",
+                  "seen"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "LinearConnectionResult": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "warning": {
+            "description": "The change is made, but settings.log has no line for it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      },
       "LinearKey": {
         "type": "object",
         "properties": {
@@ -6960,6 +7490,303 @@
             "additionalProperties": false
           }
         ]
+      },
+      "LinearPlan": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "changes": {
+                "type": "boolean",
+                "description": "Whether a save would change a setting"
+              },
+              "seen": {
+                "type": "object",
+                "properties": {
+                  "tracker": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "linear"
+                    ]
+                  },
+                  "linear": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Z0-9]*$"
+                          },
+                          "team": {
+                            "type": "string",
+                            "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                          },
+                          "repo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "workspace",
+                          "prefix",
+                          "team",
+                          "repo"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stops": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The registered Linear tracks a save stops; null when the tracks cannot be read"
+                  }
+                },
+                "required": [
+                  "tracker",
+                  "linear",
+                  "stops"
+                ],
+                "additionalProperties": false,
+                "description": "The settings now and what a save stops, to sign with the action"
+              },
+              "mapping": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "type": "string",
+                    "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9]*$"
+                  },
+                  "team": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "workspace",
+                  "prefix",
+                  "team",
+                  "repo"
+                ],
+                "additionalProperties": false
+              },
+              "teamName": {
+                "type": "string"
+              },
+              "replaces": {
+                "type": "boolean",
+                "description": "Whether it takes the place of another mapping"
+              },
+              "note": {
+                "description": "Set when Klyro could not check that the owner may push to the repo",
+                "type": "string"
+              }
+            },
+            "required": [
+              "changes",
+              "seen",
+              "mapping",
+              "teamName",
+              "replaces"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "changes": {
+                "type": "boolean",
+                "description": "Whether a save would change a setting"
+              },
+              "seen": {
+                "type": "object",
+                "properties": {
+                  "tracker": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "linear"
+                    ]
+                  },
+                  "linear": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^(?!\\d+$)[a-z0-9-]+$"
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Z0-9]*$"
+                          },
+                          "team": {
+                            "type": "string",
+                            "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$"
+                          },
+                          "repo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "workspace",
+                          "prefix",
+                          "team",
+                          "repo"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stops": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The registered Linear tracks a save stops; null when the tracks cannot be read"
+                  }
+                },
+                "required": [
+                  "tracker",
+                  "linear",
+                  "stops"
+                ],
+                "additionalProperties": false,
+                "description": "The settings now and what a save stops, to sign with the action"
+              }
+            },
+            "required": [
+              "changes",
+              "seen"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "LinearPlanRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "linear-connect"
+              },
+              "team": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "The team's prefix or id"
+              },
+              "repo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "owner/repo"
+              }
+            },
+            "required": [
+              "action",
+              "team",
+              "repo"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "linear-disconnect"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "LinearTeams": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "The workspace's URL name"
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "prefix",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Every team the key can read, sorted by prefix"
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The repos of the registered tracks and of the saved mapping, in lower case, sorted; without those of a file that cannot be read"
+          }
+        },
+        "required": [
+          "workspace",
+          "teams",
+          "repos"
+        ],
+        "additionalProperties": false
       },
       "LoggedChange": {
         "type": "object",
