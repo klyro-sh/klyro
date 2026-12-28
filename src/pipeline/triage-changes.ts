@@ -2,7 +2,7 @@
  * The triage's part of a clerk run (SPEC.md "Triage pull requests"): follows
  * the pull requests on the triage's record, asks the owner about each one that
  * is ready, and merges it on their signed answer, or without asking while
- * `selfImprovement.autoMerge` is on and nothing about it asks. The record only says which
+ * `selfImprovement.autoMerge` is on, auto update does not follow the branch, and nothing about it asks. The record only says which
  * ones to look at: everything a merge rests on is read fresh from GitHub, by
  * the rules a ticket's pull request goes through (./merge-rules.ts). What
  * stands against one, by the same reads, goes on the record of
@@ -11,6 +11,7 @@
  */
 import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
+import type { TriageAutoMerge } from "../config.js";
 import { type Decision, isTriageQuestion, type postSchema } from "../decisions/model.js";
 import { triageMergeRecordLine } from "../gates.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
@@ -123,7 +124,10 @@ class TriageChanges {
     // GitHub merged this head, and this read does not show it yet.
     if (mergedOnAnswer(questions, headSha)) return this.run.note(`${pr}: already merged on your answer; read again next run`);
     const question = current.at(-1);
-    if (question === undefined) return (await this.mergesByItself()) ? this.mergeOrAsk(pull, origin, questions) : this.ask(pull);
+    if (question === undefined) {
+      const autoMerge = await this.autoMerge();
+      return autoMerge === "off" ? this.ask(pull) : this.mergeOrAsk(pull, origin, questions, autoMerge);
+    }
     const { id } = question.decision.posted;
     if (question.chosen === "merge") return this.merge(pull, question);
     this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
@@ -298,9 +302,9 @@ class TriageChanges {
     return settle.settled;
   }
 
-  /** `selfImprovement.autoMerge`, read afresh. */
-  private async mergesByItself(): Promise<boolean> {
-    return (await this.deps.triageAutoMerge?.()) === true;
+  /** `selfImprovement.autoMerge` with the update settings that hold it back, read afresh. */
+  private async autoMerge(): Promise<TriageAutoMerge> {
+    return (await this.deps.triageAutoMerge?.()) ?? "off";
   }
 
   /** What its files hold; notes why when they cannot be read. `for`: a merge without asking, whose rules are stricter, or a question asked anyway. */
@@ -320,10 +324,10 @@ class TriageChanges {
   }
 
   /** With `selfImprovement.autoMerge` on and no question left about this head: asks when something about it does, else merges. */
-  private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[]): Promise<void> {
+  private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[], autoMerge: "on" | "installs"): Promise<void> {
     const files = await this.filesOf(pull, { for: "auto-merge" });
     if (files === undefined) return;
-    const reasons = this.askReasons(pull, origin, questions, files);
+    const reasons = [...(autoMerge === "installs" ? [INSTALLS_MERGED] : []), ...this.askReasons(pull, origin, questions, files)];
     if (reasons.length > 0) return this.post(pull, files, `The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reasons.join("; ")}.`);
     return this.mergeByItself(pull, files.excepted);
   }
@@ -376,8 +380,10 @@ class TriageChanges {
     // `live` is as this read found it, so a question that `standing` just took back counts too.
     const asked = held || ownerWithdrew(questions, headSha) || mergedOnAnswer(questions, headSha) || uncountedHold(questions, headSha) || questions.some((q) => q.live && isAboutHead(q, headSha));
     if (asked || origin.askBeforeMerge || aboutFact(origin) !== aboutFact(pull)) return this.run.note(`${pr}: it, its label or its questions changed right before the merge; read again next run`);
-    // Last, so that turning it off counts up to the end.
-    if (!(await this.mergesByItself())) return this.run.note(`${pr}: selfImprovement.autoMerge is off by now, or the config cannot be read; not merged this run`);
+    // Last, so that turning it off, or auto update on, counts up to the end.
+    const autoMerge = await this.autoMerge();
+    if (autoMerge === "off") return this.run.note(`${pr}: selfImprovement.autoMerge is off by now, or the config cannot be read; not merged this run`);
+    if (autoMerge === "installs") return this.run.note(`${pr}: this machine installs what is merged by itself by now (updates.auto is on and updates.channel is branch); not merged this run`);
     if (!(await this.recordMerge(pull, excepted))) return;
     await this.squash(pull);
   }
@@ -482,6 +488,9 @@ const mergedOnAnswer = (questions: readonly Question[], headSha: string): boolea
 /** A "hold" about this head that did not count, also one in a question the clerk took back since: the owner did not want it merged. */
 const uncountedHold = (questions: readonly Question[], headSha: string): boolean =>
   questions.some((q) => isAboutHead(q, headSha) && q.decision.answer?.chosen === "hold" && q.chosen !== "hold" && q.decision.acted === undefined);
+
+/** Why every one asks while auto update follows the branch: a merge nobody looked at would run here unseen. */
+const INSTALLS_MERGED = "this machine installs what is merged by itself (`updates.auto` is on and `updates.channel` is `branch`)";
 
 /** The question's `why` while `selfImprovement.autoMerge` is off. */
 const ALWAYS_ASKED = "The daily triage opened this pull request and it is on no track, so Klyro merges it only with your go-ahead.";

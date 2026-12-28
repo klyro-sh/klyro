@@ -243,8 +243,10 @@ describe("settings help catalogue", () => {
     expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
   });
 
-  it("says before the triage's own merges are turned on that auto update may then run the code unseen", () => {
-    expect(entry("selfImprovement.autoMerge").confirm?.text).toContain("With updates.auto on and updates.channel at branch, this machine then builds and runs the merged code with nobody looking at it.");
+  it("says, also before the triage's own merges are turned on, that they do nothing while auto update follows the branch", () => {
+    for (const text of [entry("selfImprovement.autoMerge").confirm?.text, entry("selfImprovement.autoMerge").what]) {
+      expect(text).toContain("It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself");
+    }
   });
 
   it("asks about the disposable files with a text that is true for every value", () => {

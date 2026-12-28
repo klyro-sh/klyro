@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, installsMerged, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
@@ -954,7 +954,7 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const looser = gates === undefined ? [] : GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${onOff(name, gates[name])}`);
   const is = (value: string | readonly string[]) => (typeof value === "string" ? `is ${value}` : `has ${value.length} ${value.length === 1 ? "entry" : "entries"}`);
   if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} ${is(gates[name])}`));
-  if (config?.selfImprovement.autoMerge === true) looser.push("selfImprovement.autoMerge is on");
+  if (config?.selfImprovement.autoMerge === true) looser.push(`selfImprovement.autoMerge is on${installsMerged(config) ? ", but does nothing while updates.auto is on and updates.channel is branch" : ""}`);
   const bus = eventBus(deps);
   const since = (deps.now ?? Date.now()) - DECIDED_WINDOW_MS;
   let decided = 0;

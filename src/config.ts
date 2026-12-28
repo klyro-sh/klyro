@@ -569,13 +569,25 @@ export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
   };
 }
 
-/** Reads `selfImprovement.autoMerge` afresh on each call. A config that cannot be read counts as off, so the clerk asks. */
-export function triageAutoMergeReader(file: string): () => Promise<boolean> {
+/** Whether this machine installs what is merged by itself, with no release the owner signed in between. */
+export const installsMerged = ({ updates }: Pick<KlyroConfig, "updates">): boolean => updates.auto && updates.channel === "branch";
+
+/**
+ * What `selfImprovement.autoMerge` lets the clerk do: `off`, it asks; `on`, it
+ * merges what nothing asks about; `installs`, it is on but asks about each one,
+ * since this machine installs what is merged by itself.
+ */
+export type TriageAutoMerge = "off" | "on" | "installs";
+
+/** Reads `selfImprovement.autoMerge`, `updates.auto` and `updates.channel` afresh on each call. A config that cannot be read counts as off, so the clerk asks. */
+export function triageAutoMergeReader(file: string): () => Promise<TriageAutoMerge> {
   return async () => {
     try {
-      return (await loadConfig(file)).config.selfImprovement.autoMerge;
+      const { config } = await loadConfig(file);
+      if (!config.selfImprovement.autoMerge) return "off";
+      return installsMerged(config) ? "installs" : "on";
     } catch {
-      return false;
+      return "off";
     }
   };
 }

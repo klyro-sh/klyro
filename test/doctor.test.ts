@@ -413,6 +413,8 @@ describe("runDoctor", () => {
       expect(await gates({ records: { "o/r#5": record({ confirmed: false }) } })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: gates.autoMerge is on; gates.requireSignature is off"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
+      expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on, but does nothing while updates.auto is on and updates.channel is branch"));
+      expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":false}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
       expect(await gates({ config: '{"gates":{"sensitiveExcept":["build.ts"]}}' })).toEqual(ok("looser than the default: gates.sensitiveExcept has 1 entry"));

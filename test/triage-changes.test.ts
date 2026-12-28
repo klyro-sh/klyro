@@ -705,6 +705,33 @@ describe("with selfImprovement.autoMerge on", () => {
     untouched(w);
   });
 
+  it("asks about each one while auto update follows the branch, says why, and merges on the signed answer", async () => {
+    const w = await due({ config: { ...ON, updates: { auto: true, channel: "branch" } } });
+    await w.run();
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    expect((await w.last()).posted.why).toBe("The daily triage opened this pull request. `selfImprovement.autoMerge` is on, but Klyro asks about this one: this machine installs what is merged by itself (`updates.auto` is on and `updates.channel` is `branch`).");
+    untouched(w);
+    await w.answer("merge");
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([]);
+  });
+
+  it("names auto update and what else asks in one question", async () => {
+    const w = await due({ config: { ...ON, updates: { auto: true } }, pull: { files: changed("build.ts") } });
+    await w.run();
+    expect((await w.last()).posted.why).toContain("(`updates.auto` is on and `updates.channel` is `branch`); it changes sensitive files.");
+    untouched(w);
+  });
+
+  it.each([{ auto: true, channel: "release" }, { auto: false, channel: "branch" }])("merges without a question with updates %o", async (updates) => {
+    const w = await due({ config: { ...ON, updates } });
+    await w.run();
+    expect(await w.questions()).toEqual([]);
+    expect(w.gh.merges).toHaveLength(1);
+  });
+
   it.each(TRIAGE_ALWAYS_ASK)("asks once in klyro-sh/klyro about a change to %s, with no exception set, and names the file", async (entry) => {
     const file = entry.endsWith("/**") ? `${entry.slice(0, -2)}some/file.ts` : entry.endsWith("/*") ? `${entry.slice(0, -1)}file.ts` : entry;
     const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
@@ -864,6 +891,7 @@ describe("with selfImprovement.autoMerge on", () => {
   type Open = Awaited<ReturnType<typeof open>>;
   it.each<[string, (w: Open) => unknown]>([
     ["the setting off", (w) => w.configure({ selfImprovement: { repo: "o/k" } })],
+    ["auto update on the branch", (w) => w.configure({ ...ON, updates: { auto: true, channel: "branch" } })],
     ["a config that cannot be read", (w) => writeFile(w.paths.configFile, "{")],
     ["the label", (w) => w.label("KLYRO:ask-before-merge")],
     ["a new head", (w) => w.push(B)],
