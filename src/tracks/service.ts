@@ -157,8 +157,12 @@ export class TrackService {
    * The same with only the comments of the CI workflow and of the owner, and how
    * many others were left out, for `klyro ticket text --trusted`, which takes GitHub
    * issues only, and refuses another before it reads anything: a name on Linear is
-   * one its user picked. Throws when the owner's
-   * login cannot be read.
+   * one its user picked. Throws when the owner's login cannot be read.
+   *
+   * Every workflow of the repo comments as that bot, so none may post untrusted
+   * text into an issue: only `reportFailure` of ci.yml holds `issues: write`
+   * (test/workflows.test.ts). ai-review.yml's `pull-requests: write` is used on
+   * the pull request its jobs run for, and the triage reads the failure issue.
    */
   async readTrustedConversation(ref: TicketRef): Promise<{ readonly conversation: TicketConversation; readonly leftOut: number }> {
     if (ref.provider !== "github") throw new Refusal("--trusted reads GitHub issues only: a name on another tracker does not prove who wrote a comment");
