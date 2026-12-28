@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { MAX_FACT, shortLength } from "../memory.js";
+import { RUNTIME_KINDS } from "../runtimes/choices.js";
+import type { RuntimeVerdict } from "../runtimes/verdict.js";
 import type { Mutable } from "./schema-checks.js";
 import { keyLabelProblem, MAX_KEY_LABEL } from "./shared-key-label.js";
+import { RUNTIME_STATES, type RuntimeState, type RuntimesView, SIGN_IN_STATES } from "./shared-runtime-status.js";
 import { approveMergeAction } from "./schemas-actions.js";
 import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, settleNoticeAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
@@ -283,6 +286,23 @@ const configField = z
 export const configViewSchema = z
   .strictObject({ configFile: z.string(), stateDir: z.string(), fields: z.array(configField), file: z.string().meta({ description: "The config file as the server parsed it, as formatted JSON; {} with no file." }), passkey: z.boolean() })
   .meta({ id: "ConfigView" });
+
+const runtimeStatusRow = z
+  .strictObject({
+    id: z.string(),
+    kind: z.enum(RUNTIME_KINDS),
+    displayName: z.string(),
+    program: z.string().meta({ description: "The program Klyro runs, as the config names it." }),
+    version: z.string().nullable(),
+    used: z.boolean().meta({ description: "Whether a role, the blind pick or a helper agent uses it." }),
+    state: z.enum(RUNTIME_STATES),
+    sentence: z.string(),
+    installHint: z.string().optional().meta({ description: "Where to get the program; only when it is missing." }),
+    signIn: z.enum(SIGN_IN_STATES),
+    sessions: z.strictObject({ signIn: z.enum(SIGN_IN_STATES), used: z.boolean() }).optional().meta({ description: "Only for a runtime whose sessions have a sign-in of their own." }),
+  })
+  .meta({ id: "RuntimeStatus" });
+export const runtimesViewSchema = z.strictObject({ runtimes: z.array(runtimeStatusRow) }).meta({ id: "RuntimesView" });
 /** One config key; a key that weakens a safety check carries an assertion once a passkey is registered. */
 export const configSetBody = z
   .strictObject({ key: z.string().min(1).max(100), value: z.string().max(4000), assertion: webauthnResponse.optional() })
@@ -469,10 +489,13 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof memoryRulingResultSchema>, MemoryRulingResult>>,
   Assert<Matches<z.infer<typeof activityViewSchema>, ActivityView>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
+  Assert<Matches<z.infer<typeof runtimesViewSchema>, RuntimesView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,
   Assert<Matches<z.infer<typeof devicesSchema>, DevicesView>>,
   // The Health page's lists of causes and actions are the clerk's own.
   Assert<Matches<(typeof STALL_FIX_CAUSES)[number], (typeof STALL_CAUSES)[number]>>,
   Assert<Matches<(typeof STALL_FIX_ACTIONS)[number], StallFix["action"]>>,
+  // A runtime's states are the probe's verdicts and the two that src/runtimes/status.ts adds.
+  Assert<Matches<Exclude<RuntimeState, "failed" | "unusable">, RuntimeVerdict["kind"]>>,
 ];

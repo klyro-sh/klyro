@@ -6,7 +6,7 @@
  */
 import { CLAUDE_CODE_CAPABILITIES, CLAUDE_CODE_CATALOG } from "./claude-code/index.js";
 import { CODEX_CAPABILITIES, CODEX_CATALOG, CODEX_SESSION_ROLES } from "./codex/index.js";
-import { type RoleChoices, SESSION_ROLES, type SessionRole } from "./choices.js";
+import { type RoleChoices, SESSION_ROLES, type SessionRole, STARTED_ROLES } from "./choices.js";
 import { LOCAL_PI_CAPABILITIES, LOCAL_PI_CATALOG } from "./local-pi/index.js";
 import { DEFAULT_RUNTIME_ID, type RuntimeCapability, type RuntimeCatalog, type RuntimeKind } from "./types.js";
 
@@ -24,7 +24,7 @@ export const RUNTIME_CAPABILITY_SETS: Readonly<Record<RuntimeKind, ReadonlySet<R
   "local-pi": LOCAL_PI_CAPABILITIES,
 };
 
-/** The session roles each runtime kind can run, as its runtime's `sessionRoles` says; all three for a kind whose runtime names none. */
+/** The session roles each runtime kind can run, as its runtime's `sessionRoles` says; all of them for a kind whose runtime names none. */
 export const RUNTIME_SESSION_ROLES: Readonly<Record<RuntimeKind, readonly SessionRole[]>> = {
   "claude-code": SESSION_ROLES,
   codex: CODEX_SESSION_ROLES,
@@ -79,6 +79,7 @@ export interface CatalogSessions {
   readonly manager: CatalogRole;
   readonly worker: CatalogRole & { readonly small: { readonly model: string | null; readonly effort: string | null } };
   readonly triage: CatalogRole;
+  readonly "track-author": CatalogRole;
   readonly agents: Readonly<Record<string, string>>;
   /** The runtime id each read-only helper is bound to; null runs it in its session. */
   readonly agentRuntimes: Readonly<Record<ReadOnlyHelperName, string | null>>;
@@ -97,6 +98,7 @@ export const ROLE_CAPABILITY_DEFAULTS: Readonly<Record<CatalogSessionRole, { rea
   manager: { autoCompactPercent: 50, remoteControl: "owner" },
   worker: { autoCompactPercent: null, remoteControl: "off" },
   triage: { autoCompactPercent: null, remoteControl: "off" },
+  "track-author": { autoCompactPercent: null, remoteControl: "off" },
 };
 
 /** The runtime id a session role uses: its own, else `defaultRuntime`; the triage's null uses the manager's. */
@@ -151,9 +153,9 @@ export interface CatalogInput {
   readonly runtimeOf: RuntimeOf;
 }
 
-/** The distinct runtime ids of the session roles whose runtime runs helper agents, in id order. */
+/** The distinct runtime ids of the session roles Klyro can start whose runtime runs helper agents, in id order. */
 function helperRuntimeIds(input: Omit<CatalogInput, "inbox">): string[] {
-  const ids = new Set(SESSION_ROLES.map((role) => sessionRoleRuntime(input, role)));
+  const ids = new Set(STARTED_ROLES.map((role) => sessionRoleRuntime(input, role)));
   return [...ids].filter((id) => input.runtimeOf(id).capabilities.has("helper-agents")).sort();
 }
 
@@ -221,8 +223,8 @@ function held(...pairs: Held[]): Held {
  * The first setting the runtime it runs on cannot honour, as a message, or
  * undefined. Each value is the one the role runs with after its fallbacks,
  * named by the key that holds it. Order: manager, worker, `worker.small`,
- * triage, blind pick, helper agents' runtimes, helper agents' models; within a role model, effort,
- * `autoCompactPercent`, `remoteControl`.
+ * triage, track author, blind pick, helper agents' runtimes, helper agents' models; within a role model,
+ * effort, `autoCompactPercent`, `remoteControl`.
  */
 export function catalogProblem(input: CatalogInput): string | undefined {
   const { sessions } = input;
@@ -247,6 +249,7 @@ export function catalogProblem(input: CatalogInput): string | undefined {
     role("worker", own("worker", "model"), own("worker", "effort")) ??
     smallProblem() ??
     role("triage", held(own("triage", "model"), own("manager", "model")), held(own("triage", "effort"), own("manager", "effort"))) ??
+    role("track-author", own("track-author", "model"), own("track-author", "effort")) ??
     blindPickProblem() ??
     agentRuntimesProblem(input) ??
     agentsProblem(input)
@@ -335,12 +338,15 @@ export function runsSessions(role: SessionRole, { capabilities, sessionRoles }: 
   return capabilities.has("pre-tool-hook") && sessionRoles.includes(role);
 }
 
-/** Of `ids`, in their order: those each session role may run on, and those all three may, which the default runtime is picked from. */
+/**
+ * Of `ids`, in their order: those each session role may run on, and those every role in `STARTED_ROLES` may, which the
+ * default runtime is picked from. A track author runs in the OS sandbox or not at all, so its ids have `os-sandbox` too.
+ */
 export function sessionRuntimeIds(ids: readonly string[], runtimeOf: RuntimeOf): { readonly sessionIds: string[]; readonly roleIds: Record<SessionRole, string[]> } {
   const idsFor = (role: SessionRole) => ids.filter((id) => runsSessions(role, runtimeOf(id)));
   return {
-    sessionIds: ids.filter((id) => SESSION_ROLES.every((role) => runsSessions(role, runtimeOf(id)))),
-    roleIds: { manager: idsFor("manager"), worker: idsFor("worker"), triage: idsFor("triage") },
+    sessionIds: ids.filter((id) => STARTED_ROLES.every((role) => runsSessions(role, runtimeOf(id)))),
+    roleIds: { manager: idsFor("manager"), worker: idsFor("worker"), triage: idsFor("triage"), "track-author": idsFor("track-author").filter((id) => runtimeOf(id).capabilities.has("os-sandbox")) },
   };
 }
 

@@ -92,15 +92,16 @@ describe("the sections of Settings without boxes", () => {
     const section = await open("roles");
     const all = [...section.querySelectorAll<HTMLDetailsElement>("details.setting-role")];
     const lines = all.map(summary);
-    expect(lines.map(([name]) => name)).toEqual(["manager", "worker", "triage", "Blind pick", "klyro-code-reviewer", MARKUP]);
-    expect(lines.map((line) => line.includes("prompt additions"))).toEqual([false, true, false, false, false, true]);
+    expect(lines.map(([name]) => name)).toEqual(["manager", "worker", "triage", "track-author", "Blind pick", "klyro-code-reviewer", MARKUP]);
+    expect(lines.map((line) => line.includes("prompt additions"))).toEqual([false, true, false, false, false, false, true]);
     expect(lines[0]?.[1]).toContain("claude-code, ");
-    expect(lines[4]?.[1]).toBe("second, sonnet");
-    expect(lines[5]?.[1]).toBe("sonnet");
+    expect(lines[3]?.at(-1)).toContain("No track author session can be started yet.");
+    expect(lines[5]?.[1]).toBe("second, sonnet");
+    expect(lines[6]?.[1]).toBe("sonnet");
     expect(lines[1]?.slice(2)).toEqual(["prompt additions", ROLE_HELP.worker?.does]);
     // A helper the catalogue does not know has no text and no list.
-    expect(lines[5]?.slice(2)).toEqual(["prompt additions"]);
-    expect(all[5]?.querySelector(".k-facts")).toBeNull();
+    expect(lines[6]?.slice(2)).toEqual(["prompt additions"]);
+    expect(all[6]?.querySelector(".k-facts")).toBeNull();
     expect(all.some((d) => d.open)).toBe(false);
   });
 
