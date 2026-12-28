@@ -7,6 +7,7 @@ import { ACTIVITY_STATES } from "../sessions/activity-states.js";
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
 
 const escalationSchema = z.strictObject({
+  /** The track it is about. For a failure on `main` (`MAIN_FAILURE` of ./main-failure.ts) the ref of its issue, which may be on no track. */
   track: z.string(),
   ticket: z.string().optional(),
   session: z.string(),

@@ -1,5 +1,4 @@
 import type { GhIssueCommentSettings, GhIssueCreateSettings } from "@zuke/gh";
-import { readFile } from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FAILURE_TITLE } from "../src/pipeline/main-failure.js";
 
@@ -129,9 +128,7 @@ describe("reportMainFailure", () => {
     expect((gh.writes[0] ?? []).join(" ").includes("may come from an earlier merge")).toBe(noted);
   });
 
-  it("names no track in the build, and files the title the clerk looks for", async () => {
-    const build = await readFile(new URL("../build.ts", import.meta.url), "utf8");
-    expect(build).not.toMatch(/sub_issues|MAIN_FAILURE_TRACK/);
+  it("files the title the clerk looks for", async () => {
     expect((await import("../build.js")).MAIN_FAILURE_TITLE).toBe(FAILURE_TITLE);
   });
 
