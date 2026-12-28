@@ -10,7 +10,7 @@ import { type StartTriageForPulls, triageIsLive, TRIAGE_PROMPT } from "../triage
 import type { NoStart, TriageTrouble, TroubleNotice } from "../triage-trouble.js";
 import { errorReason } from "./errors.js";
 
-const PLAYBOOK = "Do for each what pull-request.md beside the klyro:triage skill says:";
+const PLAYBOOK = "Do for each what pull-request.md beside the triage skill says:";
 
 export interface TriageTellDeps {
   readonly sessions: Pick<SessionService, "list" | "send">;

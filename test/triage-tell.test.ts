@@ -138,7 +138,7 @@ describe("a cause is told once", () => {
     begin(w);
     expect((await w.go(0)).actions).toContain(`tell ${TRIAGE_SESSION} what stands against ${PR}`);
     await w.go(1);
-    expect(w.told()).toEqual([expect.stringContaining(`pull-request.md beside the klyro:triage skill says:\n${lineOf(words)}`)]);
+    expect(w.told()).toEqual([expect.stringContaining(`pull-request.md beside the triage skill says:\n${lineOf(words)}`)]);
     expect(await w.runs()).toEqual([]);
   });
 
