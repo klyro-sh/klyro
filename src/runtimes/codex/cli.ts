@@ -11,6 +11,9 @@ export const MIN_CODEX_VERSION = "0.147.0";
 /** The oldest Codex CLI for sessions: the release whose source Klyro's session files are written from. */
 export const MIN_CODEX_SESSION_VERSION = "0.180.0";
 
+/** The oldest Codex CLI for a model server on this machine: the release whose source those settings are written from. */
+export const MIN_CODEX_LOCAL_MODEL_VERSION = "0.180.0";
+
 /** Whether the CLI is installed, its version, and whether that is `minimum` or newer. */
 export async function codexVersion(command: string, run: ProbeRun, minimum: string): Promise<Omit<RuntimeProbe, "signedIn">> {
   const requirement = `${minimum} or newer`;

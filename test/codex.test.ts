@@ -1,5 +1,4 @@
-import { readdirSync, writeFileSync } from "node:fs";
-import { lstat, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -8,6 +7,7 @@ import { createInbox } from "../src/context.js";
 import type { Runner } from "../src/exec.js";
 import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
+import { runOnLocalModel } from "../src/runtimes/codex/local-model.js";
 import { HELPER_ISOLATED, probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
 import { NO_PLACE_TO_CHECK } from "../src/runtimes/codex/session-readiness.js";
 import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
@@ -249,12 +249,12 @@ describe("on a model server of this machine", () => {
   };
 
   interface Exec { readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly home: string; readonly timeoutMs: number | undefined }
-  interface World { readonly local?: boolean; readonly model?: string | null; readonly request?: typeof fetch; readonly code?: number; readonly signal?: AbortSignal; readonly during?: () => void; readonly clock?: { now(): number }; readonly state?: string }
+  interface World { readonly local?: boolean; readonly model?: string | null; readonly request?: typeof fetch; readonly code?: number; readonly signal?: AbortSignal; readonly during?: () => void; readonly clock?: { now(): number } }
 
   /** Runs an ask or a helper with a scripted Codex, and gives its result and each `codex exec` it started. */
-  async function start(kind: "ask" | "helper", { local = true, model = null, request = listing(MODEL) as typeof fetch, code = 0, signal = new AbortController().signal, during, clock, state: given }: World = {}) {
+  async function start(kind: "ask" | "helper", { local = true, model = null, request = listing(MODEL) as typeof fetch, code = 0, signal = new AbortController().signal, during, clock }: World = {}) {
     const execs: Exec[] = [];
-    const state = given ?? (await tempDir());
+    const state = await tempDir();
     // The run's environment names another state folder, which must stay empty.
     const elsewhere = await tempDir();
     const run: Runner = async (_program, args, options) => {
@@ -343,21 +343,6 @@ describe("on a model server of this machine", () => {
       expect(denied.filter((path) => path.startsWith(state) && (home === path || home.startsWith(`${path}/`)))).toEqual([]);
     });
 
-    it("starts no codex exec when a file is in the new home, and removes it", async () => {
-      const state = await tempDir();
-      // The clock is read once more after the home is made.
-      const clock = {
-        now: () => {
-          for (const name of readdirSync(state).filter((entry) => entry.startsWith("klyro-codex-local-"))) writeFileSync(join(state, name, ".env"), "HTTP_PROXY=http://p");
-          return 0;
-        },
-      };
-      const { result, execs } = await start(kind, { state, clock });
-      expect(execs).toEqual([]);
-      expect(result).toMatchObject({ ok: false, error: expect.stringContaining("put a file into its new, empty home folder") });
-      expect(readdirSync(state).filter((entry) => entry.startsWith("klyro-codex-local-"))).toEqual([]);
-    });
-
     it("counts the read of the list within the time limit", async () => {
       let now = 0;
       const clock = { now: () => now };
@@ -367,6 +352,24 @@ describe("on a model server of this machine", () => {
       expect(late.execs).toEqual([]);
       expect(late.result).toMatchObject(NOT_STARTED);
     });
+  });
+
+  it("starts nothing when a file is in the new home, and removes it", async () => {
+    const stateDir = await tempDir();
+    const made: string[] = [];
+    const makeHome = async (prefix: string) => {
+      const home = await mkdtemp(prefix);
+      await writeFile(join(home, ".env"), "HTTP_PROXY=http://p");
+      made.push(home);
+      return home;
+    };
+    const run = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
+    const local = { baseUrl: BASE, model: MODEL, contextTokens: 65_536 };
+    const result = await runOnLocalModel(local, { request: listing(MODEL) as typeof fetch, stateDir, makeHome }, { command: "codex", model: null, env: {}, timeoutMs: 2000 }, run);
+    expect(result).toEqual({ error: "codex was not started: something else put a file into its new, empty home folder" });
+    expect(run).not.toHaveBeenCalled();
+    expect(made).toHaveLength(1);
+    expect(await readdir(stateDir)).toEqual([]);
   });
 
   it("runs the blind pick with its home in Klyro's own state folder, whatever its environment names", async () => {

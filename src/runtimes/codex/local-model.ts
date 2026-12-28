@@ -14,7 +14,7 @@ import { resolvePaths } from "../../paths.js";
 import { isLocalAddress, LOCAL_MODEL } from "../../patterns.js";
 import { modelListProblem, READINESS_TIMEOUT_MS } from "../local-server.js";
 import type { ProbeRun, RuntimeProbe } from "../types.js";
-import { codexVersion, MIN_CODEX_SESSION_VERSION } from "./cli.js";
+import { codexVersion, MIN_CODEX_LOCAL_MODEL_VERSION } from "./cli.js";
 import { helperEnvironment } from "./sandbox.js";
 import { tomlString } from "./toml.js";
 
@@ -39,6 +39,8 @@ export interface LocalModelDeps {
   readonly request?: typeof fetch | undefined;
   /** Klyro's state folder, where each run's Codex home is made; this process's own when left out, and never the one a run's environment names. */
   readonly stateDir?: string | undefined;
+  /** Makes a new folder whose name starts with this path, for the owner alone; `mkdtemp` when left out. Only a test sets it. */
+  readonly makeHome?: (prefix: string) => Promise<string>;
 }
 
 /** Klyro's own provider id: `ollama` and `lmstudio` belong to Codex. */
@@ -92,7 +94,7 @@ export interface LocalModelRun {
  */
 export async function runOnLocalModel(
   local: LocalModelSettings,
-  { clock = systemClock, request = fetch, stateDir: given }: LocalModelDeps,
+  { clock = systemClock, request = fetch, stateDir: given, makeHome = mkdtemp }: LocalModelDeps,
   { command, model, env, timeoutMs, signal }: LocalModelRun,
   start: (env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<RunResult>,
 ): Promise<RunResult | { readonly error: string }> {
@@ -108,8 +110,7 @@ export async function runOnLocalModel(
   if (problem !== undefined) return notStarted(problem);
   const stateDir = given ?? resolvePaths().stateDir;
   await mkdir(stateDir, { recursive: true, mode: PRIVATE_DIR_MODE });
-  // mkdtemp makes it for the owner alone.
-  const home = await mkdtemp(join(stateDir, "klyro-codex-local-"));
+  const home = await makeHome(join(stateDir, "klyro-codex-local-"));
   try {
     if (signal?.aborted) return stopped;
     const remaining = deadline - clock.now();
@@ -125,7 +126,7 @@ export async function runOnLocalModel(
 
 /** Whether the CLI is new enough for these settings and the server lists the model. There is no sign-in to ask for, and no inference. */
 export async function localModelProbe(command: string, local: LocalModelSettings, run: ProbeRun, request: typeof fetch = fetch): Promise<RuntimeProbe> {
-  const probe = { ...(await codexVersion(command, run, MIN_CODEX_SESSION_VERSION)), signedIn: null };
+  const probe = { ...(await codexVersion(command, run, MIN_CODEX_LOCAL_MODEL_VERSION)), signedIn: null };
   if (!probe.installed) return probe;
   const problem = await modelListProblem(local, request, AbortSignal.timeout(READINESS_TIMEOUT_MS));
   return problem !== undefined ? { ...probe, problem } : { ...probe, note: `${local.baseUrl} lists ${local.model}; Klyro does not see how much context the server really gives it` };
