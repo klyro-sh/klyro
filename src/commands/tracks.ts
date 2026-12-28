@@ -170,7 +170,6 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .action(async (text: string, options: { json?: boolean; trusted?: boolean }) => {
       refuseInSession(deps.env, TICKET_TEXT_MANAGER_ONLY, "manager", "triage");
       const ref = parseTicketRef(text);
-      if (options.trusted === true && ref.provider !== "github") throw new Refusal("--trusted reads GitHub issues only: a name on another tracker does not prove who wrote a comment");
       const tracks = await service();
       const { conversation, leftOut } = options.trusted === true ? await tracks.readTrustedConversation(ref) : { conversation: await tracks.readConversation(ref), leftOut: undefined };
       const safe = safePrinter(io);
