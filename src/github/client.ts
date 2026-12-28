@@ -1,4 +1,5 @@
 import { Octokit } from "octokit";
+import { onlyReads, type OutgoingCheck } from "../secret-store/outgoing.js";
 import { type BudgetTarget, recordingFetch } from "./budget.js";
 
 export interface GitHubClientOptions {
@@ -21,6 +22,8 @@ export interface GitHubClientOptions {
    * have their own limit and do not record.
    */
   readonly budget?: BudgetTarget;
+  /** Looks for stored secrets in every request that writes. Undefined only for a client that sends no text. */
+  readonly outgoing: OutgoingCheck | undefined;
 }
 
 export type GitHubClient = Octokit;
@@ -44,7 +47,7 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     options.budget !== undefined
       ? recordingFetch(inner ?? ((input, init) => globalThis.fetch(input, init)), options.budget)
       : inner;
-  return new Octokit({
+  const client = new Octokit({
     auth: options.token,
     userAgent: options.userAgent ?? "klyro",
     ...(fetcher ? { request: { fetch: fetcher } } : {}),
@@ -56,6 +59,28 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     },
     // The plugin's defaults plus 429, which the throttling handlers own.
     retry: { doNotRetry: [400, 401, 403, 404, 410, 422, 429, 451] },
+  });
+  if (options.outgoing !== undefined) checkRequests(client, options.outgoing);
+  return client;
+}
+
+/**
+ * Checks each request that writes before it is sent. The hook added last runs
+ * first: so this one is outside the throttling and the retries, runs once per
+ * request, and its error reaches the caller as it is.
+ */
+function checkRequests(client: GitHubClient, outgoing: OutgoingCheck): void {
+  client.hook.before("request", async (options) => {
+    // The rest holds what goes into the address too. The headers hold the token.
+    const { headers, request, mediaType, baseUrl, url, method, ...parameters } = options as typeof options & { readonly query?: unknown };
+    if (method === "GET" || method === "HEAD") return;
+    if (url === "/graphql" && typeof parameters.query === "string" && onlyReads(parameters.query)) return;
+    // It ends the App's token and carries no text, so it goes out also while the store cannot be read. No other
+    // route is left out: a write can hold a text in its address alone.
+    if (method === "DELETE" && url === "/installation/token" && Object.keys(parameters).length === 0) return;
+    // The route is a fixed text that is long enough for the check to ask the store, so while the store cannot be
+    // read, a write with only short texts, such as a label or a close, is not sent either.
+    await outgoing.check("GitHub", { url, ...parameters });
   });
 }
 

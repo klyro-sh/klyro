@@ -727,7 +727,7 @@ describe("the worker's sandbox", () => {
  * source does not match it.
  */
 function bindingSuites(entries: { path: string; text: string }[]): string[] {
-  const binds = /\b(startInboxServer|startRemoteServer|createServer|listenLocally)\(|\.listen\(|from "\.\/serve-inbox\.js"/;
+  const binds = /\b(startInboxServer|startRemoteServer|createServer|listenLocally|startKeyRelay)\(|\.listen\(|from "\.\/serve-inbox\.js"/;
   return entries
     .filter((e) => binds.test(e.text))
     .map((e) => e.path)
@@ -784,7 +784,7 @@ describe("Klyro's own proof settings", () => {
       version: 1,
       command: ["./zuke", "proof"],
       timeoutMinutes: 20,
-      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|inbox-server.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
+      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
     });
   });
 

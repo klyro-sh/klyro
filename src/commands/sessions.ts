@@ -22,9 +22,10 @@ import { activityJson, readActivity, recordActivity } from "../sessions/activity
 import { type Decision, DECISION_ID } from "../decisions/model.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
+import { readLaunchedWith } from "../sessions/launched-with.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, SessionService, type SessionView } from "../sessions/service.js";
-import { activityText } from "../web/shared.js";
+import { activityText, type LaunchedWith, launchedText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitedTicket, waitLock, waitTarget, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./io.js";
@@ -76,7 +77,13 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     .description("List Klyro's sessions and whether each is running")
     .option("--json", "print as JSON")
     .action(async (options: { json?: boolean }) => {
-      const views = await (await service()).list();
+      const svc = await service();
+      const views = await Promise.all(
+        (await svc.list()).map(async (view) => {
+          const launchedWith = await readLaunchedWith(svc.stateDir, view.record.name, (id) => svc.runtimeOf(id));
+          return { ...view, ...(launchedWith !== undefined ? { launchedWith } : {}) };
+        }),
+      );
       // Times as ISO, as the web API sends them.
       if (options.json) return print(JSON.stringify(views.map((v) => (v.activity !== undefined ? { ...v, activity: activityJson(v.activity) } : v)), null, 2));
       if (views.length === 0) return print("No sessions. `klyro session start worker owner/repo#123` starts one.");
@@ -238,10 +245,10 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
   }
 }
 
-function formatView(v: SessionView, now: number): string {
+function formatView(v: SessionView & { readonly launchedWith?: LaunchedWith }, now: number): string {
   const state = v.state === "exited" && v.exitCode !== undefined ? `exited ${v.exitCode}` : v.state;
   const doing = v.activity !== undefined && v.state !== "exited" && v.state !== "gone" ? `  (${activityText(activityJson(v.activity), now)})` : "";
-  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}`;
+  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}${v.launchedWith !== undefined ? `  ${launchedText(v.launchedWith)}` : ""}`;
 }
 
 /** `klyro worker …`: commands only a worker session runs. */

@@ -1291,7 +1291,7 @@ describe("resolveToken", () => {
 describe("GitHub client", () => {
   it("sends the token and reads the viewer", async () => {
     const fake = fakeGraphQlFetch({ body: viewerBody });
-    const client = createGitHubClient({ token: "secret", fetch: fake.fetch, onWarn: () => {}, throttle: false });
+    const client = createGitHubClient({ outgoing: undefined, token: "secret", fetch: fake.fetch, onWarn: () => {}, throttle: false });
     expect((await fetchViewer(client)).login).toBe("octo");
     expect(fake.requests[0]).toEqual({ url: "https://api.github.com/graphql", authorization: "token secret" });
   });
