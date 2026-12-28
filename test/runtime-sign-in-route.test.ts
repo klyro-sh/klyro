@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { createAdminService } from "../src/commands/admin.js";
 import { activityLog, type ContextDeps, identityStore, runtimeSignIns } from "../src/context.js";
@@ -15,6 +15,7 @@ import { dispatch, type Handling, localhostHandlers, recordingOf } from "../src/
 import { adminCommand } from "../src/web/shared-admin.js";
 import { SIGN_IN_WAIT_MS } from "../src/web/runtime-sign-ins.js";
 import type { SignInPage } from "../src/web/signin.js";
+import { SessionTerminals } from "../src/web/terminal.js";
 import type { WebViews } from "../src/web/views.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { FakeSignInTmux, ManualTimers, settle, until } from "./sign-in-rig.js";
@@ -294,6 +295,22 @@ describe("the life of the server", () => {
     await w.signIns.close();
     expect(w.tmux.calls).toEqual([]);
   });
+});
+
+it("logs why a sign-in's terminal could not open, without its run, which then waits on", async () => {
+  const w = await world();
+  const { run } = (await w.start("codex")).body;
+  const terminal = new SessionTerminals({
+    registry: { get: async () => undefined }, run: w.deps.run, env: {}, clock: w.clock, signIns: w.signIns, log: (line) => void w.logged.push(line),
+    signInOn: async () => false, authorize: async () => false, openSessions: { open: () => expect.fail("nothing is open") },
+  });
+  (terminal as unknown as { sockets: { handleUpgrade: () => void } }).sockets.handleUpgrade = () => {
+    throw new Error("bad handshake");
+  };
+  const req = { method: "GET", url: `${API_PREFIX}/admin/runtime-sign-in/${run}/terminal`, headers: { host: "localhost:6767", origin: ORIGIN, upgrade: "websocket" }, socket: { remoteAddress: "127.0.0.1" } };
+  await expect(terminal.upgrade(req as unknown as IncomingMessage, new PassThrough(), Buffer.alloc(0), 6767)).rejects.toThrow("bad handshake");
+  expect(w.logged).toEqual(["terminal for a runtime's sign-in could not open: bad handshake"]);
+  expect(w.signIns.take(run)).toBeDefined();
 });
 
 it("quotes an id in the command only when the shell needs it", () => {

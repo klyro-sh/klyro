@@ -267,8 +267,7 @@ export class ControlAttachment {
   settled(): Promise<void> {
     return new Promise((resolve) => {
       if (this.exited) return resolve();
-      this.pending.push(() => resolve());
-      this.process.write("display-message -p settled");
+      this.command("display-message -p settled", resolve);
     });
   }
 
@@ -327,8 +326,8 @@ export class ControlAttachment {
   }
 
   /** A command whose answer nobody waits for; its block is still taken off the queue. */
-  private command(command: string): void {
-    this.pending.push(() => {});
+  private command(command: string, answered: () => void = () => {}): void {
+    this.pending.push(() => answered());
     this.process.write(command);
   }
 

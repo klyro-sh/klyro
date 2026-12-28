@@ -179,24 +179,28 @@ export class SessionTerminals {
     if (signIns !== undefined) {
       await signIns.ready;
       if (socket.destroyed) return;
-      this.sockets.handleUpgrade(req, socket, head, (ws) => {
-        ws.on("error", () => {});
-        this.signIn(ws, () => signIns.take(match.params.run ?? ""), gate, place);
-      });
-      return;
+      // Without the run: the log never holds one.
+      return this.take(req, socket, head, "a runtime's sign-in", (ws) => this.signIn(ws, () => signIns.take(match.params.run ?? ""), gate, place));
     }
     const record = await this.deps.registry.get(name).catch(() => undefined);
     if (socket.destroyed) return;
+    this.take(req, socket, head, name, (ws) => {
+      if (gate !== undefined) return this.gate(ws, gate, NOT_SIGNED_IN, () => (record === undefined ? undefined : (size) => this.serve(ws, record, place, size)));
+      if (record === undefined) return refuse(ws, `no Klyro session named ${name}`, TERMINAL_CLOSE.gone);
+      this.serve(ws, record, place);
+    });
+  }
+
+  /** Makes the WebSocket of a checked upgrade and hands it to `serve`; `what` names the terminal in the log. */
+  private take(req: IncomingMessage, socket: Duplex, head: Buffer, what: string, serve: (ws: WebSocket) => void): void {
     try {
       this.sockets.handleUpgrade(req, socket, head, (ws) => {
         ws.on("error", () => {});
-        if (gate !== undefined) return this.gate(ws, gate, NOT_SIGNED_IN, () => (record === undefined ? undefined : (size) => this.serve(ws, record, place, size)));
-        if (record === undefined) return refuse(ws, `no Klyro session named ${name}`, TERMINAL_CLOSE.gone);
-        this.serve(ws, record, place);
+        serve(ws);
       });
     } catch (error) {
       // The server destroys the socket; the log says why.
-      this.deps.log?.(`terminal for ${name} could not open: ${(error as Error).message}`);
+      this.deps.log?.(`terminal for ${what} could not open: ${(error as Error).message}`);
       throw error;
     }
   }
