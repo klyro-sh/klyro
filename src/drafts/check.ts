@@ -11,6 +11,8 @@ import { checkSecrets } from "./secret-check.js";
 
 export interface CheckDeps {
   readonly run: Runner;
+  /** Klyro's state folder, where gitleaks gets its empty folder. */
+  readonly stateDir: string;
   /** `providers` of the config: the tracker the draft is for and the code host of each repository. */
   readonly providers: KlyroConfig["providers"];
 }
@@ -41,7 +43,7 @@ export function passed(result: CheckResult): boolean {
 export async function checkRevision(revision: DraftRevision, deps: CheckDeps): Promise<CheckResult> {
   const { content, draft, number, hash } = revision;
   // First, because it says which ids and names the other rules may show.
-  const secrets = await checkSecrets(content, deps.run);
+  const secrets = await checkSecrets(content, deps.run, deps.stateDir);
   const { names } = secrets;
   const access = await checkAccess(content, names, deps);
   const repeated = repeatedIds(content, names);

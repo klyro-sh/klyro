@@ -370,7 +370,7 @@ export class UpdatesService {
   }
 
   private access(timeoutMs: number): ReleaseDeps {
-    return { root: this.deps.root, run: this.deps.run, env: QUIET_GIT_ENV, timeoutMs };
+    return { root: this.deps.root, run: this.deps.run, stateDir: this.deps.stateDir, env: QUIET_GIT_ENV, timeoutMs };
   }
 
   private status(): Promise<UpdateStatus | undefined> {

@@ -7763,6 +7763,30 @@
               "clerkMinutes"
             ],
             "additionalProperties": false
+          },
+          "triage": {
+            "description": "The pull requests the daily triage opened, those that need the owner first; absent when there is none",
+            "type": "object",
+            "properties": {
+              "pulls": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TriagePull"
+                }
+              },
+              "error": {
+                "description": "The triage's record cannot be read; pulls is then empty",
+                "type": "string"
+              },
+              "standingError": {
+                "description": "Where they stand cannot be read; pulls is complete, without title and standing. Never with error",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pulls"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -10708,6 +10732,46 @@
         },
         "required": [
           "names"
+        ],
+        "additionalProperties": false
+      },
+      "TriagePull": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "description": "Absent while Klyro knows none, and on one it does not follow",
+            "type": "string"
+          },
+          "standing": {
+            "description": "What the clerk's last run saw; absent before one looked at this head",
+            "type": "string",
+            "enum": [
+              "not-followed",
+              "draft",
+              "held",
+              "conflict",
+              "checks-failed",
+              "changes",
+              "checks-running",
+              "waiting",
+              "ready"
+            ]
+          },
+          "needsYou": {
+            "description": "A merge question about it waits for the owner, or the Inbox says that it stands still",
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ref",
+          "url"
         ],
         "additionalProperties": false
       },

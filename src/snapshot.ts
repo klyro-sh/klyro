@@ -10,8 +10,8 @@ import { ensurePrivateDir, isNotFound, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } fro
 import { localDate } from "./local-time.js";
 import type { KlyroPaths } from "./paths.js";
 
-/** Not in a snapshot: clones, worktrees, the copies of scanned repositories (`checked`), logs and caches are fetched or rebuilt, or are not Klyro's state. */
-export const SNAPSHOT_SKIPS = new Set(["repos", "worktrees", "checked", "logs", "cache", "sent", "triage"]);
+/** Not in a snapshot: clones, worktrees, the copies of scanned repositories (`checked`), logs, caches and Klyro's short-lived folders (`run`) are fetched or rebuilt, or are not Klyro's state. */
+export const SNAPSHOT_SKIPS = new Set(["repos", "worktrees", "checked", "run", "logs", "cache", "sent", "triage"]);
 /**
  * Also not in a snapshot: the egress proxy's session files, which hold a token,
  * and the temporary files `writeFileAtomic` makes of them. Patterns, not paths
@@ -100,7 +100,8 @@ function literalPattern(path: string): string {
 /**
  * Writes klyro-snapshot-<date>.tar.gz of the state directory (less clones,
  * worktrees, the copies of scanned repositories, the checkouts in managers'
- * folders, the egress proxy's session files, logs and caches) plus config.json and tracks.json, then removes
+ * folders, the egress proxy's session files, short-lived folders, logs and
+ * caches) plus config.json and tracks.json, then removes
  * snapshots older than snapshots.keepDays. `ifDue` skips a day that has one.
  * `tar` gets 10 minutes. Runs may overlap: each writes files of its own and
  * the last rename wins.

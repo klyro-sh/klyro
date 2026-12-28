@@ -1,8 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { Runner, RunResult } from "../exec.js";
 import { INSTALL_HINTS, parseGitleaks, type ScanFinding, withoutScannerSettings } from "../quality/scan.js";
+import { RunFolderError, withRunFolder } from "../run-folder.js";
 import { noRepoEnv } from "../sessions/safe-git.js";
 import type { DraftContent } from "./model.js";
 import { type CheckProblem, DraftNames } from "./problems.js";
@@ -45,12 +43,12 @@ function fieldsOf(value: unknown, path = ""): Field[] {
  * Looks for secrets in every string of a draft with gitleaks, before a review
  * and again before publishing (SPEC "The checks before a review"). The texts go in on
  * standard input only, and nothing gitleaks prints is repeated but its rule's
- * name.
+ * name. gitleaks runs in a folder made in `stateDir`.
  */
-export async function checkSecrets(content: DraftContent, run: Runner): Promise<SecretCheck> {
+export async function checkSecrets(content: DraftContent, run: Runner, stateDir: string): Promise<SecretCheck> {
   const fields = fieldsOf(content);
   const { input, fieldAt, lastLine } = inputOf(fields);
-  const scan = await scanned(input, run);
+  const scan = await scanned(input, run, stateDir);
   if (typeof scan === "string") return notChecked(content, scan);
   if (!scan.some((found) => found.line === lastLine)) return notChecked(content, "gitleaks did not read all of it");
 
@@ -103,21 +101,13 @@ function plain(text: string): string {
 }
 
 /** gitleaks' findings, or in Klyro's words why there are none to trust. */
-async function scanned(input: string, run: Runner): Promise<ScanFinding[] | string> {
+async function scanned(input: string, run: Runner, stateDir: string): Promise<ScanFinding[] | string> {
   // gitleaks takes settings that hide findings from the folder it runs in, so it gets an empty one.
-  let dir: string;
-  try {
-    dir = await mkdtemp(join(tmpdir(), "klyro-draft-check-"));
-  } catch {
-    return "Klyro could not make an empty folder to run gitleaks in";
-  }
   let result: RunResult;
   try {
-    result = await run("gitleaks", ARGS, { cwd: dir, env: withoutScannerSettings(noRepoEnv()), input, timeoutMs: TIMEOUT_MS });
-  } catch {
-    return "gitleaks could not be started";
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    result = await withRunFolder(stateDir, "draft-check", (dir) => run("gitleaks", ARGS, { cwd: dir, env: withoutScannerSettings(noRepoEnv()), input, timeoutMs: TIMEOUT_MS }));
+  } catch (error) {
+    return error instanceof RunFolderError ? "Klyro could not make an empty folder to run gitleaks in" : "gitleaks could not be started";
   }
   if (result.code === 127) return "gitleaks is not installed (exit code 127)";
   if (result.code === 124) return `gitleaks took longer than ${TIMEOUT_MS / 1000} seconds (exit code 124)`;

@@ -286,6 +286,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
           const updated = await runUpdate({
             root,
             run: deps.run,
+            stateDir: paths.stateDir,
             channel,
             // Only the owner at a terminal can compare the fingerprints it prints.
             ...(mayAsk
@@ -297,7 +298,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
                 }
               : {}),
             settled: () => record.start(),
-            noteFetch: (result) => recordFetch({ root, run: deps.run, env: QUIET_GIT_ENV, timeoutMs: 30_000 }, updateDir(paths.stateDir), result),
+            noteFetch: (result) => recordFetch({ root, run: deps.run, stateDir: paths.stateDir, env: QUIET_GIT_ENV, timeoutMs: 30_000 }, updateDir(paths.stateDir), result),
             out,
             build: (dir) => deps.run(join(dir, "zuke"), ["smoke"], { cwd: dir, timeoutMs: 30 * 60_000 }),
             klyro,
