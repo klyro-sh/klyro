@@ -42,7 +42,7 @@ import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
-import type { EnvironmentsService } from "../environments/service.js";
+import { type EnvironmentsService, ReadAfterChangeError } from "../environments/service.js";
 import { type Recording, recorded } from "./activity.js";
 import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
@@ -394,6 +394,8 @@ export function errorAnswer(error: unknown): { readonly status: number; readonly
   if (error instanceof SignatureError) return { status: 403, message: error.message };
   if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };
   if (error instanceof InvalidRequest) return { status: 400, message: error.message };
+  // No refusal: the change was made, and the environments' service has logged why they cannot be read.
+  if (error instanceof ReadAfterChangeError) return { status: 500, message: error.message };
   if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof ChangeRefError || error instanceof RoleError) {
     return { status: 400, message: error.message.replace(/^[^:]*config: /, "") };
   }
@@ -721,7 +723,12 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   return handlers;
 }
 
-/** The environment routes, which only the localhost page serves, with that page's own signer. The service refuses to sign while no passkey is registered. */
+/**
+ * The environment routes, which only the localhost page serves, with that
+ * page's own signer. The service refuses to sign while no passkey is
+ * registered. When the environments cannot be read after a change, the service
+ * has logged the reason (`ReadAfterChangeError`) and the server only answers.
+ */
 function environmentHandlers({ environments, signer }: Handling, none: RouteHandler): Handlers {
   if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
   return {

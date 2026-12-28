@@ -86,6 +86,14 @@ export interface EnvironmentsServiceDeps {
   readonly log?: ((line: string) => void) | undefined;
 }
 
+/** The change was made, but the environments could not be read for the answer. No refusal: one says that nothing was changed. The service has logged why. */
+export class ReadAfterChangeError extends Error {
+  constructor() {
+    super("the change was made, but the environments cannot be read again; look again to see why");
+    this.name = "ReadAfterChangeError";
+  }
+}
+
 /** Why a read failed. Any other error's text may repeat the file, so only its code or name is kept. */
 function reasonOf(error: unknown): string {
   if (error instanceof EnvironmentsUnreadable) return error.reason;
@@ -171,13 +179,13 @@ export class EnvironmentsService {
     return this.viewAfter();
   }
 
-  /** The view after a write. When it cannot be read, that is no refusal: one says that nothing was changed. Only Klyro's log says why. */
+  /** The view after a write. When it cannot be read, only Klyro's log says why. */
   private async viewAfter(): Promise<EnvironmentsView> {
     try {
       return await this.view();
     } catch (error) {
       this.deps.log?.(`The environments were changed, but they cannot be read again: ${reasonOf(error)}`);
-      throw new Error("the change was made, but the environments cannot be read again; look again to see why");
+      throw new ReadAfterChangeError();
     }
   }
 

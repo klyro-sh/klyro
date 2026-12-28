@@ -7,10 +7,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { activityLog, type ContextDeps, environmentsService, environmentStore, identityStore } from "../src/context.js";
 import { type EnvironmentChange, environmentSecretChallenge, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { RemoteKeyStore } from "../src/decisions/remote-keys.js";
+import { ReadAfterChangeError } from "../src/environments/service.js";
 import { parseTicketRef } from "../src/refs.js";
 import { API_PREFIX, type ServerSide } from "../src/web/api.js";
 import { environmentChallengeSchema, environmentsSchema } from "../src/web/schemas-environments.js";
-import { dispatch, type Handling, localhostHandlers, recordingOf } from "../src/web/server.js";
+import { dispatch, errorAnswer, type Handling, localhostHandlers, recordingOf } from "../src/web/server.js";
 import type { SignInPage } from "../src/web/signin.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -378,12 +379,15 @@ describe("the activity log", () => {
   });
 
   it("says that a change may be incomplete when the answer cannot be built after it", async () => {
+    const AFTER = "the change was made, but the environments cannot be read again; look again to see why";
     const w = await world();
     await w.change({ kind: "create", environment: "prod" });
     const { options, content } = await w.asked(SECRET);
     const { EnvironmentStore, EnvironmentsUnreadable } = await import("../src/environments/store.js");
     vi.spyOn(EnvironmentStore.prototype, "snapshot").mockRejectedValueOnce(new EnvironmentsUnreadable("the file is broken")).mockRejectedValueOnce(new Error(MARKER));
-    for (const answer of [await w.sign(content, w.key.sign(options as { challenge: string })), await w.change({ kind: "create", environment: "test" })]) expect(answer).toMatchObject({ status: 500, body: { error: expect.stringContaining("the change was made") } });
+    for (const answer of [await w.sign(content, w.key.sign(options as { challenge: string })), await w.change({ kind: "create", environment: "test" })]) expect(answer).toEqual({ status: 500, body: { error: AFTER } });
+    // The server knows this error by its name, and only answers it.
+    expect(errorAnswer(new ReadAfterChangeError())).toEqual({ status: 500, message: AFTER });
     // The log says why, without the text of an error that may repeat the file.
     expect(w.said.filter((line) => line.startsWith("The environments"))).toEqual(["the file is broken", "Error"].map((why) => `The environments were changed, but they cannot be read again: ${why}`));
     expect(w.said.join("\n")).not.toContain("MARKER");
