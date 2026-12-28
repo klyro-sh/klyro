@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { z } from "zod";
-import { type ActivityLog, idsThatFit } from "../activity-log.js";
+import { type ActivityLog, idsThatFit, MAX_SUBJECT } from "../activity-log.js";
 import { noticeSignature } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
@@ -9,6 +9,7 @@ import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, setting
 import type { draftApproveBody, draftReturnBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
 import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
+import { findingIds } from "./shared-actions.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
 
 /**
@@ -76,11 +77,12 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postSessionChoose: session,
   postFindingPromote: {
     subject: ({ body }) => {
-      const { id, track } = body as z.infer<typeof findingPromoteBody>;
-      return `${id} ${ref(track)}`;
+      const promote = body as z.infer<typeof findingPromoteBody>;
+      const track = ref(promote.track);
+      return `${idsThatFit(findingIds(promote), MAX_SUBJECT - track.length - 1)} ${track}`;
     },
   },
-  postFindingDismiss: { subject: ({ body }) => (body as z.infer<typeof findingDismissBody>).id },
+  postFindingDismiss: { subject: ({ body }) => idsThatFit(findingIds(body as z.infer<typeof findingDismissBody>)) },
   postMemoryForget: fact,
   postMemoryRuling: fact,
   postAdminAction: {

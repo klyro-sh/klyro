@@ -174,7 +174,7 @@ type Block = { readonly start: number; readonly end: number } | { readonly start
  * Finds the marker lines. A marker counts only as a line of its own, outside
  * code fences, so a marker quoted in prose or an example is ignored.
  */
-function findBlock(lines: readonly string[]): Block | undefined {
+export function findBlock(lines: readonly string[]): Block | undefined {
   const fences = new Fences();
   let start: number | undefined;
   for (const [i, line] of lines.entries()) {

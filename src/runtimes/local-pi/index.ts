@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../../clock.js";
 import { type Runner, tooMuchOutput } from "../../exec.js";
+import { resolvePaths } from "../../paths.js";
+import { withRunFolder } from "../../run-folder.js";
 import { DEFAULT_SCREEN_READER } from "../default-screen.js";
 import type { AgentRuntime, AskInput } from "../types.js";
 import { LOCAL_PI_CREDENTIAL_PATHS } from "./credentials.js";
@@ -30,6 +31,8 @@ const MAX_OUTPUT_BYTES = { rec: 64 * 1024 * 1024, "openai-compatible": 16 * 1024
 export interface LocalPiDeps {
   readonly clock?: Pick<Clock, "now"> | undefined;
   readonly request?: typeof fetch | undefined;
+  /** Where Pi's folder is made: the caller's state folder, else this process's, never one the environment of the ask names. */
+  readonly stateDir?: string | undefined;
 }
 
 /** Runs one tool-free prompt through a fresh Pi in a folder of its own. Readiness and inference share `input.timeoutMs`. */
@@ -50,8 +53,7 @@ export async function askLocal(run: Runner, local: LocalPiSettings, input: AskIn
   if (ready.state !== "ready") throw new LocalPiError(ready.problem);
   const maxBytes = Math.min(MAX_PROMPT_BYTES, (ready.contextTokens ?? ASSUMED_CONTEXT_TOKENS) * PROMPT_BYTES_PER_CONTEXT_TOKEN);
   if (Buffer.byteLength(prompt) > maxBytes) throw new LocalPiError(`the prompt is over ${maxBytes} bytes, the most this model takes`);
-  const cwd = await mkdtemp(join(tmpdir(), "klyro-pi-"));
-  try {
+  return withRunFolder(deps.stateDir ?? resolvePaths().stateDir, "pi", async (cwd) => {
     const flags = ["--offline", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files",
       "--no-prompt-templates", "--no-session", "--mode", "json", "--print"];
     const env: NodeJS.ProcessEnv = { PATH: input.env.PATH, TMPDIR: cwd };
@@ -83,9 +85,7 @@ export async function askLocal(run: Runner, local: LocalPiSettings, input: AskIn
       // The cause may quote the model's output, so only the step is named.
       throw new LocalPiError(`Pi's reply was incomplete or in a form Klyro cannot read (${versionHint(ready.version)})`);
     }
-  } finally {
-    await rm(cwd, { force: true, recursive: true });
-  }
+  });
 }
 
 const commandOf = (local: LocalPiSettings) => (local.server === "rec" ? "rec" : "pi");

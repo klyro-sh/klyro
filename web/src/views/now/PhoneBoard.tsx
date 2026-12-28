@@ -10,6 +10,7 @@ import { type CardsProps, StageCards, type useExpandedStages } from "./StageCard
 import { lastMerged, phoneStagesOf, type Stage, unknownStages } from "./stages";
 import { sameRef } from "./ticket-state";
 import { standstill, TrackButtons } from "./TrackOptions";
+import { TriageGroup } from "./Triage";
 import { Unread } from "./Unread";
 
 export interface PhoneBoardProps extends Omit<CardsProps, "now"> {
@@ -37,6 +38,7 @@ export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards
     return (
       <div className="now-phone now-aside">
         <EmptyState title="No tracks yet. Add a parent issue to run it as a track." action={canAct ? <AddTrack /> : undefined} />
+        <TriageGroup triage={view.triage} />
       </div>
     );
   }
@@ -84,6 +86,7 @@ export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards
         );
       })}
       {stages.length === 0 && !shown.some(unknownStages) && <p className="muted">No tickets.</p>}
+      {picked === undefined && <TriageGroup triage={view.triage} />}
       {picked === undefined ? (
         <AllTracks jobs={view.jobs} lines={tracks.flatMap((board) => {
           const said = standstill({ board, sessions, now });
