@@ -23,6 +23,7 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
+import { checkSessionText } from "./session-texts.js";
 import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
 import { askAgain } from "../pipeline/ask-again.js";
 import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
@@ -120,9 +121,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       let input: unknown;
       try {
         input = JSON.parse(text);
-      } catch (error) {
-        throw new Error(`the decision is not JSON: ${(error as Error).message}`);
+      } catch {
+        // The parser's message can quote the text, and so a stored secret in it.
+        throw new Error("the decision is not JSON");
       }
+      await checkSessionText(deps, io.err, input);
       const { inbox: box, config } = await createInbox(deps);
       const askFirst = decidesWithoutAsking(input, config.gates);
       if (askFirst !== undefined && (await decidePathAllowed(deps, box.store, input))) {

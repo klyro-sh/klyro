@@ -829,7 +829,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands) |
 | klyro-sh/klyro#973 | [Redaction and leak detection](#redaction-and-leak-detection), built: the scan of a pull request |
 | klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection), built: what Klyro sends to GitHub and Linear |
-| klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection): the other texts Klyro writes, such as logs, state files, `klyro doctor` and the web app |
+| klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection), built: the texts sessions hand to Klyro's commands, and a session's screen in `klyro session peek` and the web app's peek |
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
@@ -1008,7 +1008,12 @@ This is the second line of defence, for a value that got past the rules above.
   - **When the store cannot be read,** nothing is sent, a status change and a merge included, since a check that did not run is never a pass. The error says so each time. With nothing stored, nothing is decrypted.
   - **The values** are in that process's memory alone, for at most 60 seconds after they were read. The names are listed at every check, so an added or removed secret counts at once; a value that another process replaced can be missed for that time.
   - **A report.** `klyro check report` cuts and changes texts, so what it was made from is checked first, as it was read. A report withheld for a stored secret still fails `klyro/security` when the pull request's body already holds the value and so cannot be written.
-- Known values, and those forms of them, are removed from the other texts Klyro writes, such as its logs, its state files and the web app. klyro-sh/klyro#985 builds this part.
+- **What a session hands to Klyro** is refused when it holds a stored value, in one of the same forms, before it gets into Klyro's records or another session. klyro-sh/klyro#985 built this part (`src/commands/session-texts.ts`).
+  - **The commands.** Those whose texts Klyro keeps or types into another session: `friction add` and `handle`, `finding add` and `dismiss`, `remember`, `forget`, `worker ask`, `decision post`, `ask-again` and `withdraw`, `overlaps accept`, `track name`, `config set`, `session start` and `send`, and `ticket close`, whose note also goes into an event. The arguments, the options and the file are checked before the command does anything. The file also lists every other recorded or `worker` command with the reason it is not checked, and a test fails while a new one is in neither list.
+  - **On a hit** nothing is recorded, sent or started. The error names the secret and its form, never the value or a part of the text.
+  - **When the store cannot be read,** the command runs, and one line on standard error says that its text was not checked and why: a worker must still be able to ask its manager why nothing works. The owner accepts that a value can then reach a local record, another session's conversation or the model that makes a decision's second pick. What such a command writes to GitHub or Linear is still refused.
+  - **A session's screen.** `klyro session peek` and the web app's peek leave out each line that holds a value, and the whole screen when a value in base64 is wrapped over several lines. The command's last line, on the input box, is Klyro's own and always printed. While the store cannot be read, both show the screen, and the command says so on standard error.
+  - **Klyro's own texts,** such as job errors, `klyro doctor` and the clerk's notes, are not checked: the code that reads the store repeats no value in an error, and what sessions hand in is checked before it can reach such a text.
 - The quality gate's scan fails on a pull request whose commits hold one. This part is built: "[Quality gate](#quality-gate)", **Stored secrets**.
 - A value shorter than 12 characters is refused when it is stored, since redacting it would garble ordinary text. This rule is built.
 
@@ -1031,7 +1036,7 @@ The owner accepts these. klyro-sh/klyro#336 adds what its tests with a hostile w
 - **What the key allows.** A worker can use a secret for anything the key allows at its hosts, so the owner gives a key with the least rights.
 - **A host that echoes.** A host that echoes request headers in its answer can show the value to the worker, so such a host must not be given a secret.
 - **Processes outside the sandbox.** A process that runs outside the sandbox as the owner's OS user, a manager's Bash included, can reach the store, the keychain, the proxy and the file of registered passkeys. Only the deny rules and the guard stand in its way.
-- **Redaction.** It misses a value that is split or encoded another way.
+- **Redaction.** It misses a value that is split or encoded another way. It does not cover the web terminal, which passes on a session's screen as it is drawn, a session's own transcript, which its runtime writes, what a runtime's hooks record of a session, or what the owner's own MCP client writes through `klyro mcp`.
 - **The environments file.** A process that can edit it outside the sandbox can delete an entry, so that a track falls back to its repo's environment, or put back an older signed one.
 - **Broker programs.** A broker program that treats an allowed argument as a command or a file can run it outside the sandbox.
 
