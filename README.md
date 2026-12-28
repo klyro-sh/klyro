@@ -75,11 +75,11 @@ The interfaces are in place, and the list of implementations is still short. Git
 
 | Provider | What it does | Ships today | Add one |
 | --- | --- | --- | --- |
-| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, read-only helpers and, as a preview, workers, and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
+| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, read-only helpers (both also on a local model) and, as a preview, workers, and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
 | Tracker | Holds the tracks and their tickets. | GitHub Issues (default), [Linear](#linear-tracker-adapter) (optional) | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
-GitHub tracks always work, and `providers.tracker` set to `linear` turns on Linear tracks beside them. The code host is chosen per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. The manager and the triage need Claude Code. A worker can also run on Codex CLI (`sessions.worker.runtime`, with `sessions.worker.allowPreviewRuntime` on), as a preview written from Codex's source that no real Codex has run, and so can a read-only helper (`sessions.agentRuntimes.<name>`), which is no preview. What either reads goes to your Codex provider. Gemini CLI, and sessions on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+GitHub tracks always work, and `providers.tracker` set to `linear` turns on Linear tracks beside them. The code host is chosen per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. The manager and the triage need Claude Code. A worker can also run on Codex CLI (`sessions.worker.runtime`, with `sessions.worker.allowPreviewRuntime` on), as a preview written from Codex's source that no real Codex has run, and so can a read-only helper (`sessions.agentRuntimes.<name>`), which is no preview. What either reads goes to your Codex provider, or for the helper and the blind pick to a [model server on your own machine](docs/runtimes/codex.md#use-a-model-on-your-own-machine) once you set one. Gemini CLI, and sessions on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
 
 [SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
 
@@ -327,7 +327,7 @@ Start the server, run `klyro doctor`, then ask:
 printf '%s\n' 'Summarize this test failure ...' | klyro local-ask flint
 ```
 
-`inbox.blindPickRuntime` can name such a runtime too. Sessions and helper agents cannot run on one. [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) has the setup, the limits and what each error means.
+`inbox.blindPickRuntime` can name such a runtime too. Sessions and helper agents cannot run on one; Codex CLI can run a read-only helper on a [model on your own machine](docs/runtimes/codex.md#use-a-model-on-your-own-machine). [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) has the setup, the limits and what each error means.
 
 ## Update
 

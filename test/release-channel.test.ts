@@ -11,7 +11,7 @@ import { recordFetch, surveyClone } from "../src/update-survey.js";
 import { updateDir, UpdatesService } from "../src/updates.js";
 import type { UpdateChannel } from "../src/web/shared.js";
 import { answering, channelPaths, doctorLine, fakeBuild, git, installed, offline, releaseWorld, type ReleaseWorld, type Repos } from "./release-world.js";
-import { FakeClock } from "./helpers.js";
+import { FakeClock, tempDir } from "./helpers.js";
 
 /** Each of these asks every reader, and each reader verifies the signatures again. */
 const SLOW = 60_000;
@@ -42,8 +42,9 @@ function readers(root: string, paths: KlyroPaths, channel: UpdateChannel, run: R
       const error = await runUpdate({
         root,
         run,
+        stateDir: paths.stateDir,
         channel,
-        noteFetch: (result) => recordFetch({ root, run, env: process.env }, folder, result),
+        noteFetch: (result) => recordFetch({ root, run, stateDir: paths.stateDir, env: process.env }, folder, result),
         out: (line) => lines.push(line),
         build: async (dir) => {
           builds += 1;
@@ -261,7 +262,7 @@ describe("the git calls of the survey", () => {
       if (program === "git") calls.push({ args, options });
       return runProcess(program, args, options);
     };
-    await surveyClone({ root, run, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 54_321 }, { channel });
+    await surveyClone({ root, run, stateDir: await tempDir(), env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 54_321 }, { channel });
     for (const call of ["--show-toplevel", "HEAD", "--porcelain", "--abbrev-ref", "--count"]) expect(calls.some(({ args }) => args.includes(call)), call).toBe(true);
     for (const { args, options } of calls) {
       expect(options, args.join(" ")).toMatchObject({ timeoutMs: 54_321, env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } });
@@ -275,9 +276,10 @@ describe("the git calls of the survey", () => {
     ["release", 128, "failed: fatal: broken", (said: string) => `the releases cannot be checked: ${said}; run \`git fsck\` in the clone, repair what it names, then check again`],
   ] as const)("that go wrong stop the update, with a next step on release: %s, exit code %i", async (channel, code, said, sentence) => {
     const { root } = await w.make();
+    const stateDir = await tempDir();
     const stderr = code === 124 ? "timed out" : "fatal: broken\n";
     const survey = (broken: string) =>
-      surveyClone({ root, env: process.env, run: answering((program, args) => (program === "git" && args.includes(broken) ? { code, stdout: "", stderr } : undefined)) }, { channel });
+      surveyClone({ root, stateDir, env: process.env, run: answering((program, args) => (program === "git" && args.includes(broken) ? { code, stdout: "", stderr } : undefined)) }, { channel });
     for (const [broken, command] of [["--porcelain", "status"], ["--count", "rev-list"]] as const) {
       const found = await survey(broken);
       expect(found.reasons, broken).toEqual([{ code: "unavailable", message: sentence(`git ${command} ${said}`), blocks: true }]);

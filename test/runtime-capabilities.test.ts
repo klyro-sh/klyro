@@ -5,6 +5,7 @@ import { type KlyroConfig, parseConfig } from "../src/config.js";
 import { capabilityRefusal, missingCapabilities, roleRefusal } from "../src/runtimes/capabilities.js";
 import type { StartedRole } from "../src/runtimes/choices.js";
 import { type KnownRuntime, resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
+import { noSignInText } from "../src/runtimes/sign-in.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionRestore } from "../src/sessions/restore.js";
@@ -129,6 +130,12 @@ describe("roleRefusal", () => {
     }
     // A worker it does not run: its role is named before the sandbox setting.
     expect(roleRefusal("worker", { ...workerOnly(), sessionRoles: ["triage", "manager"] }, off)).toBe("worker cannot run on runtime fake: Made Up runs only manager and triage sessions in Klyro");
+  });
+
+  it("says of a runtime with an empty list only that it runs no sessions, and never that its model is on this machine", () => {
+    const none = { ...stub(), displayName: "Made Up", sessionRoles: [], signInArgs: null };
+    for (const role of ROLES) expect(roleRefusal(role, none, configWith())).toBe(`${role} cannot run on runtime fake: Made Up runs no sessions in Klyro`);
+    expect(noSignInText(none)).toBe("Made Up (fake) has no sign-in");
   });
 
   it("then a worker with the sandbox setting off, only where the runtime needs its sandbox", () => {
@@ -334,4 +341,14 @@ describe("the gate at a restore", () => {
     const w = await startedThenBound("worker", {});
     for (const role of ROLES) expect(w.svc.capabilityRefusalFor(role)).toBeUndefined();
   });
+});
+
+it.each(ROLES)("refuses a %s on a codex runtime with a local model, also with the preview allowed", (role) => {
+  const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+  for (const allowPreviewRuntime of [false, true]) {
+    const config = parseConfig({ runtimes: { desk: { kind: "codex", localModel } }, sessions: { worker: { allowPreviewRuntime } } });
+    expect(roleRefusal(role, resolveRuntime(config, "desk"), config)).toBe(
+      `${role} cannot run on runtime desk: it runs a model on this machine, which Klyro uses only for the blind pick and the read-only helpers`,
+    );
+  }
 });

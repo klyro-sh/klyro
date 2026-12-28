@@ -495,6 +495,7 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
 
 /** A pull request as `readPullOrigin` needs it. GitHub gives a null head repo for a deleted fork; a missing one is not read as that. */
 const originSchema = z.object({
+  title: z.string(),
   state: z.enum(["open", "closed"]),
   merged: z.boolean(),
   draft: z.boolean(),
@@ -549,9 +550,10 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef, opti
   }
   const parsed = originSchema.safeParse(data);
   if (!parsed.success) throw unexpectedShape("pull request", formatChangeRef(pull));
-  const { state, merged, draft, user, head, base, labels } = parsed.data;
+  const { title, state, merged, draft, user, head, base, labels } = parsed.data;
   const closes = options.closes === true ? await readClosedIssues(client, pull) : undefined;
   return {
+    title,
     state: merged ? "merged" : state,
     author: user.login,
     head: head.repo === null ? "gone" : head.repo.id === base.repo.id ? "own" : "fork",

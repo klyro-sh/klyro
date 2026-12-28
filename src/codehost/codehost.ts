@@ -488,6 +488,8 @@ export type LinkedChange = Pick<LinkedPull, "ref" | "state" | "draft" | "author"
  * that does not name one fails the read.
  */
 export interface ChangeOrigin {
+  /** As the host has it: other people's text, neither escaped nor cut. */
+  readonly title: string;
   readonly state: LinkedPull["state"];
   readonly author: string;
   /** Whether its head is in the repo itself, in another one, or in one the host no longer names. */

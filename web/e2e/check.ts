@@ -995,8 +995,10 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
 
 /** The ticket `board-open` opens, which an entry of fixtures.ts names. */
 const BOARD_TICKET = "klyro-sh/klyro#205";
-/** How many tracks fixtures.ts gives /board. */
-const BOARD_TRACKS = 5;
+/** The blocks of /board: the five tracks of fixtures.ts and the triage's. */
+const BOARD_BLOCKS = 6;
+/** The name of a block of /board: a track's is the link in its heading, the triage's the heading itself, which leads nowhere. */
+const BOARD_BLOCK_NAME = "h2 a, .now-board:has(.now-triage) h2";
 /** The least space between the buttons of the Board's head and its first track, in px. */
 const BOARD_HEAD_SPACE = 16;
 
@@ -1041,7 +1043,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
 
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. From 768px on, before it opens, each track is a block (`trackBlocks`), the first clear of the
+ * at each width. From 768px on, before it opens, each track is a block (`trackBlocks`), the triage's pull requests are one more after them, the first is clear of the
  * buttons of the head and of the jobs' strip (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
  * (`boardInside`), and the ticket starts at the height of the first block (`boardPanelTop`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
@@ -1057,7 +1059,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         const phone = width <= 720;
         const tools = await page.evaluateHandle(boardTools);
         const found: Problem[] = await page.evaluate(boardCards, phone ? { tools, within: ".now-phone", surface: "--panel", open: false } : { tools, within: ".now-board", surface: "--bg", open: false });
-        if (!phone) found.push(...(await page.evaluate(trackBlocks, { tools, block: ".now-board", name: "h2 a", count: BOARD_TRACKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
+        if (!phone) found.push(...(await page.evaluate(trackBlocks, { tools, block: ".now-board", name: BOARD_BLOCK_NAME, count: BOARD_BLOCKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
         if (width >= 1280) found.push(...(await page.evaluate(boardColumns, tools)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");
