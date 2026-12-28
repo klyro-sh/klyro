@@ -706,7 +706,7 @@ describe("with selfImprovement.autoMerge on", () => {
   });
 
   it.each(TRIAGE_ALWAYS_ASK)("asks once in klyro-sh/klyro about a change to %s, with no exception set, and names the file", async (entry) => {
-    const file = entry.replace("**", "some/file.ts").replace("*", "file.ts");
+    const file = entry.endsWith("/**") ? `${entry.slice(0, -2)}some/file.ts` : entry.endsWith("/*") ? `${entry.slice(0, -1)}file.ts` : entry;
     const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
     w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed(file) });
     await w.record("klyro-sh/klyro#9");
