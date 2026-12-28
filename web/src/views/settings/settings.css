@@ -3,7 +3,7 @@
  * Selectors on a component's class name the row's class too: components.css loads after this file.
  */
 .setting-list { display: grid; }
-.setting-row, .setting-bar, form.setting-form, .setting-prompt, .setting-history, .setting-note { max-width: var(--row-width); }
+.setting-row, .setting-bar, form.setting-form, .setting-prompt, .setting-history, .setting-note, .setting-runtime-status { max-width: var(--row-width); }
 .setting-list > h3 { margin: var(--space-6) 0 var(--space-2); }
 .setting-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(20rem, 45%)); gap: var(--space-3) var(--space-6); align-items: start; padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
 .setting-row > * { grid-column: 1 / -1; }
@@ -114,6 +114,12 @@
 /* Safety's runtimes: each under its id, then the form that adds one. */
 .setting-runtime { padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
 .setting-runtime > h4 { margin: var(--space-5) 0 0; overflow-wrap: anywhere; }
+/* The one check of all runtimes, then what it said of each. */
+.setting-runtimes-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); padding-top: var(--space-4); }
+.setting-runtimes-head > p { margin: 0; }
+.setting-runtime-status { display: grid; gap: var(--space-3); padding: var(--space-4) 0; overflow-wrap: anywhere; }
+.setting-runtime-status > p { margin: 0; }
+.setting-runtime-status code { min-width: 0; overflow-wrap: anywhere; }
 .setting-remove { padding-top: var(--space-4); }
 /* What names a runtime: one link per line, as tall as a control, so a thumb hits the right one. */
 .setting-remove li a { display: inline-flex; align-items: center; min-height: var(--control-height); }
