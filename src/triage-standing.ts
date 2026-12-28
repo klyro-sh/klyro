@@ -49,22 +49,27 @@ export async function readTriageStandings(stateDir: string): Promise<readonly Tr
   return (await load(stateDir)).entries;
 }
 
-/** What the reads of one run showed of a pull request, filled in as they are made; `record` weighs it. */
-export interface TriageSeen {
-  /** The last read of its origin. None when GitHub could not be asked, or shows no such pull request. */
-  origin?: Pick<ChangeOrigin, "state" | "draft" | "headSha" | "title">;
-  /** Whether Klyro follows it, by that read. Undefined while that cannot be told. */
-  followed?: boolean | undefined;
+/** What a read of a pull request's origin showed, with what the owner's answers say about that head. */
+export interface OriginSeen {
+  readonly origin: Pick<ChangeOrigin, "state" | "draft" | "headSha" | "baseRef" | "title">;
+  /** Whether Klyro follows it, by this read. "unknown" while that cannot be told. */
+  readonly followed: "yes" | "no" | "unknown";
   /** The owner answered "hold" about this head, or took its question back. */
-  held?: boolean;
-  /** The full read, unless it showed another head than the one before it. */
-  full?: {
-    readonly pull: LinkedPull;
-    readonly changesAsked: boolean;
-    readonly ready: Pick<Readiness, "unmet" | "mergeable">;
-  };
-  /** The full read shows it as merged or closed. */
-  gone?: boolean;
+  readonly held: boolean;
+}
+
+/** What a full read of a pull request showed. */
+export interface FullSeen {
+  readonly pull: LinkedPull;
+  readonly changesAsked: boolean;
+  readonly ready: Pick<Readiness, "unmet" | "mergeable">;
+}
+
+/** The newest read of each kind in one run, each a whole value; `record` weighs them. */
+export interface TriageSeen {
+  /** None when GitHub could not be asked, or shows no such pull request. */
+  origin?: OriginSeen;
+  full?: FullSeen;
 }
 
 /** The record during one clerk run. No method but `open` and `save` reads or writes a file, and none throws. */
@@ -96,14 +101,14 @@ export class TriageStandings {
    * early return can leave an entry behind.
    */
   record(change: ChangeRef, seen: TriageSeen): void {
-    const { origin } = seen;
-    if (origin === undefined) return;
-    if (origin.state !== "open" || seen.gone === true) return this.remove(change);
+    if (seen.origin === undefined) return;
+    const { origin, followed } = seen.origin;
+    if (origin.state !== "open" || (seen.full !== undefined && seen.full.pull.state !== "open")) return this.remove(change);
     const head = origin.headSha;
-    if (seen.followed === false) return this.put(change, { head, standing: "not-followed" });
+    if (followed === "no") return this.put(change, { head, standing: "not-followed" });
     const before = this.find(change);
     const known = before?.head === head;
-    const standing = standingOf(seen, known ? before.standing : undefined);
+    const standing = standingOf(seen.origin, seen.full, known ? before.standing : undefined);
     if (standing !== undefined) this.put(change, { head, title: shown(origin.title), standing });
     else if (!known) this.put(change, { head, title: shown(origin.title) });
   }
@@ -140,11 +145,11 @@ export class TriageStandings {
  * pull requests"). Undefined when the reads cannot tell. `before` is the
  * standing on the same head.
  */
-function standingOf({ origin, followed, held, full }: TriageSeen, before: TriageStandingName | undefined): TriageStandingName | undefined {
-  if (followed === true && origin?.draft === true) return "draft";
-  if (followed === true && held === true) return "held";
-  // A head that came after the full read has none of its own.
-  if (full === undefined || full.pull.headSha !== origin?.headSha) return undefined;
+function standingOf({ origin, followed, held }: OriginSeen, full: FullSeen | undefined, before: TriageStandingName | undefined): TriageStandingName | undefined {
+  if (followed === "yes" && origin.draft) return "draft";
+  // One that changed between the reads is judged on the next run.
+  if (full === undefined || full.pull.headSha !== origin.headSha || full.pull.baseRef !== origin.baseRef || full.pull.draft) return undefined;
+  if (followed === "yes" && held) return "held";
   const { pull, changesAsked, ready } = full;
   if (hasConflicts(pull)) return "conflict";
   if (pull.checks === "failure") return "checks-failed";

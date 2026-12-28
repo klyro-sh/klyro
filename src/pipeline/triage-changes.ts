@@ -15,7 +15,7 @@ import { type Decision, isTriageQuestion, type postSchema } from "../decisions/m
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
-import { type TriageSeen, TriageStandings } from "../triage-standing.js";
+import { type OriginSeen, type TriageSeen, TriageStandings } from "../triage-standing.js";
 import type { TriageTrouble, TroubleRead } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
@@ -115,12 +115,10 @@ class TriageChanges {
     const { headSha, baseRef } = origin;
 
     const pull = await this.deps.inFull(change);
-    seen.gone = pull.state !== "open";
+    const { ready, gaps } = this.readinessOf(pull);
+    seen.full = { pull, changesAsked: asksForChanges(pull), ready };
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
     if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull), pull.lastChangesReview?.id);
-    const { ready, gaps } = this.readinessOf(pull);
-    seen.held = held || tookBack(questions, headSha);
-    seen.full = { pull, changesAsked: asksForChanges(pull), ready };
     if (!(await this.isReady(pull, current, ready, gaps))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
@@ -152,8 +150,7 @@ class TriageChanges {
     if (origin.state !== "open") await trouble.remove(change);
     else if (origin.draft || refused !== undefined) trouble.clear(change, headSha);
     else trouble.sawHead(change, headSha);
-    seen.origin = origin;
-    seen.followed = refused === undefined ? undefined : false;
+    seen.origin = { origin, followed: refused === undefined ? "unknown" : "no", held: false };
     let questions = await this.questionsOf(change);
 
     // First, whatever else changed: from here on the clerk never asks about this head again.
@@ -167,7 +164,7 @@ class TriageChanges {
     if (origin.state !== "open") return void (await this.finish(change, origin, live));
     if (refused !== undefined) return void (await this.leave(change, headSha, live, `${pr} ${refused}`));
     const closing = await this.closing(origin);
-    seen.followed = closing === undefined ? true : closing.track ? false : undefined;
+    seen.origin = { origin, followed: followedBy(closing), held: held || tookBack(questions, headSha) };
     if (closing?.track === true) {
       trouble.clear(change, headSha);
       return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
@@ -343,7 +340,6 @@ class TriageChanges {
     // Reads the answer again too, after the pull request, since the owner can change it at any moment.
     const standing = await this.standing(pull.ref, origin, seen);
     if (standing === undefined) return;
-    seen.held = standing.held || tookBack(standing.questions, origin.headSha);
     const now = standing.current.find((q) => q.decision.posted.id === id);
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
@@ -389,6 +385,12 @@ const headPart = (headSha: string): string => `The head commit is ${headSha}, `;
 const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">): string => `${headPart(headSha)}and the base branch is ${safeText(baseRef)}`;
 
 const isAboutHead = (question: Question, headSha: string): boolean => question.about.startsWith(headPart(headSha));
+
+/** What the issues it closes say about following it: a track's ticket is not the triage's, and one that cannot be judged says nothing. */
+function followedBy(closing: { readonly track: boolean } | undefined): OriginSeen["followed"] {
+  if (closing === undefined) return "yes";
+  return closing.track ? "no" : "unknown";
+}
 
 /** Whether the owner took a question about this head back: a withdrawal without `by` is theirs. */
 const tookBack = (questions: readonly Question[], headSha: string): boolean =>
