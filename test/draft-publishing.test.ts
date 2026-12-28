@@ -501,7 +501,7 @@ describe("the record on disk", () => {
     const w = await world();
     const { id } = await w.approved();
     expect(await w.store.get(id)).not.toHaveProperty("publishing");
-    const service = new DraftsService({ store: w.store, passkeys: new PasskeyStore(join(w.stateDir, "passkey.json")), clock: w.clock, run: async () => ({ code: 127, stdout: "", stderr: "" }), providers: async () => ({}) as never });
+    const service = new DraftsService({ stateDir: w.stateDir, store: w.store, passkeys: new PasskeyStore(join(w.stateDir, "passkey.json")), clock: w.clock, run: async () => ({ code: 127, stdout: "", stderr: "" }), providers: async () => ({}) as never });
     const before = await service.view(id);
     await w.store.beginPublishing(id, { hash: before.revision.hash, target: TARGET });
     await w.until(id, "ticket a");
@@ -552,17 +552,12 @@ describe("the record on disk", () => {
         name, startedAt: at, attemptedAt: at, attempts: 1, doneAt: at, ...(opensIssue(kind) ? { bodyHash: BODY, issue: issueOf(i + 1) } : {}), ...(kind === "ticket" ? { sectionHash: BODY } : {}),
       }));
     });
-    const planted = await readFile(w.file(id));
-    const took: number[] = [];
-    // The fastest of three: a busy machine slows one try down, and only slow code slows them all.
-    for (let i = 0; i < 3; i += 1) {
-      await writeFile(w.file(id), planted);
-      const from = performance.now();
-      await w.start(id, steps[last]!.name);
-      await w.finish(id, steps[last]!.name);
-      took.push(performance.now() - from);
-    }
-    expect(Math.min(...took)).toBeLessThan(1_000);
+    // This thread's own CPU time, not the clock's: a busy machine makes the store wait, not work more.
+    const from = process.threadCpuUsage();
+    await w.start(id, steps[last]!.name);
+    await w.finish(id, steps[last]!.name);
+    const { user, system } = process.threadCpuUsage(from);
+    expect((user + system) / 1_000).toBeLessThan(1_000);
     expect(await w.steps(id)).toHaveLength(last + 1);
   });
 });
