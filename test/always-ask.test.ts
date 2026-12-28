@@ -1,5 +1,5 @@
 // The files whose change makes a pull request of the triage ask while selfImprovement.autoMerge is on:
-// TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts, pinned here, and that no file under src/ slips past it unnoticed.
+// TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts, pinned here, and that no file under src/, plugin/ or web/src/ slips past it unnoticed.
 // This file is on that list itself, so a pull request that adds its own new file to MAY_MERGE asks.
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { KLYRO_REPO, TRIAGE_ALWAYS_ASK, isSensitive, matchesAny } from "../src/p
 const ROOT = join(import.meta.dirname, "..");
 
 /**
- * Files under src/ on neither list: a pull request of the triage that changes
+ * Files under src/, plugin/ and web/src/ on neither list: a pull request of the triage that changes
  * only these merges without asking. An entry that ends in a slash is a whole
  * folder, in which nothing is on a list.
  */
@@ -22,7 +22,6 @@ const MAY_MERGE: readonly string[] = [
   "src/chat-questions.ts",
   "src/clock.ts",
   "src/commands/admin.ts",
-  "src/commands/briefs.ts",
   "src/commands/changes.ts",
   "src/commands/comment-lines.ts",
   "src/commands/findings.ts",
@@ -60,7 +59,6 @@ const MAY_MERGE: readonly string[] = [
   "src/sessions/activity-states.ts",
   "src/sessions/activity.ts",
   "src/sessions/api-errors.ts",
-  "src/sessions/brief-checkout.ts",
   "src/sessions/failures.ts",
   "src/sessions/handoff.ts",
   "src/sessions/launched-with.ts",
@@ -105,12 +103,77 @@ const MAY_MERGE: readonly string[] = [
   "src/web/shared.ts",
   "src/web/stderr.ts",
   "src/web/views.ts",
+  "web/src/App.tsx",
+  "web/src/Navigation.tsx",
+  "web/src/action-button.tsx",
+  "web/src/assets.d.ts",
+  "web/src/away.tsx",
+  "web/src/by-day.ts",
+  "web/src/by-time.ts",
+  "web/src/client-name.ts",
+  "web/src/command-text.tsx",
+  "web/src/components/",
+  "web/src/counts.tsx",
+  "web/src/day.ts",
+  "web/src/decision-groups.ts",
+  "web/src/design-tokens.ts",
+  "web/src/focus-keeper.tsx",
+  "web/src/fonts.css",
+  "web/src/fonts/",
+  "web/src/link-target.ts",
+  "web/src/live.ts",
+  "web/src/main.tsx",
+  "web/src/narrow.ts",
+  "web/src/places.ts",
+  "web/src/related.css",
+  "web/src/related.tsx",
+  "web/src/styles.css",
+  "web/src/test-board.ts",
+  "web/src/test-fetch.ts",
+  "web/src/test-media.ts",
+  "web/src/test-passkey.ts",
+  "web/src/test-select.ts",
+  "web/src/theme.ts",
+  "web/src/tokens.css",
+  "web/src/track-choices.ts",
+  "web/src/track-names.tsx",
+  "web/src/unsaved.ts",
+  "web/src/usePoll.ts",
+  "web/src/views/Activity.tsx",
+  "web/src/views/Design.tsx",
+  "web/src/views/Improve.tsx",
+  "web/src/views/More.tsx",
+  "web/src/views/Now.tsx",
+  "web/src/views/Shipped.tsx",
+  "web/src/views/System.tsx",
+  "web/src/views/ThemeRow.tsx",
+  "web/src/views/activity.css",
+  "web/src/views/authorize.css",
+  "web/src/views/design-components.tsx",
+  "web/src/views/design.css",
+  "web/src/views/health-groups.ts",
+  "web/src/views/health.css",
+  "web/src/views/health/",
+  "web/src/views/improve.css",
+  "web/src/views/improve/",
+  "web/src/views/inbox.css",
+  "web/src/views/memory.css",
+  "web/src/views/more.css",
+  "web/src/views/now/",
+  "web/src/views/sessions.css",
+  "web/src/views/shipped.css",
+  "web/src/views/terminal/",
+  "web/src/views/updates.css",
 ];
 
-/** Every file under src/, as a path from the repo's top folder. */
+/** The web app keeps its tests beside its code. Their helpers are sorted like any other file. */
+const WEB_TEST = /^web\/src\/.*\.test\.tsx?$/;
+
+/** Every file under src/, plugin/ and web/src/ but the web app's tests, as a path from the repo's top folder. */
 async function sources(): Promise<string[]> {
-  const entries = await readdir(join(ROOT, "src"), { recursive: true, withFileTypes: true });
-  return entries.filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(ROOT.length + 1)).sort();
+  const entries = (await Promise.all(["src", "plugin", "web/src"].map((folder) => readdir(join(ROOT, folder), { recursive: true, withFileTypes: true })))).flat();
+  const paths = entries.filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(ROOT.length + 1));
+  return paths.filter((path) => !WEB_TEST.test(path)).sort();
 }
 
 const asks = (path: string) => matchesAny(path, TRIAGE_ALWAYS_ASK) || isSensitive(KLYRO_REPO, path, []);
@@ -138,8 +201,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/context.ts",
       "src/sessions/triage-change.ts",
       "src/plugin/**",
-      "plugin/agents/**",
-      "plugin/skills/triage/**",
+      "plugin/**",
       "src/web/server.ts",
       "src/web/remote.ts",
       "src/web/signing-keys.ts",
@@ -207,6 +269,26 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/memory.ts",
       "web/src/session.ts",
       "web/src/signed-config.ts",
+      "src/sessions/brief-checkout.ts",
+      "src/commands/briefs.ts",
+      "web/src/passkey.ts",
+      "web/src/run-action.ts",
+      "web/src/action-dialog.tsx",
+      "web/src/action-specs.tsx",
+      "web/src/identity.tsx",
+      "web/src/api.ts",
+      "web/src/views/SignIn.tsx",
+      "web/src/views/Authorize.tsx",
+      "web/src/views/PasskeyNotice.tsx",
+      "web/src/views/Inbox.tsx",
+      "web/src/views/inbox/**",
+      "web/src/views/settings/**",
+      "web/src/views/Admin.tsx",
+      "web/src/views/Settings.tsx",
+      "web/src/views/Roles.tsx",
+      "web/src/views/Memory.tsx",
+      "web/src/views/Health.tsx",
+      "web/src/views/Updates.tsx",
       "test/always-ask.test.ts",
     ]);
     const gone: string[] = [];
@@ -217,7 +299,7 @@ describe("the files that always ask in a pull request of the triage", () => {
     expect(gone).toEqual([]);
   });
 
-  it("leave no file under src/ that nobody decided about", async () => {
+  it("leave no file under src/, plugin/ or web/src/ that nobody decided about", async () => {
     const unknown = (await sources()).filter((path) => !asks(path) && !MAY_MERGE.some((entry) => covers(entry, path)));
     expect(
       unknown,
