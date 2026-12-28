@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
+import { createInbox } from "../src/context.js";
 import type { Runner } from "../src/exec.js";
 import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
 import { HELPER_ISOLATED, probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
 import { NO_PLACE_TO_CHECK } from "../src/runtimes/codex/session-readiness.js";
 import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
+import { sampleDecision } from "./decision-fixtures.js";
 import { tempDir, tempPaths } from "./helpers.js";
 
 // A worker's sandbox refuses /tmp, so a helper's check uses another temp folder here.
@@ -253,6 +255,8 @@ describe("on a model server of this machine", () => {
   async function start(kind: "ask" | "helper", { local = true, model = null, request = listing(MODEL) as typeof fetch, code = 0, signal = new AbortController().signal, during, clock, state: given }: World = {}) {
     const execs: Exec[] = [];
     const state = given ?? (await tempDir());
+    // The run's environment names another state folder, which must stay empty.
+    const elsewhere = await tempDir();
     const run: Runner = async (_program, args, options) => {
       if (args[0] === "sandbox") return { code: 0, stdout: HELPER_ISOLATED, stderr: "" };
       const env = options!.env!;
@@ -260,7 +264,6 @@ describe("on a model server of this machine", () => {
       if (local) {
         expect(await readdir(home)).toEqual([]);
         expect((await lstat(home)).mode & 0o777).toBe(0o700);
-        // Never in the temp folder: a sandboxed worker can write there.
         expect(dirname(home)).toBe(state);
         // What Codex leaves there goes too.
         await writeFile(join(home, "state"), "x");
@@ -269,13 +272,14 @@ describe("on a model server of this machine", () => {
       during?.();
       return { code, stdout: answer, stderr: `${MARKER}\n` };
     };
-    const env = { ...OWNER, HOME: await tempDir(), KLYRO_STATE_DIR: state };
+    const env = { ...OWNER, HOME: await tempDir(), KLYRO_STATE_DIR: elsewhere };
     const entry = { kind: "codex", ...(local ? { localModel: { baseUrl: BASE, model: MODEL, contextTokens: 65_536 } } : {}) };
-    const runtime = resolveRuntime(parseConfig({ runtimes: { desk: entry } }), "desk", { request, ...(clock === undefined ? {} : { clock }) } as RuntimeDeps);
+    const runtime = resolveRuntime(parseConfig({ runtimes: { desk: entry } }), "desk", { request, ...(clock === undefined ? {} : { clock }), stateDir: state } as RuntimeDeps);
     const result = kind === "ask"
       ? await runtime.ask(run, { prompt: "p", model, env, timeoutMs: 2000 })
       : await runtime.runHelper!(run, { command: "/c/codex", system: "s", prompt: "p", model, tools: [], settingsFile: "", pluginDir: "", cwd: "/w", env, timeoutMs: 2000, signal });
     for (const { home } of local ? execs : []) await expect(lstat(home)).rejects.toMatchObject({ code: "ENOENT" });
+    if (local) expect(await readdir(elsewhere)).toEqual([]);
     return { result, execs };
   }
   /** The values of `flag`, without the profile, whose name is new in each run. */
@@ -363,6 +367,22 @@ describe("on a model server of this machine", () => {
       expect(late.execs).toEqual([]);
       expect(late.result).toMatchObject(NOT_STARTED);
     });
+  });
+
+  it("runs the blind pick with its home in Klyro's own state folder, whatever its environment names", async () => {
+    const paths = await tempPaths();
+    const elsewhere = await tempDir();
+    await mkdir(dirname(paths.configFile), { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ runtimes: { desk: { kind: "codex", localModel: { baseUrl: BASE, model: MODEL, contextTokens: 65_536 } } }, inbox: { blindPickRuntime: "desk" } }));
+    const homes: string[] = [];
+    const run: Runner = async (_program, _args, options) => {
+      homes.push(dirname(options?.env?.CODEX_HOME ?? ""));
+      return { code: 1, stdout: "", stderr: "" };
+    };
+    const { inbox } = await createInbox({ paths, run, env: { HOME: await tempDir(), PATH: "/bin", KLYRO_STATE_DIR: elsewhere }, localFetch: listing(MODEL) as typeof fetch });
+    await inbox.post(sampleDecision({ important: true }));
+    expect(homes).toEqual([paths.stateDir]);
+    expect(await readdir(elsewhere)).toEqual([]);
   });
 
   it("still denies the sign-in in the owner's CODEX_HOME to an ask", async () => {

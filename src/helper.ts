@@ -50,7 +50,7 @@ export interface HelperDeps {
   /** The temp folders a session can write; only tests set it. Defaults to `DEFAULT_TEMP_ROOTS`. */
   readonly tempRoots?: readonly string[];
   /** Defaults to `resolveRuntime`. */
-  readonly resolve?: (config: KlyroConfig, id: string) => KnownRuntime;
+  readonly resolve?: (config: KlyroConfig, id: string, deps: { readonly stateDir: string }) => KnownRuntime;
   /** Defaults to `buildHelperPlugin`. */
   readonly buildPlugin?: () => Promise<string>;
 }
@@ -143,7 +143,7 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   if (record.role === "worker" && request.runtime !== own) throw refuse(`a worker's helper runs only on ${own}`);
   let runtime: KnownRuntime;
   try {
-    runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime);
+    runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime, { stateDir: deps.stateDir });
   } catch (error) {
     throw refuse(`the runtime ${request.runtime} is not configured (${(error as Error).message})`);
   }

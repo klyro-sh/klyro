@@ -37,6 +37,8 @@ export type LocalModelSettings = z.infer<typeof LOCAL_MODEL_SETTINGS>;
 export interface LocalModelDeps {
   readonly clock?: Pick<Clock, "now"> | undefined;
   readonly request?: typeof fetch | undefined;
+  /** Klyro's state folder, where each run's Codex home is made; this process's own when left out, and never the one a run's environment names. */
+  readonly stateDir?: string | undefined;
 }
 
 /** Klyro's own provider id: `ollama` and `lmstudio` belong to Codex. */
@@ -84,14 +86,13 @@ export interface LocalModelRun {
  * Starts Codex once the server lists the model, with a new, empty Codex home
  * that is gone afterwards: Codex loads `.env` from its home over the variables
  * it was started with, so the owner's could bring a proxy or a key back. It is
- * in Klyro's state folder and not in the temp folder, where any sandboxed
- * worker could put a `.env` into it before Codex reads it.
+ * in Klyro's state folder, its own place for such files.
  * An error holds only Klyro's own words, since Codex's stderr can hold the
  * server's text.
  */
 export async function runOnLocalModel(
   local: LocalModelSettings,
-  { clock = systemClock, request = fetch }: LocalModelDeps,
+  { clock = systemClock, request = fetch, stateDir: given }: LocalModelDeps,
   { command, model, env, timeoutMs, signal }: LocalModelRun,
   start: (env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<RunResult>,
 ): Promise<RunResult | { readonly error: string }> {
@@ -105,7 +106,7 @@ export async function runOnLocalModel(
   const problem = await modelListProblem(local, request, signal === undefined ? limit : AbortSignal.any([limit, signal]));
   if (signal?.aborted) return stopped;
   if (problem !== undefined) return notStarted(problem);
-  const { stateDir } = resolvePaths(env, env.HOME);
+  const stateDir = given ?? resolvePaths().stateDir;
   await mkdir(stateDir, { recursive: true, mode: PRIVATE_DIR_MODE });
   // mkdtemp makes it for the owner alone.
   const home = await mkdtemp(join(stateDir, "klyro-codex-local-"));

@@ -195,6 +195,12 @@ describe("klyro helper", () => {
     expect(flag((await helper([HELPER, ...FILE])).calls, "--model")).toBe("opus");
   });
 
+  it("gives the runtime Klyro's own state folder", async () => {
+    const resolve = vi.fn((config: ReturnType<typeof parseConfig>, id: string) => resolveRuntime(config, id));
+    await helper([HELPER, ...FILE], { over: { resolve } });
+    expect(resolve).toHaveBeenCalledWith(expect.anything(), "claude-code", { stateDir });
+  });
+
   it("passes no model where the runtime does not list the shipped one, and always the owner's", async () => {
     const over = {
       resolve: (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => {

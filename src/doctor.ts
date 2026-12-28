@@ -1025,8 +1025,8 @@ async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise
   return support;
 }
 
-/** Whether the runtime asks a server on this machine. */
-const runsLocalModel = (entry: RuntimeEntry): boolean => entry.kind === "local-pi" || (entry.kind === "codex" && entry.localModel !== undefined);
+/** Whether the runtime asks a server on this machine: `local-pi` always does, a `codex` one with `localModel`. */
+const asksServerHere = (entry: RuntimeEntry): boolean => entry.kind === "local-pi" || (entry.kind === "codex" && entry.localModel !== undefined);
 
 /**
  * One `runtime <id>` check per runtime in use, in `runtimesInUse` order, then
@@ -1037,7 +1037,7 @@ const runsLocalModel = (entry: RuntimeEntry): boolean => entry.kind === "local-p
  */
 function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<CheckResult>> {
   const used = runtimesInUse(config);
-  const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (runsLocalModel(entry) && !used.includes(id) ? [id] : []));
+  const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (asksServerHere(entry) && !used.includes(id) ? [id] : []));
   const ids = [...used, ...unused];
   const probes = probeRuntimes(deps, config, ids);
   return ids.map((id) =>

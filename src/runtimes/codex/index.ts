@@ -60,7 +60,6 @@ export const CODEX_INHERITED_ENV_PREFIXES: readonly string[] = ["CODEX_"];
 
 /** Where the sandbox check makes its files and finds Codex: the caller's state folder and environment, else this process's. The rest is for a local model. */
 export interface CodexDeps extends LocalModelDeps {
-  readonly stateDir?: string;
   readonly env?: Env;
 }
 
@@ -76,7 +75,7 @@ export interface CodexDeps extends LocalModelDeps {
  * has no sign-in: it answers asks and runs helpers on that server.
  */
 export function codexRuntime(id: string, { command, localModel }: CodexSettings, { stateDir, env, clock, request }: CodexDeps = {}): CodexRuntime {
-  const local = localModel === undefined ? undefined : { settings: localModel, deps: { clock, request } };
+  const local = localModel === undefined ? undefined : { settings: localModel, deps: { clock, request, stateDir } };
   return {
     id,
     kind: "codex",
