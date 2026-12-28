@@ -136,11 +136,11 @@ function withEntry(key: string, entry: SettingHelp | undefined): SettingsHelp {
 const entry = (key: string): SettingHelp => SETTINGS_HELP[key] as SettingHelp;
 
 describe("settingHelp", () => {
-  const raw = { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } };
+  const raw = { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } }, own: { kind: "codex", localModel: { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen3.6:35b", contextTokens: 65_536 } } } };
 
   it("has a high-risk entry with a question for each setting of any runtime, which names it", async () => {
     const listed = configFields(parseConfig(raw), raw).filter((f) => f.key.startsWith("runtimes.") && !f.key.startsWith("runtimes.claude-code."));
-    expect(listed).toHaveLength(5);
+    expect(listed).toHaveLength(7);
     for (const { key, choices, type } of listed) {
       const help = settingHelp(key);
       const id = key.split(".")[1] ?? "";
@@ -158,7 +158,7 @@ describe("settingHelp", () => {
     for (const setting of RUNTIME_SETTINGS) {
       const kinds = Object.entries(raw.runtimes).flatMap(([id, { kind }]) => (fields.includes(`runtimes.${id}.${setting}`) ? [kind] : []));
       expect(kinds.length, setting).toBeGreaterThan(0);
-      expect(settingHelp(`runtimes.any.${setting}`)?.what, setting).toContain(`Only a runtime of the kind ${kinds.join(" or ")} has this setting.`);
+      expect(settingHelp(`runtimes.any.${setting}`)?.what, setting).toContain(`Only a runtime of the kind ${[...new Set(kinds)].join(" or ")} has this setting.`);
     }
   });
 

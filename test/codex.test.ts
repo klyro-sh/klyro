@@ -1,14 +1,18 @@
 import { lstat, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
 import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
-import { probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
+import { HELPER_ISOLATED, probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
 import { NO_PLACE_TO_CHECK } from "../src/runtimes/codex/session-readiness.js";
 import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
 import { tempDir, tempPaths } from "./helpers.js";
+
+// A worker's sandbox refuses /tmp, so a helper's check uses another temp folder here.
+vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
 
 it("keeps Claude as the default and rejects unknown runtime values", () => {
   expect(parseConfig({}).defaultRuntime).toBe("claude-code");
@@ -227,4 +231,130 @@ it("names the profile anew for each ask, the same in both options", async () => 
   }
   expect(new Set(names).size).toBe(2);
   expect(profileName()).toMatch(/^klyro-[0-9a-f]{16}$/);
+});
+
+describe("on a model server of this machine", () => {
+  const BASE = "http://127.0.0.1:11434/v1";
+  const MODEL = "qwen3.6:35b";
+  const MARKER = "stderrmarker";
+  const NOT_STARTED = { ok: false, error: expect.stringContaining("was not started: ") };
+  const listing = (...ids: string[]) => async () => Response.json({ data: ids.map((id) => ({ id })) });
+  const answer = `${JSON.stringify({ type: "thread.started" })}\n${JSON.stringify({ type: "turn.started" })}\n${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "the reply" } })}\n${JSON.stringify({ type: "turn.completed" })}\n`;
+  const OWNER = {
+    PATH: "/bin", CODEX_HOME: "/klyro-test/codex", CODEX_API_KEY: "k", OPENAI_API_KEY: "k", OPENAI_BASE_URL: "https://elsewhere.example",
+    HTTP_PROXY: "http://p", HTTPS_PROXY: "http://p", ALL_PROXY: "http://p", http_proxy: "http://p", https_proxy: "http://p", all_proxy: "http://p", NO_PROXY: "corp.example",
+  };
+
+  interface Exec { readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly home: string; readonly timeoutMs: number | undefined }
+  interface World { readonly local?: boolean; readonly model?: string | null; readonly request?: typeof fetch; readonly code?: number; readonly signal?: AbortSignal; readonly during?: () => void; readonly clock?: { now(): number } }
+
+  /** Runs an ask or a helper with a scripted Codex, and gives its result and each `codex exec` it started. */
+  async function start(kind: "ask" | "helper", { local = true, model = null, request = listing(MODEL) as typeof fetch, code = 0, signal = new AbortController().signal, during, clock }: World = {}) {
+    const execs: Exec[] = [];
+    const run: Runner = async (_program, args, options) => {
+      if (args[0] === "sandbox") return { code: 0, stdout: HELPER_ISOLATED, stderr: "" };
+      const env = options!.env!;
+      const home = env.CODEX_HOME ?? "";
+      if (local) {
+        expect(await readdir(home)).toEqual([]);
+        expect((await lstat(home)).mode & 0o777).toBe(0o700);
+        // What Codex leaves there goes too.
+        await writeFile(join(home, "state"), "x");
+      }
+      execs.push({ args, env, home, timeoutMs: options!.timeoutMs });
+      during?.();
+      return { code, stdout: answer, stderr: `${MARKER}\n` };
+    };
+    const env = { ...OWNER, HOME: await tempDir(), KLYRO_STATE_DIR: await tempDir() };
+    const entry = { kind: "codex", ...(local ? { localModel: { baseUrl: BASE, model: MODEL, contextTokens: 65_536 } } : {}) };
+    const runtime = resolveRuntime(parseConfig({ runtimes: { desk: entry } }), "desk", { request, ...(clock === undefined ? {} : { clock }) } as RuntimeDeps);
+    const result = kind === "ask"
+      ? await runtime.ask(run, { prompt: "p", model, env, timeoutMs: 2000 })
+      : await runtime.runHelper!(run, { command: "/c/codex", system: "s", prompt: "p", model, tools: [], settingsFile: "", pluginDir: "", cwd: "/w", env, timeoutMs: 2000, signal });
+    for (const { home } of local ? execs : []) await expect(lstat(home)).rejects.toMatchObject({ code: "ENOENT" });
+    return { result, execs };
+  }
+  /** The values of `flag`, without the profile, whose name is new in each run. */
+  const values = (args: readonly string[], flag: string) => args.flatMap((arg, i) => (args[i - 1] === flag && !/^(?:default_permissions=|permissions\.)/.test(arg) ? [arg] : []));
+
+  describe.each(["ask", "helper"] as const)("%s", (kind) => {
+    it("adds exactly the server's settings, the model and one feature that is off", async () => {
+      const own = (await start(kind)).execs[0]!.args;
+      const plain = (await start(kind, { local: false })).execs[0]!.args;
+      expect(values(own, "-c")).toEqual([
+        ...values(plain, "-c"),
+        'model_provider="klyro-local"',
+        'model_providers.klyro-local.name="Klyro local model"',
+        `model_providers.klyro-local.base_url="${BASE}"`,
+        'model_providers.klyro-local.wire_api="responses"',
+        "model_providers.klyro-local.requires_openai_auth=false",
+        "model_context_window=65536",
+        "analytics.enabled=false",
+        "feedback.enabled=false",
+      ]);
+      expect(values(own, "--disable")).toEqual([...values(plain, "--disable"), "statsig_gates"]);
+      expect([values(own, "--model"), values(plain, "--model")]).toEqual([[MODEL], []]);
+      // Eight settings, one feature and the model, each with its flag, and nothing else.
+      expect(own).toHaveLength(plain.length + 20);
+    });
+
+    it("gives Codex a new, empty home, no proxy and no variable of the owner's that moves it", async () => {
+      const { result, execs } = await start(kind);
+      expect(result).toMatchObject({ ok: true });
+      const { env, home } = execs[0]!;
+      const moved = Object.keys(env).filter((name) => /^(?:CODEX_|OPENAI_)|^(?:https?|all)_proxy$/i.test(name));
+      expect(moved.sort()).toEqual(kind === "ask" ? ["CODEX_EXEC_SERVER_URL", "CODEX_HOME"] : ["CODEX_HOME"]);
+      expect(env).toMatchObject({ NO_PROXY: "corp.example,127.0.0.1,::1", no_proxy: "127.0.0.1,::1" });
+      expect((await start(kind)).execs[0]!.home).not.toBe(home);
+    });
+
+    it("names the exit code and the server when Codex fails, and nothing Codex printed", async () => {
+      const { result, execs } = await start(kind, { code: 1 });
+      expect(execs).toHaveLength(1);
+      expect(result).toMatchObject({ ok: false, error: `${kind === "ask" ? "codex" : "/c/codex"} exited 1 while it used the model server at ${BASE}` });
+      expect(JSON.stringify(result)).not.toContain(MARKER);
+    });
+
+    it.each<[string, World, string]>([
+      ["for another model", { model: "gpt-x" }, `it runs only its configured model, ${MODEL}`],
+      ["when no server answers", { request: async () => { throw new Error(MARKER); } }, `no model server answers at ${BASE}; start it`],
+      ["when the server does not list the model", { request: listing("other") }, `the model server at ${BASE} does not list ${MODEL}`],
+    ])("starts no codex exec %s", async (_when, world, reason) => {
+      const { result, execs } = await start(kind, world);
+      expect(execs).toEqual([]);
+      expect(result).toMatchObject(NOT_STARTED);
+      expect(result).toMatchObject({ error: expect.stringContaining(reason) });
+    });
+
+    it("counts the read of the list within the time limit", async () => {
+      let now = 0;
+      const clock = { now: () => now };
+      const slow = (ms: number) => async () => { now += ms; return Response.json({ data: [{ id: MODEL }] }); };
+      expect((await start(kind, { clock, request: slow(500) })).execs[0]!.timeoutMs).toBe(1500);
+      const late = await start(kind, { clock, request: slow(2000) });
+      expect(late.execs).toEqual([]);
+      expect(late.result).toMatchObject(NOT_STARTED);
+    });
+  });
+
+  it("still denies the sign-in in the owner's CODEX_HOME to an ask", async () => {
+    const { args } = (await start("ask")).execs[0]!;
+    expect(args.join(" ")).toContain('"/klyro-test/codex/auth.json"="deny"');
+  });
+
+  it("starts nothing for a helper stopped while the list is read, and removes the home of one stopped later", async () => {
+    const early = new AbortController();
+    const request = ((_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+      early.abort();
+    })) as typeof fetch;
+    const stopped = { ok: false, error: "/c/codex was stopped" };
+    const first = await start("helper", { signal: early.signal, request });
+    expect(first.execs).toEqual([]);
+    expect(first.result).toMatchObject(stopped);
+    const later = new AbortController();
+    const second = await start("helper", { signal: later.signal, during: () => later.abort() });
+    expect(second.execs).toHaveLength(1);
+    expect(second.result).toMatchObject(stopped);
+  });
 });

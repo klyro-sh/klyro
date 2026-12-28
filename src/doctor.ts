@@ -2,12 +2,12 @@ import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, type RuntimeEntry } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
 import { probeRuntimes } from "./runtimes/probes.js";
-import { LOCAL_ASK_ONLY, missingTextWithHint, probeText, roleRefusals } from "./runtimes/status.js";
+import { missingTextWithHint, probeText, roleRefusals, unusedText } from "./runtimes/status.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -1025,16 +1025,19 @@ async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise
   return support;
 }
 
+/** Whether the runtime asks a server on this machine. */
+const runsLocalModel = (entry: RuntimeEntry): boolean => entry.kind === "local-pi" || (entry.kind === "codex" && entry.localModel !== undefined);
+
 /**
  * One `runtime <id>` check per runtime in use, in `runtimesInUse` order, then
  * one per local runtime nothing uses. The probes run at once, each runtime's
  * once, and share one read and one write of the cache, so two runtimes never
- * drop each other's entry. A local runtime only `klyro local-ask` may call is
+ * drop each other's entry. A local runtime nothing uses, or only `klyro local-ask` may call, is
  * for information: a server the owner stopped needs nothing from them.
  */
 function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<CheckResult>> {
   const used = runtimesInUse(config);
-  const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (entry.kind === "local-pi" && !used.includes(id) ? [id] : []));
+  const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (runsLocalModel(entry) && !used.includes(id) ? [id] : []));
   const ids = [...used, ...unused];
   const probes = probeRuntimes(deps, config, ids);
   return ids.map((id) =>
@@ -1045,7 +1048,7 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       if (probe.status === "rejected") throw probe.reason;
       const needs = sessionNeeds(config, runtime);
       const result = runtimeResult(runtime, probe.value, needs);
-      if (!used.includes(id)) return { status: "ok", detail: `${LOCAL_ASK_ONLY}; ${result.detail}` };
+      if (!used.includes(id)) return { status: "ok", detail: `${unusedText(runtime)}; ${result.detail}` };
       const refusals = roleRefusals(config, runtime);
       const sessions = checksSessions(probe.value, needs) ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];
       const own = ownTooOldLeftOut(runtime, probe.value, needs) ? [] : [result];

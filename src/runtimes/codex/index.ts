@@ -11,6 +11,7 @@ import { codexLaunchArgs, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs
 import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
+import { LOCAL_MODEL_OFF_FEATURES, type LocalModelDeps, localModelProbe, localModelSettings, type LocalModelSettings, runOnLocalModel } from "./local-model.js";
 import { NO_REAL_CODEX } from "./preview.js";
 import { CODEX_RULES_APPENDIX } from "./rules.js";
 import { CODEX_NAME, CODEX_SCREEN } from "./screen.js";
@@ -23,6 +24,8 @@ import { refuseOrNoteCodexOwnSignIn } from "./own-sign-in.js";
 import { codexSessionSignIn, codexSessionSignInPlace } from "./session-sign-in.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 import { tomlString } from "./toml.js";
+
+export { LOCAL_MODEL_SETTINGS } from "./local-model.js";
 
 export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh"] };
 /**
@@ -45,6 +48,8 @@ export interface CodexRuntime extends AgentRuntime {
 /** A `codex` runtime's settings, resolved from its config entry (src/config.ts `runtimeEntries`). */
 export interface CodexSettings {
   readonly command: string;
+  /** A model server on this machine that Codex sends its prompts to; without it, the owner's Codex provider. */
+  readonly localModel?: LocalModelSettings;
 }
 
 /** Codex's CLI, found on PATH, for an entry that sets no command. */
@@ -53,8 +58,8 @@ export const CODEX_DEFAULT_COMMAND = "codex";
 /** Variable-name prefixes a session must not inherit: Codex's own settings and session markers. */
 export const CODEX_INHERITED_ENV_PREFIXES: readonly string[] = ["CODEX_"];
 
-/** Where the sandbox check makes its files and finds Codex: the caller's state folder and environment, else this process's. */
-export interface CodexDeps {
+/** Where the sandbox check makes its files and finds Codex: the caller's state folder and environment, else this process's. The rest is for a local model. */
+export interface CodexDeps extends LocalModelDeps {
   readonly stateDir?: string;
   readonly env?: Env;
 }
@@ -67,9 +72,11 @@ export interface CodexDeps {
  * renders the security policy, tries it with `codex sandbox`, and gives a
  * session its command line, its variable and its settings file. Of the session
  * roles only the worker may run on it (`CODEX_SESSION_ROLES`), as a preview
- * that no real Codex has run.
+ * that no real Codex has run. With `localModel` it runs no session at all and
+ * has no sign-in: it answers asks and runs helpers on that server.
  */
-export function codexRuntime(id: string, { command }: CodexSettings, { stateDir, env }: CodexDeps = {}): CodexRuntime {
+export function codexRuntime(id: string, { command, localModel }: CodexSettings, { stateDir, env, clock, request }: CodexDeps = {}): CodexRuntime {
+  const local = localModel === undefined ? undefined : { settings: localModel, deps: { clock, request } };
   return {
     id,
     kind: "codex",
@@ -77,8 +84,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
-    sessionRoles: CODEX_SESSION_ROLES,
-    workerPreview: `${NO_REAL_CODEX} or Klyro's hooks`,
+    ...(localModel === undefined ? sessionMembers(command) : { sessionRoles: [] }),
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).
@@ -99,17 +105,29 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
       sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH, home: env?.HOME }),
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
-    signInArgs: ["login"],
-    probe: (run) => codexProbe(command, run),
-    sessionSignIn: (state) => codexSessionSignIn(command, state),
-    sessionSignInPlace: codexSessionSignInPlace,
-    refuseOrNoteOwnSignIn: refuseOrNoteCodexOwnSignIn,
+    signInArgs: localModel === undefined ? ["login"] : null,
+    probe: (run) => (localModel === undefined ? codexProbe(command, run) : localModelProbe(command, localModel, run, request)),
     minSessionVersion: MIN_CODEX_SESSION_VERSION,
     askIsolation: (run, env, paths) => codexIsolation(command, run, env, paths),
-    ask: (run, input) => codexAsk(command, run, input),
-    helperIsolation: (run, env, paths) => codexHelperIsolation(command, run, env, paths),
-    runHelper: (run, input) => codexRunHelper(run, input),
+    ask: (run, input) => codexAsk(command, run, input, local),
+    helperIsolation: (run, env, paths) => codexHelperIsolation(command, run, env, paths, local !== undefined),
+    runHelper: (run, input) => codexRunHelper(run, input, local),
   };
+}
+
+/** What only a runtime that may run a worker has. */
+const sessionMembers = (command: string): Pick<CodexRuntime, "sessionRoles" | "workerPreview" | "sessionSignIn" | "sessionSignInPlace" | "refuseOrNoteOwnSignIn"> => ({
+  sessionRoles: CODEX_SESSION_ROLES,
+  workerPreview: `${NO_REAL_CODEX} or Klyro's hooks`,
+  sessionSignIn: (state) => codexSessionSignIn(command, state),
+  sessionSignInPlace: codexSessionSignInPlace,
+  refuseOrNoteOwnSignIn: refuseOrNoteCodexOwnSignIn,
+});
+
+/** The local model an ask or a helper run uses, with what the runtime's caller passed. */
+interface LocalModel {
+  readonly settings: LocalModelSettings;
+  readonly deps: LocalModelDeps;
 }
 
 /** The isolation check, and whether Klyro's deny rules cover the sign-in file in the folder `CODEX_HOME` names. */
@@ -126,8 +144,8 @@ async function codexIsolation(command: string, run: Runner, env: Env, paths: Kly
 
 const HELPER_CHECK_FAILED = "Codex's permission profile for helpers did not pass Klyro's isolation check. Update Codex CLI, or unbind the helper: clear its Codex model if it has one (klyro role set <name> model default), then set its sessions.agentRuntimes key to null";
 
-/** The check every helper run makes first, for doctor. */
-async function codexHelperIsolation(command: string, run: Runner, env: Env, paths: KlyroPaths): Promise<AskIsolation> {
+/** The check every helper run makes first, for doctor. On a local model a helper has no sign-in, so nothing is said of one. */
+async function codexHelperIsolation(command: string, run: Runner, env: Env, paths: KlyroPaths, onLocalModel: boolean): Promise<AskIsolation> {
   const kept = helperEnvironment(env);
   let holds: boolean;
   try {
@@ -138,7 +156,7 @@ async function codexHelperIsolation(command: string, run: Runner, env: Env, path
   }
   if (!holds) return { status: "fail", detail: HELPER_CHECK_FAILED };
   const detail = "Codex's isolation for helpers verified";
-  if (!env.CODEX_HOME) return { status: "ok", detail };
+  if (!env.CODEX_HOME || onLocalModel) return { status: "ok", detail };
   return { status: "warn", detail: `${detail}, but CODEX_HOME is set and helpers do not use it: they use the sign-in in ~/.codex. Run \`codex login\` without CODEX_HOME if there is none` };
 }
 
@@ -170,14 +188,15 @@ const NO_ENVIRONMENT = { CODEX_EXEC_SERVER_URL: "none" };
 /** The tools a helper reads files with. Its permission profile holds the commands they run. */
 const HELPER_FEATURES: readonly string[] = ["shell_tool", "unified_exec"];
 
-/** What an ask and a helper run share: a run without a saved session or the owner's config, its prompt on standard input. */
-function execArgs(options: { readonly flags?: readonly string[]; readonly profile: readonly string[]; readonly off: readonly string[]; readonly settings: readonly string[]; readonly model: string | null }): string[] {
+/** What an ask and a helper run share: a run without a saved session or the owner's config, its prompt on standard input; and on a local model, that server and its model. */
+function execArgs(local: LocalModel | undefined, options: { readonly flags?: readonly string[]; readonly profile: readonly string[]; readonly off: readonly string[]; readonly settings: readonly string[]; readonly model: string | null }): string[] {
+  const model = local?.settings.model ?? options.model;
   return [
     "exec", "--ephemeral", "--ignore-user-config", ...(options.flags ?? []), "--skip-git-repo-check", "--json",
     ...options.profile,
-    ...options.off.flatMap((feature) => ["--disable", feature]),
-    ...options.settings.flatMap((setting) => ["-c", setting]),
-    ...(options.model ? ["--model", options.model] : []),
+    ...[...options.off, ...(local === undefined ? [] : LOCAL_MODEL_OFF_FEATURES)].flatMap((feature) => ["--disable", feature]),
+    ...[...options.settings, ...(local === undefined ? [] : localModelSettings(local.settings))].flatMap((setting) => ["-c", setting]),
+    ...(model ? ["--model", model] : []),
     "-",
   ];
 }
@@ -188,7 +207,7 @@ const exitError = (command: string, result: { readonly code: number; readonly st
 const notStarted = (command: string, error: unknown) => `${command} was not started: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
 
 /** One fresh Codex run with nothing to read or run and no saved session, in an empty folder, answering one prompt. */
-async function codexAsk(command: string, run: Runner, input: AskInput): Promise<AskResult> {
+async function codexAsk(command: string, run: Runner, input: AskInput, local: LocalModel | undefined): Promise<AskResult> {
   let profile: string[];
   try {
     profile = readOnlyArgs(askProfile(input.env));
@@ -198,8 +217,10 @@ async function codexAsk(command: string, run: Runner, input: AskInput): Promise<
   }
   const cwd = await mkdtemp(join(tmpdir(), "klyro-codex-"));
   try {
-    const args = execArgs({ profile, off: OFF_FEATURES, settings: OFF_SETTINGS, model: input.model });
-    const result = await run(command, args, { cwd, env: { ...input.env, ...NO_ENVIRONMENT }, timeoutMs: input.timeoutMs, input: input.prompt });
+    const args = execArgs(local, { profile, off: OFF_FEATURES, settings: OFF_SETTINGS, model: input.model });
+    const start = (env: NodeJS.ProcessEnv, timeoutMs: number) => run(command, args, { cwd, env: { ...env, ...NO_ENVIRONMENT }, timeoutMs, input: input.prompt });
+    const result = local === undefined ? await start(input.env, input.timeoutMs) : await runOnLocalModel(local.settings, local.deps, { ...input, command }, start);
+    if ("error" in result) return { ok: false, error: result.error };
     if (result.code !== 0) return { ok: false, error: exitError(command, result) };
     const reply = finalReply(result.stdout);
     return reply === undefined ? { ok: false, error: "Incomplete Codex reply or unexpected tool activity" } : { ok: true, reply };
@@ -257,7 +278,7 @@ const HELPER_TOOLS_NOTE =
  * writes or network, `helperProfileHolds` tries that profile before every
  * run, and `helperReply` drops a run that used anything but commands.
  */
-async function codexRunHelper(run: Runner, input: HelperInput): Promise<AskResult> {
+async function codexRunHelper(run: Runner, input: HelperInput, local: LocalModel | undefined): Promise<AskResult> {
   const { command, signal } = input;
   const env = helperEnvironment(input.env);
   let profile: ReturnType<typeof helperProfile>;
@@ -272,7 +293,7 @@ async function codexRunHelper(run: Runner, input: HelperInput): Promise<AskResul
   const holds = await helperProfileHolds(command, run, profile, { path: env.PATH, stateDir, signal });
   if (signal.aborted) return { ok: false, error: `${command} was stopped` };
   if (!holds) return { ok: false, error: `${command} was not started: ${HELPER_CHECK_FAILED}` };
-  const args = execArgs({
+  const args = execArgs(local, {
     flags: ["--ignore-rules"],
     profile: profileArgs(profile),
     off: OFF_FEATURES.filter((feature) => !HELPER_FEATURES.includes(feature)),
@@ -284,8 +305,10 @@ async function codexRunHelper(run: Runner, input: HelperInput): Promise<AskResul
     ],
     model: input.model,
   });
-  const result = await run(command, args, { cwd: input.cwd, env, timeoutMs: input.timeoutMs, input: input.prompt, signal });
+  const start = (given: NodeJS.ProcessEnv, timeoutMs: number) => run(command, args, { cwd: input.cwd, env: given, timeoutMs, input: input.prompt, signal });
+  const result = local === undefined ? await start(env, input.timeoutMs) : await runOnLocalModel(local.settings, local.deps, { ...input, env }, start);
   if (signal.aborted) return { ok: false, error: `${command} was stopped` };
+  if ("error" in result) return { ok: false, error: result.error };
   if (result.code !== 0) return { ok: false, error: exitError(command, result) };
   return helperReply(result.stdout);
 }

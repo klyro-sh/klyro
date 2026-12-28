@@ -40,6 +40,9 @@ export function roleRefusal(role: StartedRole, runtime: GatedRuntime, config: Kl
   const missing = missingCapabilities(role, runtime, config);
   if (missing.length > 0) return capabilityRefusal(role, runtime, missing);
   const { sessionRoles } = runtime;
+  if (sessionRoles?.length === 0) {
+    return `${role} cannot run on runtime ${runtime.id}: it runs a model on this machine, which Klyro uses only for the blind pick and the read-only helpers`;
+  }
   if (sessionRoles !== undefined && !sessionRoles.includes(role)) {
     return `${role} cannot run on runtime ${runtime.id}: ${runtime.displayName} runs only ${rolesText(sessionRoles)} sessions in Klyro`;
   }

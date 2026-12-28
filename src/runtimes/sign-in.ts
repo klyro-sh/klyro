@@ -40,7 +40,8 @@ export async function signInPlan(deps: SignInDeps, config: KlyroConfig, id: stri
   }
   const runtime = resolveRuntime(config, id);
   const { command: program, displayName, signInArgs: args } = runtime;
-  if (args === null) throw new Refusal(`${displayName} (${id}) has no sign-in`);
+  // One that names its session roles and has none asks a model on this machine (see `roleRefusal`).
+  if (args === null) throw new Refusal(`${displayName} (${id}) ${runtime.sessionRoles?.length === 0 ? "needs no sign-in: it runs a model on this machine" : "has no sign-in"}`);
   const place = which === "sessions" ? await sessionsPlace(runtime, deps.paths.stateDir) : ownPlace(runtime, deps);
   await requireProgram(runtime, deps.run);
   return { program, args, ...place };

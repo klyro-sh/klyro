@@ -335,3 +335,13 @@ describe("the gate at a restore", () => {
     for (const role of ROLES) expect(w.svc.capabilityRefusalFor(role)).toBeUndefined();
   });
 });
+
+it.each(ROLES)("refuses a %s on a codex runtime with a local model, also with the preview allowed", (role) => {
+  const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+  for (const allowPreviewRuntime of [false, true]) {
+    const config = parseConfig({ runtimes: { desk: { kind: "codex", localModel } }, sessions: { worker: { allowPreviewRuntime } } });
+    expect(roleRefusal(role, resolveRuntime(config, "desk"), config)).toBe(
+      `${role} cannot run on runtime desk: it runs a model on this machine, which Klyro uses only for the blind pick and the read-only helpers`,
+    );
+  }
+});
