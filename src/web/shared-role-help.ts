@@ -66,6 +66,15 @@ export const ROLE_HELP: Readonly<Record<string, RoleHelp>> = {
       "It ships with no model of its own and uses the manager's. Leaving it so is the usual advice. A stronger model makes sense when the causes it names turn out to be wrong. A cheaper one may stop at what went wrong and miss why.",
     prompt: "It rarely needs one: its instructions already say how to sort each problem and where each fix goes.",
   },
+  "track-author": {
+    does: "Will plan a new group of issues with you, as a draft you approve. No track author session can be started yet.",
+    starts: "Nothing starts it yet. It is planned that you start one for each draft. What you set here waits until then.",
+    may: "It is planned to read the repositories you name and to propose changes to the draft. It will never approve or publish one, start other sessions or merge.",
+    model:
+      "It ships with no model of its own and uses the default of its runtime, the AI tool it runs on, never the manager's. Leaving it so is the usual advice. A stronger model makes sense because every issue of the group builds on the plan. A cheaper one may leave gaps in it.",
+    prompt: "Useful for how you want new work planned, such as how large one issue may be or what every plan must cover.",
+    example: "Keep each issue small enough to review in one sitting. Say in every plan how the change can be undone.",
+  },
   [BLIND_PICK]: {
     does: "Gives a second opinion on an important question in your Inbox, without seeing which answer was recommended.",
     starts: "Klyro asks it once, by itself, when a session such as a manager puts a question marked important in your Inbox.",

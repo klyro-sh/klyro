@@ -206,7 +206,7 @@ export class SettingsService {
    * removes the key from the config instead of storing null.
    */
   private async setSessionKey(role: string, key: "autoCompactPercent" | "remoteControl", value: string, by: ChangeSource): Promise<{ command: string }> {
-    if (!isSessionRole(role)) throw new RoleError(`a helper agent has only a model; ${key} is a setting of the manager, worker and triage`);
+    if (!isSessionRole(role)) throw new RoleError(`a helper agent has only a model; ${key} is a setting of the manager, worker, triage and track-author`);
     const next = key === "autoCompactPercent" ? autoCompactValue(value) : remoteControlValue(value);
     const setting = `sessions.${role}.${key}`;
     const change = await this.withConfigLock(async () => {

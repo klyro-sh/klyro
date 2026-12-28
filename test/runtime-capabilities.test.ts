@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
 import { capabilityRefusal, missingCapabilities, roleRefusal } from "../src/runtimes/capabilities.js";
+import type { StartedRole } from "../src/runtimes/choices.js";
 import { type KnownRuntime, resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
-import type { Role, SessionRecord } from "../src/sessions/registry.js";
+import type { SessionRecord } from "../src/sessions/registry.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
@@ -13,14 +14,14 @@ import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
-const ROLES: readonly Role[] = ["manager", "worker", "triage"];
+const ROLES: readonly StartedRole[] = ["manager", "worker", "triage"];
 const TICKET = parseTicketRef("o/r#12");
 const TRACK = parseTicketRef("o/r#1");
 
 type Raw = { sessions?: Record<string, Record<string, unknown>> };
 
 /** A config with the `fake` runtime id, bound to `role` when one is given. */
-function configWith(role?: Role, raw: Raw = {}): KlyroConfig {
+function configWith(role?: StartedRole, raw: Raw = {}): KlyroConfig {
   const sessions = { ...raw.sessions, ...(role !== undefined ? { [role]: { ...raw.sessions?.[role], runtime: "fake" } } : {}) };
   return parseConfig({ runtimes: { fake: { kind: "claude-code" } }, sessions });
 }

@@ -62,6 +62,7 @@ import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
+import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
@@ -119,6 +120,14 @@ export interface ContextDeps {
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
 }
+
+/** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
+export const runtimeStatusDeps = (deps: ContextDeps): StatusDeps => ({
+  paths: deps.paths,
+  run: deps.run,
+  now: (deps.clock ?? systemClock).now(),
+  ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+});
 
 /** The sessions Klyro started, `<state>/sessions.json`. */
 export function sessionRegistry(paths: KlyroPaths): SessionRegistry {

@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SESSION_ROLES } from "../src/runtimes/choices.js";
+import { runtimeStatuses } from "../src/runtimes/status.js";
 import { loadConfig, parseConfig, PERMISSION_MODES, type RawConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -28,7 +29,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
 import { nowSchema } from "../src/web/schemas.js";
-import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
+import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, runtimesViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
@@ -109,8 +110,15 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
       return value as T | undefined;
     },
   };
+  /** Each program the runtimes' check started, with its arguments; each prints an email. */
+  const probed: string[] = [];
+  const probeRun = async (name: string, args: readonly string[]) => {
+    probed.push([name, ...args].join(" "));
+    return { code: 0, stdout: args[0] === "--version" ? "2.1.350" : JSON.stringify({ loggedIn: true, email: "owner@example.com" }), stderr: "owner@example.com" };
+  };
   const admin = new AdminService({
     clock,
+    runtimes: (config, force) => runtimeStatuses({ paths: { cacheDir: join(dir, "cache"), stateDir }, run: probeRun, now: clock.now() }, config, { force }),
     configFile,
     stateDir,
     health: (refresh) => views.checks(refresh),
@@ -189,12 +197,12 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     expect(options.status).toBe(200);
     return key.sign(options.body as { challenge: string });
   };
-  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, kept, peeked, startAgain: () => startInboxServer(serverDeps).then((again) => (servers.push(again), again)) };
+  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, probed, kept, peeked, startAgain: () => startInboxServer(serverDeps).then((again) => (servers.push(again), again)) };
 }
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getDevices", "postDevices", "getActivity", "getSettingsHistory"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -204,6 +212,37 @@ describe("admin routes", () => {
     expect((await s.api("/api/health/run", { action: "triage" }, { Origin: "http://evil.example" })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "maxWorkingSessions", value: "4" }, { "X-Klyro": "0" })).status).toBe(403);
     expect(s.ran).toEqual([]);
+  });
+});
+
+describe("GET /admin/runtimes", () => {
+  const PATH = "/api/admin/runtimes";
+
+  it("answers every configured runtime, and nothing in the request but refresh changes what starts", async () => {
+    const s = await serve();
+    await writeFile(s.configFile, JSON.stringify({ timeZone: "UTC", runtimes: { cx: { kind: "codex", command: "cx-cli" } } }));
+    const answer = await s.api(`${PATH}?refresh=1`);
+    expect(answer.status).toBe(200);
+    expect(runtimesViewSchema.parse(answer.body).runtimes.map((r) => r.id)).toEqual(["claude-code", "cx"]);
+    expect(JSON.stringify(answer.body)).not.toContain("owner@example.com");
+    const plain = s.probed.splice(0).sort();
+    expect(plain).toContain("cx-cli --version");
+    for (const more of ["id=cx", "command=/bin/evil", "args=--evil", "program=evil&force=1"]) {
+      expect((await s.api(`${PATH}?refresh=1&${more}`)).body, more).toEqual(answer.body);
+      expect(s.probed.splice(0).sort(), more).toEqual(plain);
+    }
+    // Only 1 forces: an ok answer is kept, so nothing starts.
+    await s.api(`${PATH}?refresh=true`);
+    expect(s.probed.filter((line) => line.startsWith("claude"))).toEqual([]);
+  });
+
+  it("answers as GET /admin/config does on a config that is not JSON, and starts nothing", async () => {
+    const s = await serve();
+    await writeFile(s.configFile, "{ not json");
+    const config = await s.api("/api/admin/config");
+    expect(config.status).toBe(400);
+    expect(await s.api(PATH)).toEqual(config);
+    expect(s.probed).toEqual([]);
   });
 });
 
@@ -592,7 +631,7 @@ describe("the config keys", () => {
     expect(byKey.get("awayHours")).toMatchObject({ type: "object", nullable: true, signed: false });
     expect(byKey.get("sessions.agents")?.readOnly).toBeDefined();
     // Each effort is a select of its role's runtime's levels, as it was while the schema held them as an enum.
-    for (const key of ["sessions.manager.effort", "sessions.worker.effort", "sessions.worker.small.effort", "sessions.triage.effort"]) {
+    for (const key of ["sessions.manager.effort", "sessions.worker.effort", "sessions.worker.small.effort", "sessions.triage.effort", "sessions.track-author.effort"]) {
       expect(byKey.get(key), key).toMatchObject({ type: "enum", nullable: true, choices: ["low", "medium", "high", "xhigh", "max"] });
     }
     // A runtime that takes only listed models makes each of its models a select too; claude-code keeps the effort levels.
@@ -606,7 +645,7 @@ describe("the config keys", () => {
     expect(fakeKey.get("sessions.worker.effort")).toMatchObject({ type: "enum", choices: [], readOnly: "This role's runtime has no effort setting." });
     expect(byKey.get("sessions.worker.effort")?.readOnly).toBeUndefined();
     // claude-code takes any model id, so each model stays free text.
-    for (const key of ["sessions.manager.model", "sessions.worker.model", "sessions.worker.small.model", "sessions.triage.model", "inbox.blindPickModel"]) {
+    for (const key of ["sessions.manager.model", "sessions.worker.model", "sessions.worker.small.model", "sessions.triage.model", "sessions.track-author.model", "inbox.blindPickModel"]) {
       expect(byKey.get(key), key).toMatchObject({ type: "string", nullable: true });
     }
     expect(byKey.get("janitor.warnGb")).toMatchObject({ type: "number", group: "janitor" });
@@ -926,6 +965,7 @@ describe("the config keys", () => {
       "sessions.worker.runtime",
       "sessions.worker.allowPreviewRuntime",
       "sessions.triage.runtime",
+      "sessions.track-author.runtime",
       "inbox.blindPickRuntime",
       "janitor.disposableIgnored",
       "selfImprovement.repo",
@@ -966,7 +1006,7 @@ describe("the config keys", () => {
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
     // Another kind's setting is not a field of the built-in runtime.
     expect([...keys].filter((key) => key.startsWith("runtimes.")).sort()).toEqual(["runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin"]);
-    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
+    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "sessions.track-author.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
   });
 
   it("refuses identity.signIn while no passkey exists, and the identity group whole, and changes nothing", async () => {
@@ -1105,12 +1145,24 @@ describe("the config keys", () => {
     expect(JSON.parse(await readFile(s.configFile, "utf8")).providers).toEqual({ codeHost: "github" });
   });
 
+  it("refuses the track author's runtime while no passkey exists, and takes it only signed once one does", async () => {
+    const s = await serve();
+    const body = { key: "sessions.track-author.runtime", value: "claude-code" };
+    const before = await readFile(s.configFile, "utf8").catch(() => "none");
+    expect((await s.api("/api/admin/config", body)).status).toBe(409);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", body)).status).toBe(403);
+    expect(await readFile(s.configFile, "utf8").catch(() => "none")).toBe(before);
+    const assertion = await s.sign(key, { kind: "config", ...body });
+    expect((await s.api("/api/admin/config", { ...body, assertion })).status).toBe(200);
+  });
+
   it("signs the newly signed keys once a passkey exists", async () => {
     const s = await serve();
     await s.register();
     expect((await s.api("/api/admin/config", { key: "janitor.disposableIgnored", value: '["*"]' })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "selfImprovement.repo", value: '"o/other"' })).status).toBe(403);
-    for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
+    for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["sessions.track-author.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
       expect((await s.api("/api/admin/config", { key, value })).status, key).toBe(403);
     }
   });

@@ -18,6 +18,7 @@ import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import type { ShippedGitHub } from "../github/shipped-details.js";
+import type { SessionRole } from "../runtimes/choices.js";
 import { configRuntimeOf, missingHelperCapabilities, runtimeChoices, sessionRoleRuntime, sessionRuntimeIds } from "../runtimes/catalog.js";
 import { shown } from "../shown.js";
 import { activityJson } from "../sessions/activity.js";
@@ -498,10 +499,11 @@ export class WebViews {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
     // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers the blind pick and, of those, the session roles and the read-only helpers, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
-    const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
+    const choices = (role: SessionRole) => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
     const manager = { ...config.sessions.manager, choices: choices("manager") };
     const worker = { ...config.sessions.worker, choices: choices("worker") };
     const triage = { ...config.sessions.triage, choices: choices("triage") };
+    const author = { ...config.sessions["track-author"], choices: choices("track-author") };
     const ids = Object.keys(runtimeEntries(config));
     const runtimes = {
       ids,
@@ -518,6 +520,7 @@ export class WebViews {
         manager,
         worker,
         triage,
+        "track-author": author,
         runtimes,
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches, looser: looserGates(entry) })),
