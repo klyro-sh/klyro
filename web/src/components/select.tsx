@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type Ref, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { classes } from "./classes";
 import { describedByIds, FieldNotes, type FieldText, labelClass } from "./fields";
 import { placePopover } from "./menu";
@@ -117,10 +117,10 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
   if (open && current?.value !== active) setActive(current?.value);
   const activeIndex = current === undefined ? -1 : options.indexOf(current);
 
-  const forgetTyped = () => {
+  const forgetTyped = useCallback(() => {
     clearTimeout(typing.current);
     typed.current = "";
-  };
+  }, []);
   const goTo = (option: SelectOption | undefined) => {
     if (option !== undefined) setActive(option.value);
     setMoves((n) => n + 1);
@@ -131,10 +131,11 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
     // Safari does not focus a button that is clicked.
     button.current?.focus({ preventScroll: true });
   };
-  const close = () => {
+  /** The one way the list closes: by a key, a choice, and in the effect below by a press elsewhere, a scroll or a new size. */
+  const close = useCallback(() => {
     forgetTyped();
     setOpen(false);
-  };
+  }, [forgetTyped]);
   const choose = (option: SelectOption | undefined) => {
     close();
     if (option !== undefined && option.value !== value) onChange(option.value);
@@ -146,29 +147,24 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
     const panel = list.current;
     if (!open || panel === null) return;
     if (typeof panel.showPopover === "function") panel.showPopover();
-    const shut = () => {
-      clearTimeout(typing.current);
-      typed.current = "";
-      setOpen(false);
-    };
     // A press elsewhere, or the system's own way back.
     const onToggle = (event: Event) => {
-      if ((event as Event & { newState?: string }).newState === "closed") shut();
+      if ((event as Event & { newState?: string }).newState === "closed") close();
     };
     // Seen on the way down, since a scroll does not bubble. The list's own scroll is not one of a box around the field.
     const onScroll = (event: Event) => {
-      if (!(event.target instanceof Node) || event.target.contains(button.current)) shut();
+      if (!(event.target instanceof Node) || event.target.contains(button.current)) close();
     };
     panel.addEventListener("toggle", onToggle);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", shut);
+    window.addEventListener("resize", close);
     return () => {
       panel.removeEventListener("toggle", onToggle);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", shut);
+      window.removeEventListener("resize", close);
       if (typeof panel.hidePopover === "function") panel.hidePopover();
     };
-  }, [open]);
+  }, [open, close]);
 
   // After each render: new options, or a hint that wraps, change where the list belongs.
   useLayoutEffect(() => {
