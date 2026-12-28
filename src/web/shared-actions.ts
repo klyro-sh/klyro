@@ -55,6 +55,8 @@ export type ActionRequest =
   | { readonly kind: "finding-promote"; readonly id: string; readonly track: string }
   | { readonly kind: "finding-dismiss"; readonly id: string; readonly reason: string }
   | { readonly kind: "memory-forget"; readonly repo: string; readonly id: string; readonly reason: string }
+  /** The reason goes as typed. */
+  | { readonly kind: "draft-return"; readonly id: string; readonly revision: number; readonly hash: string; readonly reason: string }
   /** Shown to copy, never run by the page: the terminal's way into a session. */
   | { readonly kind: "session-attach"; readonly session: string };
 
@@ -150,6 +152,8 @@ export function actionCommand(request: ActionRequest): string | undefined {
         return ["finding", "dismiss", request.id, "--reason", request.reason];
       case "memory-forget":
         return ["forget", request.repo, request.id, "--reason", request.reason];
+      case "draft-return":
+        return ["draft", "return", request.id, "--reason", request.reason];
       case "session-attach":
         return ["session", "attach", request.session];
     }

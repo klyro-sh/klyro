@@ -31,6 +31,8 @@ export interface ActionSpec {
   readonly preview?: ActionRequest;
   /** Shown after it ran, with the session a start made. */
   readonly after?: (result: ActionResult) => ReactNode;
+  /** After an error the fields and the run button stay beside it, so that what was typed can be sent again. */
+  readonly keepsFields?: boolean;
   /** Nothing to confirm: the dialog runs it as it opens (a peek). */
   readonly auto?: boolean;
 }
@@ -46,9 +48,11 @@ interface Host {
   readonly open: boolean;
   /** Opens the dialog: the command, any inputs, Run and Cancel; then what it did. */
   ask(spec: ActionSpec): void;
+  /** Closes the dialog, for a view that goes from the page while its dialog is open. */
+  close(): void;
 }
 
-const HostContext = createContext<Host>({ remote: false, full: false, canAct: true, open: false, ask: () => {} });
+const HostContext = createContext<Host>({ remote: false, full: false, canAct: true, open: false, ask: () => {}, close: () => {} });
 
 export function useActions(): Host {
   return useContext(HostContext);
@@ -76,6 +80,7 @@ export function ActionHost({ remote, full = false, children }: { remote: boolean
       setSpec(next);
       setOpened((n) => n + 1);
     },
+    close: () => setSpec(undefined),
   };
   return (
     <HostContext.Provider value={host}>
@@ -101,6 +106,9 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   const [passkey, setPasskey] = useState<boolean>();
   const checking = spec.signed !== undefined && passkey === undefined;
   const request = spec.build(values);
+  const failed = spec.keepsFields === true && outcome?.error !== undefined;
+  /** Whether the dialog still asks: nothing ran yet, or what ran failed and may be sent again. */
+  const asking = outcome === undefined || failed;
   // Undefined for an action no command does; "…" while the values are not complete.
   const command = request !== undefined ? actionCommand(request) : "…";
 
@@ -129,7 +137,8 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
     if (request === undefined || checking) return;
     await run(request, (o) => {
       setOutcome(o);
-      if (o.result !== undefined && request.kind !== "session-peek") changed();
+      // An action that may be sent again can have been done although its answer was lost, so the views read again then too.
+      if ((o.result !== undefined && request.kind !== "session-peek") || spec.keepsFields === true) changed();
     });
   };
 
@@ -141,9 +150,9 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
       className="action-dialog"
       actions={
         <>
-          {(outcome === undefined || request?.kind === "session-peek") && (
+          {(asking || request?.kind === "session-peek") && (
             <Button disabled={busy || request === undefined || checking} onClick={() => void go()}>
-              {busy ? "Running…" : outcome === undefined ? spec.runLabel : "Again"}
+              {busy ? "Running…" : asking ? spec.runLabel : "Again"}
             </Button>
           )}
           <Button variant="secondary" onClick={onClose}>
@@ -157,7 +166,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
       {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
       {outcome === undefined && passkey === true && <p>{spec.signed?.note}</p>}
       {preview !== undefined && <Shown outcome={preview} label="Preview" />}
-      {outcome === undefined && (spec.auto !== true || request === undefined) && (
+      {asking && (spec.auto !== true || request === undefined) && (
         <>
           {(spec.fields ?? []).map((field) => (
             <FieldInput key={field.name} field={field} value={values[field.name]} onChange={(v) => setValues({ ...values, [field.name]: v })} />
@@ -165,7 +174,8 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
           {command !== undefined && <CommandLine verb="Runs" command={command} />}
         </>
       )}
-      {outcome !== undefined && <Shown outcome={outcome} label="Result" />}
+      {/* While the fields stay, the command stands under them. */}
+      {outcome !== undefined && <Shown outcome={failed && outcome.error !== undefined ? { error: outcome.error } : outcome} label="Result" />}
       {outcome?.result !== undefined && spec.after?.(outcome.result)}
     </Dialog>
   );

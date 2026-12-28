@@ -45,6 +45,9 @@ function AttachLine({ session }: { session: string }) {
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
+/** The longest reason the server takes for sending a draft back. */
+const MAX_REASON = 4_000;
+
 /** The dialogs behind each kind of button. */
 export const specs = {
   peek: (session: string): ActionSpec => ({
@@ -126,6 +129,15 @@ export const specs = {
     text: "The runner does not claim it until its status is ready again.",
     build: () => ({ kind: "ticket-status", issue, status: "held" }),
     runLabel: "Put on hold",
+  }),
+  draftReturn: (id: string, revision: number, hash: string): ActionSpec => ({
+    title: `Send revision ${revision} back?`,
+    text: "The draft goes back to its author with your reason, and is not in review any more.",
+    fields: [{ name: "reason", label: `Reason, at most ${MAX_REASON.toLocaleString("en-US")} characters`, type: "textarea" }],
+    // Sent as typed: only whether it is blank is asked of the trimmed text.
+    build: (v) => (typeof v.reason === "string" && text(v.reason) !== "" && v.reason.length <= MAX_REASON ? { kind: "draft-return", id, revision, hash, reason: v.reason } : undefined),
+    runLabel: "Send back",
+    keepsFields: true,
   }),
   setStatus: (issue: string, current?: string): ActionSpec => ({
     title: `Set the status of ${issue}`,
