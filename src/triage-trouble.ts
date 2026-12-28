@@ -122,7 +122,11 @@ export interface TriageTroubleDeps {
   readonly dryRun?: boolean | undefined;
 }
 
-/** The record during one clerk run. Its methods never throw. */
+/**
+ * The record during one clerk run. Its methods never throw. The order: the
+ * reads of every pull request, then `mark`, then `told` or `untell` when it
+ * gave notices, and `raise` last, since the items depend on what was told.
+ */
 export class TriageTrouble {
   /** The entries as the file holds them. */
   private stored: string;
@@ -132,7 +136,7 @@ export class TriageTrouble {
   private readonly now: number;
   /** What this run's own full reads found standing, by the entry's key, with the id of the request for changes. */
   private readonly seen = new Map<string, { readonly causes: readonly Cause[]; readonly review: string | undefined }>();
-  /** The entries from before `mark`. */
+  /** The entries from before `mark`, until `told` or `untell` settles its notices. */
   private unmarked: Entry[] | undefined;
 
   private constructor(
@@ -210,14 +214,17 @@ export class TriageTrouble {
       notices.push({ change: entry.change, line: `${troubleLine(entry.change, entry.head, causes)} (notice ${count} of ${MAX_NOTICES})` });
     }
     if (notices.length === 0) return [];
+    if (!(await this.save())) {
+      this.entries = before;
+      return undefined;
+    }
     this.unmarked = before;
-    if (await this.save()) return notices;
-    this.entries = before;
-    return undefined;
+    return notices;
   }
 
   /** The notice went out, so whatever kept a session from starting is over. */
   told(): void {
+    this.unmarked = undefined;
     for (const entry of this.entries) if (entry.noStart !== undefined) this.change(entry, () => delete entry.noStart);
   }
 
@@ -228,6 +235,7 @@ export class TriageTrouble {
    */
   async untell(why?: NoStart): Promise<boolean> {
     this.entries = this.unmarked ?? this.entries;
+    this.unmarked = undefined;
     if (why !== undefined) for (const entry of this.entries) if (entry.untold !== undefined) this.change(entry, () => (entry.noStart = why));
     return this.save();
   }

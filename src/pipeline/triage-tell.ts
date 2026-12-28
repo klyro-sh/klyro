@@ -46,7 +46,10 @@ export async function tellTriage(deps: TriageTellDeps, run: { readonly trouble: 
       if (deps.dryRun !== true) await deps.sessions.send(TRIAGE_SESSION, message(notices), { emptyBox: true });
       act(`tell ${TRIAGE_SESSION} what stands against ${names}`);
     } else {
-      if (deps.startTriage === undefined) throw new Error("this clerk cannot start a triage session");
+      if (deps.startTriage === undefined) {
+        await failed("this clerk cannot start a triage session");
+        return false;
+      }
       const answer = await deps.startTriage(prompt(notices), notices.length, note);
       if (answer !== "started") {
         await failed(answer === "off" ? "selfImprovement.enabled is off" : "the stop rule paused the triage; `klyro triage --resume` starts it again", answer);
