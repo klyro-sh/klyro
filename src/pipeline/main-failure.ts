@@ -106,9 +106,9 @@ export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRu
     const read: Array<{ readonly ref: TicketRef; readonly due: boolean }> = [];
     for (const ref of failures) {
       // The decisions are on this machine, so GitHub is asked only when none names the issue.
-      const inHands = asked.some((ticket) => sameTicket(ticket, ref)) || (await isInHands(deps, tracks, run.viewer, ref));
-      if (inHands === "closed") continue;
-      read.push({ ref, due: !inHands && !hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) });
+      const standing = asked.some((ticket) => sameTicket(ticket, ref)) ? "in-hands" : await standingOf(deps, tracks, run.viewer, ref);
+      if (standing === "closed") continue;
+      read.push({ ref, due: standing === "free" && !hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) });
     }
     return await new MainFailures(deps, run, record, triageIsLive(views)).settle(read);
   } catch (error) {
@@ -117,17 +117,17 @@ export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRu
   }
 }
 
-/** Whether one of these tracks or a pull request of the owner has the issue. Throws when one of them cannot be read. */
-async function isInHands(deps: MainFailureDeps, tracks: Awaited<ReturnType<MainFailureDeps["registry"]["list"]>>, viewer: string, ref: TicketRef): Promise<boolean | "closed"> {
+/** Whether the issue is closed, one of these tracks or a pull request of the owner has it, or neither. Throws when one of them cannot be read. */
+async function standingOf(deps: MainFailureDeps, tracks: Awaited<ReturnType<MainFailureDeps["registry"]["list"]>>, viewer: string, ref: TicketRef): Promise<"closed" | "in-hands" | "free"> {
   const { ticket, parent } = await deps.tracks.readTicket(ref);
   if (ticket.closed) return "closed";
   if (parent !== undefined) {
     const track = tracks.find((entry) => sameTicket(entry.ref, parent));
-    if (track !== undefined && !track.switches.paused && !(await deps.tracks.readTicket(parent)).ticket.closed) return true;
+    if (track !== undefined && !track.switches.paused && !(await deps.tracks.readTicket(parent)).ticket.closed) return "in-hands";
   }
   const pulls = await deps.pulls.linked(ref);
   // A draft may be what an ended session left; anyone can open a pull request that says it closes the issue.
-  return pulls.some((pull) => pull.state === "open" && !pull.draft && pull.author.toLowerCase() === viewer.toLowerCase());
+  return pulls.some((pull) => pull.state === "open" && !pull.draft && pull.author.toLowerCase() === viewer.toLowerCase()) ? "in-hands" : "free";
 }
 
 /** Whether the session that got the last notice is there and not at rest. */
