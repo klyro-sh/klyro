@@ -32,7 +32,7 @@ const TRIAGE_CONTEXTS = ["klyro/security", "klyro/review"] as const;
  * Files whose change always asks for a triage pull request, in any repo and
  * whatever `gates.sensitiveExcept` says: the code that decides these merges, so
  * that a change to it never merges itself, and code that guards the owner's
- * secrets, network and machine. A file on neither this list nor the sensitive
+ * machine, secrets and devices: auto update would run it unseen. A file on neither this list nor the sensitive
  * one merges without asking. They come on top of the sensitive
  * files, and only while `selfImprovement.autoMerge` is on, since every pull
  * request asks while it is off.
@@ -63,7 +63,9 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/web/remote.ts",
   "src/web/signing-keys.ts",
   "src/web/shared-admin.ts",
-  // Code that guards secrets, the network and the machine, or acts with the owner's rights: auto update would run it unseen.
+  "src/web/admin.ts",
+  "src/web/api.ts",
+  "src/web/actions.ts",
   "src/secret-store/**",
   "src/egress/**",
   "src/remote/**",
@@ -71,9 +73,17 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/janitor/**",
   "src/install.ts",
   "src/sessions/service.ts",
-  "src/web/admin.ts",
-  "src/web/api.ts",
-  "src/web/actions.ts",
+  "src/web/signin.ts",
+  "src/web/oauth.ts",
+  "src/web/mcp.ts",
+  "src/web/terminal.ts",
+  "src/mcp/**",
+  "src/environments/**",
+  "src/platform/**",
+  "src/sessions/credential-files.ts",
+  "src/sessions/safe-read.ts",
+  "src/linear/key.ts",
+  "src/autoupdate.ts",
 ];
 
 export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo" | "triageAutoMerge">;

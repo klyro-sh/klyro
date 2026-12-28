@@ -705,7 +705,57 @@ describe("with selfImprovement.autoMerge on", () => {
     untouched(w);
   });
 
-  it("the list of files that always ask names only files that are there", async () => {
+  it("the list of files that always ask is exactly this one, and each entry names a file that is there", async () => {
+    expect([...TRIAGE_ALWAYS_ASK].sort()).toEqual(
+      [
+        "src/pipeline/**",
+        "src/decisions/**",
+        "src/codehost/**",
+        "src/github/**",
+        "src/identity/**",
+        "src/crypto/**",
+        "src/quality/**",
+        "src/tracker/**",
+        "src/tracks/**",
+        "src/commands/checks.ts",
+        "src/commands/decisions.ts",
+        "src/gates.ts",
+        "src/config.ts",
+        "src/settings.ts",
+        "src/owner-only.ts",
+        "src/cli.ts",
+        "src/context.ts",
+        "src/sessions/triage-change.ts",
+        "src/plugin/**",
+        "plugin/agents/**",
+        "plugin/skills/triage/**",
+        "src/web/server.ts",
+        "src/web/remote.ts",
+        "src/web/signing-keys.ts",
+        "src/web/shared-admin.ts",
+        "src/web/admin.ts",
+        "src/web/api.ts",
+        "src/web/actions.ts",
+        "src/secret-store/**",
+        "src/egress/**",
+        "src/remote/**",
+        "src/key-relay/**",
+        "src/janitor/**",
+        "src/install.ts",
+        "src/sessions/service.ts",
+        "src/web/signin.ts",
+        "src/web/oauth.ts",
+        "src/web/mcp.ts",
+        "src/web/terminal.ts",
+        "src/mcp/**",
+        "src/environments/**",
+        "src/platform/**",
+        "src/sessions/credential-files.ts",
+        "src/sessions/safe-read.ts",
+        "src/linear/key.ts",
+        "src/autoupdate.ts",
+      ].sort(),
+    );
     const root = join(import.meta.dirname, "..");
     const gone: string[] = [];
     for (const path of TRIAGE_ALWAYS_ASK) {
