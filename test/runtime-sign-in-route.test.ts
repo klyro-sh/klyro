@@ -17,7 +17,7 @@ import { SIGN_IN_WAIT_MS } from "../src/web/runtime-sign-ins.js";
 import type { SignInPage } from "../src/web/signin.js";
 import type { WebViews } from "../src/web/views.js";
 import { FakeClock, tempPaths } from "./helpers.js";
-import { FakeSignInTmux, ManualTimers, settle, tick } from "./sign-in-rig.js";
+import { FakeSignInTmux, ManualTimers, settle, until } from "./sign-in-rig.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const ORIGIN = "http://localhost:6767";
@@ -96,7 +96,7 @@ async function world({ passkey = true, env = {}, missing = "", begin = true }: {
     const taken = signIns.take(run) ?? expect.fail("no such run");
     const screen = taken({ cols: 90, rows: 30 }, { output: () => true, ended: (code) => void told.push({ ended: code }), failed: (error) => void told.push({ error }) });
     // Making the plan's folder is real work on the disk.
-    while (tmux.of("new-session").length === before) await tick();
+    await until(() => tmux.of("new-session").length > before);
     await settle();
     return { screen, told };
   };

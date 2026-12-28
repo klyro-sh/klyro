@@ -10,6 +10,11 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 30; i++) await tick();
 }
 
+/** Waits for what real work on the disk or a socket brings, which takes as long as the machine needs. */
+export async function until(holds: () => boolean): Promise<void> {
+  while (!holds()) await tick();
+}
+
 export class ManualTimers {
   private readonly pending: Array<{ readonly ms: number; readonly fn: () => void }> = [];
   readonly after: After = (ms, fn) => {

@@ -6,7 +6,7 @@ import { GITHUB_TOKEN_VARIABLES } from "../src/secrets.js";
 import { LAST_OUTPUT_MS, SIGN_IN_ERRORS, SIGN_IN_LIMIT_MS, SIGN_IN_POLL_MS, SignInTmux } from "../src/sessions/sign-in-terminal.js";
 import { ATTACH_TIMEOUT_MS } from "../src/sessions/tmux-control.js";
 import { tempDir } from "./helpers.js";
-import { FakeSignInTmux, ManualTimers, settle } from "./sign-in-rig.js";
+import { FakeSignInTmux, ManualTimers, settle, until } from "./sign-in-rig.js";
 
 const NAME = "sign-in-0123456789abcdef";
 const SIZE = { cols: 90, rows: 30 };
@@ -47,7 +47,7 @@ describe("starting a sign-in in tmux", () => {
     const { tmux, open } = rig({ PATH: "/bin" });
     const folder = join(await tempDir(), "codex-home");
     const { told } = open({ ...OWN, args: ["login", "--x y"], env: { CODEX_HOME: folder }, folder });
-    await settle();
+    await until(() => told.length > 0);
     const server = ["-L", "klyro-sign-in", "-f", "/dev/null"];
     expect(tmux.calls.map((call) => call.args)).toEqual([
       [...server, "set-option", "-g", "-w", "remain-on-exit", "on", ";", "new-session", "-d", "-s", NAME, "-c", "/home/owner", "-x", "90", "-y", "30", "-e", `CODEX_HOME=${folder}`, "--", "cx-cli", "login", "--x y"],
@@ -63,9 +63,9 @@ describe("starting a sign-in in tmux", () => {
       const { tmux, timers, server, open } = rig({ PATH: "/bin", ...dropped, ...own });
       const folder = join(await tempDir(), "codex-home");
       await server.clear();
-      const { screen } = open({ ...OWN, env: { CODEX_HOME: folder }, folder });
-      open(OWN, "sign-in-fedcba9876543210");
-      await settle();
+      const { screen, told } = open({ ...OWN, env: { CODEX_HOME: folder }, folder });
+      const other = open(OWN, "sign-in-fedcba9876543210");
+      await until(() => told.length > 0 && other.told.length > 0);
       await timers.fire(SIGN_IN_POLL_MS);
       screen.end();
       await screen.done;
@@ -324,8 +324,8 @@ it("writes nothing it is shown or sent to a file", async () => {
   const state = await tempDir();
   await mkdir(join(state, "logs"));
   const { tmux, open } = rig();
-  const { screen } = open({ ...OWN, folder: join(state, "codex-home") });
-  await settle();
+  const { screen, told } = open({ ...OWN, folder: join(state, "codex-home") });
+  await until(() => told.length > 0);
   tmux.clients[0]?.output("PRINTED-MARKER");
   screen.input(Buffer.from("TYPED-MARKER"));
   screen.end();

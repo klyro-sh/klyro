@@ -16,7 +16,7 @@ import { HELLO_TIMEOUT_MS, SessionTerminals } from "../src/web/terminal.js";
 import type { SignInPlan } from "../src/runtimes/sign-in.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { watched } from "./serve-inbox.js";
-import { FakeSignInTmux, ManualTimers, settle, tick } from "./sign-in-rig.js";
+import { FakeSignInTmux, ManualTimers, settle, until } from "./sign-in-rig.js";
 
 /** The terminal of a runtime's sign-in over a real WebSocket. The tmux and its control client are made up. */
 
@@ -50,10 +50,6 @@ function connect(port: number, run: string, headers: Record<string, string>): Pr
     ws.on("error", reject);
     ws.on("open", () => resolve({ ws, texts, shown, closed }));
   });
-}
-
-async function until(holds: () => boolean): Promise<void> {
-  while (!holds()) await tick();
 }
 
 /** The localhost server with sign-ins to runtimes; with `signIn`, the token "good" signs in. */
