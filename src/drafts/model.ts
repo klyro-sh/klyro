@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { canonicalJson, digestOf } from "../decisions/model.js";
 import { isRepoName, UUID } from "../patterns.js";
-import { formatTicketRef, parseTicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, TRACKER_IDS } from "../refs.js";
 import { LINE_END } from "../text.js";
+import { traitsFor } from "../tracker/traits.js";
 
 /**
  * A track that does not exist yet (SPEC "Track Authoring", "The draft"): its
@@ -214,16 +215,18 @@ export const openedIssueSchema = z.strictObject({
   url: z.string().max(2_000).refine((url) => /^https:\/\/\S+$/.test(url) && URL.canParse(url), "must be an https link"),
 });
 
-const account = line(200);
-/** Where a draft is published, and as whom. `owner` is what the tracker's `owner()` gives. */
-export const publishTargetSchema = z.discriminatedUnion(
-  "tracker",
-  [
-    z.strictObject({ tracker: z.literal("github"), owner: account, repository }),
-    z.strictObject({ tracker: z.literal("linear"), owner: account, team: z.string().regex(UUID, "must be a UUID"), repository }),
-  ],
-  "must be github or linear",
-);
+/** Where a draft is published, and as whom. */
+export const publishTargetSchema = z
+  .strictObject({
+    tracker: z.enum(TRACKER_IDS),
+    /** Who is signed in there, as the tracker's `owner()` gives it. */
+    owner: line(200),
+    /** The team's id, on a tracker that has teams. */
+    team: z.string().regex(UUID, "must be a UUID").exactOptional(),
+    /** The parent's repository, in the draft's own spelling. */
+    repository,
+  })
+  .refine(({ tracker, team }) => (team !== undefined) === traitsFor(tracker).hasTeams, { path: ["team"], message: "is needed on a tracker that has teams, and only there" });
 export type PublishTarget = z.infer<typeof publishTargetSchema>;
 
 const publishStepSchema = z
