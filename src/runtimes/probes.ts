@@ -5,7 +5,7 @@ import type { KlyroConfig } from "../config.js";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import type { KlyroPaths } from "../paths.js";
-import { resolveRuntime, type RuntimeProbe } from "./index.js";
+import { type KnownRuntime, resolveRuntime, type RuntimeProbe } from "./index.js";
 
 /** What a probe needs of its caller: `klyro doctor` and the status in src/runtimes/status.ts share one cache. */
 export interface ProbeDeps {
@@ -54,15 +54,16 @@ export async function probeRuntimes(deps: ProbeDeps, config: KlyroConfig, ids: r
     })
     .catch(() => ({}));
   /** The kept entry for `id` when it is an `ok` probe of `command` under 10 minutes old. */
-  const freshEntry = (id: string, command: string): z.infer<typeof KeptProbe> | undefined => {
-    if (force) return undefined;
+  const freshEntry = (id: string, { command, signInArgs }: Pick<KnownRuntime, "command" | "signInArgs">): z.infer<typeof KeptProbe> | undefined => {
+    // `probeOk` keeps no probe of a runtime without a sign-in, so an entry here is from before the config changed what this id is.
+    if (force || signInArgs === null) return undefined;
     const entry = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
     return entry.success && entry.data.command === command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe) ? entry.data : undefined;
   };
   const settled = await Promise.allSettled(
     ids.map(async (id): Promise<RuntimeProbe> => {
       const runtime = resolveRuntime(config, id, { request: deps.localFetch });
-      const entry = freshEntry(id, runtime.command);
+      const entry = freshEntry(id, runtime);
       if (entry !== undefined) return entry.probe;
       const { installed, version, requirement, versionOk, signedIn, problem, note } = await runtime.probe(deps.run);
       return { installed, version, requirement, versionOk, signedIn, ...(problem !== undefined ? { problem } : {}), ...(note !== undefined ? { note } : {}) };
@@ -77,9 +78,9 @@ export async function probeRuntimes(deps: ProbeDeps, config: KlyroConfig, ids: r
   const next: Record<string, unknown> = Object.fromEntries(Object.entries(kept).filter(([id, value]) => !results.has(id) && unexpired(value)));
   for (const [id, result] of results) {
     if (result.status !== "fulfilled" || !probeOk(result.value)) continue;
-    const command = resolveRuntime(config, id).command;
+    const runtime = resolveRuntime(config, id);
     // A probe served from the cache keeps its first time, so it still expires 10 minutes after it ran.
-    next[id] = freshEntry(id, command) ?? { at: now, command, probe: result.value };
+    next[id] = freshEntry(id, runtime) ?? { at: now, command: runtime.command, probe: result.value };
   }
   try {
     await ensurePrivateDir(deps.paths.cacheDir);

@@ -156,7 +156,14 @@ export interface Tracker {
   readResult(ref: TicketRef): Promise<ResultComment | undefined>;
   /** Opens a new ticket on the track. Callers name it by its ref only, so no link is returned. */
   createTicket(track: TicketRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<TicketRef>;
-  /** Opens a new ticket on no track; `klyro finding promote` prints and records its link, so it is returned. */
+  /**
+   * Opens a ticket with the status new, on no track; `klyro finding promote`
+   * prints and records its link, so it is returned. A missing mark is created,
+   * or the state read, first, and that step's failure is the tracker's own
+   * error, with nothing opened. The ticket is opened in one request, sent and
+   * settled as `createFollowUp` does: a TicketWriteUnconfirmedError when the
+   * tracker does not say whether it was opened.
+   */
   createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
   /**
    * Opens a ticket on no track and without any mark of Klyro's but the triage's

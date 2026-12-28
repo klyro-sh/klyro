@@ -53,6 +53,8 @@ async function world() {
   const teamLabels = [marks.track];
   const createdLabels: string[] = [];
   const updates: unknown[] = [];
+  /** The inputs of the issues Klyro created. */
+  const creations: unknown[] = [];
   let tick = 0;
   const time = () => new Date(Date.UTC(2026, 2, 1, 0, 0, ++tick)).toISOString();
   function seed(key: string, data: SeedTicket = {}) {
@@ -106,6 +108,7 @@ async function world() {
         return ok({ issueLabelCreate: { success: true, issueLabel: { id: input.name } } });
       case operations.states.query: return ok({ team: { states: { nodes: ["Backlog", "Todo", "In Progress", "In Review", "Done"].map(named) } } });
       case operations.createIssue.query: {
+        creations.push(input);
         const ref = seed("Zed/App#" + (issues.size + 1), { title: input.title, body: input.description });
         const created = issues.get(ticketShortId(ref))!;
         if (input.parentId) created.parent = { identifier: input.parentId };
@@ -155,7 +158,7 @@ async function world() {
   };
   return {
     sending, request, comments,
-    tracker: new LinearTracker(setup, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages, shownName, instead, relations, relate,
+    tracker: new LinearTracker(setup, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, creations, sent, pages, shownName, instead, relations, relate,
     commentAs(ref: TicketRef, login: string, body: string) {
       return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
     },
@@ -347,6 +350,50 @@ describe("createTrack on Linear", () => {
     w.teamLabels.length = 0;
     w.instead.set(query, () => new Response("", { status: 500 }));
     await expect(w.tracker.createTrack(REPO, "t", "b")).rejects.toMatchObject({ name: "LinearHttpError", status: 500 });
+    expect(creations(w)).toBe(0);
+  });
+});
+
+describe("createUnlinked on Linear", () => {
+  const REPO = { owner: "Zed", repo: "App" };
+  const creations = (w: Awaited<ReturnType<typeof world>>) => w.sent.filter((query) => query === operations.createIssue.query).length;
+
+  it("refuses a repository other than the mapped one, and sends nothing", async () => {
+    const w = await world();
+    await expect(w.tracker.createUnlinked({ owner: "zed", repo: "other" }, "t", "b")).rejects.toThrow("belong to zed/app");
+    expect(w.sent).toEqual([]);
+  });
+
+  it("names the state for new in its one create request", async () => {
+    const w = await world();
+    await w.tracker.createUnlinked(REPO, "t", "b");
+    expect(w.creations).toEqual([{ teamId: mapping.team, title: "t", description: "b", stateId: marks.status("new") }]);
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 500", () => new Response("", { status: 500 })],
+    ["an answer that is cut short", () => new Response('{"data":{"issueCr')],
+    ["a lost connection", () => {
+      throw new TypeError("fetch failed");
+    }],
+  ])("sends its create request once on %s, and says the write is unconfirmed", async (_, answer) => {
+    const w = await world();
+    w.instead.set(operations.createIssue.query, answer);
+    await expect(w.tracker.createUnlinked(REPO, "t", "b")).rejects.toBeInstanceOf(TicketWriteUnconfirmedError);
+    expect(creations(w)).toBe(1);
+  });
+
+  it("gives Linear's own error for a refusal", async () => {
+    const w = await world();
+    w.instead.set(operations.createIssue.query, () => new Response("", { status: 403 }));
+    await expect(w.tracker.createUnlinked(REPO, "t", "b")).rejects.toMatchObject({ name: "LinearHttpError", status: 403 });
+    expect(creations(w)).toBe(1);
+  });
+
+  it("gives Linear's own error for a failed read of the states, and creates no issue", async () => {
+    const w = await world();
+    w.instead.set(operations.states.query, () => new Response("", { status: 500 }));
+    await expect(w.tracker.createUnlinked(REPO, "t", "b")).rejects.toMatchObject({ name: "LinearHttpError", status: 500 });
     expect(creations(w)).toBe(0);
   });
 });

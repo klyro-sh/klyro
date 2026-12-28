@@ -524,8 +524,8 @@ export async function listOpenIssuesBy(client: GitHubClient, repo: { owner: stri
 /** Opens an issue as a new ticket (`klyro:new`), without linking it to a track. */
 export async function createNewIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
   await ensureKlyroLabels(client, repo.owner, repo.repo);
-  const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
-  return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: data.number }), url: data.html_url };
+  const { ref, url } = await createIssueOnce(client, { ...repo, title, body, labels: [statusLabel("new")] });
+  return { ref, url };
 }
 
 /**

@@ -684,6 +684,7 @@ describe("klyro update --scheduled and --auto", () => {
     const error = await runUpdate({
       root,
       run: runProcess,
+      stateDir: await tempDir(),
       channel: "branch",
       out: () => {},
       build: async (dir) => {
@@ -700,6 +701,7 @@ describe("klyro update --scheduled and --auto", () => {
     const notStarting = await runUpdate({
       root: (await behindClone()).root,
       run: runProcess,
+      stateDir: await tempDir(),
       channel: "branch",
       out: () => {},
       build: async (dir) => {

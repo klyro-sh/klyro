@@ -318,6 +318,9 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/overlaps.json`)),
     // The triage's pull requests are recorded only through `klyro triage follow`, which checks each one.
     ...states.map((d) => edit(`${d}/triage-changes.json`)),
+    // What the clerk keeps about them, for the Board and for its own items, changes only through a clerk run.
+    ...states.map((d) => edit(`${d}/triage-standing.json`)),
+    ...states.map((d) => edit(`${d}/triage-trouble.json`)),
     // What the triage was told of a failure on `main` changes only through a clerk run.
     ...states.map((d) => edit(`${d}/main-failures.json`)),
     // The runner's waits change only through a runner run.

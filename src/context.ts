@@ -71,6 +71,8 @@ import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { readTriageChanges } from "./sessions/triage-change.js";
+import { readTriageStandings } from "./triage-standing.js";
 import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
@@ -298,6 +300,7 @@ export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">
     passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
     clock,
     run: deps.run,
+    stateDir: deps.paths.stateDir,
     providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
   });
 }
@@ -408,6 +411,8 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return pulls;
     },
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
+    triagePulls: async () => (await readTriageChanges(deps.paths.stateDir)).map((r) => r.change),
+    triageStandings: () => readTriageStandings(deps.paths.stateDir),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
@@ -568,7 +573,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch }), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });

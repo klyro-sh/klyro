@@ -104,8 +104,8 @@ async function probeProfile(command: string, run: Runner, env: Env): Promise<boo
  */
 const TEMP_FOLDERS = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
 
-/** A helper's environment: Codex signs in with what `codex login` saved, and no variable moves it to another account or host. */
-export function helperEnvironment<Value extends string | undefined>(env: Readonly<Record<string, Value>>): Record<string, Value> {
+/** `env` without the variables that move Codex to another home, account or host, for every run of a helper and any run on a local model. */
+export function withoutCodexVariables<Value extends string | undefined>(env: Readonly<Record<string, Value>>): Record<string, Value> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("CODEX_") && !name.startsWith("OPENAI_")));
 }
 

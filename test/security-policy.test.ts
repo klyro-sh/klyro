@@ -158,9 +158,9 @@ const withCodexHome = (text: string): string =>
 const IDENTITY_RULES = / {6}"(Read|Edit)\(\/\/[^"]*\/identity\/\*\*\)",\n/g;
 const withDrafts = (text: string): string => text.replace(IDENTITY_RULES, (rule) => rule + rule.replace("/identity/**", "/drafts/**"));
 
-/** The deny rules of the triage's pull requests and of the failures on `main`, added since that commit after the accepted overlaps' rules, by each name of the state folder. */
+/** The deny rules of the triage's pull requests and of the clerk's two records about them, and of the failures on `main`, added since that commit after the accepted overlaps' rules, by each name of the state folder. */
 const OVERLAP_RULES = /(?: {6}"Edit\(\/\/[^"]*\/overlaps\.json\)",\n)+/;
-const withTriageChanges = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + rules.replaceAll("/overlaps.json", "/triage-changes.json") + rules.replaceAll("/overlaps.json", "/main-failures.json"));
+const withTriageChanges = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + ["changes", "standing", "trouble"].map((name) => rules.replaceAll("/overlaps.json", `/triage-${name}.json`)).join("") + rules.replaceAll("/overlaps.json", "/main-failures.json"));
 
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {

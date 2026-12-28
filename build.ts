@@ -1398,7 +1398,9 @@ class KlyroBuild extends Build {
     .executes(async () => {
       const { checkReleaseTag } = (await import("./dist/release" + ".js")) as typeof import("./src/release.js");
       const { runProcess } = (await import("./dist/exec" + ".js")) as typeof import("./src/exec.js");
-      await releaseCheck((name) => EnvTasks.get(name), (tag) => checkReleaseTag({ root: process.cwd(), run: runProcess, env: process.env }, tag));
+      const { resolvePaths } = (await import("./dist/paths" + ".js")) as typeof import("./src/paths.js");
+      const { stateDir } = resolvePaths();
+      await releaseCheck((name) => EnvTasks.get(name), (tag) => checkReleaseTag({ root: process.cwd(), run: runProcess, stateDir, env: process.env }, tag));
     });
 
   /** The files a release carries. Run it twice on one clean commit to compare two builds. */
