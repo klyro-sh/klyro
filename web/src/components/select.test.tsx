@@ -206,6 +206,17 @@ describe("the open list", () => {
     expect([active(), list().scrollTop]).toEqual(["a", 120]);
     press("ArrowDown");
     expect([active(), list().scrollTop]).toEqual(["b1", 60]);
+    // A key that stays on the active option brings it back too, and leaves nothing for the next pointer move to do.
+    for (const [key, there, top] of [["End", "g", 120], ["ArrowDown", "g", 120], ["Home", "a", 30], ["ArrowUp", "a", 30]] as const) {
+      press(key);
+      list().scrollTop = 75;
+      press(key);
+      expect([key, active(), list().scrollTop]).toEqual([key, there, top]);
+      list().scrollTop = 75;
+      fireEvent.pointerMove(option("b2"));
+      expect([key, active(), list().scrollTop]).toEqual([key, "b2", 75]);
+      press(key === "ArrowDown" ? "End" : key === "ArrowUp" ? "Home" : key);
+    }
   });
 
   it("works where the browser has no popover", () => {

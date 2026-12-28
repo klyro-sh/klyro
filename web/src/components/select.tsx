@@ -102,8 +102,8 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
   const list = useRef<HTMLUListElement>(null);
   // Whether the list was open when the field was pressed: a light dismiss from that same press must not reopen it.
   const openAtPress = useRef<boolean | undefined>(undefined);
-  /** The active option must come into sight: after opening and after a key, never after a pointer move. */
-  const reveal = useRef(false);
+  /** Counts the keys that go to an option: each brings the active one into sight, also one that stays on it. */
+  const [moves, setMoves] = useState(0);
   const typed = useRef("");
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -122,12 +122,10 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
     typed.current = "";
   };
   const goTo = (option: SelectOption | undefined) => {
-    if (option === undefined) return;
-    reveal.current = true;
-    setActive(option.value);
+    if (option !== undefined) setActive(option.value);
+    setMoves((n) => n + 1);
   };
   const openOn = (option: SelectOption | undefined) => {
-    reveal.current = true;
     setActive(option?.value);
     setOpen(true);
     // Safari does not focus a button that is clicked.
@@ -187,16 +185,18 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
     );
     panel.style.setProperty("top", `${place.top}px`);
     panel.style.setProperty("left", `${place.left}px`);
+  });
 
-    if (!reveal.current) return;
-    reveal.current = false;
-    const option = panel.children[activeIndex]?.getBoundingClientRect();
-    if (option === undefined) return;
+  // After the list has its place: on opening and on a key, never on a pointer move.
+  useLayoutEffect(() => {
+    const panel = list.current;
+    const option = panel?.children[activeIndex]?.getBoundingClientRect();
+    if (!open || panel === null || option === undefined) return;
     // Not scrollIntoView, which may move the page too, and that closes the list.
     const top = panel.getBoundingClientRect().top + panel.clientTop;
     if (option.top < top) panel.scrollTop -= top - option.top;
     else if (option.bottom > top + panel.clientHeight) panel.scrollTop += option.bottom - top - panel.clientHeight;
-  });
+  }, [open, moves]);
 
   const type = (character: string) => {
     clearTimeout(typing.current);
