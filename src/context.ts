@@ -278,12 +278,13 @@ export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): En
 }
 
 /** What the localhost page reads of the environments and changes in them. */
-export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, machine?: StoreMachine): EnvironmentsService {
+export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, options: { machine?: StoreMachine; log?: (line: string) => void } = {}): EnvironmentsService {
   return new EnvironmentsService({
     store: environmentStore(deps),
-    secrets: secretStore(deps, machine),
+    secrets: secretStore(deps, options.machine),
     passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
     clock: deps.clock ?? systemClock,
+    log: options.log,
   });
 }
 

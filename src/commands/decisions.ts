@@ -287,7 +287,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
       // One for both listeners.
       const activity = activityLog(deps);
-      const running = await startInboxServer({ activity, inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, environments: environmentsService(deps), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      const running = await startInboxServer({ activity, inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.

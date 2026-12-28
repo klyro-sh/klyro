@@ -85,6 +85,8 @@ export interface EnvironmentsServiceDeps {
   readonly secrets: Pick<SecretStore, "list">;
   readonly passkeys: PasskeyStore;
   readonly clock: Clock;
+  /** Klyro's log. */
+  readonly log?: ((line: string) => void) | undefined;
 }
 
 /** The change was made, but the environments could not be read for the answer. No refusal: one says that nothing was changed. */
@@ -145,7 +147,7 @@ export class EnvironmentsService {
 
   async view(): Promise<EnvironmentsView> {
     const { version, environments, bindings } = await this.deps.store.snapshot();
-    const [passkey, stored] = await Promise.all([this.passkey(), this.deps.secrets.list().catch(() => undefined)]);
+    const [passkey, stored] = await Promise.all([this.passkey(), this.stored()]);
     return {
       version,
       passkey,
@@ -153,6 +155,16 @@ export class EnvironmentsService {
       bindings: bindings.map(standing<BindingView>),
       ...(stored !== undefined ? { stored } : {}),
     };
+  }
+
+  /** The names the secret store has, or `undefined` when it cannot be listed, which only Klyro's log says. */
+  private async stored(): Promise<string[] | undefined> {
+    try {
+      return await this.deps.secrets.list();
+    } catch (error) {
+      this.deps.log?.(`The environments are shown without the stored secrets' names, which cannot be listed: ${reasonOf(error)}. Run \`klyro secret list\` in a terminal to see why.`);
+      return undefined;
+    }
   }
 
   /** The passkey options for one change, for a page that read the file's `version`. Everything answered comes from one read of the file. */

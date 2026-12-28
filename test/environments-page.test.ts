@@ -40,7 +40,7 @@ async function world(options: { passkey?: boolean } = {}) {
   const signer = new Signer({ passkeys, clock, origin: ORIGIN });
   const page = { origin: ORIGIN, onHost: () => true, peer: () => undefined, kind: "local-browser", passkey: async () => undefined, recovery: "" } as SignInPage;
   const said: string[] = [];
-  const environments = environmentsService(deps, { platform: "darwin", home: paths.stateDir, tempRoots: [] });
+  const environments = environmentsService(deps, { machine: { platform: "darwin", home: paths.stateDir, tempRoots: [] }, log: (line) => void said.push(line) });
   const handling = {
     signer, passkeys, clock, page, port: 6767, environments, identity: identityStore(deps),
     signInConfig: { signInOn: async () => false }, activity: activityLog(deps), log: (line: string) => void said.push(line),
@@ -425,16 +425,19 @@ describe("GET /environments", () => {
     expect(Object.fromEntries(view.bindings.map(({ target, why, counts }) => [target, why ?? counts]))).toEqual({ "acme/app#1": true, "acme/app#8": true, "acme/app#9": "no environment is named other", "acme/app": true });
   });
 
-  it("answers without `stored` when the secret store cannot be listed, and never with a value", async () => {
+  it("answers without `stored` when the secret store cannot be listed, logs why, and never says a value", async () => {
     const w = await bound();
     const store = join(w.paths.configDir, "secrets.sops.json");
     const enc = `ENC[${MARKER}]`;
     await writeFile(store, JSON.stringify({ values: { openai: enc }, sops: { age: [{ recipient: `age1${"q".repeat(58)}`, enc: "x" }], lastmodified: "x", mac: enc, version: "3.10.0" } }));
     expect((await w.get()).stored).toEqual(["openai"]);
-    await writeFile(store, "broken");
+    const failed = () => w.said.filter((line) => line.includes("cannot be listed"));
+    expect(failed()).toEqual([]);
+    await writeFile(store, `{"${MARKER}`);
     const view = await w.get();
     expect(view).not.toHaveProperty("stored");
     expect(view.environments[0]?.secrets).toHaveLength(1);
+    expect(failed()).toEqual([expect.stringMatching(/cannot be listed: \w+\. Run `klyro secret list`/)]);
     expect(w.said.join("\n")).not.toContain("MARKER");
   });
 });
