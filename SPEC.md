@@ -953,6 +953,17 @@ How a session's commands get to it:
 - **The token in that file.** It is written only when it holds nothing but letters, digits, `_` and `-`, as `createEgressFile` makes it, and only into a regular file with one link that belongs to the user, opened without following a link and set to mode 0600 first. The lines take the place of those of an older token. Otherwise no token is written, the hook says nothing of it, and the commands have no network, because the proxy answers 407. The token is also in the command line of the session's shells, which a program outside the sandbox that runs as the owner can see, and a sandboxed command of another session cannot.
 - **What gets no network through it:** programs that speak only SOCKS, rsync and FTP, and on macOS git over SSH.
 
+### The key relay
+
+The key relay (`src/key-relay/`) stands between a program in a sandbox of Klyro's and the one AI provider it calls, so that the owner's API key never enters that sandbox. It is built, and **nothing uses it yet**: klyro-sh/klyro#982 will run OpenCode behind it. It is not the egress proxy, which passes a worker's traffic to many hosts and reads nothing inside a tunnel: a relay serves one run, knows one provider and reads every request. It serves Klyro's own calls to a provider and gives no session a secret, so the rules of "Who gets secrets" in [Secrets](#secrets) stay as they are.
+
+- **Where.** It runs in Klyro's own process, outside the sandbox, on a port of 127.0.0.1 or on a Unix socket with mode 0600 in a folder only the owner can enter. The program sends plain HTTP without a key to a base path that holds a token of 256 random bits, made at each start. Without the token every request gets 404.
+- **What it sends.** Only `POST /v1/messages` to `api.anthropic.com`, or `POST /v1/responses` to `api.openai.com`, over HTTPS with the certificate checked, whatever the environment says. It sets every header itself, the key among them, follows no redirect and never tries again.
+- **What it lets through** (`src/key-relay/requests.ts`). A list of what is allowed, at every level of the body: the one model, an output limit, tools that run in the program itself, and text, images and files inside the request. A part that names a URL, a stored file, a container or a remote server is refused, since the provider would fetch it and so carry the reviewed code away. A new field or type of a provider is refused until the list has it. The program gets 400 with the field's path and no value. What goes on is the checked body, written again.
+- **What comes back.** A 2xx answer as it comes, and a failure without the key in it. A 401 or 403 is replaced by a text of the relay's own.
+- **Limits of one run,** which a caller can only lower: 200 requests, 4 at once, 16 MiB for a body and 64 MiB for all, 32,000 output tokens and 10 minutes for a request. It has no limit in money: the owner sets that at the provider.
+- **Its end.** Closing it ends every open request on both sides, removes its socket and forgets the key, which is in memory only. It writes no log, and counts only how many requests it had, refused and saw fail.
+
 ### Injection
 
 The proxy swaps a placeholder for its value only when all of this holds:

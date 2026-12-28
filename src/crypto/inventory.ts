@@ -115,6 +115,7 @@ export const CRYPTO_INVENTORY = [
       "src/identity/common.ts",
       "src/identity/oauth.ts",
       "src/identity/store.ts",
+      "src/key-relay/relay.ts",
       "src/mcp/server.ts",
       "src/memory.ts",
       "src/quality/prove-queue.ts",
@@ -125,11 +126,11 @@ export const CRYPTO_INVENTORY = [
     ],
   },
   {
-    // Constant-time comparison of the hash of an enrollment code, a sign-in token, an OAuth token or the egress proxy's credentials.
+    // Constant-time comparison of the hash of an enrollment code, a sign-in token, an OAuth token or the egress proxy's credentials, and of the key relay's token.
     name: "timingSafeEqual",
     primitive: "other",
     quantumSafe: true,
-    usedIn: ["src/decisions/remote-keys.ts", "src/egress/proxy.ts", "src/identity/common.ts"],
+    usedIn: ["src/decisions/remote-keys.ts", "src/egress/proxy.ts", "src/identity/common.ts", "src/key-relay/relay.ts"],
   },
   {
     // The passkey algorithms Klyro offers and accepts, verified only: an authenticator signs.
