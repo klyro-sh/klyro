@@ -605,6 +605,26 @@ describe("the repository's workflows", () => {
     expect(inputs?.entries.has("ref")).toBe(false);
   });
 
+  it("reads ci.yml's sandboxLinux job: it always runs, and only its last step requires a sandbox", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const job = asMap(asMap(root.entries.get("jobs"))?.entries.get("sandboxLinux"));
+    expect(scalarValue(job?.entries.get("name"))).toBe("Sandbox on Linux");
+    expect(scalarValue(job?.entries.get("runs-on"))).toBe("ubuntu-latest");
+    expect(scalarValue(job?.entries.get("timeout-minutes"))).toBe("10");
+    expect([...(asMap(job?.entries.get("permissions"))?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+    // The whole job: no `if`, no `continue-on-error`, no `env` that every step would get.
+    expect([...(job?.entries.keys() ?? [])]).toEqual(["name", "runs-on", "permissions", "timeout-minutes", "steps"]);
+    const [zuke, ...steps] = stepsOf(job ?? { kind: "map", entries: new Map() });
+    expect(scalarValue(zuke?.entries.get("uses"))?.startsWith("zuke-build/zuke@")).toBe(true);
+    expect([...(zuke?.entries.keys() ?? [])]).toEqual(["name", "uses", "with"]);
+    expect(steps.map((step) => scalarValue(step.entries.get("run"))?.trim())).toEqual([
+      "sudo apt-get update\nsudo apt-get install --yes bubblewrap",
+      "./zuke sandboxLive",
+    ]);
+    expect(steps.map((step) => [...step.entries.keys()])).toEqual([["name", "run"], ["name", "run", "env"]]);
+    expect([...(asMap(steps[1]?.entries.get("env"))?.entries ?? [])]).toEqual([["KLYRO_SANDBOX_LIVE", scalar("required")]]);
+  });
+
   it("has no workflow that consumes a pull request's artifact with privilege", () => {
     for (const file of workflowFiles) {
       const root = readYamlSubset(readFileSync(new URL(file, WORKFLOWS), "utf8"));

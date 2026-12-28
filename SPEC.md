@@ -1909,7 +1909,7 @@ Input from GitHub reaches sessions as text (issues, review comments, dependencie
 
 ### A sandbox Klyro supplies
 
-Claude Code and Codex each bring a sandbox and Klyro only checks it. `src/platform/process-sandbox.ts` starts one program in the system's own sandbox, for a runtime that has none, such as OpenCode. **Nothing uses it yet**, no setting or command reaches it, and it has not been tried on Linux until klyro-sh/klyro#987 is done.
+Claude Code and Codex each bring a sandbox and Klyro only checks it. `src/platform/process-sandbox.ts` starts one program in the system's own sandbox, for a runtime that has none, such as OpenCode. **Nothing uses it yet**, and no setting or command reaches it. CI tries it on Linux on every pull request, on GitHub's Ubuntu runner with its default settings (Ubuntu 26.04 when this was written), and on macOS on `main`. No other Linux system was tried.
 
 - **The policy** names the files and folders the program may read, the folders it may write, the program files it may start, at most one service of Klyro's on 127.0.0.1 it may connect to, and at most one port of its own there. Every other file and network address is refused, and on macOS every other program start, but for the system's own programs and libraries, which it can always read. It bounds nothing else, such as memory or processor time.
 - **Refused before a start:** a path that is not absolute, does not exist or holds a line break; the home folder or one above it; a path that is, holds or lies in a protected path (the list "Session sandbox" describes), by its real name; a program file in a writable folder; and a writable folder with Klyro's program files or its Node. Then nothing starts. There is no run without a sandbox.

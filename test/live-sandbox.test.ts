@@ -17,13 +17,14 @@ describe("the choice for the sandbox's live tests", () => {
 
 describe("the reason of a refusal", () => {
   it("is undefined when the program started", () => {
-    expect(refusalOf("bwrap", { status: 0, stderr: "a warning" })).toBeUndefined();
+    expect(refusalOf("bwrap", { status: 0, signal: null, stderr: "a warning" })).toBeUndefined();
   });
 
   it.each([
-    ["the program's own error", { status: 1, stderr: "bwrap: setting up uid map: Permission denied\n" }, "bwrap: setting up uid map: Permission denied"],
-    ["why it did not start", { status: null, stderr: null, error: new Error("spawnSync bwrap ENOENT") }, "spawnSync bwrap ENOENT"],
-    ["its exit code when it said nothing", { status: 3, stderr: "" }, "exit code 3"],
+    ["the program's own error", { status: 1, signal: null, stderr: "bwrap: setting up uid map: Permission denied\n" }, "bwrap: setting up uid map: Permission denied"],
+    ["why it did not start", { status: null, signal: null, stderr: null, error: new Error("spawnSync bwrap ENOENT") }, "spawnSync bwrap ENOENT"],
+    ["its exit code when it said nothing", { status: 3, signal: null, stderr: "" }, "exit code 3"],
+    ["the signal that ended it", { status: null, signal: "SIGSYS" as const, stderr: "" }, "ended by SIGSYS"],
   ])("holds %s", (_name, tried, said) => {
     expect(refusalOf("bwrap", tried)).toBe(`bwrap cannot start a sandbox here, also without Klyro: ${said}`);
   });
