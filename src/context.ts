@@ -9,7 +9,7 @@ import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
-import { createOutgoingCheck, type OutgoingCheck } from "./secret-store/outgoing.js";
+import { createOutgoingCheck, type StoredSecretCheck } from "./secret-store/outgoing.js";
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
@@ -261,10 +261,10 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
   );
 }
 
-const outgoingChecks = new WeakMap<ContextDeps, OutgoingCheck>();
+const outgoingChecks = new WeakMap<ContextDeps, StoredSecretCheck>();
 
-/** The check of what goes to GitHub and Linear. There is one per `deps`, so that a command decrypts the store once. */
-export function outgoingCheck(deps: ContextDeps): OutgoingCheck {
+/** The check of what goes to GitHub and Linear, of the texts sessions hand in and of a session's screen. There is one per `deps`, so that a command decrypts the store once. */
+export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
   const made = outgoingChecks.get(deps) ?? createOutgoingCheck({ store: secretStore(deps), clock: deps.clock ?? systemClock });
   outgoingChecks.set(deps, made);
   return made;

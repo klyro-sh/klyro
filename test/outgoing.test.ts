@@ -10,7 +10,7 @@ import { KLYRO_LABELS } from "../src/github/labels.js";
 import { operations } from "../src/linear/operations.js";
 import { Refusal } from "../src/refusal.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
-import { SECRET_FORMS } from "../src/secret-store/forms.js";
+import { LEFT_OUT, SECRET_FORMS } from "../src/secret-store/forms.js";
 import { createOutgoingCheck, NotSentError, onlyReads, type OutgoingCheck } from "../src/secret-store/outgoing.js";
 import type { SecretStore } from "../src/secret-store/store.js";
 import { createTrackers } from "../src/tracker/registry.js";
@@ -104,6 +104,46 @@ describe("the check of a payload", () => {
     const s = fakeStore({});
     await s.outgoing.check("GitHub", VALUE);
     expect(s.state).toMatchObject({ lists: 1, reads: 0 });
+  });
+});
+
+describe("the look at a text", () => {
+  it.each(SECRET_FORMS)("gives the name and the form %s", async (form) => {
+    expect(await fakeStore().outgoing.look({ a: [`before ${FORMS[form]} after`] })).toEqual({ found: new Map([["openai", form]]) });
+  });
+
+  it("finds nothing with an empty store, and decrypts nothing", async () => {
+    const s = fakeStore({});
+    expect(await s.outgoing.look(VALUE)).toEqual({ found: new Map() });
+    expect(s.state).toMatchObject({ lists: 1, reads: 0 });
+  });
+
+  it.each(["listError", "readError"] as const)("says why the store could not be read, never in another error's words (%s)", async (part) => {
+    const s = fakeStore();
+    s.state[part] = new Refusal("the keychain is locked");
+    expect(await s.outgoing.look("a longer text")).toEqual({ unread: "the keychain is locked" });
+    s.state[part] = new Error(`broke on ${VALUE}`);
+    expect(await s.outgoing.look("a longer text")).toEqual({ unread: "the secret store could not be read" });
+  });
+});
+
+describe("the lines of a text", () => {
+  it.each(SECRET_FORMS)("are left out where they hold a value in the form %s, and the others stay in their order", async (form) => {
+    const text = `first\n\n  ${FORMS[form]} x\nmiddle\n${FORMS[form]}\nlast\n`;
+    expect(await fakeStore().outgoing.cleanLines(text)).toEqual({ text: `first\n\n${LEFT_OUT}\nmiddle\n${LEFT_OUT}\nlast\n` });
+  });
+
+  it("are all left out when a value in base64 is wrapped over two of them", async () => {
+    const text = `first\n${FORMS.base64.slice(0, 14)}\n${FORMS.base64.slice(14)}\nlast`;
+    expect(await fakeStore().outgoing.cleanLines(text)).toEqual({ text: LEFT_OUT });
+  });
+
+  it("stay as they are with no value in them, with an empty store and, with the reason, while the store fails", async () => {
+    expect(await fakeStore().outgoing.cleanLines("one line\nand another")).toEqual({ text: "one line\nand another" });
+    expect(await fakeStore({}).outgoing.cleanLines(VALUE)).toEqual({ text: VALUE });
+    const s = fakeStore();
+    s.state.readError = new Refusal("the keychain is locked");
+    expect(await s.outgoing.cleanLines(VALUE)).toEqual({ text: VALUE, unread: "the keychain is locked" });
   });
 });
 
