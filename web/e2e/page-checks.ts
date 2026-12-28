@@ -842,6 +842,22 @@ export function trackToolsLine(): Problem[] {
   });
 }
 
+/** `wide`: the buttons of a finding stand on two lines or end before its row does, or no finding has two. */
+export function findingButtons(): Problem[] {
+  const selector = ".improve-finding .improve-actions";
+  const rows = [...document.querySelectorAll(".improve-finding")].map((row) => ({
+    right: row.getBoundingClientRect().right,
+    buttons: [...row.querySelectorAll(".improve-actions > button")].map((button) => button.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0),
+  }));
+  if (!rows.some(({ buttons }) => buttons.length > 1)) return [{ selector, detail: "no finding has two buttons" }];
+  return rows.flatMap(({ right, buttons }) => {
+    if (buttons.length === 0) return [];
+    const [top, bottom] = [Math.max(...buttons.map((r) => r.top)), Math.min(...buttons.map((r) => r.bottom))];
+    const short = right - Math.max(...buttons.map((r) => r.right));
+    return [...(top < bottom ? [] : [{ selector, detail: "its buttons stand on two lines" }]), ...(short <= 1 ? [] : [{ selector, detail: `its buttons end ${short}px before the row` }])];
+  });
+}
+
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */
 export interface ListDetailState {
   readonly listShown: boolean;

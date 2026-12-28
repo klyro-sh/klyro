@@ -79,6 +79,7 @@ import {
   boardStages,
   boardTools,
   FILLED,
+  findingButtons,
   fontMissing,
   HELD,
   type HeldSelector,
@@ -1346,8 +1347,8 @@ async function wideSession(browser: Browser): Promise<Problem[]> {
 /**
  * `wide`: each view of `paths` but the signed-out ones, each page of WIDE_PAGES and the Board with a ticket open, in the
  * light theme at each of WIDE_WIDTHS, takes the whole width beside the sidebar, holds its rows, forms and texts to
- * their tokens (`viewWidth`) and passes `page-scroll`, `escapes`, `clipped` and `overlap`; and an open session's
- * terminal takes its column. No screenshot, and not in CHECKS, so known-issues.json cannot allowlist it.
+ * their tokens (`viewWidth`) and passes `page-scroll`, `escapes`, `clipped` and `overlap`; a finding's buttons share a
+ * line at its row's end (`findingButtons`); and an open session's terminal takes its column. No screenshot, and not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function wideProblems(browser: Browser, paths: readonly string[]): Promise<string[]> {
   const lines: string[] = [];
@@ -1368,6 +1369,7 @@ async function wideProblems(browser: Browser, paths: readonly string[]): Promise
         await settle(page);
         found.push(...(await page.evaluate(viewWidth, { held: HELD, expected: holds, fills: path !== "/more", parts: path === "/design" ? [] : FILLED })), ...(await wideLayout(page)));
         if (path === "/board") found.push(...(await wideBoard(page, width)));
+        if (path === "/system?tab=improve") found.push(...(await page.evaluate(findingButtons)));
         return found;
       });
       report(`${path} light ${width}`, problems);
