@@ -6,7 +6,7 @@
 import type { RuntimeKind } from "./choices.js";
 
 export const RUNTIME_STATES = ["ok", "missing", "signed-out", "too-old", "not-ready", "unusable", "failed", "version-unknown", "cannot-say"] as const;
-/** A probe's verdict; `failed` when the probe threw; `unusable` when the verdict is `ok` but something that uses the runtime cannot. */
+/** A probe's verdict; `failed` when the probe threw; `unusable` when the verdict is `ok` but something that uses the runtime cannot. A type check in src/web/schemas-admin.ts keeps the verdicts equal to `RuntimeVerdict`'s. */
 export type RuntimeState = (typeof RUNTIME_STATES)[number];
 
 /** Whether a sign-in is there; `none` for a runtime that has no sign-in. */

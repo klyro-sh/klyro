@@ -2,9 +2,10 @@ import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
+import type { RuntimeVerdict } from "../runtimes/verdict.js";
 import type { Mutable } from "./schema-checks.js";
 import { keyLabelProblem, MAX_KEY_LABEL } from "./shared-key-label.js";
-import { RUNTIME_STATES, type RuntimesView, SIGN_IN_STATES } from "./shared-runtime-status.js";
+import { RUNTIME_STATES, type RuntimeState, type RuntimesView, SIGN_IN_STATES } from "./shared-runtime-status.js";
 import { approveMergeAction } from "./schemas-actions.js";
 import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, settleNoticeAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
@@ -495,4 +496,6 @@ export type AdminSchemaChecks = [
   // The Health page's lists of causes and actions are the clerk's own.
   Assert<Matches<(typeof STALL_FIX_CAUSES)[number], (typeof STALL_CAUSES)[number]>>,
   Assert<Matches<(typeof STALL_FIX_ACTIONS)[number], StallFix["action"]>>,
+  // A runtime's states are the probe's verdicts and the two that src/runtimes/status.ts adds.
+  Assert<Matches<Exclude<RuntimeState, "failed" | "unusable">, RuntimeVerdict["kind"]>>,
 ];
