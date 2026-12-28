@@ -216,6 +216,10 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   ".nvmrc",
   ".gitignore",
   "AGENTS.md",
+  "src/text.ts",
+  "src/shown.ts",
+  "src/commands/comment-lines.ts",
+  "src/commands/issue-text.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];

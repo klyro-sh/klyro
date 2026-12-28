@@ -11,7 +11,8 @@ const ROOT = join(import.meta.dirname, "..");
 /**
  * Files on neither list: a pull request of the triage that changes only these
  * merges without asking. An entry that ends in a slash is a whole folder, in
- * which nothing is on a list, but for this file in test/. The web app's tests
+ * which nothing is on a list, but for this file in test/. Under src/ each entry
+ * is a file, so a new one there always needs a decision. The web app's tests
  * may merge too (`WEB_TEST`). The clerk never reads this list: it asks about a
  * file on one of its own lists, whatever stands here.
  */
@@ -25,10 +26,8 @@ const MAY_MERGE: readonly string[] = [
   "src/clock.ts",
   "src/commands/admin.ts",
   "src/commands/changes.ts",
-  "src/commands/comment-lines.ts",
   "src/commands/findings.ts",
   "src/commands/io.ts",
-  "src/commands/issue-text.ts",
   "src/commands/janitor.ts",
   "src/commands/job-log.ts",
   "src/commands/local-ask.ts",
@@ -39,7 +38,7 @@ const MAY_MERGE: readonly string[] = [
   "src/comments.ts",
   "src/confirm.ts",
   "src/doctor.ts",
-  "src/events/",
+  "src/events/bus.ts",
   "src/findings-promote.ts",
   "src/findings.ts",
   "src/friction.ts",
@@ -71,13 +70,19 @@ const MAY_MERGE: readonly string[] = [
   "src/sessions/wait.ts",
   "src/sessions/within-time.ts",
   "src/settings-explain.ts",
-  "src/setup/",
-  "src/shown.ts",
+  "src/setup/main.ts",
+  "src/setup/terminal.ts",
+  "src/setup/wizard.ts",
   "src/snapshot.ts",
   "src/stdin.ts",
   "src/terminal-activity.ts",
-  "src/text.ts",
-  "src/tickets/",
+  "src/tickets/brief.ts",
+  "src/tickets/model.ts",
+  "src/tickets/priority-text.ts",
+  "src/tickets/result-checklist.ts",
+  "src/tickets/result-marker.ts",
+  "src/tickets/review.ts",
+  "src/tickets/status.ts",
   "src/token-cost.ts",
   "src/triage-cost.ts",
   "src/triage-held.ts",
@@ -311,6 +316,10 @@ describe("the files that always ask in a pull request of the triage", () => {
       ".nvmrc",
       ".gitignore",
       "AGENTS.md",
+      "src/text.ts",
+      "src/shown.ts",
+      "src/commands/comment-lines.ts",
+      "src/commands/issue-text.ts",
       "test/always-ask.test.ts",
     ]);
     const files = await tracked();
@@ -333,5 +342,9 @@ describe("the files that always ask in a pull request of the triage", () => {
       return covered.length === 0 || covered.some(asks);
     });
     expect(wrong, "Take these out of MAY_MERGE: the file is gone, or it asks. For a folder that holds one that asks, name its other files one by one.").toEqual([]);
+  });
+
+  it("are never a whole folder under src/ in what may merge, so a new file there needs a decision", () => {
+    expect(MAY_MERGE.filter((entry) => entry.startsWith("src/") && entry.endsWith("/"))).toEqual([]);
   });
 });
