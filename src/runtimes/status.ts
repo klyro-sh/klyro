@@ -14,7 +14,7 @@ import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessi
 /** What Klyro says of a runtime whose probe threw. The error may quote the program, so its text is never shown. */
 export const COULD_NOT_CHECK = "Klyro could not check it";
 
-/** What starts the text of a local runtime nothing uses. */
+/** What starts the text of a `local-pi` runtime nothing uses. */
 const LOCAL_ASK_ONLY = "only `klyro local-ask` uses it";
 
 /** What starts the text of a runtime nothing uses. */

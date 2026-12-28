@@ -195,10 +195,11 @@ describe("klyro helper", () => {
     expect(flag((await helper([HELPER, ...FILE])).calls, "--model")).toBe("opus");
   });
 
-  it("gives the runtime Klyro's own state folder", async () => {
+  it("gives the runtime Klyro's own state folder, clock and local fetch", async () => {
     const resolve = vi.fn((config: ReturnType<typeof parseConfig>, id: string) => resolveRuntime(config, id));
-    await helper([HELPER, ...FILE], { over: { resolve } });
-    expect(resolve).toHaveBeenCalledWith(expect.anything(), "claude-code", { stateDir });
+    const localFetch = vi.fn<typeof fetch>();
+    await helper([HELPER, ...FILE], { over: { resolve, localFetch } });
+    expect(resolve).toHaveBeenCalledWith(expect.anything(), "claude-code", { clock, request: localFetch, stateDir });
   });
 
   it("passes no model where the runtime does not list the shipped one, and always the owner's", async () => {
@@ -295,7 +296,7 @@ describe("klyro helper", () => {
     const stop = new AbortController();
     const { run, calls } = fakeRunner(() => undefined);
     const deps = {
-      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, tempRoots: [], home, stateDir, configDir, pluginDir: plugin,
+      run, clock, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, tempRoots: [], home, stateDir, configDir, pluginDir: plugin,
       bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
       cwd: () => records.s1.cwd,
       sessions: { get: async () => records.s1 },
@@ -391,13 +392,22 @@ describe("the program klyro helper starts", () => {
     expect(calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
   });
 
+  it("passes the CLI's clock, state folder and local fetch on", async () => {
+    const localFetch = vi.fn<typeof fetch>();
+    const paths = await tempPaths();
+    const deps = helperCommandDeps({ env: {}, paths, clock, localFetch, run: fakeRunner(() => undefined).run, out: () => {} }, { bin: "/b", node: "/n" });
+    expect(deps.clock).toBe(clock);
+    expect(deps.localFetch).toBe(localFetch);
+    expect(deps.stateDir).toBe(paths.stateDir);
+  });
+
   it("counts the system's temp folders as ones a session can write, and the CLI names no others", async () => {
     const program = { env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {} };
     expect(helperCommandDeps(program, { bin: "/b", node: "/n" })).not.toHaveProperty("tempRoots");
     // The test's own folder is under the system's temp folder, so without its tempRoots the same program is refused.
     const { run, calls } = fakeRunner(() => undefined);
     const deps = {
-      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, home, stateDir, configDir, pluginDir: plugin,
+      run, clock, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, home, stateDir, configDir, pluginDir: plugin,
       bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
       cwd: () => records.s1.cwd,
       sessions: { get: async () => records.s1 },
