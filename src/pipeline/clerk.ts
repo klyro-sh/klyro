@@ -503,8 +503,8 @@ export class Clerk {
     const trouble = await TriageTrouble.open(this.deps);
     if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
     // Before the pull requests are told, so that one session takes both.
-    const given = viewer !== undefined && low === undefined && (await giveMainFailures(this.deps, { state, session: CLERK_SESSION, viewer, act, note }));
-    const triageLive = await tellTriage(this.deps, { trouble, act, note }, given || triageIsLive(sessions));
+    const startedForFailures = viewer !== undefined && low === undefined && (await giveMainFailures(this.deps, { state, session: CLERK_SESSION, viewer, act, note }));
+    const triageLive = await tellTriage(this.deps, { trouble, act, note }, startedForFailures || triageIsLive(sessions));
     await trouble.raise(state, CLERK_SESSION, triageLive, act);
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
