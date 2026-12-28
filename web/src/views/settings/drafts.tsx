@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useBarPlace } from "../../bar-place";
 import { Button, SaveBar, useToast } from "../../components";
-import { useNarrow } from "../../narrow";
 import { UnsavedContext } from "../../unsaved";
 import { type Act, type Change, EMPTY, type Handle, lineOf, reduce, type SettingResult, shownOf, type State } from "./bar-state";
 
@@ -232,31 +232,4 @@ export function DraftBar({ heading }: { heading: RefObject<HTMLElement | null> }
       )}
     </>
   );
-}
-
-/**
- * Keeps the bar above the navigation where that is at the window's bottom, and the page's scroll clear of both, so that no
- * control that takes the focus lies under them. Measured, since the "Reconnecting…" line and a long command change them.
- */
-function useBarPlace(bar: RefObject<HTMLElement | null>, on: boolean): void {
-  const narrow = useNarrow();
-  useLayoutEffect(() => {
-    const element = bar.current;
-    if (!on || element === null) return;
-    const root = document.documentElement;
-    const navigation = narrow ? document.querySelector<HTMLElement>("header.side") : null;
-    const place = () => {
-      const below = navigation?.getBoundingClientRect().height ?? 0;
-      element.style.bottom = `${below}px`;
-      root.style.scrollPaddingBottom = `${below + element.getBoundingClientRect().height}px`;
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    if (navigation !== null) observer.observe(navigation);
-    return () => {
-      observer.disconnect();
-      root.style.removeProperty("scroll-padding-bottom");
-    };
-  }, [bar, on, narrow]);
 }

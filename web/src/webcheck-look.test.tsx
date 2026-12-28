@@ -777,7 +777,7 @@ describe("saveBarProblems", () => {
     vi.stubGlobal("innerWidth", 360);
     layOut(`<header class="side" data-box="0,840,360,60"></header><div class="settings-body"><button data-box="${control}"></button></div><div class="setting-bar" data-box="${bar}"></div>`);
     document.querySelector("button")?.focus();
-    return saveBarProblems().map((p) => p.detail);
+    return saveBarProblems({ selector: ".setting-bar", within: ".settings-body" }).map((p) => p.detail);
   };
   afterEach(() => vi.unstubAllGlobals());
 

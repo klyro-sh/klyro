@@ -7,6 +7,7 @@ import type { TrackRegistry } from "./tracks/registry.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepo, ticketRepoKey } from "./refs.js";
 import { parseRepo } from "./github/refs.js";
 import { trackerFor, type Trackers } from "./tracker/registry.js";
+import { MAX_TICKET_FINDINGS } from "./web/shared-actions.js";
 
 /**
  * `klyro finding promote`: turns a finding into a new ticket on a
@@ -23,8 +24,6 @@ type Promotion = NonNullable<LoggedFinding["promoted"]>;
 /** How far GitHub's clock may differ from this machine's, for the lookup of an issue a crash left unrecorded. */
 const SKEW_MS = 60 * 60_000;
 const TITLE_CHARS = 80;
-/** The most findings one ticket is made from: with 20, the body stays under GitHub's 65,536 characters. */
-const MAX_FINDINGS = 20;
 /** A line at the start of the body that names a finding of the ticket. */
 const MARKER = new RegExp(`^<!-- klyro:finding (${FINDING_ID_PATTERN}) -->$`);
 
@@ -125,7 +124,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
       if (!FINDING_ID.test(other)) throw notListed(other);
     });
   }
-  if (typed.length >= MAX_FINDINGS) throw new Error(`One ticket is made from at most ${MAX_FINDINGS} findings, not ${typed.length + 1}; nothing was changed`);
+  if (typed.length >= MAX_TICKET_FINDINGS) throw new Error(`One ticket is made from at most ${MAX_TICKET_FINDINGS} findings, not ${typed.length + 1}; nothing was changed`);
   const track = parseTicketRef(trackText);
   const trackName = formatTicketRef(track);
   const stuck = (issue: string, cause: string) =>

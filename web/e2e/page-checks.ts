@@ -746,7 +746,7 @@ export function boardInside({ blockSelector }: BoardTools): Problem[] {
 export const HELD = {
   "--read-width": [".inbox-decision", ".inbox-need"],
   "--row-width": [
-    ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".memory-item", ".setting-bar"],
+    ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".improve-bar", ".memory-item", ".setting-bar"],
     ...[".memory-filters", "form.setting-form", ".setting-prompt"],
     ...[".updates-list", ".setting-history", ".setting-note"],
   ],
@@ -892,12 +892,17 @@ export function listDetailState(caption: string): ListDetailState | null {
   };
 }
 
+/** A bar over the page's end, and what holds the controls it must not cover. */
+export interface OverEnd {
+  readonly selector: string;
+  readonly within: string;
+}
+
 /**
- * `save-bar`: Settings' bar with the one Save, as the page stands with a control of the section focused: the bar
- * must show, end above a navigation at the window's bottom, and leave the focused control in sight above itself.
+ * `save-bar`: Settings' bar with the one Save, or the one of the selected findings, as the page stands with a control
+ * of `within` focused: the bar must show, end above a navigation at the window's bottom, and leave the focused control in sight above itself.
  */
-export function saveBarProblems(): Problem[] {
-  const selector = ".setting-bar";
+export function saveBarProblems({ selector, within }: OverEnd): Problem[] {
   const bar = document.querySelector(selector)?.getBoundingClientRect();
   if (bar === undefined || bar.height === 0) return [{ selector, detail: "does not show" }];
   const out: Problem[] = [];
@@ -905,7 +910,7 @@ export function saveBarProblems(): Problem[] {
   const floor = header === undefined || innerWidth > 720 ? innerHeight : header.top;
   if (bar.bottom > floor + 1) out.push({ selector, detail: `ends at ${bar.bottom}px, under what starts at ${floor}px` });
   const last = document.activeElement;
-  if (last === null || last === document.body || last.closest(".settings-body") === null) return [...out, { selector, detail: "no control of the section has the focus" }];
+  if (last === null || last === document.body || last.closest(within) === null) return [...out, { selector, detail: `no control of ${within} has the focus` }];
   const box = last.getBoundingClientRect();
   if (box.bottom > bar.top + 1 || box.top < -1) out.push({ selector, detail: `covers the focused control, at ${box.top}px to ${box.bottom}px, from ${bar.top}px` });
   return out;
