@@ -151,6 +151,23 @@ describe("the values kept in memory", () => {
 });
 
 describe("a GraphQL document", () => {
+  it("that Klyro reads GitHub with counts as a read, so a store that cannot be read stops no read", async () => {
+    const folder = join(import.meta.dirname, "..", "src", "github");
+    const names: string[] = [];
+    for (const file of (await readdir(folder)).filter((name) => name.endsWith(".ts"))) {
+      const text = await readFile(join(folder, file), "utf8");
+      expect(text, file).not.toMatch(/\bfragment \w+ on /);
+      for (const { index, 0: start } of text.matchAll(/\bquery (?:Klyro\w+|\$\{operation\}|\{)/g)) {
+        // The document is the text between the quotes the operation stands in, and nothing may come before the operation.
+        const quote = Math.max(text.lastIndexOf("`", index), text.lastIndexOf('"', index));
+        const document = text.slice(quote + 1, text.indexOf(text.charAt(quote), index));
+        expect(onlyReads(document), `${file}: ${start}`).toBe(true);
+        names.push(start);
+      }
+    }
+    expect(names).toEqual(expect.arrayContaining(["query {", "query ${operation}", "query KlyroTicket", "query KlyroPullDetails", "query KlyroReviewThreads", "query KlyroShippedEntry"]));
+  });
+
   it("only reads when it starts with a query and holds no mutation", () => {
     for (const read of ["query { a }", "\n  query A($b: C) { d }", "{ a }"]) expect(onlyReads(read)).toBe(true);
     for (const write of ["mutation { a }", "\nmutation A { b }", "# c\nmutation { a }", "# c\nquery { a }", "fragment F on T { a } mutation { b }", "query A { b } mutation C { d }", "queryX", ""]) expect(onlyReads(write)).toBe(false);

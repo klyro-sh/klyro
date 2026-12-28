@@ -330,10 +330,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   const publish = async (
     at: Reported,
     kind: CheckKind,
-    block: string,
-    outcome: { state: "success" | "failure"; description: string; problems: readonly string[]; withheld?: true },
-    source: unknown,
-    findings?: readonly Finding[],
+    { block, outcome, source, findings }: {
+      readonly block: string;
+      readonly outcome: { state: "success" | "failure"; description: string; problems: readonly string[]; withheld?: true };
+      /** What the block was made from, as it was read: never the block, whose texts are cut and changed. */
+      readonly source: unknown;
+      readonly findings?: readonly Finding[];
+    },
   ): Promise<void> => {
     const { host, pull, head } = at;
     const withheld = outcome.withheld === true;
@@ -423,7 +426,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       history: [...(await scanCoverage(git, scan, base, head, hints.rescan)), ...(await historyProblems(git, findings, head, base))],
       ...(rollback !== undefined ? { rollback } : {}),
     });
-    await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement, { findings, scan }, settlement.withheld === true ? [] : findings.findings);
+    await publish(at, kind, {
+      block: renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }),
+      outcome: settlement,
+      source: { findings, scan },
+      findings: settlement.withheld === true ? [] : findings.findings,
+    });
   };
 
   /**
@@ -459,7 +467,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const plan = await proofPlan(git, mergeBase, head);
     const refusal = proofRefusal(result, plan);
     if (refusal !== undefined) throw new Error(refusal);
-    await publish(at, "proof", renderProofBlock(result, plan, head), settleProof(result, plan), { result, plan });
+    await publish(at, "proof", { block: renderProofBlock(result, plan, head), outcome: settleProof(result, plan), source: { result, plan } });
   };
 
   const reportScenario = async (text: string, path: string, ticketRef: () => TicketRef, dir: string): Promise<void> => {
@@ -498,12 +506,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     if (scenario === "") {
       const left = at.pull.statuses.find((s) => s.context === CHECK_CONTEXT.scenario);
       if (left === undefined || left.state === "success") throw new Error(`${formatTicketRef(ticket)}'s brief has no "## Scenario", so there is nothing to report`);
-      return publish(at, "scenario", "### Scenario: none\n\nThe brief has no scenario any more.", NO_SCENARIO, file);
+      return publish(at, "scenario", { block: "### Scenario: none\n\nThe brief has no scenario any more.", outcome: NO_SCENARIO, source: file });
     }
     const steps = numberedSteps(scenario);
     if (steps === 0) throw new Error(`${formatTicketRef(ticket)}'s "## Scenario" has no numbered steps, so a run cannot be checked for every step; ask your manager with \`klyro worker ask\` to number them ("1. ", "2. ")`);
     if (file.steps.length < steps) throw new Error(`the scenario has ${steps} numbered steps but the result lists ${file.steps.length}; list every step, with \`not-run\` for one the helper did not run`);
     const outcome = settleScenario(file, scenario);
-    await publish(at, "scenario", renderScenarioBlock(file, outcome), outcome, file);
+    await publish(at, "scenario", { block: renderScenarioBlock(file, outcome), outcome, source: file });
   };
 }
