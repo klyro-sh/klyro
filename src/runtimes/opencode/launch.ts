@@ -47,6 +47,18 @@ const PACKAGES: Readonly<Record<OpenCodeLaunchInput["api"], string>> = {
 /** The provider's and the agent's id. Under the id `openai` OpenCode would use a WebSocket, which the relay does not serve. */
 const ID = "klyro";
 
+/**
+ * The size of every model in the config, since OpenCode is told of no other
+ * model list. The relay allows no more than these output tokens for one
+ * request. A model with a smaller context fails a prompt that is too long, and
+ * the run then has no answer.
+ */
+const CONTEXT_TOKENS = 200_000;
+const OUTPUT_TOKENS = 32_000;
+
+/** The tools a run with a folder to read may use. */
+const READ_TOOLS = ["read", "glob", "grep"] as const;
+
 /** `*` and `?` are wildcards in a rule, a backslash becomes `/`, and OpenCode has no way to escape them. */
 const UNSAFE_IN_RULE = /[*?\\\n\r\0]/;
 const BASE_PATH = /^\/[A-Za-z0-9_-]+\/v1$/;
@@ -99,6 +111,11 @@ export function openCodeLaunch(input: OpenCodeLaunchInput): OpenCodeLaunch {
     // --title stops a second call to a model that would name the session. --auto would allow what the rules do not.
     runArgs: ["run", "--server", `http://127.0.0.1:${port}`, "--format", "json", "--agent", ID, "--model", `${ID}/${model}`, "--title", ID],
   };
+}
+
+/** The tools the config of a run with this `read` allows: what to give `openCodeReply` in ./events.ts. */
+export function openCodeTools(read: OpenCodeLaunchInput["read"]): readonly string[] {
+  return read === null ? [] : READ_TOOLS;
 }
 
 function checkInput({ base, port, password, relay, model, read }: OpenCodeLaunchInput): void {
@@ -173,7 +190,7 @@ function configOf({ relay, api, model, system, read }: OpenCodeLaunchInput) {
             modelID: model,
             name: model,
             capabilities: { tools: true, input: ["text"], output: ["text"] },
-            limit: { context: 200_000, output: 32_000 },
+            limit: { context: CONTEXT_TOKENS, output: OUTPUT_TOKENS },
           },
         },
       },
@@ -193,7 +210,7 @@ function configOf({ relay, api, model, system, read }: OpenCodeLaunchInput) {
  * the whole agent, and the run ends because `--agent` finds none.
  */
 function permissionsFor(read: OpenCodeLaunchInput["read"]) {
-  const allow = (action: string, resource: string) => ({ action, resource, effect: "allow" });
+  const allow = (action: (typeof READ_TOOLS)[number] | "external_directory", resource: string) => ({ action, resource, effect: "allow" });
   const denyAll = { action: "*", resource: "*", effect: "deny" };
   if (read === null) return [denyAll];
   const inside = `${read.folder}/*`;

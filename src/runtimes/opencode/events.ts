@@ -37,7 +37,7 @@ const shownName = (value: string) => safeText(value).slice(0, 64);
 
 /**
  * The answer in the output of one ended run, or why there is none. `tools` are
- * the names of the tools the run may use. It never throws, and an error never
+ * the names of the tools the run may use, from `openCodeTools` in ./launch.ts. It never throws, and an error never
  * holds the provider's message, the answer's text or a tool's input.
  *
  * OpenCode makes a new message for each step, and after the run it prints what

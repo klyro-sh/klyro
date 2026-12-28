@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openCodeLaunch, type OpenCodeLaunchInput } from "../src/runtimes/opencode/launch.js";
+import { openCodeLaunch, openCodeTools, type OpenCodeLaunchInput } from "../src/runtimes/opencode/launch.js";
 
 const BASE = "/state/opencode/run-1";
 const FOLDER = "/work/repo";
@@ -92,7 +92,7 @@ const EXPECTED_ENV = {
   OPENCODE_DISABLE_FFF: "1",
 };
 
-interface AgentConfig { readonly system: string; readonly permissions: readonly { readonly resource: string; readonly effect: string }[] }
+interface AgentConfig { readonly system: string; readonly permissions: readonly { readonly action: string; readonly resource: string; readonly effect: string }[] }
 const agentOf = (content: string) => (JSON.parse(content) as { agents: { klyro: AgentConfig } }).agents.klyro;
 
 describe("what OpenCode is started with", () => {
@@ -119,6 +119,13 @@ describe("what OpenCode is started with", () => {
     const { permissions } = agentOf(openCodeLaunch(INPUT).configFile.content);
     expect(permissions[0]).toStrictEqual(DENY_ALL);
     expect(permissions.filter((rule) => rule.effect !== "deny")).toEqual([]);
+  });
+
+  it.each([null, READ])("names exactly the tools its rules allow with read %j", (read) => {
+    const { permissions } = agentOf(openCodeLaunch({ ...INPUT, read }).configFile.content);
+    // A permission of its own that no tool is named after.
+    const allowed = permissions.filter((rule) => rule.effect === "allow" && rule.action !== "external_directory").map((rule) => rule.action);
+    expect([...openCodeTools(read)].sort()).toEqual([...new Set(allowed)].sort());
   });
 
   it("leaves no variable or file in the config's text for OpenCode to replace, and changes no character", () => {
