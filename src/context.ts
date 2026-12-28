@@ -9,10 +9,12 @@ import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
-import { createOutgoingCheck, type OutgoingCheck } from "./secret-store/outgoing.js";
+import { createOutgoingCheck, type StoredSecretCheck } from "./secret-store/outgoing.js";
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
+import { DraftsService } from "./drafts/service.js";
+import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
@@ -69,11 +71,12 @@ import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
-import { frictionFile } from "./friction.js";
+import { FrictionLog, frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js";
 
@@ -269,10 +272,10 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
   );
 }
 
-const outgoingChecks = new WeakMap<ContextDeps, OutgoingCheck>();
+const outgoingChecks = new WeakMap<ContextDeps, StoredSecretCheck>();
 
-/** The check of what goes to GitHub and Linear. There is one per `deps`, so that a command decrypts the store once. */
-export function outgoingCheck(deps: ContextDeps): OutgoingCheck {
+/** The check of what goes to GitHub and Linear, of the texts sessions hand in and of a session's screen. There is one per `deps`, so that a command decrypts the store once. */
+export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
   const made = outgoingChecks.get(deps) ?? createOutgoingCheck({ store: secretStore(deps), clock: deps.clock ?? systemClock });
   outgoingChecks.set(deps, made);
   return made;
@@ -284,6 +287,18 @@ export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): En
     configDir: deps.paths.configDir,
     passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
     clock: deps.clock ?? systemClock,
+  });
+}
+
+/** The drafts of tracks that do not exist yet: what the owner reads, checks, approves and sends back. */
+export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">): DraftsService {
+  const clock = deps.clock ?? systemClock;
+  return new DraftsService({
+    store: new DraftStore({ stateDir: deps.paths.stateDir, clock }),
+    passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
+    clock,
+    run: deps.run,
+    providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
   });
 }
 
@@ -335,6 +350,8 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     // Not update.log: a run adds to it all the time, and the Updates page reads it on its own timer while one runs.
     { what: "updates", paths: [join(update, UPDATE_FILES.status), join(update, UPDATE_FILES.requested), join(update, UPDATE_FILES.auto), join(deps.root ?? CLONE_ROOT, ".git", "FETCH_HEAD")] },
     { what: "improve", paths: [frictionFile(stateDir), triageRunsFile(stateDir), triageResumedFile(stateDir), reportsDir(stateDir), findingsFile(stateDir)] },
+    // The folder alone, for every draft: each write of DraftStore makes and removes the lock file in it. A later writer must keep to that lock.
+    { what: "drafts", paths: [draftsDir(stateDir)] },
   ];
 }
 
@@ -682,12 +699,13 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   const linear = linearSetup(deps.paths, config.providers, outgoingCheck(deps));
   const hosts = createCodeHosts(client, linear);
   const trackers = createTrackers(client, linear);
+  const sessions = await createSessionService(deps);
   let login: string | undefined;
   return new Clerk({
     tracks: trackServiceFor(deps, client, linear),
     registry: trackRegistry(deps.paths),
     removeTrack: (ref) => trackServiceFor(deps, client, linear).remove(ref),
-    sessions: await createSessionService(deps),
+    sessions,
     restorer: await createRestore(deps),
     events: eventBus(deps),
     pulls: {
@@ -739,6 +757,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
+    startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });

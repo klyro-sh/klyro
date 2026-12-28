@@ -147,6 +147,7 @@ const SAMPLES: readonly Sample[] = [
   onId("secret set", "openai"),
   onId("secret rm", "openai"),
   bare("secret rotate-key"),
+  onId("draft return", "dr-0a1b2c3d", "--reason", M),
   onId("env create", "prod"),
   onId("env rm", "prod"),
   { argv: ["env", "rm", "prod", "openai"], subject: "prod openai" },

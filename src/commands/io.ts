@@ -7,3 +7,8 @@ export interface CommandIo {
   /** Marks the run as failed without stopping it. */
   readonly fail: () => void;
 }
+
+/** The same for a command that also writes to standard error. */
+export interface ErrIo extends CommandIo {
+  readonly err: (text: string) => void;
+}

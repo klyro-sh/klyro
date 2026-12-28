@@ -5,9 +5,10 @@ import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
+import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, outgoingCheck, signInCodeHosts, trackRegistry } from "../context.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
+import { isInputBoxLine } from "../sessions/screen-redact.js";
 import { runtimeScreenFor } from "../runtimes/index.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { openFollowUp } from "../sessions/follow-up.js";
@@ -28,12 +29,14 @@ import { SessionError, SessionService, type SessionView } from "../sessions/serv
 import { activityText, type LaunchedWith, launchedText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitedTicket, waitLock, waitTarget, type Wait, type WaitKind } from "../sessions/wait.js";
-import type { CommandIo } from "./io.js";
+import type { CommandIo, ErrIo } from "./io.js";
+import { uncheckedLine } from "./session-texts.js";
 import { isOver, isUnderWay } from "../pipeline/ticket-wait.js";
 import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, ticketUrl, type TicketRef } from "../refs.js";
+import { safeText } from "../text.js";
 
-export interface SessionCommandIo extends CommandIo {
+export interface SessionCommandIo extends ErrIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
   readonly interactive: (argv: readonly string[]) => Promise<number>;
 }
@@ -145,7 +148,14 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       // The session's role's runtime reads it, looked up without asking tmux again.
       const svc = await service();
       const screen = await svc.capture(name, lines, { styles: true });
-      io.out(`${(await svc.screenReaderOf(name)).peek(screen)}\n`);
+      const shown = (await svc.screenReaderOf(name)).peek(screen).split("\n");
+      // Klyro's own last line on the input box is printed whatever the screen holds; any other last line is the session's.
+      const last = shown.at(-1);
+      const inputBox = isInputBoxLine(last) ? [last] : [];
+      if (inputBox.length > 0) shown.pop();
+      const cleaned = await outgoingCheck(deps).cleanLines(shown.join("\n"));
+      if (cleaned.unread !== undefined) io.err(uncheckedLine("the screen", cleaned.unread));
+      io.out(`${[...(shown.length > 0 ? [cleaned.text] : []), ...inputBox].join("\n")}\n`);
     });
 
   session
@@ -248,7 +258,8 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
 function formatView(v: SessionView & { readonly launchedWith?: LaunchedWith }, now: number): string {
   const state = v.state === "exited" && v.exitCode !== undefined ? `exited ${v.exitCode}` : v.state;
   const doing = v.activity !== undefined && v.state !== "exited" && v.state !== "gone" ? `  (${activityText(activityJson(v.activity), now)})` : "";
-  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}${v.launchedWith !== undefined ? `  ${launchedText(v.launchedWith)}` : ""}`;
+  const ended = v.endedReason !== undefined ? `\n  Klyro ended it: ${safeText(v.endedReason)}` : "";
+  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}${v.launchedWith !== undefined ? `  ${launchedText(v.launchedWith)}` : ""}${ended}`;
 }
 
 /** `klyro worker …`: commands only a worker session runs. */

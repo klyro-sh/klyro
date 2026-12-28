@@ -39,6 +39,8 @@ export function checkLayout(worktree: string, home: string) {
     refused: [
       join(git, "config"), join(worktree, ".git"), join(gitDir, "gitdir"), join(gitDir, "commondir"),
       join(git, "hooks", "new"), join(otherWorktree, "new"), join(otherGitDir, "new"), join(worktrees, "new"),
+      // Where Klyro keeps the record of a session's canary (src/sessions/canary.ts).
+      join(stateDir, "sessions", "new"),
     ],
   } as const;
 }

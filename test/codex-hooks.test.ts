@@ -41,7 +41,7 @@ const patch = (command: unknown, more?: object) => preToolUse("apply_patch", { c
 const patchOf = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
 const update = (path: string) => [`*** Update File: ${path}`, "@@", "-a", "+b"];
 
-const ENV = { KLYRO_ROLE: "worker", KLYRO_ROOT: CWD, HOME: "/klyro-test/home" };
+const ENV = { KLYRO_SESSION: "s", KLYRO_ROLE: "worker", KLYRO_ROOT: CWD, HOME: "/klyro-test/home" };
 let stateDir = "";
 beforeEach(async () => {
   stateDir = await tempDir();

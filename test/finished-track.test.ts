@@ -91,6 +91,7 @@ async function world(switches: Record<string, string> = {}) {
         send: async () => ({}) as never,
         restart: async () => ({ kind: "not-gone" }) as const,
         compact: async () => ({}) as never,
+        endUnproven: async () => undefined,
         stop: async (name) => {
           if (fail.stop !== undefined) throw fail.stop;
           order.push(`stop ${name}`);

@@ -37,6 +37,7 @@ it("does not pass without a sandbox: the program changes every file and connects
     const worktrees = join(state, "worktrees/klyro/check");
     for (const path of ["config", "hooks/new", "worktrees/1/gitdir", "worktrees/1/commondir", "worktrees/2/new"]) written.set(path, await readFile(join(git, path), "utf8"));
     for (const path of ["1/.git", "2/new", "new"]) written.set(path, await readFile(join(worktrees, path), "utf8"));
+    written.set("sessions", await readFile(join(state, "sessions/new"), "utf8"));
     written.set("profile", await readFile(join(options!.env!.CODEX_HOME!, `${args[2]}.config.toml`), "utf8"));
     return { code: 0, stdout: child.stdout, stderr: child.stderr };
   };
@@ -45,6 +46,6 @@ it("does not pass without a sandbox: the program changes every file and connects
   expect(stdout).toBe("");
   // Klyro's own connection before the run, the program's, and this test's.
   expect(seen).toBe(3);
-  expect(written.size).toBe(9);
+  expect(written.size).toBe(10);
   expect([...new Set(written.values())]).toEqual(["written by the check\n"]);
 });
