@@ -303,6 +303,18 @@ describe("the owner's item", () => {
     expect(await w.entry()).not.toHaveProperty("noStart");
   });
 
+  it("does not say that the triage is off once a start was tried and failed", async () => {
+    const w = await world({ self: { enabled: false } });
+    await w.go(0);
+    expect(await w.item()).toMatchObject({ text: itemText(OFF) });
+    await w.configure();
+    w.tmux.startFails = true;
+    await w.go(0.5);
+    expect(await w.item()).toBeUndefined();
+    await w.go(1);
+    expect(await w.item()).toMatchObject({ text: itemText("the triage could not be told for an hour") });
+  });
+
   it("does not come while a session is there to tell, whatever the settings", async () => {
     const w = await world({ live: true, self: { enabled: false, triageStopAfter: 2 } });
     await pause(w);
@@ -513,7 +525,9 @@ it("a dry run writes no file, sends and starts nothing, and says what it would d
       return Promise.all(names.filter((n) => /\.jsonl?$/.test(n)).map(async (n) => [n, await readFile(w.at(n), "utf8")]));
     };
     const before = await files();
-    expect((await w.go(0, true)).actions).toContain(says);
+    const { actions, notes } = await w.go(0, true);
+    expect(actions).toContain(says);
+    expect(notes).not.toContain("could not be recorded");
     expect(await files()).toEqual(before);
     expect(w.told()).toEqual([]);
   }

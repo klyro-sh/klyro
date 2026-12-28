@@ -95,10 +95,13 @@ export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRu
     }
     const record = await FailureRecord.open(deps);
     const views = failures.length === 0 ? [] : await deps.sessions.list({ record: deps.dryRun !== true });
-    // Every read comes before the first change.
+    // Every read comes before the first change. The tracks are read again here: this run may have closed a finished one.
+    const tracks = failures.length === 0 ? [] : await deps.registry.list();
+    const decisions = failures.length === 0 ? [] : ((await deps.inbox?.store.list({ status: "open" })) ?? []);
+    const asked = decisions.flatMap(({ posted }) => (posted.ticket === undefined ? [] : [parseTicketRef(posted.ticket)]));
     const read: Array<{ readonly ref: TicketRef; readonly due: boolean }> = [];
     for (const ref of failures) {
-      const inHands = await isInHands(deps, run.viewer, ref);
+      const inHands = (await isInHands(deps, tracks, run.viewer, ref)) || asked.some((ticket) => sameTicket(ticket, ref));
       if (inHands === "closed") continue;
       read.push({ ref, due: !inHands && !hasSession(record.entries[keyOf(ref)], views, deps.clock.now()) });
     }
@@ -109,20 +112,17 @@ export async function giveMainFailures(deps: MainFailureDeps, run: MainFailureRu
   }
 }
 
-/** Whether a track, a pull request of the owner or an open decision has the issue. Throws when one of them cannot be read. */
-async function isInHands(deps: MainFailureDeps, viewer: string, ref: TicketRef): Promise<boolean | "closed"> {
+/** Whether one of these tracks or a pull request of the owner has the issue. Throws when one of them cannot be read. */
+async function isInHands(deps: MainFailureDeps, tracks: Awaited<ReturnType<MainFailureDeps["registry"]["list"]>>, viewer: string, ref: TicketRef): Promise<boolean | "closed"> {
   const { ticket, parent } = await deps.tracks.readTicket(ref);
   if (ticket.closed) return "closed";
   if (parent !== undefined) {
-    // Read again: this run may have closed a finished track.
-    const track = (await deps.registry.list()).find((entry) => sameTicket(entry.ref, parent));
+    const track = tracks.find((entry) => sameTicket(entry.ref, parent));
     if (track !== undefined && !track.switches.paused && !(await deps.tracks.readTicket(parent)).ticket.closed) return true;
   }
   const pulls = await deps.pulls.linked(ref);
   // A draft may be what an ended session left; anyone can open a pull request that says it closes the issue.
-  if (pulls.some((pull) => pull.state === "open" && !pull.draft && pull.author.toLowerCase() === viewer.toLowerCase())) return true;
-  const open = (await deps.inbox?.store.list({ status: "open" })) ?? [];
-  return open.some(({ posted }) => posted.ticket !== undefined && sameTicket(parseTicketRef(posted.ticket), ref));
+  return pulls.some((pull) => pull.state === "open" && !pull.draft && pull.author.toLowerCase() === viewer.toLowerCase());
 }
 
 /** Whether the session that got the last notice is there and not at rest. */
@@ -238,11 +238,15 @@ class MainFailures {
     const failed = await this.send(names, lines, refs.length).catch((error: unknown) => ({ why: errorReason(error), answer: undefined }));
     if (failed !== undefined) {
       record.entries = before;
-      if (failed.answer !== undefined) for (const ref of refs) this.entry(ref).noStart = failed.answer;
+      for (const ref of refs) {
+        const { noStart: _last, ...entry } = this.entry(ref);
+        record.entries[keyOf(ref)] = { ...entry, ...(failed.answer !== undefined ? { noStart: failed.answer } : {}) };
+      }
       note(`the triage was not told of the failure on main in ${names}: ${failed.why}; tried again next run`);
       if (!(await record.save())) note(`main-failures.json could not be written, so it may count a notice about ${names} that nobody got`);
       return false;
     }
+    if (this.deps.dryRun === true) return true;
     const session = await this.sessionThere();
     for (const ref of refs) {
       const { dueSince: _since, noStart: _answer, ...entry } = this.entry(ref);
@@ -276,8 +280,7 @@ class MainFailures {
   }
 
   private async sessionThere(): Promise<Entry["session"]> {
-    const { sessions, dryRun } = this.deps;
-    const views = await sessions.list({ record: dryRun !== true }).catch(() => []);
+    const views = await this.deps.sessions.list({ record: true }).catch(() => []);
     const record = views.find((view) => view.record.name === TRIAGE_SESSION)?.record;
     return record === undefined ? undefined : { name: record.name, startedAt: record.startedAt };
   }
