@@ -5664,6 +5664,29 @@
         ],
         "additionalProperties": false
       },
+      "HelperCount": {
+        "type": "object",
+        "properties": {
+          "helper": {
+            "type": "string"
+          },
+          "runtime": {
+            "type": "string",
+            "description": "The id of the runtime the helper ran on"
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "helper",
+          "runtime",
+          "runs"
+        ],
+        "additionalProperties": false
+      },
       "Identity": {
         "type": "object",
         "properties": {
@@ -5814,6 +5837,33 @@
             "additionalProperties": false
           }
         },
+        "additionalProperties": false
+      },
+      "LaunchedWith": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "type": "string",
+            "description": "The runtime's id"
+          },
+          "model": {
+            "description": "null when the start named none; absent, as effort is, when Klyro cannot tell",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "description": "null when the start named none; absent, as model is, when Klyro cannot tell",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "runtime"
+        ],
         "additionalProperties": false
       },
       "LinearKey": {
@@ -7551,6 +7601,17 @@
           "title": {
             "description": "A worker's ticket title, as Klyro last read it; only GET /sessions sets it",
             "type": "string"
+          },
+          "launchedWith": {
+            "description": "What the session started with, for display only; only GET /sessions sets it, and only when the session's launch record can be read",
+            "$ref": "#/components/schemas/LaunchedWith"
+          },
+          "helpers": {
+            "description": "The ended runs of klyro helper since the session's start, without the refused ones; only GET /sessions sets it, and only when there are some",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HelperCount"
+            }
           }
         },
         "required": [

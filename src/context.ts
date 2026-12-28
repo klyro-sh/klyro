@@ -5,6 +5,7 @@ import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
+import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
@@ -36,6 +37,7 @@ import { ClerkStateStore, escalationsOf, healthStalls, mergeHolds } from "./pipe
 import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
 import { ciRunLinks } from "./pipeline/ci-runs.js";
 import { Workspaces } from "./sessions/git.js";
+import { readLaunchedWith } from "./sessions/launched-with.js";
 import { SessionRegistry } from "./sessions/registry.js";
 import { SessionRestore } from "./sessions/restore.js";
 import { SessionService } from "./sessions/service.js";
@@ -331,6 +333,12 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     cache,
     tracks: keptTrackService(deps, client),
     sessions: retryingOnce(() => createSessionService(deps)),
+    launchedWith: (session, config) =>
+      readLaunchedWith(deps.paths.stateDir, session, (id) => {
+        if (config === undefined) throw new Error("the config cannot be read");
+        return resolveRuntime(config, id);
+      }),
+    helperRuns: (days) => readHelperRuns(deps.paths.stateDir, clock.now(), days),
     store: inbox.store,
     settled: async (decision) => (await inbox.viewOf(decision)).settled,
     events: eventBus(deps),

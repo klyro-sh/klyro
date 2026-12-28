@@ -81,7 +81,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
       trackNames: async () => ({ names: [{ ref: "o/r#1", name: "portal", set: false }] }),
       shippedDetails: async (pr) => ({ pr: pr ?? "", track: "o/r#1", mergedAt: "2026-12-10T11:00:00.000Z" }),
       settings: settingsView,
-      sessionRows: async () => ({ rows: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] }),
+      sessionRows: async () => ({ rows: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a", launchedWith: { runtime: "cx", model: null, effort: "high" }, helpers: [{ helper: "klyro-code-reviewer", runtime: "cx", runs: 2 }] }] }),
     },
     settings,
     updates: {
@@ -228,7 +228,10 @@ describe("remote server: what each route does", () => {
     expect((await r.call("/api/v1/now/waiting")).json()).toEqual({ at: "2026-12-10T12:00:00.000Z", waiting: 3 });
     expect((await r.call("/api/v1/shipped/details?pr=o/r%2310")).json()).toMatchObject({ pr: "o/r#10", track: "o/r#1" });
     expect((await r.call("/api/decisions")).json()).toMatchObject({ remote: true, passkey: false, decisions: [{ decision: { posted: { id: "cache" } } }] });
-    expect((await r.call("/api/v1/sessions")).json().sessions[0].name).toBe("klyro-worker-x");
+    // The whole row, so that nothing the views did not give gets out here.
+    expect((await r.call("/api/v1/sessions")).json().sessions).toEqual([
+      { name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a", launchedWith: { runtime: "cx", model: null, effort: "high" }, helpers: [{ helper: "klyro-code-reviewer", runtime: "cx", runs: 2 }] },
+    ]);
     expect((await r.call("/api/v1/updates/check", { body: {} })).status).toBe(403);
     // Roles and their prompts are the localhost page's only: a prompt reaches every later session.
     expect((await r.call("/api/v1/roles")).status).toBe(403);

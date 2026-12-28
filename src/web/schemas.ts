@@ -57,6 +57,16 @@ const related = z
   .meta({ id: "RelatedLink" });
 /** The RelatedLink schema, for the admin schemas. */
 export const relatedLinkSchema = related;
+const launchedWith = z
+  .strictObject({
+    runtime: z.string().describe("The runtime's id"),
+    model: z.string().nullable().optional().describe("null when the start named none; absent, as effort is, when Klyro cannot tell"),
+    effort: z.string().nullable().optional().describe("null when the start named none; absent, as model is, when Klyro cannot tell"),
+  })
+  .meta({ id: "LaunchedWith" });
+const helperCount = z
+  .strictObject({ helper: z.string(), runtime: z.string().describe("The id of the runtime the helper ran on"), runs: z.number().int() })
+  .meta({ id: "HelperCount" });
 const sessionRow = z
   .strictObject({
     name: z.string(),
@@ -69,6 +79,8 @@ const sessionRow = z
     track: z.string().optional(),
     related: z.array(related).optional(),
     title: z.string().optional().describe("A worker's ticket title, as Klyro last read it; only GET /sessions sets it"),
+    launchedWith: launchedWith.optional().describe("What the session started with, for display only; only GET /sessions sets it, and only when the session's launch record can be read"),
+    helpers: z.array(helperCount).optional().describe("The ended runs of klyro helper since the session's start, without the refused ones; only GET /sessions sets it, and only when there are some"),
   })
   .meta({ id: "SessionRow" });
 const health = z
