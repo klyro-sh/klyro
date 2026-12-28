@@ -15,11 +15,12 @@ import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../
 import { waitsOnBackgroundShells } from "../sessions/activity.js";
 import { type SessionView, TRIAGE_FINISHED_MS } from "../sessions/service.js";
 import { failureStartsSince, TRIAGE_SESSION } from "../triage-cost.js";
-import { triageIsLive, TRIAGE_PROMPT } from "../triage-start.js";
+import { triageIsLive } from "../triage-start.js";
 import { NO_START_WORDS, type NoStart } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import type { ClerkState } from "./state.js";
+import { tellOrStart } from "./triage-tell.js";
 
 /** How the title of every issue `reportMainFailure` files starts; build.ts holds the same text. */
 export const FAILURE_TITLE = "CI failed on main";
@@ -235,12 +236,12 @@ class MainFailures {
       return false;
     }
     const lines = refs.map((ref) => `${formatTicketRef(ref)}: ${FAILURE_TITLE} (notice ${this.entry(ref).notices} of ${MAX_FAILURE_NOTICES})`).join("\n");
-    const failed = await this.send(names, lines, refs.length).catch((error: unknown) => ({ why: errorReason(error), answer: undefined }));
+    const failed = await this.send(names, lines, refs.length).catch((error: unknown) => ({ why: errorReason(error), noStart: undefined }));
     if (failed !== undefined) {
       record.entries = before;
       for (const ref of refs) {
         const { noStart: _last, ...entry } = this.entry(ref);
-        record.entries[keyOf(ref)] = { ...entry, ...(failed.answer !== undefined ? { noStart: failed.answer } : {}) };
+        record.entries[keyOf(ref)] = { ...entry, ...(failed.noStart !== undefined ? { noStart: failed.noStart } : {}) };
       }
       note(`the triage was not told of the failure on main in ${names}: ${failed.why}; tried again next run`);
       if (!(await record.save())) note(`main-failures.json could not be written, so it may count a notice about ${names} that nobody got`);
@@ -256,26 +257,30 @@ class MainFailures {
     return true;
   }
 
-  /** Tells the session that is there, or starts one. Undefined when that went well; throws when a message or a start fails. */
-  private async send(names: string, lines: string, count: number): Promise<{ readonly why: string; readonly answer: NoStart | undefined } | undefined> {
+  /** Tells the session that is there, or starts one while the limit allows it. Undefined when that went well; throws when a message or a start fails. */
+  private async send(names: string, lines: string, count: number): Promise<{ readonly why: string; readonly noStart?: NoStart } | undefined> {
     const { deps } = this;
-    const { act, note } = this.run;
-    const playbook = "Do for each what main-failure.md beside the triage skill says:";
-    if (this.live) {
-      if (deps.dryRun !== true) await deps.sessions.send(TRIAGE_SESSION, `Klyro's clerk: CI failed on main, and nobody works on it. ${playbook}\n${lines}`, { emptyBox: true });
-      act(`tell ${TRIAGE_SESSION} of the failure on main in ${names}`);
-      return undefined;
-    }
-    if (deps.startTriage === undefined) return { why: "this clerk cannot start a triage session", answer: undefined };
-    if ((await failureStartsSince(deps.stateDir, deps.clock.now() - DAY)) >= MAX_FAILURE_STARTS) {
+    if (!this.live && (await failureStartsSince(deps.stateDir, deps.clock.now() - DAY)) >= MAX_FAILURE_STARTS) {
       this.noStart = `${MAX_FAILURE_STARTS} triage sessions were started for failures in the last 24 hours`;
-      return { why: this.noStart, answer: undefined };
+      return { why: this.noStart };
     }
-    const answer = await deps.startTriage(`${TRIAGE_PROMPT} This run is for these failures on main only and not for the friction log. ${playbook}\n${lines}`, { failures: count }, note);
-    if (answer !== "started") return { why: NO_START_WORDS[answer], answer };
+    const outcome = await tellOrStart(
+      deps,
+      this.live,
+      {
+        news: "CI failed on main, and nobody works on it",
+        only: "these failures on main",
+        playbook: "main-failure.md",
+        lines,
+        what: { failures: count },
+        told: `of the failure on main in ${names}`,
+        started: `for the failure on main in ${names}`,
+      },
+      this.run,
+    );
+    if (typeof outcome === "object") return outcome;
     this.live = true;
-    this.started = true;
-    act(`start ${TRIAGE_SESSION} for the failure on main in ${names}`);
+    this.started = outcome === "started";
     return undefined;
   }
 

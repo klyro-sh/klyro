@@ -6,16 +6,50 @@
  */
 import type { SessionService } from "../sessions/service.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
-import { type StartTriage, triageIsLive, TRIAGE_PROMPT } from "../triage-start.js";
+import { type StartTriage, triageIsLive, TRIAGE_PROMPT, type TriageRunFor } from "../triage-start.js";
 import type { NoStart, TriageTrouble, TroubleNotice } from "../triage-trouble.js";
-
-const PLAYBOOK = "Do for each what pull-request.md beside the triage skill says:";
 
 export interface TriageTellDeps {
   readonly sessions: Pick<SessionService, "list" | "send">;
   /** Without it, no session is started and only one that is there is told. */
   readonly startTriage?: StartTriage;
   readonly dryRun?: boolean;
+}
+
+/** One notice of the clerk to the triage, in Klyro's words and refs only. */
+export interface TriageNotice {
+  /** What the message to a session that is there says first. */
+  readonly news: string;
+  /** What a session started for it works on: "these pull requests". */
+  readonly only: string;
+  /** The file beside the triage skill that says what to do. */
+  readonly playbook: string;
+  readonly lines: string;
+  /** What the run is recorded for. */
+  readonly what: TriageRunFor;
+  /** The run's own line about it, after "tell" and "start" and the session's name. */
+  readonly told: string;
+  readonly started: string;
+}
+
+/** Tells the session that is there, or starts one when none is `live`. Throws when the message or the start fails. */
+export async function tellOrStart(
+  deps: Pick<TriageTellDeps, "startTriage" | "dryRun"> & { readonly sessions: Pick<SessionService, "send"> },
+  live: boolean,
+  { news, only, playbook, lines, what, told, started }: TriageNotice,
+  { act, note }: { readonly act: (line: string) => void; readonly note: (line: string) => void },
+): Promise<"told" | "started" | { readonly why: string; readonly noStart?: NoStart }> {
+  const work = `Do for each what ${playbook} beside the triage skill says:\n${lines}`;
+  if (live) {
+    if (deps.dryRun !== true) await deps.sessions.send(TRIAGE_SESSION, `Klyro's clerk: ${news}. ${work}`, { emptyBox: true });
+    act(`tell ${TRIAGE_SESSION} ${told}`);
+    return "told";
+  }
+  if (deps.startTriage === undefined) return { why: "this clerk cannot start a triage session" };
+  const answer = await deps.startTriage(`${TRIAGE_PROMPT} This run is for ${only} only and not for the friction log. ${work}`, what, note);
+  if (answer !== "started") return { why: NO_START[answer], noStart: answer };
+  act(`start ${TRIAGE_SESSION} ${started}`);
+  return "started";
 }
 
 /**
@@ -31,16 +65,22 @@ export async function tellTriage(deps: TriageTellDeps, run: { readonly trouble: 
   const result = await trouble.tell(async (notices) => {
     const names = namesOf(notices);
     there = triageIsLive(await deps.sessions.list({ record: deps.dryRun !== true }));
-    if (there) {
-      if (deps.dryRun !== true) await deps.sessions.send(TRIAGE_SESSION, message(notices), { emptyBox: true });
-      act(`tell ${TRIAGE_SESSION} what stands against ${names}`);
-      return undefined;
-    }
-    if (deps.startTriage === undefined) return { why: "this clerk cannot start a triage session" };
-    const answer = await deps.startTriage(prompt(notices), { pulls: notices.length }, note);
-    if (answer !== "started") return { why: NO_START[answer], noStart: answer };
+    const outcome = await tellOrStart(
+      deps,
+      there,
+      {
+        news: "something stands against pull requests of the triage",
+        only: "these pull requests",
+        playbook: "pull-request.md",
+        lines: notices.map((n) => n.line).join("\n"),
+        what: { pulls: notices.length },
+        told: `what stands against ${names}`,
+        started: `for what stands against ${names}`,
+      },
+      { act, note },
+    );
+    if (typeof outcome === "object") return outcome;
     there = true;
-    act(`start ${TRIAGE_SESSION} for what stands against ${names}`);
     return undefined;
   });
   if (result.as === "unwritten") {
@@ -53,16 +93,10 @@ export async function tellTriage(deps: TriageTellDeps, run: { readonly trouble: 
   return there;
 }
 
+/** Why no session could be started, in a run's note: it can name the command, which the item leaves to its reader. */
 const NO_START: Readonly<Record<NoStart, string>> = {
   off: "selfImprovement.enabled is off",
   paused: "the stop rule paused the triage; `klyro triage --resume` starts it again",
 };
 
 const namesOf = (notices: readonly TroubleNotice[]): string => notices.map((n) => n.change).join(", ");
-
-const lines = (notices: readonly TroubleNotice[]): string => notices.map((n) => n.line).join("\n");
-
-const message = (notices: readonly TroubleNotice[]): string => `Klyro's clerk: something stands against pull requests of the triage. ${PLAYBOOK}\n${lines(notices)}`;
-
-const prompt = (notices: readonly TroubleNotice[]): string =>
-  `${TRIAGE_PROMPT} This run is for these pull requests only and not for the friction log. ${PLAYBOOK}\n${lines(notices)}`;

@@ -27,7 +27,7 @@ export function issueLines(ref: TicketRef, { title, body, closed, comments }: Ti
     ...(text.trim() !== "" ? ["  text:", ...marked(text)] : [briefLeftOut === "no" ? "  no text" : "  no text besides the brief"]),
     comments.length === 0 ? "  no comments" : `  comments: ${comments.length}`,
     ...comments.flatMap((comment) => commentLines(comment, "comment", hiddenSays(comment.hidden))),
-    ...(leftOut === undefined ? [] : [`  ${leftOut} comments of others left out`]),
+    ...(leftOut === undefined ? [] : [`  ${leftOut} ${leftOut === 1 ? "comment" : "comments"} of others left out`]),
   ];
 }
 

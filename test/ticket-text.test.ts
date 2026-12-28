@@ -106,6 +106,8 @@ describe("klyro ticket text", () => {
       expect(await w.klyro(TOKEN, "ticket", "text", "o/r#3")).not.toContain("left out");
       expect(JSON.parse(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--trusted", "--json"))).toMatchObject({ commentsLeftOut: 0, comments: [] });
       expect(JSON.parse(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--json"))).not.toHaveProperty("commentsLeftOut");
+      w.gh.addComment("o/r#3", "zz-one", "zz-mallory");
+      expect(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--trusted")).toContain("  1 comment of others left out\n");
     });
 
     it.each(["", undefined])("fails and prints nothing when the owner's login cannot be read: %j", async (login) => {
