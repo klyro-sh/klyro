@@ -5,8 +5,8 @@ import { hostKey, parseAllowlist } from "./allowlist.js";
 /**
  * The rules on a request that may hold the placeholder of a secret (SPEC.md
  * "Injection"): pass it on, with these placeholders to swap for their values,
- * or refuse it. There is no connection, clock or file here. Nothing calls it
- * yet: klyro-sh/klyro#975 does.
+ * or refuse it. There is no connection, clock or file here: proxy.ts and
+ * tls-end.ts have those.
  */
 
 /** How the request's body is framed. A length stays text, so that a large one is not rounded. */

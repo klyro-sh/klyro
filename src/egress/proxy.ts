@@ -6,13 +6,17 @@ import { type PrepareRequestFunctionOpts, type PrepareRequestFunctionResult, Req
 import { type After, realAfter } from "../clock.js";
 import { type Address, allowedAddresses, fixedLookup } from "./addresses.js";
 import { hostKey, parseAllowlist } from "./allowlist.js";
+import { judgeHead } from "./injection.js";
+import { type EgressSecrets, endTls } from "./tls-end.js";
 
 /**
  * The filter of Klyro's egress proxy (SPEC.md "The egress proxy"): whoever
  * holds the token reaches the listed hosts through one port on 127.0.0.1, and
  * nothing else. proxy-chain speaks HTTP; which request goes on, and to which
  * address, is decided here, before anything dials. `klyro egress serve` runs
- * one instance per session (serve.ts).
+ * one instance per session (serve.ts). With secrets, the connections of a
+ * secret's host go to tls-end.ts in place of a tunnel; nothing gives an
+ * instance secrets yet.
  */
 
 /** The user of the proxy's Basic credentials; the password is the token. */
@@ -27,7 +31,12 @@ const DEFAULT_LIMITS = {
   lookupMs: 30_000,
   /** Lookups at once: the system's lookups share 4 threads of the process. */
   lookups: 2,
+  /** For a host whose TLS the instance ends, with its TLS handshake. */
   dialMs: 30_000,
+  /** The next three are only for a host whose TLS the instance ends (tls-end.ts). */
+  handshakeMs: 10_000,
+  nextRequestMs: 60_000,
+  secretMs: 10_000,
 };
 export type EgressLimits = typeof DEFAULT_LIMITS;
 
@@ -65,6 +74,10 @@ export interface EgressProxyOptions {
   readonly limits?: Partial<EgressLimits>;
   /** Starts the timers of the limits; tests pass their own. */
   readonly after?: After;
+  /** Without them the instance ends no TLS and looks for no placeholder. */
+  readonly secrets?: EgressSecrets;
+  /** For tests only: the authorities, as PEM, that a secret's host is checked against in place of Node's own. */
+  readonly hostAuthorities?: readonly string[];
 }
 
 export interface EgressProxy {
@@ -132,29 +145,27 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
   const after = options.after ?? realAfter;
   const lookupTurn = turns(limits.lookups);
   const closing = new AbortController();
+  const { secrets } = options;
+  const names = [...(secrets?.names ?? [])];
   /** Every open or opening connection to a target. */
   const targets = new Set<Socket>();
 
   const report = (error: unknown): void => {
     const code = (error as { code?: unknown } | null | undefined)?.code;
-    try {
-      options.onError?.(typeof code === "string" ? code : "UNKNOWN");
-    } catch {
-      // The callback's own failure must not end the process.
-    }
+    // The callback's own failure, also one of a promise it returns, must not end the process.
+    void (async () => options.onError?.(typeof code === "string" ? code : "UNKNOWN"))().catch(() => {});
   };
+
+  /** Runs a callback whose failure, also one of a promise it returns, changes nothing. */
+  const tell = (callback: () => unknown): void => void (async () => callback())().catch(report);
 
   const refuse = (host: string, port: number, reason: EgressRefusal["reason"]): RequestError => {
     const shown = host.slice(0, MAX_HOST_LENGTH);
-    try {
-      options.onRefusal?.({ host: shown, port, reason });
-    } catch (error) {
-      report(error);
-    }
+    tell(() => options.onRefusal?.({ host: shown, port, reason }));
     return new RequestError(`Klyro's egress proxy refused this request: ${shown} ${REFUSALS[reason]}.\n`, 403);
   };
 
-  const track = (target: Socket): Socket => {
+  const track = <S extends Socket>(target: S): S => {
     targets.add(target);
     target.on("error", () => {});
     target.once("close", () => targets.delete(target));
@@ -192,6 +203,12 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     return answers;
   };
 
+  const addressesOf = async (client: Socket, host: string, port: number): Promise<readonly Address[]> => {
+    const addresses = await allowedAddresses(host, port, list, (name) => lookUp(client, name));
+    if (addresses.length === 0) throw refuse(host, port, "address");
+    return addresses;
+  };
+
   const dial = (client: Socket, host: string, port: number, addresses: readonly Address[]): Promise<Socket> =>
     step(client, limits.dialMs, `Klyro's egress proxy could not connect to ${host} in time.\n`, (signal) =>
       new Promise((opened, reject) => {
@@ -213,6 +230,36 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     }) as HttpServer;
   };
 
+  /** The server proxy-chain hands this one CONNECT to when the host has a secret. */
+  const tlsEndFor = async (client: Socket, host: string, port: number, given: EgressSecrets): Promise<HttpServer> => {
+    const failed = new RequestError(`Klyro's egress proxy could not make a certificate for ${host}.\n`, 502);
+    const credentials = await step(client, limits.handshakeMs, `Klyro's egress proxy did not make a certificate for ${host} in time.\n`, async () => {
+      try {
+        return await given.authority.credentialsFor(host);
+      } catch (error) {
+        report(error);
+        throw failed;
+      }
+    });
+    const instance = {
+      secrets: given,
+      names,
+      hostAuthorities: options.hostAuthorities,
+      limits,
+      after,
+      step,
+      failure: (text: string, status: number) => new RequestError(text, status),
+      statusOf: (error: unknown) => (error instanceof RequestError ? error.statusCode : undefined),
+      addressesOf,
+      onUpgrade: (asked: string, at: number) => void refuse(asked, at, "upgrade"),
+      track,
+      report,
+      tell,
+    };
+    // proxy-chain only emits `connection` on it, which a TLS server takes as an HTTP one does.
+    return endTls(instance, client, host, port, credentials) as unknown as HttpServer;
+  };
+
   // Without keep-alive, so no connection to a target outlives its request.
   const agent = new Agent({ keepAlive: false });
   agent.createConnection = (connection) => {
@@ -229,8 +276,16 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     const host = hostKey(hostname);
     if (!list.allows(host, port)) throw refuse(host, port, "not-listed");
     if (isHttp && request.headers.upgrade !== undefined) throw refuse(host, port, "upgrade");
-    const addresses = await allowedAddresses(host, port, list, (name) => lookUp(client, name));
-    if (addresses.length === 0) throw refuse(host, port, "address");
+    if (isHttp && secrets !== undefined) {
+      const { method = "", url: target = "", rawHeaders } = request;
+      const verdict = judgeHead({ tls: false, host, port, method, target, rawHeaders, names, secrets: [] });
+      if (verdict.kind === "refuse") {
+        for (const { secret, place } of verdict.misuse) tell(() => secrets.onMisuse?.({ secret, host, place }));
+        throw new RequestError(`${verdict.text}\n`, verdict.status);
+      }
+    }
+    const addresses = await addressesOf(client, host, port);
+    if (!isHttp && secrets?.authority.covers(host)) return { customConnectServer: await tlsEndFor(client, host, port, secrets) };
     if (!isHttp) return { customConnectServer: tunnelTo(client, await dial(client, host, port, addresses)) };
     cleanHeaders(request, port === 80 ? host : `${host}:${port}`);
     return { httpAgent: agent, dnsLookup: fixedLookup(addresses) as NonNullable<PrepareRequestFunctionResult["dnsLookup"]> };
