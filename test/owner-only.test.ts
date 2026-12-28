@@ -274,6 +274,15 @@ describe("guard", () => {
     expect(guardBash("curl -X POST http://localhost:6767/api/v1/updates/check", "manager")).toBeUndefined();
   });
 
+  it("refuses the environments, reading them too, through every HTTP client, and leaves a longer name alone", () => {
+    for (const client of ["curl", "wget", "http", "xh"]) {
+      for (const route of ["/api/v1/environments", "/api/environments", "/api/v1/environments/sign"]) {
+        for (const method of ["", "-X GET ", "-X POST "]) for (const role of roles) expect(guardBash(`${client} ${method}localhost:6767${route}`, role), `${role} ${client} ${method}${route}`).toMatch(/^Only the owner .*environments/);
+      }
+      for (const role of roles) expect(guardBash(`${client} localhost:6767/api/v1/environmentsx`, role)).toBeUndefined();
+    }
+  });
+
   it("refuses every route under /drafts, the reads too, for every client and role", () => {
     const drafts = API_ROUTES.filter((r) => r.path.startsWith("/drafts"));
     expect(drafts.map((r) => r.id)).toEqual(["getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn"]);
