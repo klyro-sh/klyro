@@ -90,11 +90,13 @@ export const KLYRO_EXTRAS: readonly string[] = [
 /**
  * Files whose change always asks for a pull request of the triage, in any repo
  * and whatever `gates.sensitiveExcept` says: the code that decides these
- * merges, so that a change to it never merges itself, and code that guards the
- * owner's machine, secrets and devices: auto update would run it unseen. A file
- * on neither this list nor the sensitive one merges without asking. It counts
- * only while `selfImprovement.autoMerge` is on, since every pull request of the
- * triage asks while it is off, and never for a ticket's pull request.
+ * merges, so that a change to it never merges itself, code that guards the
+ * owner's machine, secrets and devices, and what a session is told, what its
+ * commands refuse, what the web API accepts, what makes a brief count as ready
+ * and how the page has the owner sign. A file on neither this list nor the
+ * sensitive one merges without asking. It counts only while
+ * `selfImprovement.autoMerge` is on, since every pull request of the triage asks
+ * while it is off, and never for a ticket's pull request.
  */
 export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/pipeline/**",
@@ -240,6 +242,18 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/snapshot.ts",
   "src/sessions/handoff.ts",
   "src/reload.ts",
+  "src/web/shared.ts",
+  "src/web/shared-key-label.ts",
+  "src/web/shared-linear-key.ts",
+  "src/sessions/wait-review.ts",
+  "src/sessions/wait.ts",
+  "src/sessions/failures.ts",
+  "src/commands/job-log.ts",
+  "src/findings.ts",
+  "src/triage-trouble.ts",
+  "src/agent-frontmatter.ts",
+  "src/commands/overlaps.ts",
+  "src/web/activity-view.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];
