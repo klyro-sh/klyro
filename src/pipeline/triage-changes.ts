@@ -31,7 +31,9 @@ const TRIAGE_CONTEXTS = ["klyro/security", "klyro/review"] as const;
 /**
  * Files whose change always asks for a triage pull request, in any repo and
  * whatever `gates.sensitiveExcept` says: the code that decides these merges, so
- * that a change to it never merges itself. They come on top of the sensitive
+ * that a change to it never merges itself, and code that guards the owner's
+ * secrets, network and machine. A file on neither this list nor the sensitive
+ * one merges without asking. They come on top of the sensitive
  * files, and only while `selfImprovement.autoMerge` is on, since every pull
  * request asks while it is off.
  */
@@ -61,6 +63,17 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/web/remote.ts",
   "src/web/signing-keys.ts",
   "src/web/shared-admin.ts",
+  // Code that guards secrets, the network and the machine, or acts with the owner's rights: auto update would run it unseen.
+  "src/secret-store/**",
+  "src/egress/**",
+  "src/remote/**",
+  "src/key-relay/**",
+  "src/janitor/**",
+  "src/install.ts",
+  "src/sessions/service.ts",
+  "src/web/admin.ts",
+  "src/web/api.ts",
+  "src/web/actions.ts",
 ];
 
 export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo" | "triageAutoMerge">;
@@ -338,17 +351,17 @@ class TriageChanges {
     return (await this.deps.triageAutoMerge?.()) === true;
   }
 
-  /** What its files hold; notes why when they cannot be read. `own`: by the rules of `selfImprovement.autoMerge`. */
-  private async filesOf(pull: LinkedPull, own: boolean): Promise<FileChecks | undefined> {
+  /** What its files hold; notes why when they cannot be read. `for`: a merge without asking, whose rules are stricter, or a question asked anyway. */
+  private async filesOf(pull: LinkedPull, use: { readonly for: "auto-merge" | "question" }): Promise<FileChecks | undefined> {
     const repo = changeRepo(pull.ref);
     const read = await pullFileChecks(this.deps.pulls, this.run.state, pull, this.deps.clock.now(), {
       // A fork of Klyro holds Klyro's own sensitive files too.
-      repos: own ? [repo, KLYRO_REPO] : [repo],
+      repos: use.for === "auto-merge" ? [repo, KLYRO_REPO] : [repo],
       // Named in every question, whatever `gates.holdNewDependencies` says.
       holdDependencies: true,
       sensitivePaths: this.deps.sensitivePaths ?? [],
       sensitiveExcept: this.deps.gates?.sensitiveExcept ?? [],
-      ...(own ? { alwaysAsk: TRIAGE_ALWAYS_ASK } : {}),
+      ...(use.for === "auto-merge" ? { alwaysAsk: TRIAGE_ALWAYS_ASK } : {}),
     });
     if (read.files === undefined) this.run.note(read.note);
     return read.files;
@@ -356,7 +369,7 @@ class TriageChanges {
 
   /** With `selfImprovement.autoMerge` on and no question left about this head: asks when something about it does, else merges. */
   private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[]): Promise<void> {
-    const files = await this.filesOf(pull, true);
+    const files = await this.filesOf(pull, { for: "auto-merge" });
     if (files === undefined) return;
     const reasons = this.askReasons(pull, origin, questions, files);
     if (reasons.length > 0) return this.post(pull, files, `The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reasons.join("; ")}.`);
@@ -377,7 +390,7 @@ class TriageChanges {
   }
 
   private async ask(pull: LinkedPull): Promise<void> {
-    const files = await this.filesOf(pull, false);
+    const files = await this.filesOf(pull, { for: "question" });
     if (files !== undefined) await this.post(pull, files, ALWAYS_ASKED);
   }
 

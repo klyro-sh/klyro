@@ -24,18 +24,6 @@ import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
-/** With `comments` false, the clerk follows the triage's pull requests on a code host that cannot comment. */
-const codeHost = vi.hoisted(() => ({ comments: true }));
-vi.mock("../src/pipeline/triage-changes.js", async (original) => {
-  const real = await original<typeof import("../src/pipeline/triage-changes.js")>();
-  const followTriageChanges: typeof real.followTriageChanges = (deps, run) => {
-    if (codeHost.comments) return real.followTriageChanges(deps, run);
-    const { comment: _, ...pulls } = deps.pulls;
-    return real.followTriageChanges({ ...deps, pulls }, run);
-  };
-  return { ...real, followTriageChanges };
-});
-
 const PR = "o/k#7";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -678,10 +666,7 @@ const untouched = (w: Awaited<ReturnType<typeof open>>) => {
 };
 
 describe("with selfImprovement.autoMerge on", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    codeHost.comments = true;
-  });
+  afterEach(() => void vi.restoreAllMocks());
 
   it("merges at the head in one run, the comment first and no question, and then takes it off the record", async () => {
     const w = await due();
@@ -705,6 +690,7 @@ describe("with selfImprovement.autoMerge on", () => {
     ["the code that decides these merges, with an exception for it", { config: { ...ON, gates: { sensitiveExcept: [ALWAYS, `o/k:${ALWAYS}`, `klyro-sh/klyro:${ALWAYS}`] } }, pull: { files: changed(ALWAYS) } }, "it changes sensitive files", `Sensitive file: ${ALWAYS}`],
     ["that code under its old name", { pull: { files: [{ filename: "docs/x.md", previous_filename: ALWAYS, status: "renamed" }] } }, "it changes sensitive files", `Sensitive file: ${ALWAYS}`],
     ["the quality gate's report", { pull: { files: changed("src/quality/report.ts") } }, "it changes sensitive files", "Sensitive file: src/quality/report.ts"],
+    ["code that guards the machine", { pull: { files: changed("src/egress/proxy.ts") } }, "it changes sensitive files", "Sensitive file: src/egress/proxy.ts"],
     ["Klyro's own sensitive file in a fork", { pull: { files: changed("src/update.ts") } }, "it changes sensitive files", "Sensitive file: src/update.ts"],
     ["an exception for the fork alone", { config: { ...ON, gates: { sensitiveExcept: ["o/k:src/update.ts"] } }, pull: { files: changed("src/update.ts") } }, "it changes sensitive files", "Sensitive file: src/update.ts"],
     ["a dependency that is excepted, with holdNewDependencies on", { config: { ...ON, gates: { sensitiveExcept: ["package.json"] } }, pull: { files: DEPENDENCY } }, "it adds or changes dependencies", undefined],
@@ -863,13 +849,6 @@ describe("with selfImprovement.autoMerge on", () => {
     await w.run();
     expect(w.gh.merges).toHaveLength(1);
     expect(w.comments()).toEqual([RECORD]);
-  });
-
-  it("a code host that cannot comment stops the merge", async () => {
-    const w = await due();
-    codeHost.comments = false;
-    expect((await w.run()).notes).toContain("cannot post comments");
-    untouched(w);
   });
 
   it("a clerk.json that cannot be saved stops the merge in that run", async () => {

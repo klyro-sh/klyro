@@ -679,7 +679,7 @@ const CONFIG_HELP: SettingsHelp = {
     title: "Merge the triage's pull requests by itself",
     what:
       "Whether the clerk merges a pull request of the daily triage without asking you, once a reviewer approved it, its checks and Klyro's security and code review passed, and it settled. " +
-      "It still asks about sensitive files, the code that decides these merges, new dependencies while gates.holdNewDependencies is on, and an ask-before-merge label on the pull request. Each merge leaves a comment on the pull request. No track's switch and no gate changes this.",
+      "It still asks about sensitive files, the code that decides these merges, a fixed list of other code that guards this machine, new dependencies while gates.holdNewDependencies is on, and an ask-before-merge label on the pull request. A change to any other file merges. Each merge leaves a comment on the pull request. No track's switch and no gate changes this.",
     when: "Turn it on once you trust the triage's fixes and their reviews.",
     default: "false: the clerk asks you before each merge, and your answer needs the passkey.",
     options: onOff("A ready pull request of the triage merges without asking, unless something in it asks.", "The clerk asks you about each one."),
