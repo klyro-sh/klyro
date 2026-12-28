@@ -691,4 +691,9 @@ describe("what decides whether a triage pull request merges without asking", () 
     await writeFile(file, text);
     expect(await read()).toEqual({ autoMerge, updatesFromBranch });
   });
+
+  it("is off and not from the branch with no config file, whose defaults hold", async () => {
+    const read = triageMergeRulesReader(join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json"));
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: false });
+  });
 });

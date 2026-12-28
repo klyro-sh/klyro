@@ -899,6 +899,16 @@ describe("with selfImprovement.autoMerge on", () => {
     expect(await w.questions()).toEqual(["answered merge acted"]);
   });
 
+  it.each([
+    ["updates.channel", { auto: true, channel: "release" }],
+    ["updates.auto", { auto: false, channel: "branch" }],
+  ])("the last read stops the merge before the comment when only %s changed so that auto update follows the branch", async (_, updates) => {
+    const w = await due({ config: { ...ON, updates } });
+    w.beforeLastRead(() => w.configure({ ...ON, updates: { auto: true, channel: "branch" } }));
+    expect((await w.run()).notes).toContain("this machine installs what is merged by itself by now");
+    untouched(w);
+  });
+
   type Open = Awaited<ReturnType<typeof open>>;
   it.each<[string, (w: Open) => unknown]>([
     ["the setting off", (w) => w.configure({ selfImprovement: { repo: "o/k" } })],
