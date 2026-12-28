@@ -552,10 +552,17 @@ describe("the record on disk", () => {
         name, startedAt: at, attemptedAt: at, attempts: 1, doneAt: at, ...(opensIssue(kind) ? { bodyHash: BODY, issue: issueOf(i + 1) } : {}), ...(kind === "ticket" ? { sectionHash: BODY } : {}),
       }));
     });
-    const from = performance.now();
-    await w.start(id, steps[last]!.name);
-    await w.finish(id, steps[last]!.name);
-    expect(performance.now() - from).toBeLessThan(1_000);
+    const planted = await readFile(w.file(id));
+    const took: number[] = [];
+    // The fastest of three: a busy machine slows one try down, and only slow code slows them all.
+    for (let i = 0; i < 3; i += 1) {
+      await writeFile(w.file(id), planted);
+      const from = performance.now();
+      await w.start(id, steps[last]!.name);
+      await w.finish(id, steps[last]!.name);
+      took.push(performance.now() - from);
+    }
+    expect(Math.min(...took)).toBeLessThan(1_000);
     expect(await w.steps(id)).toHaveLength(last + 1);
   });
 });

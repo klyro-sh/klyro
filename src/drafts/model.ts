@@ -14,10 +14,12 @@ import { traitsFor } from "../tracker/traits.js";
 
 /** A draft's id: `dr-` and 8 lowercase hex characters. */
 export const DRAFT_ID = /^dr-[0-9a-f]{8}$/;
+/** The text of a local id, for every pattern that holds one. */
+const LOCAL = "[a-z][a-z0-9-]{0,39}";
 /** The id of a ticket or a requirement within its draft. */
-export const LOCAL_ID = /^[a-z][a-z0-9-]{0,39}$/;
+export const LOCAL_ID = new RegExp(`^${LOCAL}$`);
 /** The name of a publishing step, as `publishSteps` in `publish-steps.ts` writes it. */
-const STEP_NAME = new RegExp(String.raw`^(?:(?<alone>parent|register|event)|(?<ticket>ticket|child) ID|(?<link>blocked) ID by ID)$`.replaceAll("ID", LOCAL_ID.source.slice(1, -1)));
+const STEP_NAME = new RegExp(`^(?:(?<alone>parent|register|event)|(?<ticket>ticket|child) ${LOCAL}|(?<link>blocked) ${LOCAL} by ${LOCAL})$`);
 /** The version of both files this build reads and writes. */
 export const DRAFT_VERSION = 1;
 /** The most revisions one draft keeps. */
