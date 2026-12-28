@@ -84,7 +84,7 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
-    ...(localModel === undefined ? sessionMembers(command) : { sessionRoles: [] }),
+    ...(localModel === undefined ? sessionMembers(command) : { sessionRoles: [], runsLocalModel: true as const }),
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).

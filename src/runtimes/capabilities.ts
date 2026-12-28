@@ -26,7 +26,7 @@ export function capabilityRefusal(role: StartedRole, runtime: Pick<AgentRuntime,
 }
 
 /** What the gate reads of a runtime. */
-type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "sessionRoles" | "workerPreview"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> };
+type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "sessionRoles" | "runsLocalModel" | "workerPreview"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> };
 
 /**
  * Why `role` may not run on `runtime` under this config, or undefined when it
@@ -40,9 +40,10 @@ export function roleRefusal(role: StartedRole, runtime: GatedRuntime, config: Kl
   const missing = missingCapabilities(role, runtime, config);
   if (missing.length > 0) return capabilityRefusal(role, runtime, missing);
   const { sessionRoles } = runtime;
-  if (sessionRoles?.length === 0) {
+  if (runtime.runsLocalModel === true) {
     return `${role} cannot run on runtime ${runtime.id}: it runs a model on this machine, which Klyro uses only for the blind pick and the read-only helpers`;
   }
+  if (sessionRoles?.length === 0) return `${role} cannot run on runtime ${runtime.id}: ${runtime.displayName} runs no sessions in Klyro`;
   if (sessionRoles !== undefined && !sessionRoles.includes(role)) {
     return `${role} cannot run on runtime ${runtime.id}: ${runtime.displayName} runs only ${rolesText(sessionRoles)} sessions in Klyro`;
   }
