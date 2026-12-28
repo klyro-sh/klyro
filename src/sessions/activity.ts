@@ -72,11 +72,12 @@ export const QUIET_MS = 10 * 60_000;
 export const RECORD_TOLERANCE_MS = 15_000;
 /**
  * A background shell started longer ago than this no longer keeps an idle
- * session waiting, ended or not: `klyro prove` waits at most 80 minutes and
- * runs the test command at most twice for an hour, and `klyro worker
- * wait-review` takes at most two hours.
+ * session waiting, ended or not: `klyro prove` waits for hours while other
+ * proofs are ahead of it in the machine's line, and a worker taken for idle
+ * meanwhile would be nudged and free its slot for one more worker, whose proof
+ * makes the line longer.
  */
-export const BACKGROUND_SHELL_MAX_MS = 4 * 60 * 60_000;
+export const BACKGROUND_SHELL_MAX_MS = 12 * 60 * 60_000;
 /** A retry that has not resumed the session this long after it was due is not coming: the session is stalled. */
 export const RETRY_GRACE_MS = 2 * 60_000;
 
