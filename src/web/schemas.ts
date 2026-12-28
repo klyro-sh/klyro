@@ -240,7 +240,8 @@ export const settingsSchema = z
       manager: role,
       worker: workerRole,
       triage: role,
-      runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), sessionIds: z.array(z.string()).readonly(), roleIds: z.strictObject({ manager: z.array(z.string()).readonly(), worker: z.array(z.string()).readonly(), triage: z.array(z.string()).readonly() }), helperIds: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
+      "track-author": role,
+      runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), sessionIds: z.array(z.string()).readonly(), roleIds: z.strictObject({ manager: z.array(z.string()).readonly(), worker: z.array(z.string()).readonly(), triage: z.array(z.string()).readonly(), "track-author": z.array(z.string()).readonly() }), helperIds: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
     }),
     tracks: z.array(z.strictObject({ ref: z.string(), switches, looser: z.array(z.strictObject({ name: z.enum(GATE_NAMES), from: z.enum(["track", "gates"]) })) })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),
@@ -648,7 +649,7 @@ export const feedEventSchema = z
       type: z.literal("changed"),
       /**
        * What a view shows changed on disk, with no event of its own: `tracks` (a track's other events, clerk.json),
-       * `switches` (tracks.json: the tracks and their switches), `sessions` (sessions.json), `config` (config, prompts, passkeys, remote access), `away`, `updates`, `improve` (friction, triage, scorecard).
+       * `switches` (tracks.json: the tracks and their switches), `sessions` (sessions.json), `config` (config, prompts, passkeys, remote access), `away`, `updates`, `improve` (friction, triage, scorecard), `drafts` (any draft of a track).
        */
       what: z.enum(FEED_CHANGES),
       at: iso,

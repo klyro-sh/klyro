@@ -12,6 +12,8 @@ import { LINE_END } from "../text.js";
 
 /** A draft's id: `dr-` and 8 lowercase hex characters. */
 export const DRAFT_ID = /^dr-[0-9a-f]{8}$/;
+/** The id of a ticket or a requirement within its draft. */
+export const LOCAL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** The version of both files this build reads and writes. */
 export const DRAFT_VERSION = 1;
 /** The most revisions one draft keeps. */
@@ -30,7 +32,7 @@ const ID_RULE = "must be a lowercase letter, then up to 39 lowercase letters, di
 
 const text = (max: number, min = 0) => z.string().min(min).max(max);
 const line = (max: number) => text(max, 1).refine((value) => !LINE_END.test(value), ONE_LINE);
-const localId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, ID_RULE);
+const localId = z.string().regex(LOCAL_ID, ID_RULE);
 const repository = z.string().refine(isRepoName, "must be a repository as owner/repo");
 
 /** Whether no name stands twice in `names`, in any letter case. */

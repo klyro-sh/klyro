@@ -64,6 +64,14 @@ export class SignatureError extends Error {
   }
 }
 
+/** The Mac's passkey, which alone may sign this, is missing or cannot be read: the owner has something to do before any signature counts. */
+export class PasskeyMissingError extends SignatureError {
+  constructor(message: string) {
+    super(message);
+    this.name = "PasskeyMissingError";
+  }
+}
+
 // Both paths are spelt once, in paths.ts; re-exported for the key code's callers.
 export { ownerKeyFile, passkeyFile };
 
@@ -1127,9 +1135,9 @@ export class Signer {
     try {
       keys = await this.keys();
     } catch {
-      throw new SignatureError(why.unreadable);
+      throw new PasskeyMissingError(why.unreadable);
     }
-    if (keys.length === 0) throw new SignatureError(why.missing);
+    if (keys.length === 0) throw new PasskeyMissingError(why.missing);
     return keys;
   }
 

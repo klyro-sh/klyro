@@ -35,7 +35,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
-import { type Browser, type BrowserContext, chromium, type Page, type Route, type WebSocketRoute } from "playwright-core";
+import { type Browser, type BrowserContext, chromium, type Locator, type Page, type Route, type WebSocketRoute } from "playwright-core";
 import { z } from "zod";
 import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
 import { decodePng } from "./png.ts";
@@ -79,6 +79,7 @@ import {
   boardStages,
   boardTools,
   FILLED,
+  findingButtons,
   fontMissing,
   HELD,
   type HeldSelector,
@@ -833,7 +834,7 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
   await settle(page);
   await page.locator(".settings-body > div:not([hidden]) :is(button, input, .k-select, summary):visible").last().focus();
   await settle(page);
-  const found = await page.evaluate(saveBarProblems);
+  const found = await page.evaluate(saveBarProblems, { selector: ".setting-bar", within: ".settings-body" });
   if (width <= 720) found.push(...(await page.evaluate(lowTargets, THUMB)));
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
   await settle(page);
@@ -961,8 +962,8 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
 
 /**
  * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, must not
- * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, each
- * Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, "Check
+ * again", each Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function runtimeFormProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -979,7 +980,7 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
         ["page-scroll", await page.evaluate(pageScroll)],
         ["escapes", await page.evaluate(escapes)],
       ];
-      for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
+      for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-runtimes-head button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
       await page.evaluate(axeCore.source);
       found.push(["axe", await page.evaluate(axeCheck)]);
       // A form the page does not take as filled in would hide its command, the longest text here.
@@ -1294,7 +1295,7 @@ const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
         for (const details of document.querySelectorAll<HTMLDetailsElement>(".settings-body > div:not([hidden]) details")) details.open = true;
       }),
   },
-  "/settings?section=safety": { holds: [".setting-row", ".setting-note", "form.setting-form"] },
+  "/settings?section=safety": { holds: [".setting-row", ".setting-note", "form.setting-form", ".setting-runtime-status"] },
   "/settings?section=access": { holds: [".setting-row"] },
   "/settings?section=history": { holds: [".setting-history"] },
 };
@@ -1346,8 +1347,8 @@ async function wideSession(browser: Browser): Promise<Problem[]> {
 /**
  * `wide`: each view of `paths` but the signed-out ones, each page of WIDE_PAGES and the Board with a ticket open, in the
  * light theme at each of WIDE_WIDTHS, takes the whole width beside the sidebar, holds its rows, forms and texts to
- * their tokens (`viewWidth`) and passes `page-scroll`, `escapes`, `clipped` and `overlap`; and an open session's
- * terminal takes its column. No screenshot, and not in CHECKS, so known-issues.json cannot allowlist it.
+ * their tokens (`viewWidth`) and passes `page-scroll`, `escapes`, `clipped` and `overlap`; a finding's buttons share a
+ * line at its row's end (`findingButtons`); and an open session's terminal takes its column. No screenshot, and not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function wideProblems(browser: Browser, paths: readonly string[]): Promise<string[]> {
   const lines: string[] = [];
@@ -1368,6 +1369,7 @@ async function wideProblems(browser: Browser, paths: readonly string[]): Promise
         await settle(page);
         found.push(...(await page.evaluate(viewWidth, { held: HELD, expected: holds, fills: path !== "/more", parts: path === "/design" ? [] : FILLED })), ...(await wideLayout(page)));
         if (path === "/board") found.push(...(await wideBoard(page, width)));
+        if (path === "/system?tab=improve") found.push(...(await page.evaluate(findingButtons)));
         return found;
       });
       report(`${path} light ${width}`, problems);
@@ -1838,10 +1840,43 @@ async function actionDialogProblems(browser: Browser, shoot: boolean): Promise<s
 /** The kinds of `details` on the Improve tab. */
 const IMPROVE_DETAILS = [".improve-more", ".improve-handled", ".improve-runs", ".improve-scorecard", ".improve-digest"] as const;
 
+/** Presses Tab until `target` has the focus; false when it never does. */
+async function tabTo(page: Page, target: Locator): Promise<boolean> {
+  for (let presses = 0; presses < 150; presses++) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((element) => element === document.activeElement)) return true;
+  }
+  return false;
+}
+
+/** Ticks F1 and F3 with Tab and Space, looks at where the bar stands while a control in the middle of the list has the focus, and goes on with Tab to each button of the bar. */
+async function tickTwo(page: Page): Promise<Problem[]> {
+  const found: Problem[] = [];
+  const all = page.locator(".improve-select-all input");
+  if ((await all.count()) === 0) return [{ selector: ".improve-select-all input", detail: "does not show" }];
+  await page.locator(".improve-finding").first().scrollIntoViewIfNeeded();
+  await all.focus();
+  for (const id of ["F1", "F3"]) {
+    const box = page.getByRole("checkbox", { name: `Select ${id}`, exact: true });
+    if ((await box.count()) === 0) return [...found, { selector: ".improve-select", detail: `${id} has no checkbox` }];
+    if (!(await tabTo(page, box))) found.push({ selector: ".improve-select", detail: `Tab does not reach the checkbox of ${id}` });
+    await page.keyboard.press("Space");
+    if (!(await box.isChecked())) found.push({ selector: ".improve-select", detail: `Space does not tick ${id}` });
+  }
+  await page.locator(".improve-finding").nth(6).locator("button").last().focus();
+  await settle(page);
+  found.push(...(await page.evaluate(saveBarProblems, { selector: ".improve-bar", within: ".improve-finding" })));
+  for (const name of ["Make one ticket", "Dismiss", "Clear the selection"]) {
+    const button = page.locator(".improve-bar").getByRole("button", { name, exact: true });
+    if ((await button.count()) === 0 || !(await tabTo(page, button))) found.push({ selector: ".improve-bar", detail: `Tab does not reach ${name}` });
+  }
+  return found;
+}
+
 /**
- * `improve-open`: /system?tab=improve at 360px with "Show more" pressed and every `details` open must not scroll
- * sideways, let nothing past its edge, and break no axe rule; each kind of `details` is there, its buttons, summaries
- * and filters are THUMB high, and Start triage is as wide as the tab. The view's own check sees them closed. Not in
+ * `improve-open`: /system?tab=improve at 360px with "Show more" pressed, every `details` open and two findings of two
+ * repos ticked with the keys alone (`tickTwo`), so that the bar of the selected ones shows, must not scroll sideways, let nothing past its edge, and break no axe rule; each kind of `details` is there, its buttons, summaries
+ * and filters are THUMB high, the label of each checkbox is so in height and width, and Start triage is as wide as the tab. The view's own check sees them closed. Not in
  * CHECKS, so known-issues.json cannot allowlist it.
  */
 async function improveOpenProblems(browser: Browser): Promise<string[]> {
@@ -1864,6 +1899,11 @@ async function improveOpenProblems(browser: Browser): Promise<string[]> {
         for (const details of document.querySelectorAll<HTMLDetailsElement>("[role=tabpanel] details")) details.open = true;
       });
       await settle(page);
+      found.push(...(await tickTwo(page)));
+      for (const label of await page.locator(".improve-select-all label, .improve-select label").all()) {
+        const box = await label.boundingBox();
+        if (box === null || box.height < THUMB || box.width < THUMB) found.push({ selector: ".improve-select label", detail: `${box?.width}px by ${box?.height}px, under ${THUMB}px` });
+      }
       for (const selector of IMPROVE_DETAILS) if ((await page.locator(`${selector}[open]`).count()) === 0) found.push({ selector, detail: "details: the page has none" });
       for (const selector of ["[role=tabpanel] button", "[role=tabpanel] summary", ".improve-filters .k-select", ".improve-filters input"]) found.push(...(await lowControls(page, selector)));
       const start = await page.getByRole("button", { name: "Start triage" }).boundingBox();

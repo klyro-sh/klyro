@@ -101,9 +101,11 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  runtimesViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
+import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftViewSchema } from "./schemas-drafts.js";
 import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 
@@ -166,6 +168,13 @@ const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscal
 /** What a body of an environment route that does not fit is refused with. */
 const NO_ENVIRONMENT_CHANGE = "the body is not a change of an environment; nothing was changed";
 
+/** What an answer that holds a draft's texts says of them. */
+const DRAFT_TEXTS =
+  "Refused over Tailscale unless `remote.full` is on. The texts of the draft are answered exactly as stored and are untrusted: whoever shows them makes control and invisible characters visible. " +
+  "`approval` is absent when nothing was ever approved; without `changes` Klyro could not compute what changed since, and an empty list means that nothing did.";
+/** The same for the two routes of an approval, which a phone cannot sign. */
+const DRAFT_SIGNED = "Refused over Tailscale, with `remote.full` on too: only the Mac's passkey, on the localhost page, approves a draft.";
+
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read", appScope: "read" },
   { id: "getWaiting", method: "GET", path: "/now/waiting", summary: "How many things wait for the owner: the needsYou items of GET /now that name no decision. Tickets and setup checks may be up to ten minutes old", response: waitingSchema, remote: "read", appScope: "read" },
@@ -219,13 +228,19 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postTicketClaim", method: "POST", path: "/tickets/claim", summary: "Claim one ready ticket through the runner's checks and start its worker (`klyro runner --ticket`)", body: ticketIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTicketApproveMerge", method: "POST", path: "/tickets/approve-merge", summary: "Let the clerk merge a ticket's PR on a track without signatures (`klyro ticket approve-merge`); signed once the Mac has a passkey", body: ticketApproveMergeBody, response: actionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postTicketPriority", method: "POST", path: "/tickets/priority", summary: "Put a ticket ahead of the others, or take that back (`klyro ticket priority <issue> on|off`); over Tailscale it must be signed", body: ticketPriorityBody, response: actionResultSchema, remote: "signed" },
-  { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding into a ${marksFor("github").status("new")} ticket on a track of its repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
-  { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
+  { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding, or several of one repo, into one ${marksFor("github").status("new")} ticket on a track of that repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
+  { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work, or several with one reason, all or none (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
   { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", appScope: "answer", remoteNote: "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
+  // The drafts of tracks that do not exist yet (src/drafts/service.ts).
+  { id: "getDraft", method: "GET", path: "/drafts/{id}", summary: "One draft of a track: its state, its newest revision, and the last approval with whether it still counts and what changed since", response: draftViewSchema, remote: "local-only", remoteNote: DRAFT_TEXTS },
+  { id: "getDraftChecks", method: "GET", path: "/drafts/{id}/checks", summary: "Run the checks on a draft's newest revision: its errors, the checks that could not run and its warnings", response: draftChecksSchema, remote: "local-only" },
+  { id: "postDraftApproveChallenge", method: "POST", path: "/drafts/{id}/approve/challenge", summary: "Passkey options to approve a draft's newest revision, named by its hash, and the exact content signed; 409 without a passkey on the Mac", body: draftChallengeBody, response: draftChallengeSchema, remote: "local-only", remoteNote: DRAFT_SIGNED },
+  { id: "postDraftApprove", method: "POST", path: "/drafts/{id}/approve", summary: "Approve a draft's newest revision, always with the passkey assertion over the content the challenge named", body: draftApproveBody, response: draftViewSchema, remote: "local-only", remoteNote: `${DRAFT_SIGNED} The answer is that of getDraft.` },
+  { id: "postDraftReturn", method: "POST", path: "/drafts/{id}/return", summary: "Send a draft in review back to its author with a reason (`klyro draft return`)", body: draftReturnBody, response: draftViewSchema, remote: "local-only", remoteNote: DRAFT_TEXTS },
   // ---- admin: Health, Improve, Memory, Activity, and the config rows, the config file, Passkey and Remote access of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
@@ -294,6 +309,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: settingsHistorySchema,
     remote: "local-only",
   },
+  { id: "getRuntimes", method: "GET", path: "/admin/runtimes", summary: "Every configured AI runtime: whether its program is found, its version, its sign-in and whether Klyro can use it, as `klyro runtime list` says", query: { refresh: "1 asks every program again, not an answer kept for up to 10 minutes" }, response: runtimesViewSchema, remote: "local-only" },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },

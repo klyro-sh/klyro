@@ -297,7 +297,7 @@ describe("the checks of the runtimes", () => {
         return (error as Error).message.includes("unknown runtime");
       }
     });
-    expect(refused).toHaveLength(9);
+    expect(refused).toHaveLength(10);
     expect([...FIELDS.keys()].filter(namesRuntime)).toEqual(refused);
   });
 

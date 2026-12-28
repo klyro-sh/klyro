@@ -6,6 +6,7 @@ import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, outgoingCheck, signInCodeHosts, trackRegistry } from "../context.js";
+import type { StartedRole } from "../runtimes/choices.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
 import { isInputBoxLine } from "../sessions/screen-redact.js";
@@ -24,7 +25,7 @@ import { type Decision, DECISION_ID } from "../decisions/model.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { readLaunchedWith } from "../sessions/launched-with.js";
-import { type Role, SessionRegistry } from "../sessions/registry.js";
+import { SessionRegistry } from "../sessions/registry.js";
 import { SessionError, SessionService, type SessionView } from "../sessions/service.js";
 import { activityText, type LaunchedWith, launchedText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
@@ -34,6 +35,7 @@ import { uncheckedLine } from "./session-texts.js";
 import { isOver, isUnderWay } from "../pipeline/ticket-wait.js";
 import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, ticketUrl, type TicketRef } from "../refs.js";
+import { safeText } from "../text.js";
 
 export interface SessionCommandIo extends ErrIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -62,7 +64,7 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       // Before the start: a config that fails to load must not make a started session look failed.
       const { runtimeName } = runtimeScreenFor((await loadConfig(deps.paths.configFile)).config, role);
       let started: SessionView;
-      if ((role as Role) === "worker") {
+      if ((role as StartedRole) === "worker") {
         const hand = await startWorkerByHand(deps, ref, start);
         started = hand.view;
         for (const line of handStartLines(ref, hand)) print(line);
@@ -257,7 +259,8 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
 function formatView(v: SessionView & { readonly launchedWith?: LaunchedWith }, now: number): string {
   const state = v.state === "exited" && v.exitCode !== undefined ? `exited ${v.exitCode}` : v.state;
   const doing = v.activity !== undefined && v.state !== "exited" && v.state !== "gone" ? `  (${activityText(activityJson(v.activity), now)})` : "";
-  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}${v.launchedWith !== undefined ? `  ${launchedText(v.launchedWith)}` : ""}`;
+  const ended = v.endedReason !== undefined ? `\n  Klyro ended it: ${safeText(v.endedReason)}` : "";
+  return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}${v.launchedWith !== undefined ? `  ${launchedText(v.launchedWith)}` : ""}${ended}`;
 }
 
 /** `klyro worker …`: commands only a worker session runs. */

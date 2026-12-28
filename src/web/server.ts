@@ -8,7 +8,7 @@ import type { Clock } from "../clock.js";
 import { algorithmKind } from "../crypto/passkey-algorithm.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
-import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
+import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, PasskeyMissingError, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
 import { IdentityRemovalError, keysRemain } from "../identity/removal.js";
@@ -23,6 +23,8 @@ import { ChangeRefError, formatTicketRef, parseTicketRef, TicketRefError } from 
 import { checkAdditions, RoleError } from "../roles.js";
 import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, type AppCaller, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteContext, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
+import type { DraftsService } from "../drafts/service.js";
+import { DraftError, DraftIdError, DraftNotFoundError } from "../drafts/store.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer } from "./oauth.js";
@@ -63,6 +65,7 @@ import type {
   trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
+import type { draftApproveBody, draftChallengeBody, draftReturnBody } from "./schemas-drafts.js";
 import { actionCommand, type CommandResult } from "./shared-actions.js";
 import type { AdminService, RulingSigner } from "./admin.js";
 import type {
@@ -128,6 +131,8 @@ export interface InboxServerDeps {
   readonly priority?: TicketPriority;
   /** Health, Improve and the admin sections of Settings; absent, their routes answer 404. */
   readonly admin?: AdminService;
+  /** The drafts of tracks; absent, their routes answer 404. */
+  readonly drafts?: DraftsService;
   /** The environments; absent, their routes answer 404. */
   readonly environments?: EnvironmentsService;
   /** Sign-in devices and sessions. */
@@ -383,6 +388,9 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
  */
 export function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
   if (error instanceof HttpError) return { status: error.status, message: error.message };
+  if (error instanceof DraftNotFoundError || error instanceof DraftIdError) return { status: 404, message: error.message };
+  // Before SignatureError, whose subclass it is: no signature was wrong, and the owner has something to do first.
+  if (error instanceof PasskeyMissingError || error instanceof DraftError) return { status: 409, message: error.message };
   if (error instanceof SignatureError) return { status: 403, message: error.message };
   if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };
   if (error instanceof InvalidRequest) return { status: 400, message: error.message };
@@ -410,6 +418,8 @@ interface HandlerMode {
   readonly promptSigned: (role: string, text: string, assertion: Assertion | undefined) => Promise<void>;
   /** Signs owner rulings with this page's own passkeys. */
   readonly rulings: RulingSigner;
+  /** This page's own signer, for a draft's approval: the Tailscale page's refuses every one. */
+  readonly draftSigner: Signer;
 }
 
 /** The localhost page: signed with the local passkey once one is registered. */
@@ -417,6 +427,7 @@ function localMode(deps: Handling): HandlerMode {
   return {
     by: "page",
     rulings: deps.signer,
+    draftSigner: deps.signer,
     offered: async () => {},
     signed: async (action, assertion, what) => {
       if (!(await deps.signer.registered())) return false;
@@ -473,6 +484,7 @@ function remoteMode(deps: Handling, remote: Signer): HandlerMode {
     signed,
     offered: (action, what) => phoneMaySign(remote, action, what),
     rulings: remoteRulings(deps.signer, remote),
+    draftSigner: remote,
     promptSigned: async (role, text, assertion) => void (await signed({ kind: "prompt", role, text }, assertion, "changing a role's prompt")),
   };
 }
@@ -671,6 +683,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const { issue, on } = body as z.infer<typeof ticketPriorityBody>;
       return deps.priority(parseTicketRef(issue), on);
     },
+    ...draftHandlers(deps.drafts, none, mode.draftSigner),
     ...signInHandlers(deps, page),
     postPasskeyOptions: async ({ req, body }) => {
       const { code } = body as z.infer<typeof passkeyOptionsBody>;
@@ -777,12 +790,28 @@ export function actionHandlers(actions: PortalActions | undefined, none: RouteHa
     postClerk: async ({ body }) => actions.runClerk((body as z.infer<typeof clerkBody>).dryRun),
     postFindingPromote: async ({ body }) => {
       const input = body as z.infer<typeof findingPromoteBody>;
-      return actions.promoteFinding(input.id, input.track);
+      return actions.promoteFinding(input.id, input.track, input.others);
     },
     postFindingDismiss: async ({ body }) => {
       const input = body as z.infer<typeof findingDismissBody>;
-      return actions.dismissFinding(input.id, input.reason);
+      return actions.dismissFinding(input.id, input.reason, input.others);
     },
+  };
+}
+
+/** The handlers of the draft routes. `signer` is the page's own. */
+function draftHandlers(drafts: DraftsService | undefined, none: RouteHandler, signer: Signer): Handlers {
+  if (drafts === undefined) return Object.fromEntries(API_ROUTES.filter((route) => /^\/drafts(\/|$)/.test(route.path)).map((route) => [route.id, none]));
+  return {
+    getDraft: async ({ params }) => drafts.view(params.id ?? ""),
+    getDraftChecks: async ({ params }) => drafts.checks(params.id ?? ""),
+    postDraftApproveChallenge: async ({ params, body }) => drafts.approvalOptions(params.id ?? "", (body as z.infer<typeof draftChallengeBody>).hash, signer),
+    postDraftApprove: async ({ params, body }) => {
+      const { assertion, ...signed } = body as z.infer<typeof draftApproveBody>;
+      // The signer refuses a missing assertion as one it cannot read, after it looked for its passkey.
+      return drafts.approve({ draft: params.id ?? "", ...signed }, assertionOf(assertion ?? {}), signer);
+    },
+    postDraftReturn: async ({ params, body }) => drafts.sendBack(params.id ?? "", body as z.infer<typeof draftReturnBody>),
   };
 }
 
@@ -1097,6 +1126,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const { repo, id, text, at, assertion } = body as z.infer<typeof memoryRulingBody>;
       return admin.rule({ repo, id, text, at }, assertion, mode.rulings);
     },
+    getRuntimes: async ({ query }) => admin.runtimes(query.get("refresh") === "1"),
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {
       const { key, value, assertion } = body as z.infer<typeof configSetBody>;

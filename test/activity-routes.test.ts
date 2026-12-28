@@ -11,6 +11,11 @@ const ASSERTION = { id: M, response: { signature: M } };
 const URL_OF = (n: number) => `https://github.com/o/r/issues/${n}?token=${M}#${M}`;
 const DEVICE = "0b9f7c1e-1111-4222-8333-444455556666";
 
+const idOf = (n: number) => `N-${n.toString(16).padStart(6, "0")}`;
+const idsFrom = (first: number, count: number) => Array.from({ length: count }, (_, i) => idOf(first + i));
+/** 100 characters, as a repo's name on GitHub may be long. */
+const LONG_NAME = `o/${"r".repeat(98)}`;
+
 interface Sample {
   readonly body: unknown;
   readonly params?: Record<string, string>;
@@ -41,8 +46,19 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postSessionStop: [{ body: { session: "klyro-worker-x", keepWorktree: false, force: true }, subject: "klyro-worker-x" }],
   postSessionSend: [{ body: { session: "klyro-worker-x", text: M }, subject: "klyro-worker-x" }],
   postSessionChoose: [{ body: { session: "klyro-worker-x", option: 7 }, subject: "klyro-worker-x" }],
-  postFindingPromote: [{ body: { id: "N-abc123", track: URL_OF(1) }, subject: "N-abc123 o/r#1" }],
-  postFindingDismiss: [{ body: { id: "N-abc123", reason: M }, subject: "N-abc123" }],
+  postFindingPromote: [
+    { body: { id: "N-abc123", track: URL_OF(1) }, subject: "N-abc123 o/r#1" },
+    { body: { id: "N-abc123", others: ["N-00000b", "N-abc123", "N-00000b"], track: URL_OF(1) }, subject: "N-abc123 N-00000b o/r#1" },
+    // 195 characters are left beside the track: 20 ids of 8 and their spaces take 179.
+    { body: { id: idOf(0), others: idsFrom(1, 19), track: URL_OF(1) }, subject: `${idsFrom(0, 20).join(" ")} o/r#1` },
+    // A long repo leaves room for fewer, and the track stays whole.
+    { body: { id: idOf(0), others: idsFrom(1, 19), track: `${LONG_NAME}#1` }, subject: `${idsFrom(0, 9).join(" ")} +11 more ${LONG_NAME}#1` },
+  ],
+  postFindingDismiss: [
+    { body: { id: "N-abc123", reason: M }, subject: "N-abc123" },
+    { body: { id: "N-abc123", others: ["N-00000b", "N-abc123", "N-00000b"], reason: M }, subject: "N-abc123 N-00000b" },
+    { body: { id: idOf(0), others: idsFrom(1, 499), reason: M }, subject: `${idsFrom(0, 21).join(" ")} +479 more` },
+  ],
   postMemoryForget: [{ body: { repo: "o/r", id: "M-abc123", reason: M, at: M, assertion: ASSERTION }, subject: "o/r M-abc123" }],
   postMemoryRuling: [{ body: { repo: "o/r", id: "M-abc123", text: M, at: M, assertion: ASSERTION }, subject: "o/r M-abc123" }],
   postAdminAction: [
@@ -65,6 +81,8 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
+  postDraftApprove: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, at: M, assertion: ASSERTION }, subject: "dr-0a1b2c3d revision 2" }],
+  postDraftReturn: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, reason: M }, subject: "dr-0a1b2c3d revision 2" }],
   postEnvironmentSign: [
     { body: { content: { kind: "secret", environment: "prod", secret: "openai", hosts: [M], wildcard: false, header: M, prefix: M, variable: M, at: M }, assertion: ASSERTION }, subject: "secret prod openai" },
     { body: { content: { kind: "bind", target: "track", name: URL_OF(1), environment: "prod", at: M }, assertion: ASSERTION }, subject: "bind track o/r#1 prod" },

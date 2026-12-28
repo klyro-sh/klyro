@@ -1,10 +1,10 @@
 import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
 import { codexHomeDir } from "../paths.js";
+import type { StartedRole } from "../runtimes/choices.js";
 import type { DenyRule, McpAddress, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
-import type { Role } from "./registry.js";
 
 /**
  * Klyro's session security policy, in its own words: deny rules for
@@ -243,6 +243,10 @@ export const WORKER_DENY: readonly string[] = [
   "klyro env*",
   "*dist/bin.js env*",
   "env * klyro env*",
+  // A draft is edited, approved, sent back, published and abandoned by the owner; a worker needs none of its commands.
+  "klyro draft*",
+  "*dist/bin.js draft*",
+  "env * klyro draft*",
   // The Linear API key is the owner's, in their own terminal.
   "klyro linear*",
   "*dist/bin.js linear*",
@@ -276,7 +280,7 @@ export interface BaseSettingsInput {
 }
 
 export interface SessionSettingsInput extends BaseSettingsInput {
-  readonly role: Role;
+  readonly role: StartedRole;
   readonly stateDir: string;
   readonly configDir: string;
   /** Turn the OS sandbox on (workers). */

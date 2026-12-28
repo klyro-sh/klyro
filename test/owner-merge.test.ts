@@ -171,6 +171,7 @@ async function world() {
         send: async () => ({}) as never,
         restart: async () => ({ kind: "not-gone" }) as const,
         compact: async () => ({}) as never,
+        endUnproven: async () => undefined,
       },
       events: { append: (ref, list) => events.append(ref, list), read: (ref, after) => events.read(ref, after), cursor: (ref) => events.cursor(ref) },
       pulls: {

@@ -13,6 +13,8 @@ import { createOutgoingCheck, type StoredSecretCheck } from "./secret-store/outg
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
+import { DraftsService } from "./drafts/service.js";
+import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
@@ -61,6 +63,7 @@ import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
+import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
@@ -116,6 +119,14 @@ export interface ContextDeps {
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
 }
+
+/** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
+export const runtimeStatusDeps = (deps: ContextDeps): StatusDeps => ({
+  paths: deps.paths,
+  run: deps.run,
+  now: (deps.clock ?? systemClock).now(),
+  ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+});
 
 /** The sessions Klyro started, `<state>/sessions.json`. */
 export function sessionRegistry(paths: KlyroPaths): SessionRegistry {
@@ -291,6 +302,18 @@ export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "r
   });
 }
 
+/** The drafts of tracks that do not exist yet: what the owner reads, checks, approves and sends back. */
+export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">): DraftsService {
+  const clock = deps.clock ?? systemClock;
+  return new DraftsService({
+    store: new DraftStore({ stateDir: deps.paths.stateDir, clock }),
+    passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
+    clock,
+    run: deps.run,
+    providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
+  });
+}
+
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */
 export function rolesSource(deps: Pick<ContextDeps, "paths" | "pluginDir">, passkeys: PasskeyStore): { view(): Promise<RolesView> } {
   return {
@@ -339,6 +362,8 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     // Not update.log: a run adds to it all the time, and the Updates page reads it on its own timer while one runs.
     { what: "updates", paths: [join(update, UPDATE_FILES.status), join(update, UPDATE_FILES.requested), join(update, UPDATE_FILES.auto), join(deps.root ?? CLONE_ROOT, ".git", "FETCH_HEAD")] },
     { what: "improve", paths: [frictionFile(stateDir), triageRunsFile(stateDir), triageResumedFile(stateDir), reportsDir(stateDir), findingsFile(stateDir)] },
+    // The folder alone, for every draft: each write of DraftStore makes and removes the lock file in it. A later writer must keep to that lock.
+    { what: "drafts", paths: [draftsDir(stateDir)] },
   ];
 }
 

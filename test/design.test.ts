@@ -888,9 +888,9 @@ describe("the navigation", async () => {
 describe("the width tokens", () => {
   /** Each selector a token holds, by the file under web/src/views/ that sets it. */
   const ROWS: Record<string, readonly string[]> = {
-    "settings/settings.css": [".setting-row", ".setting-bar", "form.setting-form", ".setting-prompt", ".setting-history", ".setting-note"],
+    "settings/settings.css": [".setting-row", ".setting-bar", "form.setting-form", ".setting-prompt", ".setting-history", ".setting-note", ".setting-runtime-status"],
     "health.css": [".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner"],
-    "improve.css": [".improve-row"],
+    "improve.css": [".improve-row", ".improve-bar"],
     "memory.css": [".memory-item", ".memory-filters"],
     "updates.css": [".updates-list"],
   };

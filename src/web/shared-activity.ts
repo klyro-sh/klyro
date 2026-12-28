@@ -50,6 +50,8 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postEnvironmentSign: "Gave workers more in an environment",
   postEnvironmentChange: "Changed an environment",
   postLinearKey: "Changed the Linear API key",
+  postDraftApprove: "Approved a draft",
+  postDraftReturn: "Sent a draft back",
 };
 
 /** The words for an action of the web app; its own name for one this version does not know, which may be any text. */
