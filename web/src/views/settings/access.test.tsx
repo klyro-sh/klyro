@@ -185,7 +185,8 @@ describe("the rows", () => {
     expect(document.querySelector('img[src="x"]')).toBeNull();
     cleanup();
     await open({ values: { [REPO_HOSTS]: JSON.stringify({ "o/r": xss }) } });
-    expect((within(rowOf(REPO_HOSTS)).getByLabelText("Code host of o/r") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(xss);
+    const host = within(rowOf(REPO_HOSTS)).getByLabelText("Code host of o/r");
+    expect(optionsOf(host).find((o) => o.value === chosen(host))?.label).toBe(xss);
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 });
