@@ -28,17 +28,18 @@ export interface TriageTellDeps {
  */
 export async function tellTriage(deps: TriageTellDeps, run: { readonly trouble: TriageTrouble; readonly act: (line: string) => void; readonly note: (line: string) => void }, live: boolean): Promise<boolean> {
   const { trouble, act, note } = run;
-  const notices = await trouble.mark();
-  if (notices === undefined) {
+  const marked = await trouble.mark();
+  if (marked === undefined) {
     note("the triage was not told what stands against its pull requests: triage-trouble.json could not be written; tried again next run");
     return live;
   }
+  const { notices } = marked;
   if (notices.length === 0) return live;
   const names = notices.map((n) => n.change).join(", ");
   let there = live;
   const failed = async (why: string, noStart?: NoStart): Promise<void> => {
     note(`the triage was not told what stands against ${names}: ${why}; tried again next run`);
-    if (!(await trouble.untell(noStart))) note(`triage-trouble.json could not be written, so it may count a notice about ${names} that nobody got`);
+    if (!(await marked.untell(noStart))) note(`triage-trouble.json could not be written, so it may count a notice about ${names} that nobody got`);
   };
   try {
     there = triageIsLive(await deps.sessions.list({ record: deps.dryRun !== true }));
@@ -58,7 +59,7 @@ export async function tellTriage(deps: TriageTellDeps, run: { readonly trouble: 
       there = true;
       act(`start ${TRIAGE_SESSION} for what stands against ${names}`);
     }
-    trouble.told();
+    marked.told();
   } catch (error) {
     await failed(errorReason(error));
   }

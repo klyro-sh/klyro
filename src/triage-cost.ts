@@ -48,10 +48,19 @@ export interface TriageRun {
   readonly models?: readonly string[];
 }
 
-/** `forced`: an owner-reported entry started it after the triage had already run that day. `runtime`: the id it started on. `pulls`: the number of pull requests the clerk started it for. */
-export async function recordTriageStart(stateDir: string, at: number, pending: number, forced = false, runtime?: string, pulls?: number): Promise<void> {
+/** `forced`: an owner-reported entry started it after the triage had already run that day. `runtime`: the id it started on. */
+export async function recordTriageStart(stateDir: string, at: number, pending: number, forced = false, runtime?: string): Promise<void> {
+  await appendStart(stateDir, { at, pending, ...(forced ? { forced } : {}), ...(runtime !== undefined ? { runtime } : {}) });
+}
+
+/** A run the clerk started for pull requests of the triage. `pulls`: how many. No friction entry waited for it. */
+export async function recordTriageStartForPulls(stateDir: string, run: { readonly at: number; readonly runtime: string; readonly pulls: number }): Promise<void> {
+  await appendStart(stateDir, { at: run.at, pending: 0, runtime: run.runtime, pulls: run.pulls });
+}
+
+async function appendStart(stateDir: string, line: { readonly at: number; readonly pending: number; readonly forced?: boolean; readonly runtime?: string; readonly pulls?: number }): Promise<void> {
   await ensurePrivateDir(stateDir);
-  await appendFile(triageRunsFile(stateDir), `${JSON.stringify({ at, pending, ...(forced ? { forced } : {}), ...(runtime !== undefined ? { runtime } : {}), ...(pulls !== undefined ? { pulls } : {}) })}\n`, { mode: 0o600 });
+  await appendFile(triageRunsFile(stateDir), `${JSON.stringify(line)}\n`, { mode: 0o600 });
 }
 
 /** When the newest recorded run for the friction log started; -Infinity when none is recorded. One for pull requests read no entry. */

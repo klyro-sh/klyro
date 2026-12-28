@@ -122,10 +122,24 @@ export interface TriageTroubleDeps {
   readonly dryRun?: boolean | undefined;
 }
 
+/** The notices one `mark` counted. When there are any, one of `told` and `untell` says how the telling went. Neither throws. */
+export interface MarkedNotices {
+  /** Empty when there is nothing to tell. */
+  readonly notices: readonly TroubleNotice[];
+  /** The notices went out, so whatever kept a session from starting is over. */
+  told(): void;
+  /**
+   * The notices did not go out, or their send failed: puts back what `mark`
+   * changed, and keeps why no session starts on every entry with an untold
+   * cause. False when that could not be written.
+   */
+  untell(why?: NoStart): Promise<boolean>;
+}
+
 /**
  * The record during one clerk run. Its methods never throw. The order: the
- * reads of every pull request, then `mark`, then `told` or `untell` when it
- * gave notices, and `raise` last, since the items depend on what was told.
+ * reads of every pull request, then `mark` and the telling, and `raise` last,
+ * since the items depend on what was told.
  */
 export class TriageTrouble {
   /** The entries as the file holds them. */
@@ -136,8 +150,6 @@ export class TriageTrouble {
   private readonly now: number;
   /** What this run's own full reads found standing, by the entry's key, with the id of the request for changes. */
   private readonly seen = new Map<string, { readonly causes: readonly Cause[]; readonly review: string | undefined }>();
-  /** The entries from before `mark`, until `told` or `untell` settles its notices. */
-  private unmarked: Entry[] | undefined;
 
   private constructor(
     private readonly deps: TriageTroubleDeps,
@@ -192,14 +204,14 @@ export class TriageTrouble {
 
   /**
    * Counts one notice for each pull request with an untold cause that this
-   * run's own read found, and saves that before anything is told. The answer
-   * is empty when there is nothing to tell, and undefined when the record
-   * could not be written and stays as it was.
+   * run's own read found, and saves that before anything is told. Undefined
+   * when the record could not be written and stays as it was.
    */
-  async mark(): Promise<TroubleNotice[] | undefined> {
-    if (this.unreadable) return [];
+  async mark(): Promise<MarkedNotices | undefined> {
     const before = structuredClone(this.entries);
     const notices: TroubleNotice[] = [];
+    const marked: MarkedNotices = { notices, told: () => this.told(), untell: (why) => this.untell(before, why) };
+    if (this.unreadable) return marked;
     for (const entry of this.entries) {
       const seen = this.seen.get(keyOf(entry.change));
       const causes = entry.untold?.filter((cause) => seen?.causes.includes(cause) === true) ?? [];
@@ -213,29 +225,20 @@ export class TriageTrouble {
       });
       notices.push({ change: entry.change, line: `${troubleLine(entry.change, entry.head, causes)} (notice ${count} of ${MAX_NOTICES})` });
     }
-    if (notices.length === 0) return [];
+    if (notices.length === 0) return marked;
     if (!(await this.save())) {
       this.entries = before;
       return undefined;
     }
-    this.unmarked = before;
-    return notices;
+    return marked;
   }
 
-  /** The notice went out, so whatever kept a session from starting is over. */
-  told(): void {
-    this.unmarked = undefined;
+  private told(): void {
     for (const entry of this.entries) if (entry.noStart !== undefined) this.change(entry, () => delete entry.noStart);
   }
 
-  /**
-   * The notice did not go out, or its send failed: puts back what `mark`
-   * changed, and keeps why no session starts on every entry with an untold
-   * cause. False when that could not be written.
-   */
-  async untell(why?: NoStart): Promise<boolean> {
-    this.entries = this.unmarked ?? this.entries;
-    this.unmarked = undefined;
+  private async untell(before: Entry[], why: NoStart | undefined): Promise<boolean> {
+    this.entries = before;
     if (why !== undefined) for (const entry of this.entries) if (entry.untold !== undefined) this.change(entry, () => (entry.noStart = why));
     return this.save();
   }

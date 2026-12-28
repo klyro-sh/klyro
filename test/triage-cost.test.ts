@@ -6,7 +6,7 @@ import { runDoctor } from "../src/doctor.js";
 import { FrictionLog } from "../src/friction.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { TRIAGE_SESSION } from "../src/sessions/service.js";
-import { describeRun, forcedStartsToday, newestTriageStart, readTriageRuns, recordTriageStart, triagePause, type TriageRun } from "../src/triage-cost.js";
+import { describeRun, forcedStartsToday, newestTriageStart, readTriageRuns, recordTriageStart, recordTriageStartForPulls, triagePause, type TriageRun } from "../src/triage-cost.js";
 import { claudeTranscripts } from "../src/runtimes/claude-code/transcripts.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -236,8 +236,8 @@ describe("triage runs", () => {
   it("records the pull requests a run was for, prints them, and does not count it as the newest start", async () => {
     const stateDir = await tempDir();
     await recordTriageStart(stateDir, 1, 2);
-    await recordTriageStart(stateDir, 5, 0, false, "claude-code", 2);
-    await recordTriageStart(stateDir, 6, 0, false, undefined, 1);
+    await recordTriageStartForPulls(stateDir, { at: 5, runtime: "claude-code", pulls: 2 });
+    await recordTriageStartForPulls(stateDir, { at: 6, runtime: "claude-code", pulls: 1 });
     expect(await newestTriageStart(stateDir)).toBe(1);
     const runs = await readTriageRuns({ stateDir, friction: [], usage: false });
     expect(runs.map((r) => r.pulls)).toEqual([undefined, 2, 1]);

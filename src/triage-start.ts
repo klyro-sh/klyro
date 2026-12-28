@@ -9,7 +9,7 @@ import type { FrictionLog } from "./friction.js";
 import { errorReason } from "./pipeline/errors.js";
 import { roleRuntime } from "./runtimes/index.js";
 import type { SessionService, SessionView } from "./sessions/service.js";
-import { readResumedAt, readTriageRuns, recordTriageStart, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
+import { readResumedAt, readTriageRuns, recordTriageStartForPulls, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 
 /** How the prompt of every triage session begins. */
 export const TRIAGE_PROMPT = "You are the Klyro triage session. Load the klyro:triage skill and follow it.";
@@ -76,7 +76,7 @@ export function triageStarter(deps: TriageStarterDeps): StartTriageForPulls {
       return "started";
     }
     try {
-      await recordTriageStart(stateDir, clock.now(), 0, false, roleRuntime(config, "triage"), pulls);
+      await recordTriageStartForPulls(stateDir, { at: clock.now(), runtime: roleRuntime(config, "triage"), pulls });
     } catch (error) {
       note(`the triage session started, but its run could not be recorded for the cost report (${errorReason(error)})`);
     }

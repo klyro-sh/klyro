@@ -23,7 +23,7 @@ import { localDate } from "../src/local-time.js";
 import { EGRESS_FILE_PATTERNS, snapshotDir, takeSnapshot } from "../src/snapshot.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
-import { recordTriageStart } from "../src/triage-cost.js";
+import { recordTriageStart, recordTriageStartForPulls } from "../src/triage-cost.js";
 import { triageHeldFile } from "../src/triage-held.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -927,7 +927,7 @@ describe("owner-reported friction", () => {
     await k.ranToday();
     await k.run("friction", "add", "--what", "x", "--by-owner");
     k.clock.advance(MINUTE);
-    await recordTriageStart(k.paths.stateDir, k.clock.now(), 0, false, "claude-code", 1);
+    await recordTriageStartForPulls(k.paths.stateDir, { at: k.clock.now(), runtime: "claude-code", pulls: 1 });
     expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry, owner-reported");
   });
 
