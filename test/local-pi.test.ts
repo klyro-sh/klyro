@@ -10,12 +10,18 @@ import { askLocal, LOCAL_PI_SETTINGS } from "../src/runtimes/local-pi/index.js";
 import { localReadiness } from "../src/runtimes/local-pi/readiness.js";
 import { readReply } from "../src/runtimes/local-pi/reply.js";
 import { type Runner, tooMuchOutput } from "../src/exec.js";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolvePaths } from "../src/paths.js";
 import { buildProgram } from "../src/cli.js";
 import { createInbox, createWebViews } from "../src/context.js";
+
+/** Klyro's state folder, where Pi gets its folder. */
+let stateDir: string;
+beforeEach(async () => {
+  stateDir = await tempDir();
+});
 
 const local = { server: "rec", model: "flint" } as const;
 const runtimes = { offline: { kind: "local-pi", local } };
@@ -52,7 +58,7 @@ it("uses the configured local model for a blind pick with no model override", as
   const store = new DecisionStore({ dir: await tempDir(), clock: new FakeClock() });
   const { decision } = await store.post(sampleDecision({ important: true }));
   const pick = await runBlindPick(decision, {
-    runtime: resolveRuntime(config, blindPickRuntime(config)), env: input.env,
+    runtime: resolveRuntime(config, blindPickRuntime(config), { stateDir }), env: input.env,
     model: config.inbox.blindPickModel,
     run: async (_, args, opts) => ok(args[0] === "status" ? status :
       output.replaceAll(JSON.stringify(user.content), () => JSON.stringify(opts!.input))
@@ -63,14 +69,14 @@ it("uses the configured local model for a blind pick with no model override", as
 
 it("rejects a valid turn for a different request and malformed tool result containers", async () => {
   const run: Runner = async (_, args) => ok(args[0] === "status" ? status : output);
-  await expect(askLocal(run, local, { ...input, prompt: "Different question" })).rejects.toThrow();
+  await expect(askLocal(run, local, { ...input, prompt: "Different question" }, { stateDir })).rejects.toThrow();
   expect(() => readReply(output, local, "    " + input.prompt)).toThrow();
   expect(() => readReply(output.replaceAll(input.prompt, "    " + input.prompt), local, input.prompt)).toThrow();
   await expect(askLocal(async (_, args, opts) => {
     if (args[0] === "status") return ok(status);
     expect(opts?.input).toBe(input.prompt);
     return ok(output);
-  }, local, { ...input, prompt: input.prompt + "\n" })).resolves.toMatchObject({ reply: "answer" });
+  }, local, { ...input, prompt: input.prompt + "\n" }, { stateDir })).resolves.toMatchObject({ reply: "answer" });
   for (const toolResults of [{}, { length: 0 }, false, null, ""]) {
     const bad = stream.map(event => event.type === "turn_end" ? { ...event, toolResults } : event);
     expect(() => readReply(encode(bad), local, input.prompt)).toThrow();
@@ -128,9 +134,11 @@ it("checks Rec before launching a tool-free Pi in a disposable directory", async
     expect(options?.env?.GH_TOKEN).toBeUndefined();
     directory = options!.cwd!;
     expect((await stat(directory)).isDirectory()).toBe(true);
+    expect(dirname(directory)).toBe(await realpath(join(stateDir, "run")));
+    expect(options?.env?.TMPDIR).toBe(directory);
     return ok(output);
   };
-  expect(await askLocal(run, local, input)).toMatchObject({ reply: "answer", usage: { totalTokens: 6 }, costUsd: 0 });
+  expect(await askLocal(run, local, input, { stateDir })).toMatchObject({ reply: "answer", usage: { totalTokens: 6 }, costUsd: 0 });
   await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
   const calls: string[] = [];
   await expect(askLocal(async (_, args) => {
@@ -153,15 +161,24 @@ it("runs standalone Pi with the discovered model in its private directory", asyn
     expect(command).toBe("pi");
     if (args[0] === "--version") return ok("1.10.0");
     expect(args).toEqual(expect.arrayContaining(["--no-tools", "--no-context-files", "--provider", "local", "--model", "fixture"]));
-    expect(opts?.env?.PI_CODING_AGENT_DIR).toBe(opts?.cwd);
+    expect(opts?.env).toMatchObject({ PI_CODING_AGENT_DIR: opts?.cwd, HOME: opts?.cwd, TMPDIR: opts?.cwd });
+    expect(dirname(opts!.cwd!)).toBe(await realpath(join(stateDir, "run")));
     const models = z.object({ providers: z.object({ local: z.object({
       baseUrl: z.string(), models: z.array(z.object({ id: z.string() })),
     }) }) }).parse(JSON.parse(await readFile(join(opts!.cwd!, "models.json"), "utf8")));
     expect(models.providers.local).toMatchObject({ baseUrl: config.baseUrl, models: [{ id: config.model }] });
     return ok(output.replaceAll('"rec"', '"local"').replaceAll('"flint"', '"fixture"'));
   };
-  const answer = await askLocal(run, config, input, { request: async () => Response.json({ data: [{ id: "fixture" }] }) });
+  const answer = await askLocal(run, config, input, { stateDir, request: async () => Response.json({ data: [{ id: "fixture" }] }) });
   expect(answer).toMatchObject({ model: "fixture", reply: "answer", costUsd: 0 });
+  expect(await readdir(join(stateDir, "run"))).toEqual([]);
+});
+
+it("answers with a failure and starts no Pi without a folder for it", async () => {
+  await writeFile(join(stateDir, "run"), "");
+  const runtime = resolveRuntime(parseConfig({ runtimes }), "offline", { stateDir });
+  const run: Runner = async (_, args) => (args[0] === "status" ? ok(status) : expect.fail("Pi must not start"));
+  expect(await runtime.ask(run, input)).toEqual({ ok: false, error: "Local Pi (offline): the request could not be started" });
 });
 
 it("checks the exact loopback model and forbids redirects", async () => {
@@ -239,7 +256,7 @@ it("allows Rec's repeated output the documented reply length", async () => {
     cap = options!.maxOutputBytes!;
     return ok(printed);
   };
-  expect((await askLocal(run, local, input)).reply).toHaveLength(3900 * 4);
+  expect((await askLocal(run, local, input, { stateDir })).reply).toHaveLength(3900 * 4);
   expect(Buffer.byteLength(printed)).toBeGreaterThan(16 * 1024 * 1024);
   expect(Buffer.byteLength(printed)).toBeLessThanOrEqual(cap);
   expect(cap).toBe(64 * 1024 * 1024);
@@ -249,7 +266,7 @@ it.each([
   { id: "offline", entries: runtimes, program: "rec", mb: 64 },
   { id: "desk", entries: { desk: { kind: "local-pi", local: compatible } }, program: "pi", mb: 16 },
 ])("names a reply over the output limit of $program", async ({ id, entries, program, mb }) => {
-  const runtime = resolveRuntime(parseConfig({ runtimes: entries }), id, { request: async () => Response.json({ data: [{ id: "fixture" }] }) });
+  const runtime = resolveRuntime(parseConfig({ runtimes: entries }), id, { stateDir, request: async () => Response.json({ data: [{ id: "fixture" }] }) });
   const run: Runner = async (command, args, options) => {
     if (args[0] === "status") return ok(status);
     if (args[0] === "--version") return ok("1.10.0");
@@ -266,7 +283,7 @@ it.each([
   { failure: "malformed JSON", code: 0, stdout: "private output", error: UNREADABLE },
   { failure: "incomplete response", code: 0, stdout: output.replace("agent_end", "error"), error: UNREADABLE },
 ])("removes the directory and names the step for $failure", async ({ code, stdout, error }) => {
-  const rt = resolveRuntime(parseConfig({ runtimes }), "offline");
+  const rt = resolveRuntime(parseConfig({ runtimes }), "offline", { stateDir });
   let directory = "";
   const run: Runner = async (_, args, options) => {
     if (args[0] === "status") return ok(status);
@@ -289,16 +306,16 @@ it("charges readiness against the Pi timeout and skips launch when time runs out
     now += elapsed;
     return ok(status);
   };
-  await askLocal(run, local, input, { clock });
+  await askLocal(run, local, input, { clock, stateDir });
   expect(budgets).toEqual([2000, 1250]);
   await expect(askLocal(async (_, args) => {
     if (args[0] === "status") return ok(status);
     now += input.timeoutMs + 1;
     return ok(output);
-  }, local, input, { clock })).rejects.toThrow("timed out after 2 s");
+  }, local, input, { clock, stateDir })).rejects.toThrow("timed out after 2 s");
   budgets.length = 0;
   elapsed = input.timeoutMs;
-  await expect(askLocal(run, local, input, { clock })).rejects.toThrow("timed out after 2 s");
+  await expect(askLocal(run, local, input, { clock, stateDir })).rejects.toThrow("timed out after 2 s");
   expect(budgets).toEqual([2000]);
 });
 
@@ -313,13 +330,13 @@ it.each<{ step: string; run: Runner; request?: typeof fetch; error: string }>([
   { step: "model not listed", run: async () => ok("1.10.0"), request: async () => Response.json({ data: [{ id: "other" }] }), error: "the model server at http://127.0.0.1:11434/v1 does not list fixture" },
   { step: "a reply from an unknown Pi version", run: async (_, args) => ok(args[0] === "--version" ? "pi 9.9.9" : "private reply"), error: "Pi's reply was incomplete or in a form Klyro cannot read (Pi 9.9.9, known to work with Pi 1.10.0)" },
 ])("names the failing step without private text: $step", async ({ run, request, error }) => {
-  const runtime = resolveRuntime(parseConfig({ runtimes: DESK }), "desk", { request: request ?? listed });
+  const runtime = resolveRuntime(parseConfig({ runtimes: DESK }), "desk", { stateDir, request: request ?? listed });
   expect(await runtime.ask(run, input)).toEqual({ ok: false, error: `Local Pi (desk): ${error}` });
 });
 
 it("takes its deadline from the clock the caller passes", async () => {
   const clock = new FakeClock();
-  const runtime = resolveRuntime(parseConfig({ runtimes }), "offline", { clock });
+  const runtime = resolveRuntime(parseConfig({ runtimes }), "offline", { clock, stateDir });
   const run: Runner = async (_, args) => {
     if (args[0] !== "status") throw new Error("Pi must not start");
     await clock.sleep(input.timeoutMs);
@@ -330,7 +347,7 @@ it("takes its deadline from the clock the caller passes", async () => {
 
 it("refuses an empty prompt, another model and a prompt over the context before inference", async () => {
   const run: Runner = async (_, args) => (args[0] === "status" ? ok(status.replace("262144", "4")) : expect.fail("Pi must not start"));
-  const refused = async (over: Partial<typeof input> | { model: string }) => askLocal(run, local, { ...input, ...over }).then(() => "accepted", (error: Error) => error.message);
+  const refused = async (over: Partial<typeof input> | { model: string }) => askLocal(run, local, { ...input, ...over }, { stateDir }).then(() => "accepted", (error: Error) => error.message);
   expect(await refused({ prompt: " \n" })).toBe("the prompt is empty");
   expect(await refused({ model: "other" })).toBe("it runs only its configured model, flint");
   expect(await refused({})).toBe("the prompt is over 8 bytes, the most this model takes");
@@ -359,7 +376,7 @@ it("refuses local-ask on a runtime that is not local-pi, before it reads the pro
 });
 
 it("says when Rec's status does not answer in time", async () => {
-  const runtime = resolveRuntime(parseConfig({ runtimes }), "offline");
+  const runtime = resolveRuntime(parseConfig({ runtimes }), "offline", { stateDir });
   const run: Runner = async () => ({ code: 124, stdout: "", stderr: "" });
   expect(await runtime.ask(run, input)).toEqual({ ok: false, error: "Local Pi (offline): `rec status` did not answer in time; check Rec" });
 });
@@ -421,6 +438,28 @@ describe("with localFetch in place of the global fetch", () => {
     };
     expect(await klyro("local-ask", "desk")).toMatchObject({ ok: true, reply: "answer" });
     expect(await klyro("doctor", "--json")).toContainEqual(expect.objectContaining({ name: "runtime desk", status: "ok", detail: expect.stringContaining("lists fixture") }));
+  });
+
+  it.each(["klyro local-ask", "the blind pick"])("gives Pi a folder in Klyro's own state folder, not the one the environment names, for %s", async (asker) => {
+    const other = await tempDir();
+    const folders: string[] = [];
+    const pi = deskPi("PICK: disk\nREASON: Offline.");
+    const made = await deskDeps(async (command, args, opts) => {
+      if (command === "pi" && args[0] !== "--version") folders.push(opts!.cwd!);
+      return pi(command, args, opts);
+    });
+    const deps = { ...made, env: { ...made.env, KLYRO_STATE_DIR: other } };
+    if (asker === "klyro local-ask") {
+      await buildProgram({ ...deps, stdin: async () => input.prompt, interactive: async () => 0, out: () => {}, fail: () => {} }).parseAsync(["node", "klyro", "local-ask", "desk"]);
+    } else {
+      const { inbox } = await createInbox(deps);
+      const { decision } = await inbox.post(sampleDecision({ important: true }));
+      expect(decision.blindPick).toMatchObject({ state: "done" });
+    }
+    const run = join(deps.paths.stateDir, "run");
+    expect(folders.map((folder) => dirname(folder))).toEqual([await realpath(run)]);
+    expect(await readdir(run)).toEqual([]);
+    expect(await readdir(other)).toEqual([]);
   });
 
   it("serves the Health view and the blind pick", async () => {

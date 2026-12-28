@@ -47,7 +47,7 @@ function view(): ConfigView {
     const key = (setting: string) => `runtimes.${id}.${setting}`;
     if (kind === "local-pi") return [field(key("local"), "object", entry.local)];
     const command = field(key("command"), "string", entry.command ?? (kind === "codex" ? "codex" : "claude"), { default: kind === "codex" ? '"codex"' : '"claude"' });
-    if (kind === "codex") return [command];
+    if (kind === "codex") return [command, ...(entry.localModel === undefined ? [] : [field(key("localModel"), "object", entry.localModel)])];
     const modes = field(key("permissionMode"), "enum", entry.permissionMode ?? null, { nullable: true, default: "null", choices: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"] });
     return [command, modes, field(key("plugin"), "boolean", entry.plugin ?? true, { default: "true" })];
   });
@@ -178,6 +178,16 @@ describe("the runtimes in Safety", () => {
     expect(within(cardOf("claude-code")).getByText(/always exists/)).toBeTruthy();
     expect(removeOf("claude-code")).toBeNull();
     expect(within(rowOf("runtimes.desk.local")).queryByRole("button", { name: /Reset/ })).toBeNull();
+  });
+
+  it("shows a codex runtime's local model as text, with the command that changes it", async () => {
+    const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+    entries = { own: { kind: "codex", localModel } };
+    await open();
+    const row = rowOf("runtimes.own.localModel");
+    expect(row.querySelector(".setting-value")?.textContent).toBe(JSON.stringify(localModel));
+    expect(within(row).getByText(`klyro config set runtimes.own.localModel '${JSON.stringify(localModel)}'`)).toBeTruthy();
+    expect(row.querySelectorAll("input, .k-select, button")).toHaveLength(0);
   });
 
   it("asks before the guard of the second one is turned off, then signs and posts it once", async () => {
