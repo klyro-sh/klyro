@@ -54,11 +54,12 @@ import type { Ticket } from "../src/tickets/model.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { githubParts, parseGitHubRef } from "../src/github/refs.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo } from "../src/refs.js";
-import { mergeRecordLine, unsignedAnswerDetail } from "../src/gates.js";
+import { mergeRecordLine, resultRecordLine, unsignedAnswerDetail } from "../src/gates.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const TRACK = "o/r#1";
@@ -141,7 +142,7 @@ async function world(
   for (const [ref, labels] of Object.entries(tickets)) gh.addIssue(ref, { labels, body: briefed(ref) });
   const dir = await tempDir();
   const clock = new FakeClock();
-  const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
+  const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
   const gates = { ...parseConfig({}).gates, ...options.gates };
   const registry = new TrackRegistry(join(dir, "tracks.json"), undefined, async () => ({ ...gates }));
   await registry.add(parseTicketRef(TRACK), new Date(clock.now()));
@@ -6960,7 +6961,7 @@ describe("linked pull requests", () => {
     gh.addIssue("o/r#2");
     gh.addPull("o/r#10", { closes: ["o/r#2"], reviews: [{ state: "APPROVED", oid: "old" }], checks: null, mergeStateStatus: "SOMETHING_NEW" });
     gh.addPull("o/r#11", { closes: ["o/r#2"], state: "CLOSED" });
-    const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+    const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false });
     const pulls = await fetchLinkedPulls(client, parseTicketRef("o/r#2"));
     expect(pulls.map((p) => [githubParts(p.ref).number, p.state])).toEqual([[10, "open"], [11, "closed"]]);
     expect(pulls[0]).toMatchObject({ checks: "none", approvedAtHead: false, mergeState: "unknown", author: "owner", defaultBranch: "main" });
@@ -6970,7 +6971,7 @@ describe("linked pull requests", () => {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#2");
     gh.addPull("o/r#10", { closes: ["o/r#2"], ...fields });
-    const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+    const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false });
     const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"));
     if (pull === undefined) throw new Error("no pull");
     return pull;
@@ -7132,7 +7133,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       });
       gh.addIssue("o/r#3");
       gh.addPull("o/r#11", { closes: ["o/r#3"], lastCommitOid: "f".repeat(40), checkSuites: [appRuns()] });
-      const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+      const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false });
       const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"), { checksApp: APP });
       expect(pull?.checkRuns).toEqual([
         { name: "klyro/security", appId: APP, id: 1, status: "completed", conclusion: "success" },
@@ -7157,7 +7158,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         gh.addIssue(`o/r#${n}`);
         gh.addPull(`o/r#${10 + n}`, { closes: [`o/r#${n}`], ...fields });
       }
-      const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+      const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false });
       const read = async (n: number, options = { checksApp: APP }) => (await fetchLinkedPulls(client, parseTicketRef(`o/r#${n}`), options))[0]?.checkRunsTruncated;
       expect(await read(2)).toBe(false);
       expect(await read(3)).toBe(true);
@@ -7170,7 +7171,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       const gh = new FakeGitHub();
       gh.addIssue("o/r#2");
       gh.addPull("o/r#10", { closes: ["o/r#2"], checkSuites: [appRuns()] });
-      const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+      const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false });
       for (const options of [undefined, {}, { checksApp: null }]) {
         const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"), options);
         const request = gh.requests.at(-1);
@@ -8062,7 +8063,7 @@ describe("the clerk's PR reads", () => {
       if (gh.requests.at(-1)?.operation === "KlyroLinkedChanges") change();
       return response;
     };
-    const client = createGitHubClient({ token: "t", fetch, throttle: false });
+    const client = createGitHubClient({ outgoing: undefined, token: "t", fetch, throttle: false });
     const read = async () => fetchLinkedPulls(client, parseTicketRef("o/r#2"));
     change = () => { pull.headRefOid = "e".repeat(40); };
     expect(await read()).toMatchObject([{ state: "open", headSha: "e".repeat(40), approvedAtHead: false }]);
@@ -8584,5 +8585,25 @@ describe("gates.acceptResults", () => {
     for (const argv of [["track", "add", TRACK], ["clerk"]]) expect(await klyro(...argv), argv.join(" ")).toMatchObject({ failed: 0, error: undefined });
     expect(gh.issue(T)).toMatchObject({ state: "CLOSED", labels: ["klyro:done"] });
     expect(gh.issue(T).comments.map((c) => c.body)).toEqual([result.body, expect.stringMatching(new RegExp(`^Klyro: accepted result ${result.id} without owner approval: `))]);
+  });
+
+  it("accepts the next result when the record comment of the first holds a stored secret", async () => {
+    const w = await cliWorld(fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running on /tmp/x" } : undefined)).run);
+    const brief = { ...BRIEF, ships: "none" as const };
+    w.gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: ["o/r#2", "o/r#3"] });
+    const [first] = ["o/r#2", "o/r#3"].map((ref) => {
+      w.gh.addIssue(ref, { labels: ["klyro:review"], body: withBrief("", brief, briefHash(brief, parseTicketRef(ref))) });
+      return w.gh.addComment(ref, `${RESULT_MARKER}\n\n## Acceptance\n- PASS 1: ${brief.acceptance[0]}\n`).id;
+    });
+    await mkdir(w.paths.configDir, { recursive: true });
+    await writeFile(w.paths.configFile, JSON.stringify({ version: 1, gates: { acceptResults: "auto" } }));
+    await new TrackRegistry(join(w.paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(w.clock.now()));
+    const secretStore = new FakeSecretStore();
+    await secretStore.write("line", resultRecordLine(first ?? 0));
+    const report = await (await createClerk({ ...w.deps, secretStore })).run();
+    expect(report.notes.join("\n")).toContain("o/r#2: the gate record comment could not be posted (This was not sent to GitHub: it holds the stored secret line (plain)");
+    const commented = w.gh.requests.filter((r) => r.method === "POST" && r.path.endsWith("/comments")).map((r) => r.path);
+    expect(commented).toEqual(["/repos/o/r/issues/3/comments"]);
+    expect(["o/r#2", "o/r#3"].map((ref) => w.gh.issue(ref).state)).toEqual(["OPEN", "CLOSED"]);
   });
 });

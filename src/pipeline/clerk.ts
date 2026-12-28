@@ -47,6 +47,7 @@ import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { isUrgent, marksFor } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
+import { isTriageStuckKey, TriageTrouble } from "../triage-trouble.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 export { dependencyFacts, mergeEvidence, qualityGateGaps, sensitiveFacts, SETTLE_MS } from "./merge-rules.js";
@@ -314,8 +315,9 @@ export class Clerk {
   private async runLocked(): Promise<ClerkReport> {
     const state = await this.deps.state.read();
     // This run rebuilds the clerk's own entries; the session watch keeps the workers' ones.
+    // Those about the triage's pull requests stay until `trouble.raise` replaces them, since the page shows what a save in the middle of a run holds.
     // An item for the owner's own merge stays until the tracks are read: it outlives a run that could not judge its PR.
-    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION && !isOwnerMergeKey(key)) delete state.escalated[key];
+    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION && !isTriageStuckKey(key) && !isOwnerMergeKey(key)) delete state.escalated[key];
     /** The keys of the owner-merge items this run wrote again, or keeps because it could not judge their PR. */
     const ownerMerges = new Set<string>();
     const keepOwnerMerges = (track: string) => {
@@ -486,7 +488,9 @@ export class Clerk {
       note(`the questions about finished tracks could not be read (${errorReason(error)}); tried again next run`);
     }
     // Also under the budget guard, as tickets with an open PR are, and also with no track registered.
-    if (viewer !== undefined) await followTriageChanges(this.deps, { state, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
+    const trouble = await TriageTrouble.open(this.deps);
+    if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
+    await trouble.raise(state, CLERK_SESSION, act);
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
     for (const key of Object.keys(state.escalated)) if (isOwnerMergeKey(key) && !ownerMerges.has(key)) delete state.escalated[key];

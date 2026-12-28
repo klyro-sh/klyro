@@ -12,6 +12,7 @@ import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
 import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingReview, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
+import { NotSentError } from "../secret-store/outgoing.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -405,9 +406,10 @@ export async function listOpenPulls(client: GitHubClient, { owner, repo }: { rea
 /**
  * What to throw for a write that failed: GitHub's own error when it refused
  * the request, else a ChangeWriteUnconfirmedError. Only a 4xx says it refused; the
- * client gives a lost connection the status 500.
+ * client gives a lost connection the status 500. A NotSentError stays as it is.
  */
 export function writeFailure(error: unknown): unknown {
+  if (error instanceof NotSentError) return error;
   const { status, message } = error as { status?: number; message?: string };
   if (status !== undefined && status >= 400 && status < 500) return error;
   return new ChangeWriteUnconfirmedError(message ?? "no answer", { cause: error });
@@ -640,6 +642,7 @@ async function mutateOnce(client: GitHubClient, { query, id, field, done, action
   try {
     answer = { data: await client.graphql<MutationAnswer["data"]>(query, { id, request: { retries: 0 } }) };
   } catch (error) {
+    if (error instanceof NotSentError) throw error;
     failure = error;
     const { status, message } = error as { status?: number; message?: string };
     if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeWriteUnconfirmedError(message ?? "", { cause: error }) : writeFailure(error);

@@ -265,7 +265,7 @@ describe("klyro worker artifact", () => {
         url.searchParams.delete("name");
         return gh.fetch(url, init);
       }) as typeof fetch;
-      const host = new GitHubCodeHost(createGitHubClient({ token: TOKEN, fetch: unfiltered, throttle: false }));
+      const host = new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: unfiltered, throttle: false }));
       expect((await host.ciArtifacts(parseTicketRef("o/r#2"), 42, "webshots")).map((a) => a.id)).toEqual([5]);
     });
 
@@ -429,7 +429,7 @@ describe("klyro worker artifact", () => {
         signals.push(init?.signal);
         return new URL(String(input)).host === "api.github.com" ? gh.fetch(input, init) : Promise.resolve(new Response(BYTES));
       }) as typeof fetch;
-      const host = new GitHubCodeHost(createGitHubClient({ token: TOKEN, fetch: spy, throttle: false }), undefined, spy);
+      const host = new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: spy, throttle: false }), undefined, spy);
       const { signal } = new AbortController();
       await host.downloadCiArtifact(parseTicketRef("o/r#2"), 900, { maxBytes: 100, signal });
       expect(signals).toEqual([signal, signal]);
@@ -477,7 +477,7 @@ describe("klyro worker artifact", () => {
     it("removes the file it made when the write fails partway", async () => {
       const w = await world();
       const host = new GitHubCodeHost(
-        createGitHubClient({ token: TOKEN, fetch: w.gh.fetch, throttle: false }),
+        createGitHubClient({ outgoing: undefined, token: TOKEN, fetch: w.gh.fetch, throttle: false }),
         undefined,
         (async () => new Response(BYTES)) as typeof fetch,
       );

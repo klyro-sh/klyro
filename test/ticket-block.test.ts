@@ -26,7 +26,7 @@ function github(answer: (method: string, path: string) => Response | undefined =
     calls.push(`${method} ${pathname}`);
     return answer(method, pathname) ?? gh.fetch(input, init);
   }) as typeof fetch;
-  const tracker = createTrackers(createGitHubClient({ token: "t", fetch: fetcher, throttle: false, onWarn: () => {} })).github;
+  const tracker = createTrackers(createGitHubClient({ outgoing: undefined, token: "t", fetch: fetcher, throttle: false, onWarn: () => {} })).github;
   return { gh, calls, tracker };
 }
 
