@@ -311,7 +311,8 @@ const chunked = (body: string): string => `${body.length.toString(16)}\r\n${body
 function expectOwn(response: string, code: number, text: RegExp | string): void {
   expect(status(response)).toBe(code);
   expect(response).toMatch(/\r\nConnection: close\r\n/);
-  expect(bodyOf(response)).toMatch(text instanceof RegExp ? text : new RegExp(text));
+  if (text instanceof RegExp) expect(bodyOf(response)).toMatch(text);
+  else expect(bodyOf(response)).toContain(text);
   expect(bodyOf(response)).toMatch(/^[^\n]+\n$/);
 }
 
