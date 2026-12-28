@@ -241,7 +241,7 @@ export function judgeHead(head: Head): Pass | Refusal {
   return { kind: "pass", target: head.target, headers: ["Host", head.port === 443 ? host : `${host}:${head.port}`, ...passedOn], framed, swaps };
 }
 
-/** The headers of `pass` with the values in. Throws, with nothing of the value, when one is missing or is not a secret's value. */
+/** The headers of `pass` with the values in. Throws, with nothing of the value, when one is missing or is not a secret's value, or when its header is not in `pass`. */
 export function withValues(pass: Pass, values: ReadonlyMap<string, string>): readonly string[] {
   const headers = [...pass.headers];
   for (const { header, prefix, secret } of pass.swaps) {
@@ -251,6 +251,8 @@ export function withValues(pass: Pass, values: ReadonlyMap<string, string>): rea
     }
     // A swap's header stands in the request once.
     const at = headers.findIndex((text, i) => i % 2 === 0 && text === header);
+    // Without this, the value would go into the first header, `Host`.
+    if (at === -1) throw new Error(`The header for the secret ${secret} is not in the request, so the request was not sent`);
     headers[at + 1] = prefix === "" ? value : `${prefix} ${value}`;
   }
   return headers;

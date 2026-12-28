@@ -232,6 +232,13 @@ describe("the values", () => {
     expect(messages[0]).toContain("openai");
     expect(messages[0]).not.toMatch(/beginning|Evil|[\r\n]/);
   });
+
+  it("are put nowhere when the header of a swap is not among the headers", () => {
+    const pass: Pass = { ...passed(withHeaders(...GOOD)), headers: [...HOST, "X-Other", "Authorization"] };
+    expect(() => withValues(pass, new Map([["openai", "sk-value-of-openai"]]))).toThrow(
+      /^The header for the secret openai is not in the request, so the request was not sent$/,
+    );
+  });
 });
 
 describe("the text of a refusal", () => {
