@@ -14,6 +14,7 @@ export interface SelectProps extends FieldText {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean | undefined;
+  /** The button's own name, to find it by. A form does not send it: read the value from `onChange`. */
   name?: string | undefined;
   className?: string | undefined;
 }
