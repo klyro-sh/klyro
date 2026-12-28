@@ -19,6 +19,7 @@ import { CHECK_FAILED_REASON, runGuardHook } from "../src/plugin/guard-hook.js";
 import { NOT_LISTED_REASON, readListedCommand, UNREADABLE_REASON } from "../src/plugin/listed-commands.js";
 import { GH_ATTACH_REASON, guardBash, LENGTH_REASON, PLAIN_CALL_REASON, PULL_BRANCH_REASON } from "../src/plugin/hooks.js";
 import { JOURNAL_NAME } from "../src/quality/journal.js";
+import { CANARY_PENDING_REASON, canaryRecordFile } from "../src/sessions/canary.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS, settingsFile, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { fakeRunner, tempPaths } from "./helpers.js";
@@ -209,6 +210,27 @@ describe("the run tool", () => {
     expect(text.split("\n").sort()).toEqual(["err", "exit code 3", "out"]);
     expect(text.endsWith("\nexit code 3")).toBe(true);
     expect(isError).toBe(true);
+  });
+
+  it("runs nothing for a session until its check of the hooks passed", async () => {
+    const canary = canaryRecordFile(stateDir, "w1");
+    const record = { version: 1, startedAt: records.w1.startedAt, nonce: "0123456789abcdef", prompt: "go", tries: 1 };
+    const { call, started } = await serve();
+    await mkdir(dirname(canary), { recursive: true });
+    try {
+      for (const text of [JSON.stringify({ ...record, state: "pending" }), JSON.stringify({ ...record, state: "failed" }), "{", JSON.stringify({ ...record, version: 2, state: "passed" })]) {
+        await writeFile(canary, text);
+        const answer = await call("klyro change view 1");
+        expect(answer.isError, text).toBe(true);
+        expect(answer.text).toContain(CANARY_PENDING_REASON);
+      }
+      expect(started).toEqual([]);
+      await writeFile(canary, JSON.stringify({ ...record, state: "passed" }));
+      expect((await call("klyro change view 1")).isError).toBe(false);
+      expect(started).toHaveLength(1);
+    } finally {
+      await rm(canary, { force: true });
+    }
   });
 
   it("gives the program an empty standard input", async () => {

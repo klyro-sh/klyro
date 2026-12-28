@@ -15,6 +15,11 @@ export const INPUT_BOX = {
   empty: "Input box: nothing typed.",
 } as const;
 
+/** Whether a line is exactly one of Klyro's own on the input box, and so holds nothing of a session's. */
+export function isInputBoxLine(line: string | undefined): line is string {
+  return line !== undefined && Object.values<string>(INPUT_BOX).includes(line);
+}
+
 /** The screen's lines, without the blank ones tmux pads its bottom with. */
 export function screenRows(screen: string): string[] {
   const rows = screen.split(/\r?\n/);

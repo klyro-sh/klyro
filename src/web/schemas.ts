@@ -663,7 +663,7 @@ export const feedEventSchema = z
       type: z.literal("changed"),
       /**
        * What a view shows changed on disk, with no event of its own: `tracks` (a track's other events, clerk.json),
-       * `switches` (tracks.json: the tracks and their switches), `sessions` (sessions.json), `config` (config, prompts, passkeys, remote access), `away`, `updates`, `improve` (friction, triage, scorecard).
+       * `switches` (tracks.json: the tracks and their switches), `sessions` (sessions.json), `config` (config, prompts, passkeys, remote access), `away`, `updates`, `improve` (friction, triage, scorecard), `drafts` (any draft of a track).
        */
       what: z.enum(FEED_CHANGES),
       at: iso,
