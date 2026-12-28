@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { trackerName } from "../../../../src/refs";
-import type { SessionRow, SessionsResponse } from "../../../../src/web/shared";
+import { helpersText, launchedText, type SessionRow, type SessionsResponse } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
 import { ago, read } from "../../api";
@@ -201,6 +201,8 @@ function SessionHead({ name, row, now, onFind }: { name: string; row: SessionRow
             </>
           )}
         </p>
+        {row?.launchedWith !== undefined && <p className="muted">{launchedText(row.launchedWith)}</p>}
+        {row?.helpers !== undefined && row.helpers.length > 0 && <p className="muted">{helpersText(row.helpers)}</p>}
       </div>
       <div className="session-tools">
         {(links.issue !== undefined || links.pr !== undefined) && (
