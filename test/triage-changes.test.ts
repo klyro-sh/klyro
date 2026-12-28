@@ -4,11 +4,10 @@
  * check. The tests hold when it asks, that only a signed answer about this very
  * head and base branch merges, and that an answer once taken back stays so.
  */
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ContextDeps, createClerk, trackRegistry } from "../src/context.js";
-import type { ClerkDeps } from "../src/pipeline/clerk.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
@@ -18,11 +17,24 @@ import { SETTLE_MS } from "../src/pipeline/merge-rules.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { appendBudget } from "../src/github/budget.js";
 import { parseTicketRef } from "../src/refs.js";
+import { TRIAGE_ALWAYS_ASK } from "../src/pipeline/triage-changes.js";
 import { sampleTriageDecision } from "./decision-fixtures.js";
 import { isDependencyFact, packageJsonPatch } from "./dependency-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
+
+/** With `comments` false, the clerk follows the triage's pull requests on a code host that cannot comment. */
+const codeHost = vi.hoisted(() => ({ comments: true }));
+vi.mock("../src/pipeline/triage-changes.js", async (original) => {
+  const real = await original<typeof import("../src/pipeline/triage-changes.js")>();
+  const followTriageChanges: typeof real.followTriageChanges = (deps, run) => {
+    if (codeHost.comments) return real.followTriageChanges(deps, run);
+    const { comment: _, ...pulls } = deps.pulls;
+    return real.followTriageChanges({ ...deps, pulls }, run);
+  };
+  return { ...real, followTriageChanges };
+});
 
 const PR = "o/k#7";
 const A = "a".repeat(40);
@@ -57,7 +69,7 @@ async function world(options: Options = {}) {
   if (options.recorded !== false) await record(PR);
 
   /** Runs before a request is answered: `op` is the GraphQL operation, or `GET /path`. A Response replaces GitHub's. */
-  const hook: { before?: ((op: string) => Promise<Response | void> | Response | void) | undefined; after?: ((op: string) => Promise<void>) | undefined; noComments?: boolean } = {};
+  const hook: { before?: ((op: string) => Promise<Response | void> | Response | void) | undefined; after?: ((op: string) => Promise<void>) | undefined } = {};
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     const op = path === "/graphql" ? (/(?:query|mutation)\s+(\w+)/.exec(JSON.parse(String(init?.body)).query)?.[1] ?? "") : `${init?.method ?? "GET"} ${path}`;
@@ -93,9 +105,7 @@ async function world(options: Options = {}) {
   };
   const run = async (dryRun = false) => {
     clock.advance(60_000);
-    const clerk = await createClerk(deps, { dryRun });
-    if (hook.noComments === true) delete (clerk as unknown as { deps: { pulls: { comment?: ClerkDeps["pulls"]["comment"] } } }).deps.pulls.comment;
-    const { notes, actions } = await clerk.run();
+    const { notes, actions } = await (await createClerk(deps, { dryRun })).run();
     return { notes: notes.join("\n"), actions: actions.join("\n") };
   };
   /** Runs until a ready pull request has settled. */
@@ -668,7 +678,10 @@ const untouched = (w: Awaited<ReturnType<typeof open>>) => {
 };
 
 describe("with selfImprovement.autoMerge on", () => {
-  afterEach(() => void vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    codeHost.comments = true;
+  });
 
   it("merges at the head in one run, the comment first and no question, and then takes it off the record", async () => {
     const w = await due();
@@ -704,6 +717,16 @@ describe("with selfImprovement.autoMerge on", () => {
     expect(posted.why).toBe(`The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reason}.`);
     if (fact !== undefined) expect(posted.evidence.map((e) => e.fact)).toContain(fact);
     untouched(w);
+  });
+
+  it("the list of files that always ask names only files that are there", async () => {
+    const root = join(import.meta.dirname, "..");
+    const gone: string[] = [];
+    for (const path of TRIAGE_ALWAYS_ASK) {
+      const found = path.endsWith("/**") ? await readdir(join(root, path.slice(0, -3))).then((names) => names.length > 0, () => false) : await stat(join(root, path)).then((s) => s.isFile(), () => false);
+      if (!found) gone.push(path);
+    }
+    expect(gone).toEqual([]);
   });
 
   it("asks in klyro-sh/klyro about the code that decides these merges, whatever the exceptions say", async () => {
@@ -844,7 +867,7 @@ describe("with selfImprovement.autoMerge on", () => {
 
   it("a code host that cannot comment stops the merge", async () => {
     const w = await due();
-    w.hook.noComments = true;
+    codeHost.comments = false;
     expect((await w.run()).notes).toContain("cannot post comments");
     untouched(w);
   });
@@ -900,4 +923,30 @@ it("neither a track's autoMerge nor the gate's lets one merge without asking", a
   expect(await w.questions()).toEqual(["open"]);
   expect((await w.last()).posted.why).toBe("The daily triage opened this pull request and it is on no track, so Klyro merges it only with your go-ahead.");
   expect(w.gh.merges).toEqual([]);
+});
+
+describe.each([["off", false], ["on", true]])("a ticket's pull request with selfImprovement.autoMerge %s", (_, autoMerge) => {
+  /** The ticket o/k#2 in review with its pull request, on no record of the triage's; its file always asks in one of the triage's. */
+  async function ticketed(trackMerges: boolean) {
+    const w = await open({ ticket: "review", recorded: false, config: { selfImprovement: { repo: "o/k", autoMerge } }, pull: { headRefName: "klyro/2", closes: ["o/k#2"], files: changed("src/quality/report.ts") } });
+    if (trackMerges) await w.registry.setSwitch(parseTicketRef("o/k#1"), "autoMerge", "true");
+    await w.settle();
+    await w.run();
+    return w;
+  }
+
+  it("asks while its track's autoMerge is off", async () => {
+    const w = await ticketed(false);
+    expect(await w.questions()).toEqual(["open"]);
+    expect((await w.last()).posted.why).not.toContain("selfImprovement");
+    untouched(w);
+  });
+
+  it("merges by its track's autoMerge, whatever always asks in one of the triage's", async () => {
+    const w = await ticketed(true);
+    expect(w.gh.merges).toEqual([expect.objectContaining({ pull: PR, sha: A })]);
+    // The only question is whether to close the track, whose one ticket is done.
+    expect((await w.store.list()).map((d) => d.posted.question)).toEqual(["Its one ticket is closed. Close the track o/k#1?"]);
+    expect(w.comments().join()).not.toContain("selfImprovement");
+  });
 });
