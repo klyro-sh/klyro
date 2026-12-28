@@ -191,7 +191,7 @@ const fileOf = (stateDir: string): string => join(stateDir, "main-failures.json"
 /** What one run does with the issues it read. */
 class MainFailures {
   /** Why no session was started on this run. */
-  private noStart: string | undefined;
+  private limitReason: string | undefined;
   private started = false;
 
   constructor(
@@ -266,8 +266,8 @@ class MainFailures {
   private async send(names: string, lines: string, count: number): Promise<{ readonly why: string; readonly noStart?: NoStart } | undefined> {
     const { deps } = this;
     if (!this.live && (await failureStartsSince(deps.stateDir, deps.clock.now() - DAY)) >= MAX_FAILURE_STARTS) {
-      this.noStart = `${MAX_FAILURE_STARTS} triage sessions were started for failures in the last 24 hours`;
-      return { why: this.noStart };
+      this.limitReason = `${MAX_FAILURE_STARTS} triage sessions were started for failures in the last 24 hours`;
+      return { why: this.limitReason };
     }
     const outcome = await tellOrStart(
       deps,
@@ -321,7 +321,7 @@ class MainFailures {
     if (this.record.problem !== undefined) return this.record.problem;
     if (this.deps.triageFixes !== "prs") return "the triage opens issues only (selfImprovement.fixes)";
     if (notices >= MAX_FAILURE_NOTICES) return `the triage was told ${MAX_FAILURE_NOTICES} times`;
-    if (!this.live && this.noStart !== undefined) return this.noStart;
+    if (!this.live && this.limitReason !== undefined) return this.limitReason;
     if (!this.live && noStart !== undefined) return NO_START_WORDS[noStart];
     return dueFor >= UNGIVEN_MS ? "the triage could not be told for an hour" : undefined;
   }
