@@ -156,9 +156,10 @@ describe("a cause is told once", () => {
 
   it("a failure that ends and comes back on the head, also over a draft, is not told again", async () => {
     const w = await world({ live: true });
-    for (const change of [fails, passes, fails, (x: World) => (x.pull.isDraft = true), (x: World) => (x.pull.isDraft = false)]) {
+    const steps = [fails, passes, fails, (x: World) => (x.pull.isDraft = true), (x: World) => (x.pull.isDraft = false)];
+    for (const [hour, change] of steps.entries()) {
       change(w);
-      await w.go(w.clock.now() / HOUR - Date.UTC(2026, 11, 10, 12) / HOUR + 1);
+      await w.go(hour);
     }
     expect(w.messages).toHaveLength(1);
   });
