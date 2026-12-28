@@ -1,0 +1,78 @@
+import { type ReactNode, useId } from "react";
+import type { NowView, TriagePull, TriageStandingName } from "../../../../src/web/shared";
+import { ErrorState } from "../../components";
+
+export interface TriageProps {
+  /** Undefined where the triage has no pull request, and then nothing shows. */
+  readonly triage: NowView["triage"];
+}
+
+const NAME = "Triage";
+const ABOUT = "Klyro's own fixes, on no track";
+
+const WORDS: Readonly<Record<TriageStandingName, string>> = {
+  "not-followed": "Klyro does not follow it",
+  draft: "Draft",
+  held: "On hold",
+  conflict: "Conflicts with its base branch",
+  "checks-failed": "Checks failed",
+  changes: "Review asks for changes",
+  "checks-running": "Checks run",
+  waiting: "In review",
+  ready: "Ready to merge",
+};
+
+/** A server newer than the page can send a standing it does not know. */
+const wordsOf = (standing: string | undefined): string => (standing !== undefined && Object.hasOwn(WORDS, standing) ? WORDS[standing as TriageStandingName] : "Not checked yet");
+
+/** The triage's pull requests on a wide window: a block of their own under the tracks'. */
+export function TriageBlock({ triage }: TriageProps) {
+  const id = useId();
+  if (triage === undefined) return null;
+  return (
+    <article className="now-board track-block" aria-labelledby={id}>
+      <header className="now-track">
+        <h2 id={id}>{NAME}</h2>
+        <p className="muted">{ABOUT}</p>
+      </header>
+      <div className="now-stages now-triage">
+        <Pulls triage={triage} />
+      </div>
+    </article>
+  );
+}
+
+/** The same on a phone: a group after the stages. */
+export function TriageGroup({ triage }: TriageProps) {
+  const id = useId();
+  if (triage === undefined) return null;
+  return (
+    <section className="now-stage now-triage" aria-labelledby={id}>
+      <h2 id={id}>
+        {NAME}
+        {triage.error === undefined && <> <span className="now-number">{triage.pulls.length}</span></>}
+      </h2>
+      <p className="muted">{ABOUT}</p>
+      <Pulls triage={triage} />
+    </section>
+  );
+}
+
+function Pulls({ triage }: { readonly triage: NonNullable<NowView["triage"]> }): ReactNode {
+  if (triage.error !== undefined) return <ErrorState title="Could not list the pull requests" message={triage.error} />;
+  return triage.pulls.map((pull) => <Pull key={pull.ref} pull={pull} />);
+}
+
+/** A pull request's card: its title and where it stands, a link to it on GitHub. */
+function Pull({ pull }: { readonly pull: TriagePull }) {
+  const needs = pull.needsYou === true;
+  return (
+    <a className={needs ? "now-ticket now-ticket-needs" : "now-ticket"} href={pull.url} title={pull.ref} target="_blank" rel="noreferrer">
+      <span className="now-ticket-title">{pull.title ?? pull.ref}</span>{" "}
+      <span className="now-ticket-state">
+        {needs && "Needs you: "}
+        {wordsOf(pull.standing)}
+      </span>
+    </a>
+  );
+}

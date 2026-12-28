@@ -16,6 +16,7 @@ import { type CardsProps, type Part, StageCards, useExpandedStages } from "./now
 import { lastMerged, stagesOf, trusted, unknownStages } from "./now/stages";
 import { TicketPanel } from "./now/TicketPanel";
 import { TrackOptions } from "./now/TrackOptions";
+import { TriageBlock } from "./now/Triage";
 import { Unread } from "./now/Unread";
 import "./now/now.css";
 
@@ -31,7 +32,7 @@ const keepsFocus = (at: Element) => at.closest(`.k-list-detail-item, ${OPEN_CARD
 /** An open card that moved to another stage hands the focus to its new one. */
 const focusTarget = (lost: Element) => (lost.closest(".now-ticket") === null ? null : document.querySelector<HTMLElement>(OPEN_CARD)) ?? closer();
 
-const keepsInList = (at: Element) => at.closest("[data-stage], .now-board .k-menu-root, .now-picker, .now-aside, .now-tools, .now-jobs") !== null;
+const keepsInList = (at: Element) => at.closest("[data-stage], .now-board .k-menu-root, .now-triage, .now-picker, .now-aside, .now-tools, .now-jobs") !== null;
 
 /**
  * Where the focus goes from a control of the list that is gone. From a stage's: another button of its stage, else the
@@ -130,6 +131,7 @@ export function Now() {
                       onOpen={open}
                     />
                   ))}
+                  <TriageBlock triage={data.triage} />
                 </div>
               )
             }

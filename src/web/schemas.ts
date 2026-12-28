@@ -24,6 +24,7 @@ import {
   type TrackNamesView,
   SWITCHES,
   TICKET_STATUSES,
+  TRIAGE_STANDINGS,
   UPDATE_CHANNELS,
   type UpdatesView,
   type WaitingView,
@@ -135,6 +136,16 @@ const board = z
   })
   .meta({ id: "TrackBoard" });
 
+const triagePull = z
+  .strictObject({
+    ref: z.string(),
+    url: z.string(),
+    title: z.string().optional().describe("Absent while Klyro knows none, and on one it does not follow"),
+    standing: z.enum(TRIAGE_STANDINGS).optional().describe("What the clerk's last run saw; absent before one looked at this head"),
+    needsYou: z.literal(true).optional().describe("A merge question about it waits for the owner, or the Inbox says that it stands still"),
+  })
+  .meta({ id: "TriagePull" });
+
 export const nowSchema = z
   .strictObject({
     at: iso,
@@ -147,6 +158,10 @@ export const nowSchema = z
       .strictObject({ runnerMinutes: z.number().int().positive(), clerkMinutes: z.number().int().positive() })
       .optional()
       .describe("How often the runner and the clerk run by themselves; absent when the config could not be read"),
+    triage: z
+      .strictObject({ pulls: z.array(triagePull), error: z.string().optional() })
+      .optional()
+      .describe("The pull requests the daily triage opened, those that need the owner first; absent when there is none"),
   })
   .meta({ id: "NowView" });
 

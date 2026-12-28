@@ -8,7 +8,7 @@ import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
-import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
+import { CLERK_SESSION, failedQuestionPull, isAnyClerkMergeQuestion, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
 import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, shortRef, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
@@ -24,6 +24,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
+import type { TriageStandingEntry } from "../triage-standing.js";
 import { TRIAGE_STUCK } from "../triage-trouble.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
@@ -54,6 +55,7 @@ import {
   type TicketStatusName,
   type TrackBoard,
   type TrackNamesView,
+  type TriagePull,
   type WaitingView,
   WEB_CONFIG_KEYS,
   type WebConfigKey,
@@ -113,6 +115,10 @@ export interface WebViewDeps {
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** The new devices and OAuth clients the owner has not confirmed; none while sign-in is off. */
   readonly notices?: () => Promise<readonly Notice[]>;
+  /** The pull requests on the triage's record (triage-changes.json), oldest first. */
+  readonly triagePulls?: () => Promise<readonly ChangeRef[]>;
+  /** What the clerk last saw of each of them (triage-standing.json). */
+  readonly triageStandings?: () => Promise<readonly TriageStandingEntry[]>;
   /** What GitHub knows about a merged PR and its ticket, read or kept, when the owner opens a shipped item. */
   readonly shippedDetail?: (pr: ChangeRef, ticket: TicketRef | undefined) => Promise<ShippedGitHub>;
 }
@@ -324,6 +330,8 @@ export class WebViews {
       needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...names.manager(entry.ref, since), ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
 
+    // The count shows none of it.
+    const triage = mode.count === true ? undefined : await this.triage(waitingDecisions, raised);
     return {
       at: new Date(now).toISOString(),
       needsYou: uniqueIds(needsYou),
@@ -332,7 +340,36 @@ export class WebViews {
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
       ...(jobs !== undefined ? { jobs } : {}),
+      ...(triage !== undefined ? { triage } : {}),
     };
+  }
+
+  /** The triage's pull requests; undefined when there is none. No failed read fails the view. */
+  private async triage(waiting: readonly Decision[], raised: readonly RaisedItem[]): Promise<NowView["triage"]> {
+    let recorded: readonly ChangeRef[];
+    try {
+      recorded = await (this.deps.triagePulls?.() ?? Promise.resolve([]));
+    } catch {
+      return { pulls: [], error: "Klyro could not read which pull requests the triage opened." };
+    }
+    if (recorded.length === 0) return undefined;
+    const standings = await (this.deps.triageStandings?.() ?? Promise.resolve([])).catch((): readonly TriageStandingEntry[] => []);
+    const asking = [
+      ...waiting.filter((d) => isTriageQuestion(d) && isAnyClerkMergeQuestion(d)).map((d) => d.posted.pr ?? d.posted.track),
+      ...raised.filter((e) => e.session === CLERK_SESSION && e.state === TRIAGE_STUCK).map((e) => e.track),
+    ].flatMap((pr) => changeOf(pr) ?? []);
+    const pulls = recorded.map((change): TriagePull => {
+      const seen = standings.find((entry) => sameChange(parseChangeRef(entry.change), change));
+      const title = titleText(seen?.title);
+      return {
+        ref: formatChangeRef(change),
+        url: changeUrl(change),
+        ...(title !== undefined ? { title: shown(title) } : {}),
+        ...(seen?.standing !== undefined ? { standing: seen.standing } : {}),
+        ...(asking.some((pr) => sameChange(pr, change)) ? { needsYou: true } : {}),
+      };
+    });
+    return { pulls: pulls.sort((a, b) => Number(b.needsYou === true) - Number(a.needsYou === true)) };
   }
 
   /** How often the runner and the clerk run; undefined when the config cannot be read, which must fail neither the board nor the count. */

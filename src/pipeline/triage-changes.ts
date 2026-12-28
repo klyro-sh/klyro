@@ -5,7 +5,8 @@
  * ones to look at: everything a merge rests on is read fresh from GitHub, by
  * the rules a ticket's pull request goes through (./merge-rules.ts). What
  * stands against one, by the same reads, goes on the record of
- * ../triage-trouble.ts, and ./triage-tell.ts tells the triage. It writes no
+ * ../triage-trouble.ts, and ./triage-tell.ts tells the triage; where each one
+ * stands goes on that of ../triage-standing.ts, for the Board. It writes no
  * event, since no manager listens, and calls no model.
  */
 import type { z } from "zod";
@@ -14,11 +15,12 @@ import { type Decision, isTriageQuestion, type postSchema } from "../decisions/m
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
+import { TriageStandings } from "../triage-standing.js";
 import type { TriageTrouble, TroubleRead } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { triageQuestionId } from "./merge-hold.js";
-import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, pullKey, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, pullKey, qualityGateGaps, type Readiness, readiness, settleAfresh, settled } from "./merge-rules.js";
 import type { ClerkState } from "./state.js";
 
 /** The gate results a triage pull request needs: it is asked for no proof and no scenario. */
@@ -51,7 +53,9 @@ export async function followTriageChanges(deps: TriageChangesDeps, run: TriageCh
     return;
   }
   run.trouble.keepOnly(recorded.map((r) => r.change));
-  const part = new TriageChanges({ ...deps, inbox, triageRepo, origin: origin.bind(deps.pulls), inFull: inFull.bind(deps.pulls) }, run);
+  const standings = await TriageStandings.open(deps.stateDir);
+  standings.keepOnly(recorded.map((r) => r.change));
+  const part = new TriageChanges({ ...deps, inbox, triageRepo, origin: origin.bind(deps.pulls), inFull: inFull.bind(deps.pulls) }, run, standings);
   for (const { change } of recorded) {
     try {
       await part.follow(change);
@@ -59,6 +63,7 @@ export async function followTriageChanges(deps: TriageChangesDeps, run: TriageCh
       run.note(`${formatChangeRef(change)}: could not be followed (${errorReason(error)}); tried again next run`);
     }
   }
+  if (deps.dryRun !== true) await standings.save(run.note);
   try {
     await part.dropUnrecorded(recorded.map((r) => r.change));
   } catch (error) {
@@ -83,6 +88,7 @@ class TriageChanges {
   constructor(
     private readonly deps: Deps,
     private readonly run: TriageChangesRun,
+    private readonly standings: TriageStandings,
   ) {}
 
   private get dry(): boolean {
@@ -99,13 +105,15 @@ class TriageChanges {
     const { headSha, baseRef } = origin;
 
     const pull = await this.deps.inFull(change);
+    if (pull.state !== "open") this.standings.remove(change);
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
     if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull), pull.lastChangesReview?.id);
-    if (!(await this.isReady(pull, current))) return;
+    const { ready, gaps } = this.readinessOf(pull);
+    this.standings.judge(change, origin.title, { pull, held: held || tookBack(questions, headSha), changesAsked: asksForChanges(pull), ready });
+    if (!(await this.isReady(pull, current, ready, gaps))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
-    // Without `by`, the owner took the question back.
-    if (questions.some((q) => isAboutHead(q, headSha) && q.decision.withdrawn !== undefined && q.decision.withdrawn.by === undefined)) {
+    if (tookBack(questions, headSha)) {
       return this.run.note(`${pr}: ready, but you withdrew its question for ${headSha.slice(0, 7)}; asked again after a new push`);
     }
     // GitHub merged this head, and this read does not show it yet.
@@ -133,6 +141,9 @@ class TriageChanges {
     if (origin.state !== "open") await trouble.remove(change);
     else if (origin.draft || refused !== undefined) trouble.clear(change, headSha);
     else trouble.sawHead(change, headSha);
+    if (origin.state !== "open") this.standings.remove(change);
+    else if (refused !== undefined) this.standings.set(change, origin, "not-followed");
+    else this.standings.sawHead(change, origin);
     let questions = await this.questionsOf(change);
 
     // First, whatever else changed: from here on the clerk never asks about this head again.
@@ -148,9 +159,11 @@ class TriageChanges {
     const closing = await this.closing(origin);
     if (closing?.track === true) {
       trouble.clear(change, headSha);
+      this.standings.set(change, origin, "not-followed");
       return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
     }
     if (closing !== undefined) return void this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
+    if (origin.draft) this.standings.set(change, origin, "draft");
 
     const stale = live.filter((q) => q.about !== aboutFact(origin));
     if (!(await this.takeBack(stale, `${pr} has another head or base branch now: ${headSha.slice(0, 7)} into ${safeText(baseRef)}`))) return;
@@ -266,13 +279,16 @@ class TriageChanges {
     return undefined;
   }
 
+  private readinessOf(pull: LinkedPull): { readonly ready: Readiness; readonly gaps: readonly string[] } {
+    const gaps = qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, TRIAGE_CONTEXTS);
+    return { ready: readiness(pull, gaps), gaps };
+  }
+
   /** Whether it is ready and has settled; notes why not. A conflict or a change request takes its questions back. */
-  private async isReady(pull: LinkedPull, live: readonly Question[]): Promise<boolean> {
+  private async isReady(pull: LinkedPull, live: readonly Question[], ready: Readiness, gaps: readonly string[]): Promise<boolean> {
     const pr = formatChangeRef(pull.ref);
     const { state } = this.run;
     const now = this.deps.clock.now();
-    const gaps = qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, TRIAGE_CONTEXTS);
-    const ready = readiness(pull, gaps);
     if (ready.unmet.length > 0 || !ready.mergeable) {
       const changesAsked = asksForChanges(pull);
       const timer = notReadyTimer(state, pull, ready, now);
@@ -318,6 +334,7 @@ class TriageChanges {
     // Reads the answer again too, after the pull request, since the owner can change it at any moment.
     const standing = await this.standing(pull.ref, origin);
     if (standing === undefined) return;
+    if (standing.held || tookBack(standing.questions, origin.headSha)) this.standings.set(pull.ref, origin, "held");
     const now = standing.current.find((q) => q.decision.posted.id === id);
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
@@ -363,6 +380,10 @@ const headPart = (headSha: string): string => `The head commit is ${headSha}, `;
 const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">): string => `${headPart(headSha)}and the base branch is ${safeText(baseRef)}`;
 
 const isAboutHead = (question: Question, headSha: string): boolean => question.about.startsWith(headPart(headSha));
+
+/** Whether the owner took a question about this head back: a withdrawal without `by` is theirs. */
+const tookBack = (questions: readonly Question[], headSha: string): boolean =>
+  questions.some((q) => isAboutHead(q, headSha) && q.decision.withdrawn !== undefined && q.decision.withdrawn.by === undefined);
 
 function mergeQuestion(pull: LinkedPull, files: FileChecks): z.input<typeof postSchema> {
   const pr = formatChangeRef(pull.ref);
