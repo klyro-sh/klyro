@@ -398,6 +398,14 @@ describe("GET /now", () => {
     expect((await w.now()).triage).toEqual({ pulls: [{ ref: "o/k#9", url: url(9), needsYou: true }, { ref: PR, url: url(7) }, { ref: "o/k#8", url: url(8) }] });
   });
 
+  it("names every recorded one without title and standing, and no error, when triage-standing.json cannot be read", async () => {
+    const w = await world();
+    await w.record(PR, "o/k#8");
+    await mkdir(w.file);
+    await expect(readFile(w.file)).rejects.toThrow("EISDIR");
+    expect((await w.now()).triage).toEqual({ pulls: [{ ref: PR, url: url(7) }, { ref: "o/k#8", url: url(8) }] });
+  });
+
   it("says that the triage's record cannot be read, and answers everything else", async () => {
     const w = await world({ track: true });
     await writeFile(w.at("triage-changes.json"), "{");
