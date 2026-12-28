@@ -101,6 +101,7 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  runtimesViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
@@ -304,6 +305,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: settingsHistorySchema,
     remote: "local-only",
   },
+  { id: "getRuntimes", method: "GET", path: "/admin/runtimes", summary: "Every configured AI runtime: whether its program is found, its version, its sign-in and whether Klyro can use it, as `klyro runtime list` says", query: { refresh: "1 asks every program again, not an answer kept for up to 10 minutes" }, response: runtimesViewSchema, remote: "local-only" },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },

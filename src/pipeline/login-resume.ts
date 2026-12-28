@@ -1,9 +1,10 @@
 import type { Clock } from "../clock.js";
+import type { StartedRole } from "../runtimes/choices.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import { readActivity } from "../sessions/activity.js";
 import { isLoginError } from "../sessions/api-errors.js";
 import { signedInPrompt } from "../sessions/failures.js";
-import type { Role, SessionRecord } from "../sessions/registry.js";
+import type { SessionRecord } from "../sessions/registry.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import type { WatchdogDeps } from "./watchdog.js";
 import { errorReason } from "./errors.js";
@@ -22,7 +23,7 @@ export interface LoginResumeDeps {
   readonly clock: Clock;
   readonly dryRun?: boolean;
   /** Whether the role's runtime is signed in, or null when it cannot say. Without it, no session is resumed. */
-  readonly signedIn?: ((role: Role) => Promise<boolean | null>) | undefined;
+  readonly signedIn?: ((role: StartedRole) => Promise<boolean | null>) | undefined;
   readonly screens?: NonNullable<WatchdogDeps["screens"]> | undefined;
 }
 
@@ -60,7 +61,7 @@ export async function resumeSignedIn(
   const signedIn = deps.signedIn;
   if (signedIn === undefined) return told;
   const now = deps.clock.now();
-  const answers = new Map<Role, Promise<boolean | null>>();
+  const answers = new Map<StartedRole, Promise<boolean | null>>();
   for (const session of sessions) {
     const { record, activity } = session;
     const { name, role } = record;
