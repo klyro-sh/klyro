@@ -165,7 +165,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: E
   ticket
     .command("text <issue>")
     .description("Print an issue's title, body without its brief, and all its comments, for a manager, the triage and the owner")
-    .option("--trusted", "of the comments, print only those of GitHub Actions and of the owner, and the number of the others; the title and the body are printed whoever wrote them (GitHub issues only)")
+    .option("--trusted", "of the comments, print only the failure reports of CI and those of the owner, and the number of the others; the title and the body are printed whoever wrote them (GitHub issues only)")
     .option("--json", "print them as JSON")
     .allowExcessArguments(false)
     .action(async (text: string, options: { json?: boolean; trusted?: boolean }) => {

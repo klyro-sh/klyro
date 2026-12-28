@@ -10,6 +10,7 @@ import { formatTicketRef, ticketRepo, ticketIdentity, type TicketRef } from "../
 import { ticketTitlesFromJson, trackFromJson, type TrackJson, trackToJson } from "../github/ref-json.js";
 import { parseRepo } from "../github/refs.js";
 import type { TicketStatus } from "../tickets/status.js";
+import { isFailureReport } from "./failure-report.js";
 import type { RemoveOptions, TrackEntry, TrackRegistry } from "./registry.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { isUrgent } from "../tracker/marks.js";
@@ -57,7 +58,7 @@ export interface PriorityChange {
   readonly blockersUnread: number;
 }
 
-/** The login GitHub gives the comments of a workflow's own token, beside its bot flag. */
+/** The login GitHub gives the comments of a workflow's own token, beside its bot flag: every workflow of the repo has it. */
 const WORKFLOW_BOT = "github-actions";
 
 /** Where a ticket on no track goes: the repo and tracker of a ticket, or a repo of the default tracker, GitHub, where no ticket is known yet. */
@@ -154,15 +155,16 @@ export class TrackService {
   }
 
   /**
-   * The same with only the comments of the CI workflow and of the owner, and how
+   * The same with only the failure reports of CI and the owner's comments, and how
    * many others were left out, for `klyro ticket text --trusted`, which takes GitHub
    * issues only, and refuses another before it reads anything: a name on Linear is
    * one its user picked. Throws when the owner's login cannot be read.
    *
-   * Every workflow of the repo comments as that bot, so none may post untrusted
-   * text into an issue: only `reportFailure` of ci.yml holds `issues: write`
-   * (test/workflows.test.ts). ai-review.yml's `pull-requests: write` is used on
-   * the pull request its jobs run for, and the triage reads the failure issue.
+   * Every workflow of the repo comments as the bot that writes the reports, so
+   * the whole text of a comment is checked (failure-report.ts). Beside that, only
+   * `reportFailure` of ci.yml holds `issues: write` (test/workflows.test.ts).
+   * ai-review.yml's `pull-requests: write` is used on the pull request its jobs
+   * run for, and the triage reads the failure issue.
    */
   async readTrustedConversation(ref: TicketRef): Promise<{ readonly conversation: TicketConversation; readonly leftOut: number }> {
     if (ref.provider !== "github") throw new Refusal("--trusted reads GitHub issues only: a name on another tracker does not prove who wrote a comment");
@@ -170,8 +172,8 @@ export class TrackService {
     const owner = (await tracker.owner()).toLowerCase();
     if (owner === "") throw new Error("GitHub did not name your login, so your comments cannot be told from others'");
     const all = await tracker.readConversation(ref);
-    // The bot flag counts too, not the name alone.
-    const comments = all.comments.filter(({ author, bot }) => (bot ? author === WORKFLOW_BOT : author.toLowerCase() === owner));
+    // The bot flag counts too, not the name alone; and every workflow is this bot, so the whole text has to be a report.
+    const comments = all.comments.filter(({ author, bot, body }) => (bot ? author === WORKFLOW_BOT && isFailureReport(body, ref) : author.toLowerCase() === owner));
     return { conversation: { ...all, comments }, leftOut: all.comments.length - comments.length };
   }
 

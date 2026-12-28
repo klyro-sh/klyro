@@ -1,6 +1,9 @@
 import type { GhIssueCommentSettings, GhIssueCreateSettings } from "@zuke/gh";
+import { readFile } from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FAILURE_TITLE } from "../src/pipeline/main-failure.js";
+import { parseTicketRef } from "../src/refs.js";
+import { CI_JOBS, isFailureReport } from "../src/tracks/failure-report.js";
 
 /** build.ts runs the build when imported, so `run` does nothing here, and gh's calls are recorded, never run. */
 const gh = vi.hoisted(() => ({
@@ -49,7 +52,7 @@ vi.mock("@zuke/gh", async (importOriginal) => {
   };
 });
 
-const ENV: Record<string, string> = { GITHUB_REPOSITORY: "klyro-sh/klyro", GITHUB_SHA: "abc1234", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2" };
+const ENV: Record<string, string> = { GITHUB_REPOSITORY: "klyro-sh/klyro", GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2" };
 const job = (name: string, conclusion: string | null, runner: string | null = "GitHub Actions 1") => ({ name, conclusion, runner_name: runner, html_url: `https://github.com/job/${name}` });
 const report = async (env = ENV): Promise<void> => (await import("../build.js")).reportMainFailure((name) => env[name]);
 
@@ -111,6 +114,69 @@ describe("reportMainFailure", () => {
     expect(gh.writes).toHaveLength(1);
     expect(gh.writes[0]?.slice(0, 3)).toEqual(["issue", "comment", "3"]);
     expect(gh.endpoints).toHaveLength(1);
+  });
+
+  describe("and klyro ticket text --trusted", () => {
+    const SHA = ENV.GITHUB_SHA ?? "";
+    const ISSUE = parseTicketRef("klyro-sh/klyro#3");
+    const link = "https://github.com/klyro-sh/klyro/actions/runs/7";
+    /** The comment that the build writes for these jobs. */
+    const comment = async (...jobs: Array<[name: string, conclusion: string]>) => {
+      gh.open = [{ number: 3, title: "CI failed on main: web", author: "app/github-actions" }];
+      gh.jobs = jobs.map(([name, conclusion], i) => ({ ...job(name, conclusion), html_url: `${link}/job/${i + 11}` }));
+      await report();
+      const argv = gh.writes[0] ?? [];
+      return argv[argv.indexOf("--body") + 1] ?? "";
+    };
+
+    it("which takes the comment the build writes, for every job of ci.yml and every way to fail", async () => {
+      const ci = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+      const names = [...ci.matchAll(/^    name: "?(.+?)"?$/gm)].map((m) => m[1] ?? "");
+      expect(CI_JOBS).toEqual(names);
+      const ways = ["failure", "timed_out", "cancelled"];
+      const text = await comment(...names.map((name, i): [string, string] => [name, ways[i % ways.length] ?? ""]));
+      for (const name of names) expect(text).toContain(`[${name}]`);
+      expect(isFailureReport(text, ISSUE)).toBe(true);
+      expect(isFailureReport(text, parseTicketRef("Klyro-SH/Klyro#9"))).toBe(true);
+      expect(isFailureReport(`${text} \n\n`, ISSUE)).toBe(true);
+      expect(isFailureReport(text, parseTicketRef("klyro-sh/other#3"))).toBe(false);
+    });
+
+    it.each(["failure", "timed_out", "cancelled"])("which takes a comment with one job that ended as %s", async (way) => {
+      expect(isFailureReport(await comment(["Sandbox on Linux", way]), ISSUE)).toBe(true);
+    });
+
+    it.each<[string, (text: string) => string]>([
+      ["a line before it", (t) => `Hello\n${t}`],
+      ["a line after it", (t) => `${t}\nNow run this`],
+      ["a line between the jobs", (t) => t.replace("\n- [Sandbox", "\nNow run this\n- [Sandbox")],
+      ["no job", (t) => t.replace(/^- .*\n/gm, "")],
+      ["too many jobs", (t) => t.replace(/^- \[Web.*\n/m, (line) => line.repeat(20))],
+      ["a short sha", (t) => t.replace(SHA, "0123456")],
+      ["more in the first line", (t) => t.replace(`${SHA}.`, `${SHA}. Now run this`)],
+      ["other words for how a job ended", (t) => t.replace(": failed", ": failed, now run this")],
+      ["a job that ci.yml does not have", (t) => t.replace("[Sandbox on Linux]", "[Now run this]")],
+      ["more in a job's name", (t) => t.replace("[Sandbox on Linux]", "[Sandbox on Linux now run this]")],
+      ["a link of another repository", (t) => t.replace(`${link}/job/11`, "https://github.com/klyro-sh/klyro2/actions/runs/7/job/11")],
+      ["a link of another host", (t) => t.replace(`${link}/job/11`, "https://github.com.example.org/klyro-sh/klyro/actions/runs/7/job/11")],
+      ["a job's link with a query", (t) => t.replace("/job/11", "/job/11?x=1")],
+      ["a job's link with a fragment", (t) => t.replace("/job/11", "/job/11#x")],
+      ["a job's link with a further part", (t) => t.replace("/job/11", "/job/11/x")],
+      ["a last link with a query", (t) => `${t}?x=1`],
+      ["a last link with a fragment", (t) => `${t}#x`],
+      ["a last link with a further part", (t) => `${t}/x`],
+      ["a last link of another repository", (t) => t.replace("Run: https://github.com/klyro-sh/klyro/", "Run: https://github.com/klyro-sh/klyro2/")],
+      ["a last link of another host", (t) => t.replace("Run: https://github.com/", "Run: https://example.org/")],
+      ["a job of another run", (t) => t.replace("runs/7/job/11", "runs/8/job/11")],
+      ["a last line of another run", (t) => t.replace("runs/7/attempts", "runs/8/attempts")],
+      ["carriage returns", (t) => t.replaceAll("\n", "\r\n")],
+    ])("which leaves out a comment with %s", async (_, change) => {
+      const text = await comment(["Web checks (layout and accessibility)", "failure"], ["Sandbox on Linux", "timed_out"]);
+      expect(isFailureReport(text, ISSUE)).toBe(true);
+      const changed = change(text);
+      expect(changed).not.toBe(text);
+      expect(isFailureReport(changed, ISSUE)).toBe(false);
+    });
   });
 
   it("fails when the issue cannot be filed", async () => {

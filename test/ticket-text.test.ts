@@ -18,6 +18,14 @@ import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const TOKEN = { GITHUB_TOKEN: "fake-test-token" };
 const WORKER = { KLYRO_ROLE: "worker", KLYRO_SESSION: "klyro-worker-a", KLYRO_REF: "o/r#2" };
+/** What reportMainFailure in build.ts writes; test/main-failure.test.ts holds its form. */
+const REPORT = [
+  `CI failed on \`main\` at ${"a".repeat(40)}.`,
+  "",
+  "- [Sandbox on Linux](https://github.com/o/r/actions/runs/7/job/11): failed",
+  "",
+  "Run: https://github.com/o/r/actions/runs/7/attempts/1",
+].join("\n");
 const BRIEF = [BRIEF_START, "## Goal", "zz-brief", BRIEF_END].join("\n");
 
 afterEach(() => {
@@ -79,28 +87,29 @@ describe("klyro ticket text", () => {
       const w = await world();
       w.gh.addIssue("o/r#2", { title: "CI failed", body: "The run." });
       const comment = (body: string, author: string, bot: boolean) => Object.assign(w.gh.addComment("o/r#2", body, author), bot ? { type: "Bot" } : {});
-      comment("from-ci", "github-actions", true);
+      comment(REPORT, "github-actions", true);
+      comment("zz-other-workflow", "github-actions", true);
       comment("from-owner", w.gh.viewer.toUpperCase(), false);
       comment("zz-stranger", "zz-mallory", false);
-      comment("zz-same-name", "github-actions", false);
+      comment(REPORT.replace("a".repeat(40), "b".repeat(40)), "github-actions", false);
       comment("zz-other-bot", "zz-bot", true);
       comment("zz-owner-named-bot", w.gh.viewer, true);
       return w;
     };
 
-    it("prints only the comments of CI's bot and the owner, and the number of the others", async () => {
+    it("prints only the reports of a failed main and the owner's comments, and the number of the others", async () => {
       const w = await issue();
       const text = await w.klyro(TOKEN, "ticket", "text", "o/r#2", "--trusted");
-      for (const part of ["| CI failed", "| The run.", "comments: 2", "from-ci", "from-owner"]) expect(text).toContain(part);
-      expect(text.trimEnd().split("\n").at(-1)).toBe("  4 comments of others left out");
-      expect(text).not.toContain("zz-");
+      for (const part of ["| CI failed", "| The run.", "comments: 2", "[Sandbox on Linux]", "from-owner"]) expect(text).toContain(part);
+      expect(text.trimEnd().split("\n").at(-1)).toBe("  5 comments of others left out");
+      expect(text).not.toMatch(/zz-|bbbb/);
     });
 
     it("does the same with --json, and says a zero too", async () => {
       const w = await issue();
       const text = await w.klyro(TOKEN, "ticket", "text", "o/r#2", "--trusted", "--json");
-      expect(JSON.parse(text)).toMatchObject({ commentsLeftOut: 4, comments: [{ author: "github-actions", bot: true }, { bot: false }] });
-      expect(text).not.toContain("zz-");
+      expect(JSON.parse(text)).toMatchObject({ commentsLeftOut: 5, comments: [{ author: "github-actions", bot: true }, { bot: false }] });
+      expect(text).not.toMatch(/zz-|bbbb/);
       w.gh.addIssue("o/r#3");
       expect(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--trusted")).toContain("  0 comments of others left out\n");
       expect(await w.klyro(TOKEN, "ticket", "text", "o/r#3")).not.toContain("left out");

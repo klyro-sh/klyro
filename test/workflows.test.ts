@@ -464,7 +464,7 @@ describe("the repository's workflows", () => {
     const writers = workflowFiles.flatMap((file) => issueWriters(file, readFileSync(new URL(file, WORKFLOWS), "utf8")));
     expect(
       writers,
-      "A triage session without a sandbox reads the comments of github-actions on an issue as trusted (klyro ticket text --trusted), so a workflow that writes others' text into an issue must not post as it",
+      "A triage session without a sandbox reads the failure reports of github-actions on an issue as trusted (klyro ticket text --trusted), so a workflow that writes others' text into an issue must not post as it",
     ).toEqual(["ci.yml: job reportFailure"]);
   });
 
