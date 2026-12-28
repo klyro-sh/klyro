@@ -859,7 +859,8 @@ class KlyroBuild extends Build {
           timeoutMinutes: 10,
           permissions: { contents: "read" },
           steps: [
-            { name: "Install bubblewrap", run: "sudo apt-get update\nsudo apt-get install --yes bubblewrap" },
+            // For one commit only: shows that a refused sandbox fails the job.
+            { name: "Remove bubblewrap", run: "sudo apt-get remove --yes bubblewrap" },
             { name: "Try the sandbox", run: "./zuke sandboxLive", env: { KLYRO_SANDBOX_LIVE: "required" } },
           ],
         },

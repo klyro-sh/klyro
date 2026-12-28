@@ -97,10 +97,8 @@ jobs:
           egress-policy: audit
           persist-credentials: "false"
           fetch-depth: "2"
-      - name: Install bubblewrap
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes bubblewrap
+      - name: Remove bubblewrap
+        run: sudo apt-get remove --yes bubblewrap
       - name: Try the sandbox
         run: ./zuke sandboxLive
         env:
