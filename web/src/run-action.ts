@@ -2,8 +2,8 @@ import type { DraftAnswer } from "../../src/web/shared";
 import { actionCommand, type ActionRequest, type ActionResult, type AwayResult } from "../../src/web/shared-actions";
 import { api, ApiError, apiOrNoAnswer } from "./api";
 import { signWithPasskey } from "./passkey";
-import { visibleReason } from "./visible-text";
 import { type SignRequest, signChange } from "./signed-config";
+import { DRAFT_NOT_SENT_BACK, draftFailure, isDraft } from "./views/studio/draft-api";
 
 /** What a signed action says when it did not go through: that nothing happened, or that the page cannot tell. */
 export interface Failed {
@@ -12,20 +12,6 @@ export interface Failed {
 }
 export const NOT_APPROVED: Failed = { nothing: "Nothing was approved", unclear: "It is not clear whether the merge was approved" };
 export const NOT_CONFIRMED: Failed = { nothing: "Nothing was confirmed", unclear: "It is not clear whether it was confirmed" };
-
-export const DRAFT_NOT_APPROVED: Failed = { nothing: "Nothing was approved", unclear: "It is not clear whether the revision was approved" };
-const NOT_SENT_BACK: Failed = { nothing: "The draft was not sent back", unclear: "It is not clear whether the draft was sent back" };
-
-/** Whether an answer is one draft, whole enough to be Klyro's own. By hand, since the server's zod schema is not for the browser. */
-export function isDraft(data: Partial<DraftAnswer>, id: string): data is DraftAnswer {
-  return data.id === id && typeof data.state === "string" && typeof data.revision?.hash === "string" && Array.isArray(data.revision.content?.tickets);
-}
-
-/** What a request about a draft that failed says, the server's reason made visible: a refusal did nothing; after a lost answer or a server error nobody knows. */
-export function draftFailure(failed: Failed, error: unknown): string {
-  const refused = error instanceof ApiError && error.fromKlyro && error.status < 500;
-  return `${refused ? failed.nothing : failed.unclear}: ${visibleReason(error)}`;
-}
 
 /** Sends an action, signed when the Mac has a passkey. Every error says whether it can have been done. */
 async function signedAction<T>(what: SignRequest, send: (assertion: { assertion?: unknown }) => Promise<T>, failed: Failed, remote: boolean, passkey: boolean): Promise<T> {
@@ -111,7 +97,7 @@ export async function runAction(request: ActionRequest, remote = false, passkey 
       try {
         await apiOrNoAnswer<DraftAnswer>(`/api/drafts/${encodeURIComponent(id)}/return`, { revision, hash, reason }, (data) => isDraft(data, id));
       } catch (e) {
-        throw new Error(draftFailure(NOT_SENT_BACK, e), { cause: e });
+        throw new Error(draftFailure(DRAFT_NOT_SENT_BACK, e), { cause: e });
       }
       return { command: actionCommand(request), text: `Revision ${revision} was sent back.` };
     }

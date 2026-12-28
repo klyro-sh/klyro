@@ -303,6 +303,9 @@ const VIEW_READY: Readonly<Record<string, string>> = {
   "/studio-approve": ".studio-actions .k-button-primary:enabled",
 };
 
+/** The views with a bar that sticks at every width, not only on a phone. */
+const STICKY_BAR_VIEWS: ReadonlySet<string> = new Set(["/studio-approve"]);
+
 /** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. A key is a GET's path, or "POST " and a path. */
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "/inbox": INBOX_FIXTURES,
@@ -434,7 +437,7 @@ async function checkPage(
     if (ready !== undefined) await page.locator(ready).waitFor();
     await settle(page);
     if (afterSettle !== undefined) await afterSettle(page);
-    await toEnd(page, width, path === "/studio-approve");
+    await toEnd(page, width, STICKY_BAR_VIEWS.has(path));
     const found: Array<[CheckName, Problem[]]> = [
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],

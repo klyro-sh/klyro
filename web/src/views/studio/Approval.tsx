@@ -6,9 +6,9 @@ import { specs } from "../../action-specs";
 import { ApiError, apiOrNoAnswer, read } from "../../api";
 import { Button, ErrorState, LoadingState } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
-import { DRAFT_NOT_APPROVED, draftFailure, isDraft } from "../../run-action";
 import { usePoll } from "../../usePoll";
 import { visibleReason, visibleText } from "../../visible-text";
+import { DRAFT_NOT_APPROVED, draftFailure, isDraft } from "./draft-api";
 import { DraftText, DraftTexts, WholeRevision } from "./Revision";
 import { type Checks, useChecks } from "./use-checks";
 import "./studio.css";
@@ -63,6 +63,9 @@ function Draft({ id }: { id: string }) {
   const path = `/api/drafts/${id}`;
   const [held, setHeld] = useState<Held>({});
   const { shown, newest } = held;
+  /** What the page shows now, for what comes after a wait. */
+  const now = useRef(held);
+  now.current = held;
   const load = async (): Promise<DraftAnswer | "missing"> => {
     let answer: Partial<DraftAnswer>;
     try {
@@ -78,9 +81,6 @@ function Draft({ id }: { id: string }) {
   const { data, error, reload } = usePoll(load, 60_000, { on: ["drafts"] });
   // During the render, so that no answer shows for a moment beside the one before it.
   if (data !== undefined && data !== "missing" && data !== held.seen) setHeld({ ...take(held, data), seen: data });
-  /** What the page shows now, for what comes after a wait. */
-  const now = useRef(held);
-  now.current = held;
 
   const { checks, again } = useChecks(id, shown?.revision.hash, () => void reload());
   const [doing, setDoing] = useState<string>();
