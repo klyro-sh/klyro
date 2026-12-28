@@ -34,10 +34,12 @@ const DEFAULT_LIMITS = {
   lookups: 2,
   /** Each connection to a target; for a host whose TLS the instance ends, this includes the TLS handshake. */
   dialMs: 30_000,
-  /** The next three are only for a host whose TLS the instance ends (tls-end.ts). */
+  // The next three are only for a host whose TLS the instance ends (tls-end.ts).
   /** The client's TLS handshake, and on its own before it, making the certificate for it. */
   handshakeMs: 10_000,
+  /** From the end of the handshake, or of the last answer, to the next whole request head. */
   nextRequestMs: 60_000,
+  /** The secrets of a request, and on their own after it, their values. */
   secretMs: 10_000,
 };
 export type EgressLimits = typeof DEFAULT_LIMITS;
