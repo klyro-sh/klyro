@@ -9,7 +9,7 @@ Views follow these rules as their tickets in klyro-sh/klyro#446 land, so today's
 - **Say what is true, then what to do.** A heading is the answer, not a label: "3 need you", "One check fails, 18 pass".
 - **One main thing per screen.** Each screen has one primary button, and its label says what happens: "Sign and merge", not "Submit".
 - **List and detail.** Choosing something opens it beside its list. On a phone it opens as its own screen with Back.
-- **Plain words first.** Titles and short track names come first. Refs, commands and ids are one step away, and never repeated on each card.
+- **Plain words first.** Titles and short track names come first. Refs, commands and ids are one step away, and never repeated on each card, with one exception: a card on the Board shows the short numbers of its issue and its pull request (`Issue #976`, `PR #978`), by the owner's wish of 28 December 2026.
 - **Colour means something.** Yellow is Klyro and "you are here". The needs-you colour marks what waits for the owner. Red means broken. Every state is also in words.
 - **Quiet layout.** Rows with thin dividers. Boxes only for something to act on. No pill badges, no decoration. One exception: where several tracks stand under each other, as on the Board and in the Sessions list, each is a block (`track-block`), so that a ticket, a session and a button plainly belong to their track.
 - **The phone is the whole app.** Every action works there, with touch targets of at least 44px. What must stay on the Mac says so.
