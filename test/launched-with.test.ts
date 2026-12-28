@@ -13,7 +13,7 @@ import { readLaunchedWith } from "../src/sessions/launched-with.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { launchRecordFile } from "../src/sessions/service.js";
 import { sessionsSchema } from "../src/web/schemas.js";
-import { launchedText } from "../src/web/shared.js";
+import { helpersText, launchedText } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 /** What a session started with, on the page's list and in `klyro session list` (klyro-sh/klyro#997). */
@@ -140,6 +140,13 @@ describe("launchedText", () => {
     [{ runtime: "codex" }, "codex"],
   ])("says %j", (launched, words) => {
     expect(launchedText(launched)).toBe(words);
+  });
+});
+
+describe("helpersText", () => {
+  it("names each helper with its runtime and how often it ran", () => {
+    const helpers = [{ helper: "klyro-brief-reviewer", runtime: "codex", runs: 3 }, { helper: "klyro-premise-checker", runtime: "claude-code", runs: 1 }];
+    expect(helpersText(helpers)).toBe("Helpers: klyro-brief-reviewer on codex (3), klyro-premise-checker on claude-code (1)");
   });
 });
 

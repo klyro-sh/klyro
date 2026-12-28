@@ -212,6 +212,11 @@ export function launchedText({ runtime, model, effort }: LaunchedWith): string {
   return parts.join(", ");
 }
 
+/** The helpers a session ran in words: "Helpers: klyro-brief-reviewer on codex (3)". */
+export function helpersText(helpers: readonly HelperCount[]): string {
+  return `Helpers: ${helpers.map(({ helper, runtime, runs }) => `${helper} on ${runtime} (${runs})`).join(", ")}`;
+}
+
 export interface NowView {
   readonly at: string;
   readonly needsYou: readonly NeedItem[];
