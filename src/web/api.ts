@@ -76,6 +76,7 @@ import {
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
+  codeHostViewSchema,
   configSetBody,
   configSetResult,
   configViewSchema,
@@ -102,7 +103,6 @@ import {
   passkeyReplaceResult,
   remoteViewSchema,
   runtimesViewSchema,
-  codeHostViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";

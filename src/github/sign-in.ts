@@ -50,6 +50,8 @@ export async function githubSignIn(deps: GitHubSignInDeps): Promise<CodeHostSign
 }
 
 async function withoutVariable(deps: GitHubSignInDeps, first: GhSignIn): Promise<CodeHostSignIn> {
+  // `obtainCredentials` starts `gh` a second time, on purpose: it alone reads the token and makes the client,
+  // and `ghSignIn` hands out only the state. A sign-out between the two is `signed-out`.
   const taken = first === "signed-in" ? await askGitHub(deps) : first;
   const none = { provider: "github", uses: null, account: null, command: null, installHint: hintFor(first) } as const;
   switch (taken) {

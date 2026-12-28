@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { REMOTE_KEYS_NAME } from "../paths.js";
 import { type Clock, DAY } from "../clock.js";
+import type { CodeHostSignIn, CodeHostView } from "../codehost/sign-in-row.js";
 import { publicKeyKind } from "../crypto/passkey-algorithm.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { SESSION_ROLES } from "../runtimes/choices.js";
@@ -64,7 +65,6 @@ import { keptTicketTitles } from "../tracks/service.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
 import { type CheckRuntimes, RuntimeChecks } from "./runtime-checks.js";
 import type { RuntimesView } from "./shared-runtime-status.js";
-import type { CodeHostSignIn, CodeHostView } from "../codehost/sign-in-row.js";
 import { findingRelated, refKey, titleText } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
