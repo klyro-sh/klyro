@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, MERGE_RULE_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, MERGE_RULE_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
@@ -17,6 +17,8 @@ vi.mock("../src/plugin/command-limits.js", async (importOriginal) => (await impo
 
 type Env = Record<string, string>;
 
+/** Owner commands that the guard refuses before any Klyro has them, so the real CLI cannot run them. */
+const PLANNED: ReadonlyArray<readonly [string, string]> = ["edit", "approve", "publish", "abandon"].map((verb) => [`draft ${verb} dr-0a1b2c3d`, DRAFT_OWNER_ONLY]);
 /** Each of the owner's commands as a session would type it, with the text it is refused with. */
 const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["track set o/r#1 autoMerge true", TRACK_SET_OWNER_ONLY],
@@ -47,6 +49,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["linear teams", LINEAR_CONNECT_OWNER_ONLY],
   ["linear connect app o/r --yes", LINEAR_CONNECT_OWNER_ONLY],
   ["linear disconnect --yes", LINEAR_CONNECT_OWNER_ONLY],
+  ["draft return dr-0a1b2c3d --reason unclear", DRAFT_OWNER_ONLY],
   ["env list", ENV_OWNER_ONLY],
   ["env show prod", ENV_OWNER_ONLY],
   ["env create prod", ENV_OWNER_ONLY],
@@ -206,7 +209,7 @@ describe("the owner's commands", () => {
 describe("guard", () => {
   const roles = ["manager", "triage", "worker", undefined] as const;
 
-  it.each(COMMANDS)("refuses klyro %s in every form, for every role", (command, reason) => {
+  it.each([...COMMANDS, ...PLANNED])("refuses klyro %s in every form, for every role", (command, reason) => {
     const forms = [
       `klyro ${command}`,
       `npx klyro ${command}`,
@@ -302,6 +305,18 @@ describe("guard", () => {
     }
     for (const read of ["/decisions", "/sessions", "/updates"]) expect(guardBash(`curl http://localhost:6767/api/v1${read}`, "manager"), read).toBeUndefined();
     expect(guardBash("curl -X POST http://localhost:6767/api/v1/updates/check", "manager")).toBeUndefined();
+  });
+
+  it("refuses every route under /drafts, the reads too, for every client and role", () => {
+    const drafts = API_ROUTES.filter((r) => r.path.startsWith("/drafts"));
+    expect(drafts.map((r) => r.id)).toEqual(["getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn"]);
+    const paths = ["/api/v1/drafts", "/api/drafts/dr-0a1b2c3d", ...drafts.map((r) => `/api/v1${r.path.replace("{id}", "dr-0a1b2c3d")}`)];
+    for (const path of paths) {
+      const url = `http://localhost:6767${path}`;
+      const calls = [`curl ${url}`, `curl -X POST -d '{}' ${url}`, `wget -qO- ${url}`, `wget --post-data='{}' ${url}`, `http ${url}`, `http POST ${url}`, `xh ${url}`, `xh post ${url}`];
+      for (const call of calls) for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toMatch(/^Only the owner answers decisions, changes settings.*drafts.*passkey\.$/);
+    }
+    for (const role of roles) expect(guardBash("curl http://localhost:6767/api/v1/draftsman", role)).toBeUndefined();
   });
 
   it("refuses the OAuth endpoints of this machine and of a ts.net name, for every role, and leaves other hosts alone", () => {

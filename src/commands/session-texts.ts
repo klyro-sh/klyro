@@ -77,6 +77,7 @@ export const UNCHECKED_COMMANDS: Readonly<Record<string, string>> = {
   "worker waiting": NO_TEXT,
   "worker fetch": NO_TEXT,
   "decision answer": OWNER,
+  "draft return": OWNER,
   "role set": OWNER,
   "role prompt": OWNER,
   "runtime sign-in": OWNER,

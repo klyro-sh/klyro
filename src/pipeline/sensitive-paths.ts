@@ -220,6 +220,8 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/shown.ts",
   "src/commands/comment-lines.ts",
   "src/commands/issue-text.ts",
+  "src/commands/drafts.ts",
+  "src/sessions/canary.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];

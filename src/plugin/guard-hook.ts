@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { systemClock } from "../clock.js";
 import { appendBudget } from "../github/budget.js";
 import { configFileIn, credentialFilesFile, type Env } from "../paths.js";
 import { insideRoot, proveInWorktree, type ProveInWorktree } from "../quality/journal.js";
@@ -63,7 +64,9 @@ export const RUN_TOOL_REASON = "this command has no sign-in in the shell. Give t
  * `guard-helper` fails closed on every kind (helperReply). `guard-tool` is the
  * one hook for every tool of a kind that fails closed: it makes the checks of
  * `guard-bash`, `guard-file` or `ask`, by the tool the adapter read, and
- * refuses a tool it does not know. Claude Code has no such hook, so it throws.
+ * refuses a tool it does not know. Before all of them it refuses every call of
+ * a session whose canary has not passed (src/sessions/canary.ts), and every
+ * call without a `KLYRO_SESSION`. Claude Code has no such hook, so it throws.
  */
 export async function runGuardHook(
   hook: string,
@@ -102,6 +105,13 @@ async function callReason(
   away: NonNullable<GuardHookOptions["away"]>,
 ): Promise<string | undefined> {
   const event = adapter.event(hook, stdin);
+  // First, and for every tool: until the session's canary passed, nothing it asks for runs. Loaded only here, for a kind that fails closed.
+  if (hook === EVERY_TOOL_HOOK) {
+    const { canaryRefusal } = await import("../sessions/canary.js");
+    const command = event?.kind === "tool-call" && event.tool === "shell" && event.unreadable === undefined ? event.command : undefined;
+    const refusal = await canaryRefusal({ stateDir, session: env.KLYRO_SESSION, worktree: env.KLYRO_ROOT, clock: { ...systemClock, now } }, command);
+    if (refusal !== undefined) return refusal;
+  }
   if (event?.kind !== "tool-call") return closed ? CHECK_FAILED_REASON : undefined;
   if (event.unreadable !== undefined) return `this call cannot be checked: ${event.unreadable}.`;
   if (event.tool === "allowed") return undefined;
