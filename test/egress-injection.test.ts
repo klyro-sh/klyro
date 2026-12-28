@@ -242,6 +242,17 @@ describe("the values", () => {
 });
 
 describe("the text of a refusal", () => {
+  it("says all that its rule allows", () => {
+    const textOf = (request: Partial<Head>): string => {
+      const verdict = judge(request);
+      return verdict.kind === "refuse" ? verdict.text : "passed";
+    };
+    expect(textOf(withHeaders("Content-Length", "x"))).toContain("only once, by a Content-Length of digits or by Transfer-Encoding: chunked.");
+    expect(textOf({ target: "*" })).toContain("a path that starts with /, or * for OPTIONS.");
+    expect(textOf({ rawHeaders: [] })).toContain("the host and port of the connection, where port 443 may be left out.");
+    expect(textOf(withHeaders(...GOOD, "Connection", "Authorization"))).toContain("only once and not be named by Connection.");
+  });
+
   it("holds nothing of the request but a secret's name", () => {
     const zz = "zzqq";
     const requests: Partial<Head>[] = [

@@ -71,11 +71,11 @@ const NOT_PASSED_ON = [
 ];
 
 const RULE_TEXTS: Record<Exclude<Rule, "placeholder">, string> = {
-  framing: "the length of its body must be said once, by Content-Length or by Transfer-Encoding: chunked",
+  framing: "the length of its body may be said only once, by a Content-Length of digits or by Transfer-Encoding: chunked",
   method: "CONNECT and TRACE are not allowed here",
-  target: "its target must be a path that starts with /",
+  target: "its target must be a path that starts with /, or * for OPTIONS",
   upgrade: "an upgrade is not allowed",
-  host: "its Host header must be there once and name the host and port of the connection",
+  host: "its Host header must be there once and name the host and port of the connection, where port 443 may be left out",
 };
 
 const PLACE_TEXTS: Record<Place, string> = {
@@ -83,7 +83,7 @@ const PLACE_TEXTS: Record<Place, string> = {
   host: "is not for this host, or may not be used now",
   path: "may not stand in a path",
   query: "may not stand in a query",
-  header: "may only be the whole value of its own header, after its prefix, and that header may be there only once",
+  header: "may only be the whole value of its own header, after its prefix, and that header may be there only once and not be named by Connection",
 };
 
 /** What a worker writes where a secret's value goes. */
@@ -251,7 +251,7 @@ export function withValues(pass: Pass, values: ReadonlyMap<string, string>): rea
     }
     // A swap's header stands in the request once.
     const at = headers.findIndex((text, i) => i % 2 === 0 && text === header);
-    // Without this, the value would go into the first header, `Host`.
+    // Without this, the value would take the place of the first header's name, `Host`.
     if (at === -1) throw new Error(`The header for the secret ${secret} is not in the request, so the request was not sent`);
     headers[at + 1] = prefix === "" ? value : `${prefix} ${value}`;
   }
