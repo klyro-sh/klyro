@@ -84,6 +84,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: "7"
           overwrite: "true"
+  sandboxLinux:
+    name: Sandbox on Linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6 # v1.0.13
+        with:
+          egress-policy: audit
+          persist-credentials: "false"
+          fetch-depth: "2"
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+      - name: Try the sandbox
+        run: ./zuke sandboxLive
+        env:
+          KLYRO_SANDBOX_LIVE: required
   reportFailure:
     name: Report a failed main
     runs-on: ubuntu-latest
@@ -96,6 +117,7 @@ jobs:
       - checkMacos
       - workflowLint
       - web
+      - sandboxLinux
     if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
     timeout-minutes: 10
     steps:

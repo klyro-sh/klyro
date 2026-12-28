@@ -45,6 +45,14 @@ export class DraftNotFoundError extends DraftError {
   }
 }
 
+/** The text is no draft id, so no draft has it. The message leaves it out: it may be anything. */
+export class DraftIdError extends DraftError {
+  constructor() {
+    super("that is not a draft id: use dr- and 8 lowercase hex characters");
+    this.name = "DraftIdError";
+  }
+}
+
 /** A file of a draft in a version this Klyro does not know, most likely a newer one's. */
 export class DraftVersionError extends DraftError {
   constructor(file: string, version: number) {
@@ -109,8 +117,11 @@ const versionSchema = z.looseObject({ version: z.number() });
  * for `requestReview` in `review.ts`, which checks the revision first. The
  * move to `approved` is `approve`, for `approveDraft` in `approval.ts`, which
  * checks the owner's signature first. `sendBack` takes the caller's word that
- * the owner asks, as `abandon` does; nothing calls it yet, and
- * klyro-sh/klyro#816 will. The store has no move to `published`: it comes with
+ * the owner asks, as `abandon` does; `DraftsService` in `service.ts` calls it.
+ *
+ * Every write takes the lock file in `<state>/drafts/`: the live feed watches
+ * that folder alone (`feedWatch` in `src/context.ts`), so a new write keeps to
+ * the lock too. The store has no move to `published`: it comes with
  * the checks that guard it.
  */
 export class DraftStore {
@@ -119,7 +130,7 @@ export class DraftStore {
   private readonly newId: () => string;
 
   constructor(deps: DraftStoreDeps) {
-    this.dir = join(deps.stateDir, "drafts");
+    this.dir = draftsDir(deps.stateDir);
     this.clock = deps.clock;
     this.newId = deps.newId ?? (() => `dr-${randomBytes(4).toString("hex")}`);
   }
@@ -228,7 +239,7 @@ export class DraftStore {
 
   /** What `draft.json` holds: a draft's state, its list of revisions, and the owner's approvals and returns. */
   async get(id: string): Promise<Draft> {
-    if (!DRAFT_ID.test(id)) throw new DraftError("that is not a draft id: use dr- and 8 lowercase hex characters");
+    if (!DRAFT_ID.test(id)) throw new DraftIdError();
     const file = this.draftFile(id);
     const text = await readText(file);
     if (text === undefined) throw new DraftNotFoundError(id);
@@ -332,6 +343,9 @@ export class DraftStore {
     return join(this.dir, id, "revisions", `${number}.json`);
   }
 }
+
+/** The folder of the drafts, which also holds their lock file. */
+export const draftsDir = (stateDir: string): string => join(stateDir, "drafts");
 
 /** The newest revision's entry in `draft.json`. */
 export function newestOf(draft: Draft): DraftEntry {

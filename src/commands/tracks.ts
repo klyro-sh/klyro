@@ -25,7 +25,8 @@ import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { priorityText } from "../tickets/priority-text.js";
 import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
-import type { CommandIo } from "./io.js";
+import type { ErrIo } from "./io.js";
+import { checkSessionText } from "./session-texts.js";
 
 /**
  * The body file's real path, when it lies in the folder the command runs in,
@@ -56,7 +57,7 @@ function signaturesLine(repo: string, branch: string, signatures: BranchProtecti
 }
 
 /** `klyro track …` and `klyro ticket …`. */
-export function registerTrackCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
+export function registerTrackCommands(program: Command, deps: ContextDeps, io: ErrIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const service = () => createTrackService(deps);
 
@@ -234,6 +235,8 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       refuseInSession(deps.env, TICKET_CLOSE_MANAGER_ONLY, "manager");
       const ref = parseTicketRef(issue);
       const note = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
+      // The tracker's comment is checked on its way out, but the note also goes into an event.
+      await checkSessionText(deps, io.err, note);
       await closeFixed(ref, note, await closeFixedDeps(deps, ref));
       print(`${formatTicketRef(ref)} is closed as already fixed.`);
     });

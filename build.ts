@@ -809,6 +809,21 @@ class KlyroBuild extends Build {
           ],
         },
         {
+          // The sandbox Klyro supplies, tried for real on Linux, on its own: it
+          // needs bubblewrap, so the full check's runner stays as it is. No
+          // setting is loosened: Ubuntu 26.04 lets its own bwrap make namespaces.
+          // `required` makes a runner that refuses a sandbox fail the tests.
+          id: "sandboxLinux",
+          name: "Sandbox on Linux",
+          runsOn: "ubuntu-latest",
+          timeoutMinutes: 10,
+          permissions: { contents: "read" },
+          steps: [
+            { name: "Install bubblewrap", run: "sudo apt-get update\nsudo apt-get install --yes bubblewrap" },
+            { name: "Try the sandbox", run: "./zuke sandboxLive", env: { KLYRO_SANDBOX_LIVE: "required" } },
+          ],
+        },
+        {
           // Files an issue when a job of this run failed on main, or comments on
           // the open one. Not for a run someone cancelled: cancelled() is about the
           // whole run. A cancelled job counts here because a timeout reads as one.
@@ -822,7 +837,7 @@ class KlyroBuild extends Build {
           id: "reportFailure",
           name: "Report a failed main",
           runsOn: "ubuntu-latest",
-          needs: ["check", "checkMacos", "workflowLint", "web"],
+          needs: ["check", "checkMacos", "workflowLint", "web", "sandboxLinux"],
           if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
           timeoutMinutes: 10,
           permissions: { actions: "read", contents: "read", issues: "write" },
@@ -1039,6 +1054,11 @@ class KlyroBuild extends Build {
   test = target()
     .description("Run the test suite")
     .executes(() => VitestTasks.run());
+
+  /** Skips where the system refuses any sandbox, as a worker's does, unless KLYRO_SANDBOX_LIVE is `required`. The verbose reporter names every test in CI's log. */
+  sandboxLive = target()
+    .description("Run only the tests that start a real sandbox (test/process-sandbox-live.test.ts), each named in the output")
+    .executes(() => VitestTasks.run((s) => s.args("test/process-sandbox-live.test.ts", "--reporter=verbose")));
 
   /**
    * The test command `klyro prove` runs on Klyro's own PRs (.klyro/proof.json).

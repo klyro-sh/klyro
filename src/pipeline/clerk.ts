@@ -28,6 +28,7 @@ import { dependencyCount, type PullFile } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
+import { endedDetail, watchCanaries } from "./canary-watch.js";
 import { MAX_PULL_FILES } from "./sensitive-paths.js";
 import { type TrackFacts, endedTurnOn, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
@@ -202,7 +203,7 @@ export interface ClerkDeps {
   readonly registry: Pick<TrackRegistry, "list">;
   /** Takes a track off this machine's list. Without it or the inbox, no finished track is asked about (src/pipeline/finished-track.ts). */
   readonly removeTrack?: (ref: TicketRef) => Promise<unknown>;
-  readonly sessions: Pick<SessionService, "list" | "stop" | "trustProblems" | "answerTrust" | "readScreen" | "send" | "restart" | "compact">;
+  readonly sessions: Pick<SessionService, "list" | "stop" | "endUnproven" | "trustProblems" | "answerTrust" | "readScreen" | "send" | "restart" | "compact">;
   /** Builds the stall watchdog's restart command for a worker stalled on an API error; without it, no worker is restarted. */
   readonly restorer?: Pick<SessionRestore, "resumeStart">;
   readonly events: Pick<EventBus, "append" | "read" | "cursor">;
@@ -521,12 +522,16 @@ export class Clerk {
     // Not `readAll`: that is also false when only a ticket's PRs were not read.
     const everyTrack = fresh.length === entries.length;
     await this.sendByTrack(state, report, blockerEvents(state.sent, { tracks: fresh, everyTrack, clerkHolds, now: this.deps.clock.now() }), "blocker");
-    const left = sessions.filter((s) => !stopped.has(s.record.name));
     const kept = entries.filter((e) => !closedTracks.has(formatTicketRef(e.ref).toLowerCase()));
     const trackNames = kept.map((e) => formatTicketRef(e.ref));
     const active = new Set(kept.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
-    const resumed = await resumeSignedIn(this.deps, state, report, left, active);
-    const told = await this.watchSessions(state, report, left, trackNames, resumed, facts);
+    const followed = sessions.filter((s) => !stopped.has(s.record.name));
+    // Before anything is typed into a session: one whose hooks are not proven gets nothing.
+    const canaries = await watchCanaries(this.deps, state, report, followed);
+    await this.reportUnproven(state, report, followed, trackNames, canaries.ended);
+    const left = followed.filter((s) => !canaries.ended.has(s.record.name));
+    const resumed = await resumeSignedIn(this.deps, state, report, left.filter((s) => !canaries.unproven.has(s.record.name)), active);
+    const told = await this.watchSessions(state, report, left, trackNames, resumed, facts, canaries.unproven);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
@@ -651,7 +656,7 @@ export class Clerk {
    * (`managerKey`), so an outage never loops between the manager and the
    * worker. A worker question is already an event (`klyro worker ask`).
    */
-  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>, read: TracksRead): Promise<Set<string>> {
+  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>, read: TracksRead, unproven: ReadonlySet<string>): Promise<Set<string>> {
     const now = this.deps.clock.now();
     /** Workers that got a carry-on line or a nudge this run: no event, no escalation, and no watchdog message for them this run. */
     const lined = new Set<string>(resumed);
@@ -665,7 +670,9 @@ export class Clerk {
       const info = state.tickets[t.toLowerCase()];
       const track = tracks.find((name) => name.toLowerCase() === (info?.track ?? worker.record.track ?? "").toLowerCase());
       if (track === undefined || info?.closed === true) continue;
-      if (activity.state === "idle" && info !== undefined && (await this.carryOnOrNudge(state, report, worker, activity, info))) {
+      // Its canary has not passed: src/pipeline/canary-watch.ts ends it or lets it go on, and nothing is typed into it.
+      const held = unproven.has(worker.record.name);
+      if (!held && activity.state === "idle" && info !== undefined && (await this.carryOnOrNudge(state, report, worker, activity, info))) {
         lined.add(worker.record.name);
         continue;
       }
@@ -674,7 +681,7 @@ export class Clerk {
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
       const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);
-      if (cause === undefined || now - activity.since < REPORT_AFTER_MS) continue;
+      if (cause === undefined || now - activity.since < REPORT_AFTER_MS || (held && (cause === "worker-idle" || cause === "worker-quiet"))) continue;
       const name = worker.record.name;
       // A run of API errors is one cause, however often the worker fails in it.
       const key = `${cause}:${name.toLowerCase()}:${activity.failure?.runAt ?? activity.since}`;
@@ -717,6 +724,21 @@ export class Clerk {
     for (const items of pending.values()) for (const { key } of items) state.sent[key] = now;
     await this.sendByTrack(state, report, new Map([...pending].map(([track, items]) => [track, items.map((i) => i.event)])), "session");
     return lined;
+  }
+
+  /** Tells each ended worker's manager why, under the key `watchWorker` uses, so the general event does not follow. A worker on no track has no manager; `klyro session list` shows the reason. */
+  private async reportUnproven(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], ended: ReadonlyMap<string, string>): Promise<void> {
+    const due = new Map<string, NewEvent[]>();
+    for (const { record } of sessions) {
+      const reason = ended.get(record.name);
+      if (reason === undefined) continue;
+      const own = (state.tickets[record.ref.toLowerCase()]?.track ?? record.track ?? "").toLowerCase();
+      const track = tracks.find((name) => name.toLowerCase() === own);
+      if (track === undefined) continue;
+      state.sent[workerGoneKey(record.ref)] = this.deps.clock.now();
+      due.set(track, [...(due.get(track) ?? []), { type: "worker-gone", ticket: record.ref, session: record.name, detail: endedDetail(record.name, reason) }]);
+    }
+    await this.sendByTrack(state, report, due, "worker-gone");
   }
 
   /** Writes events the caller already marked in `state.sent`. A track whose log cannot be written gets them from the outbox next run. */
@@ -854,6 +876,9 @@ export class Clerk {
 }
 
 const ACTIVE: readonly string[] = ["working", "review", "held"];
+
+/** The sent key of a ticket's `worker-gone` event, from its ref as text. */
+const workerGoneKey = (ticket: string): string => `worker-gone:${ticket.toLowerCase()}`;
 
 /** A ticket a manager could brief next: open and new, with no status problem and no open or unread blocker. */
 function isBriefable(ticket: Ticket): boolean {
@@ -2261,19 +2286,26 @@ export class TrackRun {
   }
 
   private workerSeen(t: string): void {
-    delete this.state.sent[`worker-gone:${t.toLowerCase()}`];
+    delete this.state.sent[workerGoneKey(t)];
     delete this.state.workerMissing[t.toLowerCase()];
   }
 
   /**
    * A working ticket with no PR and no live worker has lost its worker. It is
    * reported only after WORKER_GRACE_MS, so a worker started while this run
-   * was reading is not taken for a lost one.
+   * was reading is not taken for a lost one. One that Klyro ended because of
+   * its canary is reported at once with that reason: the clerk that ended it
+   * may have stopped before it told the manager.
    */
   private watchWorker(ticket: Ticket, workerLive: boolean): void {
     const t = formatTicketRef(ticket.ref);
-    const key = `worker-gone:${t.toLowerCase()}`;
+    const key = workerGoneKey(t);
     if (workerLive) return this.workerSeen(t);
+    const ended = this.sessions.find((s) => s.record.role === "worker" && s.endedReason !== undefined && sameTicket(parseTicketRef(s.record.ref), ticket.ref));
+    if (ended?.endedReason !== undefined) {
+      this.emit(key, { type: "worker-gone", ticket: t, session: ended.record.name, detail: endedDetail(ended.record.name, ended.endedReason) });
+      return;
+    }
     const since = (this.state.workerMissing[t.toLowerCase()] ??= this.now);
     if (this.now - since < WORKER_GRACE_MS) return;
     this.emit(key, {

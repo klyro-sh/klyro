@@ -5,7 +5,7 @@ import type { GitHubClient } from "./client.js";
 import { TRIAGE_SPEC } from "./labels.js";
 import { hasLabel, labelNames, labelOf } from "./repo-labels.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
-import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
+import { type BotReview, type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
@@ -202,7 +202,7 @@ function toPull(node: GqlPull): LinkedPull {
   // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
   const rollup = head?.oid === node.headRefOid ? head.statusCheckRollup : undefined;
   const changedAt = head?.oid === node.headRefOid ? lastChange(node, rollup, reviews) : undefined;
-  const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending";
+  const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewsAt(reviews, node.headRefOid)) : "pending";
   return {
     ...toListed(node),
     checks,
@@ -280,8 +280,8 @@ function checkRuns(suites: ReadonlyArray<GqlCheckSuite | null>): CheckRunSummary
  * When each bot's review on the head was submitted. A review workflow posts as
  * a bot, and `reviews` holds only accounts with write access.
  */
-function botReviewTimesAt(reviews: readonly GqlReview[], head: string): string[] {
-  return reviews.filter((r) => r?.commit?.oid === head && r.author?.__typename === "Bot" && typeof r.submittedAt === "string").map((r) => r?.submittedAt ?? "");
+function botReviewsAt(reviews: readonly GqlReview[], head: string): BotReview[] {
+  return reviews.filter((r) => r?.commit?.oid === head && r.author?.__typename === "Bot" && typeof r.submittedAt === "string").map((r) => ({ at: r?.submittedAt ?? "", approved: r?.state === "APPROVED" }));
 }
 
 /** The newest writer `CHANGES_REQUESTED` review with a safe id and a submit time. */
