@@ -111,8 +111,11 @@ function changeOf(content: SignedContent): EnvironmentChange {
     const { environment, secret, hosts, wildcard, header, prefix, variable } = content;
     return { kind: "environment-secret", content: { environment, secret, hosts, wildcard, header, prefix, variable, at } };
   }
-  const { target, name, environment } = content;
-  if (content.kind === "bind") return { kind: "environment-binding", content: { kind: target, target: name, environment: content.environment, at } };
+  if (content.kind === "bind") {
+    const { target, name, environment } = content;
+    return { kind: "environment-binding", content: { kind: target, target: name, environment, at } };
+  }
+  const { name, environment } = content;
   return { kind: "environment-unbinding", content: { track: name, environment, at } };
 }
 
