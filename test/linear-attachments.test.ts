@@ -213,7 +213,7 @@ describe("linearQuery", () => {
 
 it("leaves GitHub tickets alone while the Linear settings are bad, and says what is wrong at a Linear one", async () => {
   const paths = await tempPaths();
-  const setup = (providers: Parameters<typeof linearSetup>[1]) => linearSetup(paths, providers);
+  const setup = (providers: Parameters<typeof linearSetup>[1]) => linearSetup(paths, providers, undefined);
   const client = {} as GitHubClient;
   const at = (linear?: ReturnType<typeof setup>) => {
     const trackers = createTrackers(client, linear);
@@ -261,7 +261,7 @@ it("refuses shared or symlinked API keys", async () => {
 
 it("reads the Linear settings once for all tickets, and again after a failure", async () => {
   let asked = 0;
-  const setup = { mapping: () => mapping, key: () => { if (++asked === 1) throw new Error("no key yet"); return FAKE_KEY; }, cacheDir: "" };
+  const setup = { mapping: () => mapping, key: () => { if (++asked === 1) throw new Error("no key yet"); return FAKE_KEY; }, cacheDir: "", outgoing: undefined };
   const { github } = createCodeHosts({ graphql: async () => ({ viewer: { login: "o" }, rateLimit: {} }) } as unknown as GitHubClient, setup);
   const elsewhere = linearRef({ ...mapping, repo: "owner/other" }, "APP-42");
   await expect(github.changesClosing(elsewhere)).rejects.toThrow("no key yet");

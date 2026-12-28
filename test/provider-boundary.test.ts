@@ -101,7 +101,7 @@ describe("the provider import boundary", () => {
 describe("obtainCredentials", () => {
   it("finds the token's source and hands out only the client and the source", async () => {
     const gh = fakeRunner(() => ({ code: 0, stdout: "x\n" }));
-    const fromEnv = await obtainCredentials({ GITHUB_TOKEN: "a", GH_TOKEN: "b" }, gh.run);
+    const fromEnv = await obtainCredentials({ GITHUB_TOKEN: "a", GH_TOKEN: "b" }, gh.run, { outgoing: undefined });
     expect(fromEnv.source).toBe("GITHUB_TOKEN");
     expect(Object.keys(fromEnv).sort()).toEqual(["client", "source"]);
     expect(gh.calls).toEqual([]);
@@ -110,7 +110,7 @@ describe("obtainCredentials", () => {
     const fromGh = await obtainCredentials({}, async (_program, args, options) => {
       calls.push({ args: [...args], timeoutMs: options?.timeoutMs });
       return { code: 0, stdout: "x\n", stderr: "" };
-    });
+    }, { outgoing: undefined });
     expect(fromGh.source).toBe("gh auth token");
     expect(Object.keys(fromGh).sort()).toEqual(["client", "source"]);
     expect(calls).toEqual([{ args: ["auth", "token"], timeoutMs: 30_000 }]);
@@ -128,11 +128,11 @@ describe("obtainCredentials", () => {
   });
 
   it("rejects with the provider-neutral sign-in errors", async () => {
-    const signedOut = obtainCredentials({}, fakeRunner(() => ({ code: 1, stderr: "not logged in" })).run);
+    const signedOut = obtainCredentials({}, fakeRunner(() => ({ code: 1, stderr: "not logged in" })).run, { outgoing: undefined });
     await expect(signedOut).rejects.toBeInstanceOf(NotSignedInError);
     await expect(signedOut).rejects.toBeInstanceOf(NoTokenError);
     await expect(signedOut).rejects.toThrow("No GitHub token: set GITHUB_TOKEN, or sign in with `gh auth login`.");
-    const slow = obtainCredentials({}, fakeRunner(() => ({ code: 124 })).run);
+    const slow = obtainCredentials({}, fakeRunner(() => ({ code: 124 })).run, { outgoing: undefined });
     await expect(slow).rejects.toBeInstanceOf(SignInTimeoutError);
     await expect(slow).rejects.toThrow("`gh auth token`");
   });
@@ -155,7 +155,7 @@ describe("branch protection through the code host", () => {
       const answer = answers[url.pathname] ?? { status: 404, body: { message: "Not Found" } };
       return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
-    const client = createGitHubClient({ token: "t", fetch: fetchImpl, throttle: false, onWarn: () => {} });
+    const client = createGitHubClient({ outgoing: undefined, token: "t", fetch: fetchImpl, throttle: false, onWarn: () => {} });
     const viaHost = await createCodeHosts(client).github.branchProtection("o", "lib");
     const hostPaths = paths.splice(0);
     const direct = await readBranchProtection(client, "o", "lib");

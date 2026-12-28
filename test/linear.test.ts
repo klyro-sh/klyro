@@ -1,12 +1,19 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
-import { mappingSchema } from "../src/linear/config.js";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { createClerk } from "../src/context.js";
+import { type LinearSetup, mappingSchema } from "../src/linear/config.js";
 import { linearRef } from "../src/linear/refs.js";
 import { operations } from "../src/linear/operations.js";
 import { commentId, LinearTracker } from "../src/linear/tracker.js";
 import { Refusal } from "../src/refusal.js";
+import { createOutgoingCheck, NotSentError, type OutgoingCheck } from "../src/secret-store/outgoing.js";
+import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
+import { TrackRegistry } from "../src/tracks/registry.js";
+import { FakeGitHub } from "./fake-github.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
+import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { TicketWriteUnconfirmedError } from "../src/tracker/tracker.js";
 import { parseTicketRef, sameTicket, ticketShortId, type TicketRef } from "../src/refs.js";
 import { marksFor } from "../src/tracker/marks.js";
@@ -136,8 +143,19 @@ async function world() {
       default: throw new Error("Unexpected operation");
     }
   };
+  /** The check of what the tracker sends; none until a test sets one. */
+  const sending: { check?: OutgoingCheck } = {};
+  const setup: LinearSetup = {
+    mapping: () => mapping,
+    key: () => "fixture",
+    cacheDir: dir,
+    get outgoing() {
+      return sending.check;
+    },
+  };
   return {
-    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages, shownName, instead, relations, relate,
+    sending, request, comments,
+    tracker: new LinearTracker(setup, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages, shownName, instead, relations, relate,
     commentAs(ref: TicketRef, login: string, body: string) {
       return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
     },
@@ -216,7 +234,7 @@ it("creates the urgent label in a Linear team that has none, once", async () => 
 it("asks Linear once who owns the key, and again after a failed read", async () => {
   let asked = 0;
   const request: typeof fetch = async () => (++asked === 1 ? new Response("", { status: 500 }) : Response.json({ data: { viewer: { id: owner } } }));
-  const tracker = new LinearTracker({ mapping: () => mapping, key: () => "test-key", cacheDir: "" }, request);
+  const tracker = new LinearTracker({ mapping: () => mapping, key: () => "test-key", cacheDir: "", outgoing: undefined }, request);
   await expect(tracker.owner()).rejects.toThrow("Linear HTTP 500");
   expect(await Promise.all([tracker.owner(), tracker.owner()])).toEqual([owner, owner]);
   expect(await tracker.owner()).toBe(owner);
@@ -400,5 +418,107 @@ describe("addBlocker on Linear", () => {
       return failed();
     });
     await expect(unread.add()).rejects.toMatchObject({ name: "LinearHttpError", status: 500 });
+  });
+});
+
+describe("a stored secret in what goes to Linear", () => {
+  const VALUE = "made-up-value-0001";
+  const repo = { owner: "zed", repo: "app" };
+  const writes = (sent: readonly string[]) => sent.filter((query) => query.trimStart().startsWith("mutation"));
+
+  async function stored() {
+    const w = await world();
+    const store = new FakeSecretStore();
+    await store.write("openai", VALUE);
+    w.sending.check = createOutgoingCheck({ store, clock: new FakeClock() });
+    const ref = w.seed("Zed/App#100", { statuses: ["ready"], body: `it holds ${VALUE}` });
+    w.sent.length = 0;
+    return { ...w, store, ref };
+  }
+
+  it("refuses an issue, an update, a comment and a label, and sends no request with it", async () => {
+    const w = await stored();
+    const text = `see ${VALUE}`;
+    const track = w.seed("Zed/App#99", { track: true });
+    for (const write of [
+      () => w.tracker.createTicket(track, repo, text, "b"),
+      () => w.tracker.createUnlinked(repo, "t", text),
+      () => w.tracker.createFollowUp(repo, "t", text),
+      () => w.tracker.createTrack(repo, text, "b"),
+      () => w.tracker.writeBody(w.ref, text),
+      () => w.tracker.comment(w.ref, text),
+    ]) {
+      const error: unknown = await write().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(NotSentError);
+      expect((error as Error).message).toMatch(/^This was not sent to Linear: it holds the stored secret openai \(plain\)/);
+    }
+    // The label's own name is what is stored.
+    await w.store.write("label", marks.urgent);
+    await expect(w.tracker.setUrgent({ ref: w.ref }, true)).rejects.toBeInstanceOf(NotSentError);
+    expect(writes(w.sent)).toEqual([]);
+  });
+
+  it("sends a read, also of an issue that holds the value", async () => {
+    const w = await stored();
+    w.store.data.listFailure = "down";
+    expect((await w.tracker.readText(w.ref)).body).toContain(VALUE);
+    await w.tracker.readBrief(w.ref);
+  });
+
+  it.each(["listFailure", "failure"] as const)("sends no status change while the store fails (%s)", async (part) => {
+    const w = await stored();
+    w.store.data[part] = "down";
+    // The ids of the fake are short; those of Linear are not.
+    w.issues.get("APP-100")!.id = "22222222-2222-4222-8222-222222222222";
+    w.issues.set("22222222-2222-4222-8222-222222222222", w.issues.get("APP-100")!);
+    await expect(w.tracker.setStatus(w.ref, "working")).rejects.toBeInstanceOf(NotSentError);
+    expect(writes(w.sent)).toEqual([]);
+  });
+
+  it("decrypts the store once in a clerk run that writes to a Linear and a GitHub ticket", async () => {
+    const w = await world();
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    const providers = { tracker: "linear" as const, linear: mapping };
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ version: 1, providers, gates: { acceptResults: "auto" } }));
+    await writeFile(join(paths.configDir, "linear.key"), "fixture\n", { mode: 0o600 });
+    const brief = { ...parseBrief("## Goal\n\nG\n\n## Acceptance\n\n- `klyro x` prints y\n\n## Security\n\nNone: only a help line.\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.", "write"), ships: "none" as const };
+    const result = `${RESULT_MARKER}\n\n## Acceptance\n- PASS 1: ${brief.acceptance[0]}\n`;
+
+    const gh = new FakeGitHub();
+    gh.repoLabels.set("o/r", new Set(["new", "ready", "working", "review", "held", "done", "track", "ask-before-merge"].map((name) => `klyro:${name}`)));
+    gh.addIssue("o/r#1", { labels: ["klyro:track"], subIssues: ["o/r#2"] });
+    gh.addIssue("o/r#2", { labels: ["klyro:review"], body: withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2"))) });
+    gh.addComment("o/r#2", result);
+
+    const track = w.seed("Zed/App#100", { track: true });
+    w.seed("Zed/App#101", { statuses: ["review"] });
+    w.issues.get("APP-101")!.parent = { identifier: "APP-100" };
+    w.instead.set(operations.attachments.query, () =>
+      Response.json({ data: { viewer: { organization: { urlKey: mapping.workspace } }, issue: { identifier: "APP-101", team: { id: mapping.team }, attachments: page([{ url: "https://github.com/zed/app/pull/7", sourceType: "github" }]) } } }),
+    );
+    // The Linear ticket's pull request merged, so the clerk moves the ticket to done.
+    const merged = {
+      number: 7, url: "https://github.com/zed/app/pull/7", state: "MERGED", isDraft: false, mergedAt: "2026-12-10T11:00:00Z", headRefName: "klyro/APP-101", headRefOid: "a".repeat(40),
+      baseRefName: "main", title: "x", body: "Fixes APP-101", isCrossRepository: false, author: { login: gh.login },
+      repository: { nameWithOwner: "zed/app", defaultBranchRef: { name: "main" } }, closingIssuesReferences: { totalCount: 0 },
+    };
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(init?.body).includes("query KlyroAssociatedPull") ? Response.json({ data: { repository: { pullRequest: merged } } }) : gh.fetch(input, init)) as typeof globalThis.fetch;
+
+    const registry = new TrackRegistry(join(paths.configDir, "tracks.json"));
+    for (const ref of [parseTicketRef("o/r#1"), track]) await registry.add(ref, new Date(clock.now()));
+
+    const secretStore = new FakeSecretStore();
+    await secretStore.write("openai", VALUE);
+    vi.stubGlobal("fetch", w.request);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const deps = { env: { GITHUB_TOKEN: "t" }, paths, clock, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running on /tmp/x" } : undefined)).run, github: { fetch, throttle: false }, secretStore };
+    const report = await (await createClerk(deps)).run();
+    expect(report.notes).toEqual([]);
+    expect(gh.issue("o/r#2").state).toBe("CLOSED");
+    expect(w.issues.get("APP-101")!.state.name).toBe(marks.status("done"));
+    expect(secretStore.data.reads).toBe(1);
   });
 });

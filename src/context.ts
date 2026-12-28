@@ -5,9 +5,11 @@ import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
+import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
 import { LinearKey } from "./linear/key.js";
+import { createOutgoingCheck, type OutgoingCheck } from "./secret-store/outgoing.js";
 import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
@@ -36,6 +38,7 @@ import { ClerkStateStore, escalationsOf, healthStalls, mergeHolds } from "./pipe
 import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
 import { ciRunLinks } from "./pipeline/ci-runs.js";
 import { Workspaces } from "./sessions/git.js";
+import { readLaunchedWith } from "./sessions/launched-with.js";
 import { SessionRegistry } from "./sessions/registry.js";
 import { SessionRestore } from "./sessions/restore.js";
 import { SessionService } from "./sessions/service.js";
@@ -164,7 +167,7 @@ export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
     registry: trackRegistry(deps.paths),
     stateDir: deps.paths.stateDir,
     clock: deps.clock ?? systemClock,
-    trackers: async () => createTrackers(await signIn(deps), linearSetup(deps.paths, await readProviders(deps))),
+    trackers: async () => createTrackers(await signIn(deps), linearSetup(deps.paths, await readProviders(deps), outgoingCheck(deps))),
     role: deps.env.KLYRO_ROLE,
     by,
   };
@@ -177,7 +180,7 @@ export function overlapStore(deps: Pick<ContextDeps, "paths" | "clock">): Overla
 
 /** The overlap check, signed in to GitHub for reads, and the track service it reads through. */
 export async function createOverlapChecker(deps: ContextDeps): Promise<{ checker: OverlapChecker; tracks: TrackService }> {
-  const linear = linearSetup(deps.paths, (await loadConfig(deps.paths.configFile)).config.providers);
+  const linear = linearSetup(deps.paths, (await loadConfig(deps.paths.configFile)).config.providers, outgoingCheck(deps));
   const client = await signIn(deps);
   const tracks = trackServiceFor(deps, client, linear);
   return { checker: overlapCheckerFor(deps, client, tracks, linear), tracks };
@@ -266,6 +269,15 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
   );
 }
 
+const outgoingChecks = new WeakMap<ContextDeps, OutgoingCheck>();
+
+/** The check of what goes to GitHub and Linear. There is one per `deps`, so that a command decrypts the store once. */
+export function outgoingCheck(deps: ContextDeps): OutgoingCheck {
+  const made = outgoingChecks.get(deps) ?? createOutgoingCheck({ store: secretStore(deps), clock: deps.clock ?? systemClock });
+  outgoingChecks.set(deps, made);
+  return made;
+}
+
 /** The owner's environments, checked against the Mac's passkey. */
 export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): EnvironmentStore {
   return new EnvironmentStore({
@@ -340,6 +352,12 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     cache,
     tracks: keptTrackService(deps, client),
     sessions: retryingOnce(() => createSessionService(deps)),
+    launchedWith: (session, config) =>
+      readLaunchedWith(deps.paths.stateDir, session, (id) => {
+        if (config === undefined) throw new Error("the config cannot be read");
+        return resolveRuntime(config, id);
+      }),
+    helperRuns: (days) => readHelperRuns(deps.paths.stateDir, clock.now(), days),
     store: inbox.store,
     settled: async (decision) => (await inbox.viewOf(decision)).settled,
     events: eventBus(deps),
@@ -394,7 +412,7 @@ export function mcpServices(deps: ContextDeps): McpReadServices {
 /** Builds the services a command needs, signed in to GitHub. */
 export async function createTrackService(deps: ContextDeps): Promise<TrackService> {
   const { config } = await loadConfig(deps.paths.configFile); // fail early on a broken config
-  return trackServiceFor(deps, await signIn(deps), linearSetup(deps.paths, config.providers));
+  return trackServiceFor(deps, await signIn(deps), linearSetup(deps.paths, config.providers, outgoingCheck(deps)));
 }
 
 /** What `klyro ticket close` checks a ticket with, signed in once. */
@@ -415,12 +433,12 @@ export async function closeFixedDeps(deps: ContextDeps, ref: TicketRef): Promise
 
 /** A GitHub client signed in with the owner's token. */
 async function signIn(deps: ContextDeps): Promise<GitHubClient> {
-  return (await obtainCredentials(deps.env, deps.run, { ...deps.github, budget: budgetTarget(deps.paths.stateDir, deps.env, deps.clock) })).client;
+  return (await obtainCredentials(deps.env, deps.run, { ...deps.github, budget: budgetTarget(deps.paths.stateDir, deps.env, deps.clock), outgoing: outgoingCheck(deps) })).client;
 }
 
 /** The code hosts, signed in with the owner's token. */
 export async function signInCodeHosts(deps: ContextDeps): Promise<CodeHosts> {
-  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)), deps.github?.fetch);
+  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps), outgoingCheck(deps)), deps.github?.fetch);
 }
 
 /** The provider settings where a broken config stops nothing else: its error is kept for the first Linear ticket. */
@@ -441,7 +459,7 @@ function keptTrackService(deps: ContextDeps, client: () => Promise<GitHubClient>
     if (kept !== undefined && now - checkedAt < LINEAR_REREAD_MS) return kept.service;
     const [signedIn, providers] = await Promise.all([client(), readProviders(deps)]);
     const settings = linearSettings(deps.paths.configDir, providers);
-    if (kept?.settings !== settings) kept = { settings, service: trackServiceFor(deps, signedIn, linearSetup(deps.paths, providers)) };
+    if (kept?.settings !== settings) kept = { settings, service: trackServiceFor(deps, signedIn, linearSetup(deps.paths, providers, outgoingCheck(deps))) };
     checkedAt = now;
     return kept.service;
   };
@@ -642,7 +660,7 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
-  const linear = linearSetup(deps.paths, config.providers);
+  const linear = linearSetup(deps.paths, config.providers, outgoingCheck(deps));
   const tracks = trackServiceFor(deps, client, linear);
   return new PipelineRunner({
     tracks,
@@ -661,7 +679,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
-  const linear = linearSetup(deps.paths, config.providers);
+  const linear = linearSetup(deps.paths, config.providers, outgoingCheck(deps));
   const hosts = createCodeHosts(client, linear);
   const trackers = createTrackers(client, linear);
   let login: string | undefined;

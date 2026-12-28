@@ -56,6 +56,7 @@ import {
   SIGN_IN_FIXTURES,
   sessionScreen,
   TAILSCALE_FIXTURES,
+  TAILSCALE_LAUNCHED_FIXTURES,
   TAILSCALE_READ_FIXTURES,
   TAILSCALE_SIGN_IN_FIXTURES,
   TRACK,
@@ -268,13 +269,14 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
   "/tailscale/session": `/sessions?session=${OPEN_SESSION}`,
+  "/tailscale/session-launched": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
   [PHONE_VIEW]: "/inbox",
 };
-/** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. */
-const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-screen" } as const;
+/** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. `launched` is `full` with the longest lines its header can have. */
+const SESSION_VIEWS = { full: "/tailscale/session", launched: "/tailscale/session-launched", read: "/tailscale/session-screen" } as const;
 /** The sections of Settings checked as the Tailscale page. */
 const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced", "/tailscale/access"] as const;
 
@@ -309,6 +311,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
   [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
+  [SESSION_VIEWS.launched]: TAILSCALE_LAUNCHED_FIXTURES,
   [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
 };
 
@@ -1481,7 +1484,7 @@ async function showSession(context: BrowserContext, page: Page, view: string, la
   await context.route(`${TAILSCALE_ORIGIN}/**`, (route) => answer(route, view, label));
   // The read-only screen is read every second, so the network is never idle for sure.
   await page.goto(`${TAILSCALE_ORIGIN}${viewAddress(view)}`, { waitUntil: "load" });
-  const shown = view === SESSION_VIEWS.full ? page.getByText(held ? TERMINAL_LINE.connecting : TERMINAL_LINE.live) : page.locator(".terminal-plain", { hasText: "Do you want to proceed?" });
+  const shown = view !== SESSION_VIEWS.read ? page.getByText(held ? TERMINAL_LINE.connecting : TERMINAL_LINE.live) : page.locator(".terminal-plain", { hasText: "Do you want to proceed?" });
   try {
     await shown.waitFor({ timeout: STEP_MS });
     return cols;
@@ -1496,12 +1499,13 @@ async function showSession(context: BrowserContext, page: Page, view: string, la
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
  * is under 80 columns. No two buttons of the header overlap, and at ONE_LINE_WIDTH they share one line with the title.
  * A phone's field and keys show only with `remote.full` on, where `writeProblems` checks
- * them, and that a wide window has no field and a terminal down to its column's end. The terminal's WebSocket is
+ * them, and that a wide window has no field and a terminal down to its column's end; not with the longest lines its header
+ * can have (`launched`), where the column scrolls. The terminal's WebSocket is
  * answered here, with one screen. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function sessionOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
-  for (const view of [SESSION_VIEWS.full, SESSION_VIEWS.read]) {
+  for (const view of [SESSION_VIEWS.full, SESSION_VIEWS.launched, SESSION_VIEWS.read]) {
     for (const theme of THEMES) {
       for (const width of [...WIDTHS, ONE_LINE_WIDTH]) {
         const label = `${view} ${theme} ${width}`;
@@ -1528,13 +1532,17 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
           const short = async (selector: string) => {
             if (width <= 720) problems.push(...(await lowControls(page, selector)));
           };
+          if (view !== SESSION_VIEWS.full && (await page.locator(".session-head-text > p", { hasText: "Helpers: " }).count()) !== 1) problems.push({ selector: ".session-head-text > p", detail: "no line names the helpers" });
           await layout("closed");
           problems.push(...(await page.evaluate(overlap, ".session-tools")));
           if (width === ONE_LINE_WIDTH) problems.push(...(await page.evaluate(sessionHeadLine)));
           if (width <= 720) problems.push(...(await page.evaluate(stuckSideways, ".terminal-screen")));
           await short(".k-list-detail-back");
           await short(".session-tools a, .session-tools button");
-          if (view === SESSION_VIEWS.full) {
+          // With the longest header a wide window's terminal keeps its least height, and its column scrolls.
+          if (view === SESSION_VIEWS.launched) {
+            if (width <= 720) problems.push(...(await writeProblems(page, width)));
+          } else if (view === SESSION_VIEWS.full) {
             if (width !== ONE_LINE_WIDTH) problems.push(...(await writeProblems(page, width)));
           } else if ((await page.locator(".session-field, .session-keys").count()) > 0) problems.push({ selector: ".session-field, .session-keys", detail: "shows beside the read-only screen" });
           await page.getByRole("button", { name: "More", exact: true }).click();
@@ -1547,7 +1555,7 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
             await settle(page);
             await short(".k-row");
           }
-          if (view === SESSION_VIEWS.full && cols.length === 0) problems.push({ selector: ".terminal", detail: "sent no size" });
+          if (view !== SESSION_VIEWS.read && cols.length === 0) problems.push({ selector: ".terminal", detail: "sent no size" });
           for (const n of cols) if (typeof n !== "number" || n < MIN_COLS) problems.push({ selector: ".terminal", detail: `asked for ${String(n)} columns, under ${MIN_COLS}` });
           problems.push(...errors.map((detail) => ({ selector: "page", detail })));
           for (const p of problems) lines.push(`${label} session-open ${p.selector} ${p.detail}`);

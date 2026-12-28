@@ -366,7 +366,7 @@ it("names the page and the command wherever a text says how the key is set", asy
   };
   const elsewhere = async () => Response.json({ data: { viewer: { organization: { urlKey: "another" } }, issue: { identifier: "APP-42", team: { id: mapping.team }, attachments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
   const texts: Record<string, string> = {
-    missing: await messageOf(() => linearSetup(w.paths, new Error("unused")).key()),
+    missing: await messageOf(() => linearSetup(w.paths, new Error("unused"), undefined).key()),
     401: new LinearHttpError(401).message,
     403: new LinearHttpError(403).message,
     attachments: await messageOf(() => new LinearAttachments(mapping, "fixture", elsewhere as typeof fetch).attached(linearRef(mapping, "APP-42"))),

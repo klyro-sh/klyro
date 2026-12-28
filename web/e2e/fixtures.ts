@@ -579,6 +579,26 @@ export const sessionsList = {
   workers: { taken: 5, limit: 8, asleep: 2 },
 } satisfies SessionsResponse;
 
+/** Every read-only helper (READ_ONLY_HELPERS, which this file cannot import); test/webcheck.test.ts compares them. */
+const LISTED_HELPERS = ["klyro-brief-reviewer", "klyro-code-reviewer", "klyro-premise-checker", "klyro-security-reviewer"] as const;
+
+/**
+ * The same list, whose open session started with the longest model name that shows and ran every read-only helper on a runtime
+ * with the longest id. Not in `sessionsList`: the screenshots of the terminal show that session's header.
+ */
+const launchedSessions = {
+  ...sessionsList,
+  sessions: sessionsList.sessions.map((session) =>
+    session.name === OPEN_SESSION
+      ? {
+          ...session,
+          launchedWith: { runtime: LOCAL_RUNTIME, model: "m".repeat(100), effort: "high" },
+          helpers: LISTED_HELPERS.map((helper) => ({ helper, runtime: LOCAL_RUNTIME, runs: 12 })),
+        }
+      : session,
+  ),
+} satisfies SessionsResponse;
+
 /** A session's screen, with one line wider than a phone. */
 export const sessionScreen = {
   name: OPEN_SESSION,
@@ -1116,9 +1136,13 @@ export const TAILSCALE_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": configOnTailscale,
 };
 
-/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen. */
+/** TAILSCALE_FIXTURES with the longest lines the open session's header can have. */
+export const TAILSCALE_LAUNCHED_FIXTURES: Readonly<Record<string, unknown>> = { ...TAILSCALE_FIXTURES, "/api/sessions": launchedSessions };
+
+/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen, and the open session's header its longest lines. */
 export const TAILSCALE_READ_FIXTURES: Readonly<Record<string, unknown>> = {
   ...FIXTURES,
+  "/api/sessions": launchedSessions,
   "/api/decisions": { ...decisions, remote: true, full: false } satisfies DecisionsResponse,
 };
 
@@ -1213,7 +1237,7 @@ const peeked = { command: `klyro session peek ${OPEN_SESSION} --lines 40`, text:
 
 /** The Tailscale page's answers to a signed-in browser with the Inbox's own decisions and one that needs no signature, a new device to confirm, and the previews of the actions' dialogs, for the run through the portal on a phone (`/phone` in check.ts). */
 export const PHONE_FIXTURES: Readonly<Record<string, unknown>> = {
-  ...TAILSCALE_FIXTURES,
+  ...TAILSCALE_LAUNCHED_FIXTURES,
   "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
   "/api/admin/devices": phoneDevices,
   "/api/now": phoneNow,
