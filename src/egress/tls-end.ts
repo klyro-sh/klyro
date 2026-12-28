@@ -272,19 +272,20 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
     // By default Node drops the headers after the 1,000th without a word.
     out.maxHeadersCount = 0;
 
-    /** Whether the host's whole answer is here. What happens to its connection after that changes nothing. */
-    let answered = false;
+    let reply: IncomingMessage | undefined;
+    /** Whether the host's whole answer is here, also when the client has yet to read it. What happens to the host's connection after that changes nothing. */
+    const answered = (): boolean => reply?.complete === true;
     const hostFailed = (error?: unknown): void => {
-      if (settled || answered) return;
+      if (settled || answered()) return;
       if (error !== undefined) report(error);
       if (response.headersSent) cut();
       else answer(secure, 502, `Klyro's egress proxy got no whole answer from ${host}${codeOf(error)}.`);
     };
     out.on("error", hostFailed);
     out.once("close", () => hostFailed());
-    out.once("response", (reply) => {
+    out.once("response", (incoming) => {
+      reply = incoming;
       reply.on("error", hostFailed);
-      reply.once("end", () => (answered = true));
       reply.once("close", () => hostFailed());
       if (settled) return;
       status = reply.statusCode!;
@@ -311,7 +312,7 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
     const scanner = new BodyScanner(names);
     /** Sends on what may go on. False when the host takes no more for now. */
     const pass = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
-      if (settled || answered) return true;
+      if (settled || answered()) return true;
       if (found === undefined) return bytes.length === 0 || out.write(bytes);
       misused(found, "body");
       connection.destroy();
@@ -326,7 +327,7 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
     });
     request.once("end", () => {
       pass(scanner.end());
-      if (!settled && !answered) out.end();
+      if (!settled && !answered()) out.end();
     });
   };
 

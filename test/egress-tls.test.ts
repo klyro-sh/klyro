@@ -110,6 +110,8 @@ interface Host {
   /** What it read inside TLS. */
   bytes: () => string;
   sockets: tls.TLSSocket[];
+  /** The TCP connections under `sockets`, in the same order. */
+  raws: Socket[];
 }
 
 async function listen(server: Server): Promise<number> {
@@ -135,7 +137,8 @@ const hello: Serve = (request, response) => {
 async function httpsHost(serve: Serve = hello, credentials?: HostCredentials): Promise<Host> {
   const requests: Seen[] = [];
   const sockets: tls.TLSSocket[] = [];
-  let [connections, bytes] = [0, ""];
+  const raws: Socket[] = [];
+  let bytes = "";
   const http = createHttpServer((request, response) => {
     const seen: Seen = { method: request.method!, url: request.url!, headers: request.rawHeaders, body: "", complete: false };
     requests.push(seen);
@@ -153,8 +156,8 @@ async function httpsHost(serve: Serve = hello, credentials?: HostCredentials): P
     socket.on("error", () => {});
   });
   server.on("tlsClientError", () => {});
-  server.on("connection", () => connections++);
-  return { port: await listen(server), requests, connections: () => connections, bytes: () => bytes, sockets };
+  server.on("connection", (raw: Socket) => raws.push(raw));
+  return { port: await listen(server), requests, connections: () => raws.length, bytes: () => bytes, sockets, raws };
 }
 
 /** An HTTPS host that answers each request's head with these bytes, and then does `then` with the connection. */
@@ -174,7 +177,7 @@ async function rawHost(answer: string, then: (socket: tls.TLSSocket, raw: Socket
   });
   server.on("connection", (raw: Socket) => raws.push(raw));
   server.on("tlsClientError", () => {});
-  return { port: await listen(server), requests: [], connections: () => raws.length, bytes: () => bytes, sockets };
+  return { port: await listen(server), requests: [], connections: () => raws.length, bytes: () => bytes, sockets, raws };
 }
 
 interface Instance {
@@ -826,6 +829,22 @@ describe("the host's answer", () => {
     expect(instance.uses).toHaveLength(1);
   });
 
+  // Between one buffer's worth and several, so that the end of the answer waits in the instance while the host closes.
+  it.each([50, 100, 150, 200, 300, 400, 600, 800])("of %i kB comes back whole to a client that reads it after the host closed", async (size) => {
+    const host = await httpsHost((_request, response) => response.end("x".repeat(size * 1000)));
+    const instance = await start(host.port);
+    const client = await inside(instance);
+    client.socket.pause();
+    client.socket.write(head(instance, "GET /"));
+    await vi.waitFor(() => expect(host.requests).toHaveLength(1));
+    // A host with more than the buffers on the way hold cannot close before the client reads.
+    await Promise.race([once(host.raws[0]!, "close"), new Promise((resolve) => setTimeout(resolve, 200))]);
+    client.socket.resume();
+    await vi.waitFor(() => expect(bodyOf(client.received).length).toBe(size * 1000), { timeout: 5000 });
+    expect([client.error, client.socket.destroyed]).toEqual([undefined, false]);
+    await vi.waitFor(() => expect(instance.uses).toMatchObject([{ status: 200 }]));
+  });
+
   it("before the body is through does not end the connection", async () => {
     const host = await httpsHost((_request, response) => response.end("hello"));
     const instance = await start(host.port);
@@ -930,7 +949,7 @@ describe("a failure ends one connection and nothing else", () => {
         const client = await inside(i);
         client.socket.write(`${head(i, "POST /silent", `${GOOD}Content-Length: 100\r\n`)}part`);
         await vi.waitFor(() => expect(host.requests[0]?.body).toBe("part"));
-        host.sockets[0]!.destroy();
+        host.raws[0]!.resetAndDestroy();
         expectOwn(await client.all(), 502, HOST);
       },
     ],
@@ -940,7 +959,7 @@ describe("a failure ends one connection and nothing else", () => {
         const client = await inside(i);
         client.socket.write(head(i, "GET /slow"));
         await client.until("part");
-        host.sockets[0]!.destroy();
+        host.raws[0]!.resetAndDestroy();
         await client.closed;
         expect(client.ended).toBe(false);
       },
