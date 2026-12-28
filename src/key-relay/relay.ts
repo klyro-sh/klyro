@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type ClientRequest, createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Agent, request as httpsRequest, type RequestOptions } from "node:https";
 import type { Socket } from "node:net";
-import { pipeline } from "node:stream/promises";
+import { finished } from "node:stream/promises";
 import { type After, realAfter } from "../clock.js";
 import { isSecretValue } from "../secret-store/store.js";
 import { failureOf, KeyFilter } from "./answers.js";
@@ -201,7 +201,9 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
       if (failure === undefined) {
         response.writeHead(reply.statusCode!, { ...filter.headers(reply.headers), connection: "close" });
         response.flushHeaders();
-        await pipeline(reply, response);
+        // Not a pipeline: when the provider breaks off, that would cut the program before `end` has counted it.
+        reply.pipe(response);
+        await finished(reply);
       } else if (failure.body === undefined) own(failure.status, "The provider's answer is not one that the key relay passes on", failure.headers);
       else answer(failure.status, failure.body, failure.headers);
     } catch (error) {
