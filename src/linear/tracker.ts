@@ -15,6 +15,7 @@ import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers
 import { marksFor } from "../tracker/marks.js";
 import { type ListedTicket, RateLimitedError, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, TicketWriteUnconfirmedError, type Tracker } from "../tracker/tracker.js";
 import { LinearHttpError, type LinearOperation, linearQuery, readPages } from "./client.js";
+import { NotSentError, onlyReads } from "../secret-store/outgoing.js";
 import type { LinearSetup, Mapping } from "./config.js";
 import { ISSUE_LABELS_PAGE, type IssueChange, type LinearConversationComment, type LinearIssue, type LinearIssueDetail, type LinearTicketIssue, operations, TEAM_LABELS_PAGE } from "./operations.js";
 import { linearRef } from "./refs.js";
@@ -128,7 +129,9 @@ export class LinearTracker implements Tracker {
     };
   }
 
+  /** Every operation goes through here: one that writes is first checked for stored secrets. */
   private async api<T, V>(operation: LinearOperation<T, V>, variables: V): Promise<T> {
+    if (!onlyReads(operation.query)) await this.setup.outgoing?.check("Linear", { document: operation.query, variables });
     return linearQuery(this.read().key, operation, variables, this.request);
   }
 
@@ -393,7 +396,7 @@ export class LinearTracker implements Tracker {
       const ref = this.ref(issueCreate.issue);
       return { ref, url: ticketUrl(ref) };
     } catch (error) {
-      if (error instanceof RateLimitedError || (error instanceof LinearHttpError && error.status >= 400 && error.status < 500)) throw error;
+      if (error instanceof NotSentError || error instanceof RateLimitedError || (error instanceof LinearHttpError && error.status >= 400 && error.status < 500)) throw error;
       throw new TicketWriteUnconfirmedError(error instanceof Error ? error.message : String(error), { cause: error });
     }
   }

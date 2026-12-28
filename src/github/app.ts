@@ -2,6 +2,7 @@ import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { join } from "node:path";
 import type { KlyroConfig } from "../config.js";
 import { nodeSafeFileSystem, readVerified, type SafeFileSystem } from "../sessions/safe-read.js";
+import { NotSentError, type OutgoingCheck } from "../secret-store/outgoing.js";
 import { cut, safeText } from "../text.js";
 import { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.js";
 
@@ -126,8 +127,9 @@ export function isAppCallError(error: unknown): error is AppCallError {
   return error instanceof AppCallRefusal;
 }
 
-/** An App call GitHub refused, as one line with its status and GitHub's message, cleaned and cut. */
-function refused(what: string, error: unknown): AppCallError {
+/** An App call GitHub refused, as one line with its status and GitHub's message, cleaned and cut. One Klyro did not send stays as it is. */
+function refused(what: string, error: unknown): AppCallError | NotSentError {
+  if (error instanceof NotSentError) return error;
   const raw = (error as { status?: unknown } | null)?.status;
   const status = typeof raw === "number" ? raw : undefined;
   const message = error instanceof Error ? error.message : String(error);
@@ -171,9 +173,11 @@ export async function installationClient(input: {
   /** Now, in seconds since the epoch. */
   readonly now: number;
   readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle"> | undefined;
+  /** For the client this returns; the one that signs in sends no text. */
+  readonly outgoing: OutgoingCheck | undefined;
 }): Promise<GitHubClient | undefined> {
   const { owner, repo } = input.repo;
-  const asApp = createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...appConnection(input.github) });
+  const asApp = createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...appConnection(input.github), outgoing: undefined });
   let installation: { readonly data: { readonly id: number } };
   try {
     installation = await asApp.request("GET /repos/{owner}/{repo}/installation", { owner, repo });
@@ -192,7 +196,7 @@ export async function installationClient(input: {
   } catch (error) {
     throw refused("the App sign-in", error);
   }
-  return createGitHubClient({ token, ...appConnection(input.github) });
+  return createGitHubClient({ token, ...appConnection(input.github), outgoing: input.outgoing });
 }
 
 /** What `readApp` and `readInstallation` take: the App's id, its key, now in seconds, and client options. */
@@ -205,7 +209,7 @@ export interface AppReadInput {
 }
 
 const appClient = (input: AppReadInput): GitHubClient =>
-  createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...appConnection(input.github) });
+  createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...appConnection(input.github), outgoing: undefined });
 
 /**
  * Reads the App itself (`GET /app`) as the App: its slug, cleaned and cut,

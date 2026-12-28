@@ -18,7 +18,7 @@ function world(answers: Readonly<Record<number, () => Response>> = {}) {
   const gh = new FakeGitHub();
   let asked = 0;
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => answers[++asked]?.() ?? gh.fetch(input, init)) as typeof globalThis.fetch;
-  const tracker = createTrackers(createGitHubClient({ token: "t", fetch, throttle: false, onWarn: () => {} })).github;
+  const tracker = createTrackers(createGitHubClient({ outgoing: undefined, token: "t", fetch, throttle: false, onWarn: () => {} })).github;
   const say = (body: string, fields: Partial<FakeComment> = {}) => Object.assign(gh.addComment("o/r#2", body, "alice"), fields);
   return { gh, say, asked: () => asked, read: () => tracker.readConversation(REF) };
 }

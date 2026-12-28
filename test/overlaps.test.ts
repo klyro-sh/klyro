@@ -116,7 +116,7 @@ describe("fetchPullFiles", () => {
 
 describe("batched reads", () => {
   const refs = (...numbers: number[]) => numbers.map((n) => parseTicketRef(`o/r#${n}`));
-  const clientOf = (gh: FakeGitHub) => createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+  const clientOf = (gh: FakeGitHub) => createGitHubClient({ outgoing: undefined, token: "t", fetch: gh.fetch, throttle: false });
 
   it("gives each ticket what the single reads give it, in the order asked", async () => {
     const gh = new FakeGitHub();

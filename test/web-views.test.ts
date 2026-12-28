@@ -2078,6 +2078,40 @@ describe("the Inbox: what each item is called", () => {
     });
   });
 
+  describe("a pull request of the triage that stands still", () => {
+    const stuck = (track: string, text = "Klyro's own words"): RaisedItem => ({ track, session: "clerk", state: "triage-stuck", since: 60_000, at: 90_000, text });
+
+    it("is one item with a link to the pull request alone, counted once", async () => {
+      const w = await world();
+      const count = async () => (await w.views.waiting()).waiting;
+      const before = await count();
+      w.setEscalations([stuck("O/k#7")]);
+      const now = await w.views.now();
+      nowSchema.parse(now);
+      expect(now.needsYou.filter((n) => n.id?.startsWith("triage-stuck:"))).toEqual([
+        {
+          kind: "ticket",
+          id: "triage-stuck:o/k#7",
+          label: "Triage",
+          title: "The triage is stuck on k#7",
+          text: "Klyro's own words",
+          since: iso(60_000),
+          link: "https://github.com/O/k/pull/7",
+          related: [{ kind: "change", label: "O/k#7", href: "https://github.com/O/k/pull/7" }],
+        },
+      ]);
+      expect(await count()).toBe(before + 1);
+    });
+
+    it.each(["triage", "javascript:alert(1)", "https://evil.example/o/k/pull/7"])("has no link and no error with %s in place of the ref, as the record's own item has", async (track) => {
+      const w = await world();
+      w.setEscalations([stuck(track)]);
+      expect((await w.views.now()).needsYou.filter((n) => n.label === "Triage")).toEqual([
+        { kind: "ticket", id: "triage-stuck:record", label: "Triage", title: "Klyro cannot watch the triage's pull requests", text: "Klyro's own words", since: iso(60_000), related: [] },
+      ]);
+    });
+  });
+
   it("never gives out an id twice, also when one looks like a second one", () => {
     const item = (id: string) => ({ kind: "health" as const, text: id, id, label: "x", title: "x" });
     expect(uniqueIds(["a", "a~2", "a", "a"].map(item)).map((n) => n.id)).toEqual(["a", "a~2", "a~3", "a~4"]);
