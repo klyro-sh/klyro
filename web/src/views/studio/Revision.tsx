@@ -111,11 +111,11 @@ function ticketFields(ticket: DraftTicketView): readonly Field[] {
   return Object.values(fields);
 }
 
-/** A time as this browser writes it, and exactly as it is stored. */
+/** A time as this browser writes it, whose own no-break spaces are no text of the draft, and exactly as it is stored. */
 function when(iso: string): string {
   const at = new Date(iso);
   const words = Number.isNaN(at.getTime()) ? "" : `${at.toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })}, `;
-  return visibleText(`${words}${iso}`);
+  return `${words}${visibleText(iso)}`;
 }
 
 /** The whole revision that is signed: every field open, under its own label, with nothing cut or folded. */

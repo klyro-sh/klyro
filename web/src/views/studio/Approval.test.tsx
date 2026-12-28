@@ -208,6 +208,14 @@ describe("the whole revision", () => {
     expect(main().querySelectorAll("script, a, img")).toHaveLength(0);
   });
 
+  it("escapes nothing in the browser's own words for the time", async () => {
+    const words = vi.spyOn(Date.prototype, "toLocaleString").mockReturnValue("28 декабря 2026\u00a0г. в 12:00");
+    await open();
+    const written = [...whole().querySelectorAll("dt")].find((dt) => dt.textContent === "Written")?.nextElementSibling?.textContent;
+    words.mockRestore();
+    expect(written).toBe(`28 декабря 2026\u00a0г. в 12:00, ${AT}`);
+  });
+
   it("keeps a text that poses as a part of the page in its own block", async () => {
     await open();
     const headings = screen.getAllByRole("heading").length;

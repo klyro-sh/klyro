@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { DRAFT_ID } from "../../../../src/drafts/id";
+import { DRAFT_ID } from "../../../../src/drafts/shared-rules";
 import type { DraftAnswer, DraftProblemView } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";

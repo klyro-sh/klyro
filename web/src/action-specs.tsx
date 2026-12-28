@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MAX_REASON } from "../../src/drafts/shared-rules";
 import { TICKET_STATUSES } from "../../src/web/shared";
 import { blockersText } from "../../src/tickets/priority-text";
 import { actionCommand, terminalLink } from "../../src/web/shared-actions";
@@ -44,9 +45,6 @@ function AttachLine({ session }: { session: string }) {
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-
-/** The longest reason the server takes for sending a draft back. */
-const MAX_REASON = 4_000;
 
 /** The dialogs behind each kind of button. */
 export const specs = {

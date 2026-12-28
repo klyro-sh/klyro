@@ -2,7 +2,7 @@ import { z } from "zod";
 import { canonicalJson, digestOf } from "../decisions/model.js";
 import { isRepoName } from "../patterns.js";
 import { LINE_END } from "../text.js";
-import { DRAFT_ID } from "./id.js";
+import { DRAFT_ID, MAX_REASON } from "./shared-rules.js";
 
 /**
  * A track that does not exist yet (SPEC "Track Authoring", "The draft"): its
@@ -178,7 +178,7 @@ export const approvalSchema = z.strictObject({
 export type DraftApproval = z.infer<typeof approvalSchema>;
 
 /** Why the owner sent a draft back: any lines, kept as given. */
-export const reasonSchema = text(4_000).refine((value) => value.trim() !== "", "must not be empty");
+export const reasonSchema = text(MAX_REASON).refine((value) => value.trim() !== "", "must not be empty");
 
 const returnSchema = z.strictObject({ revision: number, hash, at: time, reason: reasonSchema });
 
