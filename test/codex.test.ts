@@ -1,10 +1,11 @@
-import { lstat, mkdir, mkdtemp, readdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { createInbox } from "../src/context.js";
 import type { Runner } from "../src/exec.js";
+import { withRunFolder } from "../src/run-folder.js";
 import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
 import { runOnLocalModel } from "../src/runtimes/codex/local-model.js";
@@ -12,10 +13,14 @@ import { HELPER_ISOLATED, probeSandbox, profileArgs, profileName, readOnlyProfil
 import { NO_PLACE_TO_CHECK } from "../src/runtimes/codex/session-readiness.js";
 import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
 import { sampleDecision } from "./decision-fixtures.js";
-import { tempDir, tempPaths } from "./helpers.js";
+import { expectOnlyEmptyRun, tempDir, tempPaths } from "./helpers.js";
 
 // A worker's sandbox refuses /tmp, so a helper's check uses another temp folder here.
 vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
+
+// The state folder of a runtime that is given none.
+beforeEach(async () => void vi.stubEnv("KLYRO_STATE_DIR", await tempDir()));
+afterEach(() => void vi.unstubAllEnvs());
 
 it("keeps Claude as the default and rejects unknown runtime values", () => {
   expect(parseConfig({}).defaultRuntime).toBe("claude-code");
@@ -264,7 +269,7 @@ describe("on a model server of this machine", () => {
       if (local) {
         expect(await readdir(home)).toEqual([]);
         expect((await lstat(home)).mode & 0o777).toBe(0o700);
-        expect(dirname(home)).toBe(state);
+        expect(dirname(home)).toBe(join(await realpath(state), "run"));
         // What Codex leaves there goes too.
         await writeFile(join(home, "state"), "x");
       }
@@ -279,7 +284,8 @@ describe("on a model server of this machine", () => {
       ? await runtime.ask(run, { prompt: "p", model, env, timeoutMs: 2000 })
       : await runtime.runHelper!(run, { command: "/c/codex", system: "s", prompt: "p", model, tools: [], settingsFile: "", pluginDir: "", cwd: "/w", env, timeoutMs: 2000, signal });
     for (const { home } of local ? execs : []) await expect(lstat(home)).rejects.toMatchObject({ code: "ENOENT" });
-    if (local) expect(await readdir(elsewhere)).toEqual([]);
+    expect(await readdir(elsewhere)).toEqual([]);
+    await expectOnlyEmptyRun(state);
     return { result, execs };
   }
   /** The values of `flag`, without the profile, whose name is new in each run. */
@@ -339,7 +345,7 @@ describe("on a model server of this machine", () => {
       const denied = [...args.join(" ").matchAll(/"([^"]+)"="deny"/g)].map(([, path = ""]) => path);
       expect(denied.some((path) => path.endsWith("/decisions"))).toBe(true);
       // A helper's profile denies the temp folder, where only this test's state folder lies, so the entries from the state folder down count.
-      const state = dirname(home);
+      const state = dirname(dirname(home));
       expect(denied.filter((path) => path.startsWith(state) && (home === path || home.startsWith(`${path}/`)))).toEqual([]);
     });
 
@@ -357,19 +363,19 @@ describe("on a model server of this machine", () => {
   it("starts nothing when a file is in the new home, and removes it", async () => {
     const stateDir = await tempDir();
     const made: string[] = [];
-    const makeHome = async (prefix: string) => {
-      const home = await mkdtemp(prefix);
-      await writeFile(join(home, ".env"), "HTTP_PROXY=http://p");
-      made.push(home);
-      return home;
-    };
+    const runFolder: typeof withRunFolder = (state, name, use) =>
+      withRunFolder(state, name, async (home) => {
+        await writeFile(join(home, ".env"), "HTTP_PROXY=http://p");
+        made.push(home);
+        return use(home);
+      });
     const run = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
     const local = { baseUrl: BASE, model: MODEL, contextTokens: 65_536 };
-    const result = await runOnLocalModel(local, { request: listing(MODEL) as typeof fetch, stateDir, makeHome }, { command: "codex", model: null, env: {}, timeoutMs: 2000 }, run);
+    const result = await runOnLocalModel(local, { request: listing(MODEL) as typeof fetch, stateDir, runFolder }, { command: "codex", model: null, env: {}, timeoutMs: 2000 }, run);
     expect(result).toEqual({ error: "codex was not started: something else put a file into its new, empty home folder" });
     expect(run).not.toHaveBeenCalled();
     expect(made).toHaveLength(1);
-    expect(await readdir(stateDir)).toEqual([]);
+    await expectOnlyEmptyRun(stateDir);
   });
 
   it("runs the blind pick with its home in Klyro's own state folder, whatever its environment names", async () => {
@@ -384,7 +390,7 @@ describe("on a model server of this machine", () => {
     };
     const { inbox } = await createInbox({ paths, run, env: { HOME: await tempDir(), PATH: "/bin", KLYRO_STATE_DIR: elsewhere }, localFetch: listing(MODEL) as typeof fetch });
     await inbox.post(sampleDecision({ important: true }));
-    expect(homes).toEqual([paths.stateDir]);
+    expect(homes).toEqual([join(await realpath(paths.stateDir), "run")]);
     expect(await readdir(elsewhere)).toEqual([]);
   });
 

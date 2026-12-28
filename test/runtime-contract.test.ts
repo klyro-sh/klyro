@@ -9,6 +9,7 @@ import { parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import type { AgentRuntime, DenyRule, McpAddress, ProbeRun } from "../src/runtimes/types.js";
 import { DIM_SCREEN, EMPTY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
+import { resolvePaths } from "../src/paths.js";
 import { isolate, isolateEach, RUNTIME_CASES, runtimeContract, type RuntimeWorld, type SandboxReadBack } from "./runtime-contract.js";
 
 // The contract watches these functions and refuses to run without them (`isolate`).
@@ -347,6 +348,28 @@ const BROKEN: readonly Broken[] = [
     fails: "ask isolation",
     broken: "askIsolation passes without a check",
     make: (r) => ({ ...r, askIsolation: async () => ({ status: "ok", detail: "isolated" }) }),
+  },
+  {
+    fails: "ask isolation",
+    broken: "askIsolation leaves a file in the state folder",
+    make: (r) => ({
+      ...r,
+      askIsolation: async (_run, _env, { stateDir }) => {
+        await writeFile(join(stateDir, "left"), "");
+        return { status: "fail", detail: "no" };
+      },
+    }),
+  },
+  {
+    fails: "ask",
+    broken: "ask leaves a file in the runtime's state folder",
+    make: (r) => ({
+      ...r,
+      ask: async (run, input) => {
+        await writeFile(join(resolvePaths().stateDir, "left"), "");
+        return r.ask(run, input);
+      },
+    }),
   },
   {
     fails: "delivery",

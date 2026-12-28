@@ -525,13 +525,14 @@ describe("klyro helper on a codex runtime", () => {
       calls.push(call);
       return (await answer(call)) ?? { code: 0, stdout: argv[0] === "sandbox" ? HELPER_ISOLATED : REPLY, stderr: "" };
     };
-    const resolve = (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => (id === "cx" ? codexRuntime("cx", { command: "codex" }) : resolveRuntime(config, id));
-    // The run's record is the one thing it may leave.
-    const others = (name: string) => name !== "helper-runs.jsonl";
+    const resolve = (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => (id === "cx" ? codexRuntime("cx", { command: "codex" }, { stateDir }) : resolveRuntime(config, id));
+    // The run's record and an empty `run` are all it may leave.
+    const others = (name: string) => name !== "helper-runs.jsonl" && name !== "run";
+    const inRun = () => readdir(join(stateDir, "run")).catch(() => []);
     const before = (await readdir(stateDir)).filter(others);
     const ran = await helper(args, { from: "w1", config: CX, ...setup, over: { run, resolve, ...setup.over } });
     // The disposable folders are gone whatever happened. After a signal the command prints first and the process stays until they are.
-    await vi.waitFor(async () => expect([(await readdir(stateDir)).filter(others), await readdir(temp)]).toEqual([before, []]));
+    await vi.waitFor(async () => expect([(await readdir(stateDir)).filter(others), await inRun(), await readdir(temp)]).toEqual([before, [], []]));
     return { ...ran, calls, steps: calls.map((call) => call.args[0]) };
   }
   const after = (args: readonly string[], option: string) => args.flatMap((arg, i) => (args[i - 1] === option ? [arg] : []));
@@ -641,7 +642,7 @@ describe("klyro helper on a codex runtime", () => {
         return { code: 0, stdout: args[0] === "sandbox" ? HELPER_ISOLATED : REPLY, stderr: "" };
       };
       const input = { command: "/c/codex", system: "s", prompt: "p", model: null, tools: [], settingsFile: "", pluginDir: "", cwd: records.w1.cwd, env: { HOME: home, PATH: bin }, timeoutMs: 5, signal: stop.signal };
-      expect(await codexRuntime("cx", { command: "codex" }).runHelper!(run, input)).toEqual({ ok: false, error: "/c/codex was stopped" });
+      expect(await codexRuntime("cx", { command: "codex" }, { stateDir }).runHelper!(run, input)).toEqual({ ok: false, error: "/c/codex was stopped" });
       expect(started).toEqual(during === "sandbox" ? ["sandbox"] : ["sandbox", "exec"]);
       expect(await readdir(temp)).toEqual([]);
       // Through the command, the caller's signal ends it with exit code 1.
