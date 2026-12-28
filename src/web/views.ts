@@ -360,11 +360,10 @@ export class WebViews {
     ].flatMap((pr) => changeOf(pr) ?? []);
     const pulls = recorded.map((change): TriagePull => {
       const seen = standings.find((entry) => sameChange(parseChangeRef(entry.change), change));
-      const title = titleText(seen?.title);
       return {
         ref: formatChangeRef(change),
         url: changeUrl(change),
-        ...(title !== undefined ? { title: shown(title) } : {}),
+        ...(seen?.title !== undefined ? { title: seen.title } : {}),
         ...(seen?.standing !== undefined ? { standing: seen.standing } : {}),
         ...(asking.some((pr) => sameChange(pr, change)) ? { needsYou: true } : {}),
       };

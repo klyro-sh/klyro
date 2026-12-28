@@ -292,6 +292,20 @@ describe("the entry goes", () => {
   });
 });
 
+it("one taken back by the owner right before the merge is held", async () => {
+  const w = await world();
+  await w.ask();
+  await w.answer("merge");
+  const { id } = (await w.last()).posted;
+  let reads = 0;
+  w.hook.before = async (op) => {
+    if (op === "GET /repos/o/k/pulls/7" && ++reads === 2) await w.store.withdraw(id, "not now");
+  };
+  expect((await w.run()).actions).not.toContain("squash-merge");
+  expect(reads).toBe(2);
+  expect(await w.standing()).toBe("held");
+});
+
 describe("the file", () => {
   it("is written only when something changed, and never in a dry run", async () => {
     const w = await world();

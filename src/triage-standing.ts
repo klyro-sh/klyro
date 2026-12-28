@@ -10,20 +10,20 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { LinkedPull } from "./codehost/codehost.js";
+import type { ChangeOrigin, LinkedPull } from "./codehost/codehost.js";
 import { isNotFound, writeFileAtomic } from "./fsutil.js";
 import { errorReason } from "./pipeline/errors.js";
 import { hasConflicts, type Readiness } from "./pipeline/merge-rules.js";
 import { type ChangeRef, formatChangeRef, parseChangeRef, sameChange } from "./refs.js";
 import { isChangeKey } from "./sessions/triage-change.js";
-import { shown } from "./shown.js";
+import { MAX_SHOWN, shown } from "./shown.js";
 import { TRIAGE_STANDINGS, type TriageStandingName } from "./web/shared.js";
 
 const entrySchema = z.object({
   change: z.string().refine(isChangeKey, "not owner/repo#n"),
   head: z.string().regex(/^[0-9a-f]{40,64}$/, "not a full sha"),
-  /** Escaped and cut. None on one Klyro does not follow, whose text may be a stranger's. */
-  title: z.string().optional(),
+  /** Escaped and cut by `shown` before it is stored, so whoever reads it shows it as it is. None on one Klyro does not follow, whose text may be a stranger's. */
+  title: z.string().max(MAX_SHOWN).optional(),
   /** None while only the first read of this head worked. */
   standing: z.enum(TRIAGE_STANDINGS).optional(),
 });
@@ -48,6 +48,8 @@ async function load(stateDir: string): Promise<{ readonly entries: TriageStandin
 export async function readTriageStandings(stateDir: string): Promise<readonly TriageStandingEntry[]> {
   return (await load(stateDir)).entries;
 }
+
+type OriginRead = Pick<ChangeOrigin, "state" | "draft" | "headSha" | "title">;
 
 /** What a full read of a pull request shows, as `judge` weighs it. */
 export interface StandingRead {
@@ -86,14 +88,18 @@ export class TriageStandings {
     this.entries = this.entries.filter((entry) => !sameChange(parseChangeRef(entry.change), change));
   }
 
-  /** The first read of one Klyro may follow: another head than the entry's has no standing until a read gives one. */
-  sawHead(change: ChangeRef, { headSha, title }: { readonly headSha: string; readonly title: string }): void {
-    if (this.find(change)?.head !== headSha) this.put(change, { head: headSha, title: shown(title) });
-  }
-
-  /** What the first read alone decides. */
-  set(change: ChangeRef, { headSha, title }: { readonly headSha: string; readonly title: string }, standing: "not-followed" | "draft" | "held"): void {
-    this.put(change, { head: headSha, ...(standing === "not-followed" ? {} : { title: shown(title) }), standing });
+  /**
+   * What a read of its origin alone shows, in the order of the table's rows.
+   * One that may be followed but is not `judged` keeps its entry, or has the
+   * new head without a standing.
+   */
+  first(change: ChangeRef, origin: OriginRead, { followed, judged, held = false }: { readonly followed: boolean; readonly judged: boolean; readonly held?: boolean }): void {
+    const { state, draft, headSha: head } = origin;
+    if (state !== "open") return this.remove(change);
+    if (!followed) return this.put(change, { head, standing: "not-followed" });
+    const title = shown(origin.title);
+    if (judged && (draft || held)) this.put(change, { head, title, standing: draft ? "draft" : "held" });
+    else if (this.find(change)?.head !== head) this.put(change, { head, title });
   }
 
   /** What a full read of this head shows: the first of the table's rows that fits (SPEC.md "Triage pull requests"). */

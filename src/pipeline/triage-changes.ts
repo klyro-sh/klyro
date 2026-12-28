@@ -141,9 +141,8 @@ class TriageChanges {
     if (origin.state !== "open") await trouble.remove(change);
     else if (origin.draft || refused !== undefined) trouble.clear(change, headSha);
     else trouble.sawHead(change, headSha);
-    if (origin.state !== "open") this.standings.remove(change);
-    else if (refused !== undefined) this.standings.set(change, origin, "not-followed");
-    else this.standings.sawHead(change, origin);
+    // Every return below that comes before what it closes is judged leaves the entry as this call does.
+    this.standings.first(change, origin, { followed: refused === undefined, judged: false });
     let questions = await this.questionsOf(change);
 
     // First, whatever else changed: from here on the clerk never asks about this head again.
@@ -157,13 +156,12 @@ class TriageChanges {
     if (origin.state !== "open") return void (await this.finish(change, origin, live));
     if (refused !== undefined) return void (await this.leave(change, headSha, live, `${pr} ${refused}`));
     const closing = await this.closing(origin);
+    this.standings.first(change, origin, { followed: closing?.track !== true, judged: closing === undefined });
     if (closing?.track === true) {
       trouble.clear(change, headSha);
-      this.standings.set(change, origin, "not-followed");
       return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
     }
     if (closing !== undefined) return void this.run.note(`${pr}: ${closing.why}; not asked about or merged this run`);
-    if (origin.draft) this.standings.set(change, origin, "draft");
 
     const stale = live.filter((q) => q.about !== aboutFact(origin));
     if (!(await this.takeBack(stale, `${pr} has another head or base branch now: ${headSha.slice(0, 7)} into ${safeText(baseRef)}`))) return;
@@ -334,7 +332,7 @@ class TriageChanges {
     // Reads the answer again too, after the pull request, since the owner can change it at any moment.
     const standing = await this.standing(pull.ref, origin);
     if (standing === undefined) return;
-    if (standing.held || tookBack(standing.questions, origin.headSha)) this.standings.set(pull.ref, origin, "held");
+    this.standings.first(pull.ref, origin, { followed: true, judged: true, held: standing.held || tookBack(standing.questions, origin.headSha) });
     const now = standing.current.find((q) => q.decision.posted.id === id);
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
