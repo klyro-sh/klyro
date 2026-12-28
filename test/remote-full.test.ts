@@ -14,6 +14,8 @@ import { IdentityStore } from "../src/identity/store.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { FindingStore, findingsFile } from "../src/findings.js";
+import { obtainCredentials } from "../src/github/codehost.js";
+import { githubSignIn } from "../src/github/sign-in.js";
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { remoteOwnerKeysFile } from "../src/paths.js";
@@ -143,6 +145,11 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
       const { config } = await loadConfig(configFile);
       const deps = { paths: { cacheDir: join(dir, "cache"), stateDir: dir }, run: async () => ({ code: 127, stdout: "", stderr: "" }), now: clock.now() };
       return { runtimes: await runtimeStatuses(deps, config, { force }) };
+    },
+    // The real judge; no `gh` is there.
+    codeHost: async () => {
+      const run = async () => ({ code: 127, stdout: "", stderr: "" });
+      return { signIn: await githubSignIn({ env: {}, run, credentials: () => obtainCredentials({}, run, { outgoing: undefined }), after: () => () => {} }) };
     },
     health: async () => ({ checks: [] }),
     run: async (action: string) => {
@@ -566,11 +573,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 44 local-only routes' handlers", async () => {
+  it("hands over exactly the 45 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(44);
+    expect(Object.keys(handlers)).toHaveLength(45);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getLinearKey", "postAdminChallenge", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
@@ -584,6 +591,7 @@ describe("remote.full on", () => {
     expect((await r.call("/api/v1/health")).status).toBe(200);
     expect((await r.call("/api/v1/admin/config")).status).toBe(200);
     expect((await r.call("/api/v1/admin/runtimes?refresh=1")).json().runtimes).toMatchObject([{ id: "claude-code", state: "missing" }]);
+    expect((await r.call("/api/v1/admin/code-host")).json().signIn).toMatchObject({ provider: "github", state: "missing", sessions: "no" });
     expect((await r.call("/api/v1/roles")).status).toBe(200);
     const sent = await r.call("/api/v1/sessions/send", { body: { session: "klyro-worker-x", text: "hi" } });
     expect(sent.status).toBe(200);
@@ -2073,7 +2081,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };

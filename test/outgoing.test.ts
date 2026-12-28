@@ -403,7 +403,7 @@ describe("who can write", () => {
     }
     expect(makes.sort()).toEqual(["github/app.ts", "github/codehost.ts"]);
     expect(mutates).toEqual(["linear/tracker.ts"]);
-    // The sign-in as the App, the reads of the App, the doctor's reads, and the Linear setup that can send nothing.
-    expect(unchecked).toEqual({ "doctor.ts": 3, "github/app.ts": 2, "linear/config.ts": 1 });
+    // The sign-in as the App, the reads of the App, the doctor's reads, the read of the sign-in for the page, and the Linear setup that can send nothing.
+    expect(unchecked).toEqual({ "commands/admin.ts": 1, "doctor.ts": 3, "github/app.ts": 2, "linear/config.ts": 1 });
   });
 });

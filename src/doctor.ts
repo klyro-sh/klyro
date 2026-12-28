@@ -24,6 +24,7 @@ import { z } from "zod";
 import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
 import { type BudgetView, budgetTarget, GITHUB_BUDGET_CHECK, pruneBudget, readBudget } from "./github/budget.js";
 import { ghSignIn, GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAccess, tokenVariable } from "./github/codehost.js";
+import { GH_LOGIN_COMMAND, GH_LOGIN_COMMAND_NO_VARIABLES } from "./github/sign-in.js";
 import { rateLimitedUntil } from "./github/tracker.js";
 import { linearSetup, mappedRepo } from "./linear/config.js";
 import { checkLinear } from "./linear/doctor.js";
@@ -724,7 +725,7 @@ async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<Check
       name: "github",
       status: "fail",
       detail: (error as Error).message,
-      fixes: [{ kind: "command", command: "gh auth login", why: "signs you in to GitHub in a browser; only you can do that" }],
+      fixes: [{ kind: "command", command: GH_LOGIN_COMMAND, why: "signs you in to GitHub in a browser; only you can do that" }],
     };
   }
   return guard("github", async () => {
@@ -768,7 +769,7 @@ async function checkSessionSignIn(deps: DoctorDeps): Promise<Omit<CheckResult, "
       return {
         status: "warn",
         detail: `${name} does not reach sessions, and gh has no sign-in of its own`,
-        fixes: [{ kind: "command", command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login", why: "signs gh in to GitHub in a browser, for sessions too; only you can do that" }],
+        fixes: [{ kind: "command", command: GH_LOGIN_COMMAND_NO_VARIABLES, why: "signs gh in to GitHub in a browser, for sessions too; only you can do that" }],
       };
   }
 }

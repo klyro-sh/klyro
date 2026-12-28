@@ -2910,6 +2910,36 @@
         }
       }
     },
+    "/admin/code-host": {
+      "get": {
+        "operationId": "getCodeHost",
+        "summary": "The sign-in to GitHub: where Klyro's token comes from, whether GitHub takes it and for which account, and whether sessions have one; never the token",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeHostView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/config": {
       "get": {
         "operationId": "getConfig",
@@ -4517,6 +4547,98 @@
             "type": "boolean"
           }
         },
+        "additionalProperties": false
+      },
+      "CodeHostSignIn": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "github"
+          },
+          "uses": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "GITHUB_TOKEN",
+                  "GH_TOKEN",
+                  "gh-cli"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where Klyro's own token comes from; never its value."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "refused",
+              "signed-out",
+              "missing",
+              "cannot-say"
+            ],
+            "description": "Klyro's own sign-in; refused when GitHub answers 401."
+          },
+          "account": {
+            "description": "The login GitHub names; only with ok.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no",
+              "unknown"
+            ],
+            "description": "Whether a session has a sign-in: only ever that of gh, never a variable."
+          },
+          "command": {
+            "description": "What to type in a terminal to repair it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sentence": {
+            "type": "string"
+          },
+          "installHint": {
+            "description": "Where to get gh; only when it is not installed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "uses",
+          "state",
+          "account",
+          "sessions",
+          "command",
+          "sentence",
+          "installHint"
+        ],
+        "additionalProperties": false
+      },
+      "CodeHostView": {
+        "type": "object",
+        "properties": {
+          "signIn": {
+            "$ref": "#/components/schemas/CodeHostSignIn"
+          }
+        },
+        "required": [
+          "signIn"
+        ],
         "additionalProperties": false
       },
       "ConfigField": {

@@ -64,6 +64,7 @@ import { keptTicketTitles } from "../tracks/service.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
 import { type CheckRuntimes, RuntimeChecks } from "./runtime-checks.js";
 import type { RuntimesView } from "./shared-runtime-status.js";
+import type { CodeHostSignIn, CodeHostView } from "../codehost/sign-in-row.js";
 import { findingRelated, refKey, titleText } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
@@ -77,6 +78,8 @@ export interface AdminDeps {
   readonly health: (refresh: boolean) => Promise<readonly HealthCheck[]>;
   /** The status of every configured runtime, as `klyro runtime list` reads it. */
   readonly runtimes: CheckRuntimes;
+  /** Klyro's sign-in to the code host and the sessions', asked anew at each call. */
+  readonly codeHost: () => Promise<CodeHostSignIn>;
   /** What each in-process action runs: the same function its `klyro` command calls. */
   readonly actions: Readonly<Record<InProcessAction, () => Promise<readonly string[]>>>;
   /**
@@ -157,12 +160,23 @@ const SCORECARD_MAX = 200_000;
 export class AdminService {
   private readonly runtimeChecks = new RuntimeChecks((config, force) => this.deps.runtimes(config, force));
 
+  /** The check of the code host's sign-in that runs now. */
+  private codeHostCheck: Promise<CodeHostSignIn> | undefined;
+
   constructor(private readonly deps: AdminDeps) {}
 
   /** Every configured runtime's status; reads share a check in flight. `refresh` asks each program again. */
   async runtimes(refresh: boolean): Promise<RuntimesView> {
     const { config } = await loadConfig(this.deps.configFile);
     return { runtimes: await this.runtimeChecks.read(config, refresh) };
+  }
+
+  /** The sign-in to the code host; reads share a check in flight and nothing is kept after it, so the next read shows a new sign-in. */
+  async codeHost(): Promise<CodeHostView> {
+    this.codeHostCheck ??= this.deps.codeHost().finally(() => {
+      this.codeHostCheck = undefined;
+    });
+    return { signIn: await this.codeHostCheck };
   }
 
   async health(refresh: boolean): Promise<HealthView> {
