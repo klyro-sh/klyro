@@ -650,8 +650,8 @@ gh release create "$GITHUB_REF_NAME" \\
 /** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. The clerk looks for it (src/pipeline/main-failure.ts holds the same text). */
 export const MAIN_FAILURE_TITLE = "CI failed on main";
 
-/** The login gh reports for an issue the workflow's own token opened. */
-const ACTIONS_AUTHOR = "app/github-actions";
+/** The login gh reports for an issue the workflow's own token opened; src/github/workflow-bot.ts holds the same text. */
+export const ACTIONS_AUTHOR = "app/github-actions";
 
 /** The macOS job's name, a required check on main; src/pipeline/macos-rerun.ts matches the same name. */
 const MACOS_CHECK = "Full check (macos-latest)";

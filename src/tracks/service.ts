@@ -9,6 +9,7 @@ import type { Track } from "../tickets/model.js";
 import { formatTicketRef, ticketRepo, ticketIdentity, type TicketRef } from "../refs.js";
 import { ticketTitlesFromJson, trackFromJson, type TrackJson, trackToJson } from "../github/ref-json.js";
 import { parseRepo } from "../github/refs.js";
+import { WORKFLOW_BOT } from "../github/workflow-bot.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { isFailureReport } from "./failure-report.js";
 import type { RemoveOptions, TrackEntry, TrackRegistry } from "./registry.js";
@@ -57,9 +58,6 @@ export interface PriorityChange {
   /** Blockers the tracker counts but Klyro cannot read. */
   readonly blockersUnread: number;
 }
-
-/** The login GitHub gives the comments of a workflow's own token, beside its bot flag: every workflow of the repo has it. */
-const WORKFLOW_BOT = "github-actions";
 
 /** Where a ticket on no track goes: the repo and tracker of a ticket, or a repo of the default tracker, GitHub, where no ticket is known yet. */
 export type TicketHome = TicketRef | { readonly owner: string; readonly repo: string };

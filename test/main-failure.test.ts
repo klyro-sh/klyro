@@ -1,6 +1,7 @@
 import type { GhIssueCommentSettings, GhIssueCreateSettings } from "@zuke/gh";
 import { readFile } from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WORKFLOW_BOT, WORKFLOW_CREATOR, WORKFLOW_LOGIN } from "../src/github/workflow-bot.js";
 import { FAILURE_TITLE } from "../src/pipeline/main-failure.js";
 import { parseTicketRef } from "../src/refs.js";
 import { CI_JOBS, isFailureReport } from "../src/tracks/failure-report.js";
@@ -196,6 +197,11 @@ describe("reportMainFailure", () => {
 
   it("files the title the clerk looks for", async () => {
     expect((await import("../build.js")).MAIN_FAILURE_TITLE).toBe(FAILURE_TITLE);
+  });
+
+  it("looks for the author that src/github/workflow-bot.ts names, whose three forms are of one bot", async () => {
+    expect((await import("../build.js")).ACTIONS_AUTHOR).toBe(WORKFLOW_CREATOR);
+    expect([WORKFLOW_CREATOR, WORKFLOW_LOGIN]).toEqual([`app/${WORKFLOW_BOT}`, `${WORKFLOW_BOT}[bot]`]);
   });
 
   it("refuses to run outside CI, before it calls gh", async () => {

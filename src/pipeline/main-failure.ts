@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { DAY } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { WORKFLOW_CREATOR, WORKFLOW_LOGIN } from "../github/workflow-bot.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { waitsOnBackgroundShells } from "../sessions/activity.js";
 import { type SessionView, TRIAGE_FINISHED_MS } from "../sessions/service.js";
@@ -24,9 +25,6 @@ import { tellOrStart } from "./triage-tell.js";
 
 /** How the title of every issue `reportMainFailure` files starts; build.ts holds the same text. */
 export const FAILURE_TITLE = "CI failed on main";
-/** The workflow's own token: as GitHub's list takes it for `creator`, and as its answers name it. */
-const WORKFLOW_CREATOR = "app/github-actions";
-const WORKFLOW_LOGIN = "github-actions[bot]";
 
 /** The stop rule for one issue: how many notices it gets. */
 export const MAX_FAILURE_NOTICES = 3;
