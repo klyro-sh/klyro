@@ -4,7 +4,7 @@ import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
 import { countResult, groupHelperRuns, type HelperRunGroup, readHelperRuns } from "./helper-runs.js";
 import { parseTicketRef, ticketAtPath, ticketIdentity, ticketPathSegments } from "./refs.js";
-import { TOKEN_WEIGHTS_AS_OF, TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
+import { TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
 import type { TranscriptFile, TranscriptSource, UsageLine } from "./runtimes/types.js";
 import { readSessionRuntimes, type SessionStart } from "./session-runtimes.js";
 import { safeText, tableText } from "./text.js";
@@ -85,6 +85,8 @@ export interface TokenCost {
   readonly context: readonly ContextRow[];
   /** The same requests by row, runtime and model: the rows' order, then the most spent first. */
   readonly byRuntime: readonly RuntimeCostRow[];
+  /** The price lists the weights are from, each once. */
+  readonly priceLists: readonly string[];
   readonly merged: number;
   readonly mergedBefore: number;
   readonly waiting: { readonly now: WaitingSpend; readonly before: WaitingSpend };
@@ -249,6 +251,7 @@ export async function readTokenCost(input: {
     byRuntime: [...byRuntime.values()].sort(
       (a, b) => place(a) - place(b) || total(b.now) - total(a.now) || total(b.before) - total(a.before) || compareText(a.runtime, b.runtime) || compareText(a.model, b.model),
     ),
+    priceLists: [...new Set(sources.flatMap((source) => source.tokenWeights?.priceList ?? []))],
     merged: [...tickets.values()].filter((t) => inNow(t.merged)).length,
     mergedBefore: [...tickets.values()].filter((t) => inBefore(t.merged)).length,
     waiting: { now: waiting(inNow), before: waiting(inBefore) },
@@ -369,8 +372,7 @@ function byRuntimeLines(cost: TokenCost): string[] {
       const role = cost.unknownRoles.find((r) => r === label);
       return role !== undefined ? [unknownLine(role)] : (known.get(label) ?? []);
     }),
-    "",
-    `Weighted: in uncached input tokens of the same model, by the ratios of Anthropic's price list of ${TOKEN_WEIGHTS_AS_OF}. Not a price.`,
+    ...cost.priceLists.flatMap((list) => ["", `Weighted: in uncached input tokens of the same model, by the ratios of ${list}. Not a price.`]),
     "",
     `Merged tickets: ${cost.merged} (before: ${cost.mergedBefore}).`,
   ];
@@ -637,7 +639,7 @@ interface ParsedTranscript {
 
 /** What a request's tokens weigh; undefined when `source` knows no weights for its model. */
 function weigh(source: TranscriptSource, model: string | undefined, usage: NonNullable<UsageLine["usage"]>): Weighted | undefined {
-  const weights = model === undefined ? undefined : source.tokenWeights?.(model);
+  const weights = model === undefined ? undefined : source.tokenWeights?.of(model);
   if (weights === undefined) return undefined;
   const { cacheCreation1h = 0 } = usage;
   const cached = usage.cacheRead * weights.cacheRead;

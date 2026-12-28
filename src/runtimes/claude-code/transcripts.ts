@@ -9,7 +9,7 @@ import { safeText } from "../../text.js";
 import { lastEntryReader, NODE_FILES, TRANSCRIPT_SCAN_BYTES, type TranscriptFileHandle, type TranscriptFileSystem } from "../last-entry.js";
 import { helperTypeText, modelId, tokenCount } from "../transcript-fields.js";
 import type { TranscriptFile, TranscriptSource, UsageLine } from "../types.js";
-import { tokenWeights } from "./token-weights.js";
+import { TOKEN_WEIGHTS } from "./token-weights.js";
 
 /**
  * Claude Code's transcripts (klyro-sh/klyro#259): its projects folder, its
@@ -379,7 +379,7 @@ export function claudeTranscripts(env: Env, home: string): TranscriptSource {
     list: (folder, onError) => listTranscripts(join(location, folder), onError),
     usageLines,
     reportsCompactions: true,
-    tokenWeights,
+    tokenWeights: TOKEN_WEIGHTS,
     helperType,
     lastWorkAt: (path) => transcriptWrittenAt(path),
     backgroundShells: (path, since) => runningBackgroundShells(path, since),

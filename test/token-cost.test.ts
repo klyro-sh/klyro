@@ -1076,6 +1076,26 @@ describe("weighted spend", () => {
     expect(cells(cost, "claude-opus-5-6")?.[0]).toBe("14k (0)");
   });
 
+  it("names the price list of each source that has weights, once", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [spend("claude-opus-5-6")]);
+    const only = claudeOnly(w.projectsDir);
+    const empty = join(await tempDir(), "projects");
+    await mkdir(empty);
+    const [claude] = only.sources;
+    const [other] = claudeOnly(empty).sources;
+    if (claude === undefined || other === undefined) return expect.fail("no source");
+    const { tokenWeights: _none, ...bare } = other;
+    const lists = async (...more: (typeof claude)[]) => {
+      const transcripts = { ...only, sources: [claude, ...more] };
+      const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
+      return tokenCostLines(cost).filter((l) => l.startsWith("Weighted: ")).map((l) => /ratios of (.*)\. Not a price\.$/.exec(l)?.[1]);
+    };
+    const anthropic = "Anthropic's price list of 28 December 2026";
+    expect(await lists(other, bare)).toEqual([anthropic]);
+    expect(await lists({ ...other, tokenWeights: { priceList: "another list", of: () => undefined } })).toEqual([anthropic, "another list"]);
+  });
+
   it("guesses no ratio from a similar name", async () => {
     const w = await world();
     const others = ["claude-opus-5-7", "claude-opus-5-60", "claude-opus-5-6-2026", "gpt-x"];

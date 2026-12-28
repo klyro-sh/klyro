@@ -1,14 +1,12 @@
-import type { TokenWeights } from "../types.js";
+import type { TokenWeightList, TokenWeights } from "../types.js";
 
 /**
  * What a model's tokens weigh against its own uncached input token: the
  * ratios of Anthropic's price list
- * (https://platform.claude.com/docs/en/about-claude/pricing) on the date
- * below. They are no prices, so the numbers of two models must not be added up.
+ * (https://platform.claude.com/docs/en/about-claude/pricing) on the date in
+ * `TOKEN_WEIGHTS`, which changes with them. They are no prices, so the numbers
+ * of two models must not be added up.
  */
-
-/** The date of the price list, as the token cost report names it: change it with the ratios. */
-export const TOKEN_WEIGHTS_AS_OF = "28 December 2026";
 
 /** The same for every model below; only cached input differs. */
 const SHARED = { cacheWrite5m: 1.25, cacheWrite1h: 2, output: 5 } as const;
@@ -40,6 +38,8 @@ const WEIGHTS: ReadonlyMap<string, TokenWeights> = new Map(
 );
 
 /** The weights of a listed model, by its exact id or its id and a date (`-20261101`). Undefined for any other: none is guessed from a similar name. */
-export function tokenWeights(model: string): TokenWeights | undefined {
+function weightsOf(model: string): TokenWeights | undefined {
   return WEIGHTS.get(model) ?? WEIGHTS.get(model.replace(/-\d{8}$/, ""));
 }
+
+export const TOKEN_WEIGHTS: TokenWeightList = { priceList: "Anthropic's price list of 28 December 2026", of: weightsOf };

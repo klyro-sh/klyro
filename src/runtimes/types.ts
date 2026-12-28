@@ -156,6 +156,14 @@ export interface TokenWeights {
   readonly output: number;
 }
 
+/** The weights a runtime's transcripts are read with. */
+export interface TokenWeightList {
+  /** Whose price list the ratios are from, and its date, as a report names it. */
+  readonly priceList: string;
+  /** The weights of a model as `UsageLine` names it, or undefined when they are not known. */
+  of(model: string): TokenWeights | undefined;
+}
+
 /** Where a runtime keeps its transcripts, and how Klyro reads them. */
 interface TranscriptReads {
   /** The folder, for messages. */
@@ -170,8 +178,8 @@ interface TranscriptReads {
   usageLines(text: string): UsageLine[];
   /** Set when `usageLines` gives compactions; without it a report shows them as unknown, never 0. */
   readonly reportsCompactions?: true;
-  /** The weights of a model as `UsageLine` names it, or undefined when they are not known. */
-  tokenWeights?(model: string): TokenWeights | undefined;
+  /** What its models' tokens weigh; without it a report shows their weighted spend as unknown. */
+  readonly tokenWeights?: TokenWeightList;
   /** A helper transcript's agent type, cut and escaped for a Markdown table. */
   helperType(file: string): Promise<string | undefined>;
   /** When the session last did work, in its own transcript or its helpers'. */

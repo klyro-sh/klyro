@@ -135,12 +135,12 @@ describe("the Claude Code transcript source", () => {
   });
 
   it("weighs the listed models by exact id or with a date, and no other", () => {
-    const cached = (model: string) => claudeTranscripts({}, "/h").tokenWeights?.(model)?.cacheRead;
+    const cached = (model: string) => claudeTranscripts({}, "/h").tokenWeights?.of(model)?.cacheRead;
     for (const id of ["claude-fable-5-1", "claude-fable-5-2"]) expect(cached(id), id).toBe(0.025);
     for (const id of ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6"]) expect(cached(id), id).toBe(0.05);
     const tenth = ["claude-fable-5", "claude-opus-5", "claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-haiku-5-5"];
     for (const id of tenth) expect(cached(id), id).toBe(0.1);
-    expect(claudeTranscripts({}, "/h").tokenWeights?.("claude-opus-5-6-20261101")).toEqual({ cacheWrite5m: 1.25, cacheWrite1h: 2, cacheRead: 0.05, output: 5 });
+    expect(claudeTranscripts({}, "/h").tokenWeights?.of("claude-opus-5-6-20261101")).toEqual({ cacheWrite5m: 1.25, cacheWrite1h: 2, cacheRead: 0.05, output: 5 });
     for (const id of ["claude-opus-5-7", "claude-opus-5-60", "claude-opus-5-6-1", "x-claude-opus-5-6", "constructor", "", "gpt-x"]) expect(cached(id), id).toBeUndefined();
     expect(codexTranscripts({}, "/h").tokenWeights).toBeUndefined();
   });
