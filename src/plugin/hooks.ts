@@ -399,9 +399,15 @@ const DOWNLOAD_REASON =
 
 /** A pattern that matches a lower-case text in any letter case, inside a pattern that does not ignore case. */
 const anyCase = (text: string): string => text.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
+/**
+ * OpenCode's folders, and its database, `auth.json` and `service.json` by
+ * their last two parts, for a folder that an XDG variable moves. Its settings
+ * file is not one of them: a project keeps its own `opencode/opencode.json`.
+ */
+const OPENCODE_CREDENTIALS = String.raw`\.local/share/opencode|\.local/state/opencode|\.config/opencode|\.local/share/opentunnel|opencode/opencode(?:-[\w.-]+)?\.db(?:-wal|-shm)?|opencode/auth\.json|opencode/service(?:-[\w.-]+)?\.json`;
 /** Credential locations, by the path segment that names them anywhere in a path. Only `Library/Keychains` matches in any letter case, as a macOS volume does. */
 export const CREDENTIAL_SEGMENT = new RegExp(
-  String.raw`(?:^|/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config/gh|\.config/gcloud|\.docker/config\.json|\.netrc|\.git-credentials|\.config/git/credentials|\.pypirc|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.claude/\.credentials\.json|\.codex/auth\.json|\.pi/agent/auth\.json|rec/clients/pi/user/auth\.json|${anyCase("library/keychains")})(?:/|$)`,
+  String.raw`(?:^|/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config/gh|\.config/gcloud|\.docker/config\.json|\.netrc|\.git-credentials|\.config/git/credentials|\.pypirc|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.claude/\.credentials\.json|\.codex/auth\.json|\.pi/agent/auth\.json|rec/clients/pi/user/auth\.json|${OPENCODE_CREDENTIALS}|${anyCase("library/keychains")})(?:/|$)`,
 );
 /** Credential files that only count in the home directory: a repo may keep its own. */
 const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;

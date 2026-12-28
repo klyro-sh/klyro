@@ -84,6 +84,10 @@ const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> 
   ["~/.claude/.credentials.json", "~/.codex/auth.json"],
   ["~/.codex/auth.json", "~/.pi/agent/auth.json"],
   ["~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"],
+  ["~/.local/share/rec/clients/pi/user/auth.json", "~/.local/share/opencode"],
+  ["~/.local/share/opencode", "~/.local/state/opencode"],
+  ["~/.local/state/opencode", "~/.config/opencode"],
+  ["~/.config/opencode", "~/.local/share/opentunnel"],
 ];
 
 /** Every worker deny rule added since that commit, each after the rule it follows, kept apart from the fixtures as ADDED_EXCLUDED is. */
@@ -272,8 +276,17 @@ describe("Claude Code's rendered settings", () => {
 });
 
 describe("credential paths", () => {
-  it("end with each runtime kind's own credential files, Claude Code's first", () => {
-    expect(CREDENTIAL_PATHS.slice(-4)).toEqual(["~/.claude/.credentials.json", "~/.codex/auth.json", "~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"]);
+  it("end with each runtime kind's own credential files, Claude Code's first, and then OpenCode's folders", () => {
+    expect(CREDENTIAL_PATHS.slice(-8)).toEqual([
+      "~/.claude/.credentials.json",
+      "~/.codex/auth.json",
+      "~/.pi/agent/auth.json",
+      "~/.local/share/rec/clients/pi/user/auth.json",
+      "~/.local/share/opencode",
+      "~/.local/state/opencode",
+      "~/.config/opencode",
+      "~/.local/share/opentunnel",
+    ]);
   });
 
   it("are each ~/ and a path with no * and no trailing /", () => {
