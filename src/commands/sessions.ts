@@ -8,6 +8,7 @@ import { codeHostFor } from "../codehost/registry.js";
 import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, outgoingCheck, signInCodeHosts, trackRegistry } from "../context.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
+import { isInputBoxLine } from "../sessions/screen-redact.js";
 import { runtimeScreenFor } from "../runtimes/index.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { openFollowUp } from "../sessions/follow-up.js";
@@ -147,11 +148,13 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       const svc = await service();
       const screen = await svc.capture(name, lines, { styles: true });
       const shown = (await svc.screenReaderOf(name)).peek(screen).split("\n");
-      // Klyro's own line on the input box, printed whatever the screen holds.
-      const inputBox = shown.pop() ?? "";
+      // Klyro's own last line on the input box is printed whatever the screen holds; any other last line is the session's.
+      const last = shown.at(-1);
+      const inputBox = isInputBoxLine(last) ? [last] : [];
+      if (inputBox.length > 0) shown.pop();
       const cleaned = await outgoingCheck(deps).cleanLines(shown.join("\n"));
       if (cleaned.unread !== undefined) io.err(uncheckedLine("the screen", cleaned.unread));
-      io.out(`${[...(shown.length > 0 ? [cleaned.text] : []), inputBox].join("\n")}\n`);
+      io.out(`${[...(shown.length > 0 ? [cleaned.text] : []), ...inputBox].join("\n")}\n`);
     });
 
   session

@@ -2,19 +2,23 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildProgram, type ProgramDeps } from "../src/cli.js";
 import { CHECKED_COMMANDS, UNCHECKED_COMMANDS } from "../src/commands/session-texts.js";
 import type { Runner } from "../src/exec.js";
 import { peekText } from "../src/runtimes/claude-code/screen.js";
+import { CODEX_SCREEN } from "../src/runtimes/codex/screen.js";
 import { LEFT_OUT } from "../src/secret-store/forms.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
+import { INPUT_BOX } from "../src/sessions/screen-redact.js";
+import { SessionService } from "../src/sessions/service.js";
 import { RECORDED_COMMANDS } from "../src/terminal-activity.js";
 import { portalActions } from "../src/web/actions.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { EMPTY_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
+import * as codex from "./fixtures/codex/screens-0.180.0.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const VALUE = 'made-up "value" 0001';
@@ -263,6 +267,28 @@ describe("a session's screen", () => {
     const w = await world({ screen: withRows(encoded.slice(0, 12), encoded.slice(12)) });
     await w.klyro(["session", "peek", S]);
     expect(w.seen.out).toBe(`${LEFT_OUT}\n${LAST}\n`);
+  });
+
+  it("is cleaned the same way for a session on Codex, whose last line is Klyro's too", async () => {
+    const screen = `the answer: ${VALUE}\n${codex.EMPTY}`;
+    const reader = vi.spyOn(SessionService.prototype, "screenReaderOf").mockResolvedValue(CODEX_SCREEN);
+    onTestFinished(() => reader.mockRestore());
+    const w = await world({ screen });
+    await w.klyro(["session", "peek", S]);
+    const [first, ...rest] = CODEX_SCREEN.peek(screen).split("\n");
+    expect(first).toContain(VALUE);
+    expect(rest.at(-1)).toBe(INPUT_BOX.empty);
+    expect(w.seen.out).toBe(`${[LEFT_OUT, ...rest].join("\n")}\n`);
+  });
+
+  it("is cleaned to its last line when a reader ends with text of the session", async () => {
+    const reader = vi.spyOn(SessionService.prototype, "screenReaderOf").mockResolvedValue({ ...CODEX_SCREEN, peek: (screen) => screen });
+    onTestFinished(() => reader.mockRestore());
+    for (const last of [VALUE, `${INPUT_BOX.typed} ${VALUE}`]) {
+      const w = await world({ screen: `a line\n${last}` });
+      await w.klyro(["session", "peek", S]);
+      expect(w.seen.out).toBe(`a line\n${LEFT_OUT}\n`);
+    }
   });
 
   it("is cleaned for the web app too", async () => {
