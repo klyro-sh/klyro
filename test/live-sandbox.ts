@@ -17,9 +17,12 @@ export function liveChoice(setting: string | undefined, refusal: string | undefi
 /** The refusal in a finished try of the system's own sandbox, with that program's own error. */
 export function refusalOf(program: string, tried: { readonly status: number | null; readonly signal: NodeJS.Signals | null; readonly stderr: string | null; readonly error?: Error | undefined }): string | undefined {
   if (tried.status === 0) return undefined;
-  const said = cut((tried.stderr ?? "").trim()) || tried.error?.message || (tried.signal === null ? `exit code ${tried.status}` : `ended by ${tried.signal}`);
+  const said = cut((tried.stderr ?? "").trim()) || tried.error?.message || endOf(tried.status, tried.signal);
   return `${program} cannot start a sandbox here, also without Klyro: ${said}`;
 }
+
+/** How a program ended, for the log. */
+export const endOf = (code: number | null, signal: NodeJS.Signals | null) => (signal === null ? `exit code ${code}` : `ended by ${signal}`);
 
 const MOST = 2_000;
 

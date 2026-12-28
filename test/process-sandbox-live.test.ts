@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { runSandboxed, sandboxHolds, type SandboxDeps, type SandboxPolicy } from "../src/platform/process-sandbox.js";
 import type { Attempt } from "../src/platform/sandbox-check.js";
 import { tempDir } from "./helpers.js";
-import { cut, LIVE_VARIABLE, liveChoice, refusalOf } from "./live-sandbox.js";
+import { cut, endOf, LIVE_VARIABLE, liveChoice, refusalOf } from "./live-sandbox.js";
 
 /**
  * Real runs in the system's own sandbox. They are skipped only where a
@@ -33,7 +33,7 @@ async function held(policy: SandboxPolicy, deps: SandboxDeps = {}) {
   const watched = ((command: string, given: readonly string[], options: object) => {
     const child = start(command, given, options);
     child.stderr?.on("data", (part: Buffer) => (stderr += part.toString("utf8")));
-    child.once("exit", (code, signal) => (ended = `exit code ${code ?? signal}`));
+    child.once("exit", (code, signal) => (ended = endOf(code, signal)));
     return child;
   }) as unknown as NonNullable<SandboxDeps["spawn"]>;
   const answer = await sandboxHolds(policy, { ...deps, spawn: watched });
