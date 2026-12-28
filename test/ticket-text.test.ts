@@ -29,8 +29,9 @@ async function world() {
   const paths = await tempPaths();
   const cwd = await tempDir();
   const runner = fakeRunner(() => undefined);
+  let out = "";
   const klyro = async (env: Record<string, string>, ...args: string[]): Promise<string> => {
-    let out = "";
+    out = "";
     const program = buildProgram({
       env,
       paths,
@@ -48,7 +49,9 @@ async function world() {
     await program.parseAsync(["node", "klyro", ...args]);
     return out;
   };
-  return { gh, paths, cwd, klyro, processes: runner.calls };
+  /** What the last command printed, also when it failed. */
+  const printed = () => out;
+  return { gh, paths, cwd, klyro, printed, processes: runner.calls };
 }
 
 describe("klyro ticket text", () => {
@@ -89,7 +92,7 @@ describe("klyro ticket text", () => {
       const w = await issue();
       const text = await w.klyro(TOKEN, "ticket", "text", "o/r#2", "--trusted");
       for (const part of ["| CI failed", "| The run.", "comments: 2", "from-ci", "from-owner"]) expect(text).toContain(part);
-      expect(text.trimEnd().split("\n").at(-1)).toBe("  comments left out, by neither CI nor the owner: 4");
+      expect(text.trimEnd().split("\n").at(-1)).toBe("  4 comments of others left out");
       expect(text).not.toContain("zz-");
     });
 
@@ -99,13 +102,23 @@ describe("klyro ticket text", () => {
       expect(JSON.parse(text)).toMatchObject({ commentsLeftOut: 4, comments: [{ author: "github-actions", bot: true }, { bot: false }] });
       expect(text).not.toContain("zz-");
       w.gh.addIssue("o/r#3");
+      expect(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--trusted")).toContain("  0 comments of others left out\n");
+      expect(await w.klyro(TOKEN, "ticket", "text", "o/r#3")).not.toContain("left out");
       expect(JSON.parse(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--trusted", "--json"))).toMatchObject({ commentsLeftOut: 0, comments: [] });
       expect(JSON.parse(await w.klyro(TOKEN, "ticket", "text", "o/r#3", "--json"))).not.toHaveProperty("commentsLeftOut");
+    });
+
+    it.each(["", undefined])("fails and prints nothing when the owner's login cannot be read: %j", async (login) => {
+      const w = await issue();
+      Object.assign(w.gh, { viewer: login });
+      await expect(w.klyro(TOKEN, "ticket", "text", "o/r#2", "--trusted")).rejects.toThrow();
+      expect(w.printed()).toBe("");
     });
 
     it("refuses a Linear ticket, where a name proves nothing, and a worker as without it", async () => {
       const w = await world();
       await expect(w.klyro(TOKEN, "ticket", "text", "linear:example:o/r:APP-42", "--trusted")).rejects.toThrow("--trusted reads GitHub issues only");
+      expect(w.gh.requests).toEqual([]);
       await expect(w.klyro(WORKER, "ticket", "text", "o/r#2", "--trusted")).rejects.toThrow(TICKET_TEXT_MANAGER_ONLY);
     });
   });

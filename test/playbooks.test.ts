@@ -3012,7 +3012,7 @@ describe("quality gate reviewer agents", () => {
       ["a draft left behind", "finish that one, and open no second"],
       ["all pull requests first", "Open the pull requests for all causes before you stop"],
       ["what closes the issue", "Only the last one has `Closes <owner/repo#n>` in its body"],
-      ["the comments again", "Read the comments again right before that last one leaves draft, and before you close the issue"],
+      ["the comments again", "Read the comments again, with `--trusted`, right before that last one leaves draft, and before you close the issue"],
       ["a new cause", "A new cause comes first"],
       ["a later green run", "A later green run does not settle a test that fails sometimes"],
       ["nothing left to fix", "say so with the evidence in a comment on the issue, and close it with `gh issue close`"],

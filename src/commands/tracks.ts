@@ -164,12 +164,13 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
   ticket
     .command("text <issue>")
     .description("Print an issue's title, body without its brief, and all its comments, for a manager, the triage and the owner")
-    .option("--trusted", "print only the comments of GitHub Actions and of the owner, and the number of the others")
+    .option("--trusted", "of the comments, print only those of GitHub Actions and of the owner, and the number of the others; the title and the body are printed whoever wrote them (GitHub issues only)")
     .option("--json", "print them as JSON")
     .allowExcessArguments(false)
     .action(async (text: string, options: { json?: boolean; trusted?: boolean }) => {
       refuseInSession(deps.env, TICKET_TEXT_MANAGER_ONLY, "manager", "triage");
       const ref = parseTicketRef(text);
+      if (options.trusted === true && ref.provider !== "github") throw new Refusal("--trusted reads GitHub issues only: a name on another tracker does not prove who wrote a comment");
       const tracks = await service();
       const { conversation, leftOut } = options.trusted === true ? await tracks.readTrustedConversation(ref) : { conversation: await tracks.readConversation(ref), leftOut: undefined };
       const safe = safePrinter(io);

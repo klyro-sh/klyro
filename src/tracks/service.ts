@@ -155,16 +155,17 @@ export class TrackService {
 
   /**
    * The same with only the comments of the CI workflow and of the owner, and how
-   * many others were left out, for `klyro ticket text --trusted`. On GitHub only:
-   * a name on Linear is one its user picked.
+   * many others were left out, for `klyro ticket text --trusted`, which takes GitHub
+   * issues only: a name on Linear is one its user picked. Throws when the owner's
+   * login cannot be read.
    */
   async readTrustedConversation(ref: TicketRef): Promise<{ readonly conversation: TicketConversation; readonly leftOut: number }> {
-    if (ref.provider !== "github") throw new Refusal("--trusted reads GitHub issues only: a name on another tracker does not prove who wrote a comment");
     const tracker = this.tracker(ref);
     const owner = (await tracker.owner()).toLowerCase();
+    if (owner === "") throw new Error("GitHub did not name your login, so your comments cannot be told from others'");
     const all = await tracker.readConversation(ref);
     // The bot flag counts too, not the name alone.
-    const comments = all.comments.filter(({ author, bot }) => (bot ? author === WORKFLOW_BOT : owner !== "" && author.toLowerCase() === owner));
+    const comments = all.comments.filter(({ author, bot }) => (bot ? author === WORKFLOW_BOT : author.toLowerCase() === owner));
     return { conversation: { ...all, comments }, leftOut: all.comments.length - comments.length };
   }
 
