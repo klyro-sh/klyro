@@ -3304,12 +3304,12 @@ describe("the proof in the worker playbook", () => {
       "declined in step 5",
       "run steps 2 to 4",
       "Nothing in the PR can waive it",
-      "up to 80 minutes in all",
-      "that is not a hang",
+      "for hours while others are ahead",
+      "how many are ahead: that is not a hang, so neither stop it nor start a second one",
     ]) {
       expect(worker, phrase).toContain(phrase);
     }
-    for (const gone of ["does not require it yet", "a failed proof does not hold the PR", "Until the clerk requires klyro/proof"]) {
+    for (const gone of ["does not require it yet", "a failed proof does not hold the PR", "Until the clerk requires klyro/proof", "80 minutes"]) {
       expect(worker, gone).not.toContain(gone);
     }
     const gate = worker.slice(worker.indexOf("## 6. Quality gate"));
@@ -3321,7 +3321,7 @@ describe("the proof in the worker playbook", () => {
     expect(ready).not.toContain("both quality gate statuses");
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     const row = manager.split("\n").find((r) => r.startsWith("| `quality-gate-missing` |")) ?? "";
-    for (const phrase of ["klyro/proof", "still running (up to three and a half hours)", "must not edit while it runs"]) expect(row, phrase).toContain(phrase);
+    for (const phrase of ["klyro/proof", "still running or waits for its turn (for hours while other proofs are ahead; it says how many, and that is not a hang)", "must not edit while it runs"]) expect(row, phrase).toContain(phrase);
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
     expect(rules).toContain("the `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario` statuses only it sets");
   });
