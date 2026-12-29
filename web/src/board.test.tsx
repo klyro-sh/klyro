@@ -152,13 +152,13 @@ describe("a card's state", () => {
     ["a prioritized one", "new", { urgent: true }, "Prioritized, Needs a brief"],
   ];
 
-  it("says each in words, and holds nothing else and no link", async () => {
+  it("says each in words, and holds nothing else but its number and no link", async () => {
     await show(view(states.map(([, status, extra], i) => track(100 + i, { [status]: [card(i + 10, extra)] }))));
     // The cards behind a count.
     for (const count of screen.getAllByRole("button", { expanded: false }).filter((b) => b.classList.contains("now-count"))) fireEvent.click(count);
     for (const [i, [name, , , text]] of states.entries()) {
       const button = cardOf(i + 10);
-      expect(button.textContent, name).toBe(`T${i + 10} ${text}`);
+      expect(button.textContent, name).toBe(`T${i + 10} ${text} Issue #${i + 10}`);
       expect(button.getAttribute("aria-pressed")).toBe("false");
       expect(button.querySelector("a, button, .k-badge")).toBeNull();
       expect(button.closest(".now-stage")?.querySelectorAll("a")).toHaveLength(0);
@@ -178,13 +178,101 @@ describe("a card's state", () => {
     const names = [card(2, { title: XSS, problem: XSS, related: [session({ label: XSS })] }), card(3, { heldReason: XSS })];
     await show(view([track(1, { held: names })], [need({ title: XSS })]));
     fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
-    expect(cardOf(2).textContent).toBe(`${XSS} Needs you: ${XSS}`);
+    expect(cardOf(2).textContent).toBe(`${XSS} Needs you: ${XSS} Issue #2`);
     expect(state(3)).toBe(XSS);
     await press(cardOf(2));
     expect(inPanel().getByRole("heading", { name: XSS })).toBeTruthy();
     expect(standing()).toBe(`${XSS}. ${XSS}`);
     expect(inPanel().getByRole("link", { name: `Session ${XSS}` })).toBeTruthy();
     expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+});
+
+describe("a card's numbers", () => {
+  const change = (label: string): RelatedLink => ({ kind: "change", label, href: "https://github.com/o/r/pull/978" });
+  const numbered = (ref: string, related?: readonly RelatedLink[]): TicketCard => ({ ...card(976), ref, ...(related !== undefined ? { related } : {}) });
+  /** The one card of the page. */
+  const only = (): HTMLElement => {
+    const found = [...document.querySelectorAll<HTMLElement>(".now-ticket")];
+    expect(found).toHaveLength(1);
+    return found[0]!;
+  };
+  /** A browser's own style, which happy-dom leaves out: a name gets a space around each element that is not inline. now.css keeps the comma inline too. */
+  const inlineSpans = () => {
+    const style = document.createElement("style");
+    style.textContent = "span { display: inline; }";
+    document.head.append(style);
+  };
+  const line = () => only().querySelector(".now-ticket-numbers")?.textContent;
+
+  const places: ReadonlyArray<readonly [string, TicketStatusName, Partial<TicketCard>, string, string | undefined]> = [
+    ["in Building", "working", {}, "Building", undefined],
+    ["behind the blocked count", "ready", { blocked: true }, "Cannot start yet", "1 blocked"],
+    ["behind the done count", "done", {}, "Done", "1 done"],
+  ];
+  describe.each([["wide", false], ["on a phone", true]] as const)("%s", (_, phone) => {
+    it.each(places)("name the issue and the pull request %s", async (_where, status, extra, words, count) => {
+      stubWidth(phone);
+      inlineSpans();
+      await show(view([track(1, { [status]: [{ ...numbered("o/r#976", [change("o/r#978")]), ...extra }] })]));
+      if (count !== undefined) await press(screen.getByRole("button", { name: count }));
+      const button = screen.getByRole("button", { name: `T976 ${words} Issue #976, PR #978` });
+      expect(button).toBe(only());
+      expect(button.title).toBe("o/r#976");
+      expect(within(button).getByText("Issue #976")).toBeTruthy();
+      expect(within(button).getByText("PR #978")).toBeTruthy();
+      expect(within(button).getByText(",").className).toBe("sr-only");
+      const icons = [...button.querySelectorAll("svg")];
+      expect(icons.map((i) => i.getAttribute("aria-hidden"))).toEqual(["true", "true"]);
+      expect(icons[0]!.innerHTML).not.toBe(icons[1]!.innerHTML);
+    });
+  });
+
+  it("name only the issue, without a comma, where Klyro knows no pull request", async () => {
+    await show(view([track(1, { working: [numbered("o/r#976", [{ kind: "change", label: "PR", missing: "no PR yet" }])] })]));
+    expect(screen.getByRole("button", { name: "T976 Building Issue #976" })).toBe(only());
+    expect(only().textContent).not.toMatch(/PR|,/);
+    expect(only().querySelectorAll("svg")).toHaveLength(1);
+  });
+
+  it.each([
+    ["o/site#12", "o/site#13", "Issue site#12, PR #13"],
+    ["o/site#12", "O/Site#13", "Issue site#12, PR #13"],
+    ["o/site#12", "o/other#13", "Issue site#12, PR other#13"],
+    ["O/R#976", undefined, "Issue #976"],
+    ["linear:acme:o/r:APP-123", "o/r#978", "Issue APP-123, PR #978"],
+    ["linear:acme:o/r:APP-123", "o/other#13", "Issue APP-123, PR other#13"],
+    ["linear:acme:o/other:APP-123", undefined, "Issue APP-123"],
+  ])("of %s with %s are %s", async (ref, pull, text) => {
+    await show(view([track(1, { working: [numbered(ref, pull === undefined ? undefined : [change(pull)])] })]));
+    expect(line()).toBe(text);
+  });
+
+  it.each([XSS, "", "PR", "o/r", "o/r#0", " o/r#978", "https://github.com/o/r/issues/978"])("leave out a pull request whose label is %j", async (label) => {
+    await show(view([track(1, { working: [numbered("o/r#976", [change(label)])] })]));
+    expect(only().textContent).toBe("T976 Building Issue #976");
+    expect(only().querySelector("img")).toBeNull();
+  });
+
+  it("are not there for a ref that does not parse, and the other cards stay as they are", async () => {
+    await show(view([track(1, { working: [numbered("nonsense", [change("o/r#978")]), card(3)] })]));
+    const [odd, other] = [...document.querySelectorAll<HTMLElement>(".now-ticket")];
+    expect(odd!.textContent).toBe("T976 Building");
+    expect(odd!.querySelector("svg")).toBeNull();
+    expect(other!.textContent).toBe("T3 Building Issue #3");
+  });
+
+  it("name the issue's repository on a track whose ref does not parse", async () => {
+    await show(view([track(1, { working: [numbered("o/r#976", [change("o/r#978")])] }, { ref: "nonsense" }), track(5, { ready: [card(3)] })]));
+    expect([...document.querySelectorAll(".now-ticket")].map((c) => c.textContent)).toEqual(["T976 Building Issue r#976, PR #978", "T3 Ready Issue #3"]);
+  });
+
+  it("are a part of the button: a press on them opens the ticket, and they are no links", async () => {
+    await show(view([track(1, { working: [numbered("o/r#976", [change("o/r#978")])] })]));
+    expect(only().querySelector("a, button")).toBeNull();
+    await act(async () => void fireEvent.click(within(only()).getByText("PR #978")));
+    expect(here()).toBe("/board?ticket=o%2Fr%23976");
+    expect(panel()).not.toBeNull();
   });
 });
 
@@ -1194,7 +1282,7 @@ describe("on a phone", () => {
       routes["GET /api/tracks/names"] = { names: [{ ref: "o/r#1", name: XSS, set: true }] };
       await show(view([track(1, { ready: [card(2, { title: XSS })] }, { title: XSS, error: XSS }), track(5, {})]));
       await isNamed(XSS);
-      expect(cardOf(2).textContent).toBe(`${XSS} Ready, ${XSS}`);
+      expect(cardOf(2).textContent).toBe(`${XSS} Ready, ${XSS} Issue #2`);
       expect(unread()).toEqual([`${XSS}: Could not read this track: ${XSS}`]);
       await pick("o/r#1");
       expect(h2s()).toContain(`Options for ${XSS}`);

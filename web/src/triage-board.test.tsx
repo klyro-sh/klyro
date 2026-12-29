@@ -65,6 +65,7 @@ async function answer(now: NowView): Promise<void> {
 const part = (phone: boolean) => screen.queryByRole(phone ? "region" : "article", { name: /^Triage/ });
 const links = (phone: boolean) => within(part(phone)!).getAllByRole<HTMLAnchorElement>("link");
 const state = (link: HTMLElement) => link.querySelector(".now-ticket-state")?.textContent;
+const numbers = (link: HTMLElement) => link.querySelector(".now-ticket-numbers")?.textContent;
 const follows = (before: Element, after: Element) => (before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 describe.each([["wide", false], ["on a phone", true]] as const)("the triage's pull requests, %s", (_, phone) => {
@@ -96,6 +97,21 @@ describe.each([["wide", false], ["on a phone", true]] as const)("the triage's pu
       ...["Not checked yet", "Needs you: Checks failed", "Needs you: Draft", "Needs you: Not checked yet"],
     ]);
     expect(links(phone).at(-1)?.querySelector(".now-ticket-title")?.textContent).toBe("o/k#23");
+  });
+
+  it("show their numbers, and the repository's name once there are two", async () => {
+    const other = (ref: string, n: number): TriagePull => ({ ...pull(n), ref });
+    await show(view([track(1)], { pulls: [pull(7), other("O/K#8", 8), { ref: "o/k#23", url: "https://github.com/o/k/pull/23" }] }));
+    expect(links(phone).map(numbers)).toEqual(["PR #7", "PR #8", "PR #23"]);
+    expect(links(phone).map((a) => a.textContent)).toEqual(["Fix 7 Ready to merge PR #7", "Fix 8 Ready to merge PR #8", "o/k#23 Not checked yet PR #23"]);
+    expect(links(phone).map((a) => [...a.querySelectorAll("svg")].map((i) => i.getAttribute("aria-hidden")))).toEqual([["true"], ["true"], ["true"]]);
+    await answer(view([track(1)], { pulls: [pull(7), other("o/other#9", 9)] }));
+    await waitFor(() => expect(links(phone).map(numbers)).toEqual(["PR k#7", "PR other#9"]));
+  });
+
+  it("show without a number when a ref does not parse, which names no repository on the others", async () => {
+    await show(view([track(1)], { pulls: [{ ...pull(7), ref: "nonsense" }, pull(8)] }));
+    expect(links(phone).map((a) => a.textContent)).toEqual(["Fix 7 Ready to merge", "Fix 8 Ready to merge PR #8"]);
   });
 
   it("are not there, heading and line included, without the field", async () => {
