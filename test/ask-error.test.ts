@@ -1,10 +1,13 @@
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Runner, RunResult } from "../src/exec.js";
 import { exitError } from "../src/runtimes/ask-error.js";
 import { claudeCodeRuntime } from "../src/runtimes/claude-code/index.js";
 import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
+import { runOnLocalModel } from "../src/runtimes/codex/local-model.js";
 import { tempDir } from "./helpers.js";
 
 // A worker's sandbox refuses /tmp, so a helper's check uses another temp folder here.
@@ -80,6 +83,19 @@ describe("no environment value in the error of", () => {
 
   it("a Codex ask", async () => {
     expect(await (await codex()).ask(cli({ stderr: SAID }), input)).toEqual({ ok: false, error: `codex ${EXPECTED}` });
+  });
+
+  it("a Codex ask, or a run on a local model, that cannot make its folder", async () => {
+    const stateDir = await tempDir();
+    await writeFile(join(stateDir, "run"), "");
+    const own = { ...env, KLYRO_STATE_DIR: stateDir };
+    const never: Runner = async () => expect.fail("Codex must not start");
+    const error = "codex was not started: Klyro could not make a folder of its own in its state folder: [value of KLYRO_STATE_DIR]/run is not a folder";
+    expect(await codexRuntime("cx", { command: "codex" }, { stateDir }).ask(never, { ...input, env: own })).toEqual({ ok: false, error });
+
+    const request = (async () => Response.json({ data: [{ id: "m" }] })) as typeof fetch;
+    const local = { baseUrl: "http://127.0.0.1:11434/v1", model: "m", contextTokens: 65_536 };
+    expect(await runOnLocalModel(local, { request, stateDir }, { command: "codex", model: null, env: own, timeoutMs: 2000 }, () => never("codex", []))).toEqual({ error });
   });
 
   it("a Codex helper run", async () => {

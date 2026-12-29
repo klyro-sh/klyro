@@ -4,7 +4,7 @@ import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import type { SessionRole } from "../choices.js";
-import { exitError } from "../ask-error.js";
+import { exitError, startError } from "../ask-error.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, AskSpend, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexLaunchOptions, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
@@ -202,8 +202,6 @@ function execArgs(local: LocalModel | undefined, options: { readonly flags?: rea
   ];
 }
 
-const notStarted = (command: string, error: unknown) => `${command} was not started: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
-
 /** One fresh Codex run with nothing to read or run and no saved session, in an empty folder, answering one prompt. */
 async function codexAsk(command: string, run: Runner, input: AskInput, stateDir: string, local: LocalModel | undefined): Promise<AskResult> {
   let profile: string[];
@@ -211,7 +209,7 @@ async function codexAsk(command: string, run: Runner, input: AskInput, stateDir:
     profile = readOnlyArgs(askProfile(input.env));
   } catch (error) {
     // Without the profile that denies the credentials, Codex is not started.
-    return { ok: false, error: notStarted(command, error) };
+    return { ok: false, error: startError(command, error, input.env) };
   }
   const ask = async (cwd: string): Promise<AskResult> => {
     const args = execArgs(local, { profile, off: OFF_FEATURES, settings: OFF_SETTINGS, model: input.model });
@@ -229,7 +227,7 @@ async function codexAsk(command: string, run: Runner, input: AskInput, stateDir:
   try {
     return await withRunFolder(stateDir, "codex-ask", ask);
   } catch (error) {
-    if (error instanceof RunFolderError) return { ok: false, error: notStarted(command, error) };
+    if (error instanceof RunFolderError) return { ok: false, error: startError(command, error, input.env) };
     throw error;
   }
 }
@@ -311,7 +309,7 @@ async function codexRunHelper(run: Runner, input: HelperInput, stateDir: string,
   try {
     profile = helperProfile(env);
   } catch (error) {
-    return { ok: false, error: notStarted(command, error) };
+    return { ok: false, error: startError(command, error, input.env) };
   }
   const holds = await helperProfileHolds(command, run, profile, { path: env.PATH, stateDir, signal });
   if (signal.aborted) return { ok: false, error: `${command} was stopped` };

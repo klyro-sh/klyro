@@ -13,6 +13,7 @@ import type { RunResult } from "../../exec.js";
 import { resolvePaths } from "../../paths.js";
 import { isLocalAddress, LOCAL_MODEL } from "../../patterns.js";
 import { RunFolderError, withRunFolder } from "../../run-folder.js";
+import { startError } from "../ask-error.js";
 import { modelListProblem, READINESS_TIMEOUT_MS } from "../local-server.js";
 import type { ProbeRun, RuntimeProbe } from "../types.js";
 import { codexVersion, MIN_CODEX_LOCAL_MODEL_VERSION } from "./cli.js";
@@ -133,7 +134,7 @@ export async function runOnLocalModel(
   try {
     return await runFolder(stateDir, "codex-local", runIn);
   } catch (error) {
-    if (error instanceof RunFolderError) return notStarted(error.message);
+    if (error instanceof RunFolderError) return { error: startError(command, error, env) };
     throw error;
   }
 }

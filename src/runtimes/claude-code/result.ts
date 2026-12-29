@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AskSpend } from "../types.js";
 
-/** Reads what `claude -p --output-format json` prints. */
+// Reads what `claude -p --output-format json` prints.
 
 const printedResult = z.object({ subtype: z.unknown().optional(), is_error: z.unknown().optional(), result: z.unknown().optional(), modelUsage: z.unknown().optional() });
 

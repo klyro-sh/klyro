@@ -1,12 +1,12 @@
 import { LINE_END, safeText } from "../text.js";
 
-/** The error of an ask or a helper run that failed (`AgentRuntime.ask`, `runHelper`): one cleaned line, never an environment value. */
+// The error of an ask or a helper run that failed (`AgentRuntime.ask`, `runHelper`): one cleaned line, never an environment value.
 
 const MAX_ERROR = 500;
 /** A shorter value stays: replacing it would garble ordinary words. */
 const MIN_VALUE = 8;
 
-type AskEnv = Readonly<Record<string, string>>;
+type AskEnv = Readonly<Record<string, string | undefined>>;
 
 /** A stretch of the text that holds environment values, with the name of the longest one. */
 interface Held {
@@ -19,7 +19,7 @@ interface Held {
 /** Each text to look for with the variable it is from: every value, and every line of one with line breaks. */
 function needles(env: AskEnv): ReadonlyMap<string, string> {
   const found = new Map<string, string>();
-  for (const [name, value] of Object.entries(env)) {
+  for (const [name, value = ""] of Object.entries(env)) {
     for (const text of [value, ...value.split(LINE_END)]) if (text.length >= MIN_VALUE && !found.has(text)) found.set(text, name);
   }
   return found;
@@ -62,4 +62,5 @@ function errorLine(start: string, text: string, env: AskEnv): string {
 export const exitError = (command: string, code: number, text: string, env: AskEnv): string => errorLine(`${command} exited ${code}`, text, env);
 
 /** Why `command` was not started. */
-export const startError = (command: string, error: Error, env: AskEnv): string => errorLine(`${command} was not started`, error.message, env);
+export const startError = (command: string, error: unknown, env: AskEnv): string =>
+  errorLine(`${command} was not started`, error instanceof Error ? error.message : String(error), env);
