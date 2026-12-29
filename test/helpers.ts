@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect } from "vitest";
+import { afterEach, expect, vi } from "vitest";
 import type { Clock } from "../src/clock.js";
 import type { Runner, RunResult } from "../src/exec.js";
 import { resolvePaths, type KlyroPaths } from "../src/paths.js";
@@ -110,4 +111,16 @@ export async function rejectionWithin(work: Promise<unknown>, ms: number): Promi
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The process number a program wrote into a file; throws while there is none. */
+export function pidIn(file: string): number {
+  const pid = Number(readFileSync(file, "utf8"));
+  if (!Number.isInteger(pid) || pid < 1) throw new Error(`${file} holds no process number`);
+  return pid;
+}
+
+/** Waits until no process has this number. One that was killed keeps it until the system has reaped it. */
+export async function goneSoon(pid: number): Promise<void> {
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })), { timeout: 10_000 });
 }

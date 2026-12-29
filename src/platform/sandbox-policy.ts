@@ -19,8 +19,9 @@ import { KLYRO_ROOT, nodeLibraries } from "./sandbox-own-programs.js";
  * On Linux `execute` does not limit what starts, since bubblewrap has no rule
  * for that. The program can start anything in the system folders and any file
  * in a `read` or `write` folder, also one it wrote, and Klyro's Node when
- * `service` is set. All of it stays in the same sandbox for files and
- * network. The program can also listen on any port of its own empty network,
+ * `service` is set. In a run with a server Klyro's Node can start on both
+ * systems, by either program, whatever `execute` names. All of it stays in
+ * the same sandbox for files and network. The program can also listen on any port of its own empty network,
  * which nobody outside reaches, and reach a Unix socket that lies in a `read`
  * or `write` folder.
  */
@@ -49,7 +50,7 @@ export interface SandboxedCall {
   /** Inside a folder of `read` or `write`. */
   readonly cwd: string;
   /**
-   * All the program gets, but for `PWD`, which `bwrap` sets on Linux. The sandbox's own program starts with it too,
+   * All the program gets, but for `PWD`, which `bwrap` sets on Linux, and `__CF_USER_TEXT_ENCODING`, which macOS adds in a run with a server. The sandbox's own program starts with it too,
    * so a name for the loader is refused: `LD_…` on Linux, and `DYLD_…` on macOS, which the system would drop.
    */
   readonly env: Readonly<Record<string, string>>;
@@ -61,8 +62,26 @@ export interface SandboxedCall {
   readonly maxOutputBytes?: number;
 }
 
+/** The server of `runSandboxedWithServer`. It gets the call's `cwd` and `env` and an empty standard input, and nothing it prints reaches the caller. */
+export interface SandboxedServer {
+  /** One of the policy's `execute`. */
+  readonly program: string;
+  /** Shown in the process list, so never a secret. */
+  readonly args: readonly string[];
+  /**
+   * A whole line the server prints to its standard output once it answers: 1 to 1,024 characters, no line break.
+   * Shown in the process list, so never a secret.
+   */
+  readonly readyLine: string;
+  /** How long that may take: a whole number from 1 to 60,000, 20 seconds without it. The call's `timeoutMs` runs at the same time. */
+  readonly readyMs?: number;
+}
+
 export interface SandboxedRun {
-  /** The program's own; 128 plus the number for a signal, 124 at the time limit, 1 on an abort or too much output, 127 when the sandbox's own program is missing. */
+  /**
+   * The program's own; 128 plus the number for a signal, 124 at the time limit, 1 on an abort or too much output, 127 when the sandbox's own program is missing.
+   * With a server also 126 when that failed, and 127 when the program did not start.
+   */
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
@@ -109,6 +128,24 @@ export interface Checked {
   readonly ownPort: number | undefined;
   readonly program: string;
   readonly cwd: string;
+}
+
+const DEFAULT_READY_MS = 20_000;
+const MAX_READY_MS = 60_000;
+const MAX_READY_LINE = 1_024;
+
+/** The checks of a server, with the policy as `checked` gave it: its program by its real path, and `readyMs` filled in. */
+export async function checkedServer(server: SandboxedServer, call: SandboxedCall, policy: Checked): Promise<Pick<Required<SandboxedServer>, "program" | "readyLine" | "readyMs">> {
+  const { readyLine, readyMs = DEFAULT_READY_MS } = server;
+  if (readyLine.length < 1 || readyLine.length > MAX_READY_LINE || /[\n\r]/.test(readyLine)) {
+    throw new Error(`The sandbox's readyLine is not one line of 1 to ${MAX_READY_LINE} characters`);
+  }
+  if (!Number.isInteger(readyMs) || readyMs < 1 || readyMs > MAX_READY_MS) throw new Error(`The sandbox's readyMs is not a whole number from 1 to ${MAX_READY_MS}`);
+  // As JSON a NUL would get past Klyro's own start of the sandbox, which refuses one.
+  if ([...server.args, ...call.args].some((arg) => arg.includes("\0"))) throw new Error("An argument of the sandbox's server or program holds a NUL");
+  const program = isAbsolute(server.program) ? await realpath(server.program).catch(() => undefined) : undefined;
+  if (program === undefined || !policy.execute.includes(program)) throw new Error(`The sandbox's server program ${safeText(server.program)} is not in execute`);
+  return { program, readyLine, readyMs };
 }
 
 export async function checked(policy: SandboxPolicy, call: SandboxedCall, deps: SandboxDeps): Promise<Checked> {
