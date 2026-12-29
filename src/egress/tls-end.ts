@@ -124,6 +124,129 @@ function codeOf(error: unknown): string {
   return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? ` (${code})` : "";
 }
 
+/** One request on its way through the instance, from its head to the end of its answer. */
+interface Exchange {
+  readonly request: IncomingMessage;
+  /** The connection to the host, once there is one. */
+  target: TLSSocket | undefined;
+  /** The host's answer, once its head is here. */
+  reply: IncomingMessage | undefined;
+  /** The values that went out, once the head did. */
+  used: Pass["swaps"];
+  /** The status the host answered with, or that it did not. */
+  status: SecretUse["status"];
+  /** Set once the request is over, whichever way it ended. Nothing that still arrives for it counts. */
+  settled: boolean;
+}
+
+/** What the helpers of an exchange need of the client's connection. */
+interface Ending {
+  /** Answers by itself, or cuts the connection when a part of the host's answer went out. */
+  breakOff(status: number, text: string): void;
+  report(error: unknown): void;
+}
+
+/**
+ * Whether nothing that happens to the host's connection changes the outcome any more: the request is over, or the
+ * host's whole answer is here, also when the client has yet to read it.
+ */
+const decided = (exchange: Exchange): boolean => exchange.settled || exchange.reply?.complete === true;
+
+/** Opens the connection to the host, and gives it only once its certificate is verified. */
+function dial(instance: TlsEndInstance, secure: TLSSocket, host: string, port: number, addresses: readonly Address[]): Promise<TLSSocket> {
+  const { failure, report, hostAuthorities } = instance;
+  return instance.step(secure, instance.limits.dialMs, `Klyro's egress proxy could not connect to ${host} in time.`, (signal) =>
+    new Promise((opened, reject) => {
+      const target = instance.track(
+        connect({
+          host,
+          port,
+          servername: host,
+          lookup: fixedLookup(addresses),
+          // Said here, so that neither NODE_TLS_REJECT_UNAUTHORIZED nor another default of the process turns the check off.
+          rejectUnauthorized: true,
+          minVersion: "TLSv1.2",
+          ALPNProtocols: ["http/1.1"],
+          ...(hostAuthorities === undefined ? {} : { ca: [...hostAuthorities] }),
+        }),
+      );
+      const failed = (error?: unknown): void => reject(failure(`Klyro's egress proxy could not open a verified connection to ${host}${codeOf(error)}.`, 502));
+      signal.addEventListener("abort", () => target.destroy());
+      target.once("secureConnect", () => {
+        if (target.authorized) return opened(target);
+        target.destroy();
+        failed();
+      });
+      target.once("error", (error) => {
+        if (!signal.aborted) report(error);
+        failed(error);
+      });
+      target.once("close", () => failed());
+    }),
+  );
+}
+
+/** Sends the head of a request to the host, and passes the host's answer on as it comes. */
+function sendHead(exchange: Exchange, target: TLSSocket, response: ServerResponse, pass: Pass, headers: readonly string[], host: string, ending: Ending): ClientRequest {
+  const out = new HostRequest({
+    createConnection: () => target,
+    method: exchange.request.method!,
+    path: pass.target,
+    headers: [...headers, "Connection", "close", ...framingHeaders(pass.framed)],
+    insecureHTTPParser: false,
+  });
+  // By default Node drops the headers after the 1,000th without a word.
+  out.maxHeadersCount = 0;
+
+  const hostFailed = (error?: unknown): void => {
+    if (decided(exchange)) return;
+    if (error !== undefined) ending.report(error);
+    ending.breakOff(502, `Klyro's egress proxy got no whole answer from ${host}${codeOf(error)}.`);
+  };
+  out.on("error", hostFailed);
+  out.once("close", () => hostFailed());
+  out.once("response", (reply) => {
+    exchange.reply = reply;
+    reply.on("error", hostFailed);
+    reply.once("close", () => hostFailed());
+    if (exchange.settled) return;
+    exchange.status = reply.statusCode!;
+    try {
+      response.sendDate = false;
+      response.writeHead(exchange.status, reply.statusMessage, answerHeaders(reply.rawHeaders));
+      // Now, not with the first bytes of the body, which may take long.
+      response.write(NOTHING);
+      reply.pipe(response);
+    } catch (error) {
+      hostFailed(error);
+    }
+  });
+
+  out.write(NOTHING);
+  return out;
+}
+
+/** Sends the body on as it comes, but for a placeholder: `refused` gets its secret before the whole of it went out. */
+function sendBody(exchange: Exchange, out: ClientRequest, scanner: BodyScanner, refused: (secret: string) => void): void {
+  const { request } = exchange;
+  /** False when the host takes no more for now. */
+  const pass = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
+    if (decided(exchange)) return true;
+    if (found === undefined) return bytes.length === 0 || out.write(bytes);
+    refused(found);
+    return true;
+  };
+  request.on("data", (chunk: Buffer) => {
+    if (pass(scanner.push(chunk))) return;
+    request.pause();
+    out.once("drain", () => request.resume());
+  });
+  request.once("end", () => {
+    pass(scanner.end());
+    if (!decided(exchange)) out.end();
+  });
+}
+
 /**
  * The TLS server for one CONNECT to `host`, as `hostKey` gives it. It never
  * listens: proxy-chain hands it the client's connection once it answered 200.
@@ -171,6 +294,12 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
     client.once("close", after(DISCARD_MS, () => client.destroy()));
   };
 
+  /** Ends a request that is under way: with an answer of its own, unless a part of the host's may be on its way to the client already. */
+  const breakOff = (secure: TLSSocket, status: number, text: string): void => {
+    if (current?.response?.headersSent) cut();
+    else answer(secure, status, text);
+  };
+
   const misused = (secret: string, place: SecretMisuse["place"]): void => tell(() => secrets.onMisuse?.({ secret, host, place }));
 
   /** Asks the owner of the secrets, whose errors are not for the client. */
@@ -183,37 +312,6 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
         throw failure(`Klyro's egress proxy could not get the secrets for ${host}.`, 502);
       }
     });
-
-  const dial = (secure: TLSSocket, addresses: readonly Address[]): Promise<TLSSocket> =>
-    step(secure, limits.dialMs, `Klyro's egress proxy could not connect to ${host} in time.`, (signal) =>
-      new Promise((opened, reject) => {
-        const target = instance.track(
-          connect({
-            host,
-            port,
-            servername: host,
-            lookup: fixedLookup(addresses),
-            // Said here, so that neither NODE_TLS_REJECT_UNAUTHORIZED nor another default of the process turns the check off.
-            rejectUnauthorized: true,
-            minVersion: "TLSv1.2",
-            ALPNProtocols: ["http/1.1"],
-            ...(instance.hostAuthorities === undefined ? {} : { ca: [...instance.hostAuthorities] }),
-          }),
-        );
-        const failed = (error?: unknown): void => reject(failure(`Klyro's egress proxy could not open a verified connection to ${host}${codeOf(error)}.`, 502));
-        signal.addEventListener("abort", () => target.destroy());
-        target.once("secureConnect", () => {
-          if (target.authorized) return opened(target);
-          target.destroy();
-          failed();
-        });
-        target.once("error", (error) => {
-          if (!signal.aborted) report(error);
-          failed(error);
-        });
-        target.once("close", () => failed());
-      }),
-    );
 
   /** The request with the values in, or a failure that names none of them. */
   const headersFor = async (secure: TLSSocket, pass: Pass): Promise<readonly string[]> => {
@@ -229,19 +327,16 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
 
   /** Takes one request through the rules and to the host. `response` is undefined for a CONNECT, which the rules refuse. */
   const serve = async (secure: TLSSocket, request: IncomingMessage, response: ServerResponse | undefined, expectsContinue: boolean): Promise<void> => {
-    let target: TLSSocket | undefined;
-    let used: Pass["swaps"] = [];
-    let status: SecretUse["status"] = "failed";
-    let settled = false;
+    const exchange: Exchange = { request, target: undefined, reply: undefined, used: [], status: "failed", settled: false };
     const settle = (): void => {
-      if (settled) return;
-      settled = true;
+      if (exchange.settled) return;
+      exchange.settled = true;
       current = undefined;
-      target?.destroy();
+      exchange.target?.destroy();
       // What is left of the body goes nowhere, and must not hold up the connection.
       request.resume();
       const [path] = request.url!.split("?", 1);
-      for (const { secret } of used) tell(() => secrets.onUse?.({ secret, host, method: request.method!, path: path!, status }));
+      for (const { secret } of exchange.used) tell(() => secrets.onUse?.({ secret, host, method: request.method!, path: path!, status: exchange.status }));
     };
     current = { settle, response };
     response?.once("close", () => {
@@ -260,79 +355,26 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
 
     const addresses = await instance.addressesOf(secure, host, port);
     const headers = await headersFor(secure, verdict);
-    target = await dial(secure, addresses);
-    if (settled || target.destroyed) {
+    const target = await dial(instance, secure, host, port, addresses);
+    exchange.target = target;
+    if (exchange.settled || target.destroyed) {
       target.destroy();
       throw failure(`Klyro's egress proxy lost its connection to ${host}.`, 502);
     }
 
-    const connection = target;
-    const out = new HostRequest({
-      createConnection: () => connection,
-      method: request.method!,
-      path: verdict.target,
-      headers: [...headers, "Connection", "close", ...framingHeaders(verdict.framed)],
-      insecureHTTPParser: false,
-    });
-    // By default Node drops the headers after the 1,000th without a word.
-    out.maxHeadersCount = 0;
-
-    let reply: IncomingMessage | undefined;
-    /** Whether the host's whole answer is here, also when the client has yet to read it. What happens to the host's connection after that changes nothing. */
-    const answered = (): boolean => reply?.complete === true;
-    const hostFailed = (error?: unknown): void => {
-      if (settled || answered()) return;
-      if (error !== undefined) report(error);
-      if (response.headersSent) cut();
-      else answer(secure, 502, `Klyro's egress proxy got no whole answer from ${host}${codeOf(error)}.`);
-    };
-    out.on("error", hostFailed);
-    out.once("close", () => hostFailed());
-    out.once("response", (incoming) => {
-      reply = incoming;
-      reply.on("error", hostFailed);
-      reply.once("close", () => hostFailed());
-      if (settled) return;
-      status = reply.statusCode!;
-      try {
-        response.sendDate = false;
-        response.writeHead(status, reply.statusMessage, answerHeaders(reply.rawHeaders));
-        // Now, not with the first bytes of the body, which may take long.
-        response.write(NOTHING);
-        reply.pipe(response);
-      } catch (error) {
-        hostFailed(error);
-      }
-    });
-
-    out.write(NOTHING);
-    used = verdict.swaps;
+    const ending: Ending = { breakOff: (status, text) => breakOff(secure, status, text), report };
+    const out = sendHead(exchange, target, response, verdict, headers, host, ending);
+    exchange.used = verdict.swaps;
     if (verdict.framed.kind === "none") {
       out.end();
       request.resume();
       return;
     }
-
     if (expectsContinue) response.writeContinue();
-    const scanner = new BodyScanner(names);
-    /** Sends on what may go on. False when the host takes no more for now. */
-    const pass = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
-      if (settled || answered()) return true;
-      if (found === undefined) return bytes.length === 0 || out.write(bytes);
-      misused(found, "body");
-      connection.destroy();
-      if (response.headersSent) cut();
-      else answer(secure, 403, `Klyro's egress proxy refused this request (placeholder): the secret ${found} may not stand in a body.`);
-      return true;
-    };
-    request.on("data", (chunk: Buffer) => {
-      if (pass(scanner.push(chunk))) return;
-      request.pause();
-      out.once("drain", () => request.resume());
-    });
-    request.once("end", () => {
-      pass(scanner.end());
-      if (!settled && !answered()) out.end();
+    sendBody(exchange, out, new BodyScanner(names), (secret) => {
+      misused(secret, "body");
+      target.destroy();
+      ending.breakOff(403, `Klyro's egress proxy refused this request (placeholder): the secret ${secret} may not stand in a body.`);
     });
   };
 
@@ -366,9 +408,7 @@ export function endTls(instance: TlsEndInstance, client: Socket, host: string, p
     http.on("clientError", (error) => {
       if (over) return;
       report(error);
-      // An answer of the host's may be on its way to the client already.
-      if (current?.response?.headersSent) cut();
-      else answer(secure, 400, "Klyro's egress proxy could not read this request: it is not valid HTTP/1.1.");
+      breakOff(secure, 400, "Klyro's egress proxy could not read this request: it is not valid HTTP/1.1.");
     });
     http.emit("connection", secure);
     wait(limits.nextRequestMs);

@@ -1,4 +1,6 @@
+import { readdir, readFile } from "node:fs/promises";
 import type { Socket } from "node:net";
+import { join, relative } from "node:path";
 import { type Duplex, duplexPair } from "node:stream";
 import * as tls from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -129,4 +131,12 @@ describe("a request inside the TLS that the proxy ends", () => {
     expect(received).toBe("");
     expect(addressesOf).not.toHaveBeenCalled();
   });
+});
+
+it("is given other authorities for a host's certificate by no code but the tests", async () => {
+  const src = join(import.meta.dirname, "..", "src");
+  const files = (await readdir(src, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name)).map((entry) => join(entry.parentPath, entry.name));
+  const naming = await Promise.all(files.map(async (file) => ((await readFile(file, "utf8")).includes("hostAuthorities") ? [relative(src, file)] : [])));
+  // The option itself, and its one use. serve.ts, which starts the instances of sessions, must never be here.
+  expect(naming.flat().sort()).toEqual([join("egress", "proxy.ts"), join("egress", "tls-end.ts")]);
 });
