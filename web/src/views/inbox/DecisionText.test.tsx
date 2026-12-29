@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DecisionLine, DecisionText, DecisionTexts } from "./DecisionText";
 
@@ -72,6 +72,36 @@ describe("a command", () => {
     expect(named()).toEqual([["b", "Copy command 1"], ["c", "Copy command 2"], ["a", "Copy command 3"]]);
     rerender(view("`c`"));
     expect(named()).toEqual([["c", "Copy command"]]);
+  });
+
+  it("is numbered again when a part with a state of its own shows or hides a text", () => {
+    clipboard();
+    function Fold() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div onClick={() => setOpen(!open)} data-testid="fold">
+          {open && <DecisionText text="`b`" />}
+        </div>
+      );
+    }
+    function Folding() {
+      const root = useRef<HTMLDivElement>(null);
+      return (
+        <DecisionTexts within={root}>
+          <div ref={root}>
+            <DecisionText text="`a`" />
+            <Fold />
+            <DecisionText text="`c`" />
+          </div>
+        </DecisionTexts>
+      );
+    }
+    render(<Folding />);
+    expect(buttons()).toEqual(["Copy command 1", "Copy command 2"]);
+    fireEvent.click(screen.getByTestId("fold"));
+    expect(buttons()).toEqual(["Copy command 1", "Copy command 2", "Copy command 3"]);
+    fireEvent.click(screen.getByTestId("fold"));
+    expect(buttons()).toEqual(["Copy command 1", "Copy command 2"]);
   });
 
   it("says when the browser refused, until another one is pressed", async () => {

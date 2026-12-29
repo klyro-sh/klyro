@@ -1,22 +1,31 @@
-import { createContext, Fragment, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useMemo, useState } from "react";
+import { createContext, Fragment, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useMemo, useReducer, useState } from "react";
 import { type Command, type InlinePart, isCopyable, type List, type Paragraph, readBlocks, readInline, type TextBlock } from "../../../../src/decisions/decision-text";
 import { CopyButton, CopyGroup } from "../../copy-button";
 import { linkTarget } from "../../link-target";
 import { visibleText } from "../../visible-text";
 
-/** The open decision's commands by their ids, in the order of the page. */
-const CommandsContext = createContext<readonly string[]>([]);
+interface Commands {
+  /** The open decision's commands by their ids, in the order of the page. */
+  ids: readonly string[];
+  /** Says that a command came or went. */
+  changed: () => void;
+}
+
+const CommandsContext = createContext<Commands>({ ids: [], changed: () => {} });
 
 /** Holds the open decision's texts, all inside the element `within`, and numbers their commands as they stand there. */
 export function DecisionTexts({ within, children }: { within: RefObject<HTMLElement | null>; children: ReactNode }) {
   const [ids, setIds] = useState<readonly string[]>([]);
-  // After every render, and before the browser paints: the page's own order is the only one there is.
+  const [, changed] = useReducer((n: number) => n + 1, 0);
+  const commands = useMemo(() => ({ ids, changed }), [ids]);
+  // After every render, and before the browser paints: the page's own order is the only one there is. A command that comes
+  // or goes asks for a render, since a part of the page with a state of its own can show or hide one without this.
   useLayoutEffect(() => {
     const now = [...(within.current?.querySelectorAll<HTMLElement>("[data-command]") ?? [])].flatMap((el) => el.dataset.command ?? []);
     if (now.length !== ids.length || now.some((id, i) => id !== ids[i])) setIds(now);
   });
   return (
-    <CommandsContext value={ids}>
+    <CommandsContext value={commands}>
       <CopyGroup>{children}</CopyGroup>
     </CommandsContext>
   );
@@ -90,7 +99,11 @@ function ListBlock({ block }: { block: List }) {
 
 function CommandBlock({ block: { command } }: { block: Command }) {
   const id = useId();
-  const ids = useContext(CommandsContext);
+  const { ids, changed } = useContext(CommandsContext);
+  useLayoutEffect(() => {
+    changed();
+    return changed;
+  }, [changed]);
   return (
     <div className="inbox-command" data-command={id}>
       <code>{visibleText(command)}</code>
