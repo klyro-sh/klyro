@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AutoUpdateDeps, autoUpdateTick } from "../src/autoupdate.js";
 import { checkForUpdates } from "../src/commands/extras.js";
+import { type ContextDeps, updatesService } from "../src/context.js";
 import { runProcess, type Runner } from "../src/exec.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { runUpdate, UpdateError } from "../src/update.js";
@@ -10,8 +11,8 @@ import { SIGNERS_FILE } from "../src/release.js";
 import { recordFetch, surveyClone } from "../src/update-survey.js";
 import { updateDir, UpdatesService } from "../src/updates.js";
 import type { UpdateChannel } from "../src/web/shared.js";
-import { answering, channelPaths, doctorLine, fakeBuild, git, installed, offline, releaseWorld, type ReleaseWorld, type Repos } from "./release-world.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { answering, channelPaths, doctorLine, fakeBuild, git, installed, offline, releaseWorld, type ReleaseWorld, type Repos, updateCli } from "./release-world.js";
+import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 /** Each of these asks every reader, and each reader verifies the signatures again. */
 const SLOW = 60_000;
@@ -173,6 +174,22 @@ describe("what every reader says on the channel release", () => {
     const doctor = await r.doctor();
     expect(doctor.detail).toMatch(/the signed release v0\.2\.0 .*; judged by the tags the clone holds: could not fetch release tags/);
     expect(doctor).toMatchObject({ status: "warn", fixes: [UPDATE] });
+  }, SLOW);
+
+  it("is what the updates service and the daily fetch say with no config file, as klyro update does", async () => {
+    const { remote, root } = await w.make();
+    const deps: ContextDeps = { env: {}, paths: await tempPaths(), run: runProcess, root };
+    const sentence = `no signed release newer than ${w.commits.mid.slice(0, 7)}`;
+    const none = await updatesService(deps).check();
+    expect(none).toMatchObject({ channel: "release", noRelease: expect.stringContaining(sentence) as string });
+    expect(await checkForUpdates(deps)).toBe(`updates: ${none.noRelease}`);
+    expect((await updateCli(root, deps.paths)).out).toContain(none.noRelease);
+
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    const name = `v0.2.0 (${w.commits.next.slice(0, 7)})`;
+    expect(await updatesService(deps).check()).toMatchObject({ channel: "release", target: { tag: "v0.2.0", commit: w.commits.next } });
+    expect(await checkForUpdates(deps)).toContain(name);
+    expect((await updateCli(root, deps.paths)).out).toContain(`to ${name}`);
   }, SLOW);
 
   it("follows releases in the daily job and doctor when the config cannot be read", async () => {

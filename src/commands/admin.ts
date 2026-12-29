@@ -25,7 +25,7 @@ const USAGE_DAYS = 30;
  * Settings, for `klyro inbox serve`. Each action is the function its
  * `klyro` command runs, so the page and the terminal never drift.
  */
-export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "checks">, passkeys: PasskeyStore): AdminService {
+export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "checks">, passkeys: PasskeyStore, log?: (line: string) => void): AdminService {
   const clock = deps.clock ?? systemClock;
   const config = async () => (await loadConfig(deps.paths.configFile)).config;
   const friction = new FrictionLog({ stateDir: deps.paths.stateDir, clock });
@@ -63,7 +63,7 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     },
     remote: { tailscale: new Tailscale(deps.run), records: serveRecordStore(deps), settings: settingsService(deps), config, clock },
     remoteKeys: remoteKeyStore(deps),
-    identity: identityStore(deps),
+    identity: identityStore(deps, log),
     enrollment: enrollmentStore(deps),
     linearKey: linearKeyService(deps),
     passkeys,
