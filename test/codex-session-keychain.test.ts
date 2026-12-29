@@ -8,7 +8,7 @@ import { type ItemLookup, systemTools } from "../src/platform/keychain-lookup.js
 import { type HeldItem, KEYCHAIN_CLOSED, KEYCHAIN_OPEN, keychainAnswer } from "../src/runtimes/codex/keychain-check.js";
 import { NO_SIGN_IN_TO_TRY, SIGN_IN_CLOSED, SIGN_IN_NOT_PROVED, SIGN_IN_OPEN } from "../src/runtimes/codex/session-keychain.js";
 import { SESSIONS_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
-import { tempDir } from "./helpers.js";
+import { expectOnlyEmptyRun, tempDir } from "./helpers.js";
 
 /** Every program here is scripted: no test starts `security` or looks at a real keychain. */
 
@@ -72,7 +72,7 @@ async function check(scene: Scene = {}) {
     },
     listen: async () => ({ port: 45_678, reach: async () => void (reached.count += 1), connections: () => reached.count, close: async () => undefined }),
   });
-  expect(await readdir(stateDir)).toEqual([]);
+  await expectOnlyEmptyRun(stateDir);
   // Whatever comes out, the row names no path, account or output.
   expect(support.detail).not.toMatch(/[/"]|login\.keychain|klyro-test|acct/);
   // Two programs, each started by itself: no shell.

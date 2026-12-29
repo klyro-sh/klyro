@@ -4,10 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RunFolderError, withRunFolder } from "../src/run-folder.js";
 import { tempDir } from "./helpers.js";
 
-const removal = vi.hoisted(() => ({ fails: false }));
+const removal = vi.hoisted(() => ({ fails: false, calls: [] as unknown[][] }));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
   const rm: typeof fs.rm = async (...args) => {
+    removal.calls.push(args);
     if (removal.fails) throw new Error("the removal failed");
     return fs.rm(...args);
   };
@@ -71,6 +72,12 @@ it.each([false, true])("passes on the error of `use` as it is (the removal fails
   expect(caught).toBe(error);
   expect(caught).not.toBeInstanceOf(RunFolderError);
   expect(await readdir(run)).toHaveLength(fails ? 1 : 0);
+});
+
+it("removes its own folder alone, and tries again while a stopped program still writes there", async () => {
+  removal.calls = [];
+  const dir = await withRunFolder(stateDir, "codex-local", async (made) => made);
+  expect(removal.calls).toEqual([[dir, { recursive: true, force: true, maxRetries: 3 }]]);
 });
 
 it("gives the result of `use` when the removal fails", async () => {

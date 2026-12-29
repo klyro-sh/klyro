@@ -1,6 +1,8 @@
 import { type ReactNode, useId } from "react";
 import type { NowView, TriagePull, TriageStandingName } from "../../../../src/web/shared";
 import { ErrorState } from "../../components";
+import { Numbers } from "./Numbers";
+import { pullNumbers } from "./ticket-state";
 
 export interface TriageProps {
   /** Undefined where the triage has no pull request, and then nothing shows. */
@@ -73,11 +75,12 @@ function About({ triage }: { readonly triage: NonNullable<NowView["triage"]> }) 
 
 function Pulls({ triage }: { readonly triage: NonNullable<NowView["triage"]> }): ReactNode {
   if (triage.error !== undefined) return <ErrorState title="Could not list the pull requests" message={triage.error} />;
-  return triage.pulls.map((pull) => <Pull key={pull.ref} pull={pull} unread={triage.standingError !== undefined} />);
+  const numbers = pullNumbers(triage.pulls);
+  return triage.pulls.map((pull, i) => <Pull key={pull.ref} pull={pull} number={numbers[i]} unread={triage.standingError !== undefined} />);
 }
 
-/** A pull request's card: its title and where it stands, a link to it on GitHub. */
-function Pull({ pull, unread }: { readonly pull: TriagePull; readonly unread: boolean }) {
+/** A pull request's card: its title, where it stands and its number, a link to it on GitHub. */
+function Pull({ pull, number, unread }: { readonly pull: TriagePull; readonly number: string | undefined; readonly unread: boolean }) {
   const needs = pull.needsYou === true;
   return (
     <a className={needs ? "now-ticket now-ticket-needs" : "now-ticket"} href={pull.url} title={pull.ref} target="_blank" rel="noreferrer">
@@ -86,6 +89,7 @@ function Pull({ pull, unread }: { readonly pull: TriagePull; readonly unread: bo
         {needs && "Needs you: "}
         {wordsOf(pull.standing, unread)}
       </span>
+      <Numbers {...(number !== undefined ? { pull: number } : {})} />
     </a>
   );
 }
