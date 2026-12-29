@@ -1381,7 +1381,10 @@ describe("doctor's klyro check", () => {
       if (command === `rev-list --count HEAD..${TARGET}`) return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
       return allToolsWork(program, args);
     }).run;
-    const results = await runDoctor(await deps({ run, root }));
+    const d = await deps({ run, root });
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ updates: { channel: "branch" } }));
+    const results = await runDoctor(d);
     return { root, check: results.find((r) => r.name === "klyro") };
   }
 
@@ -2365,6 +2368,14 @@ describe("the klyro check on the channel release", () => {
     w = await releaseWorld();
   });
   afterAll(() => w.end());
+
+  it("is ok with no config file on a clone past the newest release, and names the way back to the branch", async () => {
+    const { remote, root } = await w.make();
+    for (const repo of [remote, root]) await w.sign(repo, "v0.1.0", w.commits.bare);
+    const line = await doctorLine(root, await tempPaths());
+    expect(line.status).toBe("ok");
+    for (const part of ["follows signed releases", "no signed release newer than", "klyro config set updates.channel branch"]) expect(line.detail).toContain(part);
+  });
 
   it("runs each command with doctor's env and time limit", async () => {
     const { remote, root } = await w.make();
