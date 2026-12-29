@@ -489,6 +489,9 @@ describe("web app API", () => {
   });
 });
 
+/** What Claude Code prints for a one-shot ask with this reply. */
+const claudeAnswer = (reply: string) => JSON.stringify({ type: "result", subtype: "success", is_error: false, result: reply });
+
 describe("blind pick", () => {
   async function decision() {
     const dir = await tempDir();
@@ -519,16 +522,16 @@ describe("blind pick", () => {
     const pick = await runBlindPick(d, {
       run: async (program, args, options) => {
         seen = { program, args, ...(options !== undefined ? { options } : {}) };
-        return { code: 0, stdout: "PICK: disk\nREASON: Offline use matters.\n", stderr: "" };
+        return { code: 0, stdout: claudeAnswer("PICK: disk\nREASON: Offline use matters.\n"), stderr: "" };
       },
       env: { PATH: "/bin", KLYRO_SESSION: "s", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1", HOME: "/h" },
-      runtime: resolveRuntime(parseConfig({}), "claude-code"),
+      runtime: resolveRuntime(parseConfig({}), "claude-code", { stateDir: await tempDir() }),
       model: "sonnet",
     });
     expect(pick).toEqual({ state: "done", picked: "disk", reason: "Offline use matters." });
-    expect(seen?.args.slice(0, 9)).toEqual(["-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--model", "sonnet", "--"]);
+    expect(seen?.args).toEqual(["-p", "--safe-mode", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--model", "sonnet"]);
     expect(seen?.options?.env).toEqual({ PATH: "/bin", HOME: "/h" });
-    expect(seen?.options?.input).toBe("");
+    expect(seen?.options?.input).toBe(blindPrompt(d));
   });
 
   it("fails with the command, its exit code and stderr's last line when the runtime's ask exits non-zero", async () => {
@@ -536,7 +539,7 @@ describe("blind pick", () => {
     const pick = await runBlindPick(d, {
       run: async () => ({ code: 2, stdout: "", stderr: "starting\nnot signed in\n" }),
       env: { PATH: "/bin", SECRET_TOKEN: "abc123" },
-      runtime: resolveRuntime(parseConfig({}), "claude-code"),
+      runtime: resolveRuntime(parseConfig({}), "claude-code", { stateDir: await tempDir() }),
       model: null,
     });
     expect(pick).toEqual({ state: "failed", error: "claude exited 2: not signed in" });
@@ -558,7 +561,7 @@ describe("decision CLI", () => {
         paths,
         run: async (program) => {
           runs.push(program);
-          return { code: 0, stdout: "PICK: none\nREASON: Fresh beats offline here.", stderr: "" };
+          return { code: 0, stdout: claudeAnswer("PICK: none\nREASON: Fresh beats offline here."), stderr: "" };
         },
         out: (text) => {
           output += text;

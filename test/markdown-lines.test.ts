@@ -79,8 +79,30 @@ describe("reflow", () => {
     );
   });
 
-  it("does not break before a lower-case word", () => {
-    stays("It ends. klyro starts in lower case.");
+  it("breaks before a sentence that starts with a lower-case word", () => {
+    expect(reflow("It ends. klyro starts in lower case.")).toBe(lines("It ends.", "klyro starts in lower case."));
+    expect(reflow("- **Stored secrets.** gitleaks knows them (and more.) git reads the rest.")).toBe(
+      lines("- **Stored secrets.**", "  gitleaks knows them (and more.)", "  git reads the rest."),
+    );
+  });
+
+  it("breaks after a sentence that ends inside inline code, but not before a lower-case word", () => {
+    expect(reflow("It prints `Done.` Then it stops.")).toBe(lines("It prints `Done.`", "Then it stops."));
+    stays("It prints `Done.` and stops.");
+  });
+
+  it("does not break before a lower-case word after a run of dots", () => {
+    stays("It may wait... then go.");
+  });
+
+  it("does not break before a lower-case word after a closing quotation mark", () => {
+    stays('It shows "Run it here." and a link.');
+    stays("It asks 'Which one?' or “Trust it?” and waits.");
+  });
+
+  it("does not break before a lower-case word after an abbreviation", () => {
+    stays("Use one, e.g. codex, i.e. the CLI, etc. and A vs. b.");
+    stays("It takes approx. ten, cf. below, incl. all.");
   });
 
   it("does not break inside inline code", () => {
@@ -175,6 +197,22 @@ describe.each(["SPEC.md", "AGENTS.md", "docs/security/crypto-policy.md"])("%s", 
   it("comes back from reflow, which changes nothing the second time", () => {
     expect(unwrap(reflow(text))).toBe(unwrap(text));
     expect(reflow(reflow(text))).toBe(reflow(text));
+  });
+});
+
+/** The lines of `text` that hold a backslash and a backtick, which inside inline code is no escape: the code ends there. */
+const escapedBackticks = (file: string, text: string): string[] =>
+  text.split("\n").flatMap((line, i) => (line.includes("\\`") ? [`${file}:${i + 1} holds a backslash and a backtick; put the code between double backticks`] : []));
+
+describe("a backslash and a backtick", () => {
+  it.each(["SPEC.md", "AGENTS.md"])("stand nowhere in %s", (file) => {
+    expect(escapedBackticks(file, read(file))).toEqual([]);
+  });
+
+  it("are reported by their line", () => {
+    expect(escapedBackticks("a.md", lines("One `a`.", "Two `b \\`c\\``.", "Three."))).toEqual([
+      "a.md:2 holds a backslash and a backtick; put the code between double backticks",
+    ]);
   });
 });
 

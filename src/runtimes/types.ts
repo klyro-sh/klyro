@@ -52,8 +52,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   readonly capabilities: ReadonlySet<RuntimeCapability>;
   /** The session roles Klyro can confine on it, whatever its capabilities; without this member, every one in `SESSION_ROLES`. */
   readonly sessionRoles?: readonly SessionRole[];
-  /** Set when this configured runtime asks a model on this machine in place of its provider, for the blind pick and the read-only helpers alone. An empty `sessionRoles` or a null `signInArgs` does not say so. */
-  readonly runsLocalModel?: true;
+  /** The model on this machine that this configured runtime asks in place of its provider, and the context its server gives it. It runs no other model. A null `signInArgs` does not say so. */
+  readonly runsLocalModel?: { readonly model: string; readonly contextTokens: number };
   /** Why a worker here is only a preview, as words that follow "it is a preview"; one then starts only with `sessions.worker.allowPreviewRuntime` on. */
   readonly workerPreview?: string;
   /** The CLI it runs: a name on PATH or an absolute path. */
@@ -285,7 +285,12 @@ export interface RuntimeSecurity {
   closedFolders?(writable: readonly string[], home: string): readonly string[];
   /** Set where the runtime can send its sandbox's network to a proxy on a local port. Without it, `render` throws on a policy with `egressPort`. */
   readonly egressProxy?: true;
-  /** Whether this runtime can get the OS sandbox here. */
+  /**
+   * Whether this runtime can get the OS sandbox here. One that runs a model on
+   * this machine then also tries, only once the sandbox passed, whether that
+   * server can do a worker's work, and names it as the `cause` when it cannot:
+   * a start, a restore and doctor all ask here, and a no stops the start.
+   */
   sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
 }
 
@@ -478,7 +483,18 @@ export interface AskInput {
   readonly timeoutMs: number;
 }
 
-export type AskResult = { readonly ok: true; readonly reply: string } | { readonly ok: false; readonly error: string };
+/** The tokens one call used, with the meaning `Spend` has in src/token-cost.ts. */
+export interface AskSpend {
+  /** Input tokens read for the first time, those written to the cache included. */
+  readonly newInput: number;
+  readonly cachedInput: number;
+  readonly output: number;
+}
+
+/** `spent` is absent when the runtime did not say what the call used; it is never zeros in place of that. `runHelper` leaves it out. */
+export type AskResult =
+  | { readonly ok: true; readonly reply: string; readonly spent?: AskSpend }
+  | { readonly ok: false; readonly error: string; readonly spent?: AskSpend };
 
 /** One helper agent run as its own process (`klyro helper`, src/helper.ts): one prompt to one reply, with the helper's own tools. */
 export interface HelperInput {
@@ -512,7 +528,11 @@ export interface RuntimeCommandLines {
   parseLaunchArgs(argv: readonly string[]): ParsedLaunch | undefined;
   /** Only on a runtime with the `resume` capability: the argv that resumes a conversation. */
   resumeArgs?(argv: readonly string[], conversationId: string): string[];
-  /** Runs one prompt to a reply. Its error names the command, the exit code and stderr's last line, never an env value. */
+  /**
+   * Runs one prompt to a reply. Its error names the command, the exit code and
+   * the last line of what the program said, never an env value of 8 or more
+   * characters (src/runtimes/ask-error.ts).
+   */
   ask(run: Runner, input: AskInput): Promise<AskResult>;
   /** Only on a runtime that can run a helper agent as its own process, and always with `helper-confinement`. Its error names what `ask`'s does, never an env value. */
   runHelper?(run: Runner, input: HelperInput): Promise<AskResult>;

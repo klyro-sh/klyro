@@ -1,12 +1,12 @@
 import type { CodeHost } from "../codehost/codehost.js";
 import type { DecisionStore } from "../decisions/store.js";
 import type { EventBus } from "../events/bus.js";
-import { isReallyInside } from "../paths-inside.js";
 import { formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { SessionRegistry } from "../sessions/registry.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { Tracker } from "../tracker/tracker.js";
+import { managerCaller } from "./manager-caller.js";
 import type { TrackRegistry } from "./registry.js";
 
 export interface CloseFixedDeps {
@@ -62,10 +62,10 @@ export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedD
   const parentTrack = tracks.find((t) => parent !== undefined && sameTicket(t.ref, parent));
   let candidates = parentTrack !== undefined ? [parentTrack] : inRepo;
   if (deps.session !== undefined) {
-    const manager = sessions.find((s) => s.name === deps.session && s.role === "manager");
-    if (manager === undefined) return refuse("can be closed only by the owner or a manager in Klyro's session list");
-    // KLYRO_SESSION is the caller's word; the folder it runs in must be that manager's too.
-    if (!(await isReallyInside(manager.cwd, deps.cwd))) throw new Refusal(`${name} is not closed: this command does not run in the folder of the session ${manager.name}; run it in ${manager.cwd}`);
+    const caller = await managerCaller(sessions, deps.session, deps.cwd);
+    if (caller.kind === "no-manager") return refuse("can be closed only by the owner or a manager in Klyro's session list");
+    const { manager } = caller;
+    if (caller.kind === "elsewhere") throw new Refusal(`${name} is not closed: this command does not run in the folder of the session ${manager.name}; run it in ${manager.cwd}`);
     candidates = candidates.filter((t) => names(manager.ref, t.ref));
   }
   const [track] = candidates;
