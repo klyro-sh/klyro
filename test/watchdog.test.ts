@@ -26,6 +26,7 @@ import {
   watchStalls,
 } from "../src/pipeline/watchdog.js";
 import { LockTimeoutError } from "../src/lock.js";
+import { unwrap } from "../src/markdown-lines.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
 import { restartPrompt } from "../src/sessions/failures.js";
 import { CLAUDE_CODE_SCREEN, promptBox, typedPromptText } from "../src/runtimes/claude-code/screen.js";
@@ -1971,7 +1972,7 @@ describe("ready-short nudge", () => {
 
 describe("watchdog settings and doctor check", () => {
   it("is described in SPEC.md with every cause", async () => {
-    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8"));
     const section = spec.slice(spec.indexOf("### Stall watchdog"), spec.indexOf("### Quality gate"));
     expect(section.length).toBeGreaterThan(100);
     for (const cause of STALL_CAUSES) expect(section).toContain(`\`${cause}\``);
