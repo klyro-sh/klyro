@@ -88,11 +88,6 @@ export function readInline(text: string): InlinePart[] {
   return text.split(LINE_END).flatMap((line, i) => (i === 0 ? inlineParts(line) : [{ kind: "text" as const, text: " " }, ...inlineParts(line)]));
 }
 
-/** How many commands stand alone on their line. */
-export function countCommands(blocks: readonly TextBlock[]): number {
-  return blocks.reduce((n, b) => n + (b.kind === "command" ? 1 : b.kind === "list" ? b.items.reduce((m, item) => m + countCommands(item.blocks), 0) : 0), 0);
-}
-
 /** Whether a command may be offered for copying: printable ASCII only, so that nothing in it is unseen or poses as another character. */
 export function isCopyable(command: string): boolean {
   return /^[ -~]+$/.test(command);

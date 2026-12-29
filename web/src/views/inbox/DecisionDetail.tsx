@@ -7,7 +7,7 @@ import { groupOf, kindOf } from "../../decision-groups";
 import { RelatedBar } from "../../related";
 import { useTrackNames } from "../../track-names";
 import { settingHref } from "../settings/areas";
-import { DecisionLine, DecisionText, DecisionTexts, type NamedText } from "./DecisionText";
+import { DecisionLine, DecisionText, DecisionTexts } from "./DecisionText";
 import { EntryExtras } from "./NeedDetail";
 
 /** What became of an answer, for a status line. */
@@ -104,15 +104,14 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
     </Button>
   );
 
-  // A DecisionText that is added or moved in here, in Options, Checked or factsOf has its place in formattedTexts too.
   return (
-    <DecisionTexts texts={formattedTexts(view, !answered)}>
+    <DecisionTexts within={root}>
       <article ref={root} className="inbox-decision" aria-labelledby={questionId} data-decision={p.id}>
         <About view={view} />
         <h2 ref={heading} id={questionId} className="inbox-question" tabIndex={-1}>
           <DecisionLine text={p.question} />
         </h2>
-        <DecisionText name="why" className="inbox-why" text={p.why} />
+        <DecisionText className="inbox-why" text={p.why} />
         {answered ? (
           <div ref={block} className="inbox-answer" role="group" aria-label="Your answer" tabIndex={-1}>
             <p>
@@ -162,7 +161,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
               </Button>
             )}
             {d.acted !== undefined && <p>Acted on {new Date(d.acted.at).toLocaleString()}</p>}
-            {d.withdrawn !== undefined && <DecisionText name="withdrawn" className="inbox-reason" before="Withdrawn:" text={d.withdrawn.reason} />}
+            {d.withdrawn !== undefined && <DecisionText className="inbox-reason" before="Withdrawn:" text={d.withdrawn.reason} />}
           </>
         )}
         <p className={status?.error ? "status error" : "status"} role="status" aria-live="polite">
@@ -190,27 +189,6 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
       </article>
     </DecisionTexts>
   );
-}
-
-/** The texts the page shows with all formatting. Their order numbers the commands, so it is the order in which the DecisionText elements stand on the page: move both together (inbox.test.tsx checks it). The options and a withdrawal's reason show only without the block of the given answer. */
-function formattedTexts({ decision: d }: DecisionViewJson, optionsShow: boolean): NamedText[] {
-  const p = d.posted;
-  const texts: NamedText[] = [["why", p.why]];
-  if (optionsShow) {
-    for (const o of optionsInOrder(p)) {
-      if (o.id === p.recommended) texts.push(["recommended", p.recommendedBecause]);
-      texts.push([`effect:${o.id}`, o.effect], [`example:${o.id}`, o.example]);
-    }
-    if (d.withdrawn !== undefined) texts.push(["withdrawn", d.withdrawn.reason]);
-  }
-  p.evidence.forEach((e, i) => texts.push([`fact:${i}`, e.fact]));
-  if (d.blindPick?.state === "done") texts.push(["blind", d.blindPick.reason]);
-  return [...texts, ["meanwhile", p.meanwhile]];
-}
-
-/** The recommended option first. */
-function optionsInOrder({ options, recommended }: DecisionViewJson["decision"]["posted"]) {
-  return [...options].sort((a, b) => Number(b.id === recommended) - Number(a.id === recommended));
 }
 
 /** An option's label, else its id. */
@@ -259,12 +237,13 @@ interface OptionsProps {
 function Options({ view, buttons, disabled, onPress }: OptionsProps) {
   const { posted: p, answer } = view.decision;
   const id = useId();
+  const ordered = [...p.options].sort((a, b) => Number(b.id === p.recommended) - Number(a.id === p.recommended));
   return (
     <ul className="inbox-options">
-      {optionsInOrder(p).map((o, i) => (
+      {ordered.map((o, i) => (
         <li key={o.id}>
           {o.id === answer?.chosen && <p className="inbox-given">Your answer</p>}
-          {o.id === p.recommended && <DecisionText name="recommended" className="inbox-recommended" before="Recommended:" text={p.recommendedBecause} />}
+          {o.id === p.recommended && <DecisionText className="inbox-recommended" before="Recommended:" text={p.recommendedBecause} />}
           {buttons ? (
             <Button variant={o.id === p.recommended ? "primary" : "secondary"} disabled={disabled} aria-describedby={`${id}-${i}`} data-option={o.id} onClick={() => onPress(o.id)}>
               {view.signOnPage ? "Sign: " : ""}
@@ -273,8 +252,8 @@ function Options({ view, buttons, disabled, onPress }: OptionsProps) {
           ) : (
             <p className="inbox-label">{o.label}</p>
           )}
-          <DecisionText name={`effect:${o.id}`} id={`${id}-${i}`} text={o.effect} />
-          <DecisionText name={`example:${o.id}`} className="muted" before="Example:" text={o.example} />
+          <DecisionText id={`${id}-${i}`} text={o.effect} />
+          <DecisionText className="muted" before="Example:" text={o.example} />
         </li>
       ))}
     </ul>
@@ -315,7 +294,6 @@ function Checked({ view }: { view: DecisionViewJson }) {
         {p.evidence.map((e, i) => (
           <li key={i}>
             <DecisionText
-              name={`fact:${i}`}
               text={e.fact}
               after={
                 <span className="muted">
@@ -328,7 +306,6 @@ function Checked({ view }: { view: DecisionViewJson }) {
       </ul>
       {blind?.state === "done" && (
         <DecisionText
-          name="blind"
           className="inbox-reason"
           before={`The second, blind pick ${blind.picked === p.recommended ? "agrees with" : "differs from"} the recommendation: ${labelOf(view, blind.picked)}.`}
           text={blind.reason}
@@ -345,7 +322,7 @@ function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["
   const facts: Array<{ label: string; value: ReactNode }> = [
     { label: "Asked by", value: p.session },
     { label: "Asked", value: new Date(d.postedAt).toLocaleString() },
-    { label: "Meanwhile", value: <DecisionText name="meanwhile" text={p.meanwhile} /> },
+    { label: "Meanwhile", value: <DecisionText text={p.meanwhile} /> },
   ];
   if (p.askFirst !== undefined) facts.push({ label: "Asks first", value: signOnPage ? `${p.askFirst}, needs your passkey` : p.askFirst });
   if (p.important) facts.push({ label: "Important", value: "Yes, so a second agent is asked too" });

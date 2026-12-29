@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DecisionLine, DecisionText, DecisionTexts } from "./DecisionText";
 
@@ -19,13 +20,19 @@ function clipboard(writeText = vi.fn(async (_text: string) => {})) {
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   return writeText;
 }
-const view = (...texts: string[]) => (
-  <DecisionTexts texts={texts.map((text, i) => [String(i), text] as const)}>
-    {texts.map((text, i) => (
-      <DecisionText key={i} name={String(i)} text={text} />
-    ))}
-  </DecisionTexts>
-);
+function View({ texts }: { texts: readonly string[] }) {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <DecisionTexts within={root}>
+      <div ref={root}>
+        {texts.map((text) => (
+          <DecisionText key={text} text={text} />
+        ))}
+      </div>
+    </DecisionTexts>
+  );
+}
+const view = (...texts: string[]) => <View texts={texts} />;
 const show = (...texts: string[]) => render(view(...texts)).container;
 const buttons = () => screen.queryAllByRole("button").map((b) => b.textContent);
 const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
@@ -57,6 +64,16 @@ describe("a command", () => {
     expect(buttons()).toEqual(["Copy command"]);
   });
 
+  it("is numbered again when a text comes, moves or goes", () => {
+    clipboard();
+    const { container, rerender } = render(view("`a`", "`b`"));
+    const named = () => [...container.querySelectorAll(".inbox-command")].map((c) => [c.querySelector("code")?.textContent, c.querySelector("button")?.textContent]);
+    rerender(view("`b`", "`c`", "`a`"));
+    expect(named()).toEqual([["b", "Copy command 1"], ["c", "Copy command 2"], ["a", "Copy command 3"]]);
+    rerender(view("`c`"));
+    expect(named()).toEqual([["c", "Copy command"]]);
+  });
+
   it("says when the browser refused, until another one is pressed", async () => {
     clipboard(vi.fn(async (text: string) => (text === "a" ? Promise.reject(new Error("no")) : undefined)));
     show("`a`\n`b`");
@@ -68,10 +85,10 @@ describe("a command", () => {
 
   it("no longer says Copied once it is another command", async () => {
     clipboard();
-    const { rerender } = render(view("`a`"));
+    const { rerender } = render(<DecisionText text="`a`" />);
     await press("Copy command");
     expect(buttons()).toEqual(["Copied"]);
-    rerender(view("`b`"));
+    rerender(<DecisionText text="`b`" />);
     expect(buttons()).toEqual(["Copy command"]);
   });
 
@@ -140,7 +157,7 @@ describe("the other formatting", () => {
   it("puts the page's words in the first and last paragraph, or on lines of their own", () => {
     noClipboard();
     const words = (text: string) => {
-      const { container } = render(<DecisionText name="x" before="Example:" after={<span>(s)</span>} text={text} />);
+      const { container } = render(<DecisionText before="Example:" after={<span>(s)</span>} text={text} />);
       return [...(container.querySelector(".inbox-text")?.children ?? [])].map((c) => c.textContent);
     };
     expect(words("a\n\nb")).toEqual(["Example: a", "b (s)"]);

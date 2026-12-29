@@ -9,7 +9,7 @@ import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { DRAFT_ID } from "../src/drafts/model.js";
 import { oauthRequestSchema } from "../src/web/schemas.js";
 import { draftChecksSchema, draftViewSchema } from "../src/web/schemas-drafts.js";
-import { countCommands, readBlocks } from "../src/decisions/decision-text.js";
+import { readBlocks } from "../src/decisions/decision-text.js";
 import type { DecisionsResponse, NowView, SessionsResponse, TrackNamesView } from "../src/web/shared.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
@@ -183,7 +183,7 @@ describe("webcheck's API answers", () => {
     for (const [path, body] of Object.entries(FIXTURES).filter(([p]) => p !== "/api/decisions")) expect(check.apiAnswer("/inbox", "GET", path), path).toEqual({ status: 200, body });
     const { decisions } = check.apiAnswer("/inbox", "GET", "/api/decisions").body as DecisionsResponse;
     expect(decisions.map((v) => [v.decision.status, v.decision.posted.askFirst])).toEqual([["open", undefined], ["open", undefined], ["answered", undefined], ["open", "trust-folder"]]);
-    expect(decisions.map((v) => v.decision.posted.options.some((o) => countCommands(readBlocks(o.effect)) === 2))).toEqual([true, false, false, false]);
+    expect(decisions.map((v) => v.decision.posted.options.some((o) => readBlocks(o.effect).flatMap((b) => (b.kind === "list" ? b.items.flatMap((item) => item.blocks) : [])).filter((b) => b.kind === "command").length === 2))).toEqual([true, false, false, false]);
   });
 
   it("answers /inbox-empty from the shared fixtures but for nothing that waits, and five tickets that move on two tracks", () => {

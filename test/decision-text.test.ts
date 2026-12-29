@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countCommands, type InlinePart, isCopyable, readBlocks, readInline, type TextBlock } from "../src/decisions/decision-text.js";
+import { type InlinePart, isCopyable, readBlocks, readInline, type TextBlock } from "../src/decisions/decision-text.js";
 
 const t = (text: string): InlinePart => ({ kind: "text", text });
 const code = (text: string): InlinePart => ({ kind: "code", text });
@@ -36,7 +36,6 @@ describe("a decision's blocks", () => {
 
   it("reads a text alone between two backticks on its line as a command, with every space inside", () => {
     expect(readBlocks("do\n  ` a  b `  \n1. `c`")).toEqual([p([t("do")]), command(" a  b "), { kind: "list", numbered: true, items: [{ number: 1, blocks: [command("c")] }] }]);
-    expect(countCommands(readBlocks("`a`\n- `b`\n- x `c`\n`d`"))).toBe(3);
   });
 
   it.each(["``` rm x ```", "``", "` `", "``x``", "`", "a ` b", "`a``b"])("reads the backticks of %j as text", (text) => {
