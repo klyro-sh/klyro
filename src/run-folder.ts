@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 
 /** Who a short-lived folder is for; its name starts with this. */
-export type RunFolderName = "pi" | "draft-check" | "release" | "verify";
+export type RunFolderName = "pi" | "draft-check" | "release" | "verify" | "codex-ask" | "codex-probe" | "codex-local" | "codex-check" | "codex-session";
 
 /** The folder could not be made, so `use` never ran. */
 export class RunFolderError extends Error {
@@ -25,8 +25,8 @@ export async function withRunFolder<T>(stateDir: string, name: RunFolderName, us
   try {
     return await use(dir);
   } finally {
-    // What `use` gave or threw matters more than a folder left behind.
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    // What `use` gave or threw matters more than a folder left behind. A program that was just stopped may still write there.
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
   }
 }
 

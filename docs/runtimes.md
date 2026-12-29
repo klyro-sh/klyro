@@ -156,7 +156,7 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `credential files` | Every session's deny list holds each file in `credentialPaths`. |
 | `probe` | Ready, signed out, not installed and unreadable output are told apart, and none of the CLI's own text comes back. |
 | `ask isolation` | `askIsolation`, where the runtime has it, fails when its CLI fails or does not start. |
-| `confined helper` | A runtime with `helper-confinement` has `runHelper` and `helperIsolation`; the prompt is in no argument, a failing CLI gives an error and a failed check, and nothing stays in the state folder. |
+| `confined helper` | A runtime with `helper-confinement` has `runHelper` and `helperIsolation`; the prompt is in no argument, a failing CLI gives an error and a failed check, and nothing but an empty `run/` stays in the state folder. |
 | `delivery` | `plan` writes nothing and names the folder `prepare` builds, the owner's additions are in it, and the rules appendix exists. |
 | `session environment` | `sessionEnv`, where the runtime has it, gives the same variables again, also before anything exists in the state folder, names each with letters, digits and `_`, and takes over none of Klyro's. |
 | `transcripts` | A session's transcript is found, its token use read, and its conversation resumed only from its own folder. |
