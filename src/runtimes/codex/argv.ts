@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Refusal } from "../../refusal.js";
 import type { LaunchInput, ParsedLaunch } from "../types.js";
 import { LOCAL_MODEL_KEYS, LOCAL_MODEL_OFF_FEATURES, LOCAL_MODEL_SETTINGS, localModelSettings, type LocalModelSettings } from "./local-model.js";
 import { PROFILE_NAME, profileName } from "./sandbox.js";
@@ -74,14 +75,19 @@ export const codexLaunchOptions = (local: LocalModelSettings | undefined): Reado
 /** Where `fixedArgs` puts the profile's name. */
 const ID_AT = fixedArgs("", "").indexOf("--profile") + 1;
 
+/** What a command line has beside its input. `id` names the session's settings file and its permission profile, a new one when left out. */
+interface LaunchExtras {
+  readonly id?: string;
+  readonly local?: LocalModelSettings | undefined;
+}
+
 /**
- * A session's command and options, without the prompt. `id` names its settings
- * file and its permission profile. `input.pluginDir` is always null here: the
+ * A session's command and options, without the prompt. `input.pluginDir` is always null here: the
  * runtime's delivery loads no plugin. With `local` the session runs that model,
  * and an input that names one throws.
  */
-export function codexLaunchArgs(command: string, input: LaunchInput, id: string = profileName(), local?: LocalModelSettings): string[] {
-  if (local !== undefined && input.model !== null) throw new Error(`a session on this runtime runs only its configured model, ${local.model}`);
+export function codexLaunchArgs(command: string, input: LaunchInput, { id = profileName(), local }: LaunchExtras = {}): string[] {
+  if (local !== undefined && input.model !== null) throw new Refusal(`This runtime runs only its configured model, ${local.model}. Clear the model set for the role, then start the session again`);
   return [
     ...fixedArgs(command, id),
     ...(local !== undefined ? localModelArgs(local) : []),
@@ -140,7 +146,7 @@ function readLaunch(argv: readonly string[]): { readonly id: string; readonly la
     pluginDir: null,
     appendSystemPrompt: stringSetting(rest, INSTRUCTIONS),
   };
-  const built = codexLaunchArgs(program, input, id, local);
+  const built = codexLaunchArgs(program, input, { id, local });
   if (built.length !== argv.length || built.some((arg, i) => arg !== argv[i])) return undefined;
   return { id, launch: { program, ...input, options: codexLaunchOptions(local) } };
 }

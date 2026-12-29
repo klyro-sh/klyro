@@ -89,7 +89,7 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).
     delivery: { rulesAppendix: CODEX_RULES_APPENDIX, playbookInText: true, plan: async () => ({ pluginDir: null, generated: false }), prepare: async () => ({ pluginDir: null }) },
-    launchArgs: (input) => codexLaunchArgs(command, input, undefined, localModel),
+    launchArgs: (input) => codexLaunchArgs(command, input, { local: localModel }),
     launchOptions: () => codexLaunchOptions(localModel),
     promptArgs: codexPromptArgs,
     parseLaunchArgs: codexParseLaunchArgs,

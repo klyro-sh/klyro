@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Refusal } from "../src/refusal.js";
 import { codexLaunchArgs, codexParseLaunchArgs, codexResumeArgs } from "../src/runtimes/codex/argv.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import type { LaunchInput } from "../src/runtimes/types.js";
@@ -42,7 +43,7 @@ const MARKER = String.raw`shell_environment_policy.set.KLYRO_LAUNCH="{\"session\
 
 describe("the command line", () => {
   it("of a worker with a model, an effort and instructions", () => {
-    expect(codexLaunchArgs("/opt/codex", FULL, ID)).toEqual([
+    expect(codexLaunchArgs("/opt/codex", FULL, { id: ID })).toEqual([
       "/opt/codex", ...FIXED,
       "--model", "gpt-x",
       "-c", 'model_reasoning_effort="xhigh"',
@@ -52,11 +53,11 @@ describe("the command line", () => {
   });
 
   it("of a worker with none of them", () => {
-    expect(codexLaunchArgs("codex", BARE, ID)).toEqual(["codex", ...FIXED, "-c", MARKER]);
+    expect(codexLaunchArgs("codex", BARE, { id: ID })).toEqual(["codex", ...FIXED, "-c", MARKER]);
   });
 
   it("of a resume, with every switch again", () => {
-    expect(codexResumeArgs(codexLaunchArgs("codex", BARE, ID), CONVERSATION)).toEqual(["codex", "resume", ...FIXED, "-c", MARKER, CONVERSATION]);
+    expect(codexResumeArgs(codexLaunchArgs("codex", BARE, { id: ID }), CONVERSATION)).toEqual(["codex", "resume", ...FIXED, "-c", MARKER, CONVERSATION]);
   });
 
   it("differs between two launches only in the profile's name, the same in both places", () => {
@@ -72,7 +73,7 @@ describe("the command line", () => {
 });
 
 describe("parseLaunchArgs", () => {
-  const built = codexLaunchArgs("codex", FULL, ID);
+  const built = codexLaunchArgs("codex", FULL, { id: ID });
   const at = (arg: string) => (built.includes(arg) ? built.indexOf(arg) : expect.fail(`no ${arg}`));
   const replaced = (from: string, to: string) => built.with(at(from), to);
   const OTHER = "klyro-fedcba9876543210";
@@ -108,7 +109,7 @@ describe("parseLaunchArgs", () => {
 });
 
 describe("resumeArgs", () => {
-  const built = codexLaunchArgs("codex", BARE, ID);
+  const built = codexLaunchArgs("codex", BARE, { id: ID });
   it.each(["--last", "", "x", `${CONVERSATION} `, `${CONVERSATION}\n`])("throws for the id %j", (id) => {
     expect(() => codexResumeArgs(built, id)).toThrow("has no valid id");
   });
@@ -136,12 +137,12 @@ describe("with a local model", () => {
   ];
   const EFFORT: LaunchInput = { ...BARE, effort: "high" };
   const runtime = (localModel?: typeof LOCAL) => codexRuntime("desk", { command: "codex", ...(localModel ? { localModel } : {}) });
-  const built = codexLaunchArgs("codex", EFFORT, ID, LOCAL);
+  const built = codexLaunchArgs("codex", EFFORT, { id: ID, local: LOCAL });
   const at = (arg: string) => (built.includes(arg) ? built.indexOf(arg) : expect.fail(`no ${arg}`));
   const replaced = (from: string, to: string) => built.with(at(from), to);
 
   it.each([["without an effort", BARE, []], ["with one", EFFORT, ["-c", 'model_reasoning_effort="high"']]] as const)("the line %s holds the block, each setting once, and parses back", (_what, input, effort) => {
-    const argv = codexLaunchArgs("codex", input, ID, LOCAL);
+    const argv = codexLaunchArgs("codex", input, { id: ID, local: LOCAL });
     expect(argv).toEqual(["codex", ...FIXED, ...BLOCK, ...effort, "-c", MARKER]);
     const keys = argv.filter((_arg, i) => argv[i - 1] === "-c").map((arg) => arg.slice(0, arg.indexOf("=")));
     expect(new Set(keys).size).toBe(keys.length);
@@ -159,7 +160,7 @@ describe("with a local model", () => {
 
   it.each([{ baseUrl: "http://[::1]:8080/v1" }, { model: "tiny" }, { contextTokens: 16_384 }])("a line with %j parses and gives it", (change) => {
     const local = { ...LOCAL, ...change };
-    expect(codexParseLaunchArgs(codexLaunchArgs("codex", BARE, ID, local))?.options).toEqual({ baseUrl: local.baseUrl, model: local.model, contextTokens: String(local.contextTokens) });
+    expect(codexParseLaunchArgs(codexLaunchArgs("codex", BARE, { id: ID, local }))?.options).toEqual({ baseUrl: local.baseUrl, model: local.model, contextTokens: String(local.contextTokens) });
   });
 
   const SETTINGS = BLOCK.filter((arg) => arg !== "-c" && arg !== "--model" && arg !== LOCAL.model);
@@ -192,6 +193,6 @@ describe("with a local model", () => {
   });
 
   it("an input that names a model throws, the configured one too", () => {
-    for (const model of ["gpt-x", LOCAL.model]) expect(() => runtime(LOCAL).launchArgs({ ...BARE, model })).toThrow(`runs only its configured model, ${LOCAL.model}`);
+    for (const model of ["gpt-x", LOCAL.model]) expect(() => runtime(LOCAL).launchArgs({ ...BARE, model })).toThrow(new Refusal(`This runtime runs only its configured model, ${LOCAL.model}. Clear the model set for the role, then start the session again`));
   });
 });

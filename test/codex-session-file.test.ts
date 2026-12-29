@@ -103,7 +103,7 @@ const policy = (over: Partial<Parameters<typeof buildSecurityPolicy>[0]> = {}) =
   }));
 
 const argv = (id = ID) =>
-  codexLaunchArgs("codex", { name: "klyro-worker-octo-app-12", model: null, effort: null, settingsFile: "/s.json", pluginDir: null, appendSystemPrompt: null }, id);
+  codexLaunchArgs("codex", { name: "klyro-worker-octo-app-12", model: null, effort: null, settingsFile: "/s.json", pluginDir: null, appendSystemPrompt: null }, { id });
 
 const prepare = (over: Partial<SessionPrepareInput> = {}, command = "codex") =>
   prepareCodexSession(command, { argv: argv(), role: "worker", cwd: worktree, settings: policy(), stateDir: state, home, path: "/opt/bin:/bin", node: NODE, bin: BIN, ...over });
@@ -472,7 +472,7 @@ it("a worker starts and is restored through the session service", async () => {
 
   const [first] = started;
   const id = first?.command[first.command.indexOf("--profile") + 1] ?? "";
-  const launch = codexLaunchArgs("codex", { name, model: null, effort: "xhigh", settingsFile: settingsFile(state, name), pluginDir: null, appendSystemPrompt: routedHelpersBlock(READ_ONLY_HELPERS, false) }, id);
+  const launch = codexLaunchArgs("codex", { name, model: null, effort: "xhigh", settingsFile: settingsFile(state, name), pluginDir: null, appendSystemPrompt: routedHelpersBlock(READ_ONLY_HELPERS, false) }, { id });
   const canary = async () => JSON.parse(await readFile(canaryRecordFile(state, name), "utf8")) as Canary;
   const held = await canary();
   expect(held).toMatchObject({ state: "pending", prompt: "-go" });
