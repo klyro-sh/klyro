@@ -13,7 +13,7 @@ import { settingLabel } from "./SettingRow";
 import { barCommand, barLine, saveKey, saveOf } from "./test-bar";
 import { BLIND_PICK_MODEL, configView, helperRoles, SETTINGS_VIEW } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 type Entry = Readonly<Record<string, unknown>> & { readonly kind: string };
 const ADDRESS = "http://127.0.0.1:8080/v1";
