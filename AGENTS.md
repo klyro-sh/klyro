@@ -181,6 +181,7 @@ flowchart LR
   - `review.ts`: the move to `in-review` that depends on the check.
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
+  - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason.
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
@@ -447,7 +448,7 @@ flowchart LR
   - `fake-secret-store.ts`: the in-memory secret store.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
-- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, More (`/more`, in the phone's bar), Design (`/design`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
+- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.
   - `src/Navigation.tsx`: the sidebar and the phone's bar.
@@ -472,6 +473,8 @@ flowchart LR
   - `src/views/SignIn.tsx`: the sign-in screen.
   - `src/views/now/`: the Board's track and ticket controls.
     - `stages.ts`: decides the Board's stages.
+  - `src/views/studio/`: the page that approves or returns a draft of a track.
+  - `src/visible-text.ts`: `visibleText`, for other people's text that must hide nothing; it shows control and invisible characters as escapes.
 - `website/`: What klyro.sh shows of this repository.
   `./zuke websiteDocs` writes the same files to `dist/website/`.
   - `docs.ts`: renders the README's sections, `docs/`, the commands, the settings, the API and the changelog, and says which page each becomes: a renamed README heading or a new file in `docs/` needs its place there, and `test/website-docs.test.ts` fails without it.
