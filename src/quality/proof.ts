@@ -630,8 +630,10 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
   const clock = deps.clock ?? systemClock;
   const say = (line: string) => deps.out(line);
-  // A proof that another proof's test command started runs inside that one's turn.
-  const queue = deps.env[TURN_ENV] === TURN_HELD ? undefined : deps.queue;
+  // Whoever started this set the variable: a proof whose test command runs `klyro prove`, or the CI job that makes the
+  // proof. It means two things: no queue and no load wait, and a run also where `ci` hands the proof to CI, as with --here.
+  const turnHeld = deps.env[TURN_ENV] === TURN_HELD;
+  const queue = turnHeld ? undefined : deps.queue;
 
   if (options.restore === true) {
     if (options.base !== undefined || options.out !== undefined || options.here === true) throw new Error("--restore takes only --dir");
@@ -709,8 +711,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     return write({ ...partial, command, tests, reverted, outcome: "skipped", reason, runs: {} }, 0, `Skipped: ${reason}.`);
   }
   const { settings, classes } = plan;
-  // The CI job itself runs with the turn held.
-  if (settings.ci !== undefined && options.here !== true && deps.env[TURN_ENV] !== TURN_HELD) {
+  if (settings.ci !== undefined && options.here !== true && !turnHeld) {
     say(`This repo's proof is made in CI, so no test runs here. Take the result of the pull request's head from the artifact ${settings.ci.artifact} of its CI run; use --here only when your manager says so.`);
     return { code: PROVED_IN_CI };
   }
