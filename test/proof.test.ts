@@ -3,7 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
@@ -758,7 +758,7 @@ if (does === "hang") {
       expect(end.code).toBe(0);
       expect(runs).toEqual(["all:head", "all:base"]);
       expect(lines[0]).toContain(`Proved: \`${ALL}\``);
-      expect((await reported(base)).block.join("\n")).not.toContain("hanged tests");
+      expect((await reported(base)).block.filter((line) => /changed tests/i.test(line))).toEqual([]);
       await expectClean();
     }
     const base = await pr({ ...files(), "test/old.test.txt": "x\n" }, { "src/a.txt": "new\n", "test/old.test.txt": null });
@@ -839,26 +839,37 @@ if (does === "hang") {
   it("restores with --restore after klyro prove was killed in either run without the change", async () => {
     const base = await pr(files(), proving);
     for (const [does, at] of [[{ "own:base": "hang" }, 3], [{ "own:base": "pass", "all:base": "hang" }, 4]] as const) {
-      // A klyro prove that never hears of its last run's end, under a pid that is gone, is as good as killed.
+      // A klyro prove that does not hear of its last run's end, under a pid that is gone, is as good as killed.
       let count = 0;
       let last: ChildProcess | undefined;
+      const unheard = new Map<string, (code: number | null, signal: NodeJS.Signals | null) => void>();
       const deaf = ((program: string, args: string[], o: object) => {
         const child = spawn(program, args, o);
         if (++count < at) return child;
         last = child;
-        return { pid: child.pid, stdout: child.stdout, stderr: child.stderr, on: () => undefined };
+        return { pid: child.pid, stdout: child.stdout, stderr: child.stderr, on: (event: string, fn: () => void) => unheard.set(event, fn) };
       }) as unknown as NonNullable<ProveDeps["spawn"]>;
-      void first(base, { does, deps: { spawn: deaf, pid: 999_999 } });
-      await vi.waitFor(async () => {
-        expect(last?.pid).toEqual(expect.any(Number));
-        expect(JSON.parse(await readFile(await journalPath(), "utf8"))).toMatchObject({ pid: 999_999, pgid: last?.pid });
-      }, { timeout: 10_000, interval: 20 });
+      let over = false;
+      const killed = first(base, { does, deps: { spawn: deaf, pid: 999_999 } }).finally(() => {
+        over = true;
+      });
+      // Until the journal names the last run's group: only the test's own time limit bounds this.
+      const journal = await journalPath();
+      const pgid = async () => (JSON.parse(await readFile(journal, "utf8").catch(() => "{}")) as { pgid?: number }).pgid;
+      while (!over && (last?.pid === undefined || (await pgid()) !== last.pid)) await new Promise((resolve) => setImmediate(resolve));
+      expect(over).toBe(false);
+      expect(JSON.parse(await readFile(journal, "utf8"))).toMatchObject({ pid: 999_999, pgid: last?.pid });
       const ended = new Promise((resolve) => last?.once("exit", (_code, signal) => resolve(signal)));
       expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("old\n");
       const h = harness();
       expect((await prove({ dir: repo, restore: true }, h.deps)).code).toBe(0);
       expect(h.lines.join("\n")).toContain("Restored 1 file");
       expect(await ended).toBe("SIGKILL");
+      await expectClean();
+      // Let the run that stood in for the killed one hear of it, so nothing of it outlives the test.
+      unheard.get("exit")?.(null, "SIGKILL");
+      unheard.get("close")?.(null, "SIGKILL");
+      await killed;
       await expectClean();
     }
   });
