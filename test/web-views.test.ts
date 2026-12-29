@@ -17,7 +17,7 @@ import type { SessionView } from "../src/sessions/service.js";
 import { liveWorkers, workerSlots } from "../src/sessions/slots.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { formatChangeRef, parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
+import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { trackKey, type TrackView } from "../src/tracks/service.js";
@@ -105,7 +105,8 @@ async function world(
   let holds: () => MergeHolds = () => new Map();
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
   let runs: () => ReadonlyMap<string, string> = () => new Map();
-  let eventsFail = false;
+  /** All logs, or one track's. */
+  let eventsFail: boolean | string = false;
   let configFails = false;
   const launchReads: string[] = [];
   const helperReads: number[] = [];
@@ -135,7 +136,7 @@ async function world(
     ...(options.cache !== undefined ? { cache: options.cache } : {}),
     events: {
       read: async (track, after) => {
-        if (eventsFail) throw new Error("events could not be read");
+        if (eventsFail === true || eventsFail === formatTicketRef(track)) throw new Error("events could not be read");
         return events.read(track, after);
       },
       cursor: (track) => events.cursor(track),
@@ -200,7 +201,7 @@ async function world(
       (runs = () => {
         throw new Error("ci-runs.json could not be read");
       }),
-    failEvents: () => (eventsFail = true),
+    failEvents: (track?: string) => (eventsFail = track ?? true),
     failConfig: () => (configFails = true),
     failSessions: () => (sessionsFail = true),
     views,
@@ -1264,6 +1265,122 @@ describe("Now view: related links", () => {
     const hrefs = now.tracks.flatMap((b) => Object.values(b.columns).flatMap((cards) => cards.flatMap((c) => (c.related ?? []).flatMap((r) => (r.href !== undefined ? [r.href] : [])))));
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
+  });
+});
+
+describe("Now view: the pull request of a held ticket", () => {
+  type World = Awaited<ReturnType<typeof world>>;
+  const track = parseTicketRef("o/r#1");
+  const other = parseTicketRef("o/r#50");
+  const pull = (n: number) => ({ kind: "change", label: `o/r#${n}`, href: `https://github.com/o/r/pull/${n}` });
+  const none = { kind: "change", label: "PR", missing: "no PR known to Klyro" };
+
+  /** Writes events about o/r#4, a minute apart. */
+  async function log(w: World, ...events: ReadonlyArray<readonly [type: "pr-opened" | "pr-closed" | "merged", pr: string, track?: typeof track]>) {
+    for (const [type, pr, on] of events) {
+      await w.events.append(on ?? track, [{ type, ticket: "O/r#4", pr, detail: type }]);
+      w.clock.advance(60_000);
+    }
+  }
+
+  /** What the Board has of o/r#4: `readyPull`, if there, and its `change` entry. */
+  async function seen(w: World) {
+    const now = nowSchema.parse(await w.views.now());
+    const card = Object.values(now.tracks[0]!.columns).flat().find((c) => c.ref === "o/r#4")!;
+    return { ...("readyPull" in card ? { ready: card.readyPull } : {}), change: card.related?.find((r) => r.kind === "change") };
+  }
+
+  it("is the one the log says was opened, with readyPull, when clerk.json has none", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "o/r#12"]);
+    expect(await seen(w)).toStrictEqual({ ready: true, change: pull(12) });
+  });
+
+  it("has no readyPull without such an event, or once it was closed or merged", async () => {
+    const w = await world();
+    expect(await seen(w)).toStrictEqual({ change: none });
+    await log(w, ["pr-opened", "o/r#12"], ["pr-closed", "o/r#12"]);
+    expect(await seen(w)).toStrictEqual({ change: none });
+    const merged = await world();
+    await log(merged, ["pr-opened", "o/r#12"], ["merged", "o/r#12"]);
+    expect(await seen(merged)).toStrictEqual({ change: pull(12) });
+  });
+
+  it("is the open one of clerk.json before the log's, and ready only when both are the same", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "o/r#12"]);
+    w.setOpenPulls([["o/r#4", "o/r#13"]]);
+    expect(await seen(w)).toStrictEqual({ change: pull(13) });
+    w.setOpenPulls([["o/r#4", "O/R#12"]]);
+    expect((await seen(w)).ready).toBe(true);
+  });
+
+  it("is the newer of a merged and an opened one", async () => {
+    const opened = await world();
+    await log(opened, ["merged", "o/r#11"], ["pr-opened", "o/r#12"]);
+    expect(await seen(opened)).toStrictEqual({ ready: true, change: pull(12) });
+    const merged = await world();
+    await log(merged, ["pr-opened", "o/r#12"], ["merged", "o/r#11"]);
+    expect(await seen(merged)).toStrictEqual({ change: pull(11) });
+  });
+
+  it.each([
+    ["first", track, other],
+    ["second", other, track],
+  ])("is the newer one when the older is in the log of the %s track", async (_name, older, newer) => {
+    const opened = await world();
+    await opened.registry.add(other, new Date(0));
+    await log(opened, ["merged", "o/r#11", older], ["pr-opened", "o/r#12", newer]);
+    expect(await seen(opened)).toStrictEqual({ ready: true, change: pull(12) });
+    const merged = await world();
+    await merged.registry.add(other, new Date(0));
+    await log(merged, ["pr-opened", "o/r#12", older], ["merged", "o/r#11", newer]);
+    expect(await seen(merged)).toStrictEqual({ change: pull(11) });
+  });
+
+  it("is, of two events at the same time, the later in a log, and that of the later track", async () => {
+    const w = await world();
+    await w.registry.add(other, new Date(0));
+    const event = (type: "pr-opened" | "merged", pr: string) => ({ type, ticket: "o/r#4", pr, detail: type });
+    await w.events.append(track, [event("merged", "o/r#11"), event("pr-opened", "o/r#12")]);
+    expect(await seen(w)).toStrictEqual({ ready: true, change: pull(12) });
+    await w.events.append(other, [event("merged", "o/r#13")]);
+    expect(await seen(w)).toStrictEqual({ change: pull(13) });
+  });
+
+  it("is the last merged one after another was opened and closed", async () => {
+    const w = await world();
+    await log(w, ["merged", "o/r#11"], ["pr-opened", "o/r#12"], ["pr-closed", "o/r#12"]);
+    expect(await seen(w)).toStrictEqual({ change: pull(11) });
+  });
+
+  it("is no link and not ready when its ref does not parse", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "https://evil.example/o/r/pull/1"]);
+    expect(await seen(w)).toStrictEqual({ change: { kind: "change", label: "PR", missing: "not a PR ref" } });
+  });
+
+  it("changes nothing for a ticket of another status, or for the row of its session", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "o/r#12"]);
+    w.setSessions([session("klyro-worker-o-r-4", "worker", "o/r#4", "running", "o/r#1")]);
+    for (const status of ["new", "ready", "working", "review", "done"] as const) {
+      w.setNext(() => trackView([ticket(4, status)]));
+      await w.views.now({ refresh: true });
+      const early = status !== "review" && status !== "done";
+      expect(await seen(w), status).toStrictEqual({ change: early ? { ...none, missing: "no PR yet" } : none });
+    }
+    const { rows } = await w.views.sessionRows();
+    expect(rows[0]?.related?.find((r) => r.kind === "change")).toStrictEqual(none);
+  });
+
+  it("is unknown while its track's log cannot be read, and the view still answers", async () => {
+    const w = await world();
+    await w.registry.add(other, new Date(0));
+    await log(w, ["pr-opened", "o/r#12"]);
+    expect((await seen(w)).ready).toBe(true);
+    w.failEvents("o/r#1");
+    expect(await seen(w)).toStrictEqual({ change: none });
   });
 });
 

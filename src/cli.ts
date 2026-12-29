@@ -338,8 +338,8 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   registerFindingCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerMemoryCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerOverlapCommands(program, deps, { out: deps.out, fail: deps.fail });
-  registerRemoteCommands(program, deps, { out: deps.out, fail: deps.fail });
-  registerIdentityCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerRemoteCommands(program, deps, { out: deps.out, err, fail: deps.fail });
+  registerIdentityCommands(program, deps, { out: deps.out, err, fail: deps.fail });
   registerMcpCommands(program, deps, { out: deps.out, fail: deps.fail, ...(deps.mcpStdio !== undefined ? { stdio: deps.mcpStdio } : {}) });
   program
     .command("api")

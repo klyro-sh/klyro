@@ -429,8 +429,9 @@ describe("config", () => {
     expect(configChangeSigned("updates.intervalMinutes")).toBe(false);
   });
 
-  it("follows the branch by default, takes only the two channels, and signs the key", () => {
-    expect(parseConfig({}).updates.channel).toBe("branch");
+  it("follows signed releases by default, takes only the two channels, and signs the key", () => {
+    expect(parseConfig({}).updates.channel).toBe("release");
+    expect(parseConfig({ updates: { auto: true, intervalMinutes: 60 } }).updates.channel).toBe("release");
     for (const channel of ["branch", "release"]) expect(parseConfig({ updates: { channel } }).updates.channel).toBe(channel);
     for (const channel of ["", "releases", "Release", null, true]) expect(() => parseConfig({ updates: { channel } }), String(channel)).toThrow(ConfigError);
     expect(configChangeSigned("updates.channel")).toBe(true);
@@ -438,8 +439,12 @@ describe("config", () => {
 
   it("reads the channel of a config that cannot be read as release, with the reason", async () => {
     const { configDir, configFile } = await tempPaths();
-    expect(await readUpdateChannel(configFile)).toEqual({ channel: "branch" });
+    expect(await readUpdateChannel(configFile)).toEqual({ channel: "release" });
     await mkdir(configDir, { recursive: true });
+    for (const [text, channel] of [["{}", "release"], ['{"updates":{"auto":true}}', "release"], ['{"updates":{"channel":"branch"}}', "branch"]] as const) {
+      await writeFile(configFile, text);
+      expect(await readUpdateChannel(configFile), text).toEqual({ channel });
+    }
     await writeFile(configFile, '{"updates":{"channel":"release"}}');
     expect(await readUpdateChannel(configFile)).toEqual({ channel: "release" });
     for (const text of ["{ not json", '{"unknown":1}', '{"updates":{"channel":"branches"}}']) {

@@ -710,7 +710,7 @@ describe("the config keys", () => {
     expect(byKey.get("watchdog.autoFix")).toMatchObject({ type: "boolean", set: false, value: "true" });
     expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });
     expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
-    expect(byKey.get("updates.channel")).toMatchObject({ type: "enum", group: "updates", choices: ["branch", "release"], default: '"branch"', signed: true });
+    expect(byKey.get("updates.channel")).toMatchObject({ type: "enum", group: "updates", choices: ["branch", "release"], default: '"release"', signed: true });
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
     const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));

@@ -1,10 +1,12 @@
 /**
  * Every cryptographic algorithm Klyro's own code uses or accepts, the
  * machine-readable half of docs/security/crypto-policy.md. The policy's
- * allowlist table lists the same entries, `./zuke cbom` turns them into
- * dist/cbom.cdx.json, and test/crypto-policy.test.ts fails when a file under
- * src/ or web/src/ uses an algorithm that is not here, or when an entry's
- * `usedIn` stops matching the files that use it.
+ * allowlist table holds one row per entry, and the lists under it say for each
+ * file of `usedIn` what it uses the algorithm for. `./zuke cbom` turns the
+ * entries into dist/cbom.cdx.json. test/crypto-policy.test.ts fails when a file
+ * under src/ or web/src/ uses an algorithm that is not here, when an entry's
+ * `usedIn` stops matching the files that use it, or when the policy's table or
+ * lists stop matching the entries.
  *
  * No imports, so build.ts can load this file directly with Node's type
  * stripping.
@@ -57,7 +59,7 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, the approved section of a published ticket, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token, the key identifier of the egress authority, the signed digest of a Linear API key, the version of the environments file, the names of lock guards.
+    // createHash("sha256"), and SHA-256 through WebCrypto. What each file hashes is in the policy, under "Where each algorithm is used".
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
@@ -119,6 +121,7 @@ export const CRYPTO_INVENTORY = [
       "src/key-relay/relay.ts",
       "src/mcp/server.ts",
       "src/memory.ts",
+      "src/quality/ci-proof.ts",
       "src/quality/prove-queue.ts",
       "src/runtimes/claude-code/plugin.ts",
       "src/runtimes/codex/sandbox.ts",
@@ -128,7 +131,7 @@ export const CRYPTO_INVENTORY = [
     ],
   },
   {
-    // Constant-time comparison of the hash of an enrollment code, a sign-in token, an OAuth token or the egress proxy's credentials, and of the key relay's token.
+    // Constant-time comparison. What each file compares is in the policy, under "Where each algorithm is used".
     name: "timingSafeEqual",
     primitive: "other",
     quantumSafe: true,

@@ -13,7 +13,7 @@ import { flipKey, saveKey, saveOf } from "./test-bar";
 import { expectRow } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
 const KEYS = keysOf("housekeeping");

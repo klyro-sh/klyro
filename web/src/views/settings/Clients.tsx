@@ -1,4 +1,5 @@
 import type { ClientRow, SigningKeyRow } from "../../../../src/web/shared-admin";
+import { PUSH_PLATFORM_WORDS } from "../../../../src/web/shared-push";
 import { ago } from "../../api";
 import { shownName } from "../../client-name";
 import { Badge, Button, ErrorState } from "../../components";
@@ -99,7 +100,10 @@ function Client({ client, alike, signingKeys, noPasskey, remote, busy, onRevoke,
       }
       about={about}
       sentence={`${PAGE_WORDS[client.page]} · ${client.scopes.join(", ")} · approved ${ago(client.approvedAt)} · ${seen}`}
-      lines={keyLine === undefined ? [] : [{ key: "key", text: keyLine }]}
+      lines={[
+        ...(keyLine === undefined ? [] : [{ key: "key", text: keyLine }]),
+        ...(client.push === undefined ? [] : [{ key: "push", text: `Registered for push notifications: ${PUSH_PLATFORM_WORDS[client.push.platform]}, ${ago(client.push.registeredAt)}` }]),
+      ]}
       under={
         !mayRegister || remote
           ? undefined

@@ -23,6 +23,8 @@ import {
   oauthRedirectSchema,
   oauthRequestSchema,
   passkeyOptionsBody,
+  pushPhoneBody,
+  pushPhoneResult,
   promptBody,
   promptChallengeBody,
   promptResult,
@@ -169,6 +171,11 @@ const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscal
 /** What a body of an environment route that does not fit is refused with. */
 const NO_ENVIRONMENT_CHANGE = "the body is not a change of an environment; nothing was changed";
 
+/** What a body of the two routes of the app's phone that does not fit is refused with: it repeats nothing of it. */
+const NO_PHONE = "the body is not what this address takes; nothing was changed";
+/** What Tailscale serves on them. */
+const PHONE_NOTE = "Served only over Tailscale, to the mobile app's access token alone: a signed-in browser gets 403, and so does every request while sign-in is off.";
+
 /** What an answer that holds a draft's texts says of them. */
 const DRAFT_TEXTS =
   "Refused over Tailscale unless `remote.full` is on. The texts of the draft are answered exactly as stored and are untrusted: whoever shows them makes control and invisible characters visible. " +
@@ -232,6 +239,9 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding, or several of one repo, into one ${marksFor("github").status("new")} ticket on a track of that repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
   { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work, or several with one reason, all or none (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
   { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", appScope: "answer", remoteNote: "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
+  // Where the mobile app's phone takes pushes (src/push/phones.ts); nothing is sent yet.
+  { id: "postPushPhone", method: "POST", path: "/push/phone", summary: "Register the address at which the calling app's phone takes push notifications, in place of the one it registered before", body: pushPhoneBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
+  { id: "postPushPhoneRemove", method: "POST", path: "/push/phone/remove", summary: "Forget the calling app's phone; it succeeds too when there is none", body: emptyBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
@@ -333,7 +343,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     remote: "local-always",
   },
   // The environments (src/environments/service.ts): who may use a secret is decided on the Mac alone.
-  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
+  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries, broker commands and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
   {
     id: "postEnvironmentChallenge",
     method: "POST",
@@ -348,7 +358,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     id: "postEnvironmentSign",
     method: "POST",
     path: "/environments/sign",
-    summary: "Make one change signed with the Mac's passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+    summary: "Make one change signed with the Mac's passkey: a secret's entry, a broker command, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
     body: environmentSignBody,
     bodyRefusal: NO_ENVIRONMENT_CHANGE,
     response: environmentsSchema,
@@ -358,7 +368,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     id: "postEnvironmentChange",
     method: "POST",
     path: "/environments/change",
-    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret from one, give a track none on purpose, or remove a binding",
+    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret or a broker command from one, give a track none on purpose, or remove a binding",
     body: environmentChangeBody,
     bodyRefusal: NO_ENVIRONMENT_CHANGE,
     response: environmentsSchema,
@@ -431,6 +441,8 @@ export interface AppCaller {
   readonly id: string;
   /** What the token holds. */
   readonly scopes: readonly OAuthScopeName[];
+  /** The name hash of the token's family, which one sign-in of the app keeps. */
+  readonly family: string;
 }
 
 export const SECURITY_HEADERS: Record<string, string> = {

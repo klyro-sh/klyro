@@ -2,13 +2,13 @@ import { realpath } from "node:fs/promises";
 import { extname, isAbsolute, join } from "node:path";
 import { isProtectedPath } from "../sessions/protected-paths.js";
 
-/** How Klyro's own two programs, ./sandbox-inner.ts and ./sandbox-check.ts, get into the sandbox of ./process-sandbox.ts. */
+/** How Klyro's own three programs, ./sandbox-inner.ts, ./sandbox-check.ts and ./sandbox-server.ts, get into the sandbox of ./process-sandbox.ts. */
 
 export const LINUX_SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
 /** The folder that holds `dist` (or `src`), `node_modules` and `plugin`. */
 export const KLYRO_ROOT = join(import.meta.dirname, "..", "..");
 
-/** What one of Klyro's own two programs needs to start, beside the policy. */
+/** What one of Klyro's own three programs needs to start, beside the policy. */
 export interface OwnProgram {
   readonly node: string;
   readonly file: string;
@@ -57,7 +57,7 @@ async function readLibraries(): Promise<readonly Library[]> {
   return libraries;
 }
 
-export async function ownProgram(name: "sandbox-inner" | "sandbox-check"): Promise<OwnProgram> {
+export async function ownProgram(name: "sandbox-inner" | "sandbox-check" | "sandbox-server"): Promise<OwnProgram> {
   return {
     node: await realpath(process.execPath),
     file: await realpath(join(import.meta.dirname, name + extname(import.meta.filename))),

@@ -11,6 +11,7 @@ import { safeText } from "../../text.js";
 import type { SessionPrepareInput } from "../types.js";
 import { launchProfileName } from "./argv.js";
 import { prepareCodexHome } from "./home.js";
+import { LOCAL_MODEL_SESSION_ENV, type LocalModelSettings } from "./local-model.js";
 import { CODEX_PROJECT_CONFIG } from "./project-config.js";
 import { PROFILE_NAME } from "./sandbox.js";
 import { sessionHooksText } from "./session-hooks.js";
@@ -22,14 +23,19 @@ import { tomlString } from "./toml.js";
 /**
  * What a session on Codex reads at its start: its own settings file in the
  * sessions' Codex home, written from Codex's source at tag `rust-v0.180.0`.
- * No real Codex has read it.
+ * No real Codex has read it. A session on a local model needs no sign-in, and
+ * its command line, not this file, names the server; its commands still reach
+ * no local port. But no session role may run on it yet.
  */
 
 /** The variables a session needs. The state folder's real name, which is the same before and after a start makes anything in it. */
-export const codexSessionEnv = (stateDir: string): Readonly<Record<string, string>> => ({ CODEX_HOME: codexHomeDir(realName(stateDir)) });
+export const codexSessionEnv = (stateDir: string, local?: LocalModelSettings): Readonly<Record<string, string>> => ({
+  CODEX_HOME: codexHomeDir(realName(stateDir)),
+  ...(local !== undefined ? LOCAL_MODEL_SESSION_ENV : {}),
+});
 
-/** The runtime's `prepareSession`. Each refusal comes before the session's file is written. */
-export async function prepareCodexSession(command: string, input: SessionPrepareInput): Promise<{ readonly warnings: readonly string[] }> {
+/** The runtime's `prepareSession`. Each refusal comes before the session's file is written. With `local` only the sign-in is not asked for. */
+export async function prepareCodexSession(command: string, input: SessionPrepareInput, local?: LocalModelSettings): Promise<{ readonly warnings: readonly string[] }> {
   const settings = codexSessionSettingsSchema.safeParse(input.settings);
   if (!settings.success) throw new Refusal("The session's settings file is not one Klyro writes for Codex. Start the session again");
   if (input.role !== "worker" || settings.data.role !== "worker" || settings.data.sandbox === null) throw new Refusal(NEEDS_SANDBOX);
@@ -42,7 +48,7 @@ export async function prepareCodexSession(command: string, input: SessionPrepare
   const place = await orCode("find the session's folders", () => sessionPlace(input));
   await refuseProjectConfig(place);
   const home = await orCode("prepare the home folder of its Codex sessions", () => prepareCodexHome(place.realStateDir));
-  await requireSignIn(place.realStateDir, command);
+  if (local === undefined) await requireSignIn(place.realStateDir, command);
 
   const profile = await orCode("write the session's Codex permission profile", async () => sessionProfile(settings.data, place, { name: id }));
   // `home` is below the state folder's real path, and Codex's trust in a hook names the file by it.

@@ -1,6 +1,6 @@
 # Cryptography policy
 
-The rules Klyro's own code follows for cryptography, and the list of algorithms it uses or accepts. [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts) holds the same list in code, `./zuke cbom` writes it as a CycloneDX 1.6 cryptographic bill of materials (`dist/cbom.cdx.json`), and [`test/crypto-policy.test.ts`](../../test/crypto-policy.test.ts) fails when the code leaves this policy or the inventory and the table below drift apart. A change that adds an algorithm adds it to the inventory and to the allowlist table in the same pull request.
+The rules Klyro's own code follows for cryptography, and the list of algorithms it uses or accepts. [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts) holds the same list in code, `./zuke cbom` writes it as a CycloneDX 1.6 cryptographic bill of materials (`dist/cbom.cdx.json`), and [`test/crypto-policy.test.ts`](../../test/crypto-policy.test.ts) fails when the code leaves this policy, or when the inventory and the allowlist below, its table and its lists of files, drift apart. A change that adds an algorithm adds it to the inventory, to the allowlist table and to the lists under it in the same pull request; a change that uses one in another file adds that file to the inventory and to the algorithm's list.
 
 Dependencies' own cryptography is out of this policy's reach: klyro-sh/klyro#151's dependency policy covers it.
 
@@ -89,7 +89,7 @@ Settings > Access shows the algorithm of each passkey and signed-in device, and 
 
 ### The secret store
 
-SOPS and age encrypt the secret store ([SPEC.md "The secret store"](../../SPEC.md#the-secret-store)), as programs of their own: age wraps the file's data key with X25519 and ChaCha20-Poly1305, and SOPS encrypts each value with AES-256-GCM. X25519 is not quantum-safe, so neither is the store: who keeps a copy of the file could read it with a future quantum computer. Klyro's own code calls none of these algorithms, so they are in neither the inventory nor the allowlist table.
+SOPS and age encrypt the secret store ([SPEC.md "The secret store"](../../SPEC.md#the-secret-store)), as programs of their own: age wraps the file's data key with X25519 and ChaCha20-Poly1305, and SOPS encrypts each value with AES-256-GCM. X25519 is not quantum-safe, so neither is the store: who keeps a copy of the file could read it with a future quantum computer. Klyro's own code calls none of these algorithms, so they are in neither the inventory nor the allowlist's table and lists.
 
 ## Cannot be post-quantum yet
 
@@ -106,18 +106,123 @@ SOPS and age encrypt the secret store ([SPEC.md "The secret store"](../../SPEC.m
 
 ## Allowlist
 
-One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts), in its order. Used in lists exactly the entry's `usedIn` files; the test checks that they match.
+One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts), in its order. The lists below the table name each algorithm's files.
 
-| Algorithm | Primitive | Used in | Quantum-safe |
-| --- | --- | --- | --- |
-| sha256 | hash | Decision digests, brief review hashes, the approved section of a published ticket, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token, the key identifier of the egress authority, the signed digest of a Linear API key, the version of the environments file, the names of lock guards: `src/away.ts`, `src/crypto/device-signature.ts`, `src/decisions/model.ts`, `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/drafts/issue-text.ts`, `src/egress/authority.ts`, `src/egress/proxy.ts`, `src/environments/store.ts`, `src/findings-promote.ts`, `src/github/linked-cache.ts`, `src/github/search-cache.ts`, `src/identity/common.ts`, `src/linear/key.ts`, `src/linear/tracker.ts`, `src/lock.ts`, `src/pipeline/acceptance.ts`, `src/pipeline/finished-track.ts`, `src/pipeline/held-findings.ts`, `src/pipeline/merge-hold.ts`, `src/pipeline/overlaps.ts`, `src/pipeline/repo-trust.ts`, `src/pipeline/runner.ts`, `src/pipeline/trust.ts`, `src/quality/scenario.ts`, `src/runtimes/claude-code/plugin.ts`, `src/runtimes/codex/session-hooks.ts`, `src/sessions/activity.ts`, `src/sessions/service.ts`, `src/tickets/brief.ts`, `src/tracks/service.ts`, `web/src/views/settings/LinearKey.tsx`, `web/src/views/settings/SigningKey.tsx` | yes |
-| CSPRNG | drbg | Passkey challenges, enrollment codes, sign-in tokens, record ids, draft ids, temporary file names, the egress proxy's session tokens and ports, the name of the egress authority, the key relay's token, the tokens in the proof queue's lock file and waiters' files and the names of the latter, Codex permission profile names, the file name in the check of a Codex worker's hooks, the MCP withdraw dialog's one-time codes: `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/doctor.ts`, `src/drafts/store.ts`, `src/egress/authority.ts`, `src/egress/session-file.ts`, `src/findings.ts`, `src/friction.ts`, `src/fsutil.ts`, `src/identity/common.ts`, `src/identity/oauth.ts`, `src/identity/store.ts`, `src/key-relay/relay.ts`, `src/mcp/server.ts`, `src/memory.ts`, `src/quality/prove-queue.ts`, `src/runtimes/claude-code/plugin.ts`, `src/runtimes/codex/sandbox.ts`, `src/sessions/canary.ts`, `src/sessions/tmux.ts`, `src/snapshot.ts` | yes |
-| timingSafeEqual | other | Comparing the hash of an enrollment code, a sign-in token, an OAuth token or the egress proxy's credentials, and the key relay's token: `src/decisions/remote-keys.ts`, `src/egress/proxy.ts`, `src/identity/common.ts`, `src/key-relay/relay.ts` | yes |
-| ML-DSA-44 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | yes |
-| EdDSA | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
-| ES256 | signature | Passkeys and the mobile app's device keys, verified only: `src/crypto/device-signature.ts`, `src/decisions/passkey.ts` | no |
-| RS256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
-| RSA-SHA256 | signature | GitHub App JWT, signing only; GitHub sets the algorithm: `src/github/app.ts` | no |
-| ECDSA | signature | P-256 with SHA-256: the certificates of the egress authority, for itself and its hosts: `src/egress/authority.ts` | no |
-| X25519MLKEM768 | kem | Hybrid TLS key exchange, Node's default; doctor checks the remote portal negotiates it: `src/remote/key-exchange.ts` | yes |
-| sha512 | hash | npm's lockfile integrity, compared with the tarballs `klyro verify` fetches, and the hash of `package-lock.json` kept with its result, which tells `klyro doctor` whether the dependencies changed since: `src/verify.ts` | yes |
+| Algorithm | Primitive | Quantum-safe |
+| --- | --- | --- |
+| sha256 | hash | yes |
+| CSPRNG | drbg | yes |
+| timingSafeEqual | other | yes |
+| ML-DSA-44 | signature | yes |
+| EdDSA | signature | no |
+| ES256 | signature | no |
+| RS256 | signature | no |
+| RSA-SHA256 | signature | no |
+| ECDSA | signature | no |
+| X25519MLKEM768 | kem | yes |
+| sha512 | hash | yes |
+
+### Where each algorithm is used
+
+One list per algorithm, in the table's order: exactly the files of the entry's `usedIn`, in its order, each with what it uses the algorithm for. The test checks that they match.
+
+#### sha256
+
+- `src/away.ts`: the name of the file that remembers what Klyro typed into a session, and the digest of each of those texts.
+- `src/crypto/device-signature.ts`: the id of a device key, over its public key, and the hash its signatures are made over.
+- `src/decisions/model.ts`: the digest of a decision, which an answer is bound to.
+- `src/decisions/passkey.ts`: the hash inside each passkey challenge, which binds the signature to the exact question, answer or action, and the hash of an OAuth client's request in the approval of that client.
+- `src/decisions/remote-keys.ts`: the hash of an enrollment code, the only form it is stored in.
+- `src/drafts/issue-text.ts`: the hash of the approved section of a published ticket.
+- `src/egress/authority.ts`: the key identifier of the egress authority, and the hash its certificates are signed over.
+- `src/egress/proxy.ts`: the hash of the egress proxy's credentials, its token among them, for the comparison in constant time.
+- `src/environments/store.ts`: the version of the environments file.
+- `src/findings-promote.ts`: the hash of a promoted finding's issue text, by which an issue already opened is found again.
+- `src/github/linked-cache.ts`: the cache key of a ticket's linked pull requests.
+- `src/github/search-cache.ts`: the cache key of a search.
+- `src/identity/common.ts`: the hash of a sign-in token or an OAuth token, the only form it is stored in.
+- `src/linear/key.ts`: the digest of a Linear API key, which the passkey signs in the key's place.
+- `src/linear/tracker.ts`: the receipt of a reviewed brief (its file name and the brief's hash), and the number that stands for a comment's id.
+- `src/lock.ts`: the names of lock guards.
+- `src/pipeline/acceptance.ts`: the ticket's part of the id of a question to accept a result.
+- `src/pipeline/finished-track.ts`: the id of the question to close a track.
+- `src/pipeline/held-findings.ts`: the tag of a pull request's head in the id of a question about a held finding.
+- `src/pipeline/merge-hold.ts`: the repository's part of the id of a merge question.
+- `src/pipeline/overlaps.ts`: the mark of an overlap event, one per pair of tickets.
+- `src/pipeline/repo-trust.ts`: the id of a repository's standing folder-trust decision.
+- `src/pipeline/runner.ts`: the mark of a wait event, and the hash of a brief that was not reviewed.
+- `src/pipeline/trust.ts`: the id of a session's folder-trust decision.
+- `src/quality/scenario.ts`: the digest of a brief's scenario, which the commit status carries.
+- `src/runtimes/claude-code/plugin.ts`: the folder names of the role plugin and the helper plugin, over what they hold.
+- `src/runtimes/codex/session-hooks.ts`: the trust in a Codex hook: the hash of the hook that Codex compares.
+- `src/sessions/activity.ts`: the digest of a session's screen, which shows whether it changed.
+- `src/sessions/service.ts`: the hash in a session's name, and the hash of its settings file in the launch record.
+- `src/tickets/brief.ts`: the brief review hash, which a review record names.
+- `src/tracks/service.ts`: the hash of a ticket's result comment, which pins the text a question was asked about.
+- `web/src/views/settings/LinearKey.tsx`: the signed digest of a Linear API key, worked out in the browser.
+- `web/src/views/settings/SigningKey.tsx`: the fingerprint of a device key, worked out in the browser.
+
+#### CSPRNG
+
+- `src/decisions/passkey.ts`: the nonces of passkey challenges.
+- `src/decisions/remote-keys.ts`: enrollment codes.
+- `src/doctor.ts`: the temporary file name of the check that the state folder is writable.
+- `src/drafts/store.ts`: draft ids.
+- `src/egress/authority.ts`: the name of the egress authority.
+- `src/egress/session-file.ts`: the egress proxy's session tokens, and where the search for a free port starts.
+- `src/findings.ts`: the record ids of findings.
+- `src/friction.ts`: the record ids of friction entries.
+- `src/fsutil.ts`: the temporary file names of atomic writes.
+- `src/identity/common.ts`: sign-in tokens and OAuth tokens.
+- `src/identity/oauth.ts`: the record ids of OAuth clients.
+- `src/identity/store.ts`: the record ids of devices.
+- `src/key-relay/relay.ts`: the key relay's token.
+- `src/mcp/server.ts`: the MCP withdraw dialog's one-time codes.
+- `src/memory.ts`: the record ids of facts in the repo memory.
+- `src/quality/ci-proof.ts`: the token that lets the CI runner read commands again after a proof's output.
+- `src/quality/prove-queue.ts`: the tokens in the proof queue's lock file and waiters' files, the names of the latter, and the name a stale file is moved aside to.
+- `src/runtimes/claude-code/plugin.ts`: the temporary folder names of a plugin copy.
+- `src/runtimes/codex/sandbox.ts`: Codex permission profile names.
+- `src/sessions/canary.ts`: the file name in the check of a Codex worker's hooks.
+- `src/sessions/tmux.ts`: the name of the tmux buffer that holds a message.
+- `src/snapshot.ts`: the temporary file and folder names of a snapshot.
+
+#### timingSafeEqual
+
+- `src/decisions/remote-keys.ts`: comparing the hash of an enrollment code.
+- `src/egress/proxy.ts`: comparing the hash of the egress proxy's credentials.
+- `src/identity/common.ts`: comparing the hash of a sign-in token or an OAuth token.
+- `src/key-relay/relay.ts`: comparing the key relay's token.
+
+#### ML-DSA-44
+
+- `src/decisions/passkey.ts`: passkeys, verified only.
+
+#### EdDSA
+
+- `src/decisions/passkey.ts`: passkeys, verified only.
+
+#### ES256
+
+- `src/crypto/device-signature.ts`: the mobile app's device keys, verified only.
+- `src/decisions/passkey.ts`: passkeys, verified only.
+
+#### RS256
+
+- `src/decisions/passkey.ts`: passkeys, verified only.
+
+#### RSA-SHA256
+
+- `src/github/app.ts`: the GitHub App JWT, signing only; GitHub sets the algorithm.
+
+#### ECDSA
+
+- `src/egress/authority.ts`: P-256 with SHA-256: the certificates of the egress authority, for itself and its hosts.
+
+#### X25519MLKEM768
+
+- `src/remote/key-exchange.ts`: hybrid TLS key exchange, Node's default; doctor checks the remote portal negotiates it.
+
+#### sha512
+
+- `src/verify.ts`: npm's lockfile integrity, compared with the tarballs `klyro verify` fetches, and the hash of `package-lock.json` kept with its result, which tells `klyro doctor` whether the dependencies changed since.

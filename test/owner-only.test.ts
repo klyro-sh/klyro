@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, MERGE_RULE_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
@@ -452,7 +453,7 @@ describe("guard: a text command that names an owner's command", () => {
   it("lists exactly the eight commands, and SPEC.md names each", async () => {
     expect(TEXT_COMMANDS).toEqual(["recall", "friction add", "remember", "finding add", "worker ask", "session send", "ticket add", "ticket issue"]);
     expect(TEXT_CALLS.map(([call]) => TEXT_COMMANDS.find((c) => call.startsWith("klyro " + c)))).toEqual(TEXT_COMMANDS);
-    const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
+    const spec = unwrap(await readFile(new URL("../SPEC.md", import.meta.url), "utf8"));
     const item = spec.split("\n").find((line) => line.startsWith("- **Owner-only commands, every session.**")) ?? "";
     for (const command of TEXT_COMMANDS) expect(item).toContain(`\`klyro ${command}\``);
   });

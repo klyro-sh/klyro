@@ -28,6 +28,7 @@ import { autoFile } from "../src/autoupdate.js";
 import { channelPaths, doctorLine, releaseWorld, type ReleaseWorld } from "./release-world.js";
 import { checkAutoUpdate } from "../src/doctor.js";
 import { runProcess, type RunOptions } from "../src/exec.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
@@ -1385,7 +1386,10 @@ describe("doctor's klyro check", () => {
       if (command === `rev-list --count HEAD..${TARGET}`) return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
       return allToolsWork(program, args);
     }).run;
-    const results = await runDoctor(await deps({ run, root }));
+    const d = await deps({ run, root });
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ updates: { channel: "branch" } }));
+    const results = await runDoctor(d);
     return { root, check: results.find((r) => r.name === "klyro") };
   }
 
@@ -1941,7 +1945,7 @@ describe("doctor: checks app", () => {
   });
 
   it("is described in SPEC.md with the App's six setup steps and its cache", async () => {
-    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8"));
     const gate = spec.slice(spec.indexOf("### Quality gate"));
     const setup = gate.slice(gate.indexOf("- **Checks App setup.**"), gate.indexOf("- **`checks app` check.**"));
     expect(setup.match(/^ {2}\d\. /gm)).toEqual(["  1. ", "  2. ", "  3. ", "  4. ", "  5. ", "  6. "]);
@@ -2369,6 +2373,14 @@ describe("the klyro check on the channel release", () => {
     w = await releaseWorld();
   });
   afterAll(() => w.end());
+
+  it("is ok with no config file on a clone past the newest release, and names the way back to the branch", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.1.0", w.commits.bare);
+    const line = await doctorLine(root, await tempPaths());
+    expect(line.status).toBe("ok");
+    for (const part of ["follows signed releases", "no signed release newer than", "klyro config set updates.channel branch"]) expect(line.detail).toContain(part);
+  });
 
   it("runs each command with doctor's env and time limit", async () => {
     const { remote, root } = await w.make();

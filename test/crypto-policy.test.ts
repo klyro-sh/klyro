@@ -234,40 +234,92 @@ function checkUsedIn(usesByFile: Map<string, Set<string>>, inventory: readonly C
   return errors;
 }
 
-/** The policy's `Algorithm | Primitive | Used in | Quantum-safe` table against the inventory. */
-function checkPolicyTable(markdown: string, inventory: readonly CryptoAlgorithm[] = CRYPTO_INVENTORY): string[] {
-  const lines = markdown.split("\n");
-  const header = lines.findIndex((l) => /^\|\s*Algorithm\s*\|\s*Primitive\s*\|\s*Used in\s*\|\s*Quantum-safe\s*\|\s*$/.test(l));
-  if (header === -1) return ["docs/security/crypto-policy.md has no `Algorithm | Primitive | Used in | Quantum-safe` table"];
-  const rows = new Map<string, { primitive: string; usedIn: string; quantumSafe: string }>();
-  for (const line of lines.slice(header + 2)) {
-    if (!line.startsWith("|")) break;
-    const cells = line.split("|").slice(1, -1).map((c) => c.trim().replace(/^`|`$/g, ""));
-    rows.set(cells[0] ?? "", { primitive: cells[1] ?? "", usedIn: cells[2] ?? "", quantumSafe: cells[3] ?? "" });
-  }
+const LISTS_HEADING = "### Where each algorithm is used";
+
+/** `found` against `wanted`: what is missing, extra or there twice, and else the first name out of order. */
+function checkNames(where: string, found: readonly string[], wanted: readonly string[], source: string): string[] {
   const errors: string[] = [];
-  for (const entry of inventory) {
-    const row = rows.get(entry.name);
-    if (row === undefined) {
-      errors.push(`the policy's allowlist table has no row for ${entry.name}`);
+  for (const name of wanted) if (!found.includes(name)) errors.push(`${where} leaves out ${name}`);
+  for (const [i, name] of found.entries()) {
+    if (found.indexOf(name) !== i) errors.push(`${where} lists ${name} twice`);
+    else if (!wanted.includes(name)) errors.push(`${where} lists ${name}, which is not in ${source}`);
+  }
+  if (errors.length > 0) return errors;
+  const at = found.findIndex((name, i) => name !== wanted[i]);
+  return at === -1 ? [] : [`${where} has ${found[at]} where ${source} has ${wanted[at]}; keep its order`];
+}
+
+/** The policy's `Algorithm | Primitive | Quantum-safe` table against the inventory. */
+function checkPolicyTable(lines: readonly string[], inventory: readonly CryptoAlgorithm[]): string[] {
+  const where = "the policy's allowlist table";
+  const headers = lines.flatMap((l, i) => (/^\|\s*Algorithm\s*\|\s*Primitive\s*\|\s*Quantum-safe\s*\|\s*$/.test(l) ? [i] : []));
+  const [header] = headers;
+  if (header === undefined) return ["docs/security/crypto-policy.md has no `Algorithm | Primitive | Quantum-safe` table"];
+  const errors: string[] = [];
+  if (headers.length > 1) errors.push("docs/security/crypto-policy.md has more than one `Algorithm | Primitive | Quantum-safe` table");
+  if (!/^\|(?:\s*-{3,}\s*\|){3}\s*$/.test(lines[header + 1] ?? "")) errors.push(`${where} has no \`| --- | --- | --- |\` line under its header`);
+  const names: string[] = [];
+  for (const line of lines.slice(header + 2)) {
+    if (line.trim() === "") break;
+    const row = /^\| ([^|`]+) \| ([^|]+) \| ([^|]+) \|$/.exec(line);
+    if (row === null) {
+      errors.push(`${where} has a line that is not \`| algorithm | primitive | yes or no |\`: ${line}`);
       continue;
     }
-    if (row.primitive !== entry.primitive) errors.push(`the policy's allowlist table says ${entry.name} is ${row.primitive}; the inventory says ${entry.primitive}`);
-    // "Used in" lists exactly the entry's usedIn files, as a set.
-    const cited = new Set(row.usedIn.match(/\b(?:web\/)?src\/[\w./-]+\.tsx?\b/g) ?? []);
-    for (const file of entry.usedIn) {
-      if (!cited.has(file)) errors.push(`the policy's allowlist table's Used in for ${entry.name} leaves out ${file}`);
-    }
-    for (const file of cited) {
-      if (!entry.usedIn.includes(file)) errors.push(`the policy's allowlist table's Used in for ${entry.name} lists ${file}, which is not in its usedIn`);
-    }
+    const [, name = "", primitive = "", quantumSafe = ""] = row;
+    names.push(name);
+    const entry = inventory.find((e) => e.name === name);
+    if (entry === undefined) continue;
+    if (primitive !== entry.primitive) errors.push(`${where} says ${name} is ${primitive}; the inventory says ${entry.primitive}`);
     const safe = entry.quantumSafe ? "yes" : "no";
-    if (row.quantumSafe !== safe) errors.push(`the policy's allowlist table says ${entry.name} is quantum-safe "${row.quantumSafe}"; the inventory says "${safe}"`);
+    if (quantumSafe !== safe) errors.push(`${where} says ${name} is quantum-safe "${quantumSafe}"; the inventory says "${safe}"`);
   }
-  for (const name of rows.keys()) {
-    if (!inventory.some((e) => e.name === name)) errors.push(`the policy's allowlist table lists ${name}, which is not in src/crypto/inventory.ts`);
+  return [...errors, ...checkNames(where, names, inventory.map((e) => e.name), "src/crypto/inventory.ts")];
+}
+
+/** The policy's lists of files, one per algorithm, against the inventory. A line it cannot read is an error, never skipped. */
+function checkPolicyLists(lines: readonly string[], inventory: readonly CryptoAlgorithm[]): string[] {
+  const starts = lines.flatMap((l, i) => (l.trimEnd() === LISTS_HEADING ? [i] : []));
+  const [start] = starts;
+  if (start === undefined) return ['docs/security/crypto-policy.md has no section "Where each algorithm is used"'];
+  const errors: string[] = [];
+  if (starts.length > 1) errors.push('docs/security/crypto-policy.md has more than one section "Where each algorithm is used"');
+  const lists: Array<{ name: string; files: string[] }> = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,3}\s/.test(line)) break;
+    if (line.trim() === "") continue;
+    const heading = /^#### (\S.*)$/.exec(line)?.[1];
+    if (heading !== undefined) {
+      lists.push({ name: heading.trimEnd(), files: [] });
+      continue;
+    }
+    const list = lists.at(-1);
+    if (list === undefined) {
+      if (!/^[A-Z]/.test(line)) errors.push(`the policy's lists have a line before the first algorithm's heading that is no sentence: ${line}`);
+      continue;
+    }
+    const item = /^- `([^`]+)`:(.*)$/.exec(line);
+    if (item === null) {
+      errors.push(`the policy's list for ${list.name} has a line that is not "- \`file\`: what it uses the algorithm for.": ${line}`);
+      continue;
+    }
+    const [, file = "", purpose = ""] = item;
+    list.files.push(file);
+    if (!/[\p{L}\d]/u.test(purpose)) errors.push(`the policy's list for ${list.name} does not say what ${file} uses it for`);
+    else if (!/^ \S.*\.$/.test(purpose)) errors.push(`the policy's list for ${list.name} has a line that is not "- \`file\`: what it uses the algorithm for.": ${line}`);
+  }
+  errors.push(...checkNames("the policy's lists of files", lists.map((l) => l.name), inventory.map((e) => e.name), "src/crypto/inventory.ts"));
+  for (const { name, files } of lists) {
+    const entry = inventory.find((e) => e.name === name);
+    if (entry !== undefined) errors.push(...checkNames(`the policy's list for ${name}`, files, entry.usedIn, "its usedIn"));
   }
   return errors;
+}
+
+/** The policy's allowlist, its table and its lists of files, against the inventory. */
+function checkPolicy(markdown: string, inventory: readonly CryptoAlgorithm[] = CRYPTO_INVENTORY): string[] {
+  const lines = markdown.split("\n");
+  return [...checkPolicyTable(lines, inventory), ...checkPolicyLists(lines, inventory)];
 }
 
 async function sourceFiles(): Promise<string[]> {
@@ -313,8 +365,8 @@ describe("Klyro's code follows the crypto policy", () => {
     expect(calls).toEqual(['src/github/app.ts "RSA-SHA256"']);
   });
 
-  it("keeps the policy's allowlist table in step with the inventory", async () => {
-    expect(checkPolicyTable(await readFile(POLICY, "utf8"))).toEqual([]);
+  it("keeps the policy's allowlist table and its lists of files in step with the inventory", async () => {
+    expect(checkPolicy(await readFile(POLICY, "utf8"))).toEqual([]);
   });
 
   it("passes the inventory's passkey algorithms to every WebAuthn registration call", async () => {
@@ -468,16 +520,89 @@ describe("the policy check refuses", () => {
     expect(scan(`import { createVerify } from "node:crypto";\ncreateVerify("sha256").update(data);`)).toEqual([unnamed("createVerify")]);
   });
 
-  it("a policy table missing an inventory entry", async () => {
-    const policy = await readFile(POLICY, "utf8");
-    const withoutRs256 = policy.split("\n").filter((l) => !l.startsWith("| RS256 |")).join("\n");
-    expect(checkPolicyTable(withoutRs256)).toEqual(["the policy's allowlist table has no row for RS256"]);
-    const swapped = policy.replace("`src/away.ts`, ", "`src/new.ts`, ");
-    expect(checkPolicyTable(swapped)).toEqual([
-      "the policy's allowlist table's Used in for sha256 leaves out src/away.ts",
-      "the policy's allowlist table's Used in for sha256 lists src/new.ts, which is not in its usedIn",
-    ]);
-    expect(checkPolicyTable("# No table here")).toEqual(["docs/security/crypto-policy.md has no `Algorithm | Primitive | Used in | Quantum-safe` table"]);
+  describe("a policy", () => {
+    /** The errors of the policy with `from`, which it holds once, replaced by `to`. */
+    async function changed(from: string, to: string): Promise<string[]> {
+      const policy = await readFile(POLICY, "utf8");
+      expect(policy.split(from), from).toHaveLength(2);
+      return checkPolicy(policy.replace(from, () => to));
+    }
+    const AWAY = /^- `src\/away\.ts`: .*$/m;
+    const line = async (pattern: RegExp): Promise<string> => pattern.exec(await readFile(POLICY, "utf8"))![0];
+    const RS256_ROW = "| RS256 | signature | no |\n";
+    const ES256_ROW = "| ES256 | signature | no |\n";
+    const RS256_LIST = "#### RS256\n\n- `src/decisions/passkey.ts`: passkeys, verified only.\n\n";
+
+    it("with no table", async () => {
+      expect(await changed("| Algorithm | Primitive | Quantum-safe |", "| Name | Primitive | Quantum-safe |")).toEqual([
+        "docs/security/crypto-policy.md has no `Algorithm | Primitive | Quantum-safe` table",
+      ]);
+    });
+
+    it("with no lists of files", async () => {
+      expect(await changed("### Where each algorithm is used\n", "### Files\n")).toEqual(['docs/security/crypto-policy.md has no section "Where each algorithm is used"']);
+    });
+
+    it("whose table leaves out an algorithm, or lists one more or one twice", async () => {
+      expect(await changed(RS256_ROW, "")).toEqual(["the policy's allowlist table leaves out RS256"]);
+      expect(await changed(RS256_ROW, `${RS256_ROW}| RS512 | signature | no |\n`)).toEqual(["the policy's allowlist table lists RS512, which is not in src/crypto/inventory.ts"]);
+      expect(await changed(RS256_ROW, RS256_ROW + RS256_ROW)).toEqual(["the policy's allowlist table lists RS256 twice"]);
+    });
+
+    it("whose lists leave out an algorithm, or hold one more or one twice", async () => {
+      expect(await changed(RS256_LIST, "")).toEqual(["the policy's lists of files leaves out RS256"]);
+      expect(await changed(RS256_LIST, `${RS256_LIST}#### RS512\n\n- \`src/decisions/passkey.ts\`: passkeys.\n\n`)).toEqual(["the policy's lists of files lists RS512, which is not in src/crypto/inventory.ts"]);
+      expect(await changed(RS256_LIST, RS256_LIST + RS256_LIST)).toEqual(["the policy's lists of files lists RS256 twice"]);
+    });
+
+    it("with its algorithms out of the inventory's order, in the table or the lists", async () => {
+      expect(await changed(ES256_ROW + RS256_ROW, RS256_ROW + ES256_ROW)).toEqual(["the policy's allowlist table has RS256 where src/crypto/inventory.ts has ES256; keep its order"]);
+      const rsa = "#### RSA-SHA256\n\n- `src/github/app.ts`: the GitHub App JWT, signing only; GitHub sets the algorithm.\n\n";
+      expect(await changed(RS256_LIST + rsa, rsa + RS256_LIST)).toEqual(["the policy's lists of files has RSA-SHA256 where src/crypto/inventory.ts has RS256; keep its order"]);
+    });
+
+    it("with a wrong primitive or a wrong quantum-safe value", async () => {
+      expect(await changed(RS256_ROW, "| RS256 | hash | no |\n")).toEqual(["the policy's allowlist table says RS256 is hash; the inventory says signature"]);
+      expect(await changed(RS256_ROW, "| RS256 | signature | yes |\n")).toEqual(['the policy\'s allowlist table says RS256 is quantum-safe "yes"; the inventory says "no"']);
+    });
+
+    it("whose table holds a line that is no row", async () => {
+      expect(await changed(RS256_ROW, `${RS256_ROW}| RS512 | signature |\n`)).toEqual([
+        "the policy's allowlist table has a line that is not `| algorithm | primitive | yes or no |`: | RS512 | signature |",
+      ]);
+      expect(await changed("| Quantum-safe |\n| --- | --- | --- |\n", "| Quantum-safe |\n")).toContain("the policy's allowlist table has no `| --- | --- | --- |` line under its header");
+    });
+
+    it("whose list leaves out a file, or holds one more or one twice", async () => {
+      const away = await line(AWAY);
+      expect(await changed(`${away}\n`, "")).toEqual(["the policy's list for sha256 leaves out src/away.ts"]);
+      expect(await changed(away, `${away}\n- \`src/new.ts\`: a cache key.`)).toEqual(["the policy's list for sha256 lists src/new.ts, which is not in its usedIn"]);
+      expect(await changed(away, `${away}\n${away}`)).toEqual(["the policy's list for sha256 lists src/away.ts twice"]);
+    });
+
+    it("whose list is out of the order of usedIn", async () => {
+      const [away, device] = [await line(AWAY), await line(/^- `src\/crypto\/device-signature\.ts`: the id .*$/m)];
+      expect(await changed(`${away}\n${device}`, `${device}\n${away}`)).toEqual([
+        "the policy's list for sha256 has src/crypto/device-signature.ts where its usedIn has src/away.ts; keep its order",
+      ]);
+    });
+
+    it("whose item says no purpose", async () => {
+      const away = await line(AWAY);
+      for (const empty of ["", " ", " ."]) {
+        expect(await changed(away, `- \`src/away.ts\`:${empty}`)).toEqual(["the policy's list for sha256 does not say what src/away.ts uses it for"]);
+      }
+    });
+
+    it("with a line in its lists that it cannot read", async () => {
+      const away = await line(AWAY);
+      for (const bad of ["More files use it.", "  - `src/new.ts`: nested.", "* `src/new.ts`: a star.", "- src/new.ts: no backticks.", "##### Deeper", "| `src/new.ts` |", "<!-- `src/new.ts` -->"]) {
+        expect(await changed(away, `${away}\n${bad}`)).toEqual([`the policy's list for sha256 has a line that is not "- \`file\`: what it uses the algorithm for.": ${bad}`]);
+      }
+      expect(await changed("#### sha256\n", "- `src/new.ts`: before the headings.\n\n#### sha256\n")).toEqual([
+        "the policy's lists have a line before the first algorithm's heading that is no sentence: - `src/new.ts`: before the headings.",
+      ]);
+    });
   });
 });
 
