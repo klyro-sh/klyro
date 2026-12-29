@@ -4,12 +4,13 @@ import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import type { Notice } from "../identity/notices.js";
+import type { DueRelease } from "../release-reminder.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isAnyClerkMergeQuestion, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
-import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, shortRef, uniqueIds } from "./needs.js";
+import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, releaseNeed, shortRef, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
@@ -121,6 +122,8 @@ export interface WebViewDeps {
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** The new devices and OAuth clients the owner has not confirmed; none while sign-in is off. */
   readonly notices?: () => Promise<readonly Notice[]>;
+  /** What the release reminder shows, while a release is due and it is not put off; undefined too when the config cannot be read, which has a check of its own. */
+  readonly dueRelease?: () => Promise<DueRelease | undefined>;
   /** The pull requests on the triage's record (triage-changes.json), oldest first. */
   readonly triagePulls?: () => Promise<readonly ChangeRef[]>;
   /** What the clerk last saw of each of them (triage-standing.json). */
@@ -339,6 +342,9 @@ export class WebViews {
       const waiting = stuck === 0 ? "" : `; ${stuck} stuck worker${stuck === 1 ? " waits" : "s wait"} on it`;
       needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...names.manager(entry.ref, since), ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
+
+    const release = await this.deps.dueRelease?.();
+    if (release !== undefined) needsYou.push(releaseNeed(release));
 
     // The count shows none of it.
     const triage = mode.count === true ? undefined : await this.triage(waitingDecisions, raised);
@@ -1200,14 +1206,17 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
 /** Typed from the config's gates, so one added there and not to the page's list does not compile. */
 const managerGates: { readonly [K in DecidableAskFirst]: `gates.${(typeof ASK_FIRST_GATES)[K]}` } = MANAGER_GATES;
 
+/** The settings that decide whether Klyro asks before it merges a pull request of the triage. */
+const TRIAGE_QUESTION_SETTINGS = ["selfImprovement.autoMerge", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"] as const;
+
 /**
  * The settings that can change when Klyro asks this decision's question, picked by what the decision is and never by
  * its text, which a session may have written. None for a question no setting changes.
  */
 export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSetting[] {
   const { askFirst, track, trust } = decision.posted;
-  // Always asked and always signed; the settings below are about tracks' tickets.
-  if (isTriageQuestion(decision)) return [];
+  // Always signed. The first key stops it for a pull request in which nothing asks; the others change what asks while that one is on.
+  if (isTriageQuestion(decision)) return TRIAGE_QUESTION_SETTINGS.map((key) => ({ key }));
   if (isTicketMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];
   if (askFirst === "message-people" || askFirst === "breaking-changes") return [{ key: managerGates[askFirst] }];

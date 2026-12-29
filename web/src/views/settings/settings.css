@@ -8,8 +8,8 @@
 .setting-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(20rem, 45%)); gap: var(--space-3) var(--space-6); align-items: start; padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
 .setting-row > * { grid-column: 1 / -1; }
 .setting-row:last-child { border-bottom: none; }
-/* A toggle shows its own outline only on :focus-visible, which focus set by a Link may not match. */
-.setting-row:focus-within { outline: var(--space-1) solid var(--accent); outline-offset: var(--space-1); }
+/* The row a link or the search led to (use-place.ts). A toggle shows its own outline only on :focus-visible, which focus set by a link may not match. */
+.setting-row[data-found] { outline: var(--space-1) solid var(--accent); outline-offset: var(--space-1); }
 .setting-row > .setting-text { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 .setting-text > p { margin: 0; }
 .setting-name { font-weight: var(--weight-strong); }
@@ -44,6 +44,10 @@
 .setting-under { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-5); min-width: 0; }
 .setting-under > .k-field { width: auto; }
 .setting-under > .notice { margin: 0; }
+/* The steps of an action, each on lines of their own; a name from elsewhere may be one long word. */
+.setting-under > .setting-under, .setting-plan { flex: 1 0 100%; }
+.setting-plan { display: grid; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+.setting-plan > p { margin: 0; }
 .setting-row + .notice { margin-top: var(--space-5); overflow-wrap: anywhere; }
 /* The addresses between two rows: the lines are the rows' own, and a thumb hits each link. */
 .setting-facts { border-bottom: 1px solid var(--line); }

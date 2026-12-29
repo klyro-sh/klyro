@@ -907,6 +907,7 @@ describe("the width tokens", () => {
     "health.css": [".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner"],
     "improve.css": [".improve-row", ".improve-bar"],
     "memory.css": [".memory-item", ".memory-filters"],
+    "environments.css": [".environments-row", ".environments-head", ".environments-said"],
     "updates.css": [".updates-list"],
   };
   const ITEMS = [".inbox-decision", ".inbox-need"];
@@ -920,6 +921,12 @@ describe("the width tokens", () => {
   it("leave a field in Settings its own width, where a longer value shows that it is cut", async () => {
     const css = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
     expect(declsFor(css, ".settings-body input")).toEqual({ "text-overflow": "ellipsis" });
+  });
+
+  it("outline a row in Settings that a link led to, and never one for the focus in it", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
+    expect(declsFor(css, ".setting-row[data-found]").outline).toBe("var(--space-1) solid var(--accent)");
+    expect(css).not.toMatch(/\.setting-row[^{},]*:focus/);
   });
 
   it("hold an open item in the Inbox to --read-width, but not on a phone", async () => {

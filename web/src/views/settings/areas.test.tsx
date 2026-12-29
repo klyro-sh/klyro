@@ -51,7 +51,7 @@ describe("settings areas", () => {
     for (const key of safety) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
-  it("holds exactly the twenty-five keys of Housekeeping, the daily triage's last, five of them signed", () => {
+  it("holds exactly the keys of Housekeeping, the daily triage's last, and which of them are signed", () => {
     const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
     expect(keysOf("housekeeping")).toEqual([
       "janitor.enabled",
@@ -69,6 +69,8 @@ describe("settings areas", () => {
       "updates.channel",
       "updates.auto",
       "updates.intervalMinutes",
+      "releaseReminder.repo",
+      "releaseReminder.afterDays",
       "watchdog.autoFix",
       "watchdog.thresholdMinutes",
       "watchdog.capPerHour",
@@ -78,6 +80,7 @@ describe("settings areas", () => {
       "selfImprovement.enabled",
       "selfImprovement.triageStopAfter",
       "selfImprovement.fixes",
+      "selfImprovement.autoMerge",
       "selfImprovement.repo",
     ]);
     expect(keysOf("housekeeping").filter(configChangeSigned)).toEqual([
@@ -85,6 +88,7 @@ describe("settings areas", () => {
       "updates.channel",
       "updates.auto",
       "selfImprovement.fixes",
+      "selfImprovement.autoMerge",
       "selfImprovement.repo",
     ]);
   });

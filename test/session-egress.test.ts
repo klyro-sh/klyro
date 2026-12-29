@@ -172,6 +172,9 @@ async function resumeStart(w: World): Promise<ResumeStart> {
   return "start" in built ? built.start : expect.fail(`no start: ${built.fail}`);
 }
 
+/** No start or restore gives a session an environment yet. */
+const FIELDS = ["version", "port", "token", "hosts"];
+
 const edit = async (w: World, change: Partial<EgressJson>) => writeFile(w.file, JSON.stringify({ ...(await w.egress()), ...change }));
 
 describe("a start", () => {
@@ -195,6 +198,7 @@ describe("a start", () => {
     };
     await w.svc.startWorker(TICKET);
     const { port, hosts } = await w.egress();
+    expect(Object.keys(await w.egress())).toEqual(FIELDS);
     const network = (await w.settings()).sandbox?.network;
     expect(network).toMatchObject({ httpProxyPort: port, socksProxyPort: port, strictAllowlist: true });
     expect(hosts).toEqual(network?.allowedDomains);
@@ -303,6 +307,7 @@ describe("a restore", () => {
     expect(w.steps).toEqual(["ask", "tmux new"]);
     expect(w.proxy.asked).toEqual([before.port]);
     expect(await w.egress()).toEqual(before);
+    expect(Object.keys(await w.egress())).toEqual(FIELDS);
   });
 
   /** What is wrong with the egress file or the proxy, and the reason a restore gives; `port` is that of the settings. */

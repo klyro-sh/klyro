@@ -56,6 +56,7 @@ export function invalid(setting: string, value: string, { nullable = false, frac
   }
   if (setting === "memoryDigest.at") return invalidTime(value);
   if (setting === "selfImprovement.repo") return REPO_NAME.test(value) ? undefined : "Must be owner/repo.";
+  if (setting === "releaseReminder.repo") return value === "null" || REPO_NAME.test(value) ? undefined : "Must be owner/repo. Clear the field to turn the reminder off.";
   // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
   // A model is a name of at least one character: "" would be stored as an empty name, which the server refuses.
   if ((setting.endsWith(".model") || setting === "inbox.blindPickModel") && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {

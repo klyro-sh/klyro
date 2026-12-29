@@ -30,6 +30,7 @@ import type {
 } from "../../src/web/shared.ts";
 import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
+import type { ChallengeAnswer, EntryRow, EnvironmentsView } from "../../src/web/shared-environments.ts";
 import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -971,6 +972,8 @@ export const config = {
     { key: "snapshots.keepDays", group: "snapshots", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
     { key: "updates.auto", group: "updates", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     { key: "updates.intervalMinutes", group: "updates", type: "integer", nullable: false, min: 10, max: 1440, value: "30", default: "30", set: false, signed: false },
+    { key: "releaseReminder.repo", group: "releaseReminder", type: "string", nullable: true, value: JSON.stringify(LONG_REPO), default: "null", set: true, signed: false },
+    { key: "releaseReminder.afterDays", group: "releaseReminder", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
     { key: "watchdog.autoFix", group: "watchdog", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
     { key: "watchdog.thresholdMinutes", group: "watchdog", type: "integer", nullable: false, min: 5, max: 240, value: "15", default: "15", set: false, signed: false },
     { key: "watchdog.capPerHour", group: "watchdog", type: "integer", nullable: false, min: 1, max: 6, value: "1", default: "1", set: false, signed: false },
@@ -1066,6 +1069,70 @@ const linearKey = {
   tracks: ["linear:example:owner/app:APP-1"],
 } satisfies LinearKeyView;
 
+/** Names and hosts at their longest: 40 and 63 characters without a space. */
+const LONG_SECRET = `s${"e".repeat(39)}`;
+const LONG_ENVIRONMENT = `e${"n".repeat(39)}`;
+const environmentEntry = {
+  secret: "openai",
+  hosts: ["api.openai.com", `${"h".repeat(63)}.${"o".repeat(63)}.example.com`],
+  wildcard: false,
+  header: "Authorization",
+  prefix: "Bearer",
+  variable: "OPENAI_API_KEY",
+  at: AT,
+  counts: true,
+} satisfies EntryRow;
+
+const environments = {
+  version: "0".repeat(64),
+  passkey: "registered",
+  environments: [
+    {
+      name: "prod",
+      secrets: [
+        environmentEntry,
+        { secret: LONG_SECRET, hosts: ["*.maps.example.com"], wildcard: true, header: `X-${"K".repeat(38)}`, prefix: "", variable: `${LONG_SECRET.toUpperCase()}_API_KEY`, at: DAY_BEFORE, why: "its signature is not of the Mac's passkey that is registered now, so sign it again" },
+      ],
+      // The page shows no broker command yet: klyro-sh/klyro#1057.
+      commands: [{ command: "send-mail", program: "/usr/local/bin/send-mail", args: ["--to", { prefix: "id=", kind: "number" }], variables: [{ variable: "MAIL_API_KEY", secret: "mail" }], at: DAY_BEFORE, counts: true }],
+    },
+    { name: LONG_ENVIRONMENT, secrets: [], commands: [] },
+  ],
+  bindings: [
+    { kind: "track", target: TRACK, environment: "prod", counts: true },
+    { kind: "track", target: LONG_REF, environment: null, counts: true },
+    { kind: "repo", target: LONG_REPO, environment: LONG_ENVIRONMENT, why: "its signature is not of the Mac's passkey that is registered now, so sign it again" },
+  ],
+  stored: ["openai", "mail"],
+} satisfies EnvironmentsView;
+
+/** The Environments page with an answer to its challenge, for `environments-open` in check.ts: an edit that changes each field. */
+export const ENVIRONMENTS_FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": identity,
+  "/api/away": away,
+  "/api/now/waiting": waiting,
+  "/api/tracks/names": trackNames,
+  "/api/decisions": decisions,
+  "/api/sessions": sessionsList,
+  "/api/health": health,
+  "/api/environments": environments,
+  "POST /api/environments/challenge": {
+    options: { challenge: "AAAA" },
+    content: {
+      kind: "secret",
+      environment: "prod",
+      secret: "openai",
+      hosts: [`${"n".repeat(63)}.${"o".repeat(63)}.example.com`, "*.openai.com"],
+      wildcard: true,
+      header: `X-${"K".repeat(38)}`,
+      prefix: "Token",
+      variable: `${"V".repeat(60)}_KEY`,
+      at: CLOCK,
+    },
+    before: environmentEntry,
+  } satisfies ChallengeAnswer & { options: unknown },
+};
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
@@ -1086,6 +1153,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/improve": improve,
   "/api/improve/memory-digest": memoryDigest,
   "/api/memory": memory,
+  "/api/environments": environments,
   "/api/admin/activity": activity,
   "/api/admin/settings-history": settingsHistory,
   "/api/admin/config": config,
@@ -1297,6 +1365,8 @@ const unsignedOpen = {
 
 /** The item about a browser that was added, which offers "It was me". */
 export const NEW_DEVICE = "Did you sign in on a new browser?";
+/** The item that a release is due, which offers "Not now". */
+export const RELEASE_DUE = "Time to cut a release?";
 const phoneNow = {
   ...now,
   needsYou: [
@@ -1310,6 +1380,17 @@ const phoneNow = {
       since: AT,
       link: "/settings?section=access",
       actions: [{ id: "settle-notice", label: "It was me", notice: "device:d2" }],
+      related: [],
+    },
+    {
+      id: "release:klyro-sh/klyro",
+      kind: "release",
+      label: "Release",
+      title: RELEASE_DUE,
+      text: "A security fix is in no release yet: pull request #1071, pull request #1068, commit 0a1b2c3, pull request #1060, pull request #1052 and 2 more. 41 changes wait for a release. The steps are in docs/releasing.md.",
+      since: AT,
+      link: "/system?tab=updates",
+      actions: [{ id: "release-not-now", label: "Not now", commit: "0a1b2c3".padEnd(40, "0") }],
       related: [],
     },
   ],

@@ -108,6 +108,9 @@ const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [
   ["Bash(env * klyro draft*)", "Bash(klyro linear*)"],
   ["Bash(klyro linear*)", "Bash(*dist/bin.js linear*)"],
   ["Bash(*dist/bin.js linear*)", "Bash(env * klyro linear*)"],
+  ["Bash(env * klyro linear*)", "Bash(klyro push*)"],
+  ["Bash(klyro push*)", "Bash(*dist/bin.js push*)"],
+  ["Bash(*dist/bin.js push*)", "Bash(env * klyro push*)"],
 ];
 
 /** Klyro's own MCP addresses, added since that commit to every session's settings, with the default `inbox.port`. */

@@ -4,6 +4,7 @@ import { isAnyClerkMergeQuestion } from "../pipeline/merge-hold.js";
 import { MAIN_FAILURE, mainFailureKey } from "../pipeline/main-failure.js";
 import { OWNER_APPROVAL } from "../pipeline/owner-merge.js";
 import type { Escalation } from "../pipeline/state.js";
+import type { DueRelease } from "../release-reminder.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, ticketRepo, type TicketRef } from "../refs.js";
 import { shown } from "../shown.js";
 import { safeText } from "../text.js";
@@ -207,6 +208,21 @@ export function noticeNeed({ id, about, page, since }: Notice): NeedDraft {
       ? { label: "New device", title: "Did you sign in on a new browser?", text: `A browser was added ${where} (device ${short}). ${revoke}` }
       : { label: "New client", title: about === "app" ? "Did you approve the mobile app?" : "Did you approve a new MCP client?", text: `It was approved ${where} (client ${short}). ${revoke}` };
   return { kind: "access", id, ...named, since, link: "/settings?section=access", actions: [{ id: "settle-notice", label: "It was me", notice: id }], related: [] };
+}
+
+/** The item that a release is due. Its text holds fixed words, numbers and short commit ids only. */
+export function releaseNeed({ repo, commit, since, text }: DueRelease): NeedDraft {
+  return {
+    kind: "release",
+    id: `release:${repo.toLowerCase()}`,
+    label: "Release",
+    title: "Time to cut a release?",
+    text,
+    since,
+    link: "/system?tab=updates",
+    actions: [{ id: "release-not-now", label: "Not now", commit }],
+    related: [],
+  };
 }
 
 /** The items with `~2`, `~3` and so on after an id an earlier item has, in the order they were made. Such an id can pass to the next item when an earlier one goes away. */

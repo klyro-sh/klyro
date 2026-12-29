@@ -3338,6 +3338,44 @@ describe("the proof in the worker playbook", () => {
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
     expect(rules).toContain("the `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario` statuses only it sets");
   });
+
+  it("takes a proof made in CI from the head's run, and leaves a new run of a green job to the manager", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    const start = worker.indexOf("**Exit 69: the repo's proof is made in CI.**");
+    expect(start).toBeGreaterThan(worker.indexOf("6. **Prove.**"));
+    const end = worker.indexOf("\n\nAfter any new push", start);
+    expect(end).toBeGreaterThan(start);
+    const text = worker.slice(start, end);
+    const order = [
+      "`klyro change checks <change>`",
+      "not the status `klyro/proof`, which only your own report sets",
+      "`klyro worker waiting ci`",
+      "`klyro worker artifact <run> <artifact>`",
+      "`unzip -q artifact-<id>.zip -d artifact-<id>`",
+      "`klyro check report --kind proof --file <the one .json file in it>`",
+      "delete the zip and the folder",
+      "read the report's answer and not the check",
+      "`klyro change rerun` once",
+      "When the job is green but its result is no fault of the change (a flaky test, a timeout), or its artifact is missing or expired",
+      "ask the manager at once with `klyro worker ask`",
+      "Use `klyro prove --here`, which runs the proof on this machine, only when the manager says so",
+    ];
+    let at = -1;
+    for (const phrase of order) {
+      const next = text.indexOf(phrase, at + 1);
+      expect(next, phrase).toBeGreaterThan(at);
+      at = next;
+    }
+    expect(text).toContain('"Proof (tests depend on the change)"');
+    expect(worker.slice(end).split("\n\n")[1]).toContain("where the repo's proof is made in CI, the result comes from the new head's run");
+
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const row = manager.split("\n").find((r) => r.startsWith("| `quality-gate-missing` |")) ?? "";
+    expect(row).toContain("Where the repo's `.klyro/proof.json` sets `ci`, no proof runs on the machine and the CI job that makes it has ended by the time of this event, so a missing `klyro/proof` means that the worker has not reported its result: send it the detail.");
+    const answering = manager.split("\n## Answering workers\n")[1]?.split("\n## ")[0] ?? "";
+    expect(answering).toContain("`gh run rerun <run> -R <repo> --job <job>`, at most 3 times");
+    expect(answering).toContain("When CI cannot make the proof, allow the worker `klyro prove --here`");
+  });
 });
 
 describe("the playbooks on repo memory", () => {
@@ -3862,6 +3900,7 @@ describe("the gh calls the plugin's texts still name", () => {
     ["skills/worker/SKILL.md", "No `gh` call runs outside the sandbox, so it has no sign-in", "says what a gh call lacks"],
     ["skills/worker/SKILL.md", "where a skill or the repo's guide says `gh`", "says what to run instead"],
     ["skills/worker/SKILL.md", "run the Klyro command where it says `gh`", "says what to run instead of a skill's call"],
+    ["skills/manager/SKILL.md", "`gh run rerun <run> -R <repo> --job <job>`", "klyro change rerun takes failed jobs only, and only a worker's own"],
     ["rules/KLYRO-RULES.md", "(`gh auth token`). `gh` and `git` read their own sign-in", "no session prints the sign-in"],
     ["rules/KLYRO-RULES.md", "So does every `gh` call, with no sign-in", "says what a gh call lacks"],
     ["rules/KLYRO-RULES.md", "A worker never runs `gh alias`", "names forms a worker never runs"],

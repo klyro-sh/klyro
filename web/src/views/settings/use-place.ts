@@ -140,7 +140,19 @@ function showNamed(page: HTMLElement, { setting, scope, part }: Place): HTMLElem
   toMiddle(row);
   // A row the Tailscale page only shows has no control: it takes the focus itself.
   (firstControl(row) ?? row).focus({ preventScroll: true });
+  markFound(row);
   return row;
+}
+
+/** Outlines the row a link or the search led to, until the owner presses or types in it, or the focus leaves its control. */
+function markFound(row: HTMLElement): void {
+  row.dataset.found = "";
+  const done = new AbortController();
+  const clear = () => {
+    delete row.dataset.found;
+    done.abort();
+  };
+  for (const act of ["pointerdown", "keydown", "focusout"] as const) row.addEventListener(act, clear, { signal: done.signal });
 }
 
 const toMiddle = (row: HTMLElement) => row.scrollIntoView({ block: "center" });
