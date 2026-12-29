@@ -17,8 +17,13 @@ export const CLAUDE_CODE_ENV_CREDENTIALS = [{ variable: "CLAUDE_CONFIG_DIR", fil
  */
 export const CLAUDE_CODE_SESSION_ENV = "~/.claude/session-env";
 
-/** That folder in the config folder that holds `credentialFile`; undefined for another runtime's file. */
+/**
+ * That folder in the config folder that holds `credentialFile`; undefined for
+ * another runtime's file. The record keeps paths alone, so the file's name
+ * tells whose it is: no other runtime's entry may have the same one
+ * (test/credential-files.test.ts).
+ */
 export function claudeCodeSessionEnv(credentialFile: string): string | undefined {
-  const name = "/.credentials.json";
+  const name = `/${CLAUDE_CODE_ENV_CREDENTIALS[0].file}`;
   return credentialFile.endsWith(name) ? `${credentialFile.slice(0, -name.length)}/session-env` : undefined;
 }

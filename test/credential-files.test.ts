@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { parseTicketRef } from "../src/refs.js";
+import { RUNTIME_ENV_CREDENTIALS } from "../src/runtimes/credentials.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { refuseOrNoteCodexOwnSignIn } from "../src/runtimes/codex/own-sign-in.js";
 import { codexHomeProblem } from "../src/runtimes/codex/sandbox.js";
@@ -92,6 +93,10 @@ describe("the folders with the sessions' proxy tokens", () => {
     await recordCredentialFiles(stateDir, { CLAUDE_CONFIG_DIR: real });
     expect(credentialFiles(stateDir)).toContain(join(elsewhere, ".credentials.json"));
     expect(sessionEnvFolders(stateDir, HOME)).toEqual([join(real, "session-env")]);
+  });
+
+  it("are told from other runtimes' by the name of the credentials file, which no other runtime has", () => {
+    expect(RUNTIME_ENV_CREDENTIALS.filter(({ file }) => file === ".credentials.json").map(({ variable }) => variable)).toEqual(["CLAUDE_CONFIG_DIR"]);
   });
 
   it("have the real path of ~/.claude when that is another one", async () => {
