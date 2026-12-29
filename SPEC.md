@@ -1778,6 +1778,7 @@ The clerk does nothing with the two results yet.
     The detail of `cve-lite` says how many were left out.
     Klyro prints a fix command only when it is made of the npm, pnpm, yarn or bun commands that add or update dependencies, in the forms the tool writes, with names and versions from the registry: nothing a shell can read as something else, no command that runs a package, and no address, git source or file as a package.
     It leaves out one of more than 200 characters, because a cut one can name another package.
+    A finding of which the tool could load only the id gets none, since nothing says that the package's fix command covers it.
     It never runs a fix command, and never starts the tool with an option that changes files or opens a pull request.
   - *What it sends out.*
     The names and versions of every package in the lockfile, private ones included, go to OSV (`api.osv.dev`), and for npm also to `registry.npmjs.org`.

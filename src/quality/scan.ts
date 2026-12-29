@@ -417,11 +417,11 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<AdvisedRun>
       const result = await run(args);
       // 0: nothing known; 1: vulnerabilities found. Anything else did not scan.
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
-      let advisories: Advisory[] = [];
+      let advisories = new Map<ScanFinding, Advisory>();
       const osv = parsed(ctx, tool, result.stdout, (stdout) => {
         const found = parseOsvPackages(stdout, ctx.dir);
         if (result.code === 1 && found.length === 0) throw new Error("it reported vulnerabilities but listed none");
-        advisories = found.map(({ finding, ...pkg }) => advisoryOf(finding, pkg));
+        advisories = new Map(found.map(({ finding, ...pkg }) => [finding, advisoryOf(finding, pkg)]));
         return found.map(({ finding }) => finding);
       });
       return { ...osv, advisories };
