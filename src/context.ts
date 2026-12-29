@@ -304,8 +304,8 @@ export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "r
   });
 }
 
-/** The drafts of tracks that do not exist yet: what the owner reads, checks, approves and sends back. */
-export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">): DraftsService {
+/** The drafts of tracks that do not exist yet: what the owner reads, checks, approves, sends back and publishes. */
+export function draftsService(deps: ContextDeps): DraftsService {
   const clock = deps.clock ?? systemClock;
   return new DraftsService({
     store: new DraftStore({ stateDir: deps.paths.stateDir, clock }),
@@ -314,6 +314,14 @@ export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">
     run: deps.run,
     stateDir: deps.paths.stateDir,
     providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
+    publishing: {
+      trackers: async (providers) => {
+        const client = await signIn(deps);
+        const linear = linearSetup(deps.paths, providers, outgoingCheck(deps));
+        return { trackers: createTrackers(client, linear), tracks: trackServiceFor(deps, client, linear) };
+      },
+      events: () => eventBus(deps),
+    },
   });
 }
 
