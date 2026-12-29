@@ -1189,14 +1189,17 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
 /** Typed from the config's gates, so one added there and not to the page's list does not compile. */
 const managerGates: { readonly [K in DecidableAskFirst]: `gates.${(typeof ASK_FIRST_GATES)[K]}` } = MANAGER_GATES;
 
+/** The settings that decide whether Klyro asks before it merges a pull request of the triage. */
+const TRIAGE_QUESTION_SETTINGS = ["selfImprovement.autoMerge", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"] as const;
+
 /**
  * The settings that can change when Klyro asks this decision's question, picked by what the decision is and never by
  * its text, which a session may have written. None for a question no setting changes.
  */
 export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSetting[] {
   const { askFirst, track, trust } = decision.posted;
-  // Always signed, and no other setting stops the question: the ones below are about tracks' tickets.
-  if (isTriageQuestion(decision)) return [{ key: "selfImprovement.autoMerge" }];
+  // Always signed. The first key stops it for a pull request in which nothing asks; the others change what asks while that one is on.
+  if (isTriageQuestion(decision)) return TRIAGE_QUESTION_SETTINGS.map((key) => ({ key }));
   if (isTicketMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];
   if (askFirst === "message-people" || askFirst === "breaking-changes") return [{ key: managerGates[askFirst] }];

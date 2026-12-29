@@ -716,15 +716,16 @@ describe("with selfImprovement.autoMerge on", () => {
   describe("in Klyro's own public repo", () => {
     const own = (files: FakePull["files"], repo = "klyro-sh/klyro", config: Record<string, unknown> = {}) =>
       due({ repo, config: { selfImprovement: { repo, autoMerge: true }, ...config }, pull: { files } });
-    const REACHES = "the change reaches every install that updates itself from this branch";
+    const REACHES =
+      "in Klyro's own repository only `SPEC.md` and files in `changes/` merge without a question, since what merges there reaches the installs that update themselves from this branch and, for tests, the machines and sessions that run them";
     const MAY = "src/web/shared-role-help.ts";
     const WEB = "web/src/places.ts";
     const moved = (from: string, to: string) => [{ filename: to, previous_filename: from, status: "renamed", patch: "" }];
 
     it.each<[string, FakePull["files"], string?]>([
-      ["a test file alone", changed("test/lock.test.ts")],
-      ["a changelog entry, the spec, web tests and a browser check", changed("changes/x.md", "SPEC.md", "web/src/App.test.tsx", "web/src/a/b.test.ts", "web/e2e/check.ts")],
-      ["a test file, with the repo's name in another case", changed("test/lock.test.ts"), "Klyro-SH/Klyro"],
+      ["a changelog entry alone", changed("changes/x.md")],
+      ["a changelog entry and the spec", changed("changes/x.md", "SPEC.md")],
+      ["the spec, with the repo's name in another case", changed("SPEC.md"), "Klyro-SH/Klyro"],
     ])("merges %s without asking", async (_, files, repo) => {
       const w = await own(files, repo);
       await w.run();
@@ -734,18 +735,25 @@ describe("with selfImprovement.autoMerge on", () => {
     });
 
     it.each<[string, FakePull["files"], string, string?]>([
+      ["a test file alone", changed("test/lock.test.ts"), REACHES],
+      ["a test helper", changed("test/helpers.ts"), REACHES],
+      ["a test of the web app", changed("web/src/App.test.tsx"), REACHES],
+      ["a browser check, with the repo's name in another case", changed("web/e2e/check.ts"), REACHES, "Klyro-SH/Klyro"],
+      ["the spec with a test", changed("SPEC.md", "test/lock.test.ts"), REACHES],
+      ["a changelog entry with a source file", changed("changes/x.md", MAY), REACHES],
       ["a test file with src/lock.ts", changed("test/lock.test.ts", "src/lock.ts"), `${REACHES}; ${ALWAYS_REASON}`],
       ["src/lock.ts alone", changed("src/lock.ts"), `${REACHES}; ${ALWAYS_REASON}`],
       ["a source file on no list", changed(MAY), REACHES],
       ["a file of the web app on no list", changed(WEB), REACHES],
       ["a source file on no list, with the repo's name in another case", changed(MAY), REACHES, "Klyro-SH/Klyro"],
       ["that file moved into test/", moved(MAY, "test/role-help.ts"), REACHES],
+      ["that file moved into changes/", moved(MAY, "changes/role-help.md"), REACHES],
       ["an image the web app bundles", changed("docs/assets/logo.png"), REACHES],
       ["a page that is published", changed("docs/a.md"), REACHES],
       ["the README, the licence and the API document", changed("README.md", "SECURITY.md", "LICENSE", "api/openapi.json"), REACHES],
       ["the spec in another case", changed("spec.md"), REACHES],
-      ["a dot name in test/", changed("test/.x"), REACHES],
-      ["the test that pins the lists", changed("test/always-ask.test.ts"), ALWAYS_REASON],
+      ["a dot name in changes/", changed("changes/.x"), REACHES],
+      ["the test that pins the lists", changed("test/always-ask.test.ts"), `${REACHES}; ${ALWAYS_REASON}`],
     ])("asks about %s, and says why", async (_, files, reason, repo) => {
       const w = await own(files, repo);
       await w.run();
@@ -754,7 +762,7 @@ describe("with selfImprovement.autoMerge on", () => {
       untouched(w);
     });
 
-    it.each([["a source file", MAY], ["package.json", "package.json"]])("still asks about %s, excepted and with the hold on dependencies off", async (_, file) => {
+    it.each([["a source file", MAY], ["a test", "test/lock.test.ts"], ["package.json", "package.json"]])("still asks about %s, excepted and with the hold on dependencies off", async (_, file) => {
       const w = await own(changed(file), undefined, { gates: { sensitiveExcept: ["**", "klyro-sh/klyro:**"], holdNewDependencies: false } });
       await w.run();
       expect((await w.last()).posted.why).toContain(`about this one: ${REACHES}.`);
@@ -762,7 +770,7 @@ describe("with selfImprovement.autoMerge on", () => {
     });
 
     it("leaves a fork to the rules every other repo has", async () => {
-      const w = await own(changed(MAY, WEB, "docs/a.md"), "me/klyro");
+      const w = await own(changed(MAY, WEB, "docs/a.md", "test/lock.test.ts", "web/e2e/check.ts", "web/src/App.test.tsx"), "me/klyro");
       await w.run();
       expect(w.gh.merges).toHaveLength(1);
       const asks = await own(changed("src/lock.ts"), "me/klyro");

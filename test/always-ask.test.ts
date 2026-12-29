@@ -1,11 +1,10 @@
 // The files whose change makes a pull request of the triage ask while selfImprovement.autoMerge is on:
 // TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts, pinned here, and that no file git tracks here slips past it unnoticed.
 // This file is on that list itself, so a pull request that adds its own new file to MAY_MERGE asks.
-import { readFile } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runProcess } from "../src/exec.js";
-import { KLYRO_REPO, mayReachInstalls, NO_INSTALL_RUNS, TRIAGE_ALWAYS_ASK, isSensitive, matchesAny } from "../src/pipeline/sensitive-paths.js";
+import { KLYRO_REPO, mayReachOthers, RUNS_NOWHERE, TRIAGE_ALWAYS_ASK, isSensitive, matchesAny } from "../src/pipeline/sensitive-paths.js";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -334,6 +333,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "web/src/draft-api.ts",
       "web/src/visible-text.ts",
       "src/sessions/author-commands.ts",
+      "src/release-reminder.ts",
       "test/always-ask.test.ts",
     ]);
     const files = await tracked();
@@ -363,30 +363,9 @@ describe("the files that always ask in a pull request of the triage", () => {
   });
 });
 
-describe("the files of Klyro's repo that reach no other install", () => {
+describe("the files of Klyro's repo that run on nobody's machine", () => {
   it("are exactly these, read narrowly", () => {
-    expect(NO_INSTALL_RUNS).toEqual(["test/**", "web/e2e/**", "web/src/**/*.test.ts", "web/src/**/*.test.tsx", "changes/**", "SPEC.md"]);
-    for (const path of ["docs/a.md", "docs/assets/logo.png", "README.md", "spec.md", "Test/a.ts", "sub/SPEC.md", "test/.x", "src/a.test.ts", "web/src/a.ts"]) expect(mayReachInstalls(path), path).toBe(true);
-  });
-
-  it("are imported by nothing an install builds", async () => {
-    const files = await tracked();
-    const known = new Set(files);
-    const built = files.filter((path) => /^(src|web\/src)\/.*\.(ts|tsx|css)$|^web\/[^/]+\.(ts|html)$/.test(path) && !WEB_TEST.test(path));
-    const texts = await Promise.all(built.map(async (path) => [path, await readFile(join(ROOT, path), "utf8")] as const));
-    const relative = texts.flatMap(([path, text]) =>
-      [...text.matchAll(/["'(](\.{1,2}\/[^"'()\s?]+)/g)].flatMap(([, to = ""]) => {
-        const at = posix.join(posix.dirname(path), to);
-        return [at, at.replace(/\.js$/, ".ts"), at.replace(/\.js$/, ".tsx"), `${at}.ts`, `${at}.tsx`];
-      }),
-    );
-    // The two targets an install runs name their files from the repo's top folder.
-    const build = await readFile(join(ROOT, "build.ts"), "utf8");
-    const targets = ["compile", "ui"].map((name) => new RegExp(`^  ${name} = target\\(\\)[^]*?^    \\}\\);$`, "m").exec(build)?.[0] ?? "");
-    const named = targets.flatMap((text) => [...text.matchAll(/"(?:\.\/)?([^"\s]+)"/g)].map(([, path = ""]) => path));
-    const used = [...new Set([...relative, ...named])].filter((path) => known.has(path));
-    // The scan sees an image from outside the web app, and what each target names.
-    expect(used).toEqual(expect.arrayContaining(["docs/assets/logo.png", "tsconfig.build.json", "web/vite.config.ts"]));
-    expect(used.filter((path) => !mayReachInstalls(path))).toEqual([]);
+    expect(RUNS_NOWHERE).toEqual(["changes/**", "SPEC.md"]);
+    for (const path of ["docs/a.md", "docs/assets/logo.png", "README.md", "spec.md", "Changes/a.md", "sub/SPEC.md", "changes/.x", "test/a.test.ts", "test/helpers.ts", "web/e2e/check.ts", "web/src/a.test.tsx", "web/src/a.ts"]) expect(mayReachOthers(path), path).toBe(true);
   });
 });

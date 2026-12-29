@@ -278,24 +278,25 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "web/src/draft-api.ts",
   "web/src/visible-text.ts",
   "src/sessions/author-commands.ts",
+  "src/release-reminder.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];
 
 /**
- * The files of Klyro's own public repo that no install builds or runs, and
- * that are not published, but for a changelog entry. An install that updates
- * itself from `main` builds `src/` and the web app, which bundles images of
- * `docs/`, and `docs/` and `README.md` go to klyro.sh on each push to `main`.
- * The clerk cannot read the settings of other people's installs, so in
- * `KLYRO_REPO` a pull request of the triage merges without asking only when
- * each of its files is one of these, and on neither list that asks. Nothing
- * lifts that. Other repos do not use it.
+ * The files of Klyro's own public repo that run on nobody's machine: changelog
+ * entries and the spec. What else merges there reaches others: an install that
+ * updates itself from `main` builds `src/` and the web app, who works on
+ * Klyro and the triage run its tests and build, and `docs/` and `README.md`
+ * go to klyro.sh on each push. The clerk cannot read the settings of other
+ * people's machines, so in `KLYRO_REPO` a pull request of the triage merges
+ * without asking only when each of its files is one of these, and on neither
+ * list that asks. Nothing lifts that. Other repos do not use it.
  */
-export const NO_INSTALL_RUNS: readonly string[] = ["test/**", "web/e2e/**", "web/src/**/*.test.ts", "web/src/**/*.test.tsx", "changes/**", "SPEC.md"];
+export const RUNS_NOWHERE: readonly string[] = ["changes/**", "SPEC.md"];
 
-/** Whether the file is outside `NO_INSTALL_RUNS`. That list loosens, so it is read narrowly: case counts, and a dot name matches no `*`. */
-export const mayReachInstalls = (path: string): boolean => !NO_INSTALL_RUNS.some((glob) => posix.matchesGlob(path, glob));
+/** Whether the file is outside `RUNS_NOWHERE`. That list loosens, so it is read narrowly: case counts, and a dot name matches no `*`. */
+export const mayReachOthers = (path: string): boolean => !RUNS_NOWHERE.some((glob) => posix.matchesGlob(path, glob));
 
 /** A file of a PR as the gate reads it: its name, and a renamed file's old name. */
 export interface NamedFile {
