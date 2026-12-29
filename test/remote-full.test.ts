@@ -50,16 +50,9 @@ import { SessionTerminals } from "../src/web/terminal.js";
 import { settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
-/** While `full`, the write of the phones' file fails, as on a full disk; every other file is written. */
+/** While `full`, the write of the phones' file fails. */
 const disk = vi.hoisted(() => ({ full: false }));
-vi.mock("../src/fsutil.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/fsutil.js")>();
-  const writeFileAtomic: typeof actual.writeFileAtomic = async (file, ...rest) => {
-    if (disk.full && file.endsWith("push-phones.json")) throw new Error("no space left on device");
-    return actual.writeFileAtomic(file, ...rest);
-  };
-  return { ...actual, writeFileAtomic };
-});
+vi.mock("../src/fsutil.js", async (importOriginal) => (await import("./disk-fault.js")).failingPhoneWrites(disk, importOriginal));
 
 const HOST = "mac.tail1234.ts.net";
 const ORIGIN = `https://${HOST}:8443`;

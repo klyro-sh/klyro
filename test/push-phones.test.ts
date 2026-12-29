@@ -11,16 +11,9 @@ import { type PhoneAddress, phoneAddress, PushPhonesUnreadableError } from "../s
 import { APP_ORIGIN, APP_RESOURCE, addKey, hold } from "./app-keys.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
-/** While `full`, the write of the phones' file fails, as on a full disk; every other file is written. */
+/** While `full`, the write of the phones' file fails. */
 const disk = vi.hoisted(() => ({ full: false }));
-vi.mock("../src/fsutil.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/fsutil.js")>();
-  const writeFileAtomic: typeof actual.writeFileAtomic = async (file, ...rest) => {
-    if (disk.full && file.endsWith("push-phones.json")) throw new Error("no space left on device");
-    return actual.writeFileAtomic(file, ...rest);
-  };
-  return { ...actual, writeFileAtomic };
-});
+vi.mock("../src/fsutil.js", async (importOriginal) => (await import("./disk-fault.js")).failingPhoneWrites(disk, importOriginal));
 
 /** A push token of the form each platform has, easy to find in a text. */
 const ios = (pair = "ab"): PhoneAddress => ({ platform: "ios", token: pair.repeat(32), environment: "sandbox" });
@@ -307,7 +300,7 @@ describe("a phone whose app lost its access", () => {
     expect([out, failed]).toEqual([`Removed the client ${w.gone.client}  "Klyro"  ${APP_ORIGIN}, with its tokens.\n`, false]);
     expect(err.trim().split("\n")).toEqual([expect.stringContaining("push notifications")]);
     expect(err).not.toContain("fake-test-token");
-    if (how === "not writable") expect(err).toContain("no space left on device");
+    if (how === "not writable") expect(err).toContain("disk full");
     expect((await w.clients.list()).map((c) => c.id)).toEqual([w.kept.client]);
     expect(await w.text()).toBe(content);
     if (how === "damaged") expect(await w.phones.counting(on)).toHaveProperty("unreadable");
