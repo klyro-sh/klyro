@@ -151,6 +151,8 @@ const SAMPLES: readonly Sample[] = [
   onId("env create", "prod"),
   onId("env rm", "prod"),
   { argv: ["env", "rm", "prod", "openai"], subject: "prod openai" },
+  { argv: ["env", "rm", "prod", "--command", "report"], subject: "prod command report" },
+  { argv: ["env", "rm", "prod", "--command", M] },
   onTicket("env bind", "--none"),
   onTicket("env unbind"),
   { argv: ["env", "unbind", "O/r"], subject: "o/r", failed: "o/r" },
