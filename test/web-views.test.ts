@@ -197,7 +197,7 @@ async function world(
     setHoldNotes: (entries: ReadonlyArray<readonly [string, HoldNote]>) => (notes = () => new Map(entries)),
     failHoldNotes: () =>
       (notes = () => {
-        throw new Error("holds.json cannot be read as Klyro's record of holds");
+        throw new Error("/Users/x/.local/state/klyro/holds.json cannot be read as Klyro's record of holds");
       }),
     setOpenPulls: (entries: ReadonlyArray<readonly [string, string]>) => (pulls = () => new Map(entries)),
     failOpenPulls: () =>
@@ -1208,7 +1208,7 @@ describe("Now view: held tickets", () => {
       expect(card?.hold).toBeUndefined();
       expect((await w.views.now()).needsYou.find((n) => n.id === "clerk:holds")).toEqual({
         kind: "health",
-        text: "The record of holds (holds.json) could not be read: holds.json cannot be read as Klyro's record of holds. The Board does not show the reasons and times managers gave until it can.",
+        text: "The record of holds (holds.json) could not be read: <path> cannot be read as Klyro's record of holds. The Board does not show the reasons and times managers gave until it can.",
         id: "clerk:holds",
         label: "Klyro",
         title: "Klyro cannot read why tickets are on hold",

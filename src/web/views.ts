@@ -21,6 +21,7 @@ import type { ShippedGitHub } from "../github/shipped-details.js";
 import type { SessionRole } from "../runtimes/choices.js";
 import { configRuntimeOf, missingHelperCapabilities, runtimeChoices, sessionRoleRuntime, sessionRuntimeIds } from "../runtimes/catalog.js";
 import { shown } from "../shown.js";
+import { withoutPaths } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
@@ -281,7 +282,7 @@ export class WebViews {
       needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.`, ...names.clerkRecord(), related: [] });
     }
     if (notesRead.error !== undefined) {
-      needsYou.push({ kind: "health", text: `The record of holds (holds.json) could not be read: ${notesRead.error}. The Board does not show the reasons and times managers gave until it can.`, ...names.holdNotes(), related: [] });
+      needsYou.push({ kind: "health", text: `The record of holds (holds.json) could not be read: ${withoutPaths(notesRead.error)}. The Board does not show the reasons and times managers gave until it can.`, ...names.holdNotes(), related: [] });
     }
     for (const board of tracks) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url, ...names.unreadTrack(board.ref), related: [link("track", board.ref, board.url)] });
