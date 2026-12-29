@@ -356,7 +356,7 @@ describe("what it refuses", () => {
     for (const id of [UNKNOWN, "../x", "DR-0A1B2C3D"]) {
       const { out, error } = await w.approve(id);
       expect(out).toBe("");
-      const back = await draftsService({ paths: w.paths, clock: new FakeClock(), run: async () => ({ code: 1, stdout: "", stderr: "" }) }).sendBackNewest(id, "no").catch((e: unknown) => e);
+      const back = await draftsService({ env: {}, paths: w.paths, clock: new FakeClock(), run: async () => ({ code: 1, stdout: "", stderr: "" }) }).sendBackNewest(id, "no").catch((e: unknown) => e);
       expect((error as Error).message).toBe((back as Error).message);
     }
   });
