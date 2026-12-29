@@ -4,6 +4,7 @@ import { FIRST_COUNTER } from "../crypto/device-signature.js";
 import { deviceForm } from "../decisions/device-answers.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import { CLIENT_SCOPES } from "../identity/oauth.js";
+import { phoneAddress } from "../push/phones.js";
 import {
   AUTO_OUTCOMES,
   CHANGE_TYPES,
@@ -561,6 +562,11 @@ export const signInBody = z.strictObject({ assertion: webauthnResponse, code: z.
 export const signedInSchema = z
   .strictObject({ token: z.string().describe("Sent as `Authorization: Bearer <token>`; shown once"), expiresAt: iso })
   .meta({ id: "SignedIn" });
+/** The rules of a push token are in src/push/phones.ts. */
+export const pushPhoneBody = phoneAddress.meta({ id: "PushPhoneRequest" });
+/** Never `ok: false`: a phone that was not registered is an error. */
+export const pushPhoneResult = z.strictObject({ ok: z.literal(true) }).meta({ id: "PushPhoneResult" });
+
 export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
 
 /** The query of the authorization URL a client opened, as the browser has it; the server checks it anew each time. */

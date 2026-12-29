@@ -98,19 +98,20 @@ interface Endpoint {
  * The client an access token was given to and the scopes it holds, for exactly
  * `resource`. Undefined for any other token, while sign-in is off, and when the
  * store cannot be read; it never throws. The client's name is as the client
- * chose it: escape it before showing it. `lastSeenAt` is what the store holds.
+ * chose it: escape it before showing it. `family` is the name hash of the token's
+ * family. `lastSeenAt` is what the store holds.
  */
 export async function checkAccessToken(
   deps: { readonly identity: { readonly clients: Pick<IdentityStore["clients"], "check"> }; readonly signInConfig: SignInConfig },
   token: string,
   resource: string,
-): Promise<{ readonly id: string; readonly name?: string; readonly scopes: readonly OAuthScope[]; readonly lastSeenAt?: string } | undefined> {
+): Promise<{ readonly id: string; readonly name?: string; readonly scopes: readonly OAuthScope[]; readonly family: string; readonly lastSeenAt?: string } | undefined> {
   try {
     if (!(await signInNeeded(deps))) return undefined;
     const found = await deps.identity.clients.check(token, resource);
-    if (found === undefined) return undefined;
-    const { id, name, lastSeenAt } = found.client;
-    return { id, ...(name !== undefined ? { name } : {}), scopes: found.scopes, ...(lastSeenAt !== undefined ? { lastSeenAt } : {}) };
+    if (found?.client.family === undefined) return undefined;
+    const { id, name, family, lastSeenAt } = found.client;
+    return { id, ...(name !== undefined ? { name } : {}), scopes: found.scopes, family: family.name, ...(lastSeenAt !== undefined ? { lastSeenAt } : {}) };
   } catch {
     return undefined;
   }

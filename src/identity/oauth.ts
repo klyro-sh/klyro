@@ -19,7 +19,8 @@ export const MCP_SCOPES = ["read", "records"] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 /**
  * Every scope the file may hold. For the mobile app `read` opens the API's read
- * routes and `answer` the five that answer and withdraw decisions. Only the app
+ * routes and the two that register and remove its phone for push notifications,
+ * and `answer` the five that answer and withdraw decisions. Only the app
  * can be granted `answer` (KIND_SCOPES in src/web/oauth.ts).
  */
 export const CLIENT_SCOPES = [...MCP_SCOPES, "answer"] as const;

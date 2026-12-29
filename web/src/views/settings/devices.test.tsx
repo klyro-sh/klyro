@@ -278,6 +278,13 @@ describe("the approved clients", () => {
     expect(section().textContent).toContain("The programs you approved to use Klyro.");
   });
 
+  it("says that an app registered its phone for push notifications, for which platform and since when, and nothing of it for any other", async () => {
+    await openWith([MCP, APP, { ...APP, id: "eeeeeeee-1111-4222-8333-444455556666", push: { platform: "ios", registeredAt: APP.approvedAt } }]);
+    const texts = clients().map((c) => c.textContent ?? "");
+    expect(texts.map((t) => t.includes("push notifications"))).toEqual([false, false, true]);
+    expect(texts[2]).toMatch(/Registered for push notifications: iOS, .* ago/);
+  });
+
   it("shows a name as text, with what cannot be seen as its code point", async () => {
     await openWith([
       client("aaaaaaaa", { name: MARKUP }),

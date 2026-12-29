@@ -7,6 +7,7 @@ import { PAGE_WORDS } from "./page-words";
 import { KeyOfClient, LoneKey } from "./SigningKey";
 import "./devices.css";
 
+const PLATFORM = { ios: "iOS", android: "Android" } as const;
 const KIND = { app: "Mobile app", mcp: "MCP client" } as const;
 
 /** The start of a client's id, as `klyro identity clients revoke` takes it. */
@@ -99,7 +100,10 @@ function Client({ client, alike, signingKeys, noPasskey, remote, busy, onRevoke,
       }
       about={about}
       sentence={`${PAGE_WORDS[client.page]} · ${client.scopes.join(", ")} · approved ${ago(client.approvedAt)} · ${seen}`}
-      lines={keyLine === undefined ? [] : [{ key: "key", text: keyLine }]}
+      lines={[
+        ...(keyLine === undefined ? [] : [{ key: "key", text: keyLine }]),
+        ...(client.push === undefined ? [] : [{ key: "push", text: `Registered for push notifications: ${PLATFORM[client.push.platform]}, ${ago(client.push.registeredAt)}` }]),
+      ]}
       under={
         !mayRegister || remote
           ? undefined

@@ -593,6 +593,8 @@ export interface ClientRow {
   readonly approvedAt: string;
   /** Absent when it never used a token. */
   readonly lastSeenAt?: string;
+  /** The app's phone for push notifications, never its push token. Absent when it registered none that counts, and when they could not be read. */
+  readonly push?: { readonly platform: "ios" | "android"; readonly registeredAt: string };
 }
 
 /** One signing key of the mobile app. Its public key, proof and counter are never in it. */

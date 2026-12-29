@@ -77,6 +77,11 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postOAuthAnswer: [{ body: { query: `response_type=code&client_id=client-1&state=${M}&scope=${M}&redirect_uri=${M}`, approve: true, assertion: ASSERTION }, subject: "client-1" }],
   postRunner: [{ body: { peek: false }, subject: undefined }],
   postClerk: [{ body: { dryRun: false }, subject: undefined }],
+  postPushPhone: [
+    { body: { platform: "android", token: M }, subject: undefined },
+    { body: { platform: "ios", token: "ab".repeat(32), environment: "sandbox" }, subject: undefined },
+  ],
+  postPushPhoneRemove: [{ body: {}, subject: undefined }],
   postAway: [{ body: { on: true, assertion: ASSERTION }, subject: undefined }],
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
@@ -156,8 +161,8 @@ describe("the recorded actions", () => {
       if (!Object.hasOwn(RECORDED_ROUTES, r.id) || typeof r.response === "string") return false;
       return topLevelFields(z.toJSONSchema(r.response, { io: "output", unrepresentable: "any" })).includes("ok");
     });
-    // A route added here must mean "the action failed" by `ok: false`: `recorded` logs it so.
-    expect(withOk.map((r) => r.id)).toEqual(["postHealthAction"]);
+    // A route added here must mean "the action failed" by `ok: false`: `recorded` logs it so. The two of the phone only ever answer true.
+    expect(withOk.map((r) => r.id)).toEqual(["postPushPhone", "postPushPhoneRemove", "postHealthAction"]);
   });
 
   it("writes no line for an unrecorded route, or a request that changes nothing", async () => {
