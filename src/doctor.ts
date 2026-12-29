@@ -51,6 +51,7 @@ import { redactUrl, safeText, shellQuote } from "./text.js";
 import { countingPhones, eventBus, secretStore, sessionRegistry } from "./context.js";
 import { inSession } from "./owner-only.js";
 import { PUSH_SECRETS, PUSH_SETUP } from "./push/credentials.js";
+import type { PushPhone } from "./push/phones.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { PUSH_PLATFORM_WORDS } from "./web/shared-push.js";
 import { Tmux } from "./sessions/tmux.js";
@@ -382,7 +383,7 @@ const PUSH_KEY_WORDS: Readonly<Record<PushKey, string>> = { production: "Apple p
 async function checkPush(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   if (inSession(deps.env)) return { status: "ok", detail: "not checked in a Klyro session" };
   let names: ReadonlySet<string>;
-  let phones;
+  let phones: readonly PushPhone[];
   try {
     names = new Set(await secretStore(deps).list());
     const read = await countingPhones(deps);

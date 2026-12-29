@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { GoogleCredential } from "./credentials.js";
 import type { PushPhone } from "./phones.js";
-import { type Answer, answerJson, knownCode, type Outcome, postHttps, PUSH_HOSTS, type PushNetwork, waitAtLeast } from "./transport.js";
+import { type Answer, answerJson, jwtPart, KEPT_SECONDS, knownCode, MINUTE, type Outcome, postHttps, PUSH_HOSTS, type PushNetwork, waitAtLeast } from "./transport.js";
 
 /**
  * One push to one Android phone, through Firebase Cloud Messaging (FCM), with
@@ -11,7 +11,6 @@ import { type Answer, answerJson, knownCode, type Outcome, postHttps, PUSH_HOSTS
  * Access tokens are only in this sender's memory.
  */
 
-const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const TOKEN_PATH = "/token";
 
@@ -53,7 +52,7 @@ export class GoogleSender {
       host: PUSH_HOSTS.google,
       path: `/v1/projects/${encodeURIComponent(credential.projectId)}/messages:send`,
       headers: { authorization: `Bearer ${token.text}`, "content-type": "application/json" },
-      body: JSON.stringify({ message: { token: phone.token, notification: { title: push.title }, data: { id: push.id }, android: { ttl: "86400s" } } }),
+      body: JSON.stringify({ message: { token: phone.token, notification: { title: push.title }, data: { id: push.id }, android: { ttl: `${KEPT_SECONDS}s` } } }),
     });
     if ("lost" in reply) return waitAtLeast(10_000, reply.lost);
     if (reply.status === 401) this.tokens = this.tokens.filter((t) => t !== token);
@@ -102,13 +101,11 @@ export class GoogleSender {
 
 const madeWith = (a: GoogleCredential, b: GoogleCredential): boolean => a.privateKeyId === b.privateKeyId && a.clientEmail === b.clientEmail && a.key.equals(b.key);
 
-const part = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
-
 /** The JWT that asks for an access token which can only send pushes. */
 function assertion({ clientEmail, privateKeyId, key }: GoogleCredential, now: number): string {
   const iat = Math.floor(now / 1000);
   const claims = { iss: clientEmail, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: `https://${PUSH_HOSTS.googleTokens}${TOKEN_PATH}`, iat, exp: iat + HOUR / 1000 };
-  const text = `${part({ alg: "RS256", typ: "JWT", kid: privateKeyId })}.${part(claims)}`;
+  const text = `${jwtPart({ alg: "RS256", typ: "JWT", kid: privateKeyId })}.${jwtPart(claims)}`;
   return `${text}.${createSign("RSA-SHA256").update(text).sign(key, "base64url")}`;
 }
 

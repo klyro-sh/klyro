@@ -3,20 +3,17 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { AppleCredential, AppleEnvironment } from "./credentials.js";
 import type { PushPhone } from "./phones.js";
-import { type Answer, answerJson, knownCode, type Outcome, postHttp2, PUSH_HOSTS, type PushNetwork, waitAtLeast } from "./transport.js";
+import { type Answer, answerJson, jwtPart, KEPT_SECONDS, knownCode, MINUTE, type Outcome, postHttp2, PUSH_HOSTS, type PushNetwork, waitAtLeast } from "./transport.js";
 
 /**
  * One push to one iPhone, through Apple's push service (APNs), with a JWT
  * signed by the owner's key. JWTs are only in this sender's memory.
  */
 
-const MINUTE = 60_000;
 /** Apple takes a JWT for an hour. */
 const JWT_MS = 50 * MINUTE;
 /** Apple refuses a key that signs a new JWT more often than this. */
 const NEW_JWT_MS = 20 * MINUTE;
-/** How long Apple keeps a push for a phone it cannot reach. */
-const KEPT_SECONDS = 24 * 60 * 60;
 
 const CODES: ReadonlySet<string> = new Set([
   "Unregistered", "ExpiredToken", "BadDeviceToken", "DeviceTokenNotForTopic", "InvalidProviderToken", "ExpiredProviderToken", "MissingProviderToken", "Forbidden",
@@ -81,10 +78,8 @@ export class AppleSender {
 
 const madeWith = (a: AppleCredential, b: AppleCredential): boolean => a.keyId === b.keyId && a.teamId === b.teamId && a.key.equals(b.key);
 
-const part = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
-
 function signedJwt({ keyId, teamId, key }: AppleCredential, now: number): string {
-  const text = `${part({ alg: "ES256", kid: keyId })}.${part({ iss: teamId, iat: Math.floor(now / 1000) })}`;
+  const text = `${jwtPart({ alg: "ES256", kid: keyId })}.${jwtPart({ iss: teamId, iat: Math.floor(now / 1000) })}`;
   return `${text}.${sign("sha256", Buffer.from(text), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
 }
 

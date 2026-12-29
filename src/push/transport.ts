@@ -36,6 +36,13 @@ export const REQUEST_MS = 10_000;
 /** The most that is read of an answer. */
 export const MAX_ANSWER_BYTES = 64 * 1024;
 
+export const MINUTE = 60_000;
+/** How long Apple and Google keep a push for a phone they cannot reach. */
+export const KEPT_SECONDS = DAY / 1000;
+
+/** The header or the claims of a JWT, as they go into its text. */
+export const jwtPart = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
+
 export interface Answer {
   readonly status: number;
   readonly retryAfter: string | undefined;
