@@ -779,6 +779,8 @@ export class FakeGitHub {
       url: c.url,
       body: c.body,
       isMinimized: c.hidden === true,
+      lastEditedAt: c.editedBy === undefined ? null : (c.editedAt ?? "2026-12-10T10:00:00Z"),
+      editor: c.editedBy === undefined ? null : { __typename: c.editedByType ?? "User", login: c.editedBy },
     }));
   }
 
@@ -1510,7 +1512,7 @@ const REVIEW_THREADS_NAMES = new Set([
 const CHANGE_COMMENTS_NAMES = new Set([
   "query", "KlyroChangeComments", "owner", "repo", "number", "after", "String", "Int", "name",
   "repository", "pullRequest", "state", "comments", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
-  "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body", "isMinimized",
+  "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body", "isMinimized", "lastEditedAt", "editor",
 ]);
 
 /** The names a KlyroIssueConversation query may use, as GitHub's Issue and IssueComment types have them. */

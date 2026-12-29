@@ -606,7 +606,10 @@ export class FakeCodeHost implements CodeHost {
     const { state, comments, history } = this.get(ref);
     return {
       state,
-      comments: comments.map(({ id, author, bot, at, url, body, hidden }) => ({ id, author, bot, at, url, body, hidden })),
+      comments: comments.map(({ id, author, bot, at, url, body, hidden, edited }) => ({
+        id, author, bot, at, url, body, hidden,
+        ...(edited !== undefined ? { editedAt: edited.at, editedBy: edited.by, editedByBot: edited.bot } : {}),
+      })),
       reviews: history
         .filter((r) => (r.text ?? "").trim() !== "")
         .map((r) => ({
