@@ -130,6 +130,8 @@ export const runtimeStatusDeps = (deps: ContextDeps): StatusDeps => ({
   paths: deps.paths,
   run: deps.run,
   now: (deps.clock ?? systemClock).now(),
+  env: deps.env,
+  secrets: secretStore(deps),
   ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
 });
 
@@ -435,6 +437,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         root: deps.root ?? CLONE_ROOT,
         // Health runs no git fetch; System > Updates shows whether the clone is current.
         checkFreshness: false,
+        secrets: secretStore(deps),
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
         ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
       }),
@@ -622,7 +625,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir }), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir, secrets: secretStore(deps) }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });

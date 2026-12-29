@@ -48,6 +48,7 @@ const FILE_PAGES: Readonly<Record<string, Partial<Place>>> = {
   "docs/runtimes/claude-code.md": { title: "Claude Code", group: "AI, tracker and code host", order: 220 },
   "docs/runtimes/codex.md": { title: "Codex CLI", group: "AI, tracker and code host", order: 230 },
   "docs/runtimes/local-pi.md": { title: "Local models", group: "AI, tracker and code host", order: 240 },
+  "docs/runtimes/opencode.md": { title: "OpenCode", group: "AI, tracker and code host", order: 250 },
   "docs/security/threat-model.md": { title: "Threat model", group: "Security", order: 320 },
   "docs/security/evidence.md": { title: "Security evidence", group: "Security", order: 330 },
   "docs/security/crypto-policy.md": { title: "Cryptography policy", group: "Security", order: 340 },

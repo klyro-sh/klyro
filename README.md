@@ -71,11 +71,11 @@ Klyro reaches your AI, your tracker and your code host through provider interfac
 
 Klyro reaches the outside world through three kinds of provider, each behind its own interface. The pipeline, the decision inbox and the safety rules are Klyro's own; a provider plugs in underneath them.
 
-The interfaces are in place, and the list of implementations is still short. GitHub Issues is the default tracker, and Linear an optional one. GitHub is the only code host today. Claude Code runs the sessions by default; Codex CLI can answer the decision inbox's blind pick, run a read-only helper agent, such as the code reviewer, and, as a preview no real Codex has run, run workers. A local model can answer one-shot prompts.
+The interfaces are in place, and the list of implementations is still short. GitHub Issues is the default tracker, and Linear an optional one. GitHub is the only code host today. Claude Code runs the sessions by default; Codex CLI can answer the decision inbox's blind pick, run a read-only helper agent, such as the code reviewer, and, as a preview no real Codex has run, run workers. A local model can answer one-shot prompts. OpenCode can answer the blind pick with your own API key; no real OpenCode has run it.
 
 | Provider | What it does | Ships today | Add one |
 | --- | --- | --- | --- |
-| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, read-only helpers and, as a preview, workers (all three also on a local model), and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
+| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, read-only helpers and, as a preview, workers (all three also on a local model), [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts, and [OpenCode](docs/runtimes/opencode.md) for the blind pick with your own API key | [docs/runtimes.md](docs/runtimes.md) |
 | Tracker | Holds the tracks and their tickets. | GitHub Issues (default), [Linear](#linear-tracker-adapter) (optional) | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
@@ -481,6 +481,7 @@ Before you open a pull request:
 | [docs/runtimes/claude-code.md](docs/runtimes/claude-code.md) | The Claude Code runtime: what it needs, its settings, and how to run a second install. |
 | [docs/runtimes/codex.md](docs/runtimes/codex.md) | The Codex CLI preview: how to let it answer the blind pick, run a reviewer or run a worker, what it can see, and how to go back. |
 | [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) | The local model runtime for one-shot prompts: its settings, checks, limits and errors. |
+| [docs/runtimes/opencode.md](docs/runtimes/opencode.md) | The OpenCode runtime for the blind pick: its API key, settings, cost and errors. |
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |
 | [`api/openapi.json`](api/openapi.json) | The HTTP API, generated from the server's routes and schemas. |
 | [`changes/`](changes/README.md) | One changelog entry per pull request, shown in System > Updates. |

@@ -14,15 +14,14 @@ const CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = {
   "claude-code": CLAUDE_CODE_CREDENTIAL_PATHS,
   codex: CODEX_CREDENTIAL_PATHS,
   "local-pi": LOCAL_PI_CREDENTIAL_PATHS,
+  opencode: OPENCODE_CREDENTIAL_PATHS,
 };
 
 /**
  * Every known runtime's credential files: every session denies them, whichever
- * runtime it runs on. OpenCode is not a runtime kind yet, but an owner may use
- * it already, so its paths follow the kinds' own; klyro-sh/klyro#982 moves
- * them into the record above.
+ * runtime it runs on.
  */
-export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set([...Object.values(CREDENTIALS_BY_KIND).flat(), ...OPENCODE_CREDENTIAL_PATHS])];
+export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set(Object.values(CREDENTIALS_BY_KIND).flat())];
 
 /** A credential file in a folder that a variable names. */
 export interface EnvCredential {
@@ -36,6 +35,7 @@ const ENV_CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly EnvCredenti
   "claude-code": [],
   codex: CODEX_ENV_CREDENTIALS,
   "local-pi": [],
+  opencode: [],
 };
 
 /** Every known runtime's `EnvCredential`s. */

@@ -455,6 +455,26 @@ const PI_TEXT = /--no-context-files|--no-prompt-templates|--no-extensions|PI_COD
 const piHits = (path: string, text: string): string[] =>
   path.startsWith("src/runtimes/local-pi/") ? [] : text.split("\n").flatMap((line, i) => (!isComment(line) && PI_TEXT.test(line) ? [`${path}:${i + 1}`] : []));
 
+/** OpenCode's own variables, flags and command, which only src/runtimes/opencode/ names. */
+const OPENCODE_TEXT = /OPENCODE_(?:CONFIG|DISABLE|PASSWORD|RIPGREP|FILEWATCHER)|["'`]--server["'`],|(["'])opencode\1,\s*\[/;
+const openCodeHits = (path: string, text: string): string[] =>
+  path.startsWith("src/runtimes/opencode/") ? [] : text.split("\n").flatMap((line, i) => (!isComment(line) && OPENCODE_TEXT.test(line) ? [`${path}:${i + 1}`] : []));
+
+describe("OpenCode's command line stays behind the runtime seam", () => {
+  it("is named in src/ only under src/runtimes/opencode/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) hits.push(...openCodeHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on the command, a flag or a variable outside it", () => {
+    for (const line of ['await run("opencode", ["--version"]);', 'const args = ["run", "--server", url];', 'env.OPENCODE_DISABLE_AUTOUPDATE = "1";']) {
+      expect(openCodeHits("src/context.ts", line)).toEqual(["src/context.ts:1"]);
+      expect(openCodeHits("src/runtimes/opencode/index.ts", line)).toEqual([]);
+    }
+  });
+});
+
 describe("Pi's command line stays behind the runtime seam", () => {
   it("is named in src/ only under src/runtimes/local-pi/", async () => {
     const hits: string[] = [];

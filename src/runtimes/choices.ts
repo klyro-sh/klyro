@@ -5,7 +5,7 @@
  */
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
-export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi"] as const;
+export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi", "opencode"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */

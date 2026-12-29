@@ -10827,7 +10827,8 @@
             "enum": [
               "claude-code",
               "codex",
-              "local-pi"
+              "local-pi",
+              "opencode"
             ]
           },
           "displayName": {
