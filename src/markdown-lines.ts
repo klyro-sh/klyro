@@ -43,7 +43,8 @@ const TABLE_DELIMITER = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
 const FENCE = /^(?:(`{3,})[^`]*|(~{3,}).*)$/;
 /** HTML that ends at its own end mark, not at the next blank line. */
 const RAW_HTML: ReadonlyArray<readonly [start: RegExp, end: RegExp]> = [
-  [/^<!--/, /-->/],
+  // An HTML comment, spelt so that semgrep's parser takes it for no comment of its own.
+  [/^<!-{2}/, /-{2}>/],
   [/^<(?:script|pre|style|textarea)(?:[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
 ];
 
