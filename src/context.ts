@@ -50,12 +50,12 @@ import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
-import type { TicketRef } from "./refs.js";
+import { parseRepoText, type TicketRef } from "./refs.js";
 import { dueRelease, releaseNotNow, type ReminderReadDeps } from "./release-reminder.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
-import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
+import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
@@ -755,6 +755,10 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       commentTicket: async (ref, body) => {
         await trackerFor(trackers, ref).comment(ref, body);
       },
+      openIssuesBy: async (name, creator) => {
+        const [owner = "", repo = ""] = parseRepoText(name).split("/");
+        return trackers.github.listOpenBy({ owner, repo }, creator, new Date(0).toISOString());
+      },
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       origin: (pull, read) => codeHostFor(hosts, pull).changeOrigin(pull, read),
       inFull: (pull) => codeHostFor(hosts, pull).changeInFull(pull, { checksApp: config.github.checksApp.id }),
@@ -791,6 +795,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
+    pushAccess: (repo) => repoAccessForRepo(config.providers, repo).pushAccess(deps.run, repo),
+    triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),

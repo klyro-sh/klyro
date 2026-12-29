@@ -1,6 +1,7 @@
 /**
  * What decides whether a triage session may start, and the start the clerk
- * makes for pull requests of the triage (SPEC.md "Triage pull requests"). The
+ * makes for pull requests of the triage (SPEC.md "Triage pull requests") and for
+ * failures on `main` (SPEC.md "A failure on `main`"). The
  * daily step's own start is `triageIfDue` in ./commands/extras.ts.
  */
 import type { Clock } from "./clock.js";
@@ -9,7 +10,7 @@ import type { FrictionLog } from "./friction.js";
 import { errorReason } from "./pipeline/errors.js";
 import { roleRuntime } from "./runtimes/index.js";
 import type { SessionService, SessionView } from "./sessions/service.js";
-import { readResumedAt, readTriageRuns, recordTriageStartForPulls, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
+import { readResumedAt, readTriageRuns, recordTriageStartForFailures, recordTriageStartForPulls, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 
 /** How the prompt of every triage session begins. */
 export const TRIAGE_PROMPT = "You are the Klyro triage session. Load the klyro:triage skill and follow it.";
@@ -48,8 +49,11 @@ export async function triageState({ sessions, friction, stateDir }: TriageStateD
 /** `off`: `selfImprovement.enabled` is off. `paused`: the stop rule holds the triage. */
 export type TriageStartAnswer = "started" | "off" | "paused";
 
-/** Starts a triage session with this prompt for `pulls` pull requests. Throws when it could not start. */
-export type StartTriageForPulls = (prompt: string, pulls: number, note: (line: string) => void) => Promise<TriageStartAnswer>;
+/** What the clerk starts a session for: this many pull requests of the triage, or this many failures on `main`. */
+export type TriageRunFor = { readonly pulls: number } | { readonly failures: number };
+
+/** Starts a triage session with this prompt. Throws when it could not start. */
+export type StartTriage = (prompt: string, what: TriageRunFor, note: (line: string) => void) => Promise<TriageStartAnswer>;
 
 export interface TriageStarterDeps extends TriageStateDeps {
   readonly sessions: Pick<SessionService, "list" | "transcriptsFor" | "startTriage">;
@@ -60,10 +64,10 @@ export interface TriageStarterDeps extends TriageStateDeps {
 }
 
 /** The start for the clerk. It leaves `triage.last` alone, so the daily triage still comes. */
-export function triageStarter(deps: TriageStarterDeps): StartTriageForPulls {
+export function triageStarter(deps: TriageStarterDeps): StartTriage {
   const { config, sessions, stateDir, clock } = deps;
   const dryRun = deps.dryRun === true;
-  return async (prompt, pulls, note) => {
+  return async (prompt, what, note) => {
     if (!config.selfImprovement.enabled) return "off";
     if ((await triageState(deps, config.selfImprovement.triageStopAfter, { record: !dryRun })).paused) return "paused";
     if (dryRun) return "started";
@@ -76,7 +80,8 @@ export function triageStarter(deps: TriageStarterDeps): StartTriageForPulls {
       return "started";
     }
     try {
-      await recordTriageStartForPulls(stateDir, { at: clock.now(), runtime: roleRuntime(config, "triage"), pulls });
+      const run = { at: clock.now(), runtime: roleRuntime(config, "triage") };
+      await ("failures" in what ? recordTriageStartForFailures(stateDir, { ...run, ...what }) : recordTriageStartForPulls(stateDir, { ...run, ...what }));
     } catch (error) {
       note(`the triage session started, but its run could not be recorded for the cost report (${errorReason(error)})`);
     }

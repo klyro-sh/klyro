@@ -8,8 +8,8 @@ import { commentJson, commentLines, hiddenSays, othersNote } from "./comment-lin
 
 export const ISSUE_NOTE = othersNote("the tracker", "the title, the text and the comments");
 
-/** The plain listing, a line each. */
-export function issueLines(ref: TicketRef, { title, body, closed, comments }: TicketConversation): string[] {
+/** The plain listing, a line each. `leftOut` is the number of comments `--trusted` left out. */
+export function issueLines(ref: TicketRef, { title, body, closed, comments }: TicketConversation, leftOut?: number): string[] {
   const name = formatTicketRef(ref);
   const { briefLeftOut, text } = withoutBrief(body);
   const marked = (others: string) => markedLines(others).map((line) => `    ${line}`);
@@ -27,11 +27,12 @@ export function issueLines(ref: TicketRef, { title, body, closed, comments }: Ti
     ...(text.trim() !== "" ? ["  text:", ...marked(text)] : [briefLeftOut === "no" ? "  no text" : "  no text besides the brief"]),
     comments.length === 0 ? "  no comments" : `  comments: ${comments.length}`,
     ...comments.flatMap((comment) => commentLines(comment, "comment", hiddenSays(comment.hidden))),
+    ...(leftOut === undefined ? [] : [`  ${leftOut} ${leftOut === 1 ? "comment" : "comments"} of others left out`]),
   ];
 }
 
 /** The same for `--json`. */
-export function issueJson(ref: TicketRef, { title, body, closed, comments }: TicketConversation): Record<string, unknown> {
+export function issueJson(ref: TicketRef, { title, body, closed, comments }: TicketConversation, leftOut?: number): Record<string, unknown> {
   const { briefLeftOut, text } = withoutBrief(body);
   return {
     ref: formatTicketRef(ref),
@@ -42,5 +43,6 @@ export function issueJson(ref: TicketRef, { title, body, closed, comments }: Tic
     title,
     text: text.trim() === "" ? [] : othersLines(text),
     comments: comments.map((comment) => commentJson(comment, { hidden: comment.hidden })),
+    ...(leftOut === undefined ? {} : { commentsLeftOut: leftOut }),
   };
 }
