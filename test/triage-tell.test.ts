@@ -4,6 +4,7 @@
  * GitHub, a fake tmux and real files. test/triage-trouble.test.ts holds the
  * causes themselves and the item after 24 hours.
  */
+import { writeFileSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,7 @@ import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
+const GATE_OFF = "The quality gate is off (selfImprovement.qualityGate): do not follow quality-gate.md. When you open a pull request from a branch of the repository, open it ready for review, and still run `klyro triage follow` on it. Mark an open draft of the triage ready once its fix is complete, but leave one as it is that waits for an answer of the owner or in which a scan found a secret. Only when `klyro/security` or `klyro/review` failed on a head, settle that result as quality-gate.md says, and never push only to make it go away. This does not change whether you open pull requests or issues.";
 const PR = "o/K#7";
 const KEY = "triage-stuck:o/k#7";
 const A = "a".repeat(40);
@@ -103,6 +105,29 @@ async function world(options: { live?: boolean; pull?: Partial<FakePull>; self?:
 type World = Awaited<ReturnType<typeof world>>;
 
 const fails = (w: World) => Object.assign(w.pull, { checks: "FAILURE" });
+it("tells a session it starts that the quality gate is off, as the config says right then, and not one that runs", async () => {
+  const gateIn = async (options: Parameters<typeof world>[0], config?: string) => {
+    const w = await world(options);
+    fails(w);
+    let started = false;
+    w.hook.before = (op) => {
+      if (config !== undefined && op === "KlyroPullDetails" && !started) {
+        started = true;
+        writeFileSync(w.paths.configFile, config);
+      }
+    };
+    await w.go(0);
+    expect(w.told()).toHaveLength(1);
+    return w.told()[0]?.includes(GATE_OFF);
+  };
+  const off = { selfImprovement: { repo: "o/K", qualityGate: false } };
+  expect(await gateIn({ self: { qualityGate: false } })).toBe(true);
+  expect(await gateIn({})).toBe(false);
+  expect(await gateIn({}, JSON.stringify(off))).toBe(true);
+  expect(await gateIn({ self: { qualityGate: false } }, "{")).toBe(false);
+  expect(await gateIn({ live: true, self: { qualityGate: false } })).toBe(false);
+});
+
 const passes = (w: World) => Object.assign(w.pull, { checks: "SUCCESS" });
 const asks = (w: World, id = "R1", oid = w.pull.headRefOid) => Object.assign(w.pull, { reviewDecision: "CHANGES_REQUESTED", reviews: [{ state: "CHANGES_REQUESTED", oid, id, at: "2026-12-10T11:30:00Z" }] });
 const conflicts = (w: World) => Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });

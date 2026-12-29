@@ -239,7 +239,7 @@ export interface ClerkDeps {
   readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies">>;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
-  /** Reads `selfImprovement.autoMerge` and the update settings afresh: whether a ready PR of the triage merges without asking. Without it, the clerk asks. */
+  /** Reads `selfImprovement.autoMerge`, `requireSignature`, `qualityGate` and the update settings afresh: when a PR of the triage is ready, whether it then merges without asking, and what a triage session is told of the gate. Without it, the strict values hold. */
   readonly triageMergeRules?: () => Promise<TriageMergeRules>;
   /** The owner's push access to `triageRepo`: only a machine whose owner may push there takes its failures on `main`. Without it, none does. */
   readonly pushAccess?: (repo: string) => Promise<PushAccess>;
