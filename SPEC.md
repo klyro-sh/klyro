@@ -307,6 +307,9 @@ The roles are each session role (manager, worker, triage), each helper agent (`p
 An install-wide default runtime fills every role that names none, and is `claude-code`.
 The separate `local-ask` command requires an explicit local runtime id and uses its configured model.
 One runtime kind may be configured more than once under different ids, such as two local model servers.
+A session that runs is read as the runtime it runs on, whatever its role is bound to since: its record keeps the kind it started on (`sessions.json`, "Data and state"), and from that Klyro takes the reader of its screen, the keys that answer its folder-trust prompt, its transcripts and the name the owner reads (`sessionScreen` and `sessionTranscripts` in `src/runtimes/index.ts`).
+That needs no entry in the config, so it still works after the owner removed the runtime.
+A restore, a restart and the cost reports by role go by the runtime the role is bound to now.
 
 The configuration (src/config.ts; the registry in src/runtimes/):
 
@@ -1227,6 +1230,7 @@ Code watches every session; no model runs for it.
   - Owner errors, not retried: `authentication_failed`, `oauth_org_not_allowed`, `cloud_credential_error`, `verification_required` (login), `account_on_hold`, `billing_error` (account or billing).
     **Signed in again.**
     Each clerk run tells every live session stalled on a login error (worker, manager or triage; not on a paused track or a closed ticket) to carry on, through `SessionService.send`, once its runtime's probe says it is signed in (`src/pipeline/login-resume.ts`).
+    A session whose role is bound to another runtime kind since gets no such line, since the config no longer says which runtime it runs on.
     The probe reads the CLI's sign-in state only, and runs only while such a session waits.
     The line goes only when the screen can be read and shows no typed line and the session's record is still that failure.
     A session told once (`login-resume:<session>` in `sent`) gets no second line for 30 minutes, unless another session finished a turn after its last failure.
@@ -6192,6 +6196,8 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
     When nothing is left, or no title is known, it is the ref.
   - A stored name that breaks the rule counts as not set, so a hand edit never stops the runner, and the next write drops it.
 - Sessions: `sessions.json` in the state directory lists the sessions Klyro started, changed under its own lock (`sessions.json.lock`).
+  A record holds the runtime kind its session runs on, `kind`, when that is not Claude Code: a start, a restore and a restart each write it, and a record without one is a session on Claude Code.
+  A Klyro from before `kind` refuses a file that has one.
   A record gets `leftTrustAt` the first time Klyro sees its session past Claude Code's folder-trust prompt: not at the prompt (running, at another menu, or exited) and with an activity record other than `start` dated at or after its start (one an earlier run of the same name left does not count), since a blank screen right after launch reads as running before the prompt is drawn; it is never cleared for that record, and a new start writes a new record without it.
   Listing sessions records it best-effort, waiting at most 5 seconds for that lock and never for `sessions.lock`.
   They run on Klyro's own tmux server (`tmux -L klyro`).

@@ -63,7 +63,7 @@ import { detectPlatform, type Platform } from "./platform/index.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
-import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
+import { blindPickRuntime, resolveRuntime, roleRuntime, sessionScreen } from "./runtimes/index.js";
 import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
@@ -808,8 +808,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     stateDir: deps.paths.stateDir,
     clock,
     watchdog: config.watchdog,
-    // Each role's runtime reads its sessions' screens and names itself in owner texts.
-    screens: clerkScreens(config),
+    // The runtime a session runs on reads its screen and is named in owner texts.
+    screens: clerkScreens(),
     signedIn: clerkSignedIn(config, deps),
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
@@ -824,19 +824,23 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   });
 }
 
-/** Each role's runtime's screen reader and display name, as the clerk and its stall watchdog read sessions with them. */
-export function clerkScreens(config: KlyroConfig): NonNullable<ClerkDeps["screens"]> {
-  return (role) => runtimeScreenFor(config, role);
+/** The screen reader and display name of the runtime each session runs on, as the clerk and its stall watchdog read sessions with them. */
+export function clerkScreens(): NonNullable<ClerkDeps["screens"]> {
+  return sessionScreen;
 }
 
 /**
- * Whether the runtime of a role is signed in, as the clerk asks before it tells
- * a session to carry on: the sign-in its sessions use, where they have their
- * own and the role may run there, else what the probe says.
+ * Whether the runtime a session runs on is signed in, as the clerk asks before
+ * it tells the session to carry on: the sign-in its sessions use, where they
+ * have their own and the role may run there, else what the probe says. Null,
+ * with nothing asked, once the session's role is bound to another kind: the
+ * config then does not say which runtime the session runs on.
  */
 export function clerkSignedIn(config: KlyroConfig, deps: Pick<ContextDeps, "run" | "paths">): NonNullable<ClerkDeps["signedIn"]> {
-  return async (role) => {
+  return async (record) => {
+    const { role } = record;
     const runtime = resolveRuntime(config, roleRuntime(config, role));
+    if (runtime.kind !== sessionScreen(record).kind) return null;
     if (runtime.sessionSignIn !== undefined && roleRefusal(role, runtime, config) === undefined) return (await runtime.sessionSignIn(deps.paths.stateDir)).signedIn;
     return (await runtime.probe(deps.run)).signedIn;
   };

@@ -12,7 +12,6 @@ import { runActivityHook } from "../src/plugin/activity-hook.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
-import { SESSION_SCREENS } from "../src/runtimes/index.js";
 import { activityFile, readActivity } from "../src/sessions/activity.js";
 import {
   type Canary, CANARY_PENDING_REASON, canaryCommand, canaryFile, canaryPrompt, canaryRecordFile, holdPrompt, NO_ANSWER, NO_REFUSAL_SEEN, NO_SESSION_REASON, RAN_REFUSED, RAN_UNASKED, RECORD_UNREADABLE,
@@ -229,13 +228,12 @@ async function clerkWorld() {
     },
     attachCommand: () => [],
   };
-  const screens = () => SESSION_SCREENS.codex;
   const svc = new SessionService({
-    tmux, registry, config: CONFIG, stateDir, clock, screens, env: { KLYRO_STATE_DIR: stateDir }, home: "/home/owner",
+    tmux, registry, config: CONFIG, stateDir, clock, env: { KLYRO_STATE_DIR: stateDir }, home: "/home/owner",
     workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} },
     resolveRuntime: () => codexRuntime("cx", { command: "codex" }),
   });
-  const session: SessionRecord = { name: S, role: "worker", ref: "o/r#2", track: TRACK, cwd: worktree, startedAt: new Date(clock.now()).toISOString(), worktree: { repoDir: join(stateDir, "repos/o/r"), path: worktree, branch: "klyro/2" } };
+  const session: SessionRecord = { name: S, role: "worker", ref: "o/r#2", kind: "codex", track: TRACK, cwd: worktree, startedAt: new Date(clock.now()).toISOString(), worktree: { repoDir: join(stateDir, "repos/o/r"), path: worktree, branch: "klyro/2" } };
   await registry.put(session);
   const tracks = new TrackRegistry(join(stateDir, "tracks.json"));
   await tracks.add(parseTicketRef(TRACK), new Date(clock.now()));
@@ -260,7 +258,7 @@ async function clerkWorld() {
         cursor: async () => 0,
       },
       pulls: { linked: async () => [], merge: async () => {}, closeIssue: async () => {}, body: async () => "", viewer: offline },
-      state, stateDir, clock, dryRun, screens,
+      state, stateDir, clock, dryRun,
     }).run();
   /** Runs the clerk `minutes` after the start, and every 10 minutes on the way there, as its job does. */
   const until = async (minutes: number) => {

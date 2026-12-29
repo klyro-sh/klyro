@@ -3,7 +3,7 @@ import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { STARTED_ROLES } from "../runtimes/choices.js";
+import { SESSION_KINDS, STARTED_ROLES } from "../runtimes/choices.js";
 
 const recordSchema = z.strictObject({
   /** The tmux session name. */
@@ -19,6 +19,12 @@ const recordSchema = z.strictObject({
   /** The generated plugin folder it loaded (src/roles.ts), kept while it runs. */
   plugin: z.string().optional(),
   startedAt: z.iso.datetime(),
+  /**
+   * The runtime kind it runs on, whatever its role is bound to since. Unset
+   * for Claude Code, so an install with that alone keeps a file an older
+   * Klyro reads.
+   */
+  kind: z.enum(SESSION_KINDS).optional(),
   /**
    * When Klyro first saw this session past Claude Code's folder-trust prompt
    * (running, another menu, or exited). Never cleared for this record; a new
