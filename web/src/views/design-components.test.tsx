@@ -11,7 +11,7 @@ const STATES: Record<string, string[]> = {
   Button: ["default", "secondary", "danger", "text", "text danger", "small", "hover", "focus", "disabled", "loading"],
   IconButton: ["default", "small", "hover", "focus", "pressed", "disabled"],
   TextField: ["default", "hint", "focus", "disabled", "error", "label hidden", "multiline"],
-  Select: ["default", "focus", "disabled", "error"],
+  Select: ["default", "focus", "disabled", "error", "long label", "open"],
   NumberField: ["default", "focus", "at an end", "disabled", "error"],
   Checkbox: ["default", "checked", "focus", "disabled"],
   Toggle: ["default", "checked", "focus", "disabled"],
@@ -144,6 +144,19 @@ describe("the gallery", () => {
     ] as const) {
       expect(holds(name, state, selector), `${name} ${selector}`).toBe(true);
     }
+  });
+
+  it("shows a dropdown's list open in the page, with a chosen, an active and a disabled option, and does nothing on a click", () => {
+    render(<ComponentGallery />);
+    const list = within(figureFor("Select", "open")).getByRole("listbox", { name: "Priority (open)" });
+    expect([list.hasAttribute("popover"), list.hasAttribute("hidden")]).toEqual([false, false]);
+    expect([...list.querySelectorAll('[aria-selected="true"]')].map((o) => o.textContent)).toEqual(["Low"]);
+    expect([...list.querySelectorAll(".k-select-option-active")].map((o) => o.textContent)).toEqual(["High"]);
+    expect([...list.querySelectorAll('[aria-disabled="true"]')].map((o) => o.textContent)).toEqual(["No priority"]);
+    const before = list.outerHTML;
+    for (const option of list.children) fireEvent.click(option);
+    expect(list.outerHTML).toBe(before);
+    expect(figureFor("Select", "long label").querySelector(".k-select")?.textContent).toContain(LONG_REF);
   });
 
   it("gives every field its own label", () => {

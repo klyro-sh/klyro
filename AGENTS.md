@@ -463,6 +463,7 @@ flowchart LR
   - `src/action-dialog.tsx`: the dialog of an owner's action.
   - `src/action-specs.tsx`: what the dialog asks per action.
   - `src/components/`: Klyro's own components (buttons, fields, badges, cards, tables, states, dialog, menu, tabs, toasts).
+    - `select.tsx`: the dropdown, with a list of its own.
   - `src/counts.tsx`: the navigation's counts.
   - `src/fonts.css`: declares the font.
   - `src/fonts/`: the Archivo font and its licence.
