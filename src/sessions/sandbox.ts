@@ -321,6 +321,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     // What the clerk keeps about them, for the Board and for its own items, changes only through a clerk run.
     ...states.map((d) => edit(`${d}/triage-standing.json`)),
     ...states.map((d) => edit(`${d}/triage-trouble.json`)),
+    // What the triage was told of a failure on `main` changes only through a clerk run.
+    ...states.map((d) => edit(`${d}/main-failures.json`)),
     // The runner's waits change only through a runner run.
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.

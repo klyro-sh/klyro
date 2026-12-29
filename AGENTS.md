@@ -215,6 +215,7 @@ flowchart LR
   - `shipped-details.ts`: one display-only read for the web app, outside both interfaces, the code host's and the tracker's (SPEC.md "Providers").
   - `sign-in.ts`: judges the sign-in to GitHub for `GET /admin/code-host` (where Klyro's token comes from, whether GitHub takes it, whether sessions have one) and holds the two sign-in commands doctor names too.
   - `tracker.ts`: the GitHub Issues tracker, the only module that imports `src/github/issues.ts`, and the only importer of `src/github/search-cache.ts`.
+  - `workflow-bot.ts`: the names GitHub gives the bot of a workflow's own token.
 - `src/helper-runs.ts`: The runs of `klyro helper` and their report (`helper-runs.jsonl`).
 - `src/helper.ts`: `klyro helper`'s checks and run: which helper, session, folders, runtime and environment (SPEC.md "Helper agents on another runtime").
   Its read guard is `src/plugin/helper-guard.ts`, which fails closed.
@@ -268,6 +269,7 @@ flowchart LR
   - `closed-tickets.ts`: how the clerk follows a closed ticket whose tracker does not show its last status.
   - `finding-answers.ts`: which answer about a held review finding counts and whether a "fix" still stands.
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
+  - `main-failure.ts`: how the clerk gives a failure of CI on `main` to a triage session, which `src/triage-start.ts` starts for it as for pull requests, or to the owner when it cannot (`main-failures.json`).
   - `merge-hold.ts`: the clerk's own hold for a merge answer: when it ends, and the "Hold it" that keeps it.
   - `merge-rules.ts`: the clerk's merge rules that need only the pull request (the settle time, what its files hold, whether it is ready, the quality gate and the evidence of a merge question).
   - `overlaps.ts`: the overlap check: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`.
@@ -404,6 +406,7 @@ flowchart LR
   - `traits.ts`: where trackers differ in how Klyro works with them (`traitsFor`).
 - `src/tracks/`: The track registry (`tracks.json`) and service.
   - `claim-order.ts`: the order tickets are claimed in.
+  - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`.
 - `src/triage-cost.ts`: Triage cost.
 - `src/triage-held.ts`: The record of a triage that an earlier one's session holds back (`triage-held.json`).
 - `src/triage-standing.ts`: Where each pull request of the triage stands for the Board (`triage-standing.json`).
@@ -527,7 +530,7 @@ In short:
   Run one suite, or a few, with `./node_modules/.bin/vitest run <files>`.
   A full run, `./zuke test`, belongs in CI.
   The full check runs on Ubuntu in CI, and on macOS on `main` only, once Ubuntu passes: GitHub is short of macOS runners, so a PR's macOS check is skipped.
-  A failure on `main` files an issue on klyro-sh/klyro#689 (`reportMainFailure` in build.ts); a macOS job there that got no runner is re-run by the clerk.
+  A failure on `main` files an issue (`reportMainFailure` in build.ts), which the clerk gives to the triage (`src/pipeline/main-failure.ts`); a macOS job there that got no runner is re-run by the clerk.
   `./zuke webcheck` runs the browser checks of every view (layout, overlap, axe), and on Linux in CI compares screenshots with web/e2e/screenshots/ (`./zuke webshots` copies a failed run's new ones), in their own Linux CI job ([docs/design.md](docs/design.md) "Checks in CI").
 - No test calls the real GitHub API or the owner's account: `test/fake-github.ts` stands in for it.
 - No real sleeps: use a fake clock or an event.

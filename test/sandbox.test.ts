@@ -119,6 +119,14 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("keeps every role's file tools from editing what the triage was told of failures on main, by both names", () => {
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const worker = role === "worker";
+      const { deny } = buildSessionSettings({ ...base, role, sandbox: worker, failIfUnavailable: worker, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
+      expect(deny.filter((rule) => rule.includes("main-failures"))).toEqual([base.stateDir.slice(1), "private/state"].map((dir) => `Edit(//${dir}/main-failures.json)`));
+    }
+  });
+
   it("keeps every role's file tools from editing the repo memory, by both names, and leaves it readable", () => {
     const state = base.stateDir.slice(1);
     for (const role of ["manager", "worker", "triage"] as const) {

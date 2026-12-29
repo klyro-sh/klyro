@@ -307,11 +307,12 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
       const b = await tracker.createUnlinked(REPO, "B", "body b");
       const listed = (await tracker.listOpenBy(REPO, owner, "2026-01-01T00:00:00Z")).sort((x, y) => compareTickets(x.ref, y.ref));
       expect(listed).toHaveLength(2);
-      for (const [item, made, body] of [
-        [listed[0], a, "body a"],
-        [listed[1], b, "body b"],
+      for (const [item, made, title, body] of [
+        [listed[0], a, "A", "body a"],
+        [listed[1], b, "B", "body b"],
       ] as const) {
         expectSame(item?.ref, made.ref);
+        expect(item).toMatchObject({ title, author: owner });
         expect(item?.body).toBe(body);
         expect(item?.url).toBe(made.url);
       }
