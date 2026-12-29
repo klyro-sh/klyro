@@ -494,8 +494,10 @@ describe("brief lines", () => {
     );
     const spec = unwrap(await readFile(new URL("../SPEC.md", import.meta.url), "utf8"));
     expect(between(spec, "\n### Decision inbox\n", "\n### ")).toContain(
-      "picks up the answer when it arrives. A command that only the owner may run is asked the same way: the option that says they ran it holds the command, and the session checks its effect itself.",
+      "picks up the answer when it arrives. A command that only the owner may run is asked the same way: the option that says they ran it holds the command, and the session checks its effect itself. Each such command stands alone on its line, in backticks, so that the page offers Copy for it.",
     );
+    const posts = between(spec, "\n- A session posts with `klyro decision post`", "\n- ");
+    for (const text of ["warns on standard error when a text of the decision seems to hold a command that is not marked so", "It posts all the same, and the line names the fields only, never their text."]) expect(posts).toContain(text);
   });
 
   it("has the manager send a recorded unsigned-commit answer to each new worker when it is claimed", async () => {
