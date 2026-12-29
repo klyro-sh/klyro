@@ -285,7 +285,7 @@ flowchart LR
   Nothing outside it calls an OS tool directly, except `src/secret-store/`, which keeps the calls to the OS keychain, and what they need on each system, with the store that alone may use them.
   - `keychain-lookup.ts`: the lookups in the macOS Keychain that ask for no password.
   - `open-path.ts`: the path an open file names.
-  - `process-sandbox.ts`: starting one program in Seatbelt or bubblewrap and the check of its hold, the one entry point; its parts are the `sandbox-*.ts` files here.
+  - `process-sandbox.ts`: starting one program, or a server and the program that asks it, in Seatbelt or bubblewrap and the check of its hold, the one file callers import; its parts are the `sandbox-*.ts` files here.
   - `sandbox-bubblewrap.ts`: bubblewrap's arguments.
   - `sandbox-check.ts`: runs inside the sandbox, alone in Node, and makes the check's attempts.
   - `sandbox-holds.ts`: the check.
@@ -294,6 +294,7 @@ flowchart LR
   - `sandbox-policy.ts`: the policy and its checks.
   - `sandbox-run.ts`: the run.
   - `sandbox-seatbelt.ts`: Seatbelt's arguments.
+  - `sandbox-server.ts`: runs inside the sandbox, alone in Node, starts the server, waits until it is ready and runs the program beside it.
 - `src/plugin/`: The code behind the plugin's hooks: the guard and activity records.
   - `guard-hook.ts`: the guard, with `hooks.ts`.
   - `heredocs.ts`: finds the heredoc bodies the shell reads, for the guard.
