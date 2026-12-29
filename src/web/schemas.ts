@@ -119,6 +119,7 @@ const card = z
     blockers: z.strictObject({ open: z.array(z.string()), unread: z.number().int() }).optional(),
     activity: activity.optional(),
     heldReason: z.string().optional(),
+    readyPull: z.literal(true).optional().describe("Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold"),
     related: z.array(related).optional(),
   })
   .meta({ id: "TicketCard" });

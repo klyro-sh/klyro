@@ -77,6 +77,18 @@ const sentence = (text: string) => (/[.!?…]$/.test(text) ? capital(text) : `${
 /** Why a ticket cannot start yet, or undefined when no blocker holds it. */
 const waitsFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : blockersText(blockers.open, blockers.unread));
 
+/** What a held ticket waits for, or undefined when no blocker is known. Its work may be finished, so this does not say that it cannot start. */
+function heldFor({ blockers }: TicketCard): string | undefined {
+  if (blockers === undefined) return undefined;
+  const { open, unread } = blockers;
+  const names = open.length > 1 ? `${open.slice(0, -1).join(", ")} and ${open.at(-1)}` : open[0];
+  const parts = [
+    names === undefined ? undefined : `It waits for ${names} to close.`,
+    unread > 0 ? `It ${names === undefined ? "" : "also "}has ${unread} blocker${unread === 1 ? "" : "s"} Klyro cannot read.` : undefined,
+  ].filter((part) => part !== undefined);
+  return parts.length === 0 ? undefined : parts.join(" ");
+}
+
 /** What a ticket's worker does, where that says more than its column. In review an ended turn is the rule. */
 function workerState({ activity }: TicketCard, status: TicketStatusName, now: number): string | undefined {
   if (activity === undefined || activity.state === "working") return undefined;
@@ -100,7 +112,8 @@ export function ticketState({ card, status }: Pick<Place, "card" | "status">, no
     case "review":
       return "In review";
     case "held":
-      return card.heldReason === undefined ? "On hold" : capital(card.heldReason);
+      if (card.heldReason !== undefined) return capital(card.heldReason);
+      return heldFor(card) === undefined ? "On hold" : "On hold, waits for other tickets";
     case "done":
       return "Done";
   }
@@ -129,7 +142,7 @@ function nextStep({ card, status, board }: Place, entry: NeedItem | undefined): 
       // The answer does not say whether the track merges by itself, so nothing here promises a merge.
       return "Its checks and its review come first.";
     case "held":
-      return card.heldReason === undefined ? "The board cannot say why." : undefined;
+      return card.heldReason === undefined ? (heldFor(card) ?? "The board cannot say why.") : undefined;
     case "working":
     case "done":
       return undefined;

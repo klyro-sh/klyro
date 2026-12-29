@@ -11081,6 +11081,11 @@
           "heldReason": {
             "type": "string"
           },
+          "readyPull": {
+            "description": "Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold",
+            "type": "boolean",
+            "const": true
+          },
           "related": {
             "type": "array",
             "items": {
