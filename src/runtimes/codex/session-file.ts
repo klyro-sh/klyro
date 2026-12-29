@@ -25,7 +25,7 @@ import { tomlString } from "./toml.js";
  * sessions' Codex home, written from Codex's source at tag `rust-v0.180.0`.
  * No real Codex has read it. A session on a local model needs no sign-in, and
  * its command line, not this file, names the server; its commands still reach
- * no local port. But no session role may run on it yet.
+ * no local port.
  */
 
 /** The variables a session needs. The state folder's real name, which is the same before and after a start makes anything in it. */

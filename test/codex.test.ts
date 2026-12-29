@@ -164,6 +164,32 @@ describe("the one-shot answer", () => {
     expect(await ask([...started, { type: "error", message: "x" }, completed])).toEqual(refused);
   });
 
+  const used = (usage: unknown) => ({ ...completed, usage });
+  const usage = { input_tokens: 100, cached_input_tokens: 60, output_tokens: 7 };
+  const spent = { newInput: 40, cachedInput: 60, output: 7 };
+
+  it("says what the turn used, the cached tokens apart, also before a warning", async () => {
+    expect(await ask([...started, message("answer"), used(usage)])).toEqual({ ok: true, reply: "answer", spent });
+    expect(await ask([...started, message("answer"), used(usage), item("error", { message: "w" })])).toEqual({ ok: true, reply: "answer", spent });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["no object", "100"],
+    ["without the cached tokens", { input_tokens: 100, output_tokens: 7 }],
+    ["negative", { ...usage, output_tokens: -7 }],
+    ["a text", { ...usage, input_tokens: "100" }],
+    ["more cached than input tokens", { ...usage, cached_input_tokens: 101 }],
+  ])("gives the same reply without it when the usage is %s", async (_what, given) => {
+    expect(await ask([...started, message("answer"), used(given)])).toEqual({ ok: true, reply: "answer" });
+  });
+
+  it("says what a completed turn used that is refused for tool activity, and nothing for a failed one", async () => {
+    expect(await ask([...started, item("command_execution"), message("answer"), used(usage)])).toEqual({ ...refused, spent });
+    expect(await ask([...started, message("answer"), { type: "turn.failed", usage }])).toEqual(refused);
+    expect(await ask([...started, message("answer"), used(usage)], { code: 1, stderr: "it broke" })).toEqual({ ok: false, error: "codex exited 1: it broke" });
+  });
+
   it("names the exit code and the last line of stderr", async () => {
     expect(await ask([], { code: 2, stderr: "first\nunexpected argument\n" })).toEqual({ ok: false, error: "codex exited 2: unexpected argument" });
   });
@@ -172,7 +198,8 @@ describe("the one-shot answer", () => {
 it("gives an error, and does not start Codex, when CODEX_HOME cannot be denied", async () => {
   let started = false;
   const run = async () => { started = true; return { code: 0, stdout: "", stderr: "" }; };
-  const answer = await codex().ask(run, { prompt: "question", model: null, env: { CODEX_HOME: "relative" }, timeoutMs: 2000 });
+  // Not "relative": a value of 8 characters is replaced in the error, where Klyro's own words hold that one.
+  const answer = await codex().ask(run, { prompt: "question", model: null, env: { CODEX_HOME: "codex/home" }, timeoutMs: 2000 });
   expect(answer).toEqual({ ok: false, error: "codex was not started: CODEX_HOME is a relative path" });
   expect(started).toBe(false);
 });

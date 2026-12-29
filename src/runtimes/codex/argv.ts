@@ -15,10 +15,9 @@ import { tomlString } from "./toml.js";
  * profile from its saved state unless the command line gives them.
  *
  * On a runtime with `localModel` the line also names the model server, which
- * decides where the code goes. But no session role may run on it yet. What an
- * administrator set for Codex on this machine outranks the line
- * (`/etc/codex/managed_config.toml`, a device profile, managed requirements),
- * and Klyro does not see it.
+ * decides where a worker's code goes. What an administrator set for Codex on
+ * this machine outranks the line (`/etc/codex/managed_config.toml`, a device
+ * profile, managed requirements), and Klyro does not see it.
  */
 
 /** The features that give a session a tool, a memory or a plugin Klyro does not hold. */
