@@ -462,6 +462,15 @@ describe("klyro update on the channel release", () => {
     expect(await readUpdateStatus(paths.stateDir)).toMatchObject({ state: "succeeded", from: w.commits.mid, to: w.commits.next, tag: "v0.2.0" });
   });
 
+  it("takes the signed release with no config file, and the branch's commit when the config names the branch", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    expect(await updateCli(root, await tempPaths())).toMatchObject({ builds: 1, failed: false });
+    expect((await installed(root))[0]).toBe(w.commits.next);
+    expect(await updateCli(root, await channelPaths("branch"))).toMatchObject({ builds: 1, failed: false });
+    expect((await installed(root))[0]).toBe(w.commits.top);
+  }, 60_000);
+
   it.each<[string, RegExp, (r: Repos) => Promise<unknown>, string?]>([
     ["an unsigned newest tag", /it is not signed/, ({ remote }) => gitIn(remote, "tag", "-a", "-m", "m", "v0.3.0", w.commits.top)],
     ["a tag by an unlisted key", /does not list/, ({ remote }) => w.sign(remote, "v0.3.0", w.commits.top, w.bob)],

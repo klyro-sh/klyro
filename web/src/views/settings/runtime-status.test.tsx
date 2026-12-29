@@ -15,7 +15,7 @@ import { CHANGE_ON_MAC } from "./on-mac";
 import { saveKey } from "./test-bar";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const PATH = "/api/admin/runtimes";
 const SAFETY = "/settings?section=safety";

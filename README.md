@@ -336,7 +336,7 @@ printf '%s\n' 'Summarize this test failure ...' | klyro local-ask flint
 klyro update
 ```
 
-`klyro update` brings the clone up to date with the branch it tracks, or with the newest signed release (see "Follow signed releases"):
+`klyro update` brings the clone up to date with the newest signed release, or with the branch it tracks if you chose that (see "Follow signed releases"):
 
 - It refuses to run if the clone has local changes or commits the remote does not have.
 - It checks the new version out into a separate folder (`.klyro-update/`) and builds it there. If the build fails, nothing changes.
@@ -359,14 +359,18 @@ If an update is interrupted in the middle of the swap (the Mac sleeps, or you pr
 
 ### Follow signed releases
 
+Klyro updates to signed releases by default. `updates.channel` says what every update follows: `klyro update`, System > Updates, auto update, the hourly check and `klyro doctor`.
+
+- `release`, the default: only the newest release, a tag `vX.Y.Z` that its owner signed. Klyro checks the tag against `.github/allowed_signers` of the version you run, and builds exactly that commit. It never installs an older release, and never moves back.
+- `branch`: each commit of the branch the clone tracks, as soon as it is merged. **Klyro checks no signatures there.** Choose it if you work on Klyro.
+
+An install can be past the newest release: a fresh clone of `main`, or one that followed the branch until the update that made releases the default. It stays where it is until the next release, and `klyro doctor` says `no signed release newer than` its commit. To follow the branch instead:
+
 ```bash
-klyro config set updates.channel release
+klyro config set updates.channel branch
 ```
 
-`updates.channel` says what every update follows: `klyro update`, System > Updates, auto update, the hourly check and `klyro doctor`.
-
-- `branch`, the default: the branch the clone tracks. Klyro checks no signatures there.
-- `release`: only the newest release, a tag `vX.Y.Z` that its owner signed. Klyro checks the tag against `.github/allowed_signers` of the version you run, and builds exactly that commit. It never installs an older release, and never moves back.
+If your version already has the setting, you can run this before the update that changes the default, and nothing changes for you. `klyro config set updates.channel release` goes back to releases.
 
 On the Settings page the change needs your passkey. If the config cannot be read, updates follow `release`, and `klyro update` tells you to repair the config.
 

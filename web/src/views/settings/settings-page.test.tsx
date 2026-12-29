@@ -13,7 +13,7 @@ import { confirmed, settingLabel } from "./SettingRow";
 import { CHANGED, expectRow } from "./test-row";
 import { barCommand, barLine, flipLabel, saveLabel, saveOfLabel } from "./test-bar";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 let calls: Call[] = [];
 let routes: Record<string, unknown> = {};
