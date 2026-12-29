@@ -1,6 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { EnvironmentsView, UnsignedChange } from "../../../../src/web/shared-environments";
-import { ApiError } from "../../api";
 import { CommandText } from "../../command-text";
 import { Badge, Button, Dialog, FactList, TextField } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
@@ -27,6 +26,13 @@ function useOpen() {
   }, []);
   return open;
 }
+
+/** Reads the environments again; false when that failed. */
+const readOnce = (readAgain: () => Promise<EnvironmentsView>): Promise<boolean> =>
+  readAgain().then(
+    () => true,
+    () => false,
+  );
 
 function Refused({ text }: { text: string | undefined }) {
   if (text === undefined) return null;
@@ -65,8 +71,7 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
       onDone(await signEnvironment(content, assertion), open.current);
     } catch (e) {
       const refused = isRefusal(e);
-      const text = refused ? messageOf(e) : unclear(e);
-      if (!refused) await readAgain().catch(() => undefined);
+      const text = refused ? messageOf(e) : unclear(e, await readOnce(readAgain));
       if (!open.current) return onLate(text);
       setStep(refused ? "spent" : "unclear");
       setError(text);
@@ -183,8 +188,8 @@ export function ChangeDialog({ change: given, readAgain, onClose, onDone, onLate
       onDone(await changeEnvironment(change), open.current);
     } catch (e) {
       const refused = isRefusal(e);
-      const said = refused ? messageOf(e) : unclear(e);
-      if (!refused || (e as ApiError).status === 409) await readAgain().catch(() => undefined);
+      const read = !refused || e.status === 409 ? await readOnce(readAgain) : false;
+      const said = refused ? messageOf(e) : unclear(e, read);
       if (!open.current) return onLate(said);
       setAsks(refused);
       setError(said);

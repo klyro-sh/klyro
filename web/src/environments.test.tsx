@@ -207,6 +207,9 @@ describe("a signed change", () => {
     expect(posts()[0]?.[1]).toMatchObject({ change: { secret: "openai", hosts: ["api.openai.com", "eu.openai.com"], header: "X-Api-Key", variable: "OPENAI_API_KEY" } });
     expect(title()).toBe("Change openai in prod");
     expect(facts()).toMatchObject({ Hosts: "eu.openai.com addedapi.openai.com removed", Header: "X-Api-Key was: Authorization", Prefix: "Bearer", Variable: "OPENAI_API_KEY", Time: `${NEW} was: ${AT}` });
+    routes[`POST ${SIGN}`] = VIEW;
+    await signIt();
+    expect(posts()[1]).toEqual([SIGN, { content: secretContent({ secret: "openai", hosts: ["eu.openai.com"], header: "X-Api-Key", variable: "OPENAI_API_KEY" }), assertion: { id: "fake-assertion" } }]);
   });
 
   it("shows an Add of a name that is there as a change", async () => {
@@ -280,6 +283,7 @@ describe("a signed change", () => {
     expect(dialog().getByText("acme/app: test")).toBeTruthy();
     routes[`POST ${SIGN}`] = fail(403, "the environments changed");
     await signIt();
+    expect(posts()[1]).toEqual([SIGN, { content, assertion: { id: "fake-assertion" } }]);
     routes["GET /api/environments"] = NO_REPO;
     await press(dialog().getByRole("button", { name: "Look again" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -434,6 +438,15 @@ describe("a refusal", () => {
     expect(reads()).toBe(3);
   });
 
+  it("says that what it shows may be old when the read after an unclear answer fails too", async () => {
+    await show();
+    routes["GET /api/environments"] = lost;
+    routes[`POST ${CHANGE}`] = lost;
+    await press(button("Remove: openai in prod"));
+    await press(dialog().getByRole("button", { name: "Remove" }));
+    expect(dialog().getByRole("alert").textContent).toMatch(/^It is not clear whether the change was made.*could not read the environments again/);
+  });
+
   it("opens nothing for a challenge that comes after its form was closed", async () => {
     await show();
     await fillSecret();
@@ -510,6 +523,10 @@ describe("text and focus", () => {
     const content = secretContent({ secret: "maps", hosts });
     answerWith(content);
     for (const text of ["a\\u202e.example", "b\\u200b.example", XSS]) expect(document.querySelector("main")?.textContent).toContain(text);
+    await press(button("Edit: maps in prod"));
+    const form = screen.getByRole("form");
+    for (const text of ["a\\u202e.example", "b\\u200b.example", XSS]) expect(form.textContent).toContain(text);
+    await press(button("Cancel"));
     await press(button("Sign again: maps in prod"));
     for (const text of ["a\\u202e.example", "b\\u200b.example", XSS]) expect(facts().Hosts).toContain(text);
     expect(document.querySelector("main img")).toBeNull();
@@ -517,6 +534,20 @@ describe("text and focus", () => {
     routes[`POST ${SIGN}`] = VIEW;
     await signIt();
     expect(posts()[1]?.[1]).toMatchObject({ content: { hosts } });
+  });
+
+  it("moves the focus back to Next when the dialog its form opened is cancelled", async () => {
+    await show();
+    // An earlier action's button must not get the focus instead.
+    await press(button("Remove: openai in prod"));
+    await press(dialog().getByRole("button", { name: "Cancel" }));
+    await fillSecret();
+    answerWith(secretContent());
+    button("Next").focus();
+    await next();
+    // A browser drops the focus of a button that turns off, which happy-dom does not.
+    await press(dialog().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(button("Next")));
   });
 
   it("moves the focus into the form and the dialog, and back to the button that opened it", async () => {

@@ -65,7 +65,9 @@ export function Environments() {
     wasOpen.current = { form: form !== undefined, dialog: dialog !== undefined };
     const closed = (was.dialog && dialog === undefined) || (was.form && form === undefined);
     if (!closed || dialog !== undefined || (document.activeElement !== null && document.activeElement !== document.body)) return;
-    const button = was.form && form === undefined ? formOpener.current : opener.current;
+    // A form that is still open asked for the dialog, with its Next button.
+    const next = document.querySelector<HTMLElement>(".environments-form button[type=submit]");
+    const button = form !== undefined && next !== null ? next : was.form && form === undefined ? formOpener.current : opener.current;
     (button?.isConnected === true && !button.matches(":disabled") ? button : heading.current)?.focus();
   }, [form, dialog]);
 

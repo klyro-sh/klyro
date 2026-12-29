@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { safeText } from "../../../src/text";
 import { Button } from "./button";
 import { classes } from "./classes";
 import { type FieldContext, labelClass, Select, type SelectOption, TextField } from "./fields";
@@ -51,7 +52,7 @@ export function ListField({ label, labelHidden, describedBy, items, onChange, va
   const [status, setStatusState] = useState({ text: "", n: 0 });
   const setStatus = (text: string) => setStatusState((s) => ({ text, n: s.n + 1 }));
 
-  const shown = (item: string): string => choices?.find((c) => c.value === item)?.label ?? item;
+  const shown = (item: string): string => choices?.find((c) => c.value === item)?.label ?? safeText(item);
   const remaining = choices?.filter((c) => !items.includes(c.value));
   const addDisabled = disabled === true || (remaining !== undefined && remaining.length === 0);
 

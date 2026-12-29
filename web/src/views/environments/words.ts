@@ -32,7 +32,9 @@ export async function askChallenge(change: SignedChange, version: string): Promi
 export const messageOf = (error: unknown): string => safeText(error instanceof Error ? error.message : String(error));
 /** Whether the server refused, so that nothing was written. A lost answer or a server error may have come after the write. */
 export const isRefusal = (error: unknown): error is ApiError => error instanceof ApiError && error.status < 500;
-export const unclear = (error: unknown): string => `It is not clear whether the change was made (${messageOf(error)}). The page has read the environments again: look there.`;
+/** After a change with no clear answer. `readAgain` says whether the page could read the environments since. */
+export const unclear = (error: unknown, readAgain: boolean): string =>
+  `It is not clear whether the change was made (${messageOf(error)}). ${readAgain ? "The page has read the environments again: look there." : "The page could not read the environments again, so what it shows may be old: reload it before you decide."}`;
 
 /** The variable the form proposes for a secret's name. */
 export function variableOf(secret: string): string {
