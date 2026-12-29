@@ -128,6 +128,8 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   },
   postRunner: { changes: (body) => !(body as z.infer<typeof runnerBody>).peek },
   postClerk: { changes: (body) => !(body as z.infer<typeof clerkBody>).dryRun },
+  postPushPhone: {},
+  postPushPhoneRemove: {},
   postAway: {},
   postUpdatesRun: {},
   postPasskeyReplace: {},

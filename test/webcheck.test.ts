@@ -190,7 +190,8 @@ describe("webcheck's API answers", () => {
     expect(tracks.filter((t) => !names.some((n) => n.ref === t.ref))).toEqual([]);
     expect(tracks[0]?.columns.working.length).toBeGreaterThan(5);
     expect(tracks[0]?.columns.ready.some((c) => c.blocked)).toBe(true);
-    expect(tracks[0]?.columns.held.map((c) => needsYou.some((n) => n.ticket === c.ref))).toEqual([true, false]);
+    expect(tracks[0]?.columns.held.map((c) => needsYou.some((n) => n.ticket === c.ref))).toEqual([true, false, false, false]);
+    expect(tracks[0]?.columns.held.map((c) => [c.readyPull === true, c.blockers !== undefined])).toEqual([[false, false], [false, false], [true, false], [false, true]]);
   });
 
   it("answers only /api/identity on /signin: signed out, no passkey, with the server's own texts", () => {

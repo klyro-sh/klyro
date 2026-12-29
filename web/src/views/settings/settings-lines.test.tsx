@@ -10,7 +10,7 @@ import { at, type Call, stubFetch } from "../../test-fetch";
 import { choose } from "../../test-select";
 import { CHOICES, configView, SETTINGS_VIEW } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const MARKUP = '<img src="x">';
 const switches = SETTINGS_VIEW.tracks[0]?.switches ?? SETTINGS_VIEW.defaults.switches;

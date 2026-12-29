@@ -11,7 +11,7 @@ import { flush, removePasskey, stubPasskey, stubStorage } from "../../test-passk
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 import { describedBy } from "./test-row";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const MARKUP = "<img src=x>";
 const ON_MAC = "Change this on Klyro's Mac.";

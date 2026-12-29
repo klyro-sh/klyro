@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { Refusal } from "../../refusal.js";
 import type { LaunchInput, ParsedLaunch } from "../types.js";
+import { LOCAL_MODEL_KEYS, LOCAL_MODEL_OFF_FEATURES, LOCAL_MODEL_SETTINGS, localModelSettings, type LocalModelSettings } from "./local-model.js";
 import { PROFILE_NAME, profileName } from "./sandbox.js";
 import { tomlString } from "./toml.js";
 
@@ -11,6 +13,12 @@ import { tomlString } from "./toml.js";
  * (src/runtimes/codex/session-file.ts): a project's own Codex config outranks
  * that file, and a resumed session takes its approval policy and permission
  * profile from its saved state unless the command line gives them.
+ *
+ * On a runtime with `localModel` the line also names the model server, which
+ * decides where the code goes. But no session role may run on it yet. What an
+ * administrator set for Codex on this machine outranks the line
+ * (`/etc/codex/managed_config.toml`, a device profile, managed requirements),
+ * and Klyro does not see it.
  */
 
 /** The features that give a session a tool, a memory or a plugin Klyro does not hold. */
@@ -48,17 +56,41 @@ const fixedArgs = (command: string, id: string) => [
   ...setting("tools.experimental_request_user_input.enabled", false),
 ];
 
+/**
+ * What sends a session to a model server on this machine, right after
+ * `fixedArgs`. With the `ephemeral` store Codex keeps a sign-in in memory only
+ * and does not read the `auth.json` another runtime left in the shared home.
+ */
+const localModelArgs = (local: LocalModelSettings) => [
+  MODEL, local.model,
+  ...localModelSettings(local).flatMap((entry) => ["-c", entry]),
+  ...LOCAL_MODEL_OFF_FEATURES.flatMap((feature) => setting(`features.${feature}`, false)),
+  ...setting("cli_auth_credentials_store", "ephemeral"),
+];
+
+/** A runtime's `launchOptions()`: what its command line says of its local model, as text, and nothing without one. */
+export const codexLaunchOptions = (local: LocalModelSettings | undefined): Readonly<Record<string, string>> =>
+  local === undefined ? {} : { baseUrl: local.baseUrl, model: local.model, contextTokens: String(local.contextTokens) };
+
 /** Where `fixedArgs` puts the profile's name. */
 const ID_AT = fixedArgs("", "").indexOf("--profile") + 1;
 
+/** What a command line has beside its input. `id` names the session's settings file and its permission profile, a new one when left out. */
+interface LaunchExtras {
+  readonly id?: string;
+  readonly local?: LocalModelSettings | undefined;
+}
+
 /**
- * A session's command and options, without the prompt. `id` names its settings
- * file and its permission profile. `input.pluginDir` is always null here: the
- * runtime's delivery loads no plugin.
+ * A session's command and options, without the prompt. `input.pluginDir` is always null here: the
+ * runtime's delivery loads no plugin. With `local` the session runs that model,
+ * and an input that names one throws.
  */
-export function codexLaunchArgs(command: string, input: LaunchInput, id: string = profileName()): string[] {
+export function codexLaunchArgs(command: string, input: LaunchInput, { id = profileName(), local }: LaunchExtras = {}): string[] {
+  if (local !== undefined && input.model !== null) throw new Refusal(`This runtime runs only its configured model, ${local.model}. Clear the model set for the role, then start the session again`);
   return [
     ...fixedArgs(command, id),
+    ...(local !== undefined ? localModelArgs(local) : []),
     ...(input.model !== null ? [MODEL, input.model] : []),
     ...(input.effort !== null ? setting(EFFORT, input.effort) : []),
     ...(input.appendSystemPrompt !== null ? setting(INSTRUCTIONS, input.appendSystemPrompt) : []),
@@ -77,12 +109,25 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** The string `setting` wrote for `key`, or null. A wrong guess is harmless: the caller builds the command line again and compares. */
-function stringSetting(args: readonly string[], key: string): string | null {
+/** The value of the first setting of `key`, or undefined. A wrong guess is harmless: the caller builds the command line again and compares. */
+function settingValue(args: readonly string[], key: string): unknown {
   const found = args.find((arg) => arg.startsWith(`${key}=`));
-  const value = found === undefined ? undefined : parseJson(found.slice(key.length + 1));
+  return found === undefined ? undefined : parseJson(found.slice(key.length + 1));
+}
+
+/** The string `setting` wrote for `key`, or null. */
+function stringSetting(args: readonly string[], key: string): string | null {
+  const value = settingValue(args, key);
   return typeof value === "string" ? value : null;
 }
+
+/** The local model of a line that names a model server, or undefined for a line that names none or one the config would not take. Built again without it, the latter does not match. */
+const localModelOf = (args: readonly string[]): LocalModelSettings | undefined =>
+  LOCAL_MODEL_SETTINGS.safeParse({
+    baseUrl: settingValue(args, LOCAL_MODEL_KEYS.baseUrl),
+    model: args[1],
+    contextTokens: settingValue(args, LOCAL_MODEL_KEYS.contextTokens),
+  }).data;
 
 /** The launch and its profile's name, or undefined for an argv `codexLaunchArgs` would not build. */
 function readLaunch(argv: readonly string[]): { readonly id: string; readonly launch: ParsedLaunch } | undefined {
@@ -92,17 +137,18 @@ function readLaunch(argv: readonly string[]): { readonly id: string; readonly la
   const rest = argv.slice(fixedArgs(program, id).length);
   const marker = markerSchema.safeParse(parseJson(stringSetting(rest, MARKER) ?? ""));
   if (!marker.success) return undefined;
+  const local = localModelOf(rest);
   const input: LaunchInput = {
     name: marker.data.session,
-    model: rest[0] === MODEL ? (rest[1] ?? null) : null,
+    model: local === undefined && rest[0] === MODEL ? (rest[1] ?? null) : null,
     effort: stringSetting(rest, EFFORT),
     settingsFile: marker.data.settings,
     pluginDir: null,
     appendSystemPrompt: stringSetting(rest, INSTRUCTIONS),
   };
-  const built = codexLaunchArgs(program, input, id);
+  const built = codexLaunchArgs(program, input, { id, local });
   if (built.length !== argv.length || built.some((arg, i) => arg !== argv[i])) return undefined;
-  return { id, launch: { program, ...input, options: {} } };
+  return { id, launch: { program, ...input, options: codexLaunchOptions(local) } };
 }
 
 /** The inverse of `codexLaunchArgs`: undefined for an argv it would not build, element by element. */
