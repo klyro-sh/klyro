@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { MIN_CLAUDE_VERSION } from "../src/runtimes/claude-code/sandbox.js";
 import { runtimeDisplayNames } from "./runtime-names.js";
 
@@ -25,8 +26,8 @@ const PLANNED = "Gemini CLI, and sessions on local models, are planned in [klyro
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 const readme = read("README.md");
-const spec = read("SPEC.md");
-const agents = read("AGENTS.md");
+const spec = unwrap(read("SPEC.md"));
+const agents = unwrap(read("AGENTS.md"));
 const packageJson = read("package.json");
 
 /** `text` with every `from` replaced; fails when it holds none, so a wrong text differs from the page. */

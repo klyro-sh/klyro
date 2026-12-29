@@ -103,7 +103,7 @@ const policy = (over: Partial<Parameters<typeof buildSecurityPolicy>[0]> = {}) =
   }));
 
 const argv = (id = ID) =>
-  codexLaunchArgs("codex", { name: "klyro-worker-octo-app-12", model: null, effort: null, settingsFile: "/s.json", pluginDir: null, appendSystemPrompt: null }, id);
+  codexLaunchArgs("codex", { name: "klyro-worker-octo-app-12", model: null, effort: null, settingsFile: "/s.json", pluginDir: null, appendSystemPrompt: null }, { id });
 
 const prepare = (over: Partial<SessionPrepareInput> = {}, command = "codex") =>
   prepareCodexSession(command, { argv: argv(), role: "worker", cwd: worktree, settings: policy(), stateDir: state, home, path: "/opt/bin:/bin", node: NODE, bin: BIN, ...over });
@@ -333,6 +333,58 @@ describe("it refuses, and writes no settings file, for", () => {
   });
 });
 
+describe("with a local model", () => {
+  const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+  const desk = codexRuntime("desk", { command: "codex", localModel });
+  const start = () =>
+    desk.prepareSession!({
+      argv: desk.launchArgs({ name: "klyro-worker-octo-app-12", model: null, effort: null, settingsFile: "/s.json", pluginDir: null, appendSystemPrompt: null }),
+      role: "worker", cwd: worktree, settings: policy(), stateDir: state, home, path: "/opt/bin:/bin", node: NODE, bin: BIN,
+    });
+
+  it("prepares a session without a sign-in, and the server's address is not in its file", async () => {
+    await rm(join(codexHome, "auth.json"));
+    expect(await start()).toEqual({ warnings: [] });
+    const [file = "", ...others] = await configs();
+    expect(others).toEqual([]);
+    const text = await readFile(join(codexHome, file), "utf8");
+    await put(join(codexHome, "auth.json"), SECRET);
+    await prepare();
+    expect(text.replaceAll(file.replace(".config.toml", ""), ID).replace(/trusted_hash = .*/g, "")).toBe((await written()).replace(/trusted_hash = .*/g, ""));
+    expect(text).not.toContain("11434");
+  });
+
+  it("leaves a sign-in that is there as it is, unopened, and removes .env", async () => {
+    const auth = join(codexHome, "auth.json");
+    await put(join(codexHome, ".env"), "HTTPS_PROXY=http://proxy.example\n");
+    const before = await lstat(auth, { bigint: true });
+    await start();
+    expect(files.opened.filter((path) => path.includes("auth.json"))).toEqual([]);
+    const after = await lstat(auth, { bigint: true });
+    expect([after.mtimeNs, after.ctimeNs, after.ino]).toEqual([before.mtimeNs, before.ctimeNs, before.ino]);
+    expect(await readFile(auth, "utf8")).toBe(SECRET);
+    expect(await readdir(codexHome)).not.toContain(".env");
+  });
+
+  it("refuses a repository with a Codex configuration of its own", async () => {
+    await put(join(worktree, ".codex", "config.toml"), 'model_provider = "other"');
+    await expect(start()).rejects.toThrow("A repository with a Codex configuration of its own cannot run on Codex yet");
+    expect(await configs()).toEqual([]);
+  });
+
+  it("gives the same variables whatever proxy the process has, and without it only CODEX_HOME", () => {
+    const expected = { CODEX_HOME: codexHome, NO_PROXY: "127.0.0.1,::1", no_proxy: "127.0.0.1,::1" };
+    expect(desk.sessionEnv!(state)).toEqual(expected);
+    try {
+      for (const name of ["HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"]) vi.stubEnv(name, "proxy.example");
+      expect(desk.sessionEnv!(state)).toEqual(expected);
+      expect(codexRuntime("cx", { command: "codex" }).sessionEnv!(state)).toEqual({ CODEX_HOME: codexHome });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 it("never opens the sign-in", async () => {
   await prepare();
   expect(files.opened).toContain(join(worktree, ".git"));
@@ -420,7 +472,7 @@ it("a worker starts and is restored through the session service", async () => {
 
   const [first] = started;
   const id = first?.command[first.command.indexOf("--profile") + 1] ?? "";
-  const launch = codexLaunchArgs("codex", { name, model: null, effort: "xhigh", settingsFile: settingsFile(state, name), pluginDir: null, appendSystemPrompt: routedHelpersBlock(READ_ONLY_HELPERS, false) }, id);
+  const launch = codexLaunchArgs("codex", { name, model: null, effort: "xhigh", settingsFile: settingsFile(state, name), pluginDir: null, appendSystemPrompt: routedHelpersBlock(READ_ONLY_HELPERS, false) }, { id });
   const canary = async () => JSON.parse(await readFile(canaryRecordFile(state, name), "utf8")) as Canary;
   const held = await canary();
   expect(held).toMatchObject({ state: "pending", prompt: "-go" });

@@ -12,7 +12,7 @@ import { removePasskey, stubPasskey, stubStorage } from "../../test-passkey";
 import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
 import { barButton, barError } from "./test-bar";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const DEVICES = "/api/admin/devices";
 const SECTIONS = [

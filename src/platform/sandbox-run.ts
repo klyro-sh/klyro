@@ -5,8 +5,9 @@ import { tooMuchOutput } from "../exec.js";
 import { safeText } from "../text.js";
 import { bubblewrapArgs, findBubblewrap } from "./sandbox-bubblewrap.js";
 import { nodeCommand, ownProgram, type OwnProgram } from "./sandbox-own-programs.js";
-import { checked, type SandboxDeps, type SandboxedCall, type SandboxedRun, type SandboxPolicy } from "./sandbox-policy.js";
+import { type Checked, checked, checkedServer, type SandboxDeps, type SandboxedCall, type SandboxedRun, type SandboxedServer, type SandboxPolicy } from "./sandbox-policy.js";
 import { seatbeltArgs } from "./sandbox-seatbelt.js";
+import type { ServerTask } from "./sandbox-server.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -17,17 +18,32 @@ export const NOT_FOUND = 127;
 /** `runSandboxed` of ./process-sandbox.ts. `check`: Klyro's own program that the call starts. */
 export async function run(policy: SandboxPolicy, call: SandboxedCall, deps: SandboxDeps, check: OwnProgram | undefined): Promise<SandboxedRun> {
   const real = await checked(policy, call, deps);
-  const command = [real.program, ...call.args];
-  if (real.platform === "darwin") return start("/usr/bin/sandbox-exec", seatbeltArgs(real, command, check), real.cwd, call, deps);
+  return startIn(real, [real.program, ...call.args], check, call, deps);
+}
+
+/** `runSandboxedWithServer` of ./process-sandbox.ts. */
+export async function runWithServer(policy: SandboxPolicy, call: SandboxedCall, server: SandboxedServer, deps: SandboxDeps): Promise<SandboxedRun> {
+  const real = await checked(policy, call, deps);
+  const { readyLine, readyMs, program } = await checkedServer(server, call, real);
+  const own = await ownProgram("sandbox-server");
+  // The two programs may start it too. On macOS `execute` is what allows that, so the caller names it and Klyro never adds it; Linux has the same rule, so that one policy works on both.
+  if (!real.execute.includes(own.node)) throw new Error("The sandbox's execute does not name Klyro's Node, which a run with a server needs. Add process.execPath to it");
+  const task: ServerTask = { server: { program, args: server.args }, program: { program: real.program, args: call.args }, readyLine, readyMs };
+  return startIn(real, nodeCommand(own, [JSON.stringify(task)]), own, call, deps);
+}
+
+/** Starts a command in the system's sandbox. `own`: Klyro's own program that the command starts. */
+async function startIn(real: Checked, command: readonly string[], own: OwnProgram | undefined, call: SandboxedCall, deps: SandboxDeps): Promise<SandboxedRun> {
+  if (real.platform === "darwin") return start("/usr/bin/sandbox-exec", seatbeltArgs(real, command, own), real.cwd, call, deps);
 
   const bwrap = await findBubblewrap(deps.path ?? process.env.PATH ?? "", real.write);
   if (bwrap === undefined) return { code: NOT_FOUND, stdout: "", stderr: "bwrap: not found", timedOut: false };
   const { service } = real;
-  if (service === undefined) return start(bwrap, bubblewrapArgs(real, command, check), real.cwd, call, deps);
+  if (service === undefined) return start(bwrap, bubblewrapArgs(real, command, own), real.cwd, call, deps);
   const inner = await ownProgram("sandbox-inner");
   const args = bubblewrapArgs(
-    // The check's own file is one more to read.
-    check === undefined ? real : { ...real, read: [...real.read, { path: check.file, folder: false }] },
+    // The file of the check or of the server's start is one more to read.
+    own === undefined ? real : { ...real, read: [...real.read, { path: own.file, folder: false }] },
     nodeCommand(inner, [String(service.port), service.socket, ...command]),
     inner,
   );

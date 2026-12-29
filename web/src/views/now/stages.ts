@@ -42,6 +42,8 @@ function needsLook(card: TicketCard): number {
 }
 
 const needsOwner = (c: StageCard) => c.entry !== undefined;
+/** A held ticket whose finished pull request waits its turn. */
+const waitsReady = (c: StageCard) => c.place.card.readyPull === true;
 /** A ready ticket that cannot start, or a new one that waits for others. */
 const isBlocked = ({ place: { card, status } }: StageCard) => (status === "ready" ? card.blocked : status === "new" && card.blockers !== undefined);
 
@@ -63,15 +65,16 @@ export function stagesOf(board: TrackBoard, needsYou: readonly NeedItem[]): read
   const behind = (c: StageCard) => isBlocked(c) && !needsOwner(c);
   const blocked = waiting.filter(behind);
   const held = column("held");
-  const onHold = held.filter((c) => !needsOwner(c));
+  const others = held.filter((c) => !needsOwner(c));
+  const onHold = others.filter((c) => !waitsReady(c));
   // The tracker's order has the oldest first.
   const done = [...column("done")].reverse();
   const waits = [blocked.length > 0 ? `${blocked.length} blocked` : undefined, onHold.length > 0 ? `${onHold.length} on hold` : undefined].filter((part) => part !== undefined);
   return [
     { id: "next", name: "Up next", cards: inOrder(waiting.filter((c) => !behind(c))), count: waits.length > 0 ? waits.join(", ") : undefined, counted: [...blocked, ...onHold] },
     { id: "building", name: "Building", cards: inOrder(column("working"), needsLook), count: undefined, counted: [] },
-    // The clerk puts a ticket on hold as it asks about its merge.
-    { id: "review", name: "In review", cards: inOrder([...column("review"), ...held.filter(needsOwner)], needsLook), count: undefined, counted: [] },
+    // The clerk puts a ticket on hold as it asks about its merge. The held ones that only wait their turn come last.
+    { id: "review", name: "In review", cards: [...inOrder([...column("review"), ...held.filter(needsOwner)], needsLook), ...inOrder(others.filter(waitsReady))], count: undefined, counted: [] },
     { id: "shipped", name: "Shipped", cards: inOrder(done.filter(needsOwner)), count: done.length > 0 ? `${done.length} done` : undefined, counted: inOrder(done.filter((c) => !needsOwner(c))) },
   ];
 }
@@ -87,14 +90,15 @@ export function phoneStagesOf(boards: readonly TrackBoard[], needsYou: readonly 
   // Every ready one stands before any new one, also behind the count.
   const waiting = [...others("ready"), ...others("new")];
   const blocked = waiting.filter(isBlocked);
+  const held = others("held");
   const done = boards.flatMap((board) => [...columnOf(board, "done", needsYou)].reverse());
   const uncounted = { count: undefined, counted: [] };
   const stages: readonly Stage[] = [
     { id: "needs", name: "Needs you", cards: asking.sort((a, b) => byTime(a.entry?.since, b.entry?.since)), ...uncounted },
     { id: "building", name: "Building", cards: inOrder(others("working"), needsLook), ...uncounted },
-    { id: "review", name: "In review", cards: inOrder(others("review"), needsLook), ...uncounted },
+    { id: "review", name: "In review", cards: [...inOrder(others("review"), needsLook), ...inOrder(held.filter(waitsReady))], ...uncounted },
     { id: "next", name: "Up next", cards: inOrder(waiting.filter((c) => !isBlocked(c))), count: blocked.length > 0 ? `${blocked.length} blocked` : undefined, counted: inOrder(blocked) },
-    { id: "held", name: "On hold", cards: inOrder(others("held")), ...uncounted },
+    { id: "held", name: "On hold", cards: inOrder(held.filter((c) => !waitsReady(c))), ...uncounted },
     { id: "shipped", name: "Shipped", cards: [], count: done.length > 0 ? `${done.length} done` : undefined, counted: inOrder(done.filter((c) => !needsOwner(c))) },
   ];
   return stages.filter((stage) => stage.cards.length > 0 || stage.count !== undefined);

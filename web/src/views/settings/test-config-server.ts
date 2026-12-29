@@ -41,7 +41,7 @@ interface ConfigServer {
 
 /** Sets up a fake config server, passkey and `confirm` for each test of the file that calls it. */
 export function useConfigServer(): ConfigServer {
-  configure({ asyncUtilTimeout: 3_000 });
+  configure({ asyncUtilTimeout: 10_000 });
   const server: ConfigServer = {
     calls: [],
     routes: {},

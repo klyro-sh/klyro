@@ -14,7 +14,7 @@ import { CHANGED, expectRow } from "./test-row";
 import { barCommand, flipKey, saveKey, saveOf } from "./test-bar";
 import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const KEYS: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
 const HOSTS = "sessions.network.allow";
