@@ -2,8 +2,8 @@ import { type DayPlace, dayOf } from "./day";
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The time of day, in the browser's language and time zone unless `place` names others. */
-export const timeOf = (at: string, { locale, timeZone }: DayPlace = {}) => new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", timeZone });
+/** The time of day, in the browser's language and time zone unless `dayPlace` names others. */
+export const timeOf = (at: string, dayPlace: DayPlace = {}) => new Date(at).toLocaleTimeString(dayPlace.locale, { hour: "2-digit", minute: "2-digit", timeZone: dayPlace.timeZone });
 
 /** The rows under each day of the browser's time zone, in the order they came. */
 export function byDay<Row extends { readonly at: string }>(rows: readonly Row[]): ReadonlyArray<readonly [day: string, rows: readonly Row[]]> {
