@@ -1178,6 +1178,19 @@ describe("Now view: held tickets", () => {
       expect(others.filter((c) => c.hold !== undefined)).toEqual([]);
     });
 
+    it("is refused by the answer's schema when empty, or beside a heldReason", async () => {
+      const w = await world();
+      w.setHoldNotes([["o/r#4", NOTE]]);
+      const now = await w.views.now();
+      const withHeld = (change: Partial<TicketCard>) => ({
+        ...now,
+        tracks: now.tracks.map((t) => ({ ...t, columns: { ...t.columns, held: t.columns.held.map((c) => (c.ref === "o/r#4" ? { ...c, ...change } : c)) } })),
+      });
+      for (const hold of [NOTE, { reason: NOTE.reason }, { until: NOTE.until }]) expect(nowSchema.safeParse(withHeld({ hold })).success).toBe(true);
+      expect(nowSchema.safeParse(withHeld({ hold: {} })).error?.issues.map((i) => i.message)).toEqual(["a hold has a reason, a time or both"]);
+      expect(nowSchema.safeParse(withHeld({ heldReason: "waits for your merge approval" })).error?.issues.map((i) => i.message)).toEqual(["a card has a hold or a heldReason, never both"]);
+    });
+
     it("comes after the merge approval the clerk waits for", async () => {
       const w = await world();
       w.setHoldNotes([["o/r#4", NOTE]]);

@@ -123,11 +123,13 @@ const card = z
     heldReason: z.string().optional(),
     hold: z
       .strictObject({ reason: z.string().optional(), until: iso.optional() })
+      .refine((hold) => hold.reason !== undefined || hold.until !== undefined, { message: "a hold has a reason, a time or both" })
       .optional()
       .describe("What the manager said of a held ticket's hold, at least one of the two, and never beside heldReason. The time only informs: no hold ends by itself"),
     readyPull: z.literal(true).optional().describe("Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold"),
     related: z.array(related).optional(),
   })
+  .refine((c) => c.hold === undefined || c.heldReason === undefined, { message: "a card has a hold or a heldReason, never both", path: ["hold"] })
   .meta({ id: "TicketCard" });
 const board = z
   .strictObject({

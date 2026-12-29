@@ -90,20 +90,20 @@ function workerState({ activity }: TicketCard, status: TicketStatusName, now: nu
 }
 
 /** When a hold should be over, in the reader's time, with the date when it is not today. */
-function untilText(until: string, now: number, place: DayPlace | undefined): string {
-  const day = dayOf(until, new Date(now), place);
-  return `until ${day === "today" ? "" : `${day}, `}${timeOf(until, place)}${Date.parse(until) <= now ? " (passed)" : ""}`;
+function untilText(until: string, now: number, dayPlace: DayPlace | undefined): string {
+  const day = dayOf(until, new Date(now), dayPlace);
+  return `until ${day === "today" ? "" : `${day}, `}${timeOf(until, dayPlace)}${Date.parse(until) <= now ? " (passed)" : ""}`;
 }
 
 /** What a manager said of its hold. */
-function holdText({ reason, until }: NonNullable<TicketCard["hold"]>, now: number, place: DayPlace | undefined): string {
-  const time = until === undefined ? undefined : untilText(until, now, place);
+function holdText({ reason, until }: NonNullable<TicketCard["hold"]>, now: number, dayPlace: DayPlace | undefined): string {
+  const time = until === undefined ? undefined : untilText(until, now, dayPlace);
   if (reason === undefined) return time === undefined ? "On hold" : `On hold ${time}`;
   return `On hold: ${reason}${time === undefined ? "" : `, ${time}`}`;
 }
 
-/** Where a ticket stands, in a few words. `place` is the reader's own when left out. */
-export function ticketState({ card, status }: Pick<Place, "card" | "status">, now: number, place?: DayPlace): string {
+/** Where a ticket stands, in a few words. `dayPlace` is the reader's own when left out. */
+export function ticketState({ card, status }: Pick<Place, "card" | "status">, now: number, dayPlace?: DayPlace): string {
   if (card.problem !== undefined) return card.problem;
   const worker = workerState(card, status, now);
   if (worker !== undefined) return worker;
@@ -119,7 +119,7 @@ export function ticketState({ card, status }: Pick<Place, "card" | "status">, no
       return "In review";
     case "held":
       if (card.heldReason !== undefined) return capital(card.heldReason);
-      if (card.hold !== undefined) return holdText(card.hold, now, place);
+      if (card.hold !== undefined) return holdText(card.hold, now, dayPlace);
       return heldFor(card) === undefined ? "On hold" : "On hold, waits for other tickets";
     case "done":
       return "Done";
