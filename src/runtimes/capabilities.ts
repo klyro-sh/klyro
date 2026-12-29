@@ -27,6 +27,20 @@ export function capabilityRefusal(role: SessionRole, runtime: Pick<AgentRuntime,
   return `${role} cannot run on runtime ${runtime.id}: it lacks ${missing.join(", ")}`;
 }
 
+/** The least context a worker starts with: its rules and playbook alone are about 45,000 characters. */
+export const MIN_WORKER_CONTEXT_TOKENS = 65_536;
+
+/** Why no worker may run on the one model a runtime has on this machine, or undefined when one may. */
+function localModelRefusal({ id, runsLocalModel }: Pick<AgentRuntime, "id" | "runsLocalModel">, { sessions: { worker } }: KlyroConfig): string | undefined {
+  if (runsLocalModel === undefined) return undefined;
+  const { model, contextTokens } = runsLocalModel;
+  if (contextTokens < MIN_WORKER_CONTEXT_TOKENS) {
+    return `worker cannot run on runtime ${id}: its localModel has contextTokens ${contextTokens}, and a worker needs at least ${MIN_WORKER_CONTEXT_TOKENS}. Raise it, and the model server's own context too`;
+  }
+  const key = worker.model !== null ? "sessions.worker.model" : worker.small.model !== null ? "sessions.worker.small.model" : undefined;
+  return key === undefined ? undefined : `worker cannot run on runtime ${id}: ${key} is set, and this runtime runs only its configured model, ${model}. Clear it with \`klyro config set ${key} null\``;
+}
+
 /** What the gate reads of a runtime. */
 type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "sessionRoles" | "runsLocalModel" | "workerPreview"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> };
 
@@ -35,16 +49,14 @@ type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "
  * may. The first that applies: a missing capability; a role the runtime does
  * not run; a track author with the sandbox setting off; a worker with the
  * sandbox setting off, where the sandbox is what holds the runtime's deny
- * rules; a worker on a runtime that is a preview for it. Only the last is
+ * rules; a worker on a model of this machine with too little context, or with
+ * another model set; a worker on a runtime that is a preview for it. Only the last is
  * lifted by a setting made for it, `sessions.worker.allowPreviewRuntime`.
  */
 export function roleRefusal(role: SessionRole, runtime: GatedRuntime, config: KlyroConfig): string | undefined {
   const missing = missingCapabilities(role, runtime, config);
   if (missing.length > 0) return capabilityRefusal(role, runtime, missing);
   const { sessionRoles } = runtime;
-  if (runtime.runsLocalModel === true) {
-    return `${role} cannot run on runtime ${runtime.id}: it runs a model on this machine, which Klyro uses only for the blind pick and the read-only helpers`;
-  }
   if (sessionRoles?.length === 0) return `${role} cannot run on runtime ${runtime.id}: ${runtime.displayName} runs no sessions in Klyro`;
   if (sessionRoles !== undefined && !sessionRoles.includes(role)) {
     return `${role} cannot run on runtime ${runtime.id}: ${runtime.displayName} runs only ${rolesText(sessionRoles)} sessions in Klyro`;
@@ -55,6 +67,8 @@ export function roleRefusal(role: SessionRole, runtime: GatedRuntime, config: Kl
   if (role === "worker" && runtime.security.sandboxRequired === true && !config.sessions.sandbox.enabled) {
     return `worker cannot run on runtime ${runtime.id}: it needs sessions.sandbox.enabled`;
   }
+  const local = role === "worker" ? localModelRefusal(runtime, config) : undefined;
+  if (local !== undefined) return local;
   if (role === "worker" && runtime.workerPreview !== undefined && !config.sessions.worker.allowPreviewRuntime) {
     return `worker cannot run on runtime ${runtime.id}: it is a preview (${runtime.workerPreview}); sessions.worker.allowPreviewRuntime lets it run`;
   }

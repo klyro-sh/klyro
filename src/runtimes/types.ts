@@ -52,8 +52,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   readonly capabilities: ReadonlySet<RuntimeCapability>;
   /** The session roles Klyro can confine on it, whatever its capabilities; without this member, every one in `SESSION_ROLES`. */
   readonly sessionRoles?: readonly SessionRole[];
-  /** Set when this configured runtime asks a model on this machine in place of its provider, for the blind pick and the read-only helpers alone. An empty `sessionRoles` or a null `signInArgs` does not say so. */
-  readonly runsLocalModel?: true;
+  /** The model on this machine that this configured runtime asks in place of its provider, and the context its server gives it. It runs no other model. A null `signInArgs` does not say so. */
+  readonly runsLocalModel?: { readonly model: string; readonly contextTokens: number };
   /** Why a worker here is only a preview, as words that follow "it is a preview"; one then starts only with `sessions.worker.allowPreviewRuntime` on. */
   readonly workerPreview?: string;
   /** The CLI it runs: a name on PATH or an absolute path. */
@@ -285,7 +285,12 @@ export interface RuntimeSecurity {
   closedFolders?(writable: readonly string[], home: string): readonly string[];
   /** Set where the runtime can send its sandbox's network to a proxy on a local port. Without it, `render` throws on a policy with `egressPort`. */
   readonly egressProxy?: true;
-  /** Whether this runtime can get the OS sandbox here. */
+  /**
+   * Whether this runtime can get the OS sandbox here. One that runs a model on
+   * this machine then also tries, only once the sandbox passed, whether that
+   * server can do a worker's work, and names it as the `cause` when it cannot:
+   * a start, a restore and doctor all ask here, and a no stops the start.
+   */
   sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
 }
 

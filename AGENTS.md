@@ -348,12 +348,13 @@ flowchart LR
   - `capabilities.ts`: the check that a role's runtime has what the role needs.
   - `catalog.ts`: models, effort levels and capabilities per kind.
   - `claude-code/`: runs every session role.
-  - `codex/`: answers the blind pick, runs read-only helpers (both also on a model server of this machine) and, as a preview no real Codex has run, workers.
+  - `codex/`: answers the blind pick, runs read-only helpers and, as a preview no real Codex has run, workers (all three also on a model server of this machine).
     It has a hook adapter and a screen reader too.
     - `argv.ts`: a session's command line.
     - `home.ts`: the home folder those sessions get.
     - `keychain-check.ts`: the program `session-keychain.ts` runs.
-    - `local-model.ts`: the model server of this machine, for the blind pick and the helpers.
+    - `local-model.ts`: the model server of this machine, for the blind pick, the helpers and a worker.
+    - `local-tool-check.ts`: the check that the model there calls Klyro's tool, before a worker starts.
     - `preview.ts`: the text that says why a worker on it is a preview.
     - `session-check.ts`: the program `session-readiness.ts` runs.
     - `session-file.ts`: a session's settings file.
