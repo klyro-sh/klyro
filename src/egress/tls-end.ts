@@ -292,17 +292,24 @@ async function dial(exchange: Exchange, addresses: readonly Address[]): Promise<
         }),
       );
       const failed = (error?: unknown): void => reject(failure(`Klyro's egress proxy could not open a verified connection to ${host}${codeOf(error)}.`, 502));
-      signal.addEventListener("abort", () => socket.destroy());
-      socket.once("secureConnect", () => {
-        if (socket.authorized) return opened(socket);
-        socket.destroy();
-        failed();
-      });
-      socket.once("error", (error) => {
+      const broke = (error: Error): void => {
         if (!signal.aborted) report(error);
         failed(error);
+      };
+      const closed = (): void => failed();
+      signal.addEventListener("abort", () => socket.destroy());
+      socket.once("error", broke);
+      socket.once("close", closed);
+      socket.once("secureConnect", () => {
+        if (!socket.authorized) {
+          socket.destroy();
+          return failed();
+        }
+        // What fails from here on is for the request to report, once.
+        socket.off("error", broke);
+        socket.off("close", closed);
+        opened(socket);
       });
-      socket.once("close", () => failed());
     }),
   );
   exchange.target = target;

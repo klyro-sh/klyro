@@ -998,6 +998,18 @@ describe("a failure ends one connection and nothing else", () => {
     expect(status(await ask(instance, head(instance, "GET /")))).toBe(200);
   });
 
+  it.each(["POST /silent", "GET /slow"])("a reset by the host is reported once: %s", async (line) => {
+    const host = await mixed();
+    const instance = await start(host.port);
+    const client = await inside(instance);
+    client.socket.write(head(instance, line));
+    if (line === "GET /slow") await client.until("part");
+    else await vi.waitFor(() => expect(host.requests).toHaveLength(1));
+    host.raws[0]!.resetAndDestroy();
+    await client.closed;
+    expect(instance.codes).toEqual(["ECONNRESET"]);
+  });
+
   it("a credentialsFor that rejects gives the CONNECT 502", async () => {
     const host = await httpsHost();
     const credentialsFor = vi.fn(ours.credentialsFor).mockRejectedValueOnce(new Error(VALUE));
