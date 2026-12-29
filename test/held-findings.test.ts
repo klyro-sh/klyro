@@ -35,6 +35,7 @@ import type { SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import type { GitHubClient } from "../src/github/client.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
 
 const TRACK = "o/r#1";
@@ -1631,7 +1632,7 @@ describe("a finding the owner answered with fix", () => {
 
 describe("SPEC", () => {
   it("describes held review findings", async () => {
-    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8"));
     const section = spec.split("### Held review findings")[1]?.split("\n### ")[0] ?? "";
     for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON", "the date of its last commit", "there is a second way", "does not count as settled", "newer than the head commit", "finding-stands", "klyro decision ask-again", "Which answer counts"]) expect(section, word).toContain(word);
   });
