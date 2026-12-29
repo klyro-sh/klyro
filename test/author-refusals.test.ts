@@ -127,7 +127,11 @@ describe("Klyro's command line in a track author's session", () => {
   it("ends every command but recall and the hooks with the author's refusal, before anything runs or is written", async () => {
     const { program, paths, out, calls } = await cli(AUTHOR);
     const commands = withAction(program());
-    expect(commands.length).toBeGreaterThan(100);
+    // commander keeps the action in a field of its own: were it renamed, the commands without subcommands would be missing here.
+    const leaves = (command: Command, path: readonly string[] = []): string[] =>
+      command.commands.length === 0 ? [path.join(" ")] : command.commands.flatMap((child) => leaves(child, [...path, child.name()]));
+    const found = new Set(commands.map(([path]) => path.join(" ")));
+    expect(leaves(program()).filter((path) => !found.has(path))).toEqual([]);
     const refused = commands.filter(([path]) => path[0] !== "recall" && path[0] !== "hook");
     expect(new Set(refused.map(([path]) => path[0]))).toEqual(new Set(AUTHOR_REFUSED.filter((name) => name !== "hook")));
     const answers = new Map<string, string>();

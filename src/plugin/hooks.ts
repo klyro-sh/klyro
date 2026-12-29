@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, normalize, relative, resolve } from "node:p
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY, EGRESS_KLYRO_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, SECRET_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
+import type { SessionRole } from "../runtimes/choices.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
 import { AUTHOR_COMMAND_REASON, AUTHOR_REFUSED } from "../sessions/author-commands.js";
 import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../sessions/sandbox.js";
@@ -63,23 +64,35 @@ export async function sessionStartContext(
       ? [`- Before anything else, read the ${role} playbook below and follow it.`, `- The skills are in \`${skills}\`, the \`<folder>\` of the section above.`]
       : [`- Before anything else, load the \`klyro:${role}\` skill and follow it.`]),
   ];
-  if (role === "track-author") {
-    // Few characters are left under Claude Code's limit: a longer line here can cut the text.
-    lines.push("- Where the rules above name a command you may not run, do not run it. Ask the owner here, never in the inbox.");
-    if (away) lines.push("- The owner is away now: go on with what needs no answer.");
-    if (input.source === "compact") lines.push("- You were just compacted: load your skill again, and go on from the draft's newest revision.");
-  } else if (away) lines.push("- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.");
-  if (input.source === "compact" && role !== "track-author") {
-    lines.push(
-      role === "manager"
-        ? "- You were just compacted: re-read `current-state.md`, and make sure exactly one `klyro events wait` watcher is running."
-        : "- You were just compacted: re-read the brief (`klyro brief show`) and your PR's state before going on.",
-    );
-  }
+  const { always = [], away: whenAway, compacted } = roleLines(role);
+  lines.push(...always);
+  if (away) lines.push(whenAway);
+  if (input.source === "compact") lines.push(compacted);
   if (playbookInText) lines.push("", withoutFrontmatter(await readFile(join(skills, role, "SKILL.md"), "utf8")).trim());
   const text = lines.join("\n");
   if (playbookInText) return text;
   return text.length > CLAUDE_CODE_CONTEXT_LIMIT ? `${text.slice(0, CLAUDE_CODE_CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
+}
+
+const ASK_IN_INBOX = "- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.";
+const BACK_TO_THE_BRIEF = "- You were just compacted: re-read the brief (`klyro brief show`) and your PR's state before going on.";
+
+/** A role's lines at the end of its start text: in every one, while the owner is away, and after a compaction. */
+function roleLines(role: SessionRole): { readonly always?: readonly string[]; readonly away: string; readonly compacted: string } {
+  switch (role) {
+    case "manager":
+      return { away: ASK_IN_INBOX, compacted: "- You were just compacted: re-read `current-state.md`, and make sure exactly one `klyro events wait` watcher is running." };
+    case "worker":
+    case "triage":
+      return { away: ASK_IN_INBOX, compacted: BACK_TO_THE_BRIEF };
+    case "track-author":
+      // Few characters are left under Claude Code's limit: a longer line here can cut the text.
+      return {
+        always: ["- Where the rules above name a command you may not run, do not run it. Ask the owner here, never in the inbox."],
+        away: "- The owner is away now: go on with what needs no answer.",
+        compacted: "- You were just compacted: load your skill again, and go on from the draft's newest revision.",
+      };
+  }
 }
 
 /** Where the guard resolves paths: the owner's home, Klyro's state, and the folder the session started in. */
