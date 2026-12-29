@@ -117,7 +117,7 @@ flowchart LR
 | `test/` | Vitest suites, with `fake-github.ts`, a soft WebAuthn authenticator and shared helpers; the runtime contract suite every AI runtime passes (`runtime-contract.ts`) and the fake runtime (`fake-runtime.ts`); the contract suite every secret store passes (`secret-store-contract.ts`) and the in-memory store (`fake-secret-store.ts`). |
 | `changes/` | One changelog entry per PR. |
 | `docs/assets/` | The logo (light and dark) and the mascot, used by the README and the web app. |
-| `.klyro/proof.json` | The test command `klyro prove` runs on Klyro's own PRs: `./zuke proof`, every suite but those in `test/local-port-suites.json`, which bind a local port the worker sandbox refuses. CI still runs them. |
+| `.klyro/proof.json` | The test command `klyro prove` runs on Klyro's own PRs: `./zuke proof`, every suite but those in `test/local-port-suites.json`, which bind a local port the worker sandbox refuses. CI still runs them. Its `changedTests` is the Vitest command that runs the changed test files by themselves first. Both stop at the first failure (`--bail=1`). |
 | `build.ts`, `zuke`, `zuke.json` | The Zuke build and its launcher. The build generates every workflow in `.github/workflows/` (`ci.yml`, `ai-review.yml`, `scorecard.yml`, `website.yml`, `release.yml`), and CI fails while a committed one is stale. It also checks a pushed release tag (`./zuke releaseCheck`) and writes a release's files into `dist/release/` (`./zuke releaseAssets`); `release.yml` runs both when the owner pushes a `v*` tag, and publishes the release. `./zuke sandboxLive` runs only the tests that start the sandbox of `src/platform/process-sandbox.ts` for real; CI's job `sandboxLinux` runs it on Linux, where a refused sandbox fails it. |
 
 ## State on disk
