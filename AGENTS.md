@@ -98,6 +98,7 @@ flowchart LR
 
 - `.klyro/proof.json`: The test command `klyro prove` runs on Klyro's own PRs: `./zuke proof`, every suite but those in `test/local-port-suites.json`, which bind a local port the worker sandbox refuses.
   CI still runs them.
+  Its `notTests` names the same suites as `test/local-port-suites.json`, sorted, each on a line of its own in both files, so that pull requests seldom conflict there: a new suite that binds a local port goes into both.
   Its `changedTests` is the Vitest command that runs the changed test files by themselves first.
   Both stop at the first failure (`--bail=1`).
   Its `ci` names the artifact in which CI's job `proof` keeps the result: `klyro prove` then runs no test on the machine and exits with 69.
