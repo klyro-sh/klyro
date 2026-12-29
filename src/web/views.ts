@@ -835,7 +835,9 @@ export class WebViews {
     for (const [ticket, pr] of open) {
       const key = ticket.toLowerCase();
       pulls.set(key, pr);
-      held.set(key, { pr, ready: held.get(key)?.ready === true && held.get(key)?.pr?.toLowerCase() === pr.toLowerCase() });
+      const logged = held.get(key);
+      // The clerk's record says which PR is open now, but not that it is no draft: only the log's `pr-opened` of that same PR does.
+      held.set(key, { pr, ready: logged?.ready === true && logged.pr?.toLowerCase() === pr.toLowerCase() });
     }
     return { pulls, held };
   }

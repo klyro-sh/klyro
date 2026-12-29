@@ -1,6 +1,6 @@
 // What the board says of a ticket, on its card and in its panel, in fixed words and without React. No model writes them.
 import { type ChangeRef, changeRepo, changeRepoKey, changeShortId, formatChangeRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo, ticketRepoKey, ticketShortId } from "../../../../src/refs";
-import { blockersText } from "../../../../src/tickets/priority-text";
+import { blockersText, heldBlockersText } from "../../../../src/tickets/priority-text";
 import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
 import { byTime } from "../../by-time";
 
@@ -77,17 +77,8 @@ const sentence = (text: string) => (/[.!?…]$/.test(text) ? capital(text) : `${
 /** Why a ticket cannot start yet, or undefined when no blocker holds it. */
 const waitsFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : blockersText(blockers.open, blockers.unread));
 
-/** What a held ticket waits for, or undefined when no blocker is known. Its work may be finished, so this does not say that it cannot start. */
-function heldFor({ blockers }: TicketCard): string | undefined {
-  if (blockers === undefined) return undefined;
-  const { open, unread } = blockers;
-  const names = open.length > 1 ? `${open.slice(0, -1).join(", ")} and ${open.at(-1)}` : open[0];
-  const parts = [
-    names === undefined ? undefined : `It waits for ${names} to close.`,
-    unread > 0 ? `It ${names === undefined ? "" : "also "}has ${unread} blocker${unread === 1 ? "" : "s"} Klyro cannot read.` : undefined,
-  ].filter((part) => part !== undefined);
-  return parts.length === 0 ? undefined : parts.join(" ");
-}
+/** What a held ticket waits for, or undefined when no blocker is known. */
+const heldFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : heldBlockersText(blockers.open, blockers.unread));
 
 /** What a ticket's worker does, where that says more than its column. In review an ended turn is the rule. */
 function workerState({ activity }: TicketCard, status: TicketStatusName, now: number): string | undefined {
