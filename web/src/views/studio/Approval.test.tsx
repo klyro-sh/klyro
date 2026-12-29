@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import openapi from "../../../../api/openapi.json";
 import type { DraftAnswer, DraftChecksAnswer, DraftContentView } from "../../../../src/web/shared";
 import { App } from "../../App";
+import { isDraft } from "../../draft-api";
 import { changed } from "../../live";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { dismissed, flush, removePasskey, stubPasskey, stubStorage } from "../../test-passkey";
@@ -169,6 +170,47 @@ function labelsOver(el: Element): string {
   }
   return out.join(" > ");
 }
+
+/** Each copy of a value that lacks one field, with the field's path. Of a list, its last item loses the field. */
+function lacking(value: unknown): ReadonlyArray<readonly [string, unknown]> {
+  if (Array.isArray(value)) return lacking(value.at(-1)).map(([path, item]) => [`[]${path}`, [...value.slice(0, -1), item]]);
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, inner]) => {
+    const { [key]: _gone, ...rest } = value as Record<string, unknown>;
+    return [[`.${key}`, rest] as const, ...lacking(inner).map(([path, changed]) => [`.${key}${path}`, { ...value, [key]: changed }] as const)];
+  });
+}
+
+describe("an answer that is not whole", () => {
+  it("counts as no draft when it lacks any field of the server's schema that is not optional", () => {
+    const revision = filled(openapi.components.schemas.Draft.properties.revision as Schema, "", [], []) as DraftAnswer["revision"];
+    const answer = { ...draft(), revision, approval: { revision: 8, hash: hashOf(8), at: AT, counts: false, why: "a reason", changes: ["a line"] } };
+    expect(isDraft(answer, ID)).toBe(true);
+    const taken = lacking(answer).filter(([, changed]) => isDraft(changed as Partial<DraftAnswer>, ID));
+    expect(taken.map(([path]) => path)).toEqual([".revision.content.evidence[].line", ".approval", ".approval.why", ".approval.changes"]);
+    expect(isDraft({ ...answer, revision: { ...revision, author: { kind: "owner" } } }, ID)).toBe(true);
+  });
+
+  it.each([
+    ["a list of the plan", { nonGoals: undefined }],
+    ["a list within a list", { decisions: [{ decision: "a", reason: "b" }] }],
+    ["a list of a ticket", { tickets: [{ id: "a", repository: "o/r", title: "", problem: "", outcome: "", outOfScope: [], covers: [], dependsOn: [] }] }],
+    ["a text", { background: undefined }],
+  ])("shows the error and no blank page without %s", async (_what, content) => {
+    routes[`GET ${API}`] = draft({ content: content as unknown as Partial<DraftContentView> });
+    await open();
+    expect(screen.getByText("The draft could not be read")).toBeTruthy();
+    expect(main().textContent).toContain("the answer was not Klyro's");
+    expect(signButton()).toBeNull();
+  });
+
+  it("says that the checks failed when one of their lines lacks its message, and lets nothing be signed", async () => {
+    routes[`GET ${API}/checks`] = { ...checksOf(), warnings: [{ rule: "a", where: "b" }] };
+    await open();
+    expect(main().textContent).toContain("the answer was not Klyro's");
+    expect(signButton()?.disabled).toBe(true);
+  });
+});
 
 describe("the whole revision", () => {
   it("shows every field the server's schema has, each under its own label and in its own item", async () => {
@@ -440,6 +482,7 @@ describe("Send back", () => {
     await open();
     await press("Send back");
     expect(run().disabled).toBe(true);
+    expect(dialog().getByText(/The command below, in a terminal, sends back the revision that is the newest when it runs\./)).toBeTruthy();
     for (const [reason, off] of [["  \n ", true], ["x".repeat(4_001), true], ["x".repeat(4_000), false], ["  Too big \n", false]] as const) {
       await type(reason);
       expect(run().disabled, String(reason.length)).toBe(off);

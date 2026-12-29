@@ -607,6 +607,27 @@ export interface DraftTicketView {
   readonly dependsOn: readonly string[];
 }
 
+/**
+ * Every field of a revision's content, with one item in each list: what the page holds an answer against
+ * before it shows it. A test holds it to the server's schema. An evidence item may have no `line`.
+ */
+export const DRAFT_CONTENT_SHAPE: DraftContentView = {
+  title: "",
+  objective: "",
+  background: "",
+  approach: "",
+  requirements: [{ id: "", text: "" }],
+  nonGoals: [""],
+  assumptions: [""],
+  repositories: [""],
+  references: [""],
+  decisions: [{ decision: "", reason: "", alternatives: [{ option: "", whyNot: "" }] }],
+  risks: [{ risk: "", mitigation: "" }],
+  openQuestions: [{ question: "", blocking: false }],
+  evidence: [{ repository: "", commit: "", path: "", note: "" }],
+  tickets: [{ id: "", repository: "", title: "", problem: "", outcome: "", acceptance: [""], outOfScope: [""], covers: [""], dependsOn: [""] }],
+};
+
 /** GET /drafts/{id}: a draft with its newest revision, and its last approval as it stands now. */
 export interface DraftAnswer {
   readonly id: string;
@@ -649,6 +670,10 @@ export interface DraftChecksAnswer {
   /** The checks that could not run. */
   readonly notRun: readonly DraftProblemView[];
 }
+
+const PROBLEM: DraftProblemView = { rule: "", where: "", message: "" };
+/** The checks' answer with one item in each list: what the page holds an answer against before it shows it. */
+export const DRAFT_CHECKS_SHAPE: DraftChecksAnswer = { draft: "", number: 0, hash: "", errors: [PROBLEM], warnings: [PROBLEM], notRun: [PROBLEM] };
 
 /** What a changelog entry says a PR did. */
 export const CHANGE_TYPES = ["feature", "fix", "change"] as const;

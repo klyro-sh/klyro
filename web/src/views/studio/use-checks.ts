@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import type { DraftChecksAnswer } from "../../../../src/web/shared";
+import { DRAFT_CHECKS_SHAPE, type DraftChecksAnswer } from "../../../../src/web/shared";
 import { api } from "../../api";
+import { hasShape } from "../../draft-api";
 import { visibleReason } from "../../visible-text";
 
 /** What the checks say of the revision shown. */
 export type Checks = { readonly kind: "running" } | { readonly kind: "failed"; readonly why: string } | { readonly kind: "answered"; readonly answer: DraftChecksAnswer };
 
 /** Whether an answer is the checks', whole. By hand, since the server's zod schema is not for the browser. */
-const isChecks = (data: Partial<DraftChecksAnswer>): data is DraftChecksAnswer => typeof data.hash === "string" && [data.errors, data.warnings, data.notRun].every(Array.isArray);
+const isChecks = (data: Partial<DraftChecksAnswer>): data is DraftChecksAnswer => hasShape(DRAFT_CHECKS_SHAPE, data);
 
 /**
  * Asks for the checks once for each revision, by its hash, and again on `again`: never on an event. An answer

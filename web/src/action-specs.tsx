@@ -130,7 +130,7 @@ export const specs = {
   }),
   draftReturn: (id: string, revision: number, hash: string): ActionSpec => ({
     title: `Send revision ${revision} back?`,
-    text: "The draft goes back to its author with your reason, and is not in review any more.",
+    text: "The draft goes back to its author with your reason, and is not in review any more. The command below, in a terminal, sends back the revision that is the newest when it runs.",
     fields: [{ name: "reason", label: `Reason, at most ${MAX_REASON.toLocaleString("en-US")} characters`, type: "textarea" }],
     // Sent as typed: only whether it is blank is asked of the trimmed text.
     build: (v) => (typeof v.reason === "string" && text(v.reason) !== "" && v.reason.length <= MAX_REASON ? { kind: "draft-return", id, revision, hash, reason: v.reason } : undefined),
