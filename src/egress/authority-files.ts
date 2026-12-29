@@ -88,7 +88,6 @@ async function mustStand(folders: readonly Folder[]): Promise<void> {
 }
 
 export class AuthorityFiles {
-  private readonly root: string;
   /** Read once per process, when the first session needs them. */
   private usual: readonly string[] | undefined;
 
@@ -97,8 +96,10 @@ export class AuthorityFiles {
     /** Told once when the system's authorities cannot be read, with the error's code. */
     private readonly systemFailed: (code: string) => void,
     private readonly read: ReadAuthorities = getCACertificates,
-  ) {
-    this.root = authorityRoot(stateDir);
+  ) {}
+
+  private get root(): string {
+    return authorityRoot(this.stateDir);
   }
 
   /** Writes a session's two files, in the place of those of an earlier authority. */
