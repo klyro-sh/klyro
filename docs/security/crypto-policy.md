@@ -46,9 +46,11 @@ The password of OpenCode's own server (`src/runtimes/opencode/run.ts`) is 256 ra
 
 ### Signatures Klyro makes
 
-A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. Two exceptions:
+A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. Four exceptions:
 
 - The JWT a GitHub App signs in with (`src/github/app.ts`) is RS256, because GitHub sets its algorithm.
+- The JWT for Apple's push service ([`src/push/apple.ts`](../../src/push/apple.ts)) is ES256, because Apple sets its algorithm. It is only in memory and used for at most 50 minutes.
+- The JWT Klyro exchanges for an access token of Google's push service ([`src/push/google.ts`](../../src/push/google.ts)) is RS256, because Google sets its algorithm. It names an end one hour later; the token it brings can only send pushes and is only in memory.
 - The certificates of the egress proxy's authority ([`src/egress/authority.ts`](../../src/egress/authority.ts)) are signed with ECDSA on P-256 with SHA-256, because the tools a worker runs verify them, and many versions in use cannot verify an ML-DSA certificate. The risk is small: a signature is only of use while the authority is trusted, which is at most a year and only inside a worker's session. The authority's key cannot be exported and exists only in the memory of the process that made it, so it is in no store below: a new authority replaces the old one. Nothing uses the authority yet.
 
 Klyro makes no other signature today: every signature it checks (a passkey's or a device key's) is made by an authenticator or a phone. Release tags carry SSH signatures the owner makes with a classical key, and `ssh-keygen` checks them, not Klyro's own crypto ([`src/release.ts`](../../src/release.ts), [docs/releasing.md](../releasing.md)). Any other signature it comes to make follows this rule.
@@ -102,6 +104,7 @@ SOPS and age encrypt the secret store ([SPEC.md "The secret store"](../../SPEC.m
 | Most WebAuthn passkeys | Klyro accepts ML-DSA-44, but most authenticators offer only ES256, EdDSA or RS256, so most passkeys stay classical. RS256 stays accepted though authenticators' RSA keys are often 2048-bit, below the strength of a 256-bit symmetric key: dropping it could lock out an owner whose authenticator offers only RS256. |
 | Device keys of the mobile app | ES256 only: Klyro cannot rely on phones' secure hardware to offer ML-DSA. A key records its algorithm, so it can be replaced once it can. |
 | Certificates of the egress proxy's authority | ECDSA on P-256: many versions of the tools a worker runs (curl, git, Python, Node) cannot verify an ML-DSA certificate. An authority lasts at most a year and is trusted only inside a worker's session, so a new one can change the algorithm. |
+| Push notifications | Apple takes only ES256 for its JWT, and Google RS256 for the assertion. Apple and Google control the TLS of their servers: Klyro offers X25519MLKEM768, and they choose the group. |
 | WireGuard inside Tailscale | Curve25519 key exchange; Tailscale controls it. |
 | Release signing (klyro-sh/klyro#164) | Release tags carry SSH signatures by a classical key: the owner's is RSA, 4096 bits, on a hardware card. `ssh-keygen` checks them, not Klyro's own crypto. |
 | Build provenance of a release | Sigstore signs it with classical keys, a short-lived one per run; `actions/attest` and Sigstore choose the algorithm. |
@@ -214,6 +217,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 
 - `src/crypto/device-signature.ts`: the mobile app's device keys, verified only.
 - `src/decisions/passkey.ts`: passkeys, verified only.
+- `src/push/apple.ts`: the JWT for Apple's push service, signing only; Apple sets the algorithm.
 
 #### RS256
 
@@ -222,6 +226,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 #### RSA-SHA256
 
 - `src/github/app.ts`: the GitHub App JWT, signing only; GitHub sets the algorithm.
+- `src/push/google.ts`: the assertion for an access token of Google's push service, signing only; Google sets the algorithm.
 
 #### ECDSA
 

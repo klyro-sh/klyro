@@ -146,13 +146,6 @@ function denyRule(rule: DenyRule): readonly string[] {
   return [`${rule.kind === "read" ? "Read" : "Edit"}(${path})`];
 }
 
-/**
- * The files `SessionStart` hooks wrote for every session (`CLAUDE_ENV_FILE`),
- * which hold the token of a session's egress proxy (shell.ts). Claude Code
- * reads them itself, outside the sandbox, so the session's own still work.
- */
-const SESSION_ENV_RULE = "Read(~/.claude/session-env/**)";
-
 /** A `serverUrl` pattern that matches the address, in any scheme. */
 function mcpServerUrl(address: McpAddress): string {
   return address.kind === "localhost" ? `*://localhost:${address.port}/*` : `*://*.${address.domain}${address.path}`;
@@ -200,10 +193,9 @@ export function renderClaudeSettings(policy: SecurityPolicy): Record<string, unk
   const sandbox = policy.sandbox;
   if (sandbox === null) return { permissions: { deny }, ...base };
   const { egressPort } = sandbox;
-  const hideSessionEnv = author || egressPort !== undefined;
   return {
     ...base,
-    permissions: { deny: hideSessionEnv ? [...deny, SESSION_ENV_RULE] : deny, blockWritesOutsideWorkingDirectories: true },
+    permissions: { deny, blockWritesOutsideWorkingDirectories: true },
     sandbox: {
       enabled: true,
       failIfUnavailable: sandbox.failIfUnavailable,

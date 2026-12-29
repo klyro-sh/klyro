@@ -1,11 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config.js";
+import { parseConfig, setConfigValue } from "../src/config.js";
 import { unwrap } from "../src/markdown-lines.js";
 import { CLAUDE_CODE_DEFAULTS, PERMISSION_MODES } from "../src/runtimes/claude-code/index.js";
 import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS } from "../src/runtimes/claude-code/probe.js";
 import { MIN_CLAUDE_VERSION } from "../src/runtimes/claude-code/sandbox.js";
+import { roleRefusal } from "../src/runtimes/capabilities.js";
+import { helperRuntime, READ_ONLY_HELPERS, routedHelpers } from "../src/runtimes/catalog.js";
 import { NO_REAL_CODEX } from "../src/runtimes/codex/preview.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, RUNTIME_CAPABILITIES, RUNTIME_KINDS } from "../src/runtimes/index.js";
@@ -13,8 +15,9 @@ import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { RUNTIME_CASES } from "./runtime-contract.js";
 
 /**
- * Keeps docs/runtimes.md and docs/runtimes/claude-code.md true: the paths,
- * links, names and values they give, and the README's links. Each check returns its problems, so a
+ * Keeps docs/runtimes.md, docs/runtimes/claude-code.md and
+ * docs/runtimes/mixing.md true: the paths, links, names, values and commands
+ * they give, and the README's links. Each check returns its problems, so a
  * case can show that it fails on a wrong text. Whether the prose is right is
  * a reviewer's job.
  */
@@ -22,9 +25,11 @@ import { RUNTIME_CASES } from "./runtime-contract.js";
 const ROOT = join(import.meta.dirname, "..");
 const GUIDE = "docs/runtimes.md";
 const CLAUDE_PAGE = "docs/runtimes/claude-code.md";
+const MIXING_PAGE = "docs/runtimes/mixing.md";
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 const guide = read(GUIDE);
 const claudePage = read(CLAUDE_PAGE);
+const mixingPage = read(MIXING_PAGE);
 
 const FENCE = /^```(\w*)\n([\s\S]*?)^```$/gm;
 const withoutFences = (text: string) => text.replace(FENCE, "");
@@ -156,6 +161,93 @@ function exampleProblems(text: string): string[] {
   return problems;
 }
 
+/** Why the mix's example does not put each role, helper and the blind pick where the page says, or a role may not start there. */
+function mixProblems(text: string): string[] {
+  const config = parseConfig(JSON.parse(example(text)));
+  const problems: string[] = [];
+  const check = (what: string, found: string, wanted: string) => {
+    if (found !== wanted) problems.push(`${what} on ${found}, not ${wanted}`);
+  };
+  for (const [role, wanted] of [["manager", "claude-code"], ["worker", "desk"], ["triage", "claude-code"]] as const) {
+    const id = roleRuntime(config, role);
+    check(role, id, wanted);
+    const refusal = roleRefusal(role, resolveRuntime(config, id), config);
+    if (refusal !== undefined) problems.push(refusal);
+  }
+  check("blind pick", blindPickRuntime(config), "claude-code");
+  check("the manager's routed helpers", routedHelpers(config, "manager").join(", "), "klyro-brief-reviewer");
+  const wanted = { "klyro-brief-reviewer": "cx", "klyro-code-reviewer": "claude-code", "klyro-premise-checker": "desk", "klyro-security-reviewer": "claude-code" };
+  for (const name of READ_ONLY_HELPERS) check(`the worker's ${name}`, helperRuntime(config, name, "worker"), wanted[name]);
+  return problems;
+}
+
+const STEPS_HEADING = "## Set it up";
+const GO_BACK_HEADING = "## Go back";
+
+/** The page's part under a `##` heading. */
+const part = (text: string, heading: string): string =>
+  text.split(/^(?=## )/m).find((section) => section.startsWith(`${heading}\n`)) ?? expect.fail(`the page has no part "${heading}"`);
+
+/** Each `klyro config set <key> <value>` of a text, in order, with the shell quotes off the value. */
+const configCommands = (text: string): (readonly [key: string, value: string])[] =>
+  [...text.matchAll(/klyro config set ([^\s`]+) (?:'([^'\n]*)'|([^\s`']+))/g)].map(([, key = "", quoted, plain = ""]) => [key, quoted ?? plain] as const);
+
+type Raw = Parameters<typeof setConfigValue>[0];
+/** `raw` after the commands, one by one, as the CLI applies them. */
+const applied = (raw: Raw, commands: ReturnType<typeof configCommands>): Raw => commands.reduce((config, [key, value]) => setConfigValue(config, key, value), raw);
+
+const MIX_BINDINGS = ["klyro-brief-reviewer", "klyro-code-reviewer", "klyro-security-reviewer"].map((name) => `sessions.agentRuntimes.${name}`);
+
+/** What the commands of the steps do wrong; throws when one of them is refused. */
+function stepsProblems(text: string): string[] {
+  const commands = configCommands(part(text, STEPS_HEADING));
+  const result = parseConfig(applied({}, commands));
+  const wanted = parseConfig(JSON.parse(example(text)));
+  const problems: string[] = [];
+  if (commands.map(([key]) => key).join() !== ["sessions.manager.model", "runtimes.cx", ...MIX_BINDINGS].join()) problems.push("other commands");
+  const same = (what: string, a: unknown, b: unknown) => {
+    if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`another ${what}`);
+  };
+  same("manager's model", result.sessions.manager.model, wanted.sessions.manager.model);
+  same("runtimes.cx", result.runtimes.cx, wanted.runtimes.cx);
+  same("sessions.agentRuntimes", result.sessions.agentRuntimes, wanted.sessions.agentRuntimes);
+  return problems;
+}
+
+/** What the commands of "Go back" and the wait before them do wrong; throws when one of them is refused. */
+function goBackProblems(text: string): string[] {
+  const section = part(text, GO_BACK_HEADING);
+  const commands = configCommands(section);
+  const config = parseConfig(applied(JSON.parse(example(text)) as Raw, commands));
+  const problems: string[] = [];
+  const keys = ["sessions.worker.runtime", "sessions.worker.allowPreviewRuntime", ...MIX_BINDINGS, "runtimes.desk", "runtimes.cx"];
+  if (commands.map(([key]) => key).join() !== keys.join()) problems.push("other commands");
+  if (roleRuntime(config, "worker") !== "claude-code") problems.push("the worker is not on claude-code");
+  if (config.sessions.worker.allowPreviewRuntime) problems.push("the preview switch is on");
+  if (Object.values(config.sessions.agentRuntimes).some((id) => id !== null)) problems.push("a helper is still bound");
+  if (["cx", "desk"].some((id) => Object.hasOwn(config.runtimes, id))) problems.push("a runtime is left");
+  const before = section.slice(0, section.indexOf("klyro config set"));
+  if (!/\bpause the tracks\b[^.]*\bwait until `klyro session list`[^.]*`desk`/i.test(before)) problems.push("no wait for the workers on desk");
+  return problems;
+}
+
+/** The sentences a reader must meet before the first command, by what each is about. */
+const WARNINGS: Readonly<Record<string, RegExp>> = {
+  preview: /\*\*[^*]*\bworker\b[^*]*\bpreview\b[^*]*\bnobody has tried\b[^*]*\*\*/,
+  providers: /[^.]*\bprovider receives the briefs and the code\b[^.]*\./,
+  hooks: /Klyro's hooks were never tried on a real Codex\./,
+};
+
+/** The warnings that do not stand before the page's first `klyro config set`. */
+function warningProblems(text: string): string[] {
+  const first = text.indexOf("klyro config set");
+  if (first === -1) return ["no command"];
+  return Object.entries(WARNINGS).filter(([, warning]) => !warning.test(text.slice(0, first))).map(([name]) => name);
+}
+
+/** Whether `text`, from `page` or a part of it, links to the page on mixing. */
+const linksToMixing = (page: string, text = read(page)): boolean => links(text).some((link) => join(dirname(page), link.split("#")[0] ?? "") === MIXING_PAGE);
+
 const VERSION = MIN_CLAUDE_VERSION.join(".");
 const INSTALL_LINK = /https:\S+/.exec(CLAUDE_INSTALL_HINT)?.[0] ?? "no link in CLAUDE_INSTALL_HINT";
 const SIGN_IN = [CLAUDE_CODE_DEFAULTS.command, ...CLAUDE_SIGN_IN_ARGS].join(" ");
@@ -180,6 +272,7 @@ function change(text: string, from: string, to: string): string {
 describe.each([
   [GUIDE, guide],
   [CLAUDE_PAGE, claudePage],
+  [MIXING_PAGE, mixingPage],
 ])("%s", (page, text) => {
   it("names only paths that exist", () => {
     expect(pathProblems(text)).toEqual([]);
@@ -329,6 +422,68 @@ describe("the values in docs/runtimes/claude-code.md", () => {
   it("fails without the install link", () => {
     expect(claudePageProblems(change(claudePage, INSTALL_LINK, "https://docs.example/setup"))).toEqual([INSTALL_LINK]);
   });
+});
+
+describe("the JSON example in docs/runtimes/mixing.md", () => {
+  it("puts each role, helper and the blind pick where the page says, and each role may start there", () => {
+    expect(mixProblems(mixingPage)).toEqual([]);
+  });
+
+  it("fails without the worker's runtime, and with the preview switch off", () => {
+    expect(mixProblems(change(mixingPage, '"runtime": "desk", ', ""))).toContain("worker on claude-code, not desk");
+    expect(mixProblems(change(mixingPage, '"allowPreviewRuntime": true', '"allowPreviewRuntime": false'))).toEqual([expect.stringContaining("it is a preview")]);
+  });
+
+  it("fails with too little context for a worker, and on a runtime that is not there", () => {
+    expect(mixProblems(change(mixingPage, '"contextTokens": 65536', '"contextTokens": 65535'))).toEqual([expect.stringContaining("contextTokens 65535")]);
+    expect(() => mixProblems(change(mixingPage, '"klyro-brief-reviewer": "cx"', '"klyro-brief-reviewer": "gone"'))).toThrow(/unknown runtime "gone"/);
+  });
+});
+
+describe("the commands in docs/runtimes/mixing.md", () => {
+  it("make the manager's and the helpers' part of the example from an empty config", () => {
+    expect(stepsProblems(mixingPage)).toEqual([]);
+  });
+
+  it("take the example back to Claude Code, after a wait for the workers that still run", () => {
+    expect(goBackProblems(mixingPage)).toEqual([]);
+  });
+
+  it("fail on a misspelt key", () => {
+    expect(() => stepsProblems(change(mixingPage, "set sessions.manager.model", "set sessions.manager.modell"))).toThrow(/is not a setting/);
+    expect(() => goBackProblems(change(mixingPage, "set sessions.worker.runtime", "set sessions.worker.runtimes"))).toThrow(/is not a setting/);
+  });
+
+  it("fail when cx is removed before the helper on it is unbound", () => {
+    const remove = "klyro config set runtimes.cx null\n";
+    const unbind = "klyro config set sessions.agentRuntimes.klyro-brief-reviewer null\n";
+    expect(() => goBackProblems(change(change(mixingPage, remove, ""), unbind, `${remove}${unbind}`))).toThrow(/runtimes\.cx: still in use/);
+  });
+
+  it("fail without the wait before the first of them, and with it after that one", () => {
+    const wait = "First pause the tracks, so that no new worker starts, and wait until `klyro session list` shows no worker on `desk`.";
+    expect(goBackProblems(change(mixingPage, wait, ""))).toEqual(["no wait for the workers on desk"]);
+    expect(goBackProblems(`${change(mixingPage, wait, "")}\n${wait}\n`)).toEqual(["no wait for the workers on desk"]);
+  });
+});
+
+describe("the warnings in docs/runtimes/mixing.md", () => {
+  it("stand before the first command", () => {
+    expect(warningProblems(mixingPage)).toEqual([]);
+  });
+
+  it.each(Object.entries(WARNINGS))("fail when the one on %s comes after it", (name, warning) => {
+    const sentence = warning.exec(mixingPage)?.[0] ?? expect.fail("not on the page");
+    expect(warningProblems(`${change(mixingPage, sentence, "")}\n${sentence}\n`)).toEqual([name]);
+  });
+});
+
+it.each(["## Providers", "## Documentation"])("links to docs/runtimes/mixing.md from the README's part %s", (heading) => {
+  expect(linksToMixing("README.md", part(read("README.md"), heading))).toBe(true);
+});
+
+it.each([CLAUDE_PAGE, "docs/runtimes/codex.md"])("links to docs/runtimes/mixing.md from %s", (page) => {
+  expect(linksToMixing(page)).toBe(true);
 });
 
 it("quotes in SPEC.md why a worker on Codex is a preview as the runtime says it, and the settings help says the same", () => {

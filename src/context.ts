@@ -5,6 +5,7 @@ import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
+import { recordAskRun } from "./ask-runs.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -28,6 +29,7 @@ import { ServeRecordStore } from "./remote/serve.js";
 import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
+import { misuseFile, readMisuses } from "./egress/misuse.js";
 import { EventBus } from "./events/bus.js";
 import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
@@ -60,6 +62,10 @@ import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
+import type { PushCredentials } from "./push/credentials.js";
+import type { CountingPhones } from "./push/phones.js";
+import { PushSender } from "./push/send.js";
+import { type PushNetwork, REAL_PUSH_NETWORK } from "./push/transport.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
@@ -94,6 +100,7 @@ export const klyroFiles = {
   remoteKeys: remoteKeysFile,
   remoteServe: (stateDir: string) => join(stateDir, "remote-serve.json"),
   tracks: tracksFile,
+  misuses: misuseFile,
 } as const;
 
 export interface ContextDeps {
@@ -111,6 +118,8 @@ export interface ContextDeps {
   readonly localFetch?: typeof fetch;
   /** Lets tests reach a fake Linear, for `klyro linear` and doctor's Linear check. */
   readonly linearFetch?: typeof fetch;
+  /** Lets tests reach fake Apple and Google push services. */
+  readonly pushNetwork?: PushNetwork;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
   /** The folder a command runs in; tests pass their own. Defaults to the process's. */
@@ -393,7 +402,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     // Each path comes from the helper its writer uses, so a renamed file is watched under its new name.
     { what: "switches", paths: [klyroFiles.tracks(configDir)] },
     { what: "tracks", paths: [klyroFiles.clerk(stateDir)] },
-    { what: "sessions", paths: [klyroFiles.sessions(stateDir)] },
+    { what: "sessions", paths: [klyroFiles.sessions(stateDir), klyroFiles.misuses(stateDir)] },
     { what: "config", paths: [configFile, promptsDir(configDir), klyroFiles.passkey(stateDir), klyroFiles.remoteKeys(stateDir), klyroFiles.remoteServe(stateDir)] },
     { what: "away", paths: [awayFile(stateDir)] },
     // Not update.log: a run adds to it all the time, and the Updates page reads it on its own timer while one runs.
@@ -437,7 +446,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         root: deps.root ?? CLONE_ROOT,
         // Health runs no git fetch; System > Updates shows whether the clone is current.
         checkFreshness: false,
-        secrets: secretStore(deps),
+        ...(deps.secretStore !== undefined ? { secretStore: deps.secretStore } : {}),
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
         ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
       }),
@@ -465,6 +474,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       const reminder = await reminderDeps(deps).catch(() => undefined);
       return reminder === undefined ? undefined : dueRelease(reminder);
     },
+    misuses: () => readMisuses(deps.paths.stateDir),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
@@ -623,9 +633,22 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     remoteKeys,
     appKeys: identityStore(deps).appKeys,
     registry: trackRegistry(deps.paths),
+    triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     events: eventBus(deps),
-    blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir, secrets: secretStore(deps) }), model: config.inbox.blindPickModel }),
+    blindPick: (decision) => {
+      const { stateDir } = deps.paths;
+      const id = blindPickRuntime(config);
+      const model = config.inbox.blindPickModel;
+      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir, secrets: secretStore(deps) });
+      const at = clock.now();
+      return runBlindPick(decision, {
+        run: deps.run,
+        env: deps.env,
+        runtime,
+        model,
+        record: (outcome) => recordAskRun(stateDir, { at, ms: Math.max(0, clock.now() - at), purpose: "blind-pick", runtime: id, model, ...outcome }),
+      });
+    },
     url: inboxUrl(config),
     now: () => clock.now(),
   });
@@ -653,6 +676,28 @@ export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity 
 /** The sign-in devices and sessions in `<state>/identity/`. `report` takes what a removal could not tidy up; absent, standard error does. */
 export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">, report?: (line: string) => void): IdentityStore {
   return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock, { report });
+}
+
+/**
+ * The phones that take a push now. Unlike `signInConfig`, it reads the config
+ * each time and fails when it cannot: sign-in that was just turned off ends
+ * every push at once.
+ */
+export function countingPhones(deps: Pick<ContextDeps, "paths" | "clock">): Promise<CountingPhones> {
+  return identityStore(deps).phones.counting(signInNow(deps));
+}
+
+const signInNow = (deps: Pick<ContextDeps, "paths">) => async (): Promise<boolean> => (await loadConfig(deps.paths.configFile)).config.identity.signIn;
+
+/** Sends pushes to the app's phones. `credentials` is asked once per push. */
+export function pushSender(deps: Pick<ContextDeps, "paths" | "clock" | "pushNetwork">, options: { readonly credentials: () => Promise<PushCredentials>; readonly report: (line: string) => void }): PushSender {
+  return new PushSender({
+    ...options,
+    phones: identityStore(deps).phones,
+    signInOn: signInNow(deps),
+    clock: deps.clock ?? systemClock,
+    network: deps.pushNetwork ?? REAL_PUSH_NETWORK,
+  });
 }
 
 /** Who made each change in the web app or with a command in a terminal, in `<state>/activity-log.jsonl`. */

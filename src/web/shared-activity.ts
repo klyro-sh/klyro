@@ -35,6 +35,7 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postSessionChoose: "Picked an option in a session",
   postFindingPromote: "Made a ticket of a finding",
   postFindingDismiss: "Dismissed a finding",
+  postMisuseSettle: "Settled the misused secrets of a session",
   postMemoryForget: "Retired a fact",
   postMemoryRuling: "Made an owner ruling",
   postAdminAction: "Changed remote access",

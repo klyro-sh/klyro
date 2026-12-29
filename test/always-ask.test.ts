@@ -18,6 +18,7 @@ const ROOT = join(import.meta.dirname, "..");
  * on one of its own lists, whatever stands here.
  */
 const MAY_MERGE: readonly string[] = [
+  "src/ask-runs.ts",
   "src/away.ts",
   "src/batch.ts",
   "src/changelog.ts",
@@ -41,6 +42,7 @@ const MAY_MERGE: readonly string[] = [
   "src/refusal.ts",
   "src/role-error.ts",
   "src/root.ts",
+  "src/run-lines.ts",
   "src/scorecard.ts",
   "src/session-runtimes.ts",
   "src/sessions/activity-states.ts",
@@ -78,7 +80,6 @@ const MAY_MERGE: readonly string[] = [
   "web/src/bar-place.ts",
   "web/src/by-day.ts",
   "web/src/by-time.ts",
-  "web/src/client-name.ts",
   "web/src/command-text.tsx",
   "web/src/components/",
   "web/src/counts.tsx",
@@ -248,6 +249,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "web/src/signed-config.ts",
       "src/sessions/brief-checkout.ts",
       "src/commands/briefs.ts",
+      "web/src/client-name.ts",
       "web/src/passkey.ts",
       "web/src/run-action.ts",
       "web/src/action-dialog.tsx",
@@ -338,6 +340,10 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/release-reminder.ts",
       "src/commands/push.ts",
       "src/push/credentials.ts",
+      "src/push/apple.ts",
+      "src/push/google.ts",
+      "src/push/send.ts",
+      "src/push/transport.ts",
       "src/web/shared-environments.ts",
       "web/src/views/Environments.tsx",
       "web/src/views/environments/**",

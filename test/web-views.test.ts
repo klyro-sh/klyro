@@ -2075,7 +2075,7 @@ describe("the Inbox: what each item is called", () => {
       [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
       [clerk("finding-4-x", "merge"), undefined],
       [clerk("close-track-1-x", "merge"), undefined],
-      [sampleTriageDecision(), [{ key: "selfImprovement.autoMerge" }, { key: "gates.sensitiveExcept" }, { key: "gates.holdNewDependencies" }, { key: "updates.auto" }, { key: "updates.channel" }]],
+      [sampleTriageDecision(), [{ key: "selfImprovement.autoMerge" }, { key: "selfImprovement.requireSignature" }, { key: "gates.sensitiveExcept" }, { key: "gates.holdNewDependencies" }, { key: "updates.auto" }, { key: "updates.channel" }]],
       ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),
       [sampleDecision({ id: "merge-own", kind: "approval", askFirst: "merge", ...text }), undefined],
       [sampleDecision({ id: "accept-own", kind: "approval", ...text }), undefined],

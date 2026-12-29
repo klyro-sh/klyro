@@ -46,6 +46,8 @@ Settings > Safety > Runtimes shows the runtime, and lets you change its `command
 
 Each blind pick sends the text of the question, with its facts and options, to the provider you named, and nowhere else. The provider bills it to your key. Klyro makes a blind pick only for a decision marked important, and sets no limit in money: set a spending limit for the key at the provider.
 
+`klyro stats --cost` counts these picks under "One-shot calls". It shows their tokens as `unknown`, because Klyro does not know what OpenCode used: look at the provider for what they cost.
+
 OpenCode itself never gets the key. It runs without tools in a sandbox Klyro supplies, and reaches the provider only through Klyro's key relay, which adds the key outside the sandbox.
 
 ## Doctor

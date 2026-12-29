@@ -268,6 +268,19 @@ describe("settings help catalogue", () => {
     }
   });
 
+  it("says, also before an unsigned answer is let merge, what such an answer rests on and that this machine may install it", () => {
+    const { what, confirm, risk } = entry("selfImprovement.requireSignature");
+    expect([risk, confirm?.value]).toEqual(["high", false]);
+    for (const text of [what, confirm?.text]) {
+      expect(text).toMatch(/guard .*the command's own refusal/);
+      expect(text).toContain("the triage session that wrote the pull request, which has no OS sandbox");
+      expect(text).toContain("A script that writes such an answer straight into Klyro's files passes both");
+      expect(text).toContain("While updates.auto is on and updates.channel is branch, this machine installs what such an answer merges.");
+    }
+    expect(what).toContain("klyro decision answer in a terminal, or on the localhost page while no passkey is registered");
+    expect(entry("selfImprovement.autoMerge").default).toContain("needs the passkey while selfImprovement.requireSignature is on");
+  });
+
   it("asks about the disposable files with a text that is true for every value", () => {
     const files = entry("janitor.disposableIgnored").confirm?.text;
     for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);

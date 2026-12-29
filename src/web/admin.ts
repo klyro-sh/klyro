@@ -742,6 +742,7 @@ export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: Run
   const catalog = catalogChoices(config, runtimeOf);
   const looser = new Set([...GATE_NAMES, ...GLOBAL_GATE_NAMES].filter((name) => gateLooser(name, config.gates[name])).map((name) => `gates.${name}`));
   if (config.selfImprovement.autoMerge) looser.add("selfImprovement.autoMerge");
+  if (!config.selfImprovement.requireSignature) looser.add("selfImprovement.requireSignature");
   const fields: ConfigField[] = [];
   const walk = (schema: JsonSchema, path: readonly string[]) => {
     for (const [name, child] of Object.entries(schema.properties ?? {})) {

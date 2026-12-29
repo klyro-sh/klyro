@@ -31,6 +31,7 @@ import { runProcess, type RunOptions } from "../src/exec.js";
 import { unwrap } from "../src/markdown-lines.js";
 import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 // A worker's sandbox refuses /tmp, so a helper's check uses another temp folder here.
@@ -73,10 +74,10 @@ async function signedInOnce(d: DoctorDeps): Promise<void> {
 }
 
 describe("runDoctor", () => {
-  it.each(["ready", "other home", "recorded home", "relative home", "signed-out", "not isolated"])("probes only the active blind-pick Codex alias: %s", async mode => {
+  it.each(["ready", "Claude Code's folder not recorded", "other home", "recorded home", "relative home", "signed-out", "not isolated"])("probes only the active blind-pick Codex alias: %s", async mode => {
     const calls: string[] = [];
     const fallback = fakeRunner(allToolsWork).run;
-    const d = await deps({ env: { GITHUB_TOKEN: "test-token", HOME: await tempDir(), ...(mode.endsWith("home") ? { CODEX_HOME: mode === "relative home" ? "codex" : "/klyro-test/codex" } : {}) }, run: async (program, args, options) => {
+    const d = await deps({ env: { GITHUB_TOKEN: "test-token", HOME: await tempDir(), ...(mode.endsWith("home") ? { CODEX_HOME: mode === "relative home" ? "codex" : "/klyro-test/codex" } : {}), ...(mode.startsWith("Claude Code") ? { CLAUDE_CONFIG_DIR: "/klyro-test/claude" } : {}) }, run: async (program, args, options) => {
       if (program !== "cx-cli" && program !== "unused-cli") return fallback(program, args, options);
       calls.push(program + " " + args[0]);
       const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
@@ -92,7 +93,7 @@ describe("runDoctor", () => {
     if (mode === "recorded home") await recordCredentialFiles(d.paths.stateDir, d.env);
     const checks = await runDoctor(d);
     const check = checks.find(row => row.name === "runtime cx");
-    expect(check?.status).toBe(mode === "ready" || mode === "recorded home" ? "ok" : mode === "other home" ? "warn" : "fail");
+    expect(check?.status).toBe(mode === "ready" || mode === "recorded home" || mode.startsWith("Claude Code") ? "ok" : mode === "other home" ? "warn" : "fail");
     const fix = mode === "other home" ? /Run `klyro install` in this shell/ : mode === "relative home" ? /CODEX_HOME is a relative path.*Set it to a plain absolute path, or unset it, then run `klyro install`/ : undefined;
     if (fix !== undefined) expect(check?.detail).toMatch(fix);
     else expect(check?.detail).not.toContain("CODEX_HOME");
@@ -398,7 +399,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "push", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -436,6 +437,8 @@ describe("runDoctor", () => {
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on, but does nothing while updates.auto is on and updates.channel is branch"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
+      expect(await gates({ config: '{"selfImprovement":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on; selfImprovement.requireSignature is off"));
+      expect(await gates({ config: '{"selfImprovement":{"requireSignature":true}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":false}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
       expect(await gates({ config: '{"gates":{"sensitiveExcept":["build.ts"]}}' })).toEqual(ok("looser than the default: gates.sensitiveExcept has 1 entry"));
@@ -1202,14 +1205,11 @@ describe("doctor: the AI runtime check", () => {
     }
     const ocChecks = async ({ config = USED, version = { stdout: "opencode v2.6.7\n" }, program = true, names = ["opencode-key"], managed = false, holds = true }: Scene = {}) => {
       const { run } = fakeRunner((name, args) => (name === "/opt/oc/opencode" ? version : allToolsWork(name, args)));
+      const secrets = new FakeSecretStore();
+      for (const name of names) secrets.data.values.set(name, "a made-up value for this test");
       const d = await deps({
         run,
-        secrets: {
-          list: async () => [...names],
-          read: async () => {
-            throw new Error("doctor read a secret");
-          },
-        },
+        secretStore: secrets,
         openCode: {
           findProgram: async () => (program ? { file: "/opt/oc/opencode" } : { reason: "none" }),
           refuseManaged: async () => {
@@ -1219,7 +1219,9 @@ describe("doctor: the AI runtime check", () => {
         },
       });
       await withConfig(d, config);
-      return (await runDoctor(d)).filter((r) => r.name === "runtime oc");
+      const results = await runDoctor(d);
+      expect(secrets.data.reads).toBe(0);
+      return results.filter((r) => r.name === "runtime oc");
     };
 
     it("is ok in one check with a version, a stored key and a sandbox that holds", async () => {

@@ -6,7 +6,8 @@ import type { CommandRow, EntryRow, EnvironmentsView, SignedContent } from "../.
 import { App, viewFor } from "./App";
 import { type Call, fail, at, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
-import { choose, optionsOf } from "./test-select";
+import { choose, chosen, optionsOf } from "./test-select";
+import css from "./views/environments.css?raw";
 import { variableOf } from "./views/environments/words";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -462,35 +463,439 @@ describe("a refusal", () => {
 });
 
 describe("an environment that holds broker commands", () => {
-  const WITH: EnvironmentsView = { ...VIEW, environments: [{ name: "prod", secrets: [openai], commands: [mailer] }, { name: "tools", secrets: [], commands: [{ ...mailer, why: XSS }] }] };
+  const NBSP = String.fromCharCode(0xa0);
+  const FILLER = String.fromCharCode(0x3164);
+  const place = { prefix: "id=", kind: "number" };
+  const stale: CommandRow = { command: "report", program: "/opt/psql", args: [], variables: [{ variable: "A", secret: "mail" }, { variable: "B", secret: "warehouse" }, { variable: "C", secret: "warehouse" }], at: AT, why: "it is not signed" };
+  const holding = (...commands: CommandRow[]): EnvironmentsView => ({ ...VIEW, environments: [{ name: "prod", secrets: [openai, maps], commands }, { name: "test", secrets: [], commands: [] }] });
+  const WITH = holding(mailer, stale);
+  type Fields = Omit<CommandRow, "at" | "counts" | "why">;
+  const fieldsOf = ({ command, program, args, variables }: CommandRow): Fields => ({ command, program, args, variables });
+  const commandContent = (over: Partial<Fields> & { environment?: string } = {}): SignedContent => ({ kind: "command", environment: "prod", ...fieldsOf(mailer), at: NEW, ...over });
+  const EXACT = { selector: ".environments-exact" };
 
-  it("shows its secrets as before, and nothing of a command", async () => {
+  /** The row of a command in prod. */
+  const row = (name: string) => {
+    const found = screen.getByRole("region", { name: "prod" }).querySelectorAll<HTMLElement>(".environments-row");
+    const wanted = [...found].find((r) => r.querySelector("h4")?.textContent === name);
+    if (wanted === undefined) throw new Error(`no row for ${name}`);
+    return wanted;
+  };
+  const items = (root: Element | null | undefined) => [...(root?.querySelectorAll(".environments-args > li") ?? [])].map((li) => li.textContent?.trim());
+  const marks = (root: Element) => [...root.querySelectorAll("mark")].map((m) => m.textContent);
+  /** A field of the open dialog. */
+  const fact = (label: string): Element => {
+    const found = [...screen.getByRole("dialog").querySelectorAll(".k-fact")].find((f) => f.querySelector("dt")?.textContent === label)?.querySelector("dd");
+    if (found == null) throw new Error(`no field ${label}`);
+    return found;
+  };
+  const openAdd = () => press(button("Add a broker command to prod"));
+  const openEdit = (name = "send-mail") => press(button(`Edit: ${name} in prod`));
+  const fillCommand = async () => {
+    await openAdd();
+    type("Name", " mailer ");
+    type("Program", " /opt/mailer ");
+    type("Variable 1: secret", " mail ");
+  };
+  const sent = (n = 0) => (posts()[n]?.[1] as { change: Fields; version: string }).change;
+  /** Asks for the challenge of the open form and gives the answer. */
+  const answer = async (content: SignedContent, before?: CommandRow) => {
+    answerWith(content, before === undefined ? {} : { before });
+    await next();
+  };
+  const signed = async (content: SignedContent) => {
+    const n = posts().length;
+    routes[`POST ${SIGN}`] = WITH;
+    await signIt();
+    expect(posts()[n]).toEqual([SIGN, { content, assertion: { id: "fake-assertion" } }]);
+  };
+
+  it("shows each command with all its parts, and why one does not count, and no heading without any", async () => {
     await show(WITH);
-    expect(within(screen.getByRole("region", { name: "prod" })).getByRole("heading", { name: "openai" })).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "tools" })).getByText("No secrets yet.")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("send-mail");
+    const prod = within(screen.getByRole("region", { name: "prod" }));
+    expect(prod.getByRole("heading", { name: "Broker commands" })).toBeTruthy();
+    expect(prod.getByText("Programs Klyro runs outside the sandbox, with a secret in their environment. Nothing runs one yet: that part of Klyro is still to come.")).toBeTruthy();
+    const mail = row("send-mail");
+    expect(within(mail).getByText("/usr/local/bin/send-mail", EXACT)).toBeTruthy();
+    expect(items(mail)).toEqual(["--to", "id= the worker gives a number of 1 to 18 digits"]);
+    expect(mail.textContent).toContain("MAIL_API_KEY with the secret mail");
+    expect(mail.textContent).toMatch(/Signed /);
+    expect(mail.textContent).not.toMatch(/Does not count|No value is stored/);
+    expect(within(mail).queryByRole("button", { name: /^Sign again/ })).toBeNull();
+    const report = row("report");
+    expect(report.textContent).toContain("Does not count it is not signed");
+    expect(report.textContent).toContain("Argumentsnone");
+    for (const name of ["Sign again", "Edit", "Remove"]) expect(within(report).getByRole("button", { name: `${name}: report in prod` })).toBeTruthy();
+    const test = within(screen.getByRole("region", { name: "test" }));
+    expect(test.queryByText("Broker commands")).toBeNull();
+    expect(test.queryByText(/^Programs Klyro runs/)).toBeNull();
   });
 
-  it("still signs a secret into it, and says that removing it takes the commands too", async () => {
+  it("shows how to store a secret once per command, also one with no entry, and not when the store cannot be listed", async () => {
+    await show(WITH);
+    expect(within(row("report")).getAllByText("klyro secret set warehouse")).toHaveLength(1);
+    expect(within(row("report")).queryByText("klyro secret set mail")).toBeNull();
+    cleanup();
+    const { stored: _stored, ...unlisted } = WITH;
+    await show(unlisted);
+    expect(screen.queryByText(/klyro secret set/)).toBeNull();
+  });
+
+  it("shows arguments that differ as items that differ, in the list and in the dialog", async () => {
+    const args = ["a b", "", "id=", place, { prefix: "", kind: "host" }];
+    await show(holding({ ...mailer, args }));
+    const shown = ["'a b'", "''", "id=", "id= the worker gives a number of 1 to 18 digits", "the worker gives host"];
+    expect(items(row("send-mail"))).toEqual(shown);
+    // The words of a place stand outside the code.
+    expect([...row("send-mail").querySelectorAll(".environments-args code")].map((c) => c.textContent)).toEqual(["'a b'", "''", "id=", "id="]);
+    await openEdit();
+    type("Argument 2: text", "x");
+    choose(screen.getByLabelText("Argument 5: kind"), "word");
+    await answer(commandContent({ args }));
+    expect(items(fact("Arguments"))).toEqual(shown);
+  });
+
+  it("shows characters nobody sees as marked escapes, and keeps every space", async () => {
+    const args = ["a b", `a${NBSP}b`, `a${FILLER}b`, "\\u202e", RLO, "a  b"];
+    const program = `/opt/my${NBSP}tool`;
+    await show(holding({ ...mailer, program, args }));
+    const mail = row("send-mail");
+    expect(items(mail)).toEqual(["'a b'", "'a\\u00a0b'", "'a\\u3164b'", "'\\u202e'", "'\\u202e'", "'a  b'"]);
+    expect([...mail.querySelectorAll(".environments-args > li")].map((li) => marks(li))).toEqual([[], ["\\u00a0"], ["\\u3164"], [], ["\\u202e"], []]);
+    expect(within(mail).getByText((_t, e) => e?.className === "environments-exact" && e.textContent === "'/opt/my\\u00a0tool'")).toBeTruthy();
+    expect(/\.environments-exact \{([^}]*)\}/.exec(css)?.[1]).toContain("white-space: pre-wrap;");
+    await openEdit();
+    const now = ["a b", `a${NBSP}b`, `a${FILLER}b`, RLO, "\\u202e", "a  b"];
+    await answer(commandContent({ program: "/opt/my  tool", args: now }), { ...mailer, program, args });
+    expect(fact("Program").textContent).toBe("'/opt/my  tool' was: '/opt/my\\u00a0tool'");
+    expect(marks(fact("Program"))).toEqual(["\\u00a0"]);
+    expect([...fact("Program").querySelectorAll("code")].every((c) => c.className === "environments-exact")).toBe(true);
+    // The two lists read the same but for the marks, and still count as changed.
+    expect(fact("Arguments").querySelectorAll("ol")).toHaveLength(2);
+    expect(fact("Arguments").querySelector(".environments-was")?.textContent).toMatch(/^was:/);
+    expect([...fact("Arguments").querySelectorAll("ol")].map((ol) => [...ol.querySelectorAll("li")].map((li) => marks(li).length))).toEqual([[0, 1, 1, 1, 0, 0], [0, 1, 1, 0, 1, 0]]);
+  });
+
+  it("adds one: exactly what was typed, then every field as the server has it, and that content", async () => {
+    await show(WITH);
+    await fillCommand();
+    await press(button("Add an argument"));
+    type("Argument 1: text", " a b ");
+    await press(button("Add an argument"));
+    choose(screen.getByLabelText("Argument 2: kind"), "uuid");
+    await press(button("Add a variable"));
+    type("Variable 2: secret", "openai");
+    type("Variable 2: name", " ALSO ");
+    const content = commandContent({ command: "mailer", program: "/opt/other", args: ["other"], variables: [{ variable: "ALSO", secret: "openai" }, { variable: "MAIL_API_KEY", secret: "mail" }] });
+    await answer(content);
+    expect(posts()).toEqual([
+      [CHALLENGE, { change: { kind: "command", environment: "prod", command: "mailer", program: "/opt/mailer", args: [" a b ", { prefix: "", kind: "uuid" }], variables: [{ variable: "MAIL_API_KEY", secret: "mail" }, { variable: "ALSO", secret: "openai" }] }, version: "v1" }],
+    ]);
+    expect(title()).toBe("Add the broker command mailer to prod");
+    expect(Object.entries(facts()).map(([label, text]) => [label, String(text).trim()])).toEqual([
+      ["Environment", "prod"],
+      ["Broker command", "mailer"],
+      ["Program", "/opt/other"],
+      ["Arguments", "other"],
+      ["Variables", "ALSO with the secret openai MAIL_API_KEY with the secret mail"],
+      ["Time", NEW],
+    ]);
+    expect(passkey.get).not.toHaveBeenCalled();
+    await signed(content);
+    expect(passkey.get).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+
+  it("edits one: every field is filled in, and the dialog shows what stood before", async () => {
+    const before: CommandRow = { ...mailer, args: ["--to", place, "--now"], variables: [{ variable: "HOST_KEY", secret: "host" }, { variable: "MAIL_API_KEY", secret: "mail" }] };
+    await show(holding(before));
+    await openEdit();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect([value("Program"), value("Argument 1: text"), value("Argument 2: text before it"), value("Argument 3: text")]).toEqual([before.program, "--to", "id=", "--now"]);
+    expect(chosen(screen.getByLabelText("Argument 2: kind"))).toBe("number");
+    expect([1, 2].map((n) => [value(`Variable ${n}: secret`), value(`Variable ${n}: name`)])).toEqual([["host", "HOST_KEY"], ["mail", "MAIL_API_KEY"]]);
+    type("Program", "/opt/new");
+    await press(button("Move up: argument 3"));
+    type("Variable 2: secret", "openai");
+    const change = { program: "/opt/new", args: ["--to", "--now", place], variables: [{ variable: "HOST_KEY", secret: "host" }, { variable: "MAIL_API_KEY", secret: "openai" }] };
+    const content = commandContent(change);
+    await answer(content, before);
+    expect(sent()).toEqual({ kind: "command", environment: "prod", command: "send-mail", ...change });
+    expect(title()).toBe("Change the broker command send-mail in prod");
+    expect(facts().Program).toBe(`/opt/new was: ${before.program}`);
+    const [now, was] = fact("Arguments").querySelectorAll("ol");
+    const number = "id= the worker gives a number of 1 to 18 digits";
+    expect([now, was].map((ol) => [...(ol?.children ?? [])].map((li) => li.textContent?.trim()))).toEqual([["--to", "--now", number], ["--to", number, "--now"]]);
+    expect([...fact("Variables").querySelectorAll("li")].map((li) => li.textContent?.trim())).toEqual(["HOST_KEY with the secret host", "MAIL_API_KEY with the secret openai added", "MAIL_API_KEY with the secret mail removed"]);
+    expect(facts().Time).toBe(`${NEW} was: ${AT}`);
+    await signed(content);
+  });
+
+  it("keeps a place of a kind it does not know, and asks for a kind", async () => {
+    await show(holding({ ...mailer, args: [{ prefix: "h=", kind: "host" }] }));
+    await openEdit();
+    expect([chosen(screen.getByLabelText("Argument 1: kind")), value("Argument 1: text before it")]).toEqual(["", "h="]);
+    expect(optionsOf(screen.getByLabelText("Argument 1: kind")).map((o) => o.value)).toEqual(["", "fixed", "number", "word", "date", "uuid"]);
+    expect(button("Next").disabled).toBe(true);
+    choose(screen.getByLabelText("Argument 1: kind"), "date");
+    expect(button("Next").disabled).toBe(false);
+    await answer(commandContent());
+    expect(sent().args).toEqual([{ prefix: "h=", kind: "date" }]);
+  });
+
+  it("signs one again as it is stored, an empty argument too", async () => {
+    const old: CommandRow = { ...stale, args: ["", " x "] };
+    await show(holding(old));
+    const content = commandContent(fieldsOf(old));
+    answerWith(content, { before: old });
+    await press(button("Sign again: report in prod"));
+    expect(posts()).toEqual([[CHALLENGE, { change: { kind: "command", environment: "prod", ...fieldsOf(old) }, version: "v1" }]]);
+    expect(title()).toBe("Sign again: the broker command report in prod");
+    expect(dialog().getByText("What stands now does not count: it is not signed.")).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).not.toMatch(/added|removed/);
+    expect(dialog().getAllByText(/was:/)).toHaveLength(1);
+    await signed(content);
+  });
+
+  it("says in each signing dialog that the program runs outside the sandbox, and of places only with one", async () => {
+    await show(WITH);
+    const outside = /^Klyro runs this program outside the sandbox, with the secrets below in its environment, whenever a worker with this environment asks\. .*Sign only for a program you know\.$/;
+    const places = /^The worker chooses what goes into each place\. .*a number can be read as an address/;
+    const says = async (place: boolean) => {
+      expect(dialog().getByText(outside)).toBeTruthy();
+      expect(dialog().queryByText(places) !== null).toBe(place);
+      await press(dialog().getByRole("button", { name: "Cancel" }));
+    };
+    await fillCommand();
+    await answer(commandContent({ command: "mailer", args: ["x"] }));
+    await says(false);
+    await press(button("Cancel"));
+    await openEdit();
+    await answer(commandContent(), mailer);
+    await says(true);
+    await press(button("Cancel"));
+    answerWith(commandContent(fieldsOf(stale)), { before: stale });
+    await press(button("Sign again: report in prod"));
+    await says(false);
+    // A secret's dialog has neither.
+    await fillSecret();
+    await answer(secretContent());
+    expect(dialog().queryByText(outside)).toBeNull();
+  });
+
+  it("opens a long signing dialog at its top, though the focus is on a button at its end", async () => {
+    await show(WITH);
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement) {
+      // What a browser does for a focused button that is out of sight.
+      const around = this.closest("dialog");
+      if (around !== null) around.scrollTop = 500;
+      focus.call(this);
+    });
+    answerWith(commandContent(fieldsOf(stale)), { before: stale });
+    await press(button("Sign again: report in prod"));
+    expect(document.activeElement).toBe(dialog().getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog").scrollTop).toBe(0);
+    spy.mockRestore();
+  });
+
+  it("orders the arguments, and moves the focus with each step", async () => {
+    await show(WITH);
+    await fillCommand();
+    const focused = () => document.activeElement;
+    for (const [i, text] of ["one", "two", "three"].entries()) {
+      await press(button("Add an argument"));
+      expect(focused()).toBe(screen.getByLabelText(`Argument ${i + 1}: kind`));
+      type(`Argument ${i + 1}: text`, text);
+    }
+    expect(screen.queryByRole("button", { name: "Move up: argument 1" })).toBeNull();
+    await press(button("Move up: argument 3"));
+    expect(focused()).toBe(button("Move up: argument 2"));
+    await press(button("Move up: argument 2"));
+    expect(value("Argument 1: text")).toBe("three");
+    expect(focused()).toBe(screen.getByLabelText("Argument 1: kind"));
+    await press(button("Remove argument 2"));
+    expect(focused()).toBe(button("Add an argument"));
+    await press(button("Add a variable"));
+    expect(focused()).toBe(screen.getByLabelText("Variable 2: secret"));
+    await press(button("Remove variable 2"));
+    expect(focused()).toBe(button("Add a variable"));
+    expect(screen.queryByRole("button", { name: "Remove variable 1" })).toBeNull();
+    await answer(commandContent({ command: "mailer" }));
+    expect(sent().args).toEqual(["three", "two"]);
+  });
+
+  it("is filled and sent with the keyboard alone", async () => {
+    await show(WITH);
+    await fillCommand();
+    await press(button("Add an argument"));
+    const kind = screen.getByLabelText("Argument 1: kind");
+    expect(document.activeElement).toBe(kind);
+    for (const key of ["ArrowDown", "ArrowDown", "Enter"]) act(() => void fireEvent.keyDown(kind, { key }));
+    expect(chosen(kind)).toBe("number");
+    const form = screen.getByRole<HTMLFormElement>("form");
+    // Every control is reached with Tab and is a real button or field, so Enter and Space press it.
+    for (const control of form.querySelectorAll<HTMLElement>("input, button")) expect(control.tabIndex, control.outerHTML).toBe(0);
+    expect(button("Next").type).toBe("submit");
+    expect([...form.querySelectorAll("button")].filter((b) => b.type === "submit")).toHaveLength(1);
+    answerWith(commandContent({ command: "mailer" }));
+    // What Enter in a text field does.
+    await act(async () => form.requestSubmit());
+    expect(sent().args).toEqual([{ prefix: "", kind: "number" }]);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("follows each secret's name with its own variable until it is edited", async () => {
+    await show(WITH);
+    await fillCommand();
+    await press(button("Add a variable"));
+    type("Variable 2: secret", "a-token");
+    expect([value("Variable 1: name"), value("Variable 2: name")]).toEqual(["MAIL_API_KEY", "A_TOKEN"]);
+    type("Variable 1: name", "MINE");
+    type("Variable 1: secret", "other");
+    type("Variable 2: secret", "b-token");
+    expect([value("Variable 1: name"), value("Variable 2: name")]).toEqual(["MINE", "B_TOKEN"]);
+  });
+
+  it("leaves Next off while a field is empty, and on with no arguments or an empty text before a place", async () => {
+    await show(WITH);
+    await fillCommand();
+    const on = () => !button("Next").disabled;
+    expect(on()).toBe(true);
+    for (const [label, text] of [["Name", "mailer"], ["Program", "/opt/mailer"], ["Variable 1: secret", "mail"], ["Variable 1: name", "MAIL"]] as const) {
+      type(label, " ");
+      expect(on(), label).toBe(false);
+      type(label, text);
+      expect(on(), label).toBe(true);
+    }
+    await press(button("Add an argument"));
+    expect(on()).toBe(false);
+    type("Argument 1: text", " ");
+    expect(on()).toBe(true);
+    type("Argument 1: text", "");
+    choose(screen.getByLabelText("Argument 1: kind"), "word");
+    expect(on()).toBe(true);
+    await press(button("Add a variable"));
+    expect(on()).toBe(false);
+  });
+
+  it("keeps what was typed after a 400, beside the server's words", async () => {
+    await show(WITH);
+    await fillCommand();
+    await press(button("Add an argument"));
+    type("Argument 1: text", " -c ");
+    routes[`POST ${CHALLENGE}`] = fail(400, "that program is a shell");
+    await next();
+    expect(within(screen.getByRole("form")).getByRole("alert").textContent).toBe("that program is a shell");
+    expect(["Name", "Program", "Argument 1: text", "Variable 1: secret", "Variable 1: name"].map(value)).toEqual([" mailer ", " /opt/mailer ", " -c ", " mail ", "MAIL_API_KEY"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("looks again after a 409 and a 403 with the new version, signs nothing by itself, and says what changed", async () => {
+    await show(WITH);
+    await openEdit();
+    type("Program", "/opt/new");
+    routes[`POST ${CHALLENGE}`] = fail(409, "the environments changed");
+    await next();
+    routes["GET /api/environments"] = { ...WITH, version: "v2" };
+    const content = commandContent({ program: "/opt/new" });
+    answerWith(content);
+    await press(button("Look again"));
+    expect(posts()[1]?.[1]).toMatchObject({ version: "v2", change: { program: "/opt/new" } });
+    expect(dialog().getByText("This was removed since you opened the form. Signing adds it again.")).toBeTruthy();
+    expect(passkey.get).not.toHaveBeenCalled();
+    routes[`POST ${SIGN}`] = fail(403, "the challenge was used");
+    await signIt();
+    routes["GET /api/environments"] = { ...WITH, version: "v3" };
+    answerWith(content, { before: { ...mailer, args: [...mailer.args].reverse() } });
+    await press(dialog().getByRole("button", { name: "Look again" }));
+    expect(posts()[3]?.[1]).toMatchObject({ version: "v3" });
+    expect(dialog().getByText(/^This was changed since you opened the form/)).toBeTruthy();
+    expect(passkey.get).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, SignedContent]>([
+    ["a secret", secretContent()],
+    ["a command of another name", commandContent({ command: "other" })],
+    ["a command of another environment", commandContent({ command: "mailer", environment: "test" })],
+  ])("opens no dialog for an answer about %s to a question about a command", async (_what, content) => {
+    await show(WITH);
+    await fillCommand();
+    await answer(content);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/the answer was not Klyro's/)).toBeTruthy();
+  });
+
+  it("opens no dialog for an answer about a command to a question about a secret", async () => {
     await show(WITH);
     await fillSecret();
-    answerWith(secretContent());
-    await next();
-    routes[`POST ${SIGN}`] = { ...WITH, version: "v2" };
-    await signIt();
-    expect(posts()[1]).toEqual([SIGN, { content: secretContent(), assertion: { id: "fake-assertion" } }]);
-    await press(button("Remove: tools"));
+    await answer(commandContent());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/the answer was not Klyro's/)).toBeTruthy();
+  });
+
+  it("removes one without a signature, and shows the command that does the same", async () => {
+    await show(WITH);
+    await press(button("Remove: send-mail in prod"));
+    expect(dialog().getByText("Workers that get prod can no longer run send-mail. The values of its secrets stay in the secret store. To add it again, you sign it again.")).toBeTruthy();
+    expect(dialog().getByText("klyro env rm prod --command send-mail")).toBeTruthy();
+    expect(posts()).toEqual([]);
+    routes[`POST ${CHANGE}`] = holding(stale);
+    await press(dialog().getByRole("button", { name: "Remove" }));
+    expect(posts()).toEqual([[CHANGE, { change: { kind: "remove-command", environment: "prod", command: "send-mail" } }]]);
+    expect(passkey.get).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "send-mail" })).toBeNull());
+  });
+
+  it("names the commands that use a secret when it is removed, and none for one that none uses", async () => {
+    const uses = [{ variable: "K", secret: "openai" }];
+    await show(holding({ ...mailer, variables: uses }, { ...stale, variables: uses }));
+    await press(button("Remove: maps in prod"));
+    expect(screen.getByRole("dialog").textContent).not.toContain("These broker commands");
+    await press(dialog().getByRole("button", { name: "Cancel" }));
+    await press(button("Remove: openai in prod"));
+    expect(dialog().getByText("These broker commands of prod use it and keep it until you remove them too: send-mail, report")).toBeTruthy();
+    routes[`POST ${CHANGE}`] = WITH;
+    await press(dialog().getByRole("button", { name: "Remove" }));
+    expect(posts()).toEqual([[CHANGE, { change: { kind: "remove-secret", environment: "prod", secret: "openai" } }]]);
+  });
+
+  it("says that removing an environment takes its commands too", async () => {
+    await show(WITH);
+    await press(button("Remove: prod"));
     expect(dialog().getByText(/its broker commands are removed too/)).toBeTruthy();
   });
 
-  it("asks for no signature when the answer is about something else than what was asked", async () => {
+  it.each(["missing", "unreadable"] as const)("signs none with a passkey that is %s, and still removes", async (state) => {
+    await show({ ...WITH, passkey: state });
+    for (const name of ["Add a broker command to prod", "Edit: send-mail in prod", "Sign again: report in prod"]) expect(button(name).disabled, name).toBe(true);
+    expect(button("Remove: send-mail in prod").disabled).toBe(false);
+  });
+
+  it("shows HTML and hidden characters as text in every part, and posts them as they came", async () => {
+    const odd = (what: string) => `${what}${RLO}${XSS}`;
+    const nasty: CommandRow = { command: odd("name"), program: odd("/program"), args: [odd("text"), { prefix: odd("prefix"), kind: "word" }], variables: [{ variable: odd("VARIABLE"), secret: odd("secret") }], at: AT, why: odd("reason") };
+    await show(holding(nasty));
+    const parts = ["name", "/program", "text", "prefix", "VARIABLE", "secret", "reason"].map((what) => `${what}\\u202e${XSS}`);
+    const main = document.querySelector("main");
+    for (const part of parts) expect(main?.textContent).toContain(part);
+    const content = commandContent(fieldsOf(nasty));
+    answerWith(content, { before: nasty });
+    await press(button(`Sign again: name\\u202e${XSS} in prod`));
+    for (const part of parts) expect(screen.getByRole("dialog").textContent).toContain(part);
+    expect(document.querySelector("main img, dialog img")).toBeNull();
+    expect(document.querySelector("main")?.textContent).not.toContain(RLO);
+    await signed(content);
+  });
+
+  it("has no field for a value, and says where a key goes", async () => {
     await show(WITH);
-    await fillSecret();
-    const { counts: _, ...fields } = mailer;
-    answerWith({ kind: "command", environment: "prod", ...fields });
-    await next();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByText(/the answer was not Klyro's/)).toBeTruthy();
+    await openAdd();
+    const form = screen.getByRole("form", { name: "Add a broker command to prod" });
+    expect(form.textContent).toContain("Never put the key itself here, nor in an argument. Store it with klyro secret set <name> in a terminal.");
+    expect(form.textContent).toContain("Stored: openai, mail");
+    await press(button("Add an argument"));
+    expect(within(form).getAllByRole("textbox").map((f) => document.querySelector(`label[for="${f.id}"]`)?.textContent)).toEqual(["Name", "Program", "Argument 1: text", "Variable 1: secret", "Variable 1: name"]);
   });
 });
 

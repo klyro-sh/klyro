@@ -5,15 +5,18 @@ import type { After, Clock } from "../clock.js";
 import { isTrackKey, MAX_SECRETS } from "../environments/model.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
+import { Refusal } from "../refusal.js";
 import { SECRET_NAME } from "../secret-store/store.js";
 import { SAFE_NAME } from "../sessions/activity.js";
+import { safeText } from "../text.js";
 import { errorCode } from "./serve-log.js";
 import type { SecretMisuse } from "./tls-end.js";
 
 /**
  * The record of misused placeholders, `<state>/misuse.json` (SPEC.md
  * "Injection", "Misuse"): one entry per session, which `klyro egress serve`
- * writes and the clerk reads (src/pipeline/secret-misuse.ts). A worker decides
+ * writes, the clerk (src/pipeline/secret-misuse.ts) and the Inbox read, and
+ * the owner settles, which removes it. A worker decides
  * how often it misuses a placeholder and, under a `*.` host, the host's name,
  * so everything here has a limit. It holds no value and, but for the host, no
  * text of a request.
@@ -53,6 +56,29 @@ const entrySchema = z.strictObject({
 const recordSchema = z.strictObject({ version: z.literal(1), sessions: z.array(entrySchema).max(MAX_SESSIONS) });
 
 export type MisuseEntry = z.infer<typeof entrySchema>;
+export type MisusePlace = z.infer<typeof placeSchema>["place"];
+
+/** Where a placeholder stood, in the words of the event, the Inbox and `klyro secret misuse`. */
+export const PLACE_WORDS: Readonly<Record<MisusePlace, string>> = {
+  plain: "in a request without TLS",
+  host: "for a host that is not the secret's, or after the owner removed the secret",
+  path: "in a path",
+  query: "in a query",
+  header: "in a wrong header, or not as its header's whole value",
+  body: "in a body",
+};
+
+/**
+ * A worker's session, as `SessionService.nameFor` names it: the only one that
+ * can have an entry to settle. What the owner types in its place may be a
+ * secret's value, so nothing else is accepted, repeated or logged.
+ */
+export const WORKER_SESSION = /^(?=.{1,200}$)klyro-worker-[a-z0-9_-]+-[0-9a-f]{6}$/;
+
+/** What the owner reads while the record cannot be read. It quotes nothing of the file. */
+export const RECORD_UNREADABLE =
+  "Klyro cannot read misuse.json, its record of misused secrets in its state folder, and shows no misuse until it can. You can move the file away; Klyro then starts a new one.";
+const RECORD_BUSY = "Klyro is busy with the record of misuses; try again.";
 
 /** The file is there and is not a record. It quotes nothing of it. */
 export class MisuseRecordError extends Error {
@@ -83,6 +109,75 @@ export async function readMisuses(stateDir: string): Promise<MisuseEntry[]> {
   const parsed = recordSchema.safeParse(raw);
   if (!parsed.success) throw new MisuseRecordError("BAD_FIELDS");
   return parsed.data.sessions;
+}
+
+/** One secret with one place of an entry. */
+export interface MisusePair {
+  readonly secret: string;
+  readonly place: MisusePlace;
+  readonly host: string;
+  readonly count: number;
+}
+
+export function misusePairs({ secrets }: MisuseEntry): MisusePair[] {
+  return secrets.flatMap(({ secret, places }) => places.map((at) => ({ secret, ...at })));
+}
+
+/** A pair for the owner to read. Under a `*.` host a worker chose the host's name. */
+export function misusePairText({ secret, place, host, count }: MisusePair): string {
+  return `${secret} ${PLACE_WORDS[place]}, ${count === 1 ? "once, " : `${count} times, first `}to the host ${safeText(host)}`;
+}
+
+/** Follows pairs of which one has a count above 1: the record keeps only the first host. */
+export const LATER_HOSTS = "Later requests may have gone to other hosts.";
+
+const SEEN = /^(\S+) ([1-9]\d{0,3})$/;
+/** Whether a text has the form `misuseSeen` gives. */
+export const isMisuseSeen = (seen: string): boolean => SEEN.test(seen);
+
+/** What the page was shown of an entry: which one, and how many pairs. A count is no part of it, so a worker that goes on cannot keep the owner from settling. */
+export function misuseSeen(entry: MisuseEntry): string {
+  return `${entry.first} ${misusePairs(entry).length}`;
+}
+
+/** Whether the entry is the one shown and holds no pair more. Pairs are only ever added to it. */
+function wasShown(entry: MisuseEntry, seen: string): boolean {
+  const [, first, pairs] = SEEN.exec(seen) ?? [];
+  return first === entry.first && misusePairs(entry).length <= Number(pairs);
+}
+
+/** `readMisuses` for the owner's commands: a record that cannot be read is a refusal that says what to do. */
+export async function listMisuses(stateDir: string): Promise<MisuseEntry[]> {
+  try {
+    return await readMisuses(stateDir);
+  } catch {
+    throw new Refusal(RECORD_UNREADABLE);
+  }
+}
+
+/**
+ * Removes the entry of a session and returns it; undefined when there is none.
+ * With `seen`, it refuses when the entry holds what the owner was not shown.
+ */
+export async function settleMisuse({ stateDir, clock }: { readonly stateDir: string; readonly clock: Clock }, session: string, seen?: string): Promise<MisuseEntry | undefined> {
+  const file = misuseFile(stateDir);
+  try {
+    return await withLock(`${file}.lock`, { clock, waitMs: LOCK_WAIT_MS, retryMs: LOCK_RETRY_MS }, async () => {
+      const entries = await listMisuses(stateDir);
+      const entry = entries.find((e) => e.session === session);
+      if (entry === undefined) return undefined;
+      if (seen !== undefined && !wasShown(entry, seen)) throw new Refusal(`There are new misuses of ${session}; look again.`);
+      await writeRecord(writeFileAtomic, stateDir, entries.filter((e) => e !== entry));
+      return entry;
+    });
+  } catch (error) {
+    if (error instanceof LockTimeoutError) throw new Refusal(RECORD_BUSY);
+    throw error;
+  }
+}
+
+function writeRecord(write: (file: string, content: string) => Promise<void>, stateDir: string, sessions: readonly MisuseEntry[]): Promise<void> {
+  return write(misuseFile(stateDir), `${JSON.stringify({ version: 1, sessions })}\n`);
 }
 
 /** The misuses of one session that are not in the file yet. */
@@ -244,7 +339,7 @@ export class MisuseRecorder {
     const { added, leftOut } = this.addTo(entries, taken);
     if (added.size === 0) return leftOut;
     try {
-      await write(misuseFile(stateDir), `${JSON.stringify({ version: 1, sessions: entries })}\n`);
+      await writeRecord(write, stateDir, entries);
     } catch (error) {
       for (const [session, later] of this.pending) {
         const earlier = taken.get(session);

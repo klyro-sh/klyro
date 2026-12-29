@@ -16,6 +16,7 @@ import { parseTicketRef, sameTicket } from "../refs.js";
 import { SAFE_NAME } from "../sessions/activity.js";
 import { launchRecordSchema } from "../sessions/launch-record.js";
 import { launchRecordFile } from "../sessions/service.js";
+import { unmarkedCommandFields, unmarkedCommandWarning } from "../decisions/unmarked-commands.js";
 import { DECISION_WAIT_MINUTES, isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
@@ -113,7 +114,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
 
   decision
     .command("post")
-    .description("Post a decision from a JSON file (see the klyro:decision-brief skill); prints its id, or `Not asked:` when a gate the owner set lets the track's manager decide it")
+    .description("Post a decision from a JSON file (see the klyro:decision-brief skill); prints its id, or `Not asked:` when a gate the owner set lets the track's manager decide it; warns when a command for the owner seems to be unmarked")
     .requiredOption("--file <path>", "the decision as JSON; - reads standard input")
     .action(async (options: { file: string }) => {
       const text = options.file === "-" ? await io.stdin() : await readFile(options.file, "utf8");
@@ -146,6 +147,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
         print(`The second, blind pick failed: ${pick.error}`);
       }
       print(`Wait for the answer in the background with \`klyro decision wait ${posted.posted.id}\`.`);
+      // The names are read now: src/cli.ts registers more commands after these.
+      const unmarked = unmarkedCommandFields(posted.posted, new Set(program.commands.map((command) => command.name())));
+      if (unmarked.length > 0) io.err(`${unmarkedCommandWarning(unmarked)}\n`);
     });
 
   decision
@@ -417,7 +421,8 @@ function formatState(view: DecisionView): string {
   if (d.status === "withdrawn") return `WITHDRAWN: ${d.withdrawn?.reason ?? ""}`;
   if (d.status === "open" || d.answer === undefined) return "OPEN: no answer yet";
   const answer = `"${d.answer.chosen}" (${optionLabel(d, d.answer.chosen)})${d.answer.note !== "" ? `, note: ${d.answer.note}` : ""}`;
-  if (!view.needsSignature) return `ANSWERED ${answer}${d.acted ? "; acted on" : ""}`;
+  // An answer about a pull request of the triage can fail to count also where none needs a signature.
+  if (!view.needsSignature && view.settled) return `ANSWERED ${answer}${d.acted ? "; acted on" : ""}`;
   if (view.signature.state === "signed") return `SIGNED ${answer}${d.acted ? "; acted on" : ""}`;
   return `NOT SIGNED ${answer}: ${view.signature.state === "invalid" ? view.signature.why : "it needs the owner's passkey"}; do not act on it`;
 }

@@ -1,4 +1,4 @@
-import { CLAUDE_CODE_CREDENTIAL_PATHS } from "./claude-code/credentials.js";
+import { CLAUDE_CODE_CREDENTIAL_PATHS, CLAUDE_CODE_ENV_CREDENTIALS } from "./claude-code/credentials.js";
 import { CODEX_CREDENTIAL_PATHS, CODEX_ENV_CREDENTIALS } from "./codex/credentials.js";
 import { LOCAL_PI_CREDENTIAL_PATHS } from "./local-pi/credentials.js";
 import { OPENCODE_CREDENTIAL_PATHS } from "./opencode/credentials.js";
@@ -23,16 +23,19 @@ const CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = {
  */
 export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set(Object.values(CREDENTIALS_BY_KIND).flat())];
 
+/** A variable that names the folder of a runtime's credential file. */
+export type CredentialVariable = (typeof CLAUDE_CODE_ENV_CREDENTIALS | typeof CODEX_ENV_CREDENTIALS)[number]["variable"];
+
 /** A credential file in a folder that a variable names. */
 export interface EnvCredential {
-  readonly variable: string;
+  readonly variable: CredentialVariable;
   /** The file, relative to that folder. */
   readonly file: string;
 }
 
 /** Each kind's credential files whose folder a variable names, which src/sessions/credential-files.ts turns into paths. */
 const ENV_CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly EnvCredential[]>> = {
-  "claude-code": [],
+  "claude-code": CLAUDE_CODE_ENV_CREDENTIALS,
   codex: CODEX_ENV_CREDENTIALS,
   "local-pi": [],
   opencode: [],
@@ -40,3 +43,6 @@ const ENV_CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly EnvCredenti
 
 /** Every known runtime's `EnvCredential`s. */
 export const RUNTIME_ENV_CREDENTIALS: readonly EnvCredential[] = Object.values(ENV_CREDENTIALS_BY_KIND).flat();
+
+/** Claude Code's folder of proxy tokens, for src/sessions/, which imports no runtime's own files. It covers no other runtime: one that keeps tokens in files needs its own. */
+export { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv } from "./claude-code/credentials.js";

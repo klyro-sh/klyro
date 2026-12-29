@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { idsThatFit, MAX_SUBJECT } from "./activity-log.js";
 import { activityLog, type ContextDeps } from "./context.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
+import { WORKER_SESSION } from "./egress/misuse.js";
 import { inSession } from "./owner-only.js";
 import { STARTED_ROLES } from "./runtimes/choices.js";
 import { SECRET_NAME } from "./secret-store/store.js";
@@ -137,6 +138,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "push setup google": NO_SUBJECT,
   "push remove apple": NO_SUBJECT,
   "push remove google": NO_SUBJECT,
+  "push test": NO_SUBJECT,
   "repo-trust ask": onRepo,
   "repo-trust revoke": onRepo,
   "friction add": NO_SUBJECT,
@@ -158,6 +160,8 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "secret set": onName,
   "secret rm": onName,
   "secret rotate-key": NO_SUBJECT,
+  // Anything typed there that is no session may be a value.
+  "secret misuse settle": { subject: ({ args }) => [{ text: WORKER_SESSION.test(String(args[0])) ? String(args[0]) : undefined, known: false }] },
   "draft return": onPlain,
   "env create": onName,
   "env rm": {
@@ -233,6 +237,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "repo-trust list",
   "secret",
   "secret list",
+  "secret misuse",
   "env",
   "env list",
   "env show",

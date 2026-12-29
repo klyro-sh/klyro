@@ -1,14 +1,15 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { askRunsFile } from "../src/ask-runs.js";
 import { buildProgram } from "../src/cli.js";
 import { blindPrompt, parseBlindReply, runBlindPick } from "../src/decisions/blind.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { decisionSchema } from "../src/decisions/model.js";
-import { trackRegistry } from "../src/context.js";
+import { createInbox, trackRegistry } from "../src/context.js";
 import { DecisionStore } from "../src/decisions/store.js";
-import type { RunOptions } from "../src/exec.js";
+import type { RunOptions, RunResult } from "../src/exec.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { findingQuestion, findingQuestionId, type HeldFinding } from "../src/pipeline/held-findings.js";
@@ -543,6 +544,75 @@ describe("blind pick", () => {
       model: null,
     });
     expect(pick).toEqual({ state: "failed", error: "claude exited 2: not signed in" });
+  });
+
+  describe("its record", () => {
+    const MARKER = "marker1132";
+    const TOOK = 4_000;
+    /** Posts an important decision whose texts all hold the marker, with `answer` as what Claude Code does. */
+    async function post(answer: () => RunResult, prepare: (stateDir: string) => Promise<unknown> = async () => {}) {
+      const { stateDir, configFile, configDir, ...rest } = await tempPaths();
+      await mkdir(configDir, { recursive: true });
+      await mkdir(stateDir, { recursive: true });
+      await writeFile(configFile, JSON.stringify({ inbox: { blindPickModel: "sonnet" } }));
+      await prepare(stateDir);
+      const clock = new FakeClock();
+      const at = clock.now();
+      const { inbox } = await createInbox({
+        env: {},
+        paths: { stateDir, configFile, configDir, ...rest },
+        clock,
+        run: async () => {
+          clock.advance(TOOK);
+          return answer();
+        },
+      });
+      const { decision } = await inbox.post(sampleDecision({ id: `cache-${MARKER}`, important: true, question: `Which cache, ${MARKER}?` }));
+      const file = askRunsFile(stateDir);
+      const text = (await stat(file).catch(() => undefined))?.isFile() === true ? await readFile(file, "utf8") : "";
+      expect(text).not.toContain(MARKER);
+      return { pick: decision.blindPick, lines: text.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as unknown), line: { at, ms: TOOK, purpose: "blind-pick", runtime: "claude-code", model: "sonnet" } };
+    }
+    const answered = (reply: string): RunResult => ({
+      code: 0,
+      stdout: JSON.stringify({ ...JSON.parse(claudeAnswer(reply)), modelUsage: { m: { inputTokens: 10, cacheCreationInputTokens: 5, cacheReadInputTokens: 20, outputTokens: 30 } } }),
+      stderr: "",
+    });
+    const SPENT = { newInput: 15, cachedInput: 20, output: 30 };
+    const GOOD = `PICK: disk\nREASON: Offline, ${MARKER}.`;
+    const PICKED = { state: "done", picked: "disk", reason: `Offline, ${MARKER}.` };
+
+    it("keeps one line with the tokens of a pick", async () => {
+      const { pick, lines, line } = await post(() => answered(GOOD));
+      expect(pick).toEqual(PICKED);
+      expect(lines).toEqual([{ ...line, result: "ok", spent: SPENT }]);
+    });
+
+    it("keeps a failed line when the runtime fails", async () => {
+      const { pick, lines, line } = await post(() => ({ code: 2, stdout: "", stderr: MARKER }));
+      expect(pick).toEqual({ state: "failed", error: `claude exited 2: ${MARKER}` });
+      expect(lines).toEqual([{ ...line, result: "failed" }]);
+    });
+
+    it("keeps an ok line when the reply is not in the asked form", async () => {
+      const { pick, lines, line } = await post(() => answered(`I like ${MARKER}`));
+      expect(pick).toEqual({ state: "failed", error: "the second agent did not answer in the asked form" });
+      expect(lines).toEqual([{ ...line, result: "ok", spent: SPENT }]);
+    });
+
+    it("keeps a failed line when the ask throws, and the pick fails as before", async () => {
+      const { pick, lines, line } = await post(() => {
+        throw new Error(`broke on ${MARKER}`);
+      });
+      expect(pick).toEqual({ state: "failed", error: `broke on ${MARKER}` });
+      expect(lines).toEqual([{ ...line, result: "failed" }]);
+    });
+
+    it("gives the same pick when the line cannot be written", async () => {
+      const { pick, lines } = await post(() => answered(GOOD), (stateDir) => mkdir(askRunsFile(stateDir)));
+      expect(pick).toEqual(PICKED);
+      expect(lines).toEqual([]);
+    });
   });
 });
 

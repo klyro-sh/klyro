@@ -174,6 +174,12 @@ function scanSource(file: string, source: string, inventory: readonly CryptoAlgo
     const position = ALGORITHM_CALLS[fn];
     if (position === undefined) continue;
     const args = callArguments(text, open);
+    // Node signs ECDSA with only the hash named, so the call has to say it with dsaEncoding: with SHA-256 it is ES256.
+    if ((fn === "sign" || fn === "createSign") && normalize(literal(args[0]) ?? "") === "sha256") {
+      if (fn === "sign" && /\bdsaEncoding\s*:\s*"(?:der|ieee-p1363)"/.test(args[2] ?? "")) uses.add("ES256");
+      else errors.push(`${where}: ${fn} does not show which signature it makes; call sign("sha256", ...) with dsaEncoding for ES256, or name the whole algorithm, as in "RSA-SHA256"`);
+      continue;
+    }
     checkAlgorithm(where, fn, position === "self" ? fn : literal(args[position]));
     // A check names only its hash, so an ECDSA one says so with dsaEncoding: with SHA-256 it is ES256.
     if (fn === "verify" || fn === "createVerify") {
@@ -217,6 +223,19 @@ function scanSource(file: string, source: string, inventory: readonly CryptoAlgo
   }
 
   return { errors, uses };
+}
+
+/** Every call by which a file signs through node:crypto, `createSign` or `sign`, under any name it imports them by: the file, the function and its algorithm argument. */
+function signingCalls(file: string, source: string): string[] {
+  const text = stripComments(source, file);
+  const { named, namespaces } = cryptoImports(text);
+  const names = [
+    ...[...named].filter(([, exported]) => exported === "createSign" || exported === "sign").map(([local, exported]) => [local, exported] as const),
+    ...namespaces.flatMap((ns) => ["createSign", "sign"].map((fn) => [`${ns}\\.${fn}`, fn] as const)),
+  ];
+  return names.flatMap(([pattern, fn]) =>
+    [...text.matchAll(new RegExp(`(?<![\\w.$])${pattern}\\s*\\(`, "g"))].map((m) => `${file} ${fn} ${callArguments(text, m.index + m[0].length - 1)[0] ?? ""}`),
+  );
 }
 
 /** Each inventory entry's usedIn against the files that use it, both ways. */
@@ -356,13 +375,30 @@ describe("Klyro's code follows the crypto policy", () => {
     expect(checkUsedIn(usesByFile)).toEqual([]);
   });
 
-  it("signs only the GitHub App JWT: createSign(\"RSA-SHA256\") in src/github/app.ts is the only createSign call under src/", async () => {
+  it("signs only the JWTs of the GitHub App and of the two push services, whose algorithm each service sets", async () => {
     const calls: string[] = [];
-    for (const file of (await sourceFiles()).filter((f) => f.startsWith("src/"))) {
-      const text = stripComments(await readFile(join(ROOT, file), "utf8"), file);
-      for (const m of text.matchAll(/\bcreateSign\s*\(([^)]*)\)/g)) calls.push(`${file} ${m[1]}`);
-    }
-    expect(calls).toEqual(['src/github/app.ts "RSA-SHA256"']);
+    for (const file of await sourceFiles()) calls.push(...signingCalls(file, await readFile(join(ROOT, file), "utf8")));
+    expect(calls).toEqual(['src/github/app.ts createSign "RSA-SHA256"', 'src/push/apple.ts sign "sha256"', 'src/push/google.ts createSign "RSA-SHA256"']);
+  });
+
+  it("counts Apple's signature as ES256 alone and Google's as RSA-SHA256 alone", async () => {
+    const usesOf = async (file: string) => [...scanSource(file, await readFile(join(ROOT, file), "utf8")).uses];
+    expect(await usesOf("src/push/apple.ts")).toEqual(["ES256"]);
+    expect(await usesOf("src/push/google.ts")).toEqual(["RSA-SHA256"]);
+  });
+
+  it.each([
+    [`import { createSign } from "node:crypto";\ncreateSign("RSA-SHA256");`, 'src/new.ts createSign "RSA-SHA256"'],
+    [`import { sign } from "node:crypto";\nsign("sha256", data, key);`, 'src/new.ts sign "sha256"'],
+    [`import { sign as s } from "crypto";\ns(null, data, key);`, "src/new.ts sign null"],
+    [`import * as c from "node:crypto";\nc.sign("sha256", data, key);`, 'src/new.ts sign "sha256"'],
+    [`import crypto from "node:crypto";\ncrypto.createSign("RSA-SHA256");`, 'src/new.ts createSign "RSA-SHA256"'],
+  ])("sees the signing call in %s", (source, call) => {
+    expect(signingCalls("src/new.ts", source)).toEqual([call]);
+  });
+
+  it("sees no signing call in another object's sign or in a comment", () => {
+    expect(signingCalls("src/new.ts", `import { sign } from "node:crypto";\nstore.sign("x");\n// sign("sha256")`)).toEqual([]);
   });
 
   it("keeps the policy's allowlist table and its lists of files in step with the inventory", async () => {
@@ -415,6 +451,14 @@ describe("the policy check refuses", () => {
     ]);
     expect(scan(`import * as c from "node:crypto";\nc.createCipheriv("aes-128-cbc", k, iv);`)).toEqual([
       "src/bad.ts:2: createCipheriv uses aes-128-cbc, which is not in src/crypto/inventory.ts; add it there and to the policy's allowlist, or use an algorithm that is",
+    ]);
+  });
+
+  it("a signature that names only its hash, or is not in the inventory", () => {
+    const shown = 'does not show which signature it makes; call sign("sha256", ...) with dsaEncoding for ES256, or name the whole algorithm, as in "RSA-SHA256"';
+    expect(scan(`import { createSign, sign } from "node:crypto";\nsign("sha256", d, key);\ncreateSign("sha256");`)).toEqual([`src/bad.ts:3: createSign ${shown}`, `src/bad.ts:2: sign ${shown}`]);
+    expect(scan(`import { sign } from "node:crypto";\nsign("sha384", d, { key, dsaEncoding: "der" });`)).toEqual([
+      "src/bad.ts:2: sign uses sha384, which is not in src/crypto/inventory.ts; add it there and to the policy's allowlist, or use an algorithm that is",
     ]);
   });
 
@@ -506,7 +550,7 @@ describe("the policy check refuses", () => {
     expect(errors).toEqual([]);
     expect([...uses].sort()).toEqual(["ES256", "sha256"]);
     const es256 = (CRYPTO_INVENTORY as readonly CryptoAlgorithm[]).filter((e) => e.name === "ES256");
-    const usesByFile = new Map([[file, uses], ["src/decisions/passkey.ts", new Set(["ES256"])]]);
+    const usesByFile = new Map([[file, uses], ["src/decisions/passkey.ts", new Set(["ES256"])], ["src/push/apple.ts", new Set(["ES256"])]]);
     expect(checkUsedIn(usesByFile, es256)).toEqual([]);
     expect(checkUsedIn(usesByFile, es256.map((e) => ({ ...e, usedIn: e.usedIn.filter((f) => f !== file) })))).toEqual([
       `${file} uses ES256 but is not in its usedIn in src/crypto/inventory.ts`,
@@ -557,7 +601,7 @@ describe("the policy check refuses", () => {
 
     it("with its algorithms out of the inventory's order, in the table or the lists", async () => {
       expect(await changed(ES256_ROW + RS256_ROW, RS256_ROW + ES256_ROW)).toEqual(["the policy's allowlist table has RS256 where src/crypto/inventory.ts has ES256; keep its order"]);
-      const rsa = "#### RSA-SHA256\n\n- `src/github/app.ts`: the GitHub App JWT, signing only; GitHub sets the algorithm.\n\n";
+      const rsa = "#### RSA-SHA256\n\n- `src/github/app.ts`: the GitHub App JWT, signing only; GitHub sets the algorithm.\n- `src/push/google.ts`: the assertion for an access token of Google's push service, signing only; Google sets the algorithm.\n\n";
       expect(await changed(RS256_LIST + rsa, rsa + RS256_LIST)).toEqual(["the policy's lists of files has RSA-SHA256 where src/crypto/inventory.ts has RS256; keep its order"]);
     });
 

@@ -1,8 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { askRunsFile, recordAskRun } from "../src/ask-runs.js";
 import { parseConfig, runtimeEntries } from "../src/config.js";
+import { createInbox } from "../src/context.js";
+import { runBlindPick } from "../src/decisions/blind.js";
+import { DecisionStore } from "../src/decisions/store.js";
 import type { RunOptions, Runner, RunResult } from "../src/exec.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { Refusal } from "../src/refusal.js";
@@ -10,6 +14,7 @@ import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
 import { OPENCODE_CREDENTIAL_PATHS } from "../src/runtimes/opencode/credentials.js";
 import { findOpenCode, type OpenCodeParts } from "../src/runtimes/opencode/index.js";
 import { runtimeStatuses, statusLine } from "../src/runtimes/status.js";
+import { sampleDecision } from "./decision-fixtures.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { expectOnlyEmptyRun, FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -227,6 +232,36 @@ describe("the program search", () => {
     const folder = await tempDir();
     const command = join(folder, "opencode");
     expect(await findOpenCode({ command, path: "", home: "/home/me", stateDir: paths.stateDir, writable: [folder], id: "oc" })).toEqual({ reason: expect.stringContaining("is in a folder a session can write") });
+  });
+});
+
+describe("the record of a blind pick", () => {
+  const line = { purpose: "blind-pick", runtime: "oc", model: null };
+  const recorded = async (): Promise<unknown> => JSON.parse(await readFile(askRunsFile(paths.stateDir), "utf8"));
+
+  it("leaves the spend out, since OpenCode's is not known, and never holds zeros for it", async () => {
+    const at = clock.now();
+    const { decision } = await new DecisionStore({ dir: await tempDir(), clock }).post(sampleDecision({ important: true }));
+    await runBlindPick(decision, {
+      run: runner(),
+      env: INPUT.env,
+      runtime: runtime({ openCode: { runOpenCode: answered() } }),
+      model: null,
+      record: (outcome) => recordAskRun(paths.stateDir, { at, ms: 5, purpose: "blind-pick", runtime: "oc", model: null, ...outcome }),
+    });
+    expect(await recorded()).toEqual({ ...line, at, ms: 5, result: "ok" });
+  });
+
+  it("names the runtime for a pick from the inbox that could not start", async () => {
+    await mkdir(paths.configDir, { recursive: true });
+    const command = join(paths.stateDir, "no-such-program");
+    await writeFile(paths.configFile, JSON.stringify({ runtimes: { oc: { kind: "opencode", command, provider: PROVIDER } }, inbox: { blindPickRuntime: "oc" } }));
+    const { inbox } = await createInbox({ env: {}, paths, clock, run: runner(), secretStore: store });
+    const { decision } = await inbox.post(sampleDecision({ important: true }));
+    expect(decision.blindPick).toMatchObject({ state: "failed", error: expect.stringContaining("OpenCode was not started") });
+    expect(await recorded()).toEqual({ ...line, at: clock.now(), ms: 0, result: "failed" });
+    expect(calls).toEqual([]);
+    expect(store.data.reads).toBe(0);
   });
 });
 

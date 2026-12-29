@@ -1,6 +1,8 @@
 import { userInfo } from "node:os";
 import type { Command } from "commander";
+import { systemClock } from "../clock.js";
 import { type ContextDeps, secretStore } from "../context.js";
+import { LATER_HOSTS, listMisuses, type MisuseEntry, misusePairs, misusePairText, settleMisuse, WORKER_SESSION } from "../egress/misuse.js";
 import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
 import { refuseInSession, SECRET_OWNER_ONLY } from "../owner-only.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -33,7 +35,8 @@ const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform:
 
 /**
  * `klyro secret`: the owner stores, lists and removes the values of the
- * secret store, and rotates its key. A value is typed at a prompt or piped,
+ * secret store, rotates its key, and reads and settles the record of misused
+ * placeholders. A value is typed at a prompt or piped,
  * never an argument. So each command takes any words and options and refuses
  * them itself: commander's own errors repeat what was typed, which may be the
  * value.
@@ -55,9 +58,9 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     return name;
   };
 
-  const group = program.command("secret").description("Store, list and remove API keys, encrypted, and rotate the key that opens them; no worker can use one yet");
+  const group = program.command("secret").description("Store, list and remove API keys, encrypted; rotate the key that opens them, and see their misuses; no worker can use one yet");
   act(group, () => {
-    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>` or `klyro secret rotate-key`; what was typed is not repeated here, since it may hold a value");
+    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>`, `klyro secret rotate-key`, `klyro secret misuse` or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
   });
 
   act(
@@ -94,6 +97,28 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     }
     io.out(OLD_COPIES);
   });
+
+  const misuse = group.command("misuse").description("List where workers used a secret's placeholder where it may not stand; `klyro secret misuse settle <session>` removes a session's");
+  act(misuse, async (words) => {
+    if (words.length > 0) throw new InvalidRequest("use `klyro secret misuse` with nothing after it, or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
+    const entries = await listMisuses(deps.paths.stateDir);
+    io.out(entries.length === 0 ? "No misuse of a secret is recorded.\n" : entries.map((entry) => `${entry.session}, on ${entry.track}, first ${entry.first}, last ${entry.last}:\n${pairLines(entry)}`).join(""));
+  });
+
+  act(misuse.command("settle").argument("[session]").usage("<session>").description("Remove the misuses recorded of a session, all there are now"), async (words) => {
+    const [session, ...rest] = words;
+    if (session === undefined || rest.length > 0 || !WORKER_SESSION.test(session)) {
+      throw new InvalidRequest("use `klyro secret misuse settle <session>`, with one session as `klyro secret misuse` lists it; what was typed is not repeated here, since it may hold a value");
+    }
+    const settled = await settleMisuse({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }, session);
+    io.out(settled === undefined ? "No misuse of that session is recorded; nothing was removed.\n" : `Settled the misuses of ${settled.session}:\n${pairLines(settled)}`);
+  });
+}
+
+/** Every pair of an entry, a line each. */
+function pairLines(entry: MisuseEntry): string {
+  const pairs = misusePairs(entry);
+  return [...pairs.map(misusePairText), ...(pairs.some(({ count }) => count > 1) ? [LATER_HOSTS] : [])].map((line) => `  ${line}\n`).join("");
 }
 
 const OLD_COPIES =

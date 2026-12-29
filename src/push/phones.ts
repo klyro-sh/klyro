@@ -10,7 +10,7 @@ import type { PushPlatform, ShownPhone } from "../web/shared-push.js";
 
 /**
  * Where the phones of the mobile app take pushes (SPEC "Push notifications"),
- * in `<state>/identity/push-phones.json`. Nothing is sent yet.
+ * in `<state>/identity/push-phones.json`. `src/push/send.ts` sends them.
  *
  * A record belongs to one sign-in of one OAuth client: `family` is the name
  * hash of the token family it was registered under, which a refresh keeps. It
@@ -65,6 +65,9 @@ export interface PhoneOwner {
   readonly client: string;
   readonly family: string;
 }
+
+/** How long `drop` waits for the lock: a push that is being sent waits for it. */
+const DROP_LOCK_MS = 4_000;
 
 export class PushPhoneStore {
   constructor(
@@ -135,6 +138,19 @@ export class PushPhoneStore {
     });
   }
 
+  /**
+   * Removes exactly this record, whose address Apple or Google says is dead,
+   * and no other: one that its client registered meanwhile stays. It waits
+   * for the lock 4 seconds at most.
+   */
+  async drop(phone: PushPhone): Promise<void> {
+    await this.ifFolder(async () => {
+      const phones = await this.read();
+      const kept = phones.filter((p) => !samePhone(p, phone));
+      if (kept.length < phones.length) await this.write(kept);
+    }, DROP_LOCK_MS);
+  }
+
   /** Drops the records whose client is gone or no longer has their token family. While the clients cannot be read, it drops none. */
   async tidy(): Promise<void> {
     await this.ifFolder(async () => {
@@ -161,8 +177,8 @@ export class PushPhoneStore {
    * there, as taking the lock would create it. Only the folder is looked for
    * without the lock: a registration that holds it may be about to create the file.
    */
-  private async ifFolder(fn: () => Promise<void>): Promise<void> {
-    if (await fileExists(dirname(this.file))) await this.locked(fn);
+  private async ifFolder(fn: () => Promise<void>, waitMs?: number): Promise<void> {
+    if (await fileExists(dirname(this.file))) await this.locked(fn, waitMs);
   }
 
   private async read(): Promise<readonly PushPhone[]> {
@@ -186,8 +202,8 @@ export class PushPhoneStore {
     await writeFileAtomic(this.file, `${JSON.stringify(fileSchema.parse({ version: 1, phones }), null, 2)}\n`);
   }
 
-  private locked<T>(fn: () => Promise<T>): Promise<T> {
-    return withLock(`${this.file}.lock`, { clock: this.clock, ...IDENTITY_LOCK }, fn);
+  private locked<T>(fn: () => Promise<T>, waitMs: number = IDENTITY_LOCK.waitMs): Promise<T> {
+    return withLock(`${this.file}.lock`, { clock: this.clock, ...IDENTITY_LOCK, waitMs }, fn);
   }
 }
 
@@ -204,6 +220,11 @@ function mayRegister(clients: readonly OAuthClient[], owner: PhoneOwner): boolea
 /** The records whose client still has their family; all of them when the clients could not be read. */
 function live(phones: readonly PushPhone[], clients: readonly OAuthClient[] | undefined): readonly PushPhone[] {
   return clients === undefined ? phones : phones.filter((p) => clients.some((c) => holds(c, p)));
+}
+
+/** Whether both records are of the same client, sign-in and address. */
+export function samePhone(a: PushPhone, b: PushPhone): boolean {
+  return a.client === b.client && a.family === b.family && sameAddress(a, b);
 }
 
 function sameAddress(phone: PushPhone, address: PhoneAddress): boolean {

@@ -304,6 +304,13 @@ export const configSchema = z.strictObject({
        * gate changes it, and only the owner sets it (src/owner-only.ts).
        */
       autoMerge: z.boolean().default(false),
+      /**
+       * An answer to the merge question about one of them counts only with the
+       * owner's signature; off is looser. One from another device is signed
+       * either way (src/decisions/inbox.ts). No track's switch and no gate
+       * changes it, and only the owner sets it.
+       */
+      requireSignature: z.boolean().default(true),
     })
     .prefault({}),
   memoryDigest: z
@@ -587,23 +594,26 @@ export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
 /** Whether this machine updates itself from the branch: it then installs what is merged by itself, with no release the owner signed in between. */
 export const updatesFromBranch = ({ updates }: Pick<KlyroConfig, "updates">): boolean => updates.auto && updates.channel === "branch";
 
-/** What decides whether a ready pull request of the triage merges without asking, from one read of the config. */
+/** What decides whether a ready pull request of the triage merges without asking, and which answer about one counts, from one read of the config. */
 export interface TriageMergeRules {
   /** `selfImprovement.autoMerge`. */
   readonly autoMerge: boolean;
   /** While this holds, each one asks (`updatesFromBranch`). */
   readonly updatesFromBranch: boolean;
+  /** `selfImprovement.requireSignature`. */
+  readonly requireSignature: boolean;
 }
 
-/** The rules when the config cannot be read, or nothing reads it: the clerk asks. */
-export const STRICT_TRIAGE_MERGE_RULES: TriageMergeRules = { autoMerge: false, updatesFromBranch: true };
+/** The rules when the config cannot be read, or nothing reads it: the clerk asks, and only a signed answer counts. */
+export const STRICT_TRIAGE_MERGE_RULES: TriageMergeRules = { autoMerge: false, updatesFromBranch: true, requireSignature: true };
 
 /** Reads the rules afresh on each call, in one load. */
 export function triageMergeRulesReader(file: string): () => Promise<TriageMergeRules> {
   return async () => {
     try {
       const { config } = await loadConfig(file);
-      return { autoMerge: config.selfImprovement.autoMerge, updatesFromBranch: updatesFromBranch(config) };
+      const { autoMerge, requireSignature } = config.selfImprovement;
+      return { autoMerge, updatesFromBranch: updatesFromBranch(config), requireSignature };
     } catch {
       return STRICT_TRIAGE_MERGE_RULES;
     }
