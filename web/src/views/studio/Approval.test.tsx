@@ -163,7 +163,7 @@ function filled(schema: Schema, path: string, places: readonly number[], leaves:
 /** The labels an element stands under, from the outside in: headings of a ticket, the kinds of items, and the fields. */
 function labelsOver(el: Element): string {
   const out: string[] = [];
-  for (let node: Element | null = el; node !== null && node !== whole(); node = node.parentElement) {
+  for (let node: Element | null = el; node !== null && !node.matches(".studio-whole"); node = node.parentElement) {
     if (node.matches(".studio-ticket")) out.unshift(node.querySelector("h4")?.textContent ?? "");
     if (node.matches(".studio-items > li")) out.unshift(node.querySelector(":scope > .studio-item")?.textContent ?? "");
     if (node.matches("dd")) out.unshift(node.previousElementSibling?.textContent ?? "");
@@ -221,13 +221,15 @@ describe("the whole revision", () => {
     await open();
     expect(leaves.map((l) => l.path).filter((p) => LABELS[p] === undefined)).toEqual([]);
     expect(new Set(leaves.map((l) => l.path)).size).toBe(Object.keys(LABELS).length);
+    // Read once: the page is long, and there are as many fields as values.
+    const fields = [...whole().querySelectorAll("dd")].map((dd) => ({ label: labelsOver(dd), text: dd.textContent ?? "", inner: dd.querySelector("dd") === null }));
     for (const { path, places, shown } of leaves) {
       const rest = [...places];
       const label = (LABELS[path] ?? "").replace(/#/g, () => String(rest.shift()));
-      const field = [...whole().querySelectorAll("dd")].filter((dd) => labelsOver(dd) === label);
+      const field = fields.filter((f) => f.label === label);
       expect(field, `${path} under ${label}`).toHaveLength(1);
-      expect(field[0]?.textContent, label).toContain(shown);
-      if (/^value/.test(shown)) expect([...whole().querySelectorAll("dd")].filter((dd) => dd.querySelector("dd") === null && dd.textContent?.includes(shown)), shown).toHaveLength(1);
+      expect(field[0]?.text, label).toContain(shown);
+      if (/^value/.test(shown)) expect(fields.filter((f) => f.inner && f.text.includes(shown)), shown).toHaveLength(1);
     }
   });
 
