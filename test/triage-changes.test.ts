@@ -7,6 +7,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { triageMergeRulesReader } from "../src/config.js";
 import { type ContextDeps, createClerk, trackRegistry } from "../src/context.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -78,7 +79,7 @@ async function world(options: Options = {}) {
   const store = new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock });
   const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
   const events = new EventBus({ dir: join(paths.stateDir, "events"), clock });
-  const inbox = new Inbox({ store, passkeys, registry, events, blindPick: async () => ({ state: "failed", error: "off" }), url: "http://localhost/inbox", now: () => clock.now() });
+  const inbox = new Inbox({ store, passkeys, registry, triageMergeRules: triageMergeRulesReader(paths.configFile), events, blindPick: async () => ({ state: "failed", error: "off" }), url: "http://localhost/inbox", now: () => clock.now() });
   const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
   const key = new SoftAuthenticator();
   await signer.register(key.register(await signer.registrationOptions()) as never);
@@ -1039,7 +1040,7 @@ describe("with selfImprovement.autoMerge on", () => {
       viewer: () => host.owner(),
       ...(comments ? { comment: (pull, body) => host.commentOnChange(pull, body) } : {}),
     };
-    const deps: TriageChangesDeps = { pulls, registry: w.registry, inbox: w.inbox, stateDir: w.paths.stateDir, clock: w.clock, triageRepo: "o/k", triageMergeRules: async () => ({ autoMerge: true, updatesFromBranch: false }) };
+    const deps: TriageChangesDeps = { pulls, registry: w.registry, inbox: w.inbox, stateDir: w.paths.stateDir, clock: w.clock, triageRepo: "o/k", triageMergeRules: async () => ({ autoMerge: true, updatesFromBranch: false, requireSignature: true, qualityGate: true, configRead: true }) };
     const state = emptyState();
     const notes: string[] = [];
     for (const wait of [0, SETTLE_MS]) {
@@ -1092,6 +1093,383 @@ describe("with selfImprovement.autoMerge on", () => {
     expect(await readFile(file, "utf8")).toBe(before);
     expect(w.writes()).toEqual([]);
     untouched(w);
+  });
+});
+
+describe("with selfImprovement.requireSignature off", () => {
+  afterEach(() => void vi.restoreAllMocks());
+  const OFF = { selfImprovement: { repo: "o/k", requireSignature: false } };
+  const STRICT = { selfImprovement: { repo: "o/k" } };
+  const UNSIGNED = "Klyro: merged on an owner answer without a passkey signature: `selfImprovement.requireSignature` is off.";
+  const MARK = `triage-record:${PR}:${A}:requiresignature:0`;
+  const sent = async (w: World) => Object.keys(JSON.parse(await readFile(join(w.paths.stateDir, "clerk.json"), "utf8")).sent);
+
+  /** One whose question is posted, and answered from the terminal when `chosen` is given. */
+  async function answered(chosen?: string, options: Options = {}) {
+    const w = await due({ config: OFF, ...options });
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    const unsigned = async (answer: string) => {
+      w.clock.advance(1000);
+      await w.inbox.answer((await w.last()).posted.id, { chosen: answer, by: "cli" });
+    };
+    if (chosen !== undefined) await unsigned(chosen);
+    return { ...w, unsigned };
+  }
+
+  it("merges on an unsigned merge, the comment first and once", async () => {
+    const w = await answered("merge");
+    const { actions } = await w.run();
+    expect(actions).toContain(`post the record of a merge on an unsigned answer on ${PR}`);
+    expect(w.writes()).toEqual(["POST /repos/o/k/issues/7/comments", "PUT /repos/o/k/pulls/7/merge"]);
+    expect(w.comments()).toEqual([UNSIGNED]);
+    expect(await sent(w)).toContain(MARK);
+    expect(await w.questions()).toEqual(["answered merge acted"]);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it("holds on an unsigned hold", async () => {
+    const w = await answered("hold");
+    await w.run();
+    expect(await w.questions()).toEqual(["answered hold acted"]);
+    expect((await w.run()).notes).toContain("you answered hold");
+    untouched(w);
+  });
+
+  it.each([["off", OFF], ["on", STRICT]])("merges on a signed merge with no comment, with the setting %s", async (_, config) => {
+    const w = await answered(undefined, { config });
+    await w.answer("merge");
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([]);
+  });
+
+  it.each([["off", OFF], ["on", STRICT]])("does nothing on an answer whose signature does not verify, and says so, with the setting %s", async (_, config) => {
+    const w = await answered(undefined, { config });
+    await w.answer("hold");
+    const { id } = (await w.last()).posted;
+    const file = join(w.paths.stateDir, "decisions", `${id}.json`);
+    const decision = JSON.parse(await readFile(file, "utf8"));
+    decision.answer.chosen = "merge";
+    await writeFile(file, JSON.stringify(decision));
+    const { notes } = await w.run();
+    expect(notes).toContain(`the signature of the answer to ${id} does not verify`);
+    expect(notes).not.toContain("is not signed");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    untouched(w);
+  });
+
+  it("does nothing on an unsigned answer once it is on again, and merges once it is off", async () => {
+    const w = await answered("merge");
+    await w.configure(STRICT);
+    expect((await w.run()).notes).toContain("is not signed");
+    untouched(w);
+    await w.configure(OFF);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it.each<[string, (w: Awaited<ReturnType<typeof open>>) => Promise<unknown>]>([
+    ["turned on", (w) => w.configure(STRICT)],
+    ["in a config that cannot be read", (w) => writeFile(w.paths.configFile, "{")],
+  ])("%s between the reads, it stops a merge on an unsigned answer before the comment, and not one on a signed answer", async (_, change) => {
+    for (const signed of [false, true]) {
+      const w = await answered();
+      await (signed ? w.answer("merge") : w.unsigned("merge"));
+      let reads = 0;
+      w.hook.before = async (op) => {
+        if (op === "GET /repos/o/k/pulls/7" && ++reads === 2) await change(w);
+      };
+      const { notes } = await w.run();
+      expect(reads).toBeGreaterThanOrEqual(2);
+      if (!signed) expect(notes).toContain("changed right before the merge");
+      expect(w.gh.merges).toHaveLength(signed ? 1 : 0);
+      expect(w.comments()).toEqual([]);
+    }
+  });
+
+  it("a track's requireSignature and the gate's let no unsigned answer merge while it is on", async () => {
+    const w = await answered(undefined, { ticket: "new", config: { ...STRICT, gates: { requireSignature: false } } });
+    await w.registry.setSwitch(parseTicketRef("o/k#1"), "requireSignature", "false");
+    await w.store.answer((await w.last()).posted.id, { chosen: "merge", by: "cli" });
+    expect((await w.run()).notes).toContain("is not signed");
+    untouched(w);
+  });
+
+  it("a comment that fails stops the merge in that run, and the next one merges", async () => {
+    const w = await answered("merge");
+    w.hook.before = (op) => (op.endsWith("/comments") ? Response.json({ message: "no" }, { status: 403 }) : undefined);
+    expect((await w.run()).notes).toContain("the record of this merge could not be posted");
+    untouched(w);
+    w.hook.before = undefined;
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it("a clerk.json that cannot be saved stops the merge in that run", async () => {
+    const w = await answered("merge");
+    vi.spyOn(ClerkStateStore.prototype, "write").mockRejectedValueOnce(new Error("disk full"));
+    expect((await w.run()).notes).toContain("the record of this merge could not be saved (disk full)");
+    expect(w.gh.merges).toEqual([]);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it("a merge GitHub refuses is tried again without a second comment", async () => {
+    const w = await answered("merge");
+    w.hook.before = (op) => (op.endsWith("/merge") ? Response.json({ message: "not now" }, { status: 403 }) : undefined);
+    expect((await w.run()).notes).toContain("not now");
+    w.hook.before = undefined;
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+});
+
+describe("with selfImprovement.qualityGate off", () => {
+  const PASSED = "Klyro's security gate and code review passed on this head (klyro/security, klyro/review)";
+  const NOT_PASSED = "Klyro's security gate and code review have not both passed on this head, and `selfImprovement.qualityGate` is off";
+  const SECURITY = "klyro/security";
+  const REVIEW = "klyro/review";
+  const self = (rest: Record<string, unknown> = {}) => ({ selfImprovement: { repo: "o/k", qualityGate: false, ...rest } });
+  const OFF = self();
+  const GATED = self({ qualityGate: true });
+  const AUTO = self({ autoMerge: true });
+  const without = (...names: string[]) => `without a passed ${names.map((n) => `\`${n}\``).join(" and ")}: \`selfImprovement.qualityGate\` is off.`;
+  type Open = Awaited<ReturnType<typeof open>>;
+
+  /** Sets which gate results have passed on the head; the others are not there. */
+  const pass = (w: World, ...contexts: string[]) => {
+    w.pull.gate = "none";
+    w.gh.statuses.splice(0, w.gh.statuses.length, ...contexts.map((context) => ({ repo: "o/k", sha: w.pull.headRefOid, context, state: "success" as const, creator: "owner" })));
+  };
+  /** One that settles on the next run, with these results passed. */
+  async function ready(passed: readonly string[], config: Record<string, unknown> = OFF, options: Options = {}): Promise<Open> {
+    const w = await open({ config, ...options });
+    pass(w, ...passed);
+    await w.run();
+    w.clock.advance(SETTLE_MS);
+    return w;
+  }
+  /** One whose question is posted, and answered with a signed "merge" unless `chosen` is null. */
+  async function question(passed: readonly string[], config: Record<string, unknown> = OFF, chosen: "merge" | null = "merge") {
+    const w = await ready(passed, config);
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    if (chosen !== null) await w.answer(chosen);
+    return w;
+  }
+  const facts = async (w: World) => (await w.last()).posted.evidence.map((e) => e.fact);
+  /** Runs `change` right before the clerk's nth full read of the pull request in a run. */
+  const beforeFullRead = (w: World, nth: number, change: () => unknown) => {
+    let seen = 0;
+    w.hook.before = async (op) => {
+      if (op === "KlyroPullDetails" && ++seen === nth) await change();
+    };
+  };
+  const refuse = (w: World) => (w.hook.before = (op) => (op.endsWith("/merge") ? Response.json({ message: "not now" }, { status: 403 }) : undefined));
+  const marks = async (w: World) => Object.keys(JSON.parse(await readFile(join(w.paths.stateDir, "clerk.json"), "utf8")).sent).filter((k) => k.startsWith("triage-record:")).map((k) => k.slice(`triage-record:${PR}:${A}:`.length));
+
+  it("asks without gate results, says so, and names no gate in its recommendation", async () => {
+    const w = await question([], OFF, null);
+    expect(await facts(w)).toContain(NOT_PASSED);
+    expect(await facts(w)).not.toContain(PASSED);
+    expect((await w.last()).posted.recommendedBecause).toBe("It is green, approved on its head, and has settled.");
+  });
+
+  it("asks today's question with both passed", async () => {
+    const [off, on] = [await question([SECURITY, REVIEW], OFF, null), await question([SECURITY, REVIEW], GATED, null)];
+    const today = (await on.last()).posted;
+    expect((await off.last()).posted).toEqual(today);
+    expect(today.recommendedBecause).toContain("past the security gate and the code review");
+    expect(await facts(off)).toContain(PASSED);
+  });
+
+  it.each([["failure", "FAILURE"], ["pending", "PENDING"]])("waits while klyro/security is %s, through GitHub's checks", async (state, checks) => {
+    const w = await open({ config: OFF });
+    pass(w, REVIEW);
+    w.gh.statuses.push({ repo: "o/k", sha: A, context: SECURITY, state, creator: "owner" } as never);
+    // GitHub's own rollup counts the status, whoever set it.
+    w.pull.checks = checks as FakePull["checks"];
+    expect((await w.settle()).notes).toContain(`checks ${state}`);
+    expect(await w.questions()).toEqual([]);
+    untouched(w);
+  });
+
+  it("waits for a missing result while the config cannot be read, and withdraws nothing", async () => {
+    for (const passed of [[], [SECURITY, REVIEW]]) {
+      const w = await question(passed);
+      pass(w);
+      // The clerk itself needs a config to start, so the file breaks once it runs.
+      let broken = false;
+      w.hook.before = async () => {
+        if (!broken) await writeFile(w.paths.configFile, "{");
+        broken = true;
+      };
+      expect((await w.run()).notes).toContain("klyro/security not reported");
+      expect(broken).toBe(true);
+      expect(await w.questions()).toEqual(["answered merge"]);
+      untouched(w);
+    }
+  });
+
+  it.each<[string, readonly string[], readonly string[], string, string]>([
+    ["both passed, once one no longer counts", [SECURITY, REVIEW], [SECURITY], PASSED, NOT_PASSED],
+    ["they have not both passed, once both do", [SECURITY], [SECURITY, REVIEW], NOT_PASSED, PASSED],
+  ])("replaces in one run a question answered merge that says %s", async (_, first, then, before, after) => {
+    const w = await question(first);
+    expect(await facts(w)).toContain(before);
+    pass(w, ...then);
+    await w.run();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk", "open"]);
+    expect(await facts(w)).toContain(after);
+    untouched(w);
+  });
+
+  it("withdraws one that says they have not both passed once the setting is on, and asks nothing", async () => {
+    const w = await question([]);
+    await w.configure(GATED);
+    await w.run();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk"]);
+    untouched(w);
+  });
+
+  it("with autoMerge on and nothing that asks, merges in the run that withdraws the question, which a dry run says too", async () => {
+    const w = await question([SECURITY, REVIEW]);
+    pass(w, SECURITY);
+    await w.configure(AUTO);
+    const { actions } = await w.run(true);
+    for (const line of ["would withdraw", "would post the record of a merge without asking", `would squash-merge ${PR}`]) expect(actions).toContain(line);
+    expect(await w.questions()).toEqual(["answered merge"]);
+    untouched(w);
+    await w.run();
+    expect(await w.questions()).toEqual(["withdrawn merge by clerk"]);
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([`${RECORD} Merged ${without(REVIEW)}`]);
+  });
+
+  it("with the setting on, a signed question that says both passed waits for a result and merges once it passed", async () => {
+    const w = await question([SECURITY, REVIEW], GATED);
+    pass(w, SECURITY);
+    await w.run();
+    expect(await w.questions()).toEqual(["answered merge"]);
+    untouched(w);
+    pass(w, SECURITY, REVIEW);
+    await w.settle();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([]);
+  });
+
+  it.each<[readonly string[], readonly string[], string]>([
+    [[], [SECURITY, REVIEW], "gate+security+review:0"],
+    [[SECURITY], [REVIEW], "gate+review:0"],
+    [[REVIEW], [SECURITY], "gate+security:0"],
+  ])("merges on a signed answer with %j passed, the comment that names the others first", async (passed, named, mark) => {
+    const w = await question(passed);
+    expect((await w.run()).actions).toContain(`post the record of a merge without a passed gate on ${PR}`);
+    expect(w.comments()).toEqual([`Klyro: merged ${without(...named)}`]);
+    expect(w.writes()).toEqual(["POST /repos/o/k/issues/7/comments", "PUT /repos/o/k/pulls/7/merge"]);
+    expect(await marks(w)).toEqual([mark]);
+    expect(await w.questions()).toEqual(["answered merge acted"]);
+  });
+
+  it("leaves no comment on a signed answer with both passed, and names no gate in the others", async () => {
+    const signed = await question([SECURITY, REVIEW]);
+    await signed.run();
+    expect(signed.gh.merges).toHaveLength(1);
+    expect(signed.comments()).toEqual([]);
+    const asksNobody = await ready([SECURITY, REVIEW], AUTO);
+    await asksNobody.run();
+    expect(asksNobody.comments()).toEqual([RECORD]);
+    expect(await marks(asksNobody)).toEqual(["automerge:0"]);
+  });
+
+  it("says both in one comment, for a merge without asking and for one on an unsigned answer", async () => {
+    const files = { pull: { files: DEPENDENCY } };
+    const auto = await ready([SECURITY], { ...AUTO, gates: { sensitiveExcept: ["package.json"], holdNewDependencies: false } }, files);
+    await auto.run();
+    expect(auto.gh.merges).toHaveLength(1);
+    expect(auto.comments()).toEqual([`${RECORD} It changes 1 sensitive file that \`gates.sensitiveExcept\` lets merge without asking. Merged ${without(REVIEW)}`]);
+    expect(await marks(auto)).toEqual(["automerge+review:1"]);
+
+    const w = await question([], self({ requireSignature: false }), null);
+    w.clock.advance(1000);
+    await w.inbox.answer((await w.last()).posted.id, { chosen: "merge", by: "cli" });
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([`Klyro: merged on an owner answer without a passkey signature: \`selfImprovement.requireSignature\` is off. Merged ${without(SECURITY, REVIEW)}`]);
+    expect(await marks(w)).toEqual(["requiresignature+security+review:0"]);
+  });
+
+  it("names a result that stops counting before the last read in a merge without asking, and stops one on an answer that rests on both", async () => {
+    const auto = await ready([SECURITY, REVIEW], AUTO);
+    beforeFullRead(auto, 2, () => pass(auto, REVIEW));
+    await auto.run();
+    expect(auto.gh.merges).toHaveLength(1);
+    expect(auto.comments()).toEqual([`${RECORD} Merged ${without(SECURITY)}`]);
+
+    const w = await question([SECURITY, REVIEW]);
+    beforeFullRead(w, 2, () => pass(w, REVIEW));
+    expect((await w.run()).notes).toContain("klyro/security has not passed any more right before the merge");
+    untouched(w);
+  });
+
+  it("merges with no word of the gate when both pass only at the last read", async () => {
+    const w = await question([]);
+    beforeFullRead(w, 2, () => pass(w, SECURITY, REVIEW));
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([]);
+  });
+
+  it.each([["turned on", JSON.stringify], ["in a config that cannot be read", () => "{"]] as const)("%s between the reads, stops a merge on an answer that lacks a result before the comment, and not one with both", async (_, text) => {
+    for (const passed of [[SECURITY], [SECURITY, REVIEW]]) {
+      const w = await question(passed);
+      beforeFullRead(w, 2, () => writeFile(w.paths.configFile, text(GATED)));
+      const { notes } = await w.run();
+      expect(w.gh.merges).toHaveLength(passed.length - 1);
+      expect(w.comments()).toEqual([]);
+      if (passed.length === 1) expect(notes).toContain("klyro/review has not passed, and selfImprovement.qualityGate is on by now");
+    }
+  });
+
+  it("turned on between the reads, stops a merge without asking that lacks a result, and not one with both", async () => {
+    for (const passed of [[SECURITY], [SECURITY, REVIEW]]) {
+      const w = await ready(passed, AUTO);
+      beforeFullRead(w, 2, () => w.configure(ON));
+      await w.run();
+      expect(w.gh.merges).toHaveLength(passed.length - 1);
+      expect(w.comments()).toEqual(passed.length === 1 ? [] : [RECORD]);
+    }
+  });
+
+  it("leaves a second comment for a merge tried again with another gap, and none with the same", async () => {
+    const w = await question([SECURITY]);
+    refuse(w);
+    await w.run();
+    await w.run();
+    expect(w.comments()).toEqual([`Klyro: merged ${without(REVIEW)}`]);
+    w.hook.before = undefined;
+    pass(w, REVIEW);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([`Klyro: merged ${without(REVIEW)}`, `Klyro: merged ${without(SECURITY)}`]);
+  });
+
+  it("makes one more full read before a merge on an answer, and none with the setting on", async () => {
+    for (const [config, reads] of [[GATED, 1], [OFF, 2]] as const) {
+      const w = await question([SECURITY, REVIEW], config);
+      let seen = 0;
+      w.hook.before = (op) => void (op === "KlyroPullDetails" && (seen += 1));
+      await w.run();
+      expect(w.gh.merges).toHaveLength(1);
+      expect(seen).toBe(reads);
+    }
   });
 });
 

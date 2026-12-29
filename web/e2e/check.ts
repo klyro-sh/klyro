@@ -48,6 +48,7 @@ import {
   DRAFT_ID,
   FIXTURES,
   BOARD_FIXTURES,
+  ENVIRONMENTS_COMMAND_FIXTURES,
   ENVIRONMENTS_FIXTURES,
   INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
@@ -59,6 +60,8 @@ import {
   PHONE_FIXTURES,
   SIGN_IN_FIXTURES,
   sessionScreen,
+  RUNTIME_SIGN_IN_FIXTURES,
+  SIGN_IN_RUNTIME,
   STUDIO_FIXTURES,
   TAILSCALE_FIXTURES,
   TAILSCALE_LAUNCHED_FIXTURES,
@@ -229,15 +232,15 @@ const SELF_TEST: Readonly<Record<string, string>> = {
  */
 interface ServerModule {
   readonly SECURITY_HEADERS: Record<string, string>;
-  readonly LOCAL_PAGE_CSP: string;
+  readonly pagePolicy: (path: string) => string | undefined;
   readonly APP_ROUTES: ReadonlySet<string>;
 }
 
 /** The compiled server, loaded as build.ts loads its helpers, for the headers it sends and the routes it serves. */
 async function loadServer(): Promise<ServerModule> {
   const mod = (await import("../../dist/web/server" + ".js")) as Partial<ServerModule>;
-  if (typeof mod.SECURITY_HEADERS !== "object" || typeof mod.LOCAL_PAGE_CSP !== "string" || !(mod.APP_ROUTES instanceof Set)) {
-    throw new Error("webcheck: dist/web/server.js no longer exports SECURITY_HEADERS, LOCAL_PAGE_CSP and APP_ROUTES; update web/e2e/check.ts");
+  if (typeof mod.SECURITY_HEADERS !== "object" || typeof mod.pagePolicy !== "function" || !(mod.APP_ROUTES instanceof Set)) {
+    throw new Error("webcheck: dist/web/server.js no longer exports SECURITY_HEADERS, pagePolicy and APP_ROUTES; update web/e2e/check.ts");
   }
   return mod as ServerModule;
 }
@@ -283,7 +286,9 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
   "/environments-open": "/environments",
+  "/environments-command-open": "/environments",
   "/studio-approve": `/studio?draft=${DRAFT_ID}&step=approve`,
+  "/runtime-sign-in": `/runtime-sign-in?runtime=${SIGN_IN_RUNTIME}`,
   [PHONE_VIEW]: "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. `launched` is `full` with the longest lines its header can have. */
@@ -308,6 +313,7 @@ export function viewOrigin(view: string): string {
 const VIEW_READY: Readonly<Record<string, string>> = {
   "/authorize": ".authorize-buttons .k-button-primary:enabled",
   "/studio-approve": ".studio-actions .k-button-primary:enabled",
+  "/runtime-sign-in": ".runtime-sign-in .k-button-primary:enabled",
 };
 
 /** The views with a bar that sticks at every width, not only on a phone. */
@@ -322,7 +328,9 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/authorize": AUTHORIZE_FIXTURES,
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
   "/environments-open": ENVIRONMENTS_FIXTURES,
+  "/environments-command-open": ENVIRONMENTS_COMMAND_FIXTURES,
   "/studio-approve": STUDIO_FIXTURES,
+  "/runtime-sign-in": RUNTIME_SIGN_IN_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
@@ -370,8 +378,9 @@ async function answer(route: Route, view: string, page: string): Promise<void> {
     return fulfilFile(route, `${E2E_DIR}${selfTest}`, TYPES[extname(selfTest) || ".html"] ?? "text/html; charset=utf-8", server.SECURITY_HEADERS);
   }
   if (request.method() === "GET" && server.APP_ROUTES.has(path)) {
-    // Only the Sessions page runs the terminal, so only it gets the looser style policy (server.ts), and not where it shows the read-only screen (remote.ts).
-    const headers = path === "/sessions" && view !== SESSION_VIEWS.read ? { ...server.SECURITY_HEADERS, "Content-Security-Policy": server.LOCAL_PAGE_CSP } : server.SECURITY_HEADERS;
+    // A page with a terminal gets the looser style policy (server.ts), but not where Sessions shows the read-only screen (remote.ts).
+    const policy = view === SESSION_VIEWS.read ? undefined : server.pagePolicy(path);
+    const headers = policy === undefined ? server.SECURITY_HEADERS : { ...server.SECURITY_HEADERS, "Content-Security-Policy": policy };
     return fulfilFile(route, `${UI_DIR}index.html`, "text/html; charset=utf-8", headers);
   }
   // serveApp's file pattern: a name in dist/ui or dist/ui/assets, never a path outside it.
@@ -968,25 +977,43 @@ async function memoryOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The views of `environments-open`, each with what fills its form: an edit of a secret, and one of a broker command. */
+const ENVIRONMENTS_FORMS: Readonly<Record<string, (page: Page) => Promise<void>>> = {
+  "/environments-open": async (page) => {
+    await page.getByRole("button", { name: "Edit: openai in prod", exact: true }).click();
+    await page.getByLabel("Add to Hosts").fill(`*.${"h".repeat(60)}.example.com`);
+    await page.getByLabel("Allow any subdomain").check();
+  },
+  "/environments-command-open": async (page) => {
+    await page.getByRole("button", { name: "Edit: send-mail in prod", exact: true }).click();
+    // The stored command has fixed texts and a place, so the form has both kinds of row; this adds one more of each list.
+    await page.getByRole("button", { name: "Add an argument", exact: true }).click();
+    await page.getByLabel("Argument 5: text", { exact: true }).fill("y".repeat(200));
+    await page.getByRole("button", { name: "Add a variable", exact: true }).click();
+    await page.getByLabel("Variable 2: secret", { exact: true }).fill("s".repeat(60));
+  },
+};
+
 /**
  * `environments-open`: /environments at 360px, with the form of a secret open and then with the dialog that shows what
- * the passkey signs, must not scroll sideways, let nothing past its edge, and break no axe rule. The view's own check
- * sees both closed. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * the passkey signs, and the same for a broker command, must not scroll sideways, let nothing past its edge, and break
+ * no axe rule. The view's own check sees all of them closed. With `shoot` a picture of each goes to OUT_DIR, with no
+ * baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
-async function environmentsOpenProblems(browser: Browser): Promise<string[]> {
+async function environmentsOpenProblems(browser: Browser, shoot: boolean): Promise<string[]> {
   const lines: string[] = [];
-  for (const theme of THEMES) {
-    const problems = await readPage(browser, "/environments-open", theme, 360, async (page) => {
+  for (const [view, fill, theme] of Object.entries(ENVIRONMENTS_FORMS).flatMap(([view, fill]) => THEMES.map((theme) => [view, fill, theme] as const))) {
+    const problems = await readPage(browser, view, theme, 360, async (page) => {
       const found: Array<[string, Problem[]]> = [];
       const look = async (part: string) => {
         await settle(page);
         found.push([`${part} page-scroll`, await page.evaluate(pageScroll)], [`${part} escapes`, await page.evaluate(escapes)]);
         await page.evaluate(axeCore.source);
         found.push([`${part} axe`, await page.evaluate(axeCheck)]);
+        const target = page.locator(part === "form" ? ".environments-form" : "dialog[open]");
+        if (shoot) await target.screenshot({ path: join(OUT_DIR, `${view.slice(1)}-${part}-${theme}-360.png`), animations: "disabled", caret: "hide", scale: "css" });
       };
-      await page.getByRole("button", { name: "Edit: openai in prod", exact: true }).click();
-      await page.getByLabel("Add to Hosts").fill(`*.${"h".repeat(60)}.example.com`);
-      await page.getByLabel("Allow any subdomain").check();
+      await fill(page);
       await look("form");
       await page.getByRole("button", { name: "Next", exact: true }).click();
       await page.locator("dialog[open]").waitFor();
@@ -994,8 +1021,8 @@ async function environmentsOpenProblems(browser: Browser): Promise<string[]> {
       found.push(["dialog", await page.evaluate(dialogProblems)]);
       return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
     });
-    for (const p of problems) lines.push(`/environments ${theme} 360 environments-open ${p.selector} ${p.detail}`);
-    console.log(`environments-open /environments ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    for (const p of problems) lines.push(`${view} ${theme} 360 environments-open ${p.selector} ${p.detail}`);
+    console.log(`environments-open ${view} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -2465,8 +2492,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting and the approval of a draft. `viewAddress` has the address the last five open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting, the approval of a draft and the sign-in to a runtime. `viewAddress` has the address the last six open. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -2560,7 +2587,7 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
-    for (const l of await environmentsOpenProblems(browser)) {
+    for (const l of await environmentsOpenProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }

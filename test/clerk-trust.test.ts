@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { access, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import type { Decision } from "../src/decisions/model.js";
@@ -90,8 +90,8 @@ interface WorldOptions {
   readonly config?: KlyroConfig;
   /** The state folder; unset, a new one. */
   readonly stateDir?: string;
-  /** Each role's screen as the sessions read it, and as the clerk does; unset, Claude Code's. */
-  readonly screens?: { readonly service: (role: SessionRecord["role"]) => RuntimeScreen; readonly clerk: (role: SessionRecord["role"]) => RuntimeScreen };
+  /** Each session's screen as the sessions read it, and as the clerk does; unset, that of the kind on its record. */
+  readonly screens?: { readonly service: (record: SessionRecord) => RuntimeScreen; readonly clerk: (record: SessionRecord) => RuntimeScreen };
 }
 
 async function world(options: WorldOptions = {}) {
@@ -294,12 +294,12 @@ async function world(options: WorldOptions = {}) {
   /** Klyro's worktree for `owner/repo#n` under this state directory. */
   const wt = (owner: string, repo: string, n: number) => join(stateDir, "worktrees", owner, repo, String(n));
   /** A worker at the prompt for `ref`, its folder Klyro's worktree for it unless given. */
-  const workerFor = (name: string, ref: string, options: { folder?: string; track?: string } = {}) => {
+  const workerFor = (name: string, ref: string, options: { folder?: string; track?: string; kind?: SessionRecord["kind"] } = {}) => {
     const parsed = parseGitHubRef(ref);
     const folder = options.folder ?? wt(parsed.owner, parsed.repo, parsed.number);
     return add(
       name,
-      { role: "worker", ref, track: options.track ?? TRACK, worktree: { repoDir: join(stateDir, "repos", parsed.owner, parsed.repo), path: folder, branch: `klyro/${parsed.number}` } },
+      { role: "worker", ref, track: options.track ?? TRACK, worktree: { repoDir: join(stateDir, "repos", parsed.owner, parsed.repo), path: folder, branch: `klyro/${parsed.number}` }, ...(options.kind !== undefined ? { kind: options.kind } : {}) },
       { folder },
     );
   };
@@ -1751,6 +1751,98 @@ describe("gates.folderTrust", () => {
   });
 });
 
+describe("a worker whose role the owner moved to another runtime", () => {
+  const ON_CODEX = parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } });
+  /** A worker of `kind` at its own prompt while the worker role is on the other kind, with the clerk and the sessions on the real `sessionScreen`. */
+  async function moved(kind: "claude-code" | "codex", options: WorldOptions = {}) {
+    const w = await world({ ...options, config: kind === "codex" ? parseConfig({}) : ON_CODEX });
+    await w.ticket(TICKET);
+    const clone = join(w.stateDir, "repos", "o", "r");
+    await mkdir(clone, { recursive: true });
+    const r = await w.workerFor(W, TICKET, kind === "codex" ? { kind } : {});
+    if (kind === "codex") w.tmux.screens.set(W, plainScreen(trustScreen({ folder: r.cwd, clone: await realpath(clone) })));
+    return { w, r, id: w.idOf(r) };
+  }
+  const MOVED = [["codex", ["Enter"], "Codex CLI"], ["claude-code", ["Down", "Enter"], "Claude Code"]] as const;
+
+  it.each(MOVED)("on %s gets its own keys, for a signed answer and under the owner's list", async (kind, keys, name) => {
+    const { w, id } = await moved(kind);
+    await w.run();
+    expect((await w.store.get(id)).posted.why).toContain(`${name} stopped`);
+    await w.sign(id, "trust");
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(keys);
+
+    const listed = await moved(kind, { folderTrust: ["o/r"] });
+    await listed.w.run();
+    expect(listed.w.tmux.keysOf(W)).toEqual(keys);
+  });
+
+  it.each(["codex", "claude-code"] as const)("on %s is kept from its prompt by its own project settings, under the list and on a signed answer", async (kind) => {
+    const settings = async (r: SessionRecord) => {
+      const [folder, file] = kind === "codex" ? [".codex", "hooks.json"] : [".claude", "settings.json"];
+      await mkdir(join(r.cwd, folder), { recursive: true });
+      await writeFile(join(r.cwd, folder, file), "{}");
+    };
+    const listed = await moved(kind, { folderTrust: ["o/r"] });
+    await settings(listed.r);
+    await listed.w.run();
+    expect(listed.w.tmux.keys).toEqual([]);
+    if (kind === "claude-code") return;
+    const { w, r, id } = await moved(kind);
+    await w.run();
+    await w.sign(id, "trust");
+    await settings(r);
+    await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(id)).withdrawn?.reason).toBe("Codex CLI would load .codex/hooks.json in its worktree");
+  });
+
+  it.each(["codex", "claude-code"] as const)("on %s has a signed answer withdrawn, not used up, when the run's list has no record of it", async (kind) => {
+    const { w, id } = await moved(kind);
+    await w.run();
+    await w.sign(id, "trust");
+    // The list misses it; its record and its prompt are there, so only the clerk's own check can stop the key.
+    vi.spyOn(w.svc, "list").mockResolvedValue([]);
+    await w.run();
+    const after = await w.store.get(id);
+    expect(after.acted).toBeUndefined();
+    expect(after.withdrawn?.reason).toBe("the session ended or was restarted");
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it.each(["codex", "claude-code"] as const)("on %s is covered by a standing approval for its own kind, not for its role's", async (kind) => {
+    const { w } = await moved(kind);
+    // An approval from before Codex: it covers workers on Claude Code only.
+    const { repoTrust, ...question } = repoTrustQuestion("o/r", TRACK, w.clock.now());
+    const { decision } = await w.inbox.post({ ...question, repoTrust: { repo: repoTrust.repo, expiresAt: repoTrust.expiresAt } }, { clerk: true });
+    const approval = decision.posted.id;
+    await w.sign(approval, "standing");
+    const report = await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(kind === "codex" ? [] : ["Down", "Enter"]);
+    const refusal = `${W}: the standing approval ${approval} for o/r does not cover workers on Codex CLI; asking you`;
+    expect(report.notes.includes(refusal)).toBe(kind === "codex");
+  });
+
+  it("gets no key on the retry of an answer already acted on once a run has no record of it, and is not retried later", async () => {
+    const { w, id } = await moved("codex");
+    await w.run();
+    await w.sign(id, "trust");
+    const lock = join(w.stateDir, `trust-${W}.lock`);
+    await writeFile(lock, `${process.pid}\n`);
+    await w.run();
+    expect((await w.store.get(id)).acted?.chosen).toBe("trust");
+    await rm(lock);
+    const list = vi.spyOn(w.svc, "list").mockResolvedValue([]);
+    await w.run();
+    // The rule that stops the retry: the run marks that the session left the prompt. `press` checks for the record too, which no run reaches.
+    expect((await w.state.read()).trust[id]?.left).toBe(w.clock.now());
+    list.mockRestore();
+    await w.run();
+    expect(w.tmux.keys).toEqual([]);
+  });
+});
+
 describe("a worker on Codex CLI", () => {
   const clonePath = (w: World) => join(w.stateDir, "repos", "o", "r");
   const codexPrompt = async (w: World, folder: string) => plainScreen(trustScreen({ folder, clone: await realpath(clonePath(w)) }));
@@ -1777,7 +1869,7 @@ describe("a worker on Codex CLI", () => {
       },
     };
     const ofWorker: RuntimeScreen = { ...codex, kind, reader: { ...codex.reader, trust: watched } };
-    const pick = (worker: RuntimeScreen) => (role: SessionRecord["role"]) => (role === "worker" ? worker : managers ? codex : SESSION_SCREENS["claude-code"]);
+    const pick = (worker: RuntimeScreen) => ({ role }: SessionRecord) => (role === "worker" ? worker : managers ? codex : SESSION_SCREENS["claude-code"]);
     const config = parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } });
     return world({ ...options, config, screens: { service: pick(codex), clerk: pick(ofWorker) } });
   }
@@ -1787,7 +1879,7 @@ describe("a worker on Codex CLI", () => {
     const w = await codexWorld(options);
     await w.ticket(TICKET);
     await mkdir(clonePath(w), { recursive: true });
-    const r = await w.workerFor(W, TICKET);
+    const r = await w.workerFor(W, TICKET, { kind: "codex" });
     w.tmux.screens.set(W, await codexPrompt(w, r.cwd));
     return { w, r, id: w.idOf(r) };
   }

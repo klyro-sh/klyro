@@ -3,6 +3,7 @@ import { stoppedOnLogin, workGoesOn } from "../pipeline/login-resume.js";
 import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
+import type { MisuseEntry } from "../egress/misuse.js";
 import type { Notice } from "../identity/notices.js";
 import type { DueRelease } from "../release-reminder.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
@@ -10,7 +11,7 @@ import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type Klyr
 import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isAnyClerkMergeQuestion, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
-import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, releaseNeed, shortRef, uniqueIds } from "./needs.js";
+import { misuseRecordNeed, misuseText, NeedNames, noticeNeed, settleMisuseAction, type NeedAbout, type NeedDraft, releaseNeed, shortRef, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
@@ -32,7 +33,7 @@ import { MAIN_FAILURE } from "../pipeline/main-failure.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
+import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketIdentity, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
 import { namedTracks } from "../tracks/names.js";
 import { keptTicketTitles, type TrackService, type TrackView } from "../tracks/service.js";
@@ -118,6 +119,8 @@ export interface WebViewDeps {
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** The new devices and OAuth clients the owner has not confirmed; none while sign-in is off. */
   readonly notices?: () => Promise<readonly Notice[]>;
+  /** The misused secrets of each session (misuse.json); it throws when the record cannot be read. */
+  readonly misuses?: () => Promise<readonly MisuseEntry[]>;
   /** What the release reminder shows, while a release is due and it is not put off; undefined too when the config cannot be read, which has a check of its own. */
   readonly dueRelease?: () => Promise<DueRelease | undefined>;
   /** The pull requests on the triage's record (triage-changes.json), oldest first. */
@@ -236,6 +239,7 @@ export class WebViews {
       needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", ...names.decision(d), related: [...(isTriageQuestion(d) ? decisionRelated(d.posted) : ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr)), decisionLink(d.posted.id)] });
     }
     for (const notice of await (this.deps.notices?.() ?? Promise.resolve([]))) needsYou.push(noticeNeed(notice));
+    for (const item of await this.misuseItems(entries, sessions.rows, pulls, names)) needsYou.push(item);
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
     // The stalled session's own item names them. None when the waits cannot be read.
@@ -350,6 +354,29 @@ export class WebViews {
       ...(jobs !== undefined ? { jobs } : {}),
       ...(triage !== undefined ? { triage } : {}),
     };
+  }
+
+  /** An item per session with misused secrets, also after it ended; one alone when the record cannot be read. */
+  private async misuseItems(tracks: readonly TrackEntry[], rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, names: NeedNames): Promise<NeedDraft[]> {
+    let misuses: readonly MisuseEntry[];
+    try {
+      misuses = (await this.deps.misuses?.()) ?? [];
+    } catch {
+      return [misuseRecordNeed()];
+    }
+    const now = this.deps.clock.now();
+    return misuses.map((entry) => {
+      const row = rows.find((r) => r.name === entry.session);
+      const track = tracks.find(({ ref }) => ticketIdentity(ref) === entry.track);
+      return {
+        kind: "session",
+        text: misuseText(entry, now),
+        command: "klyro secret misuse",
+        ...names.misuse(entry, track === undefined ? undefined : formatTicketRef(track.ref), row),
+        actions: [...(row === undefined ? [] : sessionActions(row, ["peek", "open-terminal"])), settleMisuseAction(entry)],
+        related: row === undefined ? [] : sessionNeedRelated(row, rows, pulls),
+      };
+    });
   }
 
   /** The triage's pull requests; undefined when there is none. No failed read fails the view. */
@@ -1189,16 +1216,16 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
 /** Typed from the config's gates, so one added there and not to the page's list does not compile. */
 const managerGates: { readonly [K in DecidableAskFirst]: `gates.${(typeof ASK_FIRST_GATES)[K]}` } = MANAGER_GATES;
 
-/** The settings that decide whether Klyro asks before it merges a pull request of the triage. */
-const TRIAGE_QUESTION_SETTINGS = ["selfImprovement.autoMerge", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"] as const;
+/** The settings that decide when Klyro asks before it merges a pull request of the triage, and which answer counts. */
+const TRIAGE_QUESTION_SETTINGS = ["selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"] as const;
 
 /**
- * The settings that can change when Klyro asks this decision's question, picked by what the decision is and never by
+ * The settings that can change when Klyro asks this decision's question, or which answer to it counts, picked by what the decision is and never by
  * its text, which a session may have written. None for a question no setting changes.
  */
 export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSetting[] {
   const { askFirst, track, trust } = decision.posted;
-  // Always signed. The first key stops it for a pull request in which nothing asks; the others change what asks while that one is on.
+  // The first key stops it for a pull request in which nothing asks; the second says whether an unsigned answer counts, and is named also while it is on; the third says whether it is ready without a passed gate; the others change what asks while the first is on.
   if (isTriageQuestion(decision)) return TRIAGE_QUESTION_SETTINGS.map((key) => ({ key }));
   if (isTicketMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];

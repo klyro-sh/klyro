@@ -84,6 +84,7 @@ Change these by hand too:
 
 - `RUNTIME_KINDS` in `src/runtimes/choices.ts`: the kind itself, in a file the web app can import too. Start here; the maps above then stop compiling until they have it.
 - `KnownRuntime` in `src/runtimes/index.ts`: add the kind's runtime type to the union.
+- `SESSION_KINDS` in `src/runtimes/choices.ts`: only for a kind that runs sessions. `SESSION_SCREENS` and `SESSION_TRANSCRIPTS` in `src/runtimes/index.ts` then stop compiling until they have its screen reader and its transcripts. A session's record keeps its kind, and Klyro reads a running session by that, not by its role.
 - `runtimeEntry`, `RuntimeEntry` and `runtimeEntries` in `src/config.ts`: the kind's settings in the config file, their resolved type and their defaults.
 - `CREDENTIAL_SEGMENT` in `src/plugin/hooks.ts`: the guard's own credential pattern. Add the kind's credential files.
 - `PASSED_ENV` in `src/platform/index.ts`: only for a CLI whose config folder a variable names, as `CLAUDE_CONFIG_DIR` does for Claude Code and `CODEX_HOME` for Codex. Add the variable to `PASSED_ON` in `src/install.ts` too, so the scheduled jobs get it, and name the credential files in that folder in `ENV_CREDENTIALS_BY_KIND`.

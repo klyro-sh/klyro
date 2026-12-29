@@ -49,8 +49,13 @@ import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
 import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
-import { redactUrl, safeText, shellQuote } from "./text.js";
-import { eventBus, sessionRegistry } from "./context.js";
+import { redactUrl, safeText } from "./text.js";
+import { countingPhones, eventBus, secretStore, sessionRegistry } from "./context.js";
+import { inSession } from "./owner-only.js";
+import { PUSH_SECRETS, PUSH_SETUP } from "./push/credentials.js";
+import type { PushPhone } from "./push/phones.js";
+import type { SecretStore } from "./secret-store/store.js";
+import { PUSH_PLATFORM_WORDS } from "./web/shared-push.js";
 import { Tmux } from "./sessions/tmux.js";
 import { localDate, localTime } from "./local-time.js";
 import { FAILURES_IN_A_ROW, failingSteps, isFault, type JobFailure, type JobStep, TRIAGE_STEP, UNSETTLED_AFTER_DAYS, UNSETTLED_AFTER_MS } from "./job-failures.js";
@@ -66,7 +71,7 @@ import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/k
 import { PasskeyStore } from "./decisions/passkey.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
 import { IdentityStore } from "./identity/store.js";
-import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
+import { actionFix, adminCommand, type CheckFix, configCommand } from "./web/shared-admin.js";
 import { settingHelp } from "./web/shared-settings-help.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -101,6 +106,8 @@ export interface DoctorDeps {
   readonly linearFetch?: typeof fetch;
   /** Lets tests reach a fake local model server. */
   readonly localFetch?: typeof fetch;
+  /** The store whose names the push check reads; tests pass a fake one. Defaults to the one on this machine. */
+  readonly secretStore?: SecretStore;
   /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
   readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
   /** Node's OpenSSL version; defaults to process.versions.openssl. */
@@ -216,6 +223,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("remote", () => checkRemote(deps, remote)),
     guard("identity", () => checkIdentity(deps)),
     guard("key exchange", () => checkKeyExchange(deps, remote)),
+    guard("push", () => checkPush(deps)),
     guard("providers", async () => checkProviders(config, inUse)),
     ...inUse.map((id) => PROVIDER_CHECKS[id](deps, runtimeConfig)),
     guard(GITHUB_BUDGET_CHECK, () => checkGitHubBudget(deps)),
@@ -364,6 +372,45 @@ async function keptState(holds: () => Promise<boolean>): Promise<Kept> {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     return code === "EPERM" || code === "EACCES" ? "denied" : "broken";
   }
+}
+
+type PushKey = keyof typeof PUSH_SECRETS;
+const PUSH_KEY_WORDS: Readonly<Record<PushKey, string>> = { production: "Apple production", sandbox: "Apple sandbox", google: "Google" };
+
+/**
+ * Push notifications (SPEC "Push notifications"): whether a key is set for
+ * each phone that counts. The Health page runs it again and again, so it reads
+ * only the names of the stored keys, and asks neither Apple nor Google.
+ */
+async function checkPush(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  if (inSession(deps.env)) return { status: "ok", detail: "not checked in a Klyro session" };
+  let names: ReadonlySet<string>;
+  let phones: readonly PushPhone[];
+  try {
+    names = new Set(await secretStore(deps).list());
+    const read = await countingPhones(deps);
+    if ("unreadable" in read) throw read.unreadable;
+    phones = read.phones;
+  } catch (error) {
+    return { status: "warn", detail: `not checked: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const isSet = (key: PushKey) => names.has(PUSH_SECRETS[key]);
+  const missing = new Map<PushKey, string>();
+  for (const phone of phones) {
+    const key = phone.platform === "ios" ? phone.environment : "google";
+    const words = PUSH_PLATFORM_WORDS[phone.platform];
+    if (!isSet(key)) missing.set(key, phone.platform === "ios" ? `${words} (${phone.environment})` : words);
+  }
+  if (missing.size > 0) {
+    return {
+      status: "warn",
+      detail: `a registered phone gets no push, since no key is set for ${[...missing.values()].join(", ")}`,
+      fixes: [...missing.keys()].map((key) => ({ kind: "command", command: PUSH_SETUP[key], why: `sets the ${PUSH_KEY_WORDS[key]} key from the file you downloaded; only you may do that, in a terminal outside Klyro sessions` })),
+    };
+  }
+  const set = (Object.keys(PUSH_SECRETS) as PushKey[]).filter(isSet).map((key) => PUSH_KEY_WORDS[key]);
+  if (set.length === 0) return { status: "ok", detail: "push notifications are not set up" };
+  return { status: "ok", detail: `keys set: ${set.join(", ")}; \`klyro push status\` checks them, and \`klyro push test\` tries them with Apple and Google` };
 }
 
 /**
@@ -965,7 +1012,8 @@ const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Every gate looser than its default, `selfImprovement.autoMerge` while it is
- * on, how many decisions managers made without asking lately, and each
+ * on, `selfImprovement.requireSignature` and `selfImprovement.qualityGate` while
+ * they are off, how many decisions managers made without asking lately, and each
  * skipped-gate record whose comment still waits (SPEC "Gates"). Always ok: the
  * owner chose it, so it is named without a warning. `config` is undefined when
  * it cannot be read.
@@ -977,6 +1025,8 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const is = (value: string | readonly string[]) => (typeof value === "string" ? `is ${value}` : `has ${value.length} ${value.length === 1 ? "entry" : "entries"}`);
   if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} ${is(gates[name])}`));
   if (config?.selfImprovement.autoMerge === true) looser.push(`selfImprovement.autoMerge is on${updatesFromBranch(config) ? ", but does nothing while updates.auto is on and updates.channel is branch" : ""}`);
+  if (config?.selfImprovement.requireSignature === false) looser.push("selfImprovement.requireSignature is off");
+  if (config?.selfImprovement.qualityGate === false) looser.push("selfImprovement.qualityGate is off");
   const bus = eventBus(deps);
   const since = (deps.now ?? Date.now()) - DECIDED_WINDOW_MS;
   let decided = 0;
@@ -1145,8 +1195,7 @@ async function sessionResults(runtime: KnownRuntime, probe: RuntimeProbe, stateD
   if (signIn.signedIn === null) results.push({ status: "warn", detail: sessionsUnknownText(runtime, signIn.code) });
   else if (signIn.signedIn) results.push({ status: "ok", detail: "Klyro's sessions are signed in" });
   else {
-    const why = `signs Klyro's own ${runtime.displayName} sessions in, apart from your own sign-in; only you can do that`;
-    results.push({ status: "fail", detail: sessionsSignedOutText(runtime), fixes: [{ kind: "command", command: signIn.command, why }] });
+    results.push({ status: "fail", detail: sessionsSignedOutText(runtime), fixes: [signInLink(runtime, true)] });
   }
   return results;
 }
@@ -1163,11 +1212,7 @@ function runtimeResult(runtime: KnownRuntime, read: RuntimeProbe, needs: Session
     case "missing":
       return { status: "fail", detail: missingTextWithHint(runtime), ...commandLink(runtime) };
     case "signed-out":
-      return {
-        status: "fail",
-        detail,
-        fixes: [{ kind: "command", command: verdict.signIn.map(shellQuote).join(" "), why: `signs you in to ${runtime.displayName} in a browser; only you can do that` }],
-      };
+      return { status: "fail", detail, fixes: [signInLink(runtime, false)] };
     case "not-ready":
       return { status: "fail", detail };
     case "too-old":
@@ -1177,6 +1222,12 @@ function runtimeResult(runtime: KnownRuntime, read: RuntimeProbe, needs: Session
     case "ok":
       return { status: "ok", detail };
   }
+}
+
+/** The link to a runtime's card in Settings, which leads to the page that signs it in, or Klyro's own sessions on it, with the command that does the same in a terminal. */
+function signInLink({ id, displayName }: KnownRuntime, sessions: boolean): CheckFix {
+  const label = `Sign in ${sessions ? `Klyro's ${displayName} sessions` : `to ${displayName}`} in Settings`;
+  return { kind: "page", page: "/settings", setting: `runtimes.${id}.command`, label, command: adminCommand({ id: "runtime-sign-in", runtime: id, sessions }) };
 }
 
 /** The link to the setting that names a runtime's program; none for a kind that has no such setting. */

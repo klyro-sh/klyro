@@ -697,26 +697,28 @@ function configError(fn: () => unknown): ConfigError {
   throw new Error("expected a ConfigError, but nothing was thrown");
 }
 
-describe("what decides whether a triage pull request merges without asking", () => {
+describe("what decides whether a triage pull request merges without asking, and which answer counts", () => {
   it.each([
-    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}', true, true],
-    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}', true, false],
-    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}', true, false],
-    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":false}}', true, false],
-    ["{}", false, false],
-    ["{", false, true],
-  ])("is read afresh from %s, and strict when it cannot be read", async (text, autoMerge, updatesFromBranch) => {
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}', true, true, true, true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}', true, false, true, true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}', true, false, true, true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":false}}', true, false, true, true, true],
+    ['{"selfImprovement":{"requireSignature":false}}', false, false, false, true, true],
+    ['{"selfImprovement":{"qualityGate":false}}', false, false, true, false, true],
+    ["{}", false, false, true, true, true],
+    ["{", false, true, true, true, false],
+  ])("is read afresh from %s, and strict when it cannot be read", async (text, autoMerge, updatesFromBranch, requireSignature, qualityGate, configRead) => {
     const file = join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json");
     const read = triageMergeRulesReader(file);
     await writeFile(file, "{");
-    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: true });
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: true, requireSignature: true, qualityGate: true, configRead: false });
     await writeFile(file, text);
-    expect(await read()).toEqual({ autoMerge, updatesFromBranch });
+    expect(await read()).toEqual({ autoMerge, updatesFromBranch, requireSignature, qualityGate, configRead });
   });
 
   it("is off and not from the branch with no config file, whose defaults hold", async () => {
     const read = triageMergeRulesReader(join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json"));
-    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: false });
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: false, requireSignature: true, qualityGate: true, configRead: true });
   });
 });
 

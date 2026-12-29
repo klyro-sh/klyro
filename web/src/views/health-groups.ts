@@ -31,6 +31,7 @@ const CHECKS: ReadonlyMap<string, Known> = new Map<string, Known>([
   ["remote", { group: "Safety", label: "Remote access" }],
   ["identity", { group: "Safety", label: "Identity" }],
   ["key exchange", { group: "Safety", label: "Key exchange" }],
+  ["push", { group: "Safety", label: "Push notifications" }],
   ["branch protection", { group: "Safety", label: "Branch protection" }],
   ["checks app", { group: "Safety", label: "Checks App" }],
   ["providers", { group: "GitHub", label: "Providers" }],

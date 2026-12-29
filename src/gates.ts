@@ -23,9 +23,11 @@ function gateSource(gate: SkippedGate, source: GateSource): string {
   return source === "track" ? `the track's \`${gate}\` switch is ${value}.` : `\`${gate}\` is ${value}.`;
 }
 
+const MERGED_UNSIGNED = "merged on an owner answer without a passkey signature";
+
 /** The one line a merge that skipped `gate` leaves as a comment on its PR. `excepted` counts its sensitive files nobody was asked about; their names come from the PR, so they stay out. */
 export function mergeRecordLine(gate: SkippedGate, source: GateSource, excepted = 0): string {
-  const what = gate === "autoMerge" ? "merged without owner approval" : "merged on an owner answer without a passkey signature";
+  const what = gate === "autoMerge" ? "merged without owner approval" : MERGED_UNSIGNED;
   return `${PREFIX}${what}: ${gateSource(gate, source)}${gate === "autoMerge" ? exceptedFiles(excepted) : ""}`;
 }
 
@@ -37,6 +39,20 @@ function exceptedFiles(excepted: number): string {
 /** The comment the clerk leaves on a pull request of the triage right before it merges it without asking; `excepted` as for `mergeRecordLine`. */
 export function triageMergeRecordLine(excepted: number): string {
   return `${PREFIX}merged without owner approval: \`selfImprovement.autoMerge\` is on.${exceptedFiles(excepted)}`;
+}
+
+/** The comment the clerk leaves on a pull request of the triage right before it merges it on an answer without a signature. */
+export const TRIAGE_UNSIGNED_RECORD_LINE = `${PREFIX}${MERGED_UNSIGNED}: \`selfImprovement.requireSignature\` is off.`;
+
+/**
+ * The comment for a merge of the triage's with these gate results not passed
+ * on its head: a sentence that names them, after `line`, the comment for the
+ * owner's answer or signature the merge skipped too. Undefined when it skipped nothing.
+ */
+export function withGateRecord(line: string | undefined, notPassed: readonly string[]): string | undefined {
+  if (notPassed.length === 0) return line;
+  const sentence = (first: "Merged" | "merged") => `${first} without a passed ${notPassed.map((name) => `\`${name}\``).join(" and ")}: \`selfImprovement.qualityGate\` is off.`;
+  return line === undefined ? `${PREFIX}${sentence("merged")}` : `${line} ${sentence("Merged")}`;
 }
 
 /** The `gate-skipped` event's detail for a merge record: the PR, then its line without the prefix. */

@@ -10,7 +10,7 @@ import { ErrorState, LoadingState, ToastHost } from "./components";
 import { CountsProvider, useCounts } from "./counts";
 import { type Identity, IdentityProvider, isSignedIn, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
-import { AUTHORIZE_PATH, AUTHORIZE_TITLE, isLocalOnly, PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
+import { AUTHORIZE_PATH, AUTHORIZE_TITLE, hasTerminalPolicy, isLocalOnly, PLACES, type PlacePath, REMOTE_PLACES, RUNTIME_SIGN_IN_PATH, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
 import { createUnsaved, UnsavedContext } from "./unsaved";
@@ -21,6 +21,7 @@ import { Inbox } from "./views/Inbox";
 import { Memory } from "./views/Memory";
 import { More } from "./views/More";
 import { Now } from "./views/Now";
+import { RuntimeSignIn } from "./views/RuntimeSignIn";
 import { Settings } from "./views/Settings";
 import { Shipped } from "./views/Shipped";
 import { NO_ANSWER, SignIn } from "./views/SignIn";
@@ -47,13 +48,13 @@ const here = () => location.pathname + location.search;
 /**
  * The view an address (a path and its query) shows. It goes through `movedPage` first: an old address that an earlier
  * version of the app left in the browser's history comes back without a request, so no server redirects it.
- * /system shows the view its `tab` names, or Health, and /studio only the approval of a draft. Over Tailscale every view shows only with `remote.full` on, but a `localOnly` place, which never does; REMOTE_PLACES always do.
+ * /system shows the view its `tab` names, or Health, /studio only the approval of a draft, and /runtime-sign-in only the sign-in of the runtime it names. Over Tailscale every view shows only with `remote.full` on, but one that `isLocalOnly` names, which never does; REMOTE_PLACES always do.
  */
 export function viewFor(address: string, remote = false, full = false): ViewPath {
   const [typedPath, typedQuery] = splitQuery(address);
   const [path, query] = splitQuery(movedPage(typedPath, typedQuery) ?? address);
   const page = path === "/system" ? systemView(query) : path;
-  if (!isView(page) || (page === "/studio" && approvalOf(query) === undefined)) return HOME;
+  if (!isView(page) || (page === "/studio" && approvalOf(query) === undefined) || (page === RUNTIME_SIGN_IN_PATH && signInOf(query) === undefined)) return HOME;
   if (!remote) return page;
   if (isLocalOnly(page)) return HOME;
   return full || REMOTE_PLACES.some((p) => p.path === page) ? page : HOME;
@@ -70,6 +71,13 @@ function approvalOf(query: string): string | undefined {
   const params = new URLSearchParams(query);
   const draft = params.get("draft") ?? "";
   return draft !== "" && params.get("step") === "approve" ? draft : undefined;
+}
+
+/** The sign-in a query of /runtime-sign-in names; undefined without a runtime. */
+function signInOf(query: string): { runtime: string; sessions: boolean } | undefined {
+  const params = new URLSearchParams(query);
+  const runtime = params.get("runtime") ?? "";
+  return runtime === "" ? undefined : { runtime, sessions: params.get("sessions") === "1" };
 }
 
 function systemView(query: string): ViewPath {
@@ -93,9 +101,10 @@ function systemTab(path: ViewPath): SystemTab | undefined {
   }
 }
 
-/** The place a view belongs to, as the navigation links to it: System for each of its tabs, and none for /design and /studio. */
+/** The place a view belongs to, as the navigation links to it: System for each of its tabs, Settings for the sign-in to a runtime, and none for /design and /studio. */
 function placeOf(path: ViewPath): PlacePath | undefined {
   if (path === "/design" || path === "/studio") return undefined;
+  if (path === RUNTIME_SIGN_IN_PATH) return "/settings";
   return systemTab(path) === undefined ? PLACES.find((p) => p.path === path)?.path : "/system?tab=health";
 }
 
@@ -222,6 +231,7 @@ function Page({ remote }: { remote: boolean }) {
   const path = viewFor(address, remote, full);
   const tab = systemTab(path);
   const draft = path === "/studio" ? approvalOf(splitQuery(address)[1]) : undefined;
+  const signIn = path === RUNTIME_SIGN_IN_PATH ? signInOf(splitQuery(address)[1]) : undefined;
 
   useEffect(() => {
     const onPop = () => setAt({ address: here(), moved: true });
@@ -242,9 +252,10 @@ function Page({ remote }: { remote: boolean }) {
   };
   const go = (event: MouseEvent<HTMLAnchorElement>, to: ViewPath) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    // Only /sessions is served with the policy its terminal needs, on a page load: load it, and leave it, as a page.
+    // Only the pages with a terminal are served with the policy it needs, on a page load: load one, and leave it, as a page.
+    // The address counts, not the view, since the policy came with the address. The server sends /runtime-sign-in with no runtime to /inbox.
     // Over Tailscale that holds with remote.full on; with it off, /sessions shows no terminal.
-    if (all && (to === "/sessions" || path === "/sessions")) return;
+    if (all && (hasTerminalPolicy(to) || hasTerminalPolicy(splitQuery(address)[0]))) return;
     event.preventDefault();
     if (to !== path || authorize) {
       if (unsaved.mayLeave()) openPlace(to);
@@ -303,6 +314,7 @@ function Page({ remote }: { remote: boolean }) {
                   {known && path === "/environments" && <Environments />}
                   {known && path === "/design" && <Design />}
                   {known && draft !== undefined && <Approval key={draft} id={draft} />}
+                  {known && signIn !== undefined && <RuntimeSignIn key={address} {...signIn} />}
                   {known && path === "/more" && <More go={go} />}
                 </main>
               </div>

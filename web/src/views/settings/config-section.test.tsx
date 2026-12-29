@@ -24,6 +24,8 @@ const AUTO = "updates.auto";
 const FIXES = "selfImprovement.fixes";
 const REPO = "selfImprovement.repo";
 const MERGES = "selfImprovement.autoMerge";
+const SIGNED_MERGES = "selfImprovement.requireSignature";
+const GATED_MERGES = "selfImprovement.qualityGate";
 
 const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
 
@@ -197,7 +199,7 @@ describe("the passkey notice", () => {
   it("names exactly the rows that need one while none is registered", async () => {
     await openUnsigned();
     expect(part().querySelectorAll("p.notice")).toHaveLength(1);
-    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, MERGES, REPO].map((key) => settingLabel(key)));
+    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, MERGES, SIGNED_MERGES, GATED_MERGES, REPO].map((key) => settingLabel(key)));
     expect(named()?.slice(0, 3)).toEqual(["Disposable ignored files", "What updates follow", "Auto update"]);
     for (const text of ["passkey", "Access on the localhost page", "terminal"]) expect(notice()).toContain(text);
   });
@@ -293,6 +295,8 @@ describe("saving", () => {
     ["watchdog.autoFix", "false", () => flipKey("watchdog.autoFix"), () => expect(field("watchdog.autoFix").checked).toBe(false)],
     ["snapshots.keepDays", "30", () => (type("snapshots.keepDays", "30"), press("snapshots.keepDays")), () => expect(field("snapshots.keepDays").value).toBe("30")],
     [MERGES, "true", () => flipKey(MERGES), () => expect(field(MERGES).checked).toBe(true)],
+    [SIGNED_MERGES, "false", () => flipKey(SIGNED_MERGES), () => expect(field(SIGNED_MERGES).checked).toBe(false)],
+    [GATED_MERGES, "false", () => flipKey(GATED_MERGES), () => expect(field(GATED_MERGES).checked).toBe(false)],
     [REPO, "o/r", () => (type(REPO, "o/r"), press(REPO)), () => expect(field(REPO).value).toBe("o/r")],
     [FIXES, "prs", () => (type(FIXES, "prs"), press(FIXES)), () => expect(chosen(field(FIXES))).toBe("prs")],
     [DISPOSABLE, '["dist","tmp"]', () => (add(DISPOSABLE, "tmp"), press(DISPOSABLE)), () => expect(rowOf(DISPOSABLE).querySelectorAll(".k-list-text")).toHaveLength(2)],
@@ -336,6 +340,8 @@ describe("the question before a change", () => {
   it.each([
     ["turning auto update on", AUTO, {}, () => flipKey(AUTO)],
     ["the triage's own merges on", MERGES, {}, () => flipKey(MERGES)],
+    ["the passkey for the triage's merges off", SIGNED_MERGES, {}, () => flipKey(SIGNED_MERGES)],
+    ["the gate of the triage's pull requests off", GATED_MERGES, {}, () => flipKey(GATED_MERGES)],
     ["what the triage does", FIXES, {}, () => (type(FIXES, "prs"), press(FIXES))],
     ["the triage's repository", REPO, {}, () => (type(REPO, "o/r"), press(REPO))],
     ["a longer list of disposable files", DISPOSABLE, {}, () => (add(DISPOSABLE, "tmp"), press(DISPOSABLE))],
@@ -351,6 +357,8 @@ describe("the question before a change", () => {
   it.each([
     ["auto update off", AUTO, "true", "false"],
     ["the triage's own merges off", MERGES, "true", "false"],
+    ["the passkey for the triage's merges on", SIGNED_MERGES, "false", "true"],
+    ["the gate of the triage's pull requests on", GATED_MERGES, "false", "true"],
     ["the janitor off", "janitor.enabled", "true", "false"],
     ["the janitor on", "janitor.enabled", "false", "true"],
   ])("asks nothing before turning %s", async (_, key, saved, value) => {

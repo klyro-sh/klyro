@@ -389,7 +389,7 @@ export interface ConfigField {
   readonly set: boolean;
   /** A change weakens a safety check, so it needs the passkey once one is registered. */
   readonly signed: boolean;
-  /** A `gates.<name>` key or `selfImprovement.autoMerge` whose value in use is looser than its default. */
+  /** A `gates.<name>` key, `selfImprovement.autoMerge`, `selfImprovement.requireSignature` or `selfImprovement.qualityGate` whose value in use is looser than its default. */
   readonly looser?: true;
   /** Edited elsewhere (such as the Roles section), shown read-only here. */
   readonly readOnly?: string;
@@ -459,6 +459,8 @@ export const SIGNED_CONFIG_PREFIXES = [
   "selfImprovement.repo",
   "selfImprovement.fixes",
   "selfImprovement.autoMerge",
+  "selfImprovement.requireSignature",
+  "selfImprovement.qualityGate",
   "github.acceptedBypass",
   "github.checksApp",
   "updates.auto",

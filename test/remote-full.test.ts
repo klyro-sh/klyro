@@ -570,6 +570,13 @@ describe("old addresses over Tailscale", () => {
   });
 });
 
+describe("the sign-in to a runtime", () => {
+  it.each([false, true])("is not served over Tailscale (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=codex&sessions=1"]) expect((await r.call(path)).status, path).toBe(404);
+  });
+});
+
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
@@ -593,11 +600,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 46 local-only routes' handlers", async () => {
+  it("hands over exactly the 47 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(46);
+    expect(Object.keys(handlers)).toHaveLength(47);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
@@ -2110,7 +2117,7 @@ const APP_PHONE = ["postPushPhone", "postPushPhoneRemove"];
 const CLOSED_TO_APP = [
   "getEvents", "postSettings", "getRoles", "postRoleSet", "postPromptChallenge", "postPrompt",
   "postUpdatesCheck", "postUpdatesRun", "postReleaseNotNow", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
-  "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
+  "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss", "postMisuseSettle",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
   "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",

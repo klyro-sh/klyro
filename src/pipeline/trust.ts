@@ -7,10 +7,10 @@ import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isRepoTrustDecision, isTrustDecision, REPO_TRUST_ASK_EACH_TIME, type TrustTarget } from "../decisions/model.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { FOLDER_TRUST_GATE, folderTrustDetail, onRuntime } from "../gates.js";
-import type { StartedRole } from "../runtimes/choices.js";
 import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
+import { sessionScreen } from "../runtimes/index.js";
 import type { RuntimeScreen, TrustProblem } from "../runtimes/types.js";
 import { type SessionService, type SessionView, TrustKeySentError, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
@@ -50,10 +50,9 @@ function codexTrustRules(runtime: RuntimeScreen): boolean {
  * a runtime may run their hooks outside its sandbox. Anything that cannot be
  * ruled out counts as there. For Claude Code none: its question names them.
  */
-async function blockingConfig(runtime: RuntimeScreen, record: SessionView["record"] | undefined): Promise<string[]> {
+async function blockingConfig(runtime: RuntimeScreen, record: SessionView["record"]): Promise<string[]> {
   if (!codexTrustRules(runtime)) return [];
   const names = runtime.reader.trust.projectConfig;
-  if (record === undefined) return [...names];
   const places =
     record.worktree === undefined
       ? [{ folder: record.cwd, where: "its folder" }]
@@ -111,8 +110,8 @@ export interface TrustDeps {
   readonly dryRun?: boolean;
   /** The repositories whose new worker folders the owner lets the clerk trust without asking; missing means none. */
   readonly gates?: Pick<KlyroConfig["gates"], "folderTrust">;
-  /** A role's runtime's screen reader, display name and kind; unset, Claude Code's. */
-  readonly screens?: (role: StartedRole) => RuntimeScreen;
+  /** The screen reader, display name and kind of the runtime a session runs on; unset, `sessionScreen`. */
+  readonly screens?: (record: SessionView["record"]) => RuntimeScreen;
 }
 
 export interface TrustReport {
@@ -181,13 +180,20 @@ class TrustWatch {
     this.report.notes.push(line);
   }
 
-  private runtimeOf(role: StartedRole): RuntimeScreen {
-    return this.deps.screens?.(role) ?? DEFAULT_RUNTIME_SCREEN;
+  /** The runtime a session runs on, whatever its role is bound to now. */
+  private runtimeOf(record: SessionView["record"]): RuntimeScreen {
+    return (this.deps.screens ?? sessionScreen)(record);
+  }
+
+  /** The runtime a text about a decision's session names: Claude Code when the run's list has no such session. For texts only, never for a key. */
+  private namedRuntime(trust: TrustTarget): RuntimeScreen {
+    const record = this.instance(trust)?.record;
+    return record === undefined ? DEFAULT_RUNTIME_SCREEN : this.runtimeOf(record);
   }
 
   /** Adds the action line of a press; on a dry run, of the one it would make. */
   private actPress(trust: TrustTarget, id: string): void {
-    this.act(`press "${this.runtimeOf(trust.role).reader.trust.option}" in ${trust.session} (${id})`);
+    this.act(`press "${this.namedRuntime(trust).reader.trust.option}" in ${trust.session} (${id})`);
   }
 
   /** The run's view of exactly this session instance. */
@@ -341,7 +347,7 @@ class TrustWatch {
       }
       return;
     }
-    if (problems.some((p) => p.check === "g")) this.note(`${id}: ${cursorReason(this.runtimeOf(trust.role))}`);
+    if (problems.some((p) => p.check === "g")) this.note(`${id}: ${cursorReason(this.namedRuntime(trust))}`);
   }
 
   /** Acts on an answered decision not yet acted on: only on a signed answer. */
@@ -356,10 +362,14 @@ class TrustWatch {
       return this.autoClose(decision);
     }
     if (chosen === "trust") {
+      // Before the answer is marked acted on: with no session to press for, it is not used up.
+      const record = this.instance(trust)?.record;
+      if (record === undefined) return this.withdraw(id, REASON.ended);
       const problems = await this.trustProblems(trust);
-      if (problems.length > 0) return this.withdraw(id, this.staleReason(trust, problems) ?? cursorReason(this.runtimeOf(trust.role)));
-      const config = await this.configOf(trust);
-      if (config.length > 0) return this.withdraw(id, `${this.runtimeOf(trust.role).runtimeName} would load ${config.join(", ")}`);
+      if (problems.length > 0) return this.withdraw(id, this.staleReason(trust, problems) ?? cursorReason(this.namedRuntime(trust)));
+      const runtime = this.runtimeOf(record);
+      const config = await blockingConfig(runtime, record);
+      if (config.length > 0) return this.withdraw(id, `${runtime.runtimeName} would load ${config.join(", ")}`);
       if (this.dry) {
         this.touched.add(id);
         this.actPress(trust, id);
@@ -407,20 +417,21 @@ class TrustWatch {
     return true;
   }
 
-  /** What `blockingConfig` finds for a decision's session now. */
-  private configOf(trust: TrustTarget): Promise<string[]> {
-    return blockingConfig(this.runtimeOf(trust.role), this.instance(trust)?.record);
-  }
-
   /**
    * Presses the prompt's trust option, and records at once that a key was
    * sent. It looks for project settings right before, since a branch may have
    * added some since the last look.
    */
   private async press(id: string, trust: TrustTarget): Promise<void> {
-    const config = await this.configOf(trust);
+    const record = this.instance(trust)?.record;
+    if (record === undefined) {
+      this.note(`${id}: no key was sent, since ${REASON.ended}`);
+      return;
+    }
+    const runtime = this.runtimeOf(record);
+    const config = await blockingConfig(runtime, record);
     if (config.length > 0) {
-      this.note(`${id}: no key was sent, since ${this.runtimeOf(trust.role).runtimeName} would load ${config.join(", ")}; answer the prompt in the session's window`);
+      this.note(`${id}: no key was sent, since ${runtime.runtimeName} would load ${config.join(", ")}; answer the prompt in the session's window`);
       return;
     }
     if (this.dry) {
@@ -583,7 +594,7 @@ class TrustWatch {
       return {};
     }
     const repo = ticketRepoKey(ticket);
-    const runtime = this.runtimeOf(trust.role);
+    const runtime = this.runtimeOf(record);
     const approval = await standingApproval(this.inbox(), repo, this.now);
     const listed = this.deps.gates?.folderTrust ?? [];
     const source = folderTrustSource(listed, repo, approval, runtime.kind);
@@ -698,7 +709,7 @@ class TrustWatch {
       }
     }
     if (folder === undefined) return this.noteUnasked(record, problems);
-    const runtime = this.runtimeOf(role);
+    const runtime = this.runtimeOf(record);
     const trust: TrustTarget = { session: record.name, role, folder, startedAt: record.startedAt };
     const base = trustDecisionId(trust);
     const inbox = this.inbox();

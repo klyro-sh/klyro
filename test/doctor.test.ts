@@ -72,10 +72,10 @@ async function signedInOnce(d: DoctorDeps): Promise<void> {
 }
 
 describe("runDoctor", () => {
-  it.each(["ready", "other home", "recorded home", "relative home", "signed-out", "not isolated"])("probes only the active blind-pick Codex alias: %s", async mode => {
+  it.each(["ready", "Claude Code's folder not recorded", "other home", "recorded home", "relative home", "signed-out", "not isolated"])("probes only the active blind-pick Codex alias: %s", async mode => {
     const calls: string[] = [];
     const fallback = fakeRunner(allToolsWork).run;
-    const d = await deps({ env: { GITHUB_TOKEN: "test-token", HOME: await tempDir(), ...(mode.endsWith("home") ? { CODEX_HOME: mode === "relative home" ? "codex" : "/klyro-test/codex" } : {}) }, run: async (program, args, options) => {
+    const d = await deps({ env: { GITHUB_TOKEN: "test-token", HOME: await tempDir(), ...(mode.endsWith("home") ? { CODEX_HOME: mode === "relative home" ? "codex" : "/klyro-test/codex" } : {}), ...(mode.startsWith("Claude Code") ? { CLAUDE_CONFIG_DIR: "/klyro-test/claude" } : {}) }, run: async (program, args, options) => {
       if (program !== "cx-cli" && program !== "unused-cli") return fallback(program, args, options);
       calls.push(program + " " + args[0]);
       const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
@@ -91,7 +91,7 @@ describe("runDoctor", () => {
     if (mode === "recorded home") await recordCredentialFiles(d.paths.stateDir, d.env);
     const checks = await runDoctor(d);
     const check = checks.find(row => row.name === "runtime cx");
-    expect(check?.status).toBe(mode === "ready" || mode === "recorded home" ? "ok" : mode === "other home" ? "warn" : "fail");
+    expect(check?.status).toBe(mode === "ready" || mode === "recorded home" || mode.startsWith("Claude Code") ? "ok" : mode === "other home" ? "warn" : "fail");
     const fix = mode === "other home" ? /Run `klyro install` in this shell/ : mode === "relative home" ? /CODEX_HOME is a relative path.*Set it to a plain absolute path, or unset it, then run `klyro install`/ : undefined;
     if (fix !== undefined) expect(check?.detail).toMatch(fix);
     else expect(check?.detail).not.toContain("CODEX_HOME");
@@ -174,9 +174,9 @@ describe("runDoctor", () => {
       const auth = join(home, "auth.json");
       if (sessions) await writeFile(auth, "made up");
       const row = async (name = "runtime cx", at = 0) => (await runDoctor({ ...d, now: (d.now ?? 0) + at })).find((r) => r.name === name);
-      return { d, auth, row, command: `CODEX_HOME=${await realpath(home)} codex login` };
+      return { d, auth, row, command: "klyro runtime sign-in cx --sessions" };
     }
-    const signIns = (row: CheckResult | undefined) => (row?.fixes ?? []).flatMap((fix) => (fix.kind === "command" ? [fix.command] : []));
+    const signIns = (row: CheckResult | undefined) => (row?.fixes ?? []).flatMap((fix) => (fix.kind === "page" && fix.command.startsWith("klyro runtime sign-in") ? [fix.command] : []));
 
     it("fails while the preview switch is off, with everything else in place", async () => {
       const { row, command } = await setUp({ ...WORKER, sessions: { worker: { runtime: "cx" } } }, { own: "Logged in using ChatGPT", sessions: true });
@@ -193,6 +193,7 @@ describe("runDoctor", () => {
       const result = await row();
       expect(result).toMatchObject({ status: "fail", detail: `Codex CLI 0.180.0; ${OUT}` });
       expect(signIns(result)).toEqual([command]);
+      expect(result?.fixes).toEqual([{ kind: "page", page: "/settings", setting: "runtimes.cx.command", label: "Sign in Klyro's Codex CLI sessions in Settings", command }]);
     });
 
     it.each(["Not logged in", "something else"])("is ok while they are signed in and only the worker uses it, whatever the owner's home says: %s", async (own) => {
@@ -204,7 +205,7 @@ describe("runDoctor", () => {
     it.each([["the blind pick", PICK], ["a helper", HELPER]])("keeps the owner's own sign-in while %s uses it", async (_name, config) => {
       const out = await (await setUp(config, { sessions: true })).row();
       expect(out).toMatchObject({ status: "fail", detail: `Codex CLI (codex) 0.180.0 is not signed in; ${IN}` });
-      expect(signIns(out)).toEqual(["codex login"]);
+      expect(signIns(out)).toEqual(["klyro runtime sign-in cx"]);
       const unknown = await (await setUp(config, { own: "something else", sessions: true })).row();
       expect(unknown).toMatchObject({ status: "warn", detail: `Codex CLI 0.180.0; could not tell whether it is signed in; ${IN}` });
     });
@@ -214,7 +215,8 @@ describe("runDoctor", () => {
       expect(result?.status).toBe("fail");
       expect(result?.detail).toContain("codex not found or not working");
       expect(result?.detail).not.toContain(OUT);
-      expect(signIns(result).join("\n")).not.toContain("login");
+      expect(signIns(result)).toEqual([]);
+      expect(JSON.stringify(result?.fixes)).not.toMatch(/login|sign-in/);
     });
 
     it("warns when it cannot tell, with the code", async () => {
@@ -254,7 +256,7 @@ describe("runDoctor", () => {
       expect(result?.status).toBe("fail");
       for (const text of ["manager cannot run on runtime cx", "triage cannot run on runtime cx", OUT]) expect(result?.detail).toContain(text);
       expect(result?.detail).not.toContain("worker cannot run");
-      expect(signIns(result)).toEqual([command]);
+      expect(signIns(result)).toEqual(["klyro runtime sign-in cx", command]);
     });
 
     it("looks again on every run, also while the probe is kept", async () => {
@@ -276,7 +278,7 @@ describe("runDoctor", () => {
     expect((await runDoctor(d)).find((r) => r.name === "runtime cc2")).toMatchObject({
       status: "fail",
       detail: "Claude Code (/x/claude) 2.1.350 is not signed in",
-      fixes: [{ kind: "command", command: "/x/claude auth login" }],
+      fixes: [{ kind: "page", setting: "runtimes.cc2.command", command: "klyro runtime sign-in cc2" }],
     });
   });
 
@@ -397,7 +399,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "push", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -435,6 +437,10 @@ describe("runDoctor", () => {
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on, but does nothing while updates.auto is on and updates.channel is branch"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
+      expect(await gates({ config: '{"selfImprovement":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on; selfImprovement.requireSignature is off"));
+      expect(await gates({ config: '{"selfImprovement":{"qualityGate":false}}' })).toEqual(ok("looser than the default: selfImprovement.qualityGate is off"));
+      expect(await gates({ config: '{"selfImprovement":{"qualityGate":true}}' })).toEqual(ok("every gate at its default"));
+      expect(await gates({ config: '{"selfImprovement":{"requireSignature":true}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":false}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
       expect(await gates({ config: '{"gates":{"sensitiveExcept":["build.ts"]}}' })).toEqual(ok("looser than the default: gates.sensitiveExcept has 1 entry"));
@@ -1069,13 +1075,23 @@ describe("doctor: the AI runtime check", () => {
     expect(JSON.stringify(results)).not.toContain("a@b.c");
   });
 
-  it("fails a signed-out CLI with the sign-in command as its fix", async () => {
+  it("fails a signed-out CLI with a link to its card, which leads to the sign-in, and Klyro's command", async () => {
     const { result } = await check(await deps({ run: runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":false}' }).run }));
     expect(result).toMatchObject({
       status: "fail",
       detail: "Claude Code (claude) 2.1.350 is not signed in",
-      fixes: [{ kind: "command", command: "claude auth login", why: "signs you in to Claude Code in a browser; only you can do that" }],
+      fixes: [{ kind: "page", page: "/settings", setting: "runtimes.claude-code.command", label: "Sign in to Claude Code in Settings", command: "klyro runtime sign-in claude-code" }],
     });
+    expect(formatReport(result === undefined ? [] : [result])).toMatch(/is not signed in; run `klyro runtime sign-in claude-code`$/);
+  });
+
+  it("gives that link too beside the refusal of a role that names the runtime", async () => {
+    const { run } = fakeRunner((program, args) => (program !== "codex" ? allToolsWork(program, args) : { stdout: args[0] === "--version" ? "codex-cli 0.180.0" : "Not logged in" }));
+    const d = await deps({ run });
+    await withConfig(d, { runtimes: { cx: { kind: "codex" } }, inbox: { blindPickRuntime: "cx" }, sessions: { manager: { runtime: "cx" } } });
+    const result = (await runDoctor(d)).find((r) => r.name === "runtime cx");
+    expect(result).toMatchObject({ status: "fail", detail: expect.stringContaining("manager cannot run on runtime cx") });
+    expect(result?.fixes).toContainEqual({ kind: "page", page: "/settings", setting: "runtimes.cx.command", label: "Sign in to Codex CLI in Settings", command: "klyro runtime sign-in cx" });
   });
 
   it("fails a missing CLI with the install hint and a link to its command's setting", async () => {
@@ -1143,14 +1159,14 @@ describe("doctor: the AI runtime check", () => {
     expect(calls.some((c) => c.program === "claude")).toBe(false);
   });
 
-  it("passes an odd command as one program and quotes it in the fix", async () => {
+  it("passes an odd command as one program, and names only the runtime's id in the fix", async () => {
     const odd = "/opt/my cc/cl'aude;x";
     const { run, calls } = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":false}' }, odd);
     const d = await deps({ run });
     await withConfig(d, { runtimes: { "claude-code": { kind: "claude-code", command: odd } } });
     const { result } = await check(d);
     expect(calls).toContainEqual({ program: odd, args: ["auth", "status", "--json"] });
-    expect(result?.fixes).toEqual([{ kind: "command", command: "'/opt/my cc/cl'\\''aude;x' auth login", why: expect.any(String) }]);
+    expect(result?.fixes).toEqual([expect.objectContaining({ kind: "page", setting: "runtimes.claude-code.command", command: "klyro runtime sign-in claude-code" })]);
   });
 
   it("checks the default runtime when the config cannot be read", async () => {

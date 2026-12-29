@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isMisuseSeen, WORKER_SESSION } from "../egress/misuse.js";
 import { MAX_MESSAGE } from "./shared.js";
 import { MAX_DISMISSED_FINDINGS, MAX_TICKET_FINDINGS, NEED_ACTIONS } from "./shared-actions.js";
 import type { AwayResult, AwayView, CommandResult } from "./shared-actions.js";
@@ -17,7 +18,7 @@ const issue = z.string().trim().min(1).max(300);
 const session = z.string().trim().min(1).max(120);
 
 export const ownerActionSchema = z
-  .strictObject({ id: z.enum(NEED_ACTIONS), label: z.string(), session: z.string().optional(), role: z.string().optional(), issue: z.string().optional(), track: z.string().optional(), status: z.string().optional(), notice: z.string().optional(), commit: z.string().optional() })
+  .strictObject({ id: z.enum(NEED_ACTIONS), label: z.string(), session: z.string().optional(), role: z.string().optional(), issue: z.string().optional(), track: z.string().optional(), status: z.string().optional(), notice: z.string().optional(), commit: z.string().optional(), seen: z.string().optional() })
   .meta({ id: "OwnerAction" });
 
 export const actionResultSchema = z
@@ -47,6 +48,10 @@ const findingId = z.string().regex(/^N-[0-9a-f]{6}$/);
 const otherFindings = (most: number) => z.array(findingId).max(most - 1).optional();
 export const findingPromoteBody = z.strictObject({ id: findingId, others: otherFindings(MAX_TICKET_FINDINGS), track: issue }).meta({ id: "FindingPromoteRequest" });
 export const findingDismissBody = z.strictObject({ id: findingId, others: otherFindings(MAX_DISMISSED_FINDINGS), reason: z.string().trim().min(1).max(500) }).meta({ id: "FindingDismissRequest" });
+/** `seen` is the text the item's button carries. */
+export const misuseSettleBody = z
+  .strictObject({ session: z.string().regex(WORKER_SESSION, "must be a worker's session"), seen: z.string().max(100).refine(isMisuseSeen, "must be the text the item gave") })
+  .meta({ id: "MisuseSettleRequest" });
 export const runnerBody = z.strictObject({ peek: z.boolean().default(false) }).meta({ id: "RunnerRequest" });
 export const clerkBody = z.strictObject({ dryRun: z.boolean().default(false) }).meta({ id: "ClerkRequest" });
 

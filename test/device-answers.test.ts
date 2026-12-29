@@ -16,7 +16,8 @@ import { LockTimeoutError } from "../src/lock.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { addKey, APP_ORIGIN, appClient, hold } from "./app-keys.js";
-import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
+import { STRICT_TRIAGE_MERGE_RULES, type TriageMergeRules } from "../src/config.js";
+import { sampleDecision, sampleTriageDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { refusedSignatures, SoftDevice } from "./soft-device.js";
@@ -45,7 +46,7 @@ class TestClock implements Clock {
   }
 }
 
-async function world() {
+async function world(rules: Partial<TriageMergeRules> = {}) {
   const paths = await tempPaths();
   const dir = paths.stateDir;
   const clock = new TestClock();
@@ -59,7 +60,7 @@ async function world() {
   const signer = new Signer({ clock, origin: APP_ORIGIN, remoteKeys, passkeys, clients, appKeys });
   const local = new Signer({ clock, origin: LOCAL, passkeys, clients, appKeys });
   const store = new DecisionStore({ dir: join(dir, "decisions"), clock });
-  const inbox = new Inbox({ store, passkeys, remoteKeys, appKeys, registry, events, blindPick: async () => ({ state: "failed", error: "off" }), url: `${LOCAL}/inbox`, now: () => clock.now() });
+  const inbox = new Inbox({ store, passkeys, remoteKeys, appKeys, registry, triageMergeRules: async () => ({ ...STRICT_TRIAGE_MERGE_RULES, ...rules }), events, blindPick: async () => ({ state: "failed", error: "off" }), url: `${LOCAL}/inbox`, now: () => clock.now() });
 
   /** The app's client with a registered key, as its phone holds it. */
   const phone = async () => {
@@ -136,6 +137,18 @@ describe("an answer signed with the app's key", () => {
     expect(event?.detail).toContain("signed with the key of the owner's Klyro app");
     expect(event?.detail).not.toContain("passkey");
     expect(event?.detail).not.toContain(sent.signature);
+  });
+
+  it("counts for a pull request of the triage with selfImprovement.requireSignature off, where the app's unsigned one is refused", async () => {
+    const w = await world({ requireSignature: false });
+    const p = await w.phone();
+    const { decision } = await w.inbox.post(sampleTriageDecision(), { clerk: true });
+    const { id } = decision.posted;
+    expect((await w.passkeys.read())).toBeUndefined();
+    await expect(w.send(p.client, id, undefined, { chosen: "merge" })).rejects.toThrow("sign the answer in the app");
+    expect((await w.store.get(id)).status).toBe("open");
+    const { view, gateSkipped } = await w.send(p.client, id, w.form(p.device, await w.signer.answerOptions(decision, "merge", "", p.client)), { chosen: "merge" });
+    expect([view.settled, view.signature, view.signOnPage, gateSkipped]).toEqual([true, { state: "signed" }, true, false]);
   });
 
   it("answers a trust batch, and each decision counts", async () => {

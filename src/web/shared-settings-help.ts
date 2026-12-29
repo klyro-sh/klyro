@@ -679,12 +679,12 @@ const CONFIG_HELP: SettingsHelp = {
   "selfImprovement.autoMerge": {
     title: "Merge the triage's pull requests by itself",
     what:
-      "Whether the clerk merges a pull request of the daily triage without asking you, once a reviewer approved it, its checks and Klyro's security and code review passed, and it settled. " +
+      "Whether the clerk merges a pull request of the daily triage without asking you, once a reviewer approved it, its checks passed, Klyro's security and code review passed too while selfImprovement.qualityGate is on, and it settled. " +
       "It still asks about sensitive files, a fixed list of Klyro's own code (what decides these merges, what guards this machine, its secrets and your devices, what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready, how the page has you sign, what shows or records a loosened setting, what keeps Klyro's state and events whole and what sets up what a machine runs), new dependencies while gates.holdNewDependencies is on, and an ask-before-merge label on the pull request. A change to any other file merges. Each merge leaves a comment on the pull request. No track's switch and no gate changes this. " +
       "It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself, so the clerk asks about each one. Once one of them changes, merges nobody was asked about reach this machine with the next update. " +
       "In klyro-sh/klyro, Klyro's own repository, only pull requests that change nothing but changelog entries and SPEC.md merge without a question: any other change, a test too, can reach the machines of others, who install or work on Klyro from that branch.",
     when: "Turn it on once you trust the triage's fixes and their reviews.",
-    default: "false: the clerk asks you before each merge, and your answer needs the passkey.",
+    default: "false: the clerk asks you before each merge, and your answer needs the passkey while selfImprovement.requireSignature is on.",
     options: onOff("A ready pull request of the triage merges without asking, unless something in it asks.", "The clerk asks you about each one."),
     risk: "high",
     confirm: {
@@ -693,7 +693,50 @@ const CONFIG_HELP: SettingsHelp = {
     },
     takesEffect: "now",
     source: "src/pipeline/triage-changes.ts",
-    related: ["selfImprovement.fixes", "selfImprovement.repo", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"],
+    related: ["selfImprovement.requireSignature", "selfImprovement.qualityGate", "selfImprovement.fixes", "selfImprovement.repo", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"],
+  },
+
+  "selfImprovement.requireSignature": {
+    title: "Passkey for merges of the triage's pull requests",
+    what:
+      "Whether your answer to the question to merge a pull request of the daily triage counts only with your passkey signature. " +
+      "Off, an unsigned answer counts when you give it with klyro decision answer in a terminal, or on the localhost page while no passkey is registered on the Mac. Once one is, an answer on the page is signed all the same, and one from the Tailscale page or the mobile app always is. A signature that does not verify never counts. " +
+      "An unsigned answer rests on the guard and on the command's own refusal alone, which keep Klyro's sessions from answering in your name. That goes also for the triage session that wrote the pull request, which has no OS sandbox. A script that writes such an answer straight into Klyro's files passes both, and only the signature shows that it is not yours. " +
+      "While updates.auto is on and updates.channel is branch, this machine installs what such an answer merges. " +
+      "Each merge on an unsigned answer leaves a comment on the pull request. No track's switch and no gate changes this, and it changes no other decision.",
+    when: "Leave it on. Turn it off only when you must answer in a terminal and accept that risk.",
+    default: "true: only a signed answer counts.",
+    options: onOff("Your answer counts only with your passkey signature.", "An unsigned answer from a terminal, or from the localhost page while no passkey is registered, counts too."),
+    risk: "high",
+    confirm: {
+      value: false,
+      text: "Klyro will merge the triage's changes to its own code on an answer without your passkey. Only the guard and the command's own refusal then keep a session from answering in your name, also the triage session that wrote the pull request, which has no OS sandbox. A script that writes such an answer straight into Klyro's files passes both. While updates.auto is on and updates.channel is branch, this machine installs what such an answer merges. Turn it off?",
+    },
+    takesEffect: "now",
+    source: "src/decisions/inbox.ts",
+    related: ["selfImprovement.autoMerge", "selfImprovement.qualityGate", "gates.requireSignature", "updates.auto", "updates.channel"],
+  },
+
+  "selfImprovement.qualityGate": {
+    title: "Security scan and code review for the triage's pull requests",
+    what:
+      "Whether a pull request of the daily triage must pass klyro/security and klyro/review, Klyro's own security scan and code review, on its head before the clerk asks you about it or merges it. " +
+      "Off, nothing of Klyro scans the pull request for a secret or reviews it before it merges. The question then says so. " +
+      "GitHub's approval and checks stay needed, and a klyro/security or klyro/review that failed or is pending still stops it there. " +
+      "With selfImprovement.autoMerge on too, a pull request in which nothing asks merges on GitHub's approval and checks alone. " +
+      "With selfImprovement.requireSignature off as well, only GitHub's approval and checks are left between the triage session, which has no OS sandbox, and the branch. " +
+      "Each merge without a passed result leaves a comment on the pull request that names it. No track's switch and no gate changes this, and a track's qualityGate switch is another setting.",
+    when: "Leave it on. Turn it off only when the repository's own reviewer and checks are enough for you.",
+    default: "true: both results must have passed on the head.",
+    options: onOff("A pull request of the triage waits until both results passed on its head.", "It needs only GitHub's approval and checks, and the triage skips Klyro's scan and review."),
+    risk: "high",
+    confirm: {
+      value: false,
+      text: "Nothing of Klyro will scan the triage's pull requests for a secret or review them before they merge. With selfImprovement.autoMerge on, a pull request in which nothing asks then merges on GitHub's approval and checks alone. With selfImprovement.requireSignature off as well, only GitHub's approval and checks are left between the triage session, which has no OS sandbox, and the branch. Turn it off?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/triage-changes.ts",
+    related: ["selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.fixes", "track.qualityGate"],
   },
 
   // ---- Memory digest ----

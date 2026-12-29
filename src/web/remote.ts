@@ -20,7 +20,8 @@ import { type answerBody, type batchAnswerBody, type batchChallengeBody, type ch
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
-import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, LOCAL_ONLY_PAGES, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, listen, needListedKey, pagePolicy, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { LOCAL_ONLY_PAGES } from "./shared-local-pages.js";
 import { movedPage } from "./pages.js";
 import { toStandardError } from "../stderr.js";
 import type { SessionTerminals } from "./terminal.js";
@@ -56,7 +57,7 @@ function signedWhat(action: SignedAction): string {
 /** The only pages of the React app served over Tailscale with `remote.full` off. */
 export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more", "/oauth/authorize"]);
 /** Its pages with `remote.full` on. */
-const FULL_ROUTES: ReadonlySet<string> = new Set([...APP_ROUTES].filter((path) => !LOCAL_ONLY_PAGES.has(path)));
+export const FULL_ROUTES: ReadonlySet<string> = new Set([...APP_ROUTES].filter((path) => !LOCAL_ONLY_PAGES.has(path)));
 const ALLOW_TTL_MS = 30_000;
 const REFUSED = "this device is not let in: only the owner's Tailscale login, on an untagged device";
 const MAX_WHOIS = 4;
@@ -343,7 +344,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
     // An old address leads only to a page this listener serves; any other is not found.
     if (moved !== undefined && (full || REMOTE_ROUTES.has(moved.split("?", 1)[0] ?? ""))) return redirect(res, moved);
     // With remote.full on, the whole app but its localhost-only pages, and the Sessions page's terminal policy as on the localhost page.
-    if (full) return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, FULL_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
+    if (full) return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, FULL_ROUTES, pagePolicy(url.pathname));
     return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, REMOTE_ROUTES);
   }
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
@@ -427,7 +428,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       const all = query.get("all") === "1";
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
-      const views = await deps.inbox.viewsOf(shown);
+      const views = await deps.inbox.viewsOf(shown, "remote");
       const related = withDecisionRelated(views.reverse());
       // Without the full portal this page is served no Settings view to link to.
       return { decisions: deps.full === undefined ? related : withDecisionSettings(related), passkey: app === undefined ? await signer.registered() : await canAnswer(app), remote: true, full: deps.full !== undefined };

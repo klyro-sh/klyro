@@ -1,9 +1,11 @@
 /**
  * The triage's part of a clerk run (SPEC.md "Triage pull requests"): follows
  * the pull requests on the triage's record, asks the owner about each one that
- * is ready, and merges it on their signed answer, or without asking while
+ * is ready, and merges it on their answer, signed unless
+ * `selfImprovement.requireSignature` is off, or without asking while
  * `selfImprovement.autoMerge` is on, auto update does not follow the branch,
- * and nothing about it asks. The record only says which ones to look at:
+ * and nothing about it asks. While `selfImprovement.qualityGate` is off, one
+ * is ready without passed gate results. The record only says which ones to look at:
  * everything a merge rests on is read fresh from GitHub, by the rules a
  * ticket's pull request goes through (./merge-rules.ts). What stands against
  * one, by the same reads, goes on the record of ../triage-trouble.ts, and
@@ -15,7 +17,8 @@ import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
 import { STRICT_TRIAGE_MERGE_RULES, type TriageMergeRules } from "../config.js";
 import { type Decision, isTriageQuestion, type postSchema } from "../decisions/model.js";
-import { triageMergeRecordLine } from "../gates.js";
+import type { SignatureCheck } from "../decisions/passkey.js";
+import { TRIAGE_UNSIGNED_RECORD_LINE, triageMergeRecordLine, withGateRecord } from "../gates.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
@@ -29,8 +32,9 @@ import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts,
 import { KLYRO_REPO, TRIAGE_ALWAYS_ASK } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
-/** The gate results a triage pull request needs: it is asked for no proof and no scenario. */
+/** The gate results a triage pull request needs, unless `selfImprovement.qualityGate` is off: it is asked for no proof and no scenario. */
 const TRIAGE_CONTEXTS = ["klyro/security", "klyro/review"] as const;
+type TriageContext = (typeof TRIAGE_CONTEXTS)[number];
 
 export type TriageChangesDeps = Pick<ClerkDeps, "pulls" | "registry" | "inbox" | "stateDir" | "clock" | "dryRun" | "checksApp" | "sensitivePaths" | "gates" | "triageRepo" | "triageMergeRules">;
 
@@ -90,6 +94,8 @@ interface Question {
   readonly live: boolean;
   /** Its answer, when that counts. */
   readonly chosen?: string;
+  /** What the check of its answer's signature says; absent without an answer. */
+  readonly signature?: SignatureCheck["state"];
 }
 
 /** What a read of the pull request left of its questions (`TriageChanges.standing`). */
@@ -100,6 +106,9 @@ interface Standing {
 }
 
 class TriageChanges {
+  /** The questions a dry run would have withdrawn, which it reads as withdrawn from then on. */
+  private readonly wouldWithdraw = new Set<string>();
+
   constructor(
     private readonly deps: Deps,
     private readonly run: TriageChangesRun,
@@ -122,18 +131,23 @@ class TriageChanges {
   /** `seen` takes what each read shows, for the Board's record alone: nothing here reads it. */
   private async followSeen(change: ChangeRef, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(change);
+    const rules = await this.mergeRules();
     const origin = await this.deps.origin(change, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
     const standing = await this.standing(change, origin, seen);
     if (standing === undefined) return;
-    const { questions, current, held } = standing;
+    const { questions, held } = standing;
     const { headSha, baseRef } = origin;
 
     const pull = await this.deps.inFull(change);
-    const { ready, gaps } = this.readinessOf(pull);
+    const { ready, gaps } = this.readinessOf(pull, rules);
+    const notPassed = this.notPassed(pull);
     seen.full = { pull, changesAsked: asksForChanges(pull), ready };
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
     if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull), pull.lastChangesReview?.id);
+    const untrue = standing.current.filter((q) => gateLineIsUntrue(q, rules, notPassed));
+    if (!(await this.takeBack(untrue, gateLineReason(rules, notPassed)))) return;
+    const current = standing.current.filter((q) => !untrue.includes(q));
     if (!(await this.isReady(pull, current, ready, gaps))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
@@ -143,13 +157,12 @@ class TriageChanges {
     // GitHub merged this head, and this read does not show it yet.
     if (mergedOnAnswer(questions, headSha)) return this.run.note(`${pr}: already merged on your answer; read again next run`);
     const question = current.at(-1);
-    if (question === undefined) {
-      const rules = await this.mergeRules();
-      return rules.autoMerge ? this.mergeOrAsk(pull, origin, standing, rules, seen) : this.ask(pull);
-    }
+    if (question === undefined) return rules.autoMerge ? this.mergeOrAsk(pull, origin, standing, rules, seen) : this.ask(pull);
     const { id } = question.decision.posted;
-    if (question.chosen === "merge") return this.merge(pull, question, seen);
-    this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
+    if (question.chosen === "merge") return this.merge(pull, question, rules, seen);
+    if (question.decision.status !== "answered") return this.run.note(`${pr}: ready; waits for your answer to ${id}`);
+    const why = question.signature === "invalid" ? `the signature of the answer to ${id} does not verify` : `the answer to ${id} is not signed`;
+    this.run.note(`${pr}: ready; ${why}; answer it again on the inbox page`);
   }
 
   /**
@@ -218,15 +231,13 @@ class TriageChanges {
   }
 
   private async questionFrom(decision: Decision): Promise<Question> {
-    const live = decision.status !== "withdrawn" && decision.acted === undefined;
-    const chosen = live ? await this.chosen(decision) : undefined;
-    return { decision, about: decision.posted.evidence[0]?.fact ?? "", live, ...(chosen !== undefined ? { chosen } : {}) };
-  }
-
-  /** The answer, when it counts: a withdrawn decision has none, and one that is not signed is none. */
-  private async chosen(decision: Decision): Promise<string | undefined> {
-    if (decision.status !== "answered") return undefined;
-    return (await this.deps.inbox.viewOf(decision)).settled ? decision.answer?.chosen : undefined;
+    const live = decision.status !== "withdrawn" && decision.acted === undefined && !this.wouldWithdraw.has(decision.posted.id);
+    const question = { decision, about: decision.posted.evidence[0]?.fact ?? "", live };
+    if (!live || decision.status !== "answered") return question;
+    // The inbox says whether the answer counts, by `selfImprovement.requireSignature` as it is now.
+    const { settled: counts, signature } = await this.deps.inbox.viewOf(decision);
+    const chosen = counts ? decision.answer?.chosen : undefined;
+    return { ...question, signature: signature.state, ...(chosen !== undefined ? { chosen } : {}) };
   }
 
   /**
@@ -248,7 +259,7 @@ class TriageChanges {
           this.run.note(`${decision.posted.pr ?? id}: ${id} changed since it was read (${errorReason(error)}); read again next run`);
           return false;
         }
-      }
+      } else if (!hold) this.wouldWithdraw.add(id);
       this.run.act(hold ? `keep ${decision.posted.pr ?? id} unmerged: you answered ${id} with "hold"` : `withdraw ${id}: ${why}`);
     }
     return true;
@@ -303,9 +314,15 @@ class TriageChanges {
     return undefined;
   }
 
-  private readinessOf(pull: LinkedPull): { readonly ready: Readiness; readonly gaps: readonly string[] } {
-    const gaps = qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, TRIAGE_CONTEXTS);
+  private readinessOf(pull: LinkedPull, { qualityGate }: TriageMergeRules): { readonly ready: Readiness; readonly gaps: readonly string[] } {
+    // With the gate off, one that failed or is pending still keeps it back: GitHub counts it among the checks.
+    const gaps = qualityGate ? qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, TRIAGE_CONTEXTS) : [];
     return { ready: readiness(pull, gaps), gaps };
+  }
+
+  /** The gate results that have not passed on its head, whether they keep it back or not. */
+  private notPassed(pull: LinkedPull): readonly TriageContext[] {
+    return TRIAGE_CONTEXTS.filter((context) => qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, [context]).length > 0);
   }
 
   /** Whether it is ready and has settled; notes why not. A conflict or a change request takes its questions back. */
@@ -326,7 +343,7 @@ class TriageChanges {
     return settle.settled;
   }
 
-  /** `selfImprovement.autoMerge` with the update settings that hold it back, read afresh. */
+  /** What decides about the triage's pull requests, read afresh. */
   private async mergeRules(): Promise<TriageMergeRules> {
     return (await this.deps.triageMergeRules?.()) ?? STRICT_TRIAGE_MERGE_RULES;
   }
@@ -353,7 +370,7 @@ class TriageChanges {
     if (files === undefined) return;
     const reasons = [...(rules.updatesFromBranch ? [INSTALLS_MERGED] : []), ...this.askReasons(pull, origin, questions, files)];
     if (reasons.length > 0) return this.post(pull, files, `The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reasons.join("; ")}.`);
-    return this.mergeByItself(pull, files.excepted, seen);
+    return this.mergeByItself(pull, files.excepted, rules, seen);
   }
 
   /** Why this one still asks while `selfImprovement.autoMerge` is on, in Klyro's own words. */
@@ -381,7 +398,7 @@ class TriageChanges {
     if (!this.dry) {
       try {
         // Every earlier question under this id is settled, so this one takes the next number.
-        await this.deps.inbox.post(mergeQuestion(pull, files, why), { clerk: true, fresh: true });
+        await this.deps.inbox.post(mergeQuestion(pull, this.notPassed(pull), files, why), { clerk: true, fresh: true });
       } catch (error) {
         return this.run.note(`${pr}: the merge question could not be posted (${errorReason(error)}); asked again next run`);
       }
@@ -394,11 +411,13 @@ class TriageChanges {
    * The record comes first, as a comment and then its mark in `clerk.json`:
    * a record too many is better than a merge nobody can trace.
    */
-  private async mergeByItself(pull: LinkedPull, excepted: number, seen: TriageSeen): Promise<void> {
+  private async mergeByItself(pull: LinkedPull, excepted: number, before: TriageMergeRules, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const { headSha } = pull;
     // First, so that the label and the questions are still the last thing read of GitHub and the inbox.
-    if (!(await this.stillReady(pull, seen))) return this.run.note(`${pr}: its approval, checks, merge state or gate results changed right before the merge; read again next run`);
+    const last = await this.stillReady(pull, before, seen);
+    if (last === undefined) return;
+    const notPassed = this.notPassed(last);
     const origin = await this.deps.origin(pull.ref, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
     const standing = await this.standing(pull.ref, origin, seen);
@@ -411,28 +430,40 @@ class TriageChanges {
     const rules = await this.mergeRules();
     if (!rules.autoMerge) return this.run.note(`${pr}: selfImprovement.autoMerge is off by now, or the config cannot be read; not merged this run`);
     if (rules.updatesFromBranch) return this.run.note(`${pr}: this machine installs what is merged by itself by now (updates.auto is on and updates.channel is branch); not merged this run`);
-    if (!(await this.recordMerge(pull, excepted))) return;
+    if (this.needsGate(pr, rules, notPassed)) return;
+    if (!(await this.recordMerge(pull, { word: "automerge", excepted, line: triageMergeRecordLine(excepted), of: "a merge without asking" }, notPassed))) return;
     await this.squash(pull);
   }
 
-  /** Whether a fresh full read shows the same head, approved, green, mergeable and past the gate. */
-  private async stillReady({ ref, headSha }: LinkedPull, seen: TriageSeen): Promise<boolean> {
+  /** A fresh full read, when it shows the same head, still ready by the rules read first. Undefined, with a note, when it does not. */
+  private async stillReady({ ref, headSha }: LinkedPull, rules: TriageMergeRules, seen: TriageSeen): Promise<LinkedPull | undefined> {
     const pull = await this.deps.inFull(ref);
-    const { ready } = this.readinessOf(pull);
+    const { ready } = this.readinessOf(pull, rules);
     seen.full = { pull, changesAsked: asksForChanges(pull), ready };
-    return pull.headSha === headSha && ready.unmet.length === 0 && ready.mergeable;
+    if (pull.headSha === headSha && ready.unmet.length === 0 && ready.mergeable) return pull;
+    this.run.note(`${formatChangeRef(ref)}: its approval, checks, merge state or gate results changed right before the merge; read again next run`);
+    return undefined;
   }
 
-  /** Leaves the comment that this head merges without asking, once for each text. False when it or its mark could not be written. */
-  private async recordMerge(pull: LinkedPull, excepted: number): Promise<boolean> {
+  /** Whether the rules read last stop a merge that lacks these gate results; notes why. */
+  private needsGate(pr: string, { qualityGate }: TriageMergeRules, notPassed: readonly TriageContext[]): boolean {
+    if (!qualityGate || notPassed.length === 0) return false;
+    this.run.note(`${pr}: ${areNotPassed(notPassed)}, and selfImprovement.qualityGate is on by now, or the config cannot be read; not merged this run`);
+    return true;
+  }
+
+  /** Leaves the comment that says what let this head merge, once for each `key`; none when it skipped nothing. False when it or its mark could not be written. */
+  private async recordMerge(pull: LinkedPull, { word, excepted, line: skipped, of }: SkippedAnswer, notPassed: readonly TriageContext[]): Promise<boolean> {
+    const line = withGateRecord(skipped, notPassed);
+    if (line === undefined) return true;
     const pr = formatChangeRef(pull.ref);
     const { state, save } = this.run;
-    const key = `triage-record:${pullKey(pull.ref)}:${pull.headSha}:automerge:${excepted}`;
+    const key = `triage-record:${pullKey(pull.ref)}:${pull.headSha}:${[word, ...notPassed.map((context) => context.slice("klyro/".length))].join("+")}:${excepted}`;
     if (state.sent[key] !== undefined) return true;
     if (!this.dry) {
       try {
         if (this.deps.pulls.comment === undefined) throw new Error("this code host cannot post comments");
-        await this.deps.pulls.comment(pull.ref, triageMergeRecordLine(excepted));
+        await this.deps.pulls.comment(pull.ref, line);
       } catch (error) {
         this.run.note(`${pr}: the record of this merge could not be posted (${errorReason(error)}); not merged this run`);
         return false;
@@ -446,7 +477,7 @@ class TriageChanges {
         return false;
       }
     }
-    this.run.act(`post the record of a merge without asking on ${pr}`);
+    this.run.act(`post the record of ${of} on ${pr}`);
     return true;
   }
 
@@ -465,12 +496,17 @@ class TriageChanges {
     return true;
   }
 
-  /** Merges on this signed answer, once it and the pull request are read again and are unchanged. */
-  private async merge(pull: LinkedPull, question: Question, seen: TriageSeen): Promise<void> {
+  /** Merges on this answer, once it and the pull request are read again and are unchanged. One without a signature, or without a passed gate result, leaves its record first, as in `mergeByItself`. */
+  private async merge(pull: LinkedPull, question: Question, before: TriageMergeRules, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const answered = question.decision;
     const { id } = answered.posted;
     const { store } = this.deps.inbox;
+    // With the gate on, a ready one has passed it. With it off, the record names what the last read shows.
+    const last = before.qualityGate ? pull : await this.stillReady(pull, before, seen);
+    if (last === undefined) return;
+    const notPassed = this.notPassed(last);
+    if (notPassed.length > 0 && gateLineOf(question) !== GATE_NOT_PASSED) return this.run.note(`${pr}: ${areNotPassed(notPassed)} any more right before the merge, and ${id} says both did; read again next run`);
     const origin = await this.deps.origin(pull.ref, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
     // Reads the answer again too, after the pull request, since the owner can change it at any moment.
@@ -480,6 +516,9 @@ class TriageChanges {
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
     }
+    // Last, so that turning the gate on counts up to the end.
+    if (notPassed.length > 0 && this.needsGate(pr, await this.mergeRules(), notPassed)) return;
+    if (!(await this.recordMerge(pull, now.signature === "signed" ? SIGNED : UNSIGNED, notPassed))) return;
     if (!(await this.squash(pull)) || this.dry) return;
     try {
       await store.acted(id, "merge");
@@ -514,6 +553,40 @@ const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">
 
 const isAboutHead = (question: Question, headSha: string): boolean => question.about.startsWith(headPart(headSha));
 
+/** The fact of a question that says what its gate results were. The clerk compares it whole, so other words take back the questions asked in the old ones while the gate is off. */
+const GATE_PASSED = `Klyro's security gate and code review passed on this head (${TRIAGE_CONTEXTS.join(", ")})`;
+const GATE_NOT_PASSED = "Klyro's security gate and code review have not both passed on this head, and `selfImprovement.qualityGate` is off";
+const gateLine = (notPassed: readonly TriageContext[]): string => (notPassed.length === 0 ? GATE_PASSED : GATE_NOT_PASSED);
+const gateLineOf = ({ decision }: Question): string | undefined => decision.posted.evidence.find(({ fact }) => fact === GATE_PASSED || fact === GATE_NOT_PASSED)?.fact;
+
+/**
+ * Whether a question says something of the gate that no longer holds. With the
+ * gate on, one that says both passed stays while a result does not count, as
+ * its answer then waits. A config that cannot be read takes none back.
+ */
+function gateLineIsUntrue(question: Question, { qualityGate, configRead }: TriageMergeRules, notPassed: readonly TriageContext[]): boolean {
+  if (!configRead) return false;
+  return qualityGate ? gateLineOf(question) === GATE_NOT_PASSED : gateLineOf(question) !== gateLine(notPassed);
+}
+
+const areNotPassed = (notPassed: readonly TriageContext[]): string => `${notPassed.join(" and ")} ${notPassed.length === 1 ? "has" : "have"} not passed`;
+
+function gateLineReason({ qualityGate }: TriageMergeRules, notPassed: readonly TriageContext[]): string {
+  if (qualityGate) return "selfImprovement.qualityGate is on again";
+  return notPassed.length === 0 ? `${TRIAGE_CONTEXTS.join(" and ")} both passed on this head` : `${areNotPassed(notPassed)} on this head, and the question does not say so`;
+}
+
+/** What let a merge go ahead: its word and number in the mark, its comment, and the run's own words for it. */
+interface SkippedAnswer {
+  readonly word: string;
+  readonly excepted: number;
+  /** Missing for a signed answer, which skips nothing by itself. */
+  readonly line?: string;
+  readonly of: string;
+}
+const UNSIGNED: SkippedAnswer = { word: "requiresignature", excepted: 0, line: TRIAGE_UNSIGNED_RECORD_LINE, of: "a merge on an unsigned answer" };
+const SIGNED: SkippedAnswer = { word: "gate", excepted: 0, of: "a merge without a passed gate" };
+
 /** What the issues it closes say about following it: a track's ticket is not the triage's, and one that cannot be judged says nothing. */
 function followedBy(closing: { readonly track: boolean } | undefined): OriginSeen["followed"] {
   if (closing === undefined) return "yes";
@@ -543,12 +616,12 @@ const INSTALLS_MERGED = "this machine installs what is merged by itself (`update
 /** The question's `why` while `selfImprovement.autoMerge` is off. */
 const ALWAYS_ASKED = "The daily triage opened this pull request and it is on no track, so Klyro merges it only with your go-ahead.";
 
-function mergeQuestion(pull: LinkedPull, files: FileChecks, why: string): z.input<typeof postSchema> {
+function mergeQuestion(pull: LinkedPull, notPassed: readonly TriageContext[], files: FileChecks, why: string): z.input<typeof postSchema> {
   const pr = formatChangeRef(pull.ref);
   const fixed = [
     { fact: aboutFact(pull), source: pull.url },
     ...pullFacts(pull),
-    { fact: `Klyro's security gate and code review passed on this head (${TRIAGE_CONTEXTS.join(", ")})`, source: `${pull.url}#security-and-review` },
+    { fact: gateLine(notPassed), source: `${pull.url}#security-and-review` },
   ];
   return {
     id: triageQuestionId(pull),
@@ -575,7 +648,7 @@ function mergeQuestion(pull: LinkedPull, files: FileChecks, why: string): z.inpu
       },
     ],
     recommended: "merge",
-    recommendedBecause: "It is green, approved on its head, past the security gate and the code review, and has settled.",
+    recommendedBecause: notPassed.length === 0 ? "It is green, approved on its head, past the security gate and the code review, and has settled." : "It is green, approved on its head, and has settled.",
     meanwhile: "The pull request stays open. A new push, another base branch, a conflict or a change request withdraws this question; the clerk asks again when the pull request is ready.",
     askFirst: "merge",
   };

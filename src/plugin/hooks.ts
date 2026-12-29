@@ -1010,7 +1010,7 @@ const PAGE_CLIENT = new RegExp(String.raw`${NAME_START}(?:curl|wget|http|xh)(?![
 /** The same at the start of a part, with a looser end: `curl.x` counts here. */
 const PAGE_CLIENT_FIRST = new RegExp(`${START}(?:curl|wget|http|xh)\\b`);
 /** The page's owner routes: every POST route of src/web/api.ts but /updates/check, every route under /drafts, the reads too (test/owner-only.test.ts reads that table), and what reads the environments. */
-const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/(?:run|release-not-now)|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|oauth\\/|push\\/phone(?=[^A-Za-z0-9_.-]|$)|away(?=[^A-Za-z0-9_.-]|$)|(?:roles|drafts|environments)(?=[^A-Za-z0-9_.-]|$))`);
+const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/(?:run|release-not-now)|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|secrets\\/|memory\\/(?:forget|ruling)|jobs\\/|oauth\\/|push\\/phone(?=[^A-Za-z0-9_.-]|$)|away(?=[^A-Za-z0-9_.-]|$)|(?:roles|drafts|environments)(?=[^A-Za-z0-9_.-]|$))`);
 
 /**
  * This machine or a ts.net name as a URL's host: localhost, a loopback or
@@ -1093,7 +1093,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   // Both name the subcommand: "Klyro Linear" alone stands in ordinary commit messages.
   [{ ownerCall: ownerCall("linear", "key") }, LINEAR_KEY_OWNER_ONLY],
   [{ ownerCall: ownerCall("linear", "(?:teams|connect|disconnect)") }, LINEAR_CONNECT_OWNER_ONLY],
-  [{ ownerCall: ownerCall("push", "(?:setup|status|remove)") }, PUSH_OWNER_ONLY],
+  [{ ownerCall: ownerCall("push", "(?:setup|status|remove|test)") }, PUSH_OWNER_ONLY],
   [{ ownerCall: ownerCall("runtime", "sign-in") }, RUNTIME_SIGN_IN_OWNER_ONLY],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
   [{ ownerCall: IDENTITY_CALL }, IDENTITY_REASON],

@@ -301,6 +301,19 @@ export const configSchema = z.strictObject({
        * gate changes it, and only the owner sets it (src/owner-only.ts).
        */
       autoMerge: z.boolean().default(false),
+      /**
+       * An answer to the merge question about one of them counts only with the
+       * owner's signature; off is looser. One from another device is signed
+       * either way (src/decisions/inbox.ts). No track's switch and no gate
+       * changes it, and only the owner sets it.
+       */
+      requireSignature: z.boolean().default(true),
+      /**
+       * One of them needs a passed `klyro/security` and `klyro/review` on its
+       * head; off is looser. No track's switch and no gate changes it, and
+       * only the owner sets it.
+       */
+      qualityGate: z.boolean().default(true),
     })
     .prefault({}),
   memoryDigest: z
@@ -584,23 +597,30 @@ export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
 /** Whether this machine updates itself from the branch: it then installs what is merged by itself, with no release the owner signed in between. */
 export const updatesFromBranch = ({ updates }: Pick<KlyroConfig, "updates">): boolean => updates.auto && updates.channel === "branch";
 
-/** What decides whether a ready pull request of the triage merges without asking, from one read of the config. */
+/** What decides when a pull request of the triage is ready, whether it then merges without asking, and which answer about it counts, from one read of the config. */
 export interface TriageMergeRules {
   /** `selfImprovement.autoMerge`. */
   readonly autoMerge: boolean;
   /** While this holds, each one asks (`updatesFromBranch`). */
   readonly updatesFromBranch: boolean;
+  /** `selfImprovement.requireSignature`. */
+  readonly requireSignature: boolean;
+  /** `selfImprovement.qualityGate`. */
+  readonly qualityGate: boolean;
+  /** Whether these come from the config, and not from `STRICT_TRIAGE_MERGE_RULES` because it could not be read. */
+  readonly configRead: boolean;
 }
 
-/** The rules when the config cannot be read, or nothing reads it: the clerk asks. */
-export const STRICT_TRIAGE_MERGE_RULES: TriageMergeRules = { autoMerge: false, updatesFromBranch: true };
+/** The rules when the config cannot be read, or nothing reads it: the clerk asks, only a signed answer counts, and the quality gate is needed. */
+export const STRICT_TRIAGE_MERGE_RULES: TriageMergeRules = { autoMerge: false, updatesFromBranch: true, requireSignature: true, qualityGate: true, configRead: false };
 
 /** Reads the rules afresh on each call, in one load. */
 export function triageMergeRulesReader(file: string): () => Promise<TriageMergeRules> {
   return async () => {
     try {
       const { config } = await loadConfig(file);
-      return { autoMerge: config.selfImprovement.autoMerge, updatesFromBranch: updatesFromBranch(config) };
+      const { autoMerge, requireSignature, qualityGate } = config.selfImprovement;
+      return { autoMerge, updatesFromBranch: updatesFromBranch(config), requireSignature, qualityGate, configRead: true };
     } catch {
       return STRICT_TRIAGE_MERGE_RULES;
     }
