@@ -305,12 +305,14 @@ flowchart LR
 - `src/push/phones.ts`: Where the mobile app's phones take push notifications (SPEC.md "Push notifications"), in `identity/push-phones.json`; nothing is sent yet: the rules of a push token (`PUSH_TOKENS`), the store, and `counting`, the one reader that says which records count, for all that sends or shows.
   The platforms and what the page shows of a phone are in `src/web/shared-push.ts`.
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
-- `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
+- `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep, cve-lite) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
+  - `cve-lite.ts`: the scanner `cve-lite`: its own folder and environment, its output, and the findings it shares with osv-scanner.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
+  - `severity.ts`: the severities of findings and their order.
   - `stored-secrets.ts`: the scan's own check for values of the secret store.
 - `src/refs.ts`: `TicketRef` and `ChangeRef` and the provider-neutral helpers: refs are parsed, formatted, compared and turned into folder names and links only through these.
   It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host.
