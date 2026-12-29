@@ -78,6 +78,9 @@ export interface VerifyResult {
 
 type Outcome = Omit<VerifyCheck, "name">;
 
+/** What a check gives: only a passed `release` has the release it confirmed, which is no part of the result. */
+type Checked<T> = T & { readonly confirmed?: ConfirmedRelease };
+
 const pass = (detail: string): Outcome => ({ status: "pass", detail });
 const fail = (detail: string): Outcome => ({ status: "fail", detail });
 
@@ -86,18 +89,15 @@ export async function runVerify(deps: VerifyDeps): Promise<VerifyResult> {
   // Read before the checks, so that a lock file or a build that changes while they run does not pass for the one they were about.
   const lock = await lockDigest(deps.root);
   const build = await readBuildStamp(deps.root);
-  let confirmed: ConfirmedRelease | undefined;
-  const checks = [
-    await check("dependencies", () => checkDependencies(deps)),
-    await check("signatures", () => checkSignatures(deps)),
-    await check("release", () => checkRelease(deps, build, (release) => (confirmed = release))),
-    await check("build", () => checkBuild(deps, confirmed)),
-  ];
+  const dependencies = await check("dependencies", () => checkDependencies(deps));
+  const signatures = await check("signatures", () => checkSignatures(deps));
+  const { confirmed, ...release } = await check("release", () => checkRelease(deps, build));
+  const checks = [dependencies, signatures, release, await check("build", () => checkBuild(deps, confirmed))];
   return { at: new Date(deps.clock.now()).toISOString(), root: deps.root, ...(lock !== undefined ? { lock } : {}), ...(build !== undefined ? { build } : {}), checks };
 }
 
-async function check(name: VerifyCheck["name"], body: () => Promise<Outcome>): Promise<VerifyCheck> {
-  const outcome = await body().catch((error: unknown) => fail(`error: ${messageOf(error)}`));
+async function check(name: VerifyCheck["name"], body: () => Promise<Checked<Outcome>>): Promise<Checked<VerifyCheck>> {
+  const outcome: Checked<Outcome> = await body().catch((error: unknown) => fail(`error: ${messageOf(error)}`));
   return { name, ...outcome, detail: safeText(outcome.detail) };
 }
 
@@ -506,10 +506,10 @@ async function readVersion(root: string): Promise<{ readonly version: string } |
 
 /**
  * Whether the clone is the signed release its package.json names, and `build`
- * was made from it. It stops at the first step that does not hold, and calls
- * `confirm` only when it passes.
+ * was made from it. It stops at the first step that does not hold. Only a pass
+ * has the release, as `confirmed`.
  */
-async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined, confirm: (release: ConfirmedRelease) => void): Promise<Outcome> {
+async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Promise<Checked<Outcome>> {
   if ((await deps.channel()) === "branch") {
     return { status: "skip", detail: "this install follows its branch by choice (`updates.channel` is `branch`), where Klyro checks no signatures" };
   }
@@ -536,8 +536,8 @@ async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined, con
   if (build === undefined) return fail(`dist/ has no build stamp, so nothing says what it was built from; ${rebuild}`);
   if (build.commit !== commit) return fail(`dist/ was built from ${short(build.commit)}, not from ${tag} (${short(commit)}); ${rebuild}`);
   if (build.dirty) return fail(`dist/ was built with local changes; ${rebuild}`);
-  confirm({ tag, commit });
-  return pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`);
+  const passed = pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`);
+  return { ...passed, confirmed: { tag, commit } };
 }
 
 /** How many files are looked at together. One `git hash-object` gets them, so its command line stays within every system's limit. */
