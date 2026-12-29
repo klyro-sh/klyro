@@ -3,8 +3,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configSchema } from "../src/config.js";
-import { type ContextDeps, feedWatch } from "../src/context.js";
+import { type ContextDeps, createWebViews, feedWatch } from "../src/context.js";
 import { type MisuseEntry, misuseFile, type MisusePlace, MisuseRecorder, misuseSeen, readMisuses, RECORD_UNREADABLE, WORKER_SESSION } from "../src/egress/misuse.js";
+import type { Inbox } from "../src/decisions/inbox.js";
 import { SECRET_OWNER_ONLY } from "../src/owner-only.js";
 import { parseTicketRef } from "../src/refs.js";
 import { SessionService } from "../src/sessions/service.js";
@@ -12,7 +13,7 @@ import { DEFAULT_SWITCHES, type TrackEntry } from "../src/tracks/registry.js";
 import { portalActions } from "../src/web/actions.js";
 import { nowSchema } from "../src/web/schemas.js";
 import { WebViews } from "../src/web/views.js";
-import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { world } from "./secret-store-world.js";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -142,6 +143,13 @@ describe("the item of a misuse", () => {
       expect(JSON.stringify(now)).not.toContain("MARKER");
     }
     expect(RECORD_UNREADABLE).toContain("misuse.json");
+  });
+
+  it("is made from the record in the state folder by the views Klyro serves", async () => {
+    const paths = await tempPaths();
+    await put(paths.stateDir, recordOf(entry()));
+    const views = createWebViews({ env: {}, paths, run: fakeRunner(() => undefined).run, clock: new FakeClock() }, { store: { list: async () => [] } } as unknown as Inbox);
+    expect((await views.now()).needsYou.map((n) => n.id)).toContain(`misuse:${SESSION}`);
   });
 
   it("is read again when the record changes", () => {
