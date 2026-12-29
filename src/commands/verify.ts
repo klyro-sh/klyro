@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
+import { readUpdateChannel } from "../config.js";
 import type { ContextDeps } from "../context.js";
 import { CLONE_ROOT } from "../root.js";
 import { safeText } from "../text.js";
@@ -13,13 +14,15 @@ export function registerVerifyCommands(program: Command, deps: ContextDeps, io: 
     root: deps.root ?? CLONE_ROOT,
     stateDir: deps.paths.stateDir,
     clock: deps.clock ?? systemClock,
+    env: deps.env,
+    channel: async () => (await readUpdateChannel(deps.paths.configFile)).channel,
     fetchTarballs: packTarballs(verify.run ?? deps.run),
     ...verify,
   };
   const print = (text: string) => io.out(`${text}\n`);
   program
     .command("verify")
-    .description("Check this install: the dependencies match package-lock.json and their registry signatures verify; may download tarballs")
+    .description("Check this install: the dependencies match package-lock.json, their registry signatures verify, and the clone is a signed release; uses the network")
     .option("--json", "print as JSON")
     .action(async (options: { json?: boolean }) => {
       const result = await runVerify(checked);

@@ -1,17 +1,19 @@
 import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
 import { codexHomeDir } from "../paths.js";
-import type { StartedRole } from "../runtimes/choices.js";
-import type { DenyRule, McpAddress, SecurityPolicy } from "../runtimes/types.js";
+import type { SessionRole } from "../runtimes/choices.js";
+import type { DenyRule, McpAddress, SandboxPolicy, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
+import { AUTHOR_REFUSED } from "./author-commands.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
 
 /**
  * Klyro's session security policy, in its own words: deny rules for
- * credentials and Klyro's own secrets, and for workers an OS sandbox with a
- * network allowlist. Each runtime renders it in its own settings
- * (`AgentRuntime.security`; Claude Code's in src/runtimes/claude-code/settings.ts,
- * with what each of its keys does).
+ * credentials and Klyro's own secrets, and for a worker and a track author an
+ * OS sandbox with a network allowlist, an author's with no host in it. Each
+ * runtime renders it in its own settings (`AgentRuntime.security`; Claude
+ * Code's in src/runtimes/claude-code/settings.ts, with what each of its keys
+ * does).
  *
  * The guard hooks fail open: a hook that crashes or cannot start lets the
  * tool call run. The sandbox and the deny rules here do not depend on them.
@@ -256,6 +258,31 @@ export const WORKER_DENY: readonly string[] = [
 ];
 
 /**
+ * Command patterns a track author never runs: `gh`, the programs that print a
+ * stored sign-in, and every command of the CLI but those in AUTHOR_COMMANDS,
+ * by name, as `dist/bin.js` and behind `env`, with or without a variable. They
+ * are a seatbelt: another spelling, such as the path of `klyro`, `npx` or
+ * `sh -c`, gets past them. The sandbox still holds such a call, and
+ * klyro-sh/klyro#1020 has the guard and the commands themselves refuse it. The
+ * sandbox does not cover the macOS Keychain, so there the patterns on
+ * `git credential` and `security` are all that is in the way.
+ */
+export const AUTHOR_DENY: readonly string[] = [
+  "gh *",
+  "git credential*",
+  "git-credential-*",
+  "security *",
+  "secret-tool *",
+  ...AUTHOR_REFUSED.flatMap((name) => [`klyro ${name}*`, `*dist/bin.js ${name}*`, `env klyro ${name}*`, `env * klyro ${name}*`]),
+];
+
+/** What takes the tools away from a track author that run outside its sandbox and could send out what it reads. */
+const AUTHOR_REACH: readonly DenyRule[] = [
+  { kind: "reach", what: "web" },
+  { kind: "reach", what: "connectors" },
+];
+
+/**
  * Where Klyro's own MCP endpoint (src/web/mcp.ts) is: at `/mcp` on the
  * inbox page's local port, and at `/mcp` on its Tailscale name. Only the
  * config decides it, never the state of remote access or this machine's
@@ -280,16 +307,16 @@ export interface BaseSettingsInput {
 }
 
 export interface SessionSettingsInput extends BaseSettingsInput {
-  readonly role: StartedRole;
+  readonly role: SessionRole;
   readonly stateDir: string;
   readonly configDir: string;
-  /** Turn the OS sandbox on (workers). */
+  /** Turn the OS sandbox on (a worker, and always a track author). */
   readonly sandbox: boolean;
   /** With the sandbox on: the session refuses to start when it cannot run it. */
   readonly failIfUnavailable: boolean;
-  /** Hosts the owner added (`sessions.network.allow`). */
+  /** Hosts the owner added (`sessions.network.allow`); a track author gets none of them. */
   readonly allowDomains: readonly string[];
-  /** Folders the owner added (`sessions.sandbox.writable`). */
+  /** Folders the owner added (`sessions.sandbox.writable`); a track author gets none of them. */
   readonly writable: readonly string[];
   /** `stateDir` and `configDir` mapped to their real paths, where a symlink makes them differ. */
   readonly realPaths?: Readonly<Record<string, string>>;
@@ -297,8 +324,25 @@ export interface SessionSettingsInput extends BaseSettingsInput {
   readonly credentialFiles?: readonly string[];
 }
 
-/** The security policy of one session with its deny rules on. The order of `rules` is the order of the rendered rules. */
+/** What a role's sandbox opens. An author builds nothing and Klyro makes its checkouts, so it gets no folder, no host and no command outside, whatever the owner's settings add. */
+function sandboxOpens({ role, writable, allowDomains }: SessionSettingsInput): Pick<SandboxPolicy, "writable" | "allowedHosts" | "outsideCommands"> {
+  if (role === "track-author") return { writable: [], allowedHosts: [], outsideCommands: [] };
+  return {
+    writable: unique([...DEFAULT_WRITABLE, ...writable]),
+    allowedHosts: unique([...DEFAULT_ALLOWED_DOMAINS, ...allowDomains]),
+    outsideCommands: [...EXCLUDED_COMMANDS],
+  };
+}
+
+/**
+ * The security policy of one session with its deny rules on. The order of
+ * `rules` is the order of the rendered rules. Throws for a track author
+ * without a sandbox, or with one it may start without.
+ */
 export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy {
+  if (input.role === "track-author" && !(input.sandbox && input.failIfUnavailable)) {
+    throw new Error("A track-author session needs its OS sandbox, and must not start without it; Klyro built an inconsistent policy.");
+  }
   // Each Klyro path by the name it was given and, behind a symlink, by its real one: the sandbox matches real paths.
   const both = (dir: string) => unique([dir, input.realPaths?.[dir] ?? dir]).map(absolute);
   const states = both(input.stateDir);
@@ -335,6 +379,7 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     edit(`${absolute(input.stateDir)}/role-plugin/**`),
     ...(input.role === "worker" ? WORKER_DENY.map(command) : []),
     ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => edit(`${d}/repos/*/*/.git/${p}`))) : []),
+    ...(input.role === "track-author" ? [...AUTHOR_DENY.map(command), ...AUTHOR_REACH] : []),
   ];
   return {
     role: input.role,
@@ -342,14 +387,7 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     remoteControl: input.remoteControl,
     ownMcpAddresses: input.ownMcpAddresses,
     rules,
-    sandbox: input.sandbox
-      ? {
-          writable: unique([...DEFAULT_WRITABLE, ...input.writable]),
-          allowedHosts: unique([...DEFAULT_ALLOWED_DOMAINS, ...input.allowDomains]),
-          outsideCommands: [...EXCLUDED_COMMANDS],
-          failIfUnavailable: input.failIfUnavailable,
-        }
-      : null,
+    sandbox: input.sandbox ? { ...sandboxOpens(input), failIfUnavailable: input.failIfUnavailable } : null,
   };
 }
 

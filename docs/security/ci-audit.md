@@ -70,9 +70,10 @@ Added by [klyro-sh/klyro#1036](https://github.com/klyro-sh/klyro/issues/1036).
 
 - **Triggers:** `push` to `main` only: the job's `if` skips it on every pull request, and it runs only when another job of the run failed or was cancelled.
 - **Secrets:** `GITHUB_TOKEN` only, passed to its one step as `GH_TOKEN`.
-- **Job token:** `actions: read` (the run's own jobs), `contents: read` and `issues: write` (the issue it files). `test/workflows.test.ts` allows `issues: write` on this job alone. The checkout keeps no credentials (`persist-credentials: "false"`).
+- **Job token:** `actions: read` (the run's own jobs and their logs), `contents: read` and `issues: write` (the issue it files). `test/workflows.test.ts` allows `issues: write` on this job alone. The checkout keeps no credentials (`persist-credentials: "false"`).
 - **Ref checked out:** the pushed commit on `main`, no `ref`.
-- **Code that runs:** that commit's `./zuke reportMainFailure`, code already merged into `main`. The issue holds the job names, their results and links, never log text.
+- **Code that runs:** that commit's `./zuke reportMainFailure`, code already merged into `main`. The issue holds the job names, their results and links, and the names of the test files that failed.
+- **Logs:** it reads the log of each failed job of the run, which holds whatever a test or a dependency prints. The token goes to `api.github.com` alone: the redirect to the log's host is not followed by `fetch`, must be `https`, and is asked for without the token (`src/codehost/download.ts`, whose rules Klyro's own downloads share). Both requests of a job get 60 seconds together, and a log over 50 MB is dropped. From a log only a path gets into the issue that stands after `FAIL` at the start of a line and that `git ls-files` lists in the job's checkout as a test file (`src/quality/failed-tests.ts`), at most 10 for a job and then the number of the others. No other text of a log is printed or stored, also when a request fails.
 
 ## `scorecard.yml`: `analysis`
 

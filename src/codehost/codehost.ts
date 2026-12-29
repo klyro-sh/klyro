@@ -1,6 +1,7 @@
 import type { ConversationComment, ThreadComment } from "../comments.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { type ChangeRef, formatChangeRef, type ProviderId, type TicketRef } from "../refs.js";
+import type { DownloadLimits } from "./download.js";
 
 /**
  * The code host: where a ticket's changes live, are reviewed, checked and
@@ -457,27 +458,7 @@ export interface CiArtifact {
   readonly expired: boolean;
 }
 
-/**
- * An artifact's or a job log's bytes were not read. Its message says why in words Klyro
- * wrote: never the host's answer, nor the download's address, which carries a
- * signature.
- */
-export class ArtifactDownloadError extends Error {
-  /** Set when the host no longer has it, or never had: it answered HTTP 404 or 410. */
-  readonly gone?: true;
-
-  constructor(detail: string, { gone = false }: { readonly gone?: boolean } = {}) {
-    super(detail);
-    this.name = "ArtifactDownloadError";
-    if (gone) this.gone = true;
-  }
-}
-
-/** Where a download stops. */
-export interface DownloadLimits {
-  readonly maxBytes: number;
-  readonly signal: AbortSignal;
-}
+export { ArtifactDownloadError, type DownloadLimits } from "./download.js";
 
 /** A change that closes a ticket as a list of them gives it: everything but its checks, reviews and threads. */
 export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | "headSha" | "headRef" | "mergedAt" | "author" | "baseRef" | "defaultBranch">;

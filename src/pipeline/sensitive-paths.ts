@@ -65,6 +65,8 @@ export const KLYRO_EXTRAS: readonly string[] = [
   "src/release-text.ts",
   "src/plugin/**",
   "src/sessions/sandbox.ts",
+  // The commands a track author's deny rules are built from (klyro-sh/klyro#813).
+  "src/sessions/author-commands.ts",
   // The credential paths and Klyro's own secrets that every session is denied.
   "src/sessions/protected-paths.ts",
   // The session security policy's OS probe (klyro-sh/klyro#260).
