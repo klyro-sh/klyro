@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1798416000137,"sessionID":"ses_made_up","part":{"id":"prt_1","sessionID":"ses_made_up","messageID":"msg_1","type":"step-start"}}
+{"type":"error","timestamp":1798416000274,"sessionID":"ses_made_up","error":{"type":"provider.rate-limit","message":"Request req_made_up was refused","status":429}}

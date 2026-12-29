@@ -17,7 +17,7 @@ import { checklistProblem } from "../src/tickets/result-checklist.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { expectFast, FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { type LimitsFlag, withoutLimits } from "./lifted-limits.js";
 import { appendBudget, BUDGET_DIR, budgetFileName, GUARD_LOG } from "../src/github/budget.js";
 
@@ -2286,17 +2286,11 @@ describe("the guard on polling GitHub by hand", () => {
 
   it("runs both checks in linear time on long commands", () => {
     const loops = "do ;".repeat(25_000);
-    let start = performance.now();
-    expect(() => ghInLoopReason(loops, "worker")).not.toThrow();
-    expect(performance.now() - start).toBeLessThan(1000);
+    expectFast(() => ghInLoopReason(loops, "worker"));
     const flags = `gh pr checks 1 --watch ${"--interval ".repeat(10_000)}`;
-    start = performance.now();
-    expect(() => ghWatchReason(flags, "worker")).not.toThrow();
-    expect(performance.now() - start).toBeLessThan(1000);
+    expectFast(() => ghWatchReason(flags, "worker"));
     const keywords = `${"do ".repeat(30_000)}gh pr checks 1 --watch`;
-    start = performance.now();
-    expect(ghWatchReason(keywords, "worker")).toBe(ghPollReason("worker"));
-    expect(performance.now() - start).toBeLessThan(1000);
+    expectFast(() => expect(ghWatchReason(keywords, "worker")).toBe(ghPollReason("worker")));
   });
 
   it("is named in the playbooks and rules", async () => {
@@ -2702,9 +2696,7 @@ describe("the guard's length limits", () => {
     const largest = write(64_000 - write(0).length);
     expect(largest).toHaveLength(64_000);
     for (const role of ROLES) {
-      const started = performance.now();
-      expect(guardBash(largest, role), role).toBeUndefined();
-      expect(performance.now() - started, role).toBeLessThan(1000);
+      expectFast(() => expect(guardBash(largest, role), role).toBeUndefined(), role);
     }
     everyRole(write(64_001 - write(0).length), LENGTH_REASON);
   });
@@ -3218,6 +3210,14 @@ describe("rules for installed skills and model cost", () => {
     expect(flags).toContain("- calls a model on a timer, or polls through a model;");
     expect(flags).toContain("without a threshold, a cost report or a stop rule;");
   });
+
+  it("asks for the touched suites before a push, and leaves the full check to CI", async () => {
+    const agents = await readFile(join(pluginDir(), "..", "AGENTS.md"), "utf8");
+    const section = agents.split("\n## Pull requests\n")[1]?.split("\n## ")[0] ?? "";
+    expect(section).toContain("`./node_modules/.bin/vitest run <files>`");
+    expect(section).toContain("the full check runs in CI, on every pull request");
+    expect(section).toContain("Do not run `./zuke` without a target, `./zuke test` or `./zuke proof` by hand on the owner's machine.");
+  });
 });
 
 describe("sessions load the plugin", () => {
@@ -3274,6 +3274,8 @@ describe("the proof in the worker playbook", () => {
       "Nothing in the PR can waive it",
       "for hours while others are ahead",
       "how many are ahead: that is not a hang, so neither stop it nor start a second one",
+      "a run at the head that times out on a busy machine is started once more, so there are up to three runs",
+      "`Could not prove now:` (exit 75) means a run timed out on a busy machine, which is no fault of the change: change nothing for it, start `klyro prove` once more, and when that ends the same way, ask the manager with `klyro worker ask`",
     ]) {
       expect(worker, phrase).toContain(phrase);
     }

@@ -15,6 +15,7 @@ import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
+import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
@@ -301,6 +302,17 @@ export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): En
     configDir: deps.paths.configDir,
     passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
     clock: deps.clock ?? systemClock,
+  });
+}
+
+/** What the localhost page reads of the environments and changes in them. */
+export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, options: { machine?: StoreMachine; log?: (line: string) => void } = {}): EnvironmentsService {
+  return new EnvironmentsService({
+    store: environmentStore(deps),
+    secrets: secretStore(deps, options.machine),
+    passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
+    clock: deps.clock ?? systemClock,
+    log: options.log,
   });
 }
 

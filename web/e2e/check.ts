@@ -995,6 +995,8 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
 
 /** The ticket `board-open` opens, which an entry of fixtures.ts names. */
 const BOARD_TICKET = "klyro-sh/klyro#205";
+/** The end of the name of the one card on the Board with two short numbers. */
+const BOARD_NUMBERS = / Issue #204, PR #979$/;
 /** The blocks of /board: the five tracks of fixtures.ts and the triage's. */
 const BOARD_BLOCKS = 6;
 /** The name of a block of /board: a track's is the link in its heading, the triage's the heading itself, which leads nowhere. */
@@ -1043,7 +1045,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
 
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. From 768px on, before it opens, each track is a block (`trackBlocks`), the triage's pull requests are one more after them, the first is clear of the
+ * at each width; before it opens, one card's name ends in its two numbers (`BOARD_NUMBERS`). From 768px on, before it opens, each track is a block (`trackBlocks`), the triage's pull requests are one more after them, the first is clear of the
  * buttons of the head and of the jobs' strip (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
  * (`boardInside`), and the ticket starts at the height of the first block (`boardPanelTop`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
@@ -1062,6 +1064,8 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         if (!phone) found.push(...(await page.evaluate(trackBlocks, { tools, block: ".now-board", name: BOARD_BLOCK_NAME, count: BOARD_BLOCKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
         if (width >= 1280) found.push(...(await page.evaluate(boardColumns, tools)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
+        // Only a browser with the stylesheets says how the comma that is there for a screen reader reads.
+        if ((await page.getByRole("button", { name: BOARD_NUMBERS }).count()) !== 1) found.push({ selector: ".now-ticket-numbers", detail: `not one card has a name that ends as ${BOARD_NUMBERS}` });
         const panel = page.locator(".k-side-panel");
         try {
           await page.locator(`.now-ticket[title="${BOARD_TICKET}"]`).first().click({ timeout: STEP_MS });

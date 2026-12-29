@@ -76,6 +76,7 @@ import {
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
+  codeHostViewSchema,
   configSetBody,
   configSetResult,
   configViewSchema,
@@ -108,6 +109,7 @@ import {
   signedBody,
 } from "./schemas-admin.js";
 import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftViewSchema } from "./schemas-drafts.js";
+import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 
 /**
@@ -166,6 +168,9 @@ const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, o
 
 /** What Tailscale serves on the three routes of an OAuth client's authorization request. */
 const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.";
+
+/** What a body of an environment route that does not fit is refused with. */
+const NO_ENVIRONMENT_CHANGE = "the body is not a change of an environment; nothing was changed";
 
 /** What an answer that holds a draft's texts says of them. */
 const DRAFT_TEXTS =
@@ -309,6 +314,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     remote: "local-only",
   },
   { id: "getRuntimes", method: "GET", path: "/admin/runtimes", summary: "Every configured AI runtime: whether its program is found, its version, its sign-in and whether Klyro can use it, as `klyro runtime list` says", query: { refresh: "1 asks every program again, not an answer kept for up to 10 minutes" }, response: runtimesViewSchema, remote: "local-only" },
+  { id: "getCodeHost", method: "GET", path: "/admin/code-host", summary: "The sign-in to GitHub: where Klyro's token comes from, whether GitHub takes it and for which account, and whether sessions have one; never the token", response: codeHostViewSchema, remote: "local-only" },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
@@ -340,6 +346,38 @@ export const API_ROUTES: readonly ApiRoute[] = [
     remote: "local-always",
   },
   { id: "getRuntimeSignInTerminal", method: "GET", path: "/admin/runtime-sign-in/{run}/terminal", summary: "The terminal of one started sign-in as a WebSocket: what its program shows, and keys typed into it", response: "websocket", socket: signInSocket, remote: "local-always" },
+  // The environments (src/environments/service.ts): who may use a secret is decided on the Mac alone.
+  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
+  {
+    id: "postEnvironmentChallenge",
+    method: "POST",
+    path: "/environments/challenge",
+    summary: "Passkey options to sign one change that gives a worker more, the exact content signed, and what stands now; 409 when the environments are not as the page read them",
+    body: environmentChallengeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentChallengeSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentSign",
+    method: "POST",
+    path: "/environments/sign",
+    summary: "Make one change signed with the Mac's passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+    body: environmentSignBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentChange",
+    method: "POST",
+    path: "/environments/change",
+    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret from one, give a track none on purpose, or remove a binding",
+    body: environmentChangeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
+    remote: "local-always",
+  },
 ];
 
 /** The routes each page answers without a session while sign-in is on: signing in, and registering a passkey. */

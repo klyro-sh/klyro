@@ -16,7 +16,7 @@ import { plainScreen, styledText } from "../src/sessions/screen-redact.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
 import { EMPTY_SCREEN as CLAUDE_EMPTY } from "./fixtures/claude-code/screens-2.1.346.js";
 import * as codex from "./fixtures/codex/screens-0.180.0.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { expectFast, FakeClock, tempDir } from "./helpers.js";
 
 const { bold, box, dim, EMPTY_BOX, PLACEHOLDER, rows, sent, withBox } = codex;
 const UNREAD = "unread input";
@@ -421,17 +421,17 @@ it("reads a row of 100,000 characters in linear time", () => {
     return [row, `› 1. ${row}\n${row}\n  enter select`];
   });
   for (const screen of long) {
-    const started = performance.now();
-    reader.typedText(screen);
-    reader.menuOptions(screen);
-    reader.peek(screen);
-    reader.permissionPrompt(screen);
-    reader.usageLimit(screen);
-    reader.endedTurn?.(screen);
-    reader.messageProblem?.(screen);
-    reader.statusLine(screen);
-    reader.trust.read(screen, "/workspace/project", "/home/owner", "trust", "/workspace");
-    expect(performance.now() - started, JSON.stringify(screen.slice(0, 20))).toBeLessThan(1_000);
+    expectFast(() => {
+      reader.typedText(screen);
+      reader.menuOptions(screen);
+      reader.peek(screen);
+      reader.permissionPrompt(screen);
+      reader.usageLimit(screen);
+      reader.endedTurn?.(screen);
+      reader.messageProblem?.(screen);
+      reader.statusLine(screen);
+      reader.trust.read(screen, "/workspace/project", "/home/owner", "trust", "/workspace");
+    }, JSON.stringify(screen.slice(0, 20)));
   }
 });
 

@@ -5,11 +5,13 @@ import { isNotFound } from "./fsutil.js";
 import { countResult, groupHelperRuns, type HelperRunGroup, readHelperRuns } from "./helper-runs.js";
 import { parseTicketRef, ticketAtPath, ticketIdentity, ticketPathSegments } from "./refs.js";
 import { TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
-import type { TranscriptFile, TranscriptSource } from "./runtimes/types.js";
+import type { TranscriptFile, TranscriptSource, UsageLine } from "./runtimes/types.js";
 import { readSessionRuntimes, type SessionStart } from "./session-runtimes.js";
 import { safeText, tableText } from "./text.js";
 
 const DAY = 24 * 60 * 60_000;
+/** A request with a larger context than this counts as "Over 200k". */
+const LARGE_CONTEXT = 200_000;
 
 /** The roles' rows, always shown and in this order. */
 const ROLES = ["Manager", "Worker", "Triage"] as const;
@@ -31,12 +33,44 @@ export interface TokenCostRow {
   readonly before: Spend;
 }
 
+/** Tokens in units of their model's uncached input token, and the part of them that cached input makes. */
+export interface Weighted {
+  readonly total: number;
+  readonly cached: number;
+}
+
 /** What one row's requests on one runtime and model spent. */
 export interface RuntimeCostRow extends TokenCostRow {
   /** The runtime id, or `unknown`. */
   readonly runtime: string;
   /** The model id as the transcript source cleaned it, or `unknown`. */
   readonly model: string;
+  /** Undefined when the weights of any of its requests are not known. */
+  readonly weighted?: { readonly now: Weighted; readonly before: Weighted };
+}
+
+/** How large the context of a role's own requests was in one period, and how often its sessions compacted. */
+export interface ContextUse {
+  /** Those with a context above 0. */
+  readonly requests: number;
+  /** Their contexts' sum. */
+  readonly tokens: number;
+  /** Those with a context above 200,000 tokens. */
+  readonly over: number;
+  /** Undefined when a request ran on a runtime whose transcripts record no compactions. */
+  readonly compactions?: {
+    readonly count: number;
+    /** The median context when a session compacted. */
+    readonly before?: number;
+    /** The median context of the first request after a compaction. */
+    readonly after?: number;
+  };
+}
+
+export interface ContextRow {
+  readonly label: Role;
+  readonly now: ContextUse;
+  readonly before: ContextUse;
 }
 
 /** What workers spent between their PR's `pr-opened` and `merged` events. */
@@ -47,9 +81,16 @@ export interface WaitingSpend {
 
 export interface TokenCost {
   readonly rows: readonly TokenCostRow[];
+  /** One per role, from its sessions' own transcripts, without their helpers. */
+  readonly context: readonly ContextRow[];
   /** The same requests by row, runtime and model: the rows' order, then the most spent first. */
   readonly byRuntime: readonly RuntimeCostRow[];
+  /** What the sources that report compactions say about their spend, each once. */
+  readonly compactionNotes: readonly string[];
+  /** The price lists the weights are from, each once. */
+  readonly priceLists: readonly string[];
   readonly merged: number;
+  readonly mergedBefore: number;
   readonly waiting: { readonly now: WaitingSpend; readonly before: WaitingSpend };
   /** Tickets claimed or merged in the period with no worker transcript, as the events write them. */
   readonly unknown: readonly string[];
@@ -80,9 +121,20 @@ interface Request {
   readonly cachedInput: number;
   readonly output: number;
   readonly model?: string;
+  /** Undefined when its source knows no weights for its model. */
+  readonly weighted?: Weighted;
 }
 
-/** One transcript that counts: whose row it belongs to, and its requests. */
+/** One compaction, with the sizes of the context around it that are known. */
+interface Compaction {
+  readonly key: string;
+  readonly at: number;
+  readonly before?: number;
+  /** The context of the first request after it in the same transcript. */
+  after?: number;
+}
+
+/** One transcript that counts: whose row it belongs to, its requests and its compactions. */
 interface Source {
   readonly file: string;
   /** When its session's own transcript starts; the earlier session keeps a request two files hold. */
@@ -93,6 +145,9 @@ interface Source {
   /** The worker's ticket, lower case; a helper has the ticket of the worker that started it. */
   readonly ticket?: string;
   readonly requests: readonly Request[];
+  readonly compactions: readonly Compaction[];
+  /** Whether its transcripts record compactions at all. */
+  readonly reportsCompactions: boolean;
 }
 
 interface TicketSpan {
@@ -106,9 +161,10 @@ interface TicketSpan {
 
 /**
  * Sums what Klyro's sessions spent in the last `days` days and the `days`
- * before, from the transcripts of the roles' runtimes. Only numbers,
- * timestamps, request ids, the working folder, the model id and a helper's
- * type are taken from them. A role whose runtime has no transcript source is unknown.
+ * before, from the transcripts of the roles' runtimes. Only numbers (tokens,
+ * and the size of the context at a compaction), timestamps, request and
+ * compaction ids, the working folder, the model id and a helper's type are
+ * taken from them. A role whose runtime has no transcript source is unknown.
  */
 export async function readTokenCost(input: {
   readonly transcripts: TranscriptSources;
@@ -138,23 +194,40 @@ export async function readTokenCost(input: {
   }
 
   const rows = new Map<string, { now: Spend; before: Spend }>(ROLES.map((role) => [role, { now: ZERO, before: ZERO }]));
+  const contexts = new Map<string, Record<Period, ContextTally>>(ROLES.map((role) => [role, { now: new ContextTally(), before: new ContextTally() }]));
   const byRuntime = new Map<string, RuntimeCostRow>();
   const waitingTokens = new Map<string, number>();
   const seen = new Set<string>();
+  const periodOf = (at: number): Period | undefined => (inNow(at) ? "now" : inBefore(at) ? "before" : undefined);
   for (const source of reader.sources.sort((a, b) => a.sessionStart - b.sessionStart || (a.file < b.file ? -1 : 1))) {
     const span = source.ticket === undefined ? undefined : tickets.get(source.ticket);
+    // A helper's row has no context numbers.
+    const context = contexts.get(source.label);
+    for (const compaction of source.compactions) {
+      if (seen.has(compaction.key)) continue;
+      seen.add(compaction.key);
+      const period = periodOf(compaction.at);
+      if (period !== undefined) context?.[period].addCompaction(compaction);
+    }
     for (const request of source.requests) {
       if (seen.has(request.key)) continue;
       seen.add(request.key);
-      const period = inNow(request.at) ? "now" : inBefore(request.at) ? "before" : undefined;
+      const period = periodOf(request.at);
       if (period !== undefined) {
+        context?.[period].addRequest(request, source.reportsCompactions);
         const row = rows.get(source.label) ?? { now: ZERO, before: ZERO };
         rows.set(source.label, { ...row, [period]: add(row[period], { requests: 1, ...request }) });
         const { label, runtime } = source;
         const model = request.model ?? UNKNOWN;
         const key = JSON.stringify([label, runtime, model]);
-        const part = byRuntime.get(key) ?? { label, runtime, model, now: ZERO, before: ZERO };
-        byRuntime.set(key, { ...part, [period]: add(part[period], { requests: 1, ...request }) });
+        const part = byRuntime.get(key) ?? { label, runtime, model, now: ZERO, before: ZERO, weighted: { now: NO_WEIGHT, before: NO_WEIGHT } };
+        const { weighted, ...spend } = part;
+        byRuntime.set(key, {
+          ...spend,
+          [period]: add(part[period], { requests: 1, ...request }),
+          // One request without weights leaves the row's sum unknown, whatever the others weigh.
+          ...(weighted !== undefined && request.weighted !== undefined ? { weighted: { ...weighted, [period]: addWeighted(weighted[period], request.weighted) } } : {}),
+        });
       }
       if (source.ticket !== undefined && span?.opened !== undefined && span.merged !== undefined && request.at >= span.opened && request.at < span.merged) {
         waitingTokens.set(source.ticket, (waitingTokens.get(source.ticket) ?? 0) + total({ requests: 1, ...request }));
@@ -176,10 +249,14 @@ export async function readTokenCost(input: {
   const place = (row: RuntimeCostRow): number => position.get(row.label) ?? ordered.length;
   return {
     rows: ordered,
+    context: ROLES.map((role) => ({ label: role, now: contexts.get(role)?.now.use() ?? NO_CONTEXT, before: contexts.get(role)?.before.use() ?? NO_CONTEXT })),
     byRuntime: [...byRuntime.values()].sort(
       (a, b) => place(a) - place(b) || total(b.now) - total(a.now) || total(b.before) - total(a.before) || compareText(a.runtime, b.runtime) || compareText(a.model, b.model),
     ),
+    compactionNotes: [...new Set(sources.flatMap((source) => (source.reportsCompactions ? (source.compactionNote ?? []) : [])))],
+    priceLists: [...new Set(sources.flatMap((source) => source.tokenWeights?.priceList ?? []))],
     merged: [...tickets.values()].filter((t) => inNow(t.merged)).length,
+    mergedBefore: [...tickets.values()].filter((t) => inBefore(t.merged)).length,
     waiting: { now: waiting(inNow), before: waiting(inBefore) },
     unknown: missing(inNow),
     unknownBefore: missing(inBefore).length,
@@ -221,6 +298,7 @@ export function tokenCostLines(cost: TokenCost | TokenCostUnavailable): string[]
     ...(cost.unreadable > 0 ? ["", `${count(cost.unreadable, "transcript")} could not be read.`] : []),
     ...(cost.noUsage.length > 0 ? ["", `Spend unknown, runtime ${cost.noUsage.map(safeText).join(", ")} reports no token usage.`] : []),
     ...helperRunsLine(cost.helperRuns),
+    ...contextLines(cost),
     ...byRuntimeLines(cost),
   ];
 }
@@ -237,12 +315,49 @@ function helperRunsLine(groups: TokenCost["helperRuns"]): string[] {
   return line(groups.map(part).join(", "));
 }
 
-/** The report's second table; nothing when no request was summed, as when every role is unknown. */
+/** The columns of "Context and compaction" after the role. */
+const CONTEXT_COLUMNS: readonly (readonly [string, (use: ContextUse) => string])[] = [
+  ["Requests", (use) => short(use.requests)],
+  ["Context per request", (use) => (use.requests === 0 ? NOTHING : short(use.tokens / use.requests))],
+  ["Over 200k", (use) => share(use.over, use.requests)],
+  ["Compactions", ({ compactions }) => (compactions === undefined ? UNKNOWN : short(compactions.count))],
+  ["Requests per compaction", ({ requests, compactions }) => (compactions === undefined ? UNKNOWN : compactions.count === 0 ? NOTHING : String(Math.round(requests / compactions.count)))],
+  ["Before", ({ compactions }) => (compactions === undefined ? UNKNOWN : shortOrNothing(compactions.before))],
+  ["After", ({ compactions }) => (compactions === undefined ? UNKNOWN : shortOrNothing(compactions.after))],
+];
+
+/** How large the roles' contexts were, and what their compactions did to them. */
+function contextLines(cost: TokenCost): string[] {
+  const line = ({ label, now, before }: ContextRow): string => {
+    const known = !cost.unknownRoles.includes(label);
+    return `| ${[label, ...CONTEXT_COLUMNS.map(([, cell]) => (known ? withBefore(cell(now), cell(before)) : UNKNOWN))].join(" | ")} |`;
+  };
+  return [
+    "",
+    "Context and compaction (in brackets: the period before):",
+    "",
+    `| Role | ${CONTEXT_COLUMNS.map(([name]) => name).join(" | ")} |`,
+    `| --- |${" --- |".repeat(CONTEXT_COLUMNS.length)}`,
+    ...cost.context.map(line),
+    ...cost.compactionNotes.flatMap((note) => ["", note]),
+  ];
+}
+
+/** The report's last table; nothing when no request was summed, as when every role is unknown. */
 function byRuntimeLines(cost: TokenCost): string[] {
   if (cost.byRuntime.length === 0) return [];
-  const line = ({ label, runtime, model, now, before }: RuntimeCostRow): string =>
-    `| ${[label, tableText(runtime), model, short(now.requests), short(now.newInput), short(now.cachedInput), short(now.output), short(total(now)), short(total(before))].join(" | ")} |`;
-  const unknownLine = (role: Role): string => `| ${[role, tableText(cost.unknownRoleIds[role] ?? UNKNOWN), ...Array<string>(7).fill(UNKNOWN)].join(" | ")} |`;
+  const perTicket = (weighted: Weighted, merged: number): string => (merged === 0 ? NOTHING : short(weighted.total / merged));
+  const weightCells = (weighted: RuntimeCostRow["weighted"]): string[] =>
+    weighted === undefined
+      ? [UNKNOWN, UNKNOWN, UNKNOWN]
+      : [
+          withBefore(short(weighted.now.total), short(weighted.before.total)),
+          withBefore(share(weighted.now.cached, weighted.now.total), share(weighted.before.cached, weighted.before.total)),
+          withBefore(perTicket(weighted.now, cost.merged), perTicket(weighted.before, cost.mergedBefore)),
+        ];
+  const line = ({ label, runtime, model, now, before, weighted }: RuntimeCostRow): string =>
+    `| ${[label, tableText(runtime), model, short(now.requests), short(now.newInput), short(now.cachedInput), short(now.output), short(total(now)), ...weightCells(weighted), short(total(before))].join(" | ")} |`;
+  const unknownLine = (role: Role): string => `| ${[role, tableText(cost.unknownRoleIds[role] ?? UNKNOWN), ...Array<string>(10).fill(UNKNOWN)].join(" | ")} |`;
   const known = new Map<string, string[]>();
   for (const row of cost.byRuntime) {
     const lines = known.get(row.label) ?? [];
@@ -253,22 +368,84 @@ function byRuntimeLines(cost: TokenCost): string[] {
     "",
     "By runtime and model:",
     "",
-    "| Role | Runtime | Model | Requests | New input | Cached input | Output | Total | Total before |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Role | Runtime | Model | Requests | New input | Cached input | Output | Total | Weighted | Cached share | Weighted per merged ticket | Total before |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...cost.rows.flatMap(({ label }) => {
       const role = cost.unknownRoles.find((r) => r === label);
       return role !== undefined ? [unknownLine(role)] : (known.get(label) ?? []);
     }),
+    ...cost.priceLists.flatMap((list) => ["", `Weighted: in uncached input tokens of the same model, by the ratios of ${list}. Not a price.`]),
+    "",
+    `Merged tickets: ${cost.merged} (before: ${cost.mergedBefore}).`,
   ];
 }
 
 /** A runtime or model nothing names. */
 const UNKNOWN = "unknown";
+/** A cell with nothing to average or divide. */
+const NOTHING = "n/a";
+
+type Period = "now" | "before";
 
 const ZERO: Spend = { requests: 0, newInput: 0, cachedInput: 0, output: 0 };
 
+const NO_WEIGHT: Weighted = { total: 0, cached: 0 };
+const NO_CONTEXT: ContextUse = { requests: 0, tokens: 0, over: 0, compactions: { count: 0 } };
+
+/** Collects one role's `ContextUse` of one period. */
+class ContextTally {
+  private requests = 0;
+  private tokens = 0;
+  private over = 0;
+  private compactions = 0;
+  private readonly before: number[] = [];
+  private readonly after: number[] = [];
+  /** A request ran where compactions leave no record. */
+  private unrecorded = false;
+
+  addRequest(request: Request, reportsCompactions: boolean): void {
+    if (!reportsCompactions) this.unrecorded = true;
+    const context = contextOf(request);
+    if (context === 0) return;
+    this.requests += 1;
+    this.tokens += context;
+    if (context > LARGE_CONTEXT) this.over += 1;
+  }
+
+  addCompaction({ before, after }: Compaction): void {
+    this.compactions += 1;
+    if (before !== undefined) this.before.push(before);
+    if (after !== undefined) this.after.push(after);
+  }
+
+  use(): ContextUse {
+    const before = median(this.before);
+    const after = median(this.after);
+    const compactions = { count: this.compactions, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
+    return { requests: this.requests, tokens: this.tokens, over: this.over, ...(this.unrecorded ? {} : { compactions }) };
+  }
+}
+
+/** The mean of the two in the middle when there is an even number of them; undefined for none. */
+function median(values: readonly number[]): number | undefined {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length / 2;
+  const low = sorted[Math.ceil(middle) - 1];
+  const high = sorted[Math.floor(middle)];
+  return low === undefined || high === undefined ? undefined : (low + high) / 2;
+}
+
+/** Everything a request sent: uncached input, cache writes and cached input. */
+function contextOf(request: Request): number {
+  return request.newInput + request.cachedInput;
+}
+
 function add(a: Spend, b: Spend): Spend {
   return { requests: a.requests + b.requests, newInput: a.newInput + b.newInput, cachedInput: a.cachedInput + b.cachedInput, output: a.output + b.output };
+}
+
+function addWeighted(a: Weighted, b: Weighted): Weighted {
+  return { total: a.total + b.total, cached: a.cached + b.cached };
 }
 
 function total(spend: Spend): number {
@@ -283,6 +460,19 @@ function short(value: number): string {
   const n = Math.round(value);
   if (n >= 10_000_000) return `${Math.round(n / 1_000_000)}M`;
   return n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+function shortOrNothing(value: number | undefined): string {
+  return value === undefined ? NOTHING : short(value);
+}
+
+function share(part: number, whole: number): string {
+  return whole === 0 ? NOTHING : `${Math.round((part / whole) * 100)}%`;
+}
+
+/** A cell that also shows the period before. */
+function withBefore(now: string, before: string): string {
+  return `${now} (${before})`;
 }
 
 function count(n: number, noun: string): string {
@@ -369,11 +559,11 @@ class TranscriptReader {
     if (session === undefined || place === undefined || this.skip.has(place.role)) return;
     if (place.ticket !== undefined) this.tickets.add(place.ticket);
     const runtime = this.runtimeOf(source, session.cwd ?? "", session.firstAt);
-    const shared = { sessionStart: session.firstAt, runtime, ...(place.ticket !== undefined ? { ticket: place.ticket } : {}) };
-    if (ownIsNew) this.sources.push({ ...shared, file: own, label: place.role, requests: session.requests });
+    const shared = { sessionStart: session.firstAt, runtime, reportsCompactions: source.reportsCompactions === true, ...(place.ticket !== undefined ? { ticket: place.ticket } : {}) };
+    if (ownIsNew) this.sources.push({ ...shared, file: own, label: place.role, requests: session.requests, compactions: session.compactions });
     for (const file of helpers) {
       const helper = await this.parse(source, file);
-      if (helper !== undefined) this.sources.push({ ...shared, file, label: `helper: ${(await source.helperType(file)) ?? "unknown"}`, requests: helper.requests });
+      if (helper !== undefined) this.sources.push({ ...shared, file, label: `helper: ${(await source.helperType(file)) ?? "unknown"}`, requests: helper.requests, compactions: helper.compactions });
     }
   }
 
@@ -446,22 +636,60 @@ interface ParsedTranscript {
   readonly cwd?: string;
   readonly firstAt: number;
   readonly requests: readonly Request[];
+  readonly compactions: readonly Compaction[];
+}
+
+/** What a request's tokens weigh; undefined when `source` knows no weights for its model. */
+function weigh(source: TranscriptSource, model: string | undefined, usage: NonNullable<UsageLine["usage"]>): Weighted | undefined {
+  const weights = model === undefined ? undefined : source.tokenWeights?.of(model);
+  if (weights === undefined) return undefined;
+  const { cacheCreation1h = 0 } = usage;
+  const cached = usage.cacheRead * weights.cacheRead;
+  const written = (usage.cacheCreation - cacheCreation1h) * weights.cacheWrite5m + cacheCreation1h * weights.cacheWrite1h;
+  return { total: usage.input + written + cached + usage.output * weights.output, cached };
 }
 
 function parseTranscript(source: TranscriptSource, text: string): ParsedTranscript {
   let cwd: string | undefined;
   let firstAt = Number.POSITIVE_INFINITY;
   const requests: Request[] = [];
+  const compactions: Compaction[] = [];
+  /** The compactions no request has followed yet. */
+  let open: Compaction[] = [];
+  const keys = new Set<string>();
   for (const line of source.usageLines(text)) {
     const at = line.at;
     if (at === undefined) continue;
     firstAt = Math.min(firstAt, at);
     if (cwd === undefined && line.cwd !== undefined) cwd = line.cwd;
+    if (line.compaction !== undefined) {
+      const { id, before } = line.compaction;
+      const compaction: Compaction = { key: `compaction ${id}`, at, ...(before !== undefined ? { before } : {}) };
+      compactions.push(compaction);
+      open.push(compaction);
+      continue;
+    }
     const usage = line.usage;
     if (usage === undefined) continue;
     const key = line.requestId !== undefined ? `request ${line.requestId}` : line.messageId !== undefined ? `message ${line.messageId}` : undefined;
     if (key === undefined) continue;
-    requests.push({ key, at, newInput: usage.input + usage.cacheCreation, cachedInput: usage.cacheRead, output: usage.output, ...(line.model !== undefined ? { model: line.model } : {}) });
+    const weighted = weigh(source, line.model, usage);
+    const request: Request = {
+      key,
+      at,
+      newInput: usage.input + usage.cacheCreation,
+      cachedInput: usage.cacheRead,
+      output: usage.output,
+      ...(line.model !== undefined ? { model: line.model } : {}),
+      ...(weighted !== undefined ? { weighted } : {}),
+    };
+    requests.push(request);
+    // A line of a request from before the compaction, written again after it, does not show the new context.
+    if (contextOf(request) > 0 && !keys.has(key)) {
+      for (const compaction of open) compaction.after = contextOf(request);
+      open = [];
+    }
+    keys.add(key);
   }
-  return { firstAt, requests, ...(cwd !== undefined ? { cwd } : {}) };
+  return { firstAt, requests, compactions, ...(cwd !== undefined ? { cwd } : {}) };
 }

@@ -43,6 +43,7 @@ import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
+import { type EnvironmentsService, ReadAfterChangeError } from "../environments/service.js";
 import { type Recording, recorded } from "./activity.js";
 import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
@@ -82,6 +83,7 @@ import type {
   runtimeSignInBody,
   signedBody,
 } from "./schemas-admin.js";
+import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
@@ -135,6 +137,8 @@ export interface InboxServerDeps {
   readonly admin?: AdminService;
   /** The drafts of tracks; absent, their routes answer 404. */
   readonly drafts?: DraftsService;
+  /** The environments; absent, their routes answer 404. */
+  readonly environments?: EnvironmentsService;
   /** Sign-in devices and sessions. */
   readonly identity: IdentityStore;
   /** Takes the codes `klyro identity code` makes. */
@@ -397,6 +401,8 @@ export function errorAnswer(error: unknown): { readonly status: number; readonly
   if (error instanceof SignatureError) return { status: 403, message: error.message };
   if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };
   if (error instanceof InvalidRequest) return { status: 400, message: error.message };
+  // No refusal: the change was made, and the environments' service has logged why they cannot be read.
+  if (error instanceof ReadAfterChangeError) return { status: 500, message: error.message };
   if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof ChangeRefError || error instanceof RoleError) {
     return { status: 400, message: error.message.replace(/^[^:]*config: /, "") };
   }
@@ -718,9 +724,32 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       }
       return { registered: true };
     },
+    ...environmentHandlers(deps, none),
     ...adminHandlers(deps, mode),
   };
   return handlers;
+}
+
+/**
+ * The environment routes, which only the localhost page serves, with that
+ * page's own signer. The service refuses to sign while no passkey is
+ * registered. When the environments cannot be read after a change, the service
+ * has logged the reason (`ReadAfterChangeError`) and the server only answers.
+ */
+function environmentHandlers({ environments, signer }: Handling, none: RouteHandler): Handlers {
+  if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
+  return {
+    getEnvironments: async () => environments.view(),
+    postEnvironmentChallenge: async ({ body }) => {
+      const { change, version } = body as z.infer<typeof environmentChallengeBody>;
+      return environments.challenge(change, version, signer);
+    },
+    postEnvironmentSign: async ({ body }) => {
+      const { content, assertion } = body as z.infer<typeof environmentSignBody>;
+      return environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer);
+    },
+    postEnvironmentChange: async ({ body }) => environments.change((body as z.infer<typeof environmentChangeBody>).change),
+  };
 }
 
 /** The handlers of the localhost-only action routes, each calling the same service its `klyro` command does. Only approving a merge is `signed`. */
@@ -1103,6 +1132,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return admin.rule({ repo, id, text, at }, assertion, mode.rulings);
     },
     getRuntimes: async ({ query }) => admin.runtimes(query.get("refresh") === "1"),
+    getCodeHost: async () => admin.codeHost(),
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {
       const { key, value, assertion } = body as z.infer<typeof configSetBody>;
