@@ -213,6 +213,12 @@ function holdsInOrder(argv: readonly string[], part: readonly string[]): boolean
   return next === part.length;
 }
 
+/** Only a track author's policy has these, which a runtime need not run: it renders each, or refuses the policy with the rule's kind named. */
+const REACH: readonly DenyRule[] = [
+  { kind: "reach", what: "web" },
+  { kind: "reach", what: "connectors" },
+];
+
 const NOT_DENIED: DenyRule = { kind: "read", path: "/klyro-not-denied" };
 
 function policyFor(role: SecurityPolicy["role"], sandbox: boolean, failIfUnavailable: boolean): SecurityPolicy {
@@ -450,6 +456,18 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
         expect(denied, "rules denied by a policy without rules").toEqual([]);
       }
       expect(() => runtime.security.render({ ...sandboxed, rules: null }), "a sandbox without deny rules").toThrow();
+      const reaching: SecurityPolicy = { ...sandboxed, rules: [...(sandboxed.rules ?? []), ...REACH] };
+      let reached: Record<string, unknown> | undefined;
+      try {
+        reached = runtime.security.render(reaching);
+      } catch (error) {
+        expect((error as Error).message, "why it refuses a reach rule").toContain("reach");
+      }
+      if (reached !== undefined) {
+        const settings = reached;
+        expect(REACH.filter((rule) => !security.denies(settings, rule)), "reach rules the settings do not hold").toEqual([]);
+        expect(REACH.filter((rule) => security.denies(runtime.security.render(sandboxed), rule)), "reach rules of a policy without them").toEqual([]);
+      }
       const throughProxy = () => runtime.security.render({ ...sandboxed, sandbox: { ...(sandboxed.sandbox ?? expect.fail("no sandbox")), egressPort: 26_123 } });
       if (runtime.security.egressProxy === true) expect(JSON.stringify(throughProxy()), "the egress proxy's port").toContain("26123");
       else expect(throughProxy, "an egress proxy the runtime cannot use").toThrow();

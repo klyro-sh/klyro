@@ -38,7 +38,7 @@ import { releaseSentence } from "./release-text.js";
 import { firstBlock, isClone, type StopCode, surveyClone } from "./update-survey.js";
 import { CLONE_ROOT } from "./root.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
-import { lockDigest, readLastVerify } from "./verify.js";
+import { type LastVerify, lockDigest, readLastVerify } from "./verify.js";
 import { AUTO_SKIP_THRESHOLD, type UpdateChannel } from "./web/shared.js";
 import { newestSkipCounted, readAutoState } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
@@ -429,24 +429,39 @@ const VERIFY_FIX: CheckFix = { kind: "command", command: "klyro verify", why: "c
 /**
  * The last `klyro verify` (SPEC "Verifying an install"), as verify.json holds
  * it. It never starts a run. The detail goes over Tailscale with GET /now, so
- * it takes only the date and the names of the failed checks from the file.
+ * it takes only the date, the names of the failed checks and whether the
+ * release was checked from the file.
  */
 async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const last = await readLastVerify(deps.paths.stateDir);
-  if (last === "none") return { status: "ok", detail: "never run; `klyro verify` checks the installed packages" };
+  if (last === "none") return { status: "ok", detail: "never run; `klyro verify` checks this install" };
   if (last === "unreadable") return { status: "warn", detail: "the last result cannot be read", fixes: [VERIFY_FIX] };
   const root = deps.root ?? CLONE_ROOT;
   if (last.root !== root) return { status: "ok", detail: "the last run checked another clone; `klyro verify` checks this one" };
   const failed = last.checks.filter((check) => check.status === "fail").map((check) => check.name);
-  const outcome = failed.length > 0 ? `the run at ${last.at} failed: ${failed.join(", ")}` : `the run at ${last.at} passed`;
-  const lock = await lockDigest(root);
-  if (last.lock === undefined || lock === undefined || last.lock !== lock) {
-    const known = last.lock !== undefined && lock !== undefined;
-    const why = known ? "the dependencies changed since" : "it is not known whether that still fits what is installed";
+  const release = last.checks.find((check) => check.name === "release");
+  const passed = `the run at ${last.at} passed${release?.status === "skip" ? ", without checking the release" : ""}`;
+  const outcome = failed.length > 0 ? `the run at ${last.at} failed: ${failed.join(", ")}` : passed;
+  const why = await whyUnfit(last, root);
+  if (why !== undefined) {
     const detail = `${outcome}, but ${why}; \`klyro verify\` checks again`;
     return failed.length > 0 ? { status: "warn", detail, fixes: [VERIFY_FIX] } : { status: "ok", detail };
   }
-  return failed.length > 0 ? { status: "fail", detail: outcome, fixes: [VERIFY_FIX] } : { status: "ok", detail: outcome };
+  if (failed.length === 0) return { status: "ok", detail: outcome };
+  // Past the newest release is a normal state (README, "Follow signed releases").
+  if (failed.length === 1 && release?.status === "fail" && release.reason === "not-at-release") {
+    return { status: "warn", detail: `${outcome}; the checkout is not at a release, and the next signed one brings it back`, fixes: [VERIFY_FIX] };
+  }
+  return { status: "fail", detail: outcome, fixes: [VERIFY_FIX] };
+}
+
+/** Why the last run's result may not be about what is installed now, or undefined when it is. */
+async function whyUnfit(last: LastVerify, root: string): Promise<string | undefined> {
+  const [lock, build] = await Promise.all([lockDigest(root), readBuildStamp(root)]);
+  if (last.lock !== undefined && lock !== undefined && last.lock !== lock) return "the dependencies changed since";
+  if (last.build !== undefined && build !== undefined && (last.build.commit !== build.commit || last.build.dirty !== build.dirty)) return "Klyro's build changed since";
+  const known = last.lock !== undefined && lock !== undefined && last.build !== undefined && build !== undefined;
+  return known ? undefined : "it is not known whether that still fits what is installed";
 }
 
 /** Warns when the newest daily snapshot is over 2 days old, or none exists on an install older than that. */

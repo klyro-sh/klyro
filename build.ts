@@ -671,11 +671,84 @@ const MACOS_CHECK = "Full check (macos-latest)";
 
 /** The fields of GitHub's "list jobs for a workflow run attempt" the report reads. */
 const runJobsSchema = z.object({
-  jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
+  jobs: z.array(z.object({ id: z.number().int().positive(), name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
 });
 
 /** What the issue says about a job, by its conclusion. */
 const FAILURE_WORDS: Record<string, string> = { failure: "failed", timed_out: "timed out" };
+
+/** The most of a job's log the report reads, and the time both requests for it get together. */
+const JOB_LOG_LIMITS = { bytes: 50 * 1024 * 1024, ms: 60_000 };
+
+/**
+ * Reads a job's log and gives `take` its whole lines, piece by piece, so that
+ * the logs of several jobs are not all in memory whole. GitHub answers with a
+ * redirect to another host: src/codehost/download.ts holds the rules for it,
+ * such as that the second request goes without the token. `gh api` refuses a
+ * text with colour codes, and `gh run view` has no log of a run that goes on.
+ */
+async function readJobLog(repo: string, id: number, token: string, take: (lines: string) => void): Promise<void> {
+  const { downloadFrom, redirectAddress } = (await import("./src/codehost/download" + ".ts")) as typeof import("./src/codehost/download.js");
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), JOB_LOG_LIMITS.ms);
+  try {
+    const answer = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
+      redirect: "manual",
+      signal: limit.signal,
+      headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}` },
+    });
+    await answer.body?.cancel();
+    const address = redirectAddress("GitHub's API", answer.status, answer.headers.get("location"));
+    const decoder = new TextDecoder();
+    let rest = "";
+    await downloadFrom(fetch, address, { maxBytes: JOB_LOG_LIMITS.bytes, signal: limit.signal }, (piece) => {
+      const text = decoder.decode(piece, { stream: true });
+      const end = text.lastIndexOf("\n") + 1;
+      if (end > 0) {
+        take(rest + text.slice(0, end));
+        rest = "";
+      }
+      rest += text.slice(end);
+    });
+    take(rest + decoder.decode());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The lines under each job that name its failed test files; none for a job
+ * whose log cannot be read or names none. The logs are read at the same time,
+ * so that slow ones do not use up the job's own time limit. What a log or an
+ * error says is never printed.
+ */
+async function failedFileLines(repo: string, token: string | undefined, jobs: ReadonlyArray<{ id: number; name: string }>): Promise<string[][]> {
+  const { failedTestFiles, MAX_FAILED_FILES, MAX_MORE_FILES } = (await import("./src/quality/failed-tests" + ".ts")) as typeof import("./src/quality/failed-tests.js");
+  const none = (why: string): string[][] => {
+    console.warn(`The logs of the failed jobs could not be read: ${why}.`);
+    return jobs.map(() => []);
+  };
+  if (token === undefined || token === "") return none("GH_TOKEN is not set");
+  const listed = await GitTasks.lsFileNames((s) => s.paths("test", "web/src").quiet()).catch(() => undefined);
+  if (listed === undefined) return none("git ls-files failed");
+  const known = new Set(listed);
+  return Promise.all(
+    jobs.map(async ({ id, name }) => {
+      try {
+        const found = new Set<string>();
+        await readJobLog(repo, id, token, (lines) => {
+          for (const file of failedTestFiles(lines, known)) found.add(file);
+        });
+        const files = [...found].sort();
+        const more = Math.min(files.length - MAX_FAILED_FILES, MAX_MORE_FILES);
+        return [...files.slice(0, MAX_FAILED_FILES).map((file) => `  - \`${file}\``), ...(more > 0 ? [`  - and ${more} more`] : [])];
+      } catch {
+        console.warn(`The log of the job "${name}" could not be read.`);
+        return [];
+      }
+    }),
+  );
+}
 
 /**
  * The `reportMainFailure` target's body: reads the jobs of the CI run it is
@@ -684,7 +757,9 @@ const FAILURE_WORDS: Record<string, string> = { failure: "failed", timed_out: "t
  * session (src/pipeline/main-failure.ts). A job cancelled after it got a runner
  * most likely timed out, so it counts as failed. One cancelled without a runner
  * tested nothing and does not count: GitHub is short of macOS runners, and no
- * change to Klyro fixes that.
+ * change to Klyro fixes that. Under each job stand the test files its log says
+ * failed, only by names git lists in this checkout: src/tracks/failure-report.ts
+ * checks the same form.
  * Exported so test/main-failure.test.ts can run it.
  */
 export async function reportMainFailure(env: (name: string) => string | undefined = (name) => EnvTasks.get(name)): Promise<void> {
@@ -705,10 +780,14 @@ export async function reportMainFailure(env: (name: string) => string | undefine
     console.log("No job failed: nothing to report. A job cancelled for want of a runner does not count.");
     return;
   }
+  const files = await failedFileLines(repo, env("GH_TOKEN"), failed);
   const facts = [
     `CI failed on \`main\` at ${sha}.`,
     "",
-    ...failed.map((job) => `- [${job.name}](${job.html_url}): ${FAILURE_WORDS[job.conclusion ?? ""] ?? "cancelled while it ran, most likely a timeout"}`),
+    ...failed.flatMap((job, i) => [
+      `- [${job.name}](${job.html_url}): ${FAILURE_WORDS[job.conclusion ?? ""] ?? "cancelled while it ran, most likely a timeout"}`,
+      ...(files[i] ?? []),
+    ]),
     "",
     `Run: https://github.com/${repo}/actions/runs/${runId}/attempts/${attempt}`,
   ].join("\n");

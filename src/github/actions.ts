@@ -1,4 +1,5 @@
-import { ArtifactDownloadError, type CiArtifact, type CiJob, type CiJobRead, type CiRunSource, type DownloadLimits, type HeadRun } from "../codehost/codehost.js";
+import type { CiArtifact, CiJob, CiJobRead, CiRunSource, HeadRun } from "../codehost/codehost.js";
+import { ArtifactDownloadError, badAnswer, type DownloadLimits, downloadFrom, networkCode, redirectAddress } from "../codehost/download.js";
 import { type ChangeRef, changeRepo, type TicketRef, ticketRepo } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { parseRepo } from "./refs.js";
@@ -165,17 +166,6 @@ export async function runArtifacts(client: GitHubClient, at: TicketRef, runId: n
   return artifacts.filter((a) => a.name === name).map((a) => ({ id: a.id, name: a.name, bytes: a.size_in_bytes, expired: a.expired }));
 }
 
-/** What an answer that is not the wanted one says: only its status, never its body. */
-function badAnswer(who: string, status: number): ArtifactDownloadError {
-  return new ArtifactDownloadError(status === 410 ? "it has expired (HTTP 410)" : `${who} answered HTTP ${status}`, { gone: status === 404 || status === 410 });
-}
-
-/** The code of a network error, such as ` (ECONNRESET)`; its message may hold the address, so it is left out. */
-function networkCode(error: unknown): string {
-  const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
-  return typeof code === "string" && /^[A-Z_]{1,40}$/.test(code) ? ` (${code})` : "";
-}
-
 /** How a download is asked for: its redirect is not followed, and the body is left unread, as only the Location header counts and an answer that is no redirect may be large. */
 const unfollowed = (signal: AbortSignal) => ({ redirect: "manual" as const, parseSuccessResponseBody: false, retries: 0, signal });
 
@@ -194,58 +184,14 @@ async function archiveAddress(ask: () => Promise<{ readonly status: number; read
     if (failed === undefined || cause !== undefined) throw new ArtifactDownloadError(`the request to GitHub's API failed${networkCode(cause)}`);
     throw badAnswer("GitHub's API", failed);
   }
-  if (status < 300 || status > 399) throw badAnswer("GitHub's API", status);
-  if (location === undefined) throw new ArtifactDownloadError(`GitHub's API answered HTTP ${status} without a download address`);
-  let address: URL;
-  try {
-    address = new URL(location);
-  } catch {
-    throw new ArtifactDownloadError("GitHub's API gave a download address Klyro cannot read");
-  }
-  if (address.protocol !== "https:") throw new ArtifactDownloadError("GitHub's API gave a download address that is not https");
-  return address;
+  return redirectAddress("GitHub's API", status, location);
 }
 
-/** The body's bytes, in the pieces they came in; stops reading, and drops the connection, once there are more than `maxBytes`. */
-async function readUpTo(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<readonly Uint8Array[]> {
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for (;;) {
-    let next: Awaited<ReturnType<typeof reader.read>>;
-    try {
-      next = await reader.read();
-    } catch (error) {
-      throw new ArtifactDownloadError(`the download broke off${networkCode(error)}`);
-    }
-    if (next.done) return chunks;
-    length += next.value.byteLength;
-    if (length > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new ArtifactDownloadError(`the download is larger than ${maxBytes} bytes`);
-    }
-    chunks.push(next.value);
-  }
-}
-
-/**
- * What GitHub's API redirects to on another host. That address is read with
- * `plainFetch`, never the client, so the owner's token goes only to the API,
- * and no second redirect is followed.
- */
-async function downloadFrom(plainFetch: typeof fetch, address: URL, { maxBytes, signal }: DownloadLimits): Promise<readonly Uint8Array[]> {
-  let response: Response;
-  try {
-    response = await plainFetch(address, { redirect: "manual", signal });
-  } catch (error) {
-    throw new ArtifactDownloadError(`the download did not start${networkCode(error)}`);
-  }
-  if (response.status !== 200) {
-    await response.body?.cancel().catch(() => undefined);
-    throw badAnswer("the download address", response.status);
-  }
-  if (response.body === null) throw new ArtifactDownloadError("the download was empty");
-  return readUpTo(response.body, maxBytes);
+/** The bytes at the address of a redirect, in the pieces they came in. */
+async function piecesFrom(plainFetch: typeof fetch, address: URL, limits: DownloadLimits): Promise<readonly Uint8Array[]> {
+  const pieces: Uint8Array[] = [];
+  await downloadFrom(plainFetch, address, limits, (piece) => pieces.push(piece));
+  return pieces;
 }
 
 /** An artifact's zip as GitHub serves it. */
@@ -258,7 +204,7 @@ export async function downloadArtifact(client: GitHubClient, plainFetch: typeof 
       request: unfollowed(limits.signal),
     }),
   );
-  return downloadFrom(plainFetch, address, limits);
+  return piecesFrom(plainFetch, address, limits);
 }
 
 /** A job's log as GitHub serves it: plain text, each line behind its time. */
@@ -266,5 +212,5 @@ export async function downloadJobLog(client: GitHubClient, plainFetch: typeof fe
   const address = await archiveAddress(() =>
     client.request("GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs", { ...repoParams(change), job_id: jobId, request: unfollowed(limits.signal) }),
   );
-  return downloadFrom(plainFetch, address, limits);
+  return piecesFrom(plainFetch, address, limits);
 }

@@ -23,6 +23,7 @@ import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { ClerkStateStore, emptyState, type StallFix } from "../src/pipeline/state.js";
 import { reportsDir } from "../src/scorecard.js";
+import { LinearConnection } from "../src/linear/connect.js";
 import { LinearKey } from "../src/linear/key.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import { SettingsService } from "../src/settings.js";
@@ -177,6 +178,8 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     identity: new IdentityStore(stateDir, clock),
     enrollment,
     linearKey: new LinearKey({ paths: { configDir: dir, configFile }, tracks: async () => [], settings }),
+    linearConnection: new LinearConnection({ paths: { configDir: dir, configFile }, run: probeRun, tracks: async () => [], settings }),
+    linearTracks: async () => [],
     passkeys,
     cache,
     memory: new MemoryStore({ stateDir, clock }),
@@ -218,7 +221,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postRuntimeSignIn", "getRuntimeSignInTerminal"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postRuntimeSignIn", "getRuntimeSignInTerminal"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -2030,9 +2033,12 @@ it("shows a failed klyro verify of its own clone on Health and under what needs 
   const root = await tempDir();
   const lock = "{}\n";
   await writeFile(join(root, "package-lock.json"), lock);
+  const build = { commit: "a".repeat(40), dirty: false };
+  await mkdir(join(root, "dist"));
+  await writeFile(join(root, "dist", "build.json"), JSON.stringify(build));
   await mkdir(paths.stateDir, { recursive: true });
   const checks = [{ name: "dependencies", status: "fail", detail: "x" }, { name: "signatures", status: "pass", detail: "x" }];
-  await writeFile(join(paths.stateDir, "verify.json"), JSON.stringify({ at: "2026-12-26T09:30:00.000Z", root, lock: createHash("sha512").update(lock).digest("hex"), checks }));
+  await writeFile(join(paths.stateDir, "verify.json"), JSON.stringify({ at: "2026-12-26T09:30:00.000Z", root, lock: createHash("sha512").update(lock).digest("hex"), build, checks }));
   const clock = new FakeClock();
   const { run, calls } = fakeRunner(() => undefined);
   const deps: ContextDeps = { env: {}, paths, run, root, clock, localFetch: async () => Promise.reject(new Error("off")) };

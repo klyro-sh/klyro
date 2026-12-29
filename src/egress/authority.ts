@@ -25,7 +25,7 @@ import { hostKey } from "./allowlist.js";
  * the egress proxy to end TLS for the hosts that have a secret. Its private
  * key cannot be exported, stays in this process's memory, and nothing here
  * gives it out. So it is neither stored nor rotated: a process that needs a
- * new authority makes one. Nothing uses it yet.
+ * new authority makes one. No session has one yet.
  */
 
 const HOUR = 60 * 60_000;

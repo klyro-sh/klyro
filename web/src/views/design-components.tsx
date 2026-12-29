@@ -34,6 +34,7 @@ import {
   useChosen,
   useToast,
 } from "../components";
+import { SelectList } from "../components/select";
 
 /**
  * One state of a component on /design. `force` wraps the example in .k-demo-hover
@@ -53,6 +54,23 @@ const THEMES = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ] as const;
+
+const LONG_OPTIONS = [
+  { value: "long", label: `The track of ${LONG_REF}` },
+  { value: "short", label: "Another track" },
+];
+
+function LongSelectDemo() {
+  const [value, setValue] = useState("long");
+  return <Select label="Track (long label)" options={LONG_OPTIONS} value={value} onChange={setValue} />;
+}
+
+const OPEN_OPTIONS = [
+  { value: "low", label: "Low" },
+  { value: "high", label: "High" },
+  { value: "long", label: LONG_REF },
+  { value: "none", label: "No priority", disabled: true },
+];
 
 function SelectDemo({ state, disabled, error }: { state: string; disabled?: boolean; error?: string }) {
   const [value, setValue] = useState("system");
@@ -272,6 +290,8 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     { state: "focus", force: "focus", Example: () => <SelectDemo state="focus" /> },
     { state: "disabled", Example: () => <SelectDemo state="disabled" disabled /> },
     { state: "error", Example: () => <SelectDemo state="error" error="Pick a theme." /> },
+    { state: "long label", Example: () => <LongSelectDemo /> },
+    { state: "open", Example: () => <SelectList inPage id="design-select-open" aria-label="Priority (open)" options={OPEN_OPTIONS} value="low" active="high" /> },
   ],
   NumberField: [
     { state: "default", Example: () => <NumberDemo label="Workers (default)" initial="3" /> },

@@ -1,19 +1,29 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, readlink, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { Runner, RunResult } from "./exec.js";
 import { isNotFound, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsutil.js";
+import { checkReleaseTag } from "./release.js";
+import { commandsFor, failed, quoted, type ReleaseDeps } from "./release-git.js";
 import { withRunFolder } from "./run-folder.js";
 import { LINE_END, safeText } from "./text.js";
+import { type BuildStamp, readBuildStamp, short } from "./update.js";
+import { isClone } from "./update-survey.js";
+import type { UpdateChannel } from "./web/shared.js";
 
 /**
  * The checks behind `klyro verify`: the installed dependencies are the ones
- * package-lock.json names, and npm's registry signatures verify. The lock's
- * sha512 integrity is the anchor: an installed package is compared with a
- * tarball only when that tarball's bytes hash to it. Nothing in the clone is
- * written, and nothing installed is trusted.
+ * package-lock.json names, npm's registry signatures verify, and the clone is
+ * a signed release. The lock's sha512 integrity is the anchor of the first: an
+ * installed package is compared with a tarball only when that tarball's bytes
+ * hash to it. The release's is the signers file of the remote's `main`: the
+ * checkout is at a tag signed by a key it lists, its files are the ones of that
+ * commit, and dist/ says it was built from it. What dist/ holds is not
+ * compared. Nothing installed is trusted, and no file of the checkout, branch,
+ * tag or index is written: the release check leaves in the clone's .git the
+ * objects it fetched, FETCH_HEAD and the two refs of `checkReleaseTag`.
  */
 
 const REGISTRY = "https://registry.npmjs.org/";
@@ -29,15 +39,22 @@ export interface VerifyDeps {
   readonly root: string;
   readonly stateDir: string;
   readonly clock: Clock;
+  /** The environment of the release check's commands. */
+  readonly env: NodeJS.ProcessEnv;
+  /** What an update of this install follows; asked once per run. */
+  channel(): Promise<UpdateChannel>;
   /** Puts the tarball of each URL into `dir`, under any file name. */
   fetchTarballs(urls: readonly string[], dir: string): Promise<RunResult>;
 }
 
 export interface VerifyCheck {
-  readonly name: "dependencies" | "signatures";
-  readonly status: "pass" | "fail";
+  readonly name: "dependencies" | "signatures" | "release";
+  /** `skip`: the check was not made, by the owner's choice; only `release` has it. */
+  readonly status: "pass" | "fail" | "skip";
   /** Already safe to print. */
   readonly detail: string;
+  /** Only on a failed `release`: the version's tag is good, but another commit is checked out. */
+  readonly reason?: "not-at-release";
 }
 
 export interface VerifyResult {
@@ -45,28 +62,32 @@ export interface VerifyResult {
   readonly root: string;
   /** The lockDigest of the clone when the run began; absent when package-lock.json could not be read. */
   readonly lock?: string;
+  /** What dist/build.json said when the run began; absent when it could not be read. */
+  readonly build?: BuildStamp;
   readonly checks: readonly VerifyCheck[];
 }
 
-type Outcome = Pick<VerifyCheck, "status" | "detail">;
+type Outcome = Omit<VerifyCheck, "name">;
 
 const pass = (detail: string): Outcome => ({ status: "pass", detail });
 const fail = (detail: string): Outcome => ({ status: "fail", detail });
 
 /** Runs every check, one after the other. A check that throws has failed; the others still run. */
 export async function runVerify(deps: VerifyDeps): Promise<VerifyResult> {
-  // Read before the checks, so that a lock file that changes while they run does not pass for the one they were about.
+  // Read before the checks, so that a lock file or a build that changes while they run does not pass for the one they were about.
   const lock = await lockDigest(deps.root);
+  const build = await readBuildStamp(deps.root);
   const checks = [
     await check("dependencies", () => checkDependencies(deps)),
     await check("signatures", () => checkSignatures(deps)),
+    await check("release", () => checkRelease(deps, build)),
   ];
-  return { at: new Date(deps.clock.now()).toISOString(), root: deps.root, ...(lock !== undefined ? { lock } : {}), checks };
+  return { at: new Date(deps.clock.now()).toISOString(), root: deps.root, ...(lock !== undefined ? { lock } : {}), ...(build !== undefined ? { build } : {}), checks };
 }
 
 async function check(name: VerifyCheck["name"], body: () => Promise<Outcome>): Promise<VerifyCheck> {
-  const { status, detail } = await body().catch((error: unknown) => fail(`error: ${messageOf(error)}`));
-  return { name, status, detail: safeText(detail) };
+  const outcome = await body().catch((error: unknown) => fail(`error: ${messageOf(error)}`));
+  return { name, ...outcome, detail: safeText(outcome.detail) };
 }
 
 export function messageOf(error: unknown): string {
@@ -91,16 +112,25 @@ export async function lockDigest(root: string): Promise<string | undefined> {
   }
 }
 
+const made = z.enum(["pass", "fail"]);
+const lastCheckSchema = z.discriminatedUnion("name", [
+  z.object({ name: z.literal("dependencies"), status: made }),
+  z.object({ name: z.literal("signatures"), status: made }),
+  z.object({ name: z.literal("release"), status: z.enum(["pass", "fail", "skip"]), reason: z.literal("not-at-release").optional() }),
+]);
+
 /** What verify.json must hold. The stored details are not read: they can name local paths. */
 const lastVerifySchema = z.object({
   at: z.iso.datetime(),
   root: z.string(),
   // Absent in a file an earlier version wrote.
   lock: z.string().optional(),
-  checks: z
-    .array(z.object({ name: z.enum(["dependencies", "signatures"]), status: z.enum(["pass", "fail"]) }))
-    .length(2)
-    .refine(([first, second]) => first?.name !== second?.name),
+  build: z.object({ commit: z.string(), dirty: z.boolean() }).optional(),
+  // `release` is absent in a file an earlier version wrote.
+  checks: z.array(lastCheckSchema).refine((checks) => {
+    const names = new Set(checks.map((check) => check.name));
+    return names.size === checks.length && names.has("dependencies") && names.has("signatures");
+  }),
 });
 
 export type LastVerify = z.infer<typeof lastVerifySchema>;
@@ -439,4 +469,134 @@ function binTargets(root: string, entries: readonly LockEntry[]): Map<string, Se
     }
   }
   return targets;
+}
+
+const versionSchema = z.object({ version: z.string() });
+
+/** The `version` of the clone's package.json, or why it has none. */
+async function readVersion(root: string): Promise<{ readonly version: string } | string> {
+  let text: string;
+  try {
+    text = await readFile(join(root, "package.json"), "utf8");
+  } catch (error) {
+    if (isNotFound(error)) return "cannot read package.json: not found";
+    throw error;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  const parsed = versionSchema.safeParse(json);
+  return parsed.success ? parsed.data : "cannot read package.json: no version";
+}
+
+/** Whether the clone is the signed release its package.json names, and `build` was made from it. It stops at the first step that does not hold. */
+async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Promise<Outcome> {
+  if ((await deps.channel()) === "branch") {
+    return { status: "skip", detail: "this install follows its branch by choice (`updates.channel` is `branch`), where Klyro checks no signatures" };
+  }
+  const access: ReleaseDeps = { root: deps.root, run: deps.run, stateDir: deps.stateDir, env: deps.env };
+  if (!(await isClone(access))) return fail(`${deps.root} is not the top folder of a git checkout`);
+
+  const found = await readVersion(deps.root);
+  if (typeof found === "string") return fail(found);
+  const tag = `v${found.version}`;
+  const release = await checkReleaseTag(access, tag);
+  if (release.kind === "unavailable") return fail(`${quoted(tag)} could not be checked: ${release.reason}`);
+  if (release.kind === "refused") {
+    const refused = `${quoted(tag)} is refused: ${release.reason}`;
+    if (release.notCheckedOut !== true) return fail(refused);
+    return { ...fail(`${refused}; the next signed release brings this install back to one`), reason: "not-at-release" };
+  }
+
+  const { commit, principal, fingerprint } = release;
+  const tree = await treeOf(access, commit);
+  const problems = [...(await changedFiles(access, tree)), ...(await untrackedFiles(access, tree.map(({ path }) => path)))];
+  if (problems.length > 0) return fail(`${problems.length} ${problems.length === 1 ? "file differs" : "files differ"} from ${tag}: ${listed(problems)}`);
+
+  const rebuild = "run `klyro update --force` to build it again";
+  if (build === undefined) return fail(`dist/ has no build stamp, so nothing says what it was built from; ${rebuild}`);
+  if (build.commit !== commit) return fail(`dist/ was built from ${short(build.commit)}, not from ${tag} (${short(commit)}); ${rebuild}`);
+  if (build.dirty) return fail(`dist/ was built with local changes; ${rebuild}`);
+  return pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`);
+}
+
+/** How many files are looked at together. One `git hash-object` gets them, so its command line stays within every system's limit. */
+const FILES_AT_ONCE = 500;
+const TREE_ENTRY = /^(\d+) \w+ ([0-9a-f]+)\t(.+)$/s;
+
+interface TreeEntry {
+  readonly mode: string;
+  readonly blob: string;
+  readonly path: string;
+}
+
+/** Every file of `commit`, in git's order. */
+async function treeOf(access: ReleaseDeps, commit: string): Promise<TreeEntry[]> {
+  const listed = await commandsFor(access).read(["ls-tree", "-r", "-z", "--full-tree", commit]);
+  return listed.split("\0").filter((line) => line !== "").map((line) => {
+    const [, mode = "", blob = "", path = ""] = TREE_ENTRY.exec(line) ?? [];
+    if (path === "") throw new Error("git ls-tree printed a line that Klyro cannot read");
+    return { mode, blob, path };
+  });
+}
+
+/**
+ * The files of a commit's `tree` that are not on disk as it has them, by their bytes or
+ * a symlink's target. It reads no index, and git hashes the bytes as they are,
+ * so no mark, attribute or filter of the clone has a say.
+ */
+async function changedFiles(access: ReleaseDeps, tree: readonly TreeEntry[]): Promise<string[]> {
+  const { read } = commandsFor(access);
+  /** Each problem by its path, so that they come in the tree's order. */
+  const problems = new Map<string, string>();
+  const folders = new Map<string, Promise<boolean>>();
+  /** Whether every folder above `path` is a real one: git tracks nothing behind a symlink. */
+  const inRealFolders = async (path: string): Promise<boolean> => {
+    const parent = dirname(path);
+    if (parent === ".") return true;
+    const known = folders.get(parent) ?? inRealFolders(parent).then(async (above) => above && (await kindAt(join(access.root, parent))) === "folder");
+    folders.set(parent, known);
+    return known;
+  };
+
+  for (let from = 0; from < tree.length; from += FILES_AT_ONCE) {
+    const batch = tree.slice(from, from + FILES_AT_ONCE);
+    const kinds = await Promise.all(batch.map(async ({ path }) => ((await inRealFolders(path)) ? kindAt(join(access.root, path)) : undefined)));
+    const toHash: TreeEntry[] = [];
+    for (const [i, entry] of batch.entries()) {
+      const { mode, blob, path } = entry;
+      const kind = kinds[i];
+      if (kind === undefined) problems.set(path, `missing file ${path}`);
+      else if (kind === "file" && mode.startsWith("100")) toHash.push(entry);
+      else if (kind !== "symlink" || mode !== "120000" || (await readlink(join(access.root, path))) !== (await read(["cat-file", "blob", blob]))) {
+        problems.set(path, `changed file ${path}`);
+      }
+    }
+    if (toHash.length === 0) continue;
+    const hashes = (await read(["hash-object", "--no-filters", "--", ...toHash.map(({ path }) => join(access.root, path))])).split("\n");
+    for (const [i, { path, blob }] of toHash.entries()) if (hashes[i] !== blob) problems.set(path, `changed file ${path}`);
+  }
+  return tree.flatMap(({ path }) => problems.get(path) ?? []);
+}
+
+/** What keeps the clone's own config from starting a program or hiding a file. */
+const LISTING_CONFIG = ["core.fsmonitor=false", "core.untrackedCache=false", "core.ignoreCase=false"];
+
+/**
+ * The files that git does not ignore and `tracked` does not name. git gets the
+ * path of an index that does not exist, so it lists every file and no mark of
+ * the clone's index counts. None is written either: that would start a hook.
+ */
+async function untrackedFiles(access: ReleaseDeps, tracked: readonly string[]): Promise<string[]> {
+  return withRunFolder(access.stateDir, "verify", async (dir) => {
+    const { git } = commandsFor({ ...access, env: { ...access.env, GIT_INDEX_FILE: join(dir, "index") } });
+    const args = ["ls-files", "--others", "--exclude-standard", "-z"];
+    const result = await git(args, LISTING_CONFIG);
+    if (result.code !== 0) throw failed(args, result);
+    const known = new Set(["", ...tracked]);
+    return result.stdout.split("\0").filter((path) => !known.has(path)).map((path) => `untracked file ${path}`);
+  });
 }
