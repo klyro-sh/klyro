@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
+import { mappingSchema } from "../linear/config.js";
 import { CODE_HOST_SIGN_IN_STATES, type CodeHostView, SESSIONS_SIGN_IN, SIGN_IN_SOURCES } from "../codehost/sign-in-row.js";
 import { MAX_FACT, shortLength } from "../memory.js";
+import { TRACKER_IDS } from "../refs.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
 import type { RuntimeVerdict } from "../runtimes/verdict.js";
 import type { Mutable } from "./schema-checks.js";
@@ -18,6 +20,10 @@ import {
   type HealthView,
   type ImproveView,
   type JobsRun,
+  type LinearConnectView,
+  type LinearDisconnectView,
+  type LinearTeamsView,
+  MAX_LINEAR_STOPS,
   type MemoryDigestView,
   type MemoryFactRow,
   type MemoryRetireChallenge,
@@ -373,6 +379,13 @@ const linearKeyActions = [
   z.strictObject({ id: z.literal("linear-key-set"), digest: z.string().regex(/^[0-9a-f]{64}$/, "must be a SHA-256 in lowercase hex").describe("The SHA-256 of the key in lowercase hex, never the key") }),
   z.strictObject({ id: z.literal("linear-key-remove") }),
 ] as const;
+const seenProviders = { tracker: z.enum(TRACKER_IDS), linear: mappingSchema.nullable() };
+const signedSeen = z.strictObject({ ...seenProviders, stops: z.array(z.string().max(300)).max(MAX_LINEAR_STOPS).nullable() }).describe("What the owner was shown, as `POST /admin/linear-plan` answered it");
+/** Only the localhost page signs these two, and `POST /admin/linear-connection` alone runs them. */
+const linearConnectionActions = [
+  z.strictObject({ id: z.literal("linear-connect"), mapping: mappingSchema, seen: signedSeen }),
+  z.strictObject({ id: z.literal("linear-disconnect"), seen: signedSeen }),
+] as const;
 const runtimeSignIn = {
   runtime: z.string().min(1).max(100).describe("The id of a configured runtime"),
   sessions: z.boolean().describe("true: the sign-in of Klyro's own sessions on it, where they have one of their own"),
@@ -390,6 +403,7 @@ export const adminActionSchema = z
     signOutEverywhereAction,
     deviceKeyAddAction,
     ...linearKeyActions,
+    ...linearConnectionActions,
     z.strictObject({ id: z.literal("runtime-sign-in"), ...runtimeSignIn }),
   ])
   .meta({ id: "AdminAction" });
@@ -490,6 +504,42 @@ export const linearKeyBody = z
 export const linearKeyResultSchema = z
   .strictObject({ command: z.string(), status: linearKeyStatusSchema, warning: z.string().optional().describe("The change is made, but settings.log has no line for it") })
   .meta({ id: "LinearKeyResult" });
+export const linearTeamsSchema = z
+  .strictObject({
+    workspace: z.string().describe("The workspace's URL name"),
+    teams: z.array(z.strictObject({ id: z.string(), prefix: z.string(), name: z.string() })).describe("Every team the key can read, sorted by prefix"),
+    repos: z.array(z.string()).describe("The repos of the registered tracks and of the saved mapping, in lower case, sorted; without those of a file that cannot be read"),
+  })
+  .meta({ id: "LinearTeams" });
+/** A team or a repo as typed; no answer repeats one that does not fit, since it may be the key. */
+const typed = z.string().min(1).max(300);
+/** Tests a team and a repo, or a disconnect. */
+export const linearPlanBody = z
+  .discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("linear-connect"), team: typed.describe("The team's prefix or id"), repo: typed.describe("owner/repo") }),
+    z.strictObject({ action: z.literal("linear-disconnect") }),
+  ])
+  .meta({ id: "LinearPlanRequest" });
+const disconnectPlan = z.strictObject({
+  changes: z.boolean().describe("Whether a save would change a setting"),
+  seen: z
+    .strictObject({ ...seenProviders, stops: z.array(z.string()).nullable().describe("The registered Linear tracks a save stops; null when the tracks cannot be read") })
+    .describe("The settings now and what a save stops, to sign with the action"),
+});
+const connectPlan = disconnectPlan.extend({
+  mapping: mappingSchema,
+  teamName: z.string(),
+  replaces: z.boolean().describe("Whether it takes the place of another mapping"),
+  note: z.string().optional().describe("Set when Klyro could not check that the owner may push to the repo"),
+});
+export const linearPlanSchema = z.union([connectPlan, disconnectPlan]).meta({ id: "LinearPlan" });
+/** Saves what was tested, with the passkey's assertion over the action. */
+export const linearConnectionBody = z
+  .strictObject({ action: z.discriminatedUnion("id", linearConnectionActions), assertion: webauthnResponse.optional() })
+  .meta({ id: "LinearConnectionRequest" });
+export const linearConnectionResultSchema = z
+  .strictObject({ command: z.string(), warning: z.string().optional().describe("The change is made, but settings.log has no line for it") })
+  .meta({ id: "LinearConnectionResult" });
 /** Starts one sign-in to an AI runtime, with the passkey's assertion over both fields. It names no program, argument, variable or folder. */
 export const runtimeSignInBody = z.strictObject({ ...runtimeSignIn, assertion: webauthnResponse.optional() }).meta({ id: "RuntimeSignInRequest" });
 export const runtimeSignInResultSchema = z
@@ -511,6 +561,9 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof settingsHistorySchema>, SettingsHistoryView>>,
   Assert<Matches<z.infer<typeof healthSchema>, HealthView>>,
   Assert<Matches<z.infer<typeof linearKeySchema>, LinearKeyView>>,
+  Assert<Matches<z.infer<typeof linearTeamsSchema>, LinearTeamsView>>,
+  Assert<Matches<z.infer<typeof connectPlan>, LinearConnectView>>,
+  Assert<Matches<z.infer<typeof disconnectPlan>, LinearDisconnectView>>,
   Assert<Matches<z.infer<typeof healthActionResultSchema>, ActionResult>>,
   Assert<Matches<NonNullable<z.infer<typeof jobsRunSchema>["run"]>, JobsRun>>,
   Assert<Matches<z.infer<typeof improveSchema>, ImproveView>>,

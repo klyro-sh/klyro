@@ -127,6 +127,7 @@ flowchart LR
   - `access.ts`: `RepoAccess` (clone, the checkout behind `klyro brief checkout`, git credentials and URLs, push and read access, CLI sign-in, origin's repo, change links, sandbox hosts), keyed by provider.
   - `codehost.ts`: the interface, its types (`LinkedPull`, `CommitStatus`, `ReviewSnapshot` and the rest) and the ids it lets through (`SAFE_ID`).
     Its `reviewThreads`, `replyToThreadOnce` and `resolveThreadOnce` are behind `klyro change threads`, `reply` and `resolve`, its `openChanges` behind `klyro change repo`, its `changeVerdicts` behind `klyro change reviews`, and its `changeComments` behind `klyro change comments`.
+  - `download.ts`: the rules of a download the host answers with a redirect (no token to the second host, `https` only, the limits), for `src/github/actions.ts` and for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `registry.ts`: the registry keyed by provider id (`codeHostFor` picks the host of a ref, `codeHostForRepo` the one the config gives a repo, `repoAccessFor` the `RepoAccess` of a ref).
   - `sign-in-row.ts`: the type and words of the answer about the sign-in, which the browser can load.
   - `verdicts.ts`: the one rule for which reviews count and approve a head, which the GitHub code host, the clerk and `klyro change reviews` share.
@@ -242,7 +243,7 @@ flowchart LR
   - `client.ts`: the only place that calls Linear.
   - `closing.ts`: the issues a PR's title or body closes.
   - `config.ts`: the mapping and reading `linear.key`.
-  - `connect.ts`: lists the teams, tests a mapping, and saves it with the tracker, for `klyro linear teams`, `connect` and `disconnect`; which registered tracks a save stops is in `src/web/shared-linear-connect.ts`.
+  - `connect.ts`: lists the teams, tests a mapping, and saves it with the tracker, for `klyro linear teams`, `connect` and `disconnect` and the localhost page's routes `/admin/linear-teams`, `/admin/linear-plan` and `/admin/linear-connection`; which registered tracks a save stops is in `src/web/shared-linear-connect.ts`.
   - `doctor.ts`: doctor's Linear check.
   - `key.ts`: the key's status, setting and removing it, for the `klyro linear key` command and the Settings page; the key's rule and the question before a removal are in `src/web/shared-linear-key.ts`, the row in `web/src/views/settings/LinearKey.tsx`.
   - `operations.ts`: the GraphQL it sends and the shapes of the answers.
@@ -309,6 +310,7 @@ flowchart LR
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
 - `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
+  - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
