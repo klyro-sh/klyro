@@ -70,13 +70,14 @@ export class StoredValues {
 function readings(text: string): Reading[] {
   // A value has no line end, and every decoding below leaves an encoded one as it is: each line stays a line.
   const byLine = (form: SecretForm, read: string, needles: Reading["needles"] = (s) => [s.value]): Reading => ({ form, text: read, needles, lineAt: (index) => lineEnds(read, index) });
+  const unescaped = text.includes("\\") ? jsonDecoded(text) : undefined;
   return [
     byLine("plain", text),
-    ...(text.includes("\\") ? [byLine("json", jsonDecoded(text))] : []),
+    ...(unescaped !== undefined ? [byLine("json", unescaped)] : []),
     ...(text.includes("%") ? [byLine("url", urlDecoded(text))] : []),
     ...(text.includes("+") ? [byLine("url", urlDecoded(text.replaceAll("+", " ")))] : []),
     base64Reading(text, (s) => [...s.base64, ...s.keys]),
-    ...(text.includes("\\") ? [base64Reading(jsonDecoded(text).replace(ESCAPED_LINE_ENDS, ""), (s) => s.keys)] : []),
+    ...(unescaped !== undefined ? [base64Reading(unescaped.replace(ESCAPED_LINE_ENDS, ""), (s) => s.keys)] : []),
     byLine("hex", text.toLowerCase(), (s) => [s.hex]),
   ];
 }
