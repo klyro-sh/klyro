@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { linearRef } from "../../../../src/linear/refs";
-import { adminCommand, type LinearConnectionAction, type LinearConnectView, type LinearDisconnectView, type LinearTeamsView } from "../../../../src/web/shared-admin";
+import type { LinearConnectionAction, LinearConnectView, LinearDisconnectView, LinearTeamsView } from "../../../../src/web/shared-admin";
 import { connectStops, mayStop, stoppedTracks, type TeamMapping } from "../../../../src/web/shared-linear-connect";
 import { useActions } from "../../action-dialog";
 import { ApiError, apiOrNoAnswer } from "../../api";
@@ -11,6 +11,7 @@ import type { ConfigSource } from "../Admin";
 import { ActionRow } from "./ActionRow";
 import type { SettingResult } from "./bar-state";
 import { CHANGE_ON_MAC } from "./on-mac";
+import { MAPPING_FIELDS } from "./validate";
 
 const TEAMS = "/api/admin/linear-teams";
 const PLAN = "/api/admin/linear-plan";
@@ -38,10 +39,19 @@ interface Flow {
 const typesRepo = ({ offered, choice }: Flow) => offered.repos.length === 0 || choice === OTHER_REPO;
 const repoOf = (flow: Flow) => (typesRepo(flow) ? flow.typed.trim() : flow.choice);
 
-/** `providers.tracker` and `providers.linear` as the config view has them. */
+const isMapping = (value: unknown): value is TeamMapping => typeof value === "object" && value !== null && MAPPING_FIELDS.every((name) => typeof (value as Record<string, unknown>)[name] === "string");
+
+/** `providers.tracker` and `providers.linear` as the config view has them; a value that is no mapping counts as none. */
 function savedConnection(config: ConfigSource): { readonly linear: boolean; readonly mapping: TeamMapping | null } {
-  const valueOf = (key: string): unknown => JSON.parse(config.view?.fields.find((f) => f.key === key)?.value ?? "null");
-  return { linear: valueOf("providers.tracker") === "linear", mapping: valueOf("providers.linear") as TeamMapping | null };
+  const valueOf = (key: string): unknown => {
+    try {
+      return JSON.parse(config.view?.fields.find((f) => f.key === key)?.value ?? "null");
+    } catch {
+      return null;
+    }
+  };
+  const mapping = valueOf("providers.linear");
+  return { linear: valueOf("providers.tracker") === "linear", mapping: isMapping(mapping) ? mapping : null };
 }
 
 const notChanged = (e: unknown): SettingResult => ({ text: `Not changed: ${(e as Error).message}`, error: true });
@@ -186,7 +196,7 @@ function LocalConnectionRow({ shown, config }: LinearConnectionRowProps) {
       more={
         <>
           <p>
-            Save does what {CONNECT} does{linear && <>, and Disconnect what <code>{adminCommand({ id: "linear-disconnect", seen: { tracker: "linear", linear: mapping, stops: [] } })}</code> does</>}. It saves the tracker and the team mapping together.
+            Save does what {CONNECT} does{linear && <>, and Disconnect what {DISCONNECT} does</>}. It saves the tracker and the team mapping together.
           </p>
           <p>Klyro asks Linear only when you press a button here. Test and Save use the key that is set at that moment.</p>
         </>

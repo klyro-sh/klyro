@@ -260,6 +260,12 @@ describe("what goes wrong", () => {
   });
 });
 
+it.each(['{"workspace":"acme"}', "[]"])("counts a saved mapping of %s as none, and still offers Disconnect", async (saved) => {
+  await server.open("/settings", { values: { "providers.tracker": '"linear"', "providers.linear": saved } });
+  expect(state()).toBe("Linear is not connected.");
+  expect([connect()!.textContent, disconnect() !== null]).toEqual(["Connect Linear", true]);
+});
+
 describe("Disconnect", () => {
   const ASK = [PLAN, { action: "linear-disconnect" }];
   const signed = (seen: unknown) => [ASK, ...signedAs({ id: "linear-disconnect", seen })];
