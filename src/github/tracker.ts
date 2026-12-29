@@ -126,7 +126,14 @@ export class GitHubTracker implements Tracker {
 
   async listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]> {
     const items = await listOpenIssuesBy(this.client, repo, creator, since);
-    return items.map((item) => ({ ref: ticketFromParts({ ...repo, number: item.number }), body: item.body, createdAt: item.createdAt, url: item.url }));
+    return items.map((item) => ({
+      ref: ticketFromParts({ ...repo, number: item.number }),
+      title: item.title,
+      ...(item.author !== undefined ? { author: item.author } : {}),
+      body: item.body,
+      createdAt: item.createdAt,
+      url: item.url,
+    }));
   }
 
   linkTicket(track: TicketRef, ticket: TicketRef): Promise<void> {
