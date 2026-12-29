@@ -39,7 +39,7 @@ export interface NeedParts {
 
 /** One thing that waits for the owner, with where to deal with it. */
 export interface NeedItem {
-  readonly kind: "decision" | "held" | "session" | "ticket" | "health" | "access";
+  readonly kind: "decision" | "held" | "session" | "ticket" | "health" | "access" | "release";
   readonly text: string;
   /** A path in this app (starts with "/") or a GitHub URL. */
   readonly link?: string;
@@ -697,6 +697,8 @@ export interface ChangeEntry {
   readonly prUrl?: string;
   /** Its PR, or for a direct push its commit, on the code host; GET /updates always sets it, empty when origin is not the code host's repo. */
   readonly related?: readonly RelatedLink[];
+  /** The entry says that it fixes a security problem (`security: true` in its header). */
+  readonly security?: true;
 }
 
 export type UpdateState = "running" | "succeeded" | "failed" | "interrupted";

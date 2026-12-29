@@ -201,3 +201,33 @@ describe("a setting's address", () => {
     expect(posted()).toEqual([]);
   });
 });
+
+describe("the outline around a row", () => {
+  const found = () => [...document.querySelectorAll<HTMLElement>("[data-found]")].map((row) => row.dataset.setting);
+  const control = () => screen.getByLabelText(settingLabel(WORKERS));
+  const arrive = async () => {
+    await server.open(`/settings?setting=${WORKERS}`);
+    await waitFor(() => expect(found()).toEqual([WORKERS]));
+  };
+
+  it("is not there for a setting the owner goes to and changes", async () => {
+    await server.open("/settings?section=general");
+    await waitFor(() => rowOf(WORKERS));
+    fireEvent.pointerDown(control());
+    act(() => control().focus());
+    type(settingLabel(WORKERS), "5");
+    expect(document.activeElement).toBe(control());
+    expect(found()).toEqual([]);
+  });
+
+  it.each([
+    ["a press in the row", () => fireEvent.pointerDown(control())],
+    ["a key in the row", () => fireEvent.keyDown(control(), { key: "ArrowUp" })],
+    ["the focus leaving it", () => act(() => control().blur())],
+  ])("goes from the row a link led to with %s", async (_, use) => {
+    await arrive();
+    expect(document.activeElement).toBe(control());
+    use();
+    expect(found()).toEqual([]);
+  });
+});

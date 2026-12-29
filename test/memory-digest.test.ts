@@ -678,7 +678,7 @@ describe("klyro memory-digest", () => {
 });
 
 describe("klyro daily and the memory digest", () => {
-  it("runs the digest as its fifth step, once a day, and keeps going when it fails", async () => {
+  it("runs the digest as its sixth step, once a day, and keeps going when it fails", async () => {
     const k = await setup({ snapshots: { dir: join((await tempPaths()).stateDir, "snaps") }, selfImprovement: { enabled: false } });
     const daily = async () => {
       const out = await k.klyro("daily");
@@ -686,17 +686,17 @@ describe("klyro daily and the memory digest", () => {
     };
     const first = await daily();
     expect(k.io.fails).toBe(0);
-    expect(first).toHaveLength(5);
-    expect(first[4]).toBe("memory digest: no repo memory");
-    expect((await daily())[4]).toBe("memory digest: already checked today");
+    expect(first).toHaveLength(6);
+    expect(first[5]).toBe("memory digest: no repo memory");
+    expect((await daily())[5]).toBe("memory digest: already checked today");
 
     k.clock.advance(24 * HOUR);
     await writeFile(k.stateFile, "{ nope");
     const failing = await daily();
-    expect(failing).toHaveLength(5);
+    expect(failing).toHaveLength(6);
     expect(failing[0]).toMatch(/^snapshot: /);
     expect(failing[3]).toMatch(/^updates: /);
-    expect(failing[4]).toBe(`failed: memory digest: ${k.stateFile} cannot be read; fix it or move it away`);
+    expect(failing[5]).toBe(`failed: memory digest: ${k.stateFile} cannot be read; fix it or move it away`);
     expect(k.io.fails).toBe(1);
     expect(await readFile(k.stateFile, "utf8")).toBe("{ nope");
   });
@@ -715,13 +715,13 @@ describe("klyro daily and the memory digest", () => {
     });
     const daily = program.commands.find((c) => c.name() === "daily");
     help = daily?.helpInformation() ?? "";
-    expect(help.replace(/\s+/g, " ")).toContain("What the hourly job runs: today's snapshot, the triage, the weekly scorecard and the memory digest, each only when due");
+    expect(help.replace(/\s+/g, " ")).toContain("What the hourly job runs: today's snapshot, the triage, the weekly scorecard, the release reminder and the memory digest, each only when due");
   });
 
   it("with memoryDigest.enabled off, the daily step writes nothing", async () => {
     const k = await setup({ memoryDigest: { enabled: false }, selfImprovement: { enabled: false }, snapshots: { dir: join((await tempPaths()).stateDir, "snaps") } });
     await k.writeMemory("o/a", added(3));
-    expect((await k.klyro("daily")).trim().split("\n")[4]).toBe("memory digest: memoryDigest.enabled is off");
+    expect((await k.klyro("daily")).trim().split("\n")[5]).toBe("memory digest: memoryDigest.enabled is off");
     expect(await k.reports()).not.toContain("memory-2026-12-10.md");
   });
 });

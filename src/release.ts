@@ -20,6 +20,9 @@ import type { UpdateChannel } from "./web/shared.js";
  *
  * `checkReleaseTag` checks one pushed tag, on the checkout a release is built
  * from, against the signers file of the remote's `main`.
+ *
+ * `lastRelease` gives the highest valid release on the tracked branch, for the
+ * reminder that a release is due (release-reminder.ts).
  */
 
 /** The keys whose tags are releases, in ssh-keygen's allowed-signers format. */
@@ -140,12 +143,9 @@ export async function fetchReleaseTags(deps: ReleaseDeps): Promise<FetchResult> 
   const not = (line: string) => ({ fetched: false as const, reason: `could not fetch release tags: ${line}` });
   const { git, read } = commandsFor(deps);
   try {
-    const head = await git(["symbolic-ref", "--quiet", "HEAD"]);
-    if (head.code !== 0) return not(NO_UPSTREAM);
-    const format = "%(upstream:remotename)%0a%(upstream:remoteref)%0a%(upstream)";
-    const [remote = "", branch = "", tracking = ""] = (await read(["for-each-ref", `--format=${format}`, head.stdout.trim()])).split("\n");
-    // The remote "." is this clone itself.
-    if (remote === "" || remote === "." || branch === "" || tracking === "") return not(NO_UPSTREAM);
+    const tracked = await trackedRemote({ git, read });
+    if (tracked === undefined) return not(NO_UPSTREAM);
+    const { remote, branch, tracking } = tracked;
     // No --quiet: with it, git does not say which tag it refused to move.
     const result = await git(["fetch", "--no-tags", "--no-prune", "--refmap=", "--", remote, `+${branch}:${tracking}`, "refs/tags/*:refs/tags/*"]);
     if (result.code === 0) return { fetched: true };
@@ -158,6 +158,16 @@ export async function fetchReleaseTags(deps: ReleaseDeps): Promise<FetchResult> 
     if (error instanceof Unavailable) return { ...not(error.message), ...(error.code === "no-answer" ? { offline: true as const } : {}) };
     throw error;
   }
+}
+
+/** The remote the checked-out branch tracks, the branch there and its remote-tracking ref; undefined when it tracks none. */
+export async function trackedRemote({ git, read }: Pick<Commands, "git" | "read">): Promise<{ readonly remote: string; readonly branch: string; readonly tracking: string } | undefined> {
+  const head = await git(["symbolic-ref", "--quiet", "HEAD"]);
+  if (head.code !== 0) return undefined;
+  const format = "%(upstream:remotename)%0a%(upstream:remoteref)%0a%(upstream)";
+  const [remote = "", branch = "", tracking = ""] = (await read(["for-each-ref", `--format=${format}`, head.stdout.trim()])).split("\n");
+  // The remote "." is this clone itself.
+  return remote === "" || remote === "." || branch === "" || tracking === "" ? undefined : { remote, branch, tracking };
 }
 
 /** The line git prints for a tag it did not move. The first name is whole also with `fetch.output=compact`, and holds no space. */
@@ -245,6 +255,52 @@ export async function checkReleaseTag(deps: ReleaseDeps, tag: string): Promise<R
   }
 }
 
+export interface LastRelease {
+  /** The commit the tracked branch points at, which lists the keys and which the release was looked for on. */
+  readonly upstream: string;
+  /** The highest valid release; absent when no tag is one. */
+  readonly release?: { readonly tag: string; readonly commit: string; /** The time in the signed tag, in ms. */ readonly taggedAt: number };
+}
+
+/**
+ * The highest release tag that is valid now: on the remote under the same name
+ * and id, signed by a key that the tracked branch's commit lists, on that
+ * branch, and with its version in package.json. A tag that fails a check is
+ * passed over for the next lower one. Call it after a fetch: it lists the
+ * remote's tags and fetches nothing. Throws Unavailable when a check cannot be
+ * made, so that never reads as "no release".
+ */
+export async function lastRelease(deps: ReleaseDeps): Promise<LastRelease> {
+  const commands = commandsFor(deps);
+  const { git, read } = commands;
+  await requireTools(commands);
+  const upstream = await upstreamCommit(commands);
+  await requireFullHistory(commands);
+  const keys = await signersAt(deps, commands, upstream, "installed-signers");
+  if (keys === undefined) throw new Unavailable(`the tracked branch has no ${SIGNERS_FILE}`, "installed-signers");
+  const tracked = await trackedRemote(commands);
+  if (tracked === undefined) throw new Unavailable(NO_UPSTREAM, "no-upstream");
+  const onRemote = new Set((await read(["ls-remote", "--tags", "--refs", "--", tracked.remote])).split("\n"));
+  for (const { tag, object } of await releaseTags(commands)) {
+    if (!onRemote.has(`${object}\trefs/tags/${tag}`)) continue;
+    try {
+      const { commit, taggedAt } = await signedCommit(deps, commands, { tag, object }, keys, "the tracked branch's");
+      if (!(await isAncestor(git, commit, upstream))) continue;
+      await requireVersion(commands, commit, tag.slice(1));
+      if (taggedAt === undefined) throw new Refused("its signed tag has no time");
+      return { upstream, release: { tag, commit, taggedAt } };
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+    }
+  }
+  return { upstream };
+}
+
+/** Whether release `tag` has a higher version than release `than`. */
+export function isHigherRelease(tag: string, than: string): boolean {
+  return compareVersions(versionOf(tag) ?? [], versionOf(than) ?? []) > 0;
+}
+
 const PackageVersion = z.object({ version: z.string() });
 
 /** Throws Refused unless package.json in `commit` has `version`. */
@@ -310,16 +366,26 @@ interface SplitTags {
   readonly heldAbove: readonly Candidate[];
 }
 
-async function splitTags({ git, read }: Commands, head: string): Promise<SplitTags> {
+/** The numbers of a release name; undefined for any other text. */
+function versionOf(tag: string): readonly bigint[] | undefined {
+  return RELEASE_NAME.exec(tag)?.slice(1).map(BigInt);
+}
+
+/** The clone's tags with a release name, highest first, checked for nothing else. */
+async function releaseTags({ read }: Commands): Promise<ReadonlyArray<{ readonly tag: string; readonly object: string }>> {
   const listed = await read(["for-each-ref", "--format=%(objectname) %(refname)", "refs/tags"]);
   const releases = listed.split("\n").flatMap((line) => {
     const [, object = "", tag = ""] = TAG_REF.exec(line) ?? [];
-    const version = RELEASE_NAME.exec(tag);
-    return version === null ? [] : [{ object, tag, version: version.slice(1).map(BigInt) }];
+    const version = versionOf(tag);
+    return version === undefined ? [] : [{ object, tag, version }];
   });
-  releases.sort((a, b) => compareVersions(b.version, a.version));
+  return releases.sort((a, b) => compareVersions(b.version, a.version));
+}
+
+async function splitTags(commands: Commands, head: string): Promise<SplitTags> {
+  const { git } = commands;
   const heldAbove: Candidate[] = [];
-  for (const { object, tag } of releases) {
+  for (const { object, tag } of await releaseTags(commands)) {
     const peeled = await git(["rev-parse", "--verify", "--quiet", `${object}^{commit}`]);
     if (peeled.code !== 0) return { newest: { tag, object }, heldAbove };
     const commit = peeled.stdout.trim();
@@ -398,12 +464,15 @@ async function signedCommit(
   { tag, object }: Candidate,
   keys: readonly SignerEntry[],
   whose: string,
-): Promise<{ readonly signer: SignerKey; readonly commit: string }> {
+): Promise<{ readonly signer: SignerKey; readonly commit: string; readonly taggedAt?: number }> {
   const { read } = commands;
   if ((await read(["cat-file", "-t", object])).trim() !== "tag") throw new Refused("it is a lightweight tag, which carries no signature");
   const content = await read(["cat-file", "tag", object]);
   const signer = await verifySignature(deps, commands, { object, content, keys, whose });
-  return { signer, commit: taggedCommit(content, tag) };
+  const commit = taggedCommit(content, tag);
+  const header = content.split("\n\n", 1)[0]?.split("\n") ?? [];
+  const seconds = /^tagger .*> (\d{1,12}) [+-]\d{4}$/.exec(header.find((line) => line.startsWith("tagger ")) ?? "")?.[1];
+  return { signer, commit, ...(seconds !== undefined ? { taggedAt: Number(seconds) * 1000 } : {}) };
 }
 
 /** The keys of the signers file in the tag's own commit. */

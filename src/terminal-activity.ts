@@ -132,6 +132,11 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   // No subject: an argument may be the key.
   "linear connect": NO_SUBJECT,
   "linear disconnect": NO_SUBJECT,
+  // No subject: an argument or an option may be the key.
+  "push setup apple": NO_SUBJECT,
+  "push setup google": NO_SUBJECT,
+  "push remove apple": NO_SUBJECT,
+  "push remove google": NO_SUBJECT,
   "repo-trust ask": onRepo,
   "repo-trust revoke": onRepo,
   "friction add": NO_SUBJECT,
@@ -234,6 +239,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "env show",
   "linear key status",
   "linear teams",
+  "push status",
   // They write a report or a copy only.
   "brief checkout",
   "snapshot",

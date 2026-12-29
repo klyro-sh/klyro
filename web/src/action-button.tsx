@@ -40,6 +40,8 @@ export function ActionButton({ action, primary = false }: { action: OwnerAction;
         return specs.setStatus(issue, action.status);
       case "settle-notice":
         return action.notice !== undefined ? specs.settleNotice(action.notice) : undefined;
+      case "release-not-now":
+        return action.commit !== undefined ? specs.releaseNotNow(action.commit) : undefined;
     }
   };
   const spec = specOf();
