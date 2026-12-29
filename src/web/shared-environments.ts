@@ -32,6 +32,9 @@ export interface CommandFields {
   readonly variables: readonly { readonly variable: string; readonly secret: string }[];
 }
 
+/** Everything an entry says of its secret, as one text: two entries for a secret say the same when these are equal. */
+export const saysOf = ({ hosts, wildcard, header, prefix, variable }: SecretFields): string => JSON.stringify([hosts, wildcard, header, prefix, variable]);
+
 /** An entry with the time it was signed at. */
 export type EntryRow = SecretFields & { readonly at: string } & Standing;
 export type CommandRow = CommandFields & { readonly at: string } & Standing;

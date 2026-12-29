@@ -124,7 +124,7 @@ export function Environments() {
       {view === undefined && polled.error === undefined && <LoadingState />}
       {view !== undefined && (
         <>
-          <PasskeyState passkey={view.passkey} />
+          <PasskeyState view={view} />
           {view.stored === undefined && view.environments.length > 0 && (
             <p className="notice">
               The secret store could not be listed, so this page cannot tell whether a value is stored. <code>klyro secret list</code> in a terminal says why.
@@ -195,11 +195,11 @@ export function Environments() {
 }
 
 /** Why the actions that sign are off, when they are. */
-function PasskeyState({ passkey }: { passkey: EnvironmentsView["passkey"] }) {
+function PasskeyState({ view }: { view: EnvironmentsView }) {
   const { view: identity } = useIdentity();
   const access = <a href="/settings?section=access">Settings, Access</a>;
-  if (passkey === "registered") return null;
-  if (passkey === "unreadable") {
+  if (canSign(view)) return null;
+  if (view.passkey === "unreadable") {
     return (
       <div className="notice">
         The Mac’s passkey cannot be read, so nothing can be signed here. Remove it with <code>klyro passkey remove</code> in a terminal, then register a new one in {access}.

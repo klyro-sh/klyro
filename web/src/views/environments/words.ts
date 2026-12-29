@@ -1,6 +1,6 @@
 // What the Environments page says of a change, and the calls it makes. Every text of the server's goes through safeText. Without React.
 import { commandText, safeText } from "../../../../src/text";
-import type { BindingRow, ChallengeAnswer, EntryRow, EnvironmentsView, SecretFields, SignedChange, SignedContent, UnsignedChange } from "../../../../src/web/shared-environments";
+import { type BindingRow, type ChallengeAnswer, type EntryRow, type EnvironmentsView, saysOf, type SecretFields, type SignedChange, type SignedContent, type UnsignedChange } from "../../../../src/web/shared-environments";
 import { api, ApiError } from "../../api";
 import { dayOf } from "../../day";
 
@@ -40,6 +40,9 @@ export const isRefusal = (error: unknown): error is ApiError => error instanceof
 export const unclear = (error: unknown, readAgain: boolean): string =>
   `It is not clear whether the change was made (${messageOf(error)}). ${readAgain ? "The page has read the environments again: look there." : "The page could not read the environments again, so what it shows may be old: reload it before you decide."}`;
 
+/** For a field that takes a name or a code: the browser neither completes, capitalizes nor corrects it. */
+export const PLAIN = { autoComplete: "off", autoCapitalize: "none", spellCheck: false } as const;
+
 /** Whether the page can ask for a signature: the Mac has a passkey that can be read. */
 export const canSign = ({ passkey }: EnvironmentsView): boolean => passkey === "registered";
 
@@ -66,7 +69,7 @@ function standsIn(view: EnvironmentsView, content: PageContent): EntryRow | Bind
 
 /** What a row or a content says, but for its time and whether it counts. */
 function said(what: EntryRow | BindingRow | PageContent): string {
-  if ("secret" in what) return JSON.stringify([what.hosts, what.wildcard, what.header, what.prefix, what.variable]);
+  if ("secret" in what) return saysOf(what);
   return JSON.stringify(what.environment);
 }
 

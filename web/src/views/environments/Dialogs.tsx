@@ -4,7 +4,7 @@ import { Badge, Button, Dialog, FactList, TextField } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
 import { safeText } from "../../../../src/text";
 import { Refused } from "./Refused";
-import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, type PageChange, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
+import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, type PageChange, PLAIN, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
 
 interface DialogEnds {
   readonly readAgain: () => Promise<EnvironmentsView>;
@@ -207,7 +207,7 @@ export function ChangeDialog({ change: given, readAgain, onClose, onDone, onLate
       <p>{text}</p>
       {change.kind === "create" && (
         <form onSubmit={submit}>
-          <TextField label="Name" value={name} autoComplete="off" autoCapitalize="none" spellCheck={false} hint="Lowercase letters, digits and hyphens, such as prod" onChange={(e) => setName(e.target.value)} />
+          <TextField {...PLAIN} label="Name" value={name} hint="Lowercase letters, digits and hyphens, such as prod" onChange={(e) => setName(e.target.value)} />
         </form>
       )}
       <p className="small">

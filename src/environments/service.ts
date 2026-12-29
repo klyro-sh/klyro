@@ -3,7 +3,7 @@ import type { Clock } from "../clock.js";
 import { ENVIRONMENT_NEEDS_PASSKEY, ENVIRONMENT_PASSKEY_UNREADABLE, type EnvironmentChange, ENVIRONMENTS_CHANGED, type PasskeyStore, type Signer } from "../decisions/passkey.js";
 import { Refusal } from "../refusal.js";
 import type { SecretStore } from "../secret-store/store.js";
-import type { BindingRow, ChallengeAnswer, CommandRow, EntryRow, EnvironmentsView, SignedChange, SignedContent, Standing, UnsignedChange } from "../web/shared-environments.js";
+import { type BindingRow, type ChallengeAnswer, type CommandRow, type EntryRow, type EnvironmentsView, saysOf, type SignedChange, type SignedContent, type Standing, type UnsignedChange } from "../web/shared-environments.js";
 import { type BindingTarget, normalHosts, normalVariables, targetOf, trackOf } from "./model.js";
 import {
   type BindingView,
@@ -17,7 +17,6 @@ import {
   EnvironmentsUnreadable,
   type EntryView,
   type EnvironmentCommand,
-  type EnvironmentSecret,
   type EnvironmentsSnapshot,
   type EnvironmentStore,
   noEnvironment,
@@ -208,8 +207,7 @@ function secretNow(content: Secret & At, now: EnvironmentsSnapshot): Now {
   checkPlace(content, entries);
   const before = entries?.find(({ secret }) => secret === content.secret);
   if (before === undefined) return { content };
-  const said = ({ hosts, wildcard, header, prefix, variable }: EnvironmentSecret) => JSON.stringify([hosts, wildcard, header, prefix, variable]);
-  if (before.why === undefined && said(before) === said(content)) throw new Refusal(`${content.secret} stands in ${content.environment} exactly so already; there is nothing to sign`);
+  if (before.why === undefined && saysOf(before) === saysOf(content)) throw new Refusal(`${content.secret} stands in ${content.environment} exactly so already; there is nothing to sign`);
   return { content, before: standing(before) };
 }
 

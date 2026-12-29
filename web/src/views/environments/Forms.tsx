@@ -6,7 +6,7 @@ import { trackOptions } from "../../track-choices";
 import { useTrackNames } from "../../track-names";
 import { Refused } from "./Refused";
 import { useChallenge } from "./use-challenge";
-import { type Asked, type Challenge, variableOf } from "./words";
+import { type Asked, type Challenge, PLAIN, variableOf } from "./words";
 
 export interface FormProps {
   /** The environments as the page showed them when the form opened: a later read never changes the form. */
@@ -50,8 +50,6 @@ function ChangeForm({ title, change, onNone, base, readAgain, onChallenge, onClo
     </form>
   );
 }
-
-const PLAIN = { autoComplete: "off", autoCapitalize: "none", spellCheck: false } as const;
 
 /** Adds a secret to an environment, or edits the one of `entry`. It checks only for empty fields: the server has the rules. */
 export function SecretForm({ environment, entry, ...form }: FormProps & { environment: string; entry?: EntryRow | undefined }) {
