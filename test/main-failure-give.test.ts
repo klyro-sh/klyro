@@ -15,6 +15,7 @@ import { ClerkStateStore } from "../src/pipeline/state.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { tracksFile } from "../src/tracks/registry.js";
 import { recordTriageStart, recordTriageStartForFailures, TRIAGE_SESSION } from "../src/triage-cost.js";
+import { GATE_OFF_PROMPT } from "../src/triage-start.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub, type FakeIssue, type FakePull } from "./fake-github.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
@@ -36,7 +37,6 @@ beforeEach(() => {
   disk.full = false;
 });
 
-const GATE_OFF = "The quality gate is off (selfImprovement.qualityGate): do not follow quality-gate.md. When you open a pull request from a branch of the repository, open it ready for review, and still run `klyro triage follow` on it. Mark an open draft of the triage ready once its fix is complete, but leave one as it is that waits for an answer of the owner or in which a scan found a secret. Only when `klyro/security` or `klyro/review` failed on a head, settle that result as quality-gate.md says, and never push only to make it go away. This does not change whether you open pull requests or issues.";
 const ISSUE = "o/K#5";
 const KEY = "main-failure:o/k#5";
 const BOT = "github-actions[bot]";
@@ -148,7 +148,7 @@ describe("an open failure is given", () => {
     const w = await world({ self: { qualityGate } });
     await w.go(0);
     expect(w.prompts).toHaveLength(1);
-    expect(w.prompts[0]?.includes(GATE_OFF)).toBe(told);
+    expect(w.prompts[0]?.includes(GATE_OFF_PROMPT)).toBe(told);
   });
 
   it("to one new session, and to none while it works", async () => {

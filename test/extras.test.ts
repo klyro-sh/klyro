@@ -24,13 +24,13 @@ import { EGRESS_FILE_PATTERNS, snapshotDir, takeSnapshot } from "../src/snapshot
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { recordTriageStart, recordTriageStartForPulls } from "../src/triage-cost.js";
+import { GATE_OFF_PROMPT } from "../src/triage-start.js";
 import { triageHeldFile } from "../src/triage-held.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
-const GATE_OFF = "The quality gate is off (selfImprovement.qualityGate): do not follow quality-gate.md. When you open a pull request from a branch of the repository, open it ready for review, and still run `klyro triage follow` on it. Mark an open draft of the triage ready once its fix is complete, but leave one as it is that waits for an answer of the owner or in which a scan found a secret. Only when `klyro/security` or `klyro/review` failed on a head, settle that result as quality-gate.md says, and never push only to make it go away. This does not change whether you open pull requests or issues.";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -889,7 +889,7 @@ describe("owner-reported friction", () => {
     for (const fixes of ["issues", "prs"]) {
       await k.configure({ ...old, fixes, qualityGate: false });
       expect(await again()).toBe(STARTED);
-      expect(k.prompt()).toContain(GATE_OFF);
+      expect(k.prompt()).toContain(GATE_OFF_PROMPT);
     }
     await k.configure({ ...old, fixes: "prs" });
     expect(await again()).toBe(STARTED);

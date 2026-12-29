@@ -20,6 +20,7 @@ import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
+/** The one place that pins the words of GATE_OFF_PROMPT. */
 const GATE_OFF = "The quality gate is off (selfImprovement.qualityGate): do not follow quality-gate.md. When you open a pull request from a branch of the repository, open it ready for review, and still run `klyro triage follow` on it. Mark an open draft of the triage ready once its fix is complete, but leave one as it is that waits for an answer of the owner or in which a scan found a secret. Only when `klyro/security` or `klyro/review` failed on a head, settle that result as quality-gate.md says, and never push only to make it go away. This does not change whether you open pull requests or issues.";
 const PR = "o/K#7";
 const KEY = "triage-stuck:o/k#7";

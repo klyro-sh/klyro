@@ -1240,7 +1240,7 @@ describe("with selfImprovement.qualityGate off", () => {
   const OFF = self();
   const GATED = self({ qualityGate: true });
   const AUTO = self({ autoMerge: true });
-  const without = (...names: string[]) => `ithout a passed ${names.map((n) => `\`${n}\``).join(" and ")}: \`selfImprovement.qualityGate\` is off.`;
+  const without = (...names: string[]) => `without a passed ${names.map((n) => `\`${n}\``).join(" and ")}: \`selfImprovement.qualityGate\` is off.`;
   type Open = Awaited<ReturnType<typeof open>>;
 
   /** Sets which gate results have passed on the head; the others are not there. */
@@ -1350,7 +1350,7 @@ describe("with selfImprovement.qualityGate off", () => {
     await w.run();
     expect(await w.questions()).toEqual(["withdrawn merge by clerk"]);
     expect(w.gh.merges).toHaveLength(1);
-    expect(w.comments()).toEqual([`${RECORD} Merged w${without(REVIEW)}`]);
+    expect(w.comments()).toEqual([`${RECORD} Merged ${without(REVIEW)}`]);
   });
 
   it("with the setting on, a signed question that says both passed waits for a result and merges once it passed", async () => {
@@ -1372,7 +1372,7 @@ describe("with selfImprovement.qualityGate off", () => {
   ])("merges on a signed answer with %j passed, the comment that names the others first", async (passed, named, mark) => {
     const w = await question(passed);
     expect((await w.run()).actions).toContain(`post the record of a merge without a passed gate on ${PR}`);
-    expect(w.comments()).toEqual([`Klyro: merged w${without(...named)}`]);
+    expect(w.comments()).toEqual([`Klyro: merged ${without(...named)}`]);
     expect(w.writes()).toEqual(["POST /repos/o/k/issues/7/comments", "PUT /repos/o/k/pulls/7/merge"]);
     expect(await marks(w)).toEqual([mark]);
     expect(await w.questions()).toEqual(["answered merge acted"]);
@@ -1394,7 +1394,7 @@ describe("with selfImprovement.qualityGate off", () => {
     const auto = await ready([SECURITY], { ...AUTO, gates: { sensitiveExcept: ["package.json"], holdNewDependencies: false } }, files);
     await auto.run();
     expect(auto.gh.merges).toHaveLength(1);
-    expect(auto.comments()).toEqual([`${RECORD} It changes 1 sensitive file that \`gates.sensitiveExcept\` lets merge without asking. Merged w${without(REVIEW)}`]);
+    expect(auto.comments()).toEqual([`${RECORD} It changes 1 sensitive file that \`gates.sensitiveExcept\` lets merge without asking. Merged ${without(REVIEW)}`]);
     expect(await marks(auto)).toEqual(["automerge+review:1"]);
 
     const w = await question([], self({ requireSignature: false }), null);
@@ -1402,7 +1402,7 @@ describe("with selfImprovement.qualityGate off", () => {
     await w.inbox.answer((await w.last()).posted.id, { chosen: "merge", by: "cli" });
     await w.run();
     expect(w.gh.merges).toHaveLength(1);
-    expect(w.comments()).toEqual([`Klyro: merged on an owner answer without a passkey signature: \`selfImprovement.requireSignature\` is off. Merged w${without(SECURITY, REVIEW)}`]);
+    expect(w.comments()).toEqual([`Klyro: merged on an owner answer without a passkey signature: \`selfImprovement.requireSignature\` is off. Merged ${without(SECURITY, REVIEW)}`]);
     expect(await marks(w)).toEqual(["requiresignature+security+review:0"]);
   });
 
@@ -1411,7 +1411,7 @@ describe("with selfImprovement.qualityGate off", () => {
     beforeFullRead(auto, 2, () => pass(auto, REVIEW));
     await auto.run();
     expect(auto.gh.merges).toHaveLength(1);
-    expect(auto.comments()).toEqual([`${RECORD} Merged w${without(SECURITY)}`]);
+    expect(auto.comments()).toEqual([`${RECORD} Merged ${without(SECURITY)}`]);
 
     const w = await question([SECURITY, REVIEW]);
     beforeFullRead(w, 2, () => pass(w, REVIEW));
@@ -1453,12 +1453,12 @@ describe("with selfImprovement.qualityGate off", () => {
     refuse(w);
     await w.run();
     await w.run();
-    expect(w.comments()).toEqual([`Klyro: merged w${without(REVIEW)}`]);
+    expect(w.comments()).toEqual([`Klyro: merged ${without(REVIEW)}`]);
     w.hook.before = undefined;
     pass(w, REVIEW);
     await w.run();
     expect(w.gh.merges).toHaveLength(1);
-    expect(w.comments()).toEqual([`Klyro: merged w${without(REVIEW)}`, `Klyro: merged w${without(SECURITY)}`]);
+    expect(w.comments()).toEqual([`Klyro: merged ${without(REVIEW)}`, `Klyro: merged ${without(SECURITY)}`]);
   });
 
   it("makes one more full read before a merge on an answer, and none with the setting on", async () => {

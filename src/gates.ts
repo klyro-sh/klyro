@@ -51,8 +51,8 @@ export const TRIAGE_UNSIGNED_RECORD_LINE = `${PREFIX}${MERGED_UNSIGNED}: \`selfI
  */
 export function withGateRecord(line: string | undefined, notPassed: readonly string[]): string | undefined {
   if (notPassed.length === 0) return line;
-  const rest = `erged without a passed ${notPassed.map((name) => `\`${name}\``).join(" and ")}: \`selfImprovement.qualityGate\` is off.`;
-  return line === undefined ? `${PREFIX}m${rest}` : `${line} M${rest}`;
+  const sentence = (first: "Merged" | "merged") => `${first} without a passed ${notPassed.map((name) => `\`${name}\``).join(" and ")}: \`selfImprovement.qualityGate\` is off.`;
+  return line === undefined ? `${PREFIX}${sentence("merged")}` : `${line} ${sentence("Merged")}`;
 }
 
 /** The `gate-skipped` event's detail for a merge record: the PR, then its line without the prefix. */
