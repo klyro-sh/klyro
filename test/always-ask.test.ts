@@ -331,6 +331,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/web/views.ts",
       "src/web/shared-settings-help.ts",
       "src/push/phones.ts",
+      "src/push/title.ts",
       "src/web/shared-push.ts",
       "src/sessions/sign-in-terminal.ts",
       "src/web/runtime-sign-ins.ts",
