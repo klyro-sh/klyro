@@ -22,7 +22,11 @@ export const CI_PROOF_FILE = "klyro-proof.json";
 
 const HEAD_REF = "refs/klyro/proof-head";
 const GIT_TIMEOUT_MS = 5 * 60_000;
-/** Under the job's 50 minutes, so that a proof that hangs still leaves its output in the log. */
+/**
+ * Under the job's 50 minutes: the output is printed only once `klyro prove`
+ * ended, so a proof that hangs must be stopped before the job is, or the log
+ * holds none of it.
+ */
 const PROVE_TIMEOUT_MS = 45 * 60_000;
 
 /** What the target reads of GitHub's pull_request event. The branch fits what `klyro prove` takes after `origin/`, and is no option. */
@@ -113,6 +117,7 @@ export async function proveInCi(deps: CiProofDeps): Promise<void> {
   await rm(file, { force: true });
   // Without the summary's path: the tests' own tools write reports of both runs to it, where a failure is expected.
   const { GITHUB_STEP_SUMMARY: summary, ...proveEnv } = env;
+  out(`Proving pull request ${number} at ${head}. The log shows nothing more until both test runs ended, or for at most ${PROVE_TIMEOUT_MS / 60_000} minutes.`);
   const proved = await run(process.execPath, [join(root, "dist", "bin.js"), "prove", "--dir", worktree, "--base", `origin/${base}`, "--out", file], {
     cwd: root,
     env: { ...proveEnv, [TURN_ENV]: TURN_HELD },

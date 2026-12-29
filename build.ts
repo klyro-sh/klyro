@@ -899,6 +899,8 @@ class KlyroBuild extends Build {
           id: "reportFailure",
           name: "Report a failed main",
           runsOn: "ubuntu-latest",
+          // Every other job, so that a new one is never forgotten: test/workflows.test.ts compares the lists.
+          // `proof` is always skipped on main, so it never causes a report.
           needs: ["check", "checkMacos", "workflowLint", "web", "sandboxLinux", "proof"],
           if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
           timeoutMinutes: 10,

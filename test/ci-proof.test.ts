@@ -66,9 +66,10 @@ const gitCalls = () => calls.filter((c) => c.program === "git").map((c) => c.arg
 const proveCall = () => calls.find((c) => c.program !== "git");
 const summary = () => readFile(join(temp, "summary.md"), "utf8");
 
-/** What the runner would obey: the printed lines outside the stop-commands pair, as the runner reads lines. */
+/** What the runner would obey: the printed lines outside the stop-commands pair, as the runner reads lines, without the target's own first line. */
 function obeyed(): string[] {
-  const lines = printed.join("\n").split(/\r\n|\r|\n/);
+  const [first, ...lines] = printed.join("\n").split(/\r\n|\r|\n/);
+  expect(first).toBe(`Proving pull request 7 at ${HEAD}. The log shows nothing more until both test runs ended, or for at most 45 minutes.`);
   const token = /^::stop-commands::(.+)$/.exec(lines[0] ?? "")?.[1] ?? "";
   expect(token).not.toBe("");
   const end = lines.indexOf(`::${token}::`);
@@ -220,11 +221,11 @@ describe("text of the pull request", () => {
     await start();
     expect(printed).toEqual(expect.arrayContaining(["  ::error::x", "::add-mask::y", "::set-output name=a::b", "Outcome: head-failed", "::warning::y"]));
     expect(obeyed()).toEqual([]);
-    const first = printed[0];
+    const first = printed[1];
     printed = [];
     shallow = ["true", "false"];
     await start();
-    expect(printed[0]).toMatch(/^::stop-commands::[0-9a-f-]{36}$/);
-    expect(printed[0]).not.toBe(first);
+    expect(printed[1]).toMatch(/^::stop-commands::[0-9a-f-]{36}$/);
+    expect(printed[1]).not.toBe(first);
   });
 });
