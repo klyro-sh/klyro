@@ -2409,7 +2409,7 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting and the approval of a draft. `viewAddress` has the address the last five open. */
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting, the approval of a draft and the sign-in to a runtime. `viewAddress` has the address the last six open. */
 export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */

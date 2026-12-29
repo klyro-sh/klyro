@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FULL_ROUTES } from "../src/web/remote.js";
 import { APP_ROUTES, LOCAL_PAGE_CSP, pagePolicy, SECURITY_HEADERS } from "../src/web/server.js";
+import { hasTerminalPolicy } from "../web/src/places.js";
 
 // Whole policies on purpose: a directive that is added, dropped or widened has to be changed here
 // too. It binds no port, so it also runs where test/terminal.test.ts cannot.
@@ -21,6 +22,10 @@ describe("the page policies", () => {
     expect([...APP_ROUTES].filter((path) => pagePolicy(path) !== undefined)).toEqual(["/sessions", "/runtime-sign-in"]);
     for (const path of ["/sessions", "/runtime-sign-in"]) expect(pagePolicy(path), path).toBe(LOCAL_PAGE_CSP);
     for (const path of ["/runtime-sign-in/", "/runtime-sign-in?runtime=x", "/sessions/x", "/constructor", ""]) expect(pagePolicy(path), path).toBeUndefined();
+  });
+
+  it("are the ones the app loads a page for", () => {
+    for (const path of APP_ROUTES) expect(hasTerminalPolicy(path), path).toBe(pagePolicy(path) !== undefined);
   });
 });
 

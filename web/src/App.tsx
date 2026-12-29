@@ -10,7 +10,7 @@ import { ErrorState, LoadingState, ToastHost } from "./components";
 import { CountsProvider, useCounts } from "./counts";
 import { type Identity, IdentityProvider, isSignedIn, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
-import { AUTHORIZE_PATH, AUTHORIZE_TITLE, isLocalOnly, PLACES, type PlacePath, REMOTE_PLACES, RUNTIME_SIGN_IN_PATH, tabTitle, TITLES, type ViewPath } from "./places";
+import { AUTHORIZE_PATH, AUTHORIZE_TITLE, hasTerminalPolicy, isLocalOnly, PLACES, type PlacePath, REMOTE_PLACES, RUNTIME_SIGN_IN_PATH, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
 import { createUnsaved, UnsavedContext } from "./unsaved";
@@ -79,9 +79,6 @@ function signInOf(query: string): { runtime: string; sessions: boolean } | undef
   const runtime = params.get("runtime") ?? "";
   return runtime === "" ? undefined : { runtime, sessions: params.get("sessions") === "1" };
 }
-
-/** Whether the server serves the page at `path` with the policy a terminal needs (`pagePolicy` in src/web/server.ts), which a page gets only when it is loaded. */
-const hasTerminalPolicy = (path: string): boolean => path === "/sessions" || path === RUNTIME_SIGN_IN_PATH;
 
 function systemView(query: string): ViewPath {
   const wanted = `/system?tab=${new URLSearchParams(query).get("tab") ?? ""}`;

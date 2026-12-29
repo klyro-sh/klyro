@@ -8,6 +8,7 @@ import { visibleText } from "../visible-text";
 import { sectionHref, settingHref } from "./settings/areas";
 import { LiveTerminal, type TerminalEnd } from "./terminal/LiveTerminal";
 import { signInTerminalUrl } from "./terminal/protocol";
+import "./runtime-sign-in.css";
 import "./terminal/terminal.css";
 
 const STATUS = "/api/admin/runtimes";

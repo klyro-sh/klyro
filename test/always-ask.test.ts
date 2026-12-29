@@ -128,6 +128,7 @@ const MAY_MERGE: readonly string[] = [
   "web/src/views/memory.css",
   "web/src/views/more.css",
   "web/src/views/now/",
+  "web/src/views/runtime-sign-in.css",
   "web/src/views/sessions.css",
   "web/src/views/shipped.css",
   "web/src/views/updates.css",

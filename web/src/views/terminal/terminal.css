@@ -54,9 +54,6 @@
 .session-field-status.bad { color: var(--bad); }
 /* A press on a disabled button goes to its row, which keeps the focus where it is. */
 .session-keys > .k-button:disabled, .session-field-row > .k-button:disabled { pointer-events: none; }
-/* The page that signs in to a runtime: an id from its address, the command and the program's messages have no place to break. */
-.runtime-sign-in { overflow-wrap: anywhere; }
-.runtime-sign-in .pending code { min-width: 0; }
 .terminal-find { display: flex; gap: var(--space-3); }
 .terminal-find input { flex: 1; min-width: 0; font: inherit; padding: var(--space-2) var(--space-4); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
 
