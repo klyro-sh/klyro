@@ -230,7 +230,9 @@ async function scanTarget(options: ScanOptions, { owner, name, head, baseIn }: S
     }
   });
   tools.push(await scanForStoredSecrets(checked.git, stored, mergeBase, head));
-  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at, tools: joinWithOsv(tools, advisories).map((run) => cleanRun(run, stored.values)) };
+  // Joined before cleaned: `advisories` is keyed by the finding objects, and cleanRun makes new ones.
+  const joined = joinWithOsv(tools, advisories);
+  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at, tools: joined.map((run) => cleanRun(run, stored.values)) };
 }
 
 /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
