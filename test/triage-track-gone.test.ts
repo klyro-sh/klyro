@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { ConfigError, parseConfig } from "../src/config.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { configFields } from "../src/web/admin.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
@@ -81,7 +82,8 @@ it("is named only where the key is dropped, refused and shown in the history", a
   }
   const named: string[] = [];
   for (const path of files) {
-    if ((await readFile(join(ROOT, path), "utf8")).includes("selfImprovement.track")) named.push(path);
+    const text = await readFile(join(ROOT, path), "utf8");
+    if ((path.endsWith(".md") ? unwrap(text) : text).includes("selfImprovement.track")) named.push(path);
   }
   // src/config.ts drops the key and refuses it; the history names a change from before.
   expect(named.sort()).toEqual(["src/config.ts", "web/src/views/settings/history-words.ts"]);

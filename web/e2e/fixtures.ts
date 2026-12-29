@@ -260,7 +260,7 @@ const boardNow = {
         ],
         // board-open opens the held one: an entry asks for its merge, and it has no pull request.
         review: [withPull(short(204, "Check a merge twice"), "klyro-sh/klyro#979")],
-        held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine")],
+        held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine"), withPull(short(220, "Merge after the settings page", { readyPull: true }), "klyro-sh/klyro#980"), short(221, "Hold until the release is out", { blockers: { open: [REF, LONG_REF], unread: 1 } })],
         done: Array.from({ length: 41 }, (_, i) => short(100 + i, `Shipped ticket ${i + 1}`)),
       },
     },

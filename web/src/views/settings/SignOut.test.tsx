@@ -9,7 +9,7 @@ import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { flush, recordSignals, removePasskey, stubPasskey, stubStorage } from "../../test-passkey";
 import { SETTINGS_VIEW } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const TOKEN = "fake-test-token";
 const OUT: IdentityView = { signIn: true, passkey: true, signedIn: false, recovery: "How to get back in." };

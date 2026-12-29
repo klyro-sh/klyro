@@ -33,6 +33,7 @@ import {
   type SettingsHistoryView,
 } from "./shared-admin.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
+import { PUSH_PLATFORMS } from "./shared-push.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 
 /**
@@ -431,6 +432,10 @@ export const devicesSchema = z
           scopes: z.array(z.enum(["read", "records", "answer"])),
           approvedAt: iso,
           lastSeenAt: iso.optional().describe("Left out when it was never seen"),
+          push: z
+            .strictObject({ platform: z.enum(PUSH_PLATFORMS), registeredAt: iso })
+            .optional()
+            .describe("The app's phone for push notifications; left out when it registered none that counts, and when they could not be read"),
         }),
       )
       .optional()
