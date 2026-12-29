@@ -64,13 +64,14 @@ describe("the versioned API", () => {
     expect(doc.paths["/settings/help"]?.get).toMatchObject({ operationId: "getSettingsHelp", "x-klyro-remote": "read" });
   });
 
-  it("marks exactly the routes the mobile app's token opens: reads with read, and the five of decisions with answer", () => {
+  it("marks exactly the routes the mobile app's token opens: reads and its own phone with read, and the five of decisions with answer", () => {
     const doc = buildOpenApi() as { paths: Record<string, Record<string, any>> };
     const marked = Object.entries(doc.paths).flatMap(([path, ops]) => Object.entries(ops).filter(([, op]) => "x-klyro-app-scope" in op).map(([method, op]) => `${method} ${path} ${op["x-klyro-app-scope"]}`));
     const open = ["/now", "/now/waiting", "/shipped", "/shipped/details", "/tracks/names", "/settings", "/settings/help", "/updates", "/decisions", "/sessions", "/sessions/{name}/screen", "/away", "/openapi.json", "/meta"];
+    const phone = ["/push/phone", "/push/phone/remove"];
     const answers = ["/decisions/{id}/challenge", "/decisions/{id}/answer", "/decision-batch/challenge", "/decision-batch/answer", "/decisions/{id}/withdraw"];
-    expect(marked.sort()).toEqual([...open.map((path) => `get ${path} read`), ...answers.map((path) => `post ${path} answer`)].sort());
-    for (const route of API_ROUTES.filter((r) => r.appScope === "read")) expect([route.method, route.remote], route.id).toEqual(["GET", "read"]);
+    expect(marked.sort()).toEqual([...open.map((path) => `get ${path} read`), ...phone.map((path) => `post ${path} read`), ...answers.map((path) => `post ${path} answer`)].sort());
+    for (const route of API_ROUTES.filter((r) => r.appScope === "read")) expect([route.method, route.remote], route.id).toEqual(["postPushPhone", "postPushPhoneRemove"].includes(route.id) ? ["POST", "remote-only"] : ["GET", "read"]);
     expect(API_ROUTES.filter((r) => r.appScope === "answer").map((r) => r.id).sort()).toEqual(["postDecisionAnswer", "postDecisionBatchAnswer", "postDecisionBatchChallenge", "postDecisionChallenge", "postDecisionWithdraw"]);
     expect(API_ROUTES.find((r) => r.id === "getMeta")).toMatchObject({ path: "/meta", remote: "read" });
   });
