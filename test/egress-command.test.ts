@@ -7,14 +7,16 @@ import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { systemClock } from "../src/clock.js";
-import { type EgressCommandDeps, registerEgressCommands } from "../src/commands/egress.js";
+import { egressCommandDeps, type EgressCommandDeps, registerEgressCommands } from "../src/commands/egress.js";
 import { egressFile } from "../src/egress/session-file.js";
 import { EGRESS_JOB, JOBS } from "../src/install.js";
 import { EGRESS_KLYRO_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
+import { parseTicketRef } from "../src/refs.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { UNRECORDED_COMMANDS } from "../src/terminal-activity.js";
-import { content, FakePorts, put } from "./egress-serve-fakes.js";
+import { content, FakePorts, noSources, put } from "./egress-serve-fakes.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const P = 26_001;
@@ -45,6 +47,7 @@ function serve(stateDir: string, more: Partial<EgressCommandDeps> = {}) {
       now: () => systemClock.now(),
       sleep: () => turn(),
     },
+    sources: noSources(),
     start: ports.start,
     // The limit of the closes is over at once.
     after: (ms, fn) => {
@@ -218,6 +221,16 @@ describe("klyro egress serve", () => {
       }
       expect(guardBash("klyro track list", role)).toBeUndefined();
     }
+  });
+
+  it("reads the owner's environments and the secret store of this Klyro", async () => {
+    const paths = await tempPaths();
+    const secretStore = new FakeSecretStore();
+    const { sources } = egressCommandDeps({ env: {}, paths, run: fakeRunner(() => undefined).run, secretStore });
+    expect(sources.store).toBe(secretStore);
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(join(paths.configDir, "environments.json"), JSON.stringify({ version: 1, environments: {}, tracks: { "acme/app#1": { environment: null } }, repos: {} }));
+    expect(await sources.environments.forTicket(parseTicketRef("acme/app#1"), "acme/app")).toEqual({ kind: "none" });
   });
 
   it("is a command that the help does not list, that leaves no line in the activity log, and that only the egress job runs", async () => {

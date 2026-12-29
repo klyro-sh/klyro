@@ -2,7 +2,11 @@ import { chmod, mkdir, open, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { BigIntStats } from "node:fs";
 import type { EgressProxyOptions } from "../src/egress/proxy.js";
-import { egressFile, type EgressFileHandle, type EgressFileSystem } from "../src/egress/session-file.js";
+import type { EgressSecretSources } from "../src/egress/serve-secrets.js";
+import { egressFile, type EgressFileHandle, type EgressFileSecrets, type EgressFileSystem } from "../src/egress/session-file.js";
+import type { EnvironmentSecret, TicketEnvironment } from "../src/environments/store.js";
+import { type TicketRef, ticketIdentity } from "../src/refs.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 
 /** Shared by the suites of `klyro egress serve`. */
 
@@ -11,6 +15,48 @@ export const tokenOf = (session: string): string => `MARKER-${session}-`.padEnd(
 
 export const content = (session: string, port: number, more: Record<string, unknown> = {}): string =>
   JSON.stringify({ version: 1, port, token: tokenOf(session), hosts: ["example.com"], ...more });
+
+/** The part of a session's file that names its environment. */
+export const part = (more: Partial<EgressFileSecrets> = {}): EgressFileSecrets => ({ environment: "prod", track: "acme/app#1", repo: "acme/app", names: ["openai"], hosts: ["api.example.com"], ...more });
+
+export const entry = (secret: string, more: Partial<EnvironmentSecret> = {}): EnvironmentSecret => ({
+  secret,
+  hosts: ["api.example.com"],
+  wildcard: false,
+  header: "Authorization",
+  prefix: "Bearer",
+  variable: `${secret.toUpperCase().replaceAll("-", "_")}_KEY`,
+  ...more,
+});
+
+/** Stands in for the owner's environments: every ticket gets `answer`. */
+export class FakeEnvironments {
+  answer: TicketEnvironment = { kind: "none" };
+  /** What a read fails with, while it does. */
+  failure: Error | undefined;
+  /** Each ticket asked for, as its track and repo. */
+  readonly asked: string[] = [];
+
+  give(name: string, ...secrets: EnvironmentSecret[]): void {
+    this.answer = { kind: "environment", name, secrets, refused: [], commands: [], refusedCommands: [] };
+  }
+
+  async forTicket(track: TicketRef, repo: string): Promise<TicketEnvironment> {
+    this.asked.push(`${ticketIdentity(track)} ${repo}`);
+    if (this.failure !== undefined) throw this.failure;
+    return this.answer;
+  }
+}
+
+/** For a server whose sessions have no secrets: whatever reads one of these fails its test. */
+export const noSources = (): EgressSecretSources => {
+  const asked = (): never => {
+    throw new Error("a secret was asked for");
+  };
+  return { environments: { forTicket: asked }, store: { readAll: asked } };
+};
+
+export const fakeSources = () => ({ environments: new FakeEnvironments(), store: new FakeSecretStore() });
 
 /** Writes a session's file as it is given, and returns its path. */
 export async function put(stateDir: string, session: string, text: string, mode = 0o600): Promise<string> {
@@ -67,6 +113,8 @@ export class FakePorts {
   /** Ports whose close never settles, or fails. */
   readonly hanging = new Set<number>();
   readonly failing = new Set<number>();
+  /** What happens while a port closes. */
+  readonly closing = new Map<number, () => void>();
 
   readonly start = async (options: EgressProxyOptions) => {
     this.started.push(options);
@@ -80,6 +128,7 @@ export class FakePorts {
     return {
       port,
       close: async (): Promise<void> => {
+        this.closing.get(port)?.();
         if (this.hanging.has(port)) return new Promise<void>(() => {});
         if (this.failing.has(port)) throw failure("EBADF");
         this.open.delete(port);

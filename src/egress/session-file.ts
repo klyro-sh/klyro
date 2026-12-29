@@ -6,14 +6,17 @@ import { constants as osConstants } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
+import { DNS_NAME, isRepoKey, isTrackKey } from "../environments/model.js";
 import { isNotFound, PRIVATE_DIR_MODE, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import { SECRET_NAME } from "../secret-store/store.js";
 import { SAFE_NAME, sessionDir } from "../sessions/activity.js";
 import { parseAllowlist } from "./allowlist.js";
 
 /**
  * The file that tells Klyro's egress proxy about one session: its port, its
- * token and the hosts it may reach (SPEC.md "The egress proxy"). Whoever reads
+ * token and the hosts it may reach, and, for a session with an environment,
+ * which one (SPEC.md "The egress proxy"). Whoever reads
  * it can use that session's port, so nothing here puts the token, or any other
  * text of a file, in an error or a reason. `klyro egress serve` reads the files
  * (serve.ts). While `sessions.network.egressProxy` is on, a worker's start makes
@@ -26,14 +29,24 @@ const PORT_COUNT = 1_000;
 const TOKEN_BYTES = 32;
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_HOSTS = 1_000;
+const MAX_NAMES = 50;
 const LOCK_WAIT_MS = 10_000;
 
 const portSchema = z.number().int().min(1024).max(65_535);
+const secretName = z.string().regex(SECRET_NAME);
+const secretsSchema = z.strictObject({
+  environment: secretName,
+  track: z.string().refine(isTrackKey),
+  repo: z.string().refine(isRepoKey),
+  names: z.array(secretName).min(1).max(MAX_NAMES),
+  hosts: z.array(z.string().refine((host) => DNS_NAME.test(host.replace(/^\*\./, "")))).min(1).max(MAX_HOSTS),
+});
 const fileSchema = z.strictObject({
   version: z.literal(1),
   port: portSchema,
   token: z.string().min(32).max(256),
   hosts: z.array(z.string()).max(MAX_HOSTS),
+  secrets: secretsSchema.optional(),
 });
 
 /** Why a file is bad, in Klyro's own words: never a text of the file or of a parser. */
@@ -56,12 +69,27 @@ export type EgressFileProblem =
   | "port"
   | "token"
   | "hosts"
-  | "host";
+  | "host"
+  | "secrets";
+
+/** The session's environment, as its start found it. It holds no value, and widens nothing: a host here that the file's own `hosts` do not allow is refused. */
+export interface EgressFileSecrets {
+  readonly environment: string;
+  /** The track and the repo whose binding gives the environment, as `environments.json` writes them. */
+  readonly track: string;
+  readonly repo: string;
+  /** The names of the environment's secrets. */
+  readonly names: readonly string[];
+  /** The hosts of those secrets: exact names, and `*.` before one. */
+  readonly hosts: readonly string[];
+}
 
 export interface EgressFileContent {
   readonly port: number;
   readonly token: string;
   readonly hosts: readonly string[];
+  /** Missing for a session without an environment. */
+  readonly secrets?: EgressFileSecrets | undefined;
 }
 
 /** `stat` is the open handle's, taken before the content was read, so a later one tells whether the file changed since. */
@@ -146,15 +174,15 @@ function parseContent(text: string): Parsed {
   const parsed = fileSchema.safeParse(raw);
   if (!parsed.success) {
     const field = parsed.error.issues[0]?.path[0];
-    return bad(field === "version" || field === "port" || field === "token" || field === "hosts" ? field : "fields");
+    return bad(field === "version" || field === "port" || field === "token" || field === "hosts" || field === "secrets" ? field : "fields");
   }
-  const { port, token, hosts } = parsed.data;
+  const { port, token, hosts, secrets } = parsed.data;
   try {
     parseAllowlist(hosts);
   } catch {
     return bad("host");
   }
-  return { kind: "ok", port, token, hosts };
+  return { kind: "ok", port, token, hosts, ...(secrets === undefined ? {} : { secrets }) };
 }
 
 /**
@@ -206,6 +234,8 @@ export interface EgressFileOptions {
   readonly session: string;
   /** Entries in the form of `sessions.network.allow`. */
   readonly hosts: readonly string[];
+  /** Without it the file names no environment, also when it did before. */
+  readonly secrets?: EgressFileSecrets | undefined;
   readonly clock: Clock;
   readonly files?: EgressFileSystem;
 }
@@ -223,10 +253,35 @@ function checkHosts(hosts: readonly string[]): void {
   if (hosts.length > MAX_HOSTS) throw new Error(`${hosts.length} hosts are more than the ${MAX_HOSTS} the egress proxy takes for one session; shorten sessions.network.allow`);
 }
 
+/** Refuses a part that `readEgressFile` would refuse, and quotes nothing of it. */
+function checkSecrets(secrets: EgressFileSecrets | undefined): void {
+  if (secrets !== undefined && !secretsSchema.safeParse(secrets).success) {
+    throw new Error("the environment, track, repo, secret names or hosts for the session's egress file break a rule; nothing was written");
+  }
+}
+
+/** The part as text, its fields always in the same order. */
+const secretsText = (secrets: EgressFileSecrets | undefined): string => {
+  if (secrets === undefined) return "";
+  const { environment, track, repo, names, hosts } = secrets;
+  return JSON.stringify({ environment, track, repo, names, hosts });
+};
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((text, i) => text === b[i]);
+
+/** Whether two files give a session the same hosts and the same environment. */
+const sameReach = (a: Pick<EgressFileContent, "hosts" | "secrets">, b: Pick<EgressFileContent, "hosts" | "secrets">): boolean =>
+  sameList(a.hosts, b.hosts) && secretsText(a.secrets) === secretsText(b.secrets);
+
+export const sameEgressContent = (a: EgressFileContent, b: EgressFileContent): boolean => a.port === b.port && a.token === b.token && sameReach(a, b);
+
 /** The file's text; throws when `readEgressFile` would refuse it for its size. */
-function render({ port, token, hosts }: EgressFileContent): string {
-  const text = `${JSON.stringify({ version: 1, port, token, hosts })}\n`;
-  if (Buffer.byteLength(text) > MAX_FILE_BYTES) throw new Error(`the hosts are too long for one session's egress file (${MAX_FILE_BYTES} bytes); shorten sessions.network.allow`);
+function render({ port, token, hosts, secrets }: EgressFileContent): string {
+  const text = `${JSON.stringify({ version: 1, port, token, hosts, ...(secrets === undefined ? {} : { secrets }) })}\n`;
+  if (Buffer.byteLength(text) > MAX_FILE_BYTES) {
+    const shorten = secrets === undefined ? "sessions.network.allow" : "sessions.network.allow or the hosts of the environment's secrets";
+    throw new Error(`the hosts are too long for one session's egress file (${MAX_FILE_BYTES} bytes); shorten ${shorten}`);
+  }
   return text;
 }
 
@@ -277,12 +332,13 @@ async function pickPort(taken: ReadonlySet<number>, isFree: (port: number) => Pr
  * here, always after that one.
  */
 export async function createEgressFile(options: CreateEgressFileOptions): Promise<EgressAccess> {
-  const { stateDir, session, hosts } = options;
+  const { stateDir, session, hosts, secrets } = options;
   checkHosts(hosts);
+  checkSecrets(secrets);
   return withPortsLock(options, async () => {
     const port = await pickPort(await portsOfOthers(options), options.portFree ?? portFree);
     const token = randomBytes(TOKEN_BYTES).toString("base64url");
-    const text = render({ port, token, hosts });
+    const text = render({ port, token, hosts, secrets });
     if (!(await hasFolder(options))) await mkdir(sessionDir(stateDir, session), { recursive: true, mode: PRIVATE_DIR_MODE });
     await writeFileAtomic(egressFile(stateDir, session), text);
     return { port, token };
@@ -290,7 +346,7 @@ export async function createEgressFile(options: CreateEgressFileOptions): Promis
 }
 
 /**
- * Brings the hosts of a session's file up to date for a restore, and keeps its
+ * Brings the hosts and the environment of a session's file up to date for a restore, and keeps its
  * port and token, which the session's settings name. Throws, and writes
  * nothing, when the file is missing or bad. The caller holds `sessions.lock`,
  * as `SessionService.locked` does for a restore, so that a stop cannot remove
@@ -298,16 +354,17 @@ export async function createEgressFile(options: CreateEgressFileOptions): Promis
  * that one.
  */
 export async function renewEgressFile(options: EgressFileOptions): Promise<EgressAccess> {
-  const { stateDir, session, hosts, files } = options;
+  const { stateDir, session, hosts, secrets, files } = options;
   checkHosts(hosts);
+  checkSecrets(secrets);
   return withPortsLock(options, async () => {
     const read = await readEgressFile(stateDir, session, files);
     if (read.kind !== "ok") {
       throw new Error(`the egress file of session ${session} is ${read.kind === "bad" ? `bad (${read.reason})` : "missing"}; start the session again`);
     }
     const { port, token } = read;
-    if (hosts.length === read.hosts.length && hosts.every((host, i) => host === read.hosts[i])) return { port, token };
-    const text = render({ port, token, hosts });
+    if (sameReach({ hosts, secrets }, read)) return { port, token };
+    const text = render({ port, token, hosts, secrets });
     // The write would make a missing folder again, for a session that was stopped.
     if (!(await hasFolder(options))) throw new Error(`the folder of session ${session} is gone; start the session again`);
     await writeFileAtomic(egressFile(stateDir, session), text);

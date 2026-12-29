@@ -2,18 +2,22 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
+import { createServer as createHttpsServer } from "node:https";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { afterEach, describe, expect, it } from "vitest";
+import { connect as connectTls, type TLSSocket } from "node:tls";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { systemClock } from "../src/clock.js";
 import { parseConfig } from "../src/config.js";
-import { EGRESS_USER } from "../src/egress/proxy.js";
+import { createEgressAuthority } from "../src/egress/authority.js";
+import { EGRESS_USER, startEgressProxyTrusting } from "../src/egress/proxy.js";
 import { EgressServer } from "../src/egress/serve.js";
 import { egressFile } from "../src/egress/session-file.js";
 import { parseTicketRef } from "../src/refs.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
-import { content, put, tokenOf } from "./egress-serve-fakes.js";
+import { content, entry, failure, fakeSources, noSources, part, put, tokenOf } from "./egress-serve-fakes.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 // These bind a local port, which a worker's sandbox refuses (test/local-port-suites.json).
@@ -81,7 +85,7 @@ async function refusesConnections(port: number): Promise<boolean> {
 function serverOn(stateDir: string) {
   const lines: string[] = [];
   const clock = new FakeClock();
-  const server = new EgressServer({ stateDir, clock, write: (text) => lines.push(text) });
+  const server = new EgressServer({ stateDir, clock, write: (text) => lines.push(text), sources: noSources() });
   cleanups.push(() => server.shutdown());
   return { server, lines, clock };
 }
@@ -206,5 +210,101 @@ describe("klyro egress serve on real ports", () => {
     expect(await exited).toEqual([0, null]);
     expect(performance.now() - from).toBeLessThan(5_000);
     expect(existsSync(join(stateDir, "egress.lock"))).toBe(false);
+  });
+});
+
+describe("a session with an environment, on real ports", () => {
+  const HOST = "api.example.com";
+  const VALUE = "VALUE-MARKER-9f3Q";
+
+  /** An open session whose secret `openai` is for a host on this machine with a certificate of its own. */
+  async function world(answers = true) {
+    const theirs = await createEgressAuthority({ hosts: [HOST], clock: systemClock });
+    const seen: { url: string | undefined; authorization: string | undefined }[] = [];
+    const host = createHttpsServer({ ...(await theirs.credentialsFor(HOST)) }, (request, response) => {
+      seen.push({ url: request.url, authorization: request.headers.authorization });
+      if (answers) response.end("hello");
+    });
+    const hostPort = await listen(host);
+    const stateDir = await tempDir();
+    const port = await freePort();
+    const sources = fakeSources();
+    sources.environments.give("prod", entry("openai"));
+    sources.store.data.values.set("openai", VALUE);
+    const lines: string[] = [];
+    const server = new EgressServer({
+      stateDir,
+      clock: systemClock,
+      write: (text) => lines.push(text),
+      sources,
+      readAuthorities: () => [],
+      start: (options) => startEgressProxyTrusting({ ...options, resolve: async () => [{ address: "127.0.0.1", family: 4 }] }, [theirs.certificate]),
+    });
+    cleanups.push(() => server.shutdown());
+    const hosts = [`${HOST}:${hostPort}`, `127.0.0.1:${hostPort}`];
+    await put(stateDir, "a", content("a", port, { hosts, secrets: part({ hosts: [HOST, "elsewhere.test"] }) }));
+    await server.scan();
+    /** A TLS connection through the session's port, which trusts only the file of the session's authority. */
+    const inside = async (): Promise<TLSSocket> => {
+      const { status, socket } = await tunnel(port, `${HOST}:${hostPort}`, tokenOf("a"));
+      expect(status).toBe(200);
+      const secure = connectTls({ socket, ca: await readFile(join(stateDir, "egress-ca", "a", "ca.pem"), "utf8"), servername: HOST });
+      secure.on("error", () => {});
+      await once(secure, "secureConnect");
+      return secure;
+    };
+    const send = (secure: TLSSocket, path: string): void =>
+      void secure.write(`GET ${path} HTTP/1.1\r\nHost: ${HOST}:${hostPort}\r\nAuthorization: Bearer klyro-secret:openai\r\n\r\n`);
+    /** Sends a request and gives what comes back, up to `until`. */
+    const ask = async (secure: TLSSocket, path: string, until: string): Promise<string> => {
+      let answer = "";
+      const got = (chunk: Buffer): void => void (answer += chunk.toString("latin1"));
+      secure.on("data", got);
+      send(secure, path);
+      await vi.waitFor(() => expect(answer).toContain(until), { timeout: 5_000 });
+      secure.off("data", got);
+      return answer;
+    };
+    return { stateDir, port, server, sources, seen, lines, inside, send, ask };
+  }
+
+  it("puts the value in for the host, and stops on the same connection once the entry is removed", async () => {
+    const { sources, seen, lines, inside, ask } = await world();
+    const secure = await inside();
+    expect(await ask(secure, "/PATH-MARKER?q=QUERY-MARKER", "hello")).toMatch(/^HTTP\/1\.1 200 /);
+    expect(seen).toEqual([{ url: "/PATH-MARKER?q=QUERY-MARKER", authorization: `Bearer ${VALUE}` }]);
+    sources.environments.give("prod");
+    expect(await ask(secure, "/again", "openai")).toMatch(/^HTTP\/1\.1 403 /);
+    expect(seen).toHaveLength(1);
+    expect(lines.slice(1)).toEqual([`a: used openai on ${HOST}: GET 200\n`, `a: misused openai on ${HOST}: host\n`]);
+    expect(lines.join("")).not.toContain("MARKER");
+  });
+
+  it("refuses a host of the secrets that the session may not reach", async () => {
+    const { port, lines } = await world();
+    expect((await tunnel(port, "elsewhere.test:443", tokenOf("a"))).status).toBe(403);
+    expect(lines.slice(1)).toEqual(["a: refused elsewhere.test:443: not-listed\n"]);
+  });
+
+  it("answers 502 when the environments or the store cannot be read, and tells nobody the error", async () => {
+    const { sources, seen, lines, inside, ask } = await world();
+    sources.environments.failure = failure("EACCES");
+    const answers = [await ask(await inside(), "/", "could not get the secrets")];
+    sources.environments.failure = undefined;
+    sources.store.readAll = () => Promise.reject(failure("EPERM"));
+    answers.push(await ask(await inside(), "/", "could not get the secrets"));
+    for (const answer of answers) expect(answer).toMatch(/^HTTP\/1\.1 502 /);
+    expect(seen).toEqual([]);
+    expect(lines.slice(1)).toEqual(["a: error ENVIRONMENTS_UNREADABLE\n", "a: error SECRET_STORE_UNREADABLE\n"]);
+    expect([...answers, ...lines].join("")).not.toMatch(/MARKER|EACCES|EPERM/);
+  });
+
+  it("logs the use of a request that is under way when its instance closes", async () => {
+    const { stateDir, server, seen, lines, inside, send } = await world(false);
+    send(await inside(), "/");
+    await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5_000 });
+    await rm(egressFile(stateDir, "a"));
+    await server.scan();
+    expect(lines.slice(1)).toEqual([`a: used openai on ${HOST}: GET failed\n`, expect.stringMatching(/^a: port \d+ closed\n$/)]);
   });
 });

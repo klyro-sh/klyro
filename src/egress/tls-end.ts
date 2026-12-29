@@ -11,7 +11,8 @@ import { BodyScanner, type Framing, type Head, headersOf, judgeHead, namedByConn
  * The connections of a host that has a secret (SPEC.md "Injection"): the proxy
  * ends the client's TLS here, asks the rules of injection.ts about each
  * request, and sends it with the values in over a TLS connection of its own.
- * Nothing gives an instance secrets yet: klyro-sh/klyro#327 does.
+ * serve-secrets.ts gives an instance the secrets of its session's file, which
+ * names none yet: klyro-sh/klyro#327 writes them there.
  */
 
 /** A value that went out to a host. It holds the secret's name, never its value. */

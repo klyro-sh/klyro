@@ -190,14 +190,16 @@ flowchart LR
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
-  - `authority.ts`: the certificate authority limited to a list of hosts, which no session has yet; the only importer of `@peculiar/x509` and the packages it needs.
+  - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
+  - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, which none does yet; the only importer of `@peculiar/x509` and the packages it needs.
   - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.
+  - `serve-secrets.ts`: the secrets of a session whose file names an environment, from the owner's environments, and the one place where the process reads the secret store.
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
-  - `session-file.ts`: the file per session that holds its port, token and hosts, with the choice of the port.
-  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; no session gives an instance secrets yet.
+  - `session-file.ts`: the file per session that holds its port, token and hosts, and may name its environment, with the choice of the port.
+  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets, for no session yet.
 - `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); no worker gets one yet.
   - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
@@ -368,7 +370,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); of the rest only four read values from it, to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); of the rest only five read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), and four to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
