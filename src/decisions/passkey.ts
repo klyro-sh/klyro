@@ -303,7 +303,7 @@ export interface RulingRetireContent {
   readonly at: string;
 }
 
-/** A passkey signature as it is stored with what it signed: in repo memory a ruling or its retirement, in a draft an approval, in `environments.json` an entry or a binding. */
+/** A passkey signature as it is stored with what it signed: in repo memory a ruling or its retirement, in a draft an approval, in `environments.json` an entry, a broker command or a binding. */
 export interface OwnerSignature {
   readonly credentialId: string;
   /** The challenge's nonce, base64url. */
@@ -392,14 +392,36 @@ export function environmentUnbindingChallenge(nonce: Uint8Array, content: Enviro
   return boundChallenge(nonce, "klyro-environment-unbinding", { track, environment, at });
 }
 
+/** One argument of a broker command: a fixed text, or a place the worker fills in, with the fixed text right before it. */
+export type EnvironmentCommandArgument = string | { readonly prefix: string; readonly kind: string };
+
+/** What the owner signs to put a broker command in an environment (SPEC "Broker commands"): the environment, the command's name, everything the entry says, and the time Klyro chose. */
+export interface EnvironmentCommandContent {
+  readonly environment: string;
+  readonly command: string;
+  readonly program: string;
+  readonly args: readonly EnvironmentCommandArgument[];
+  /** Which secret of the secret store goes into which variable. */
+  readonly variables: readonly { readonly variable: string; readonly secret: string }[];
+  readonly at: string;
+}
+
+/** The bytes the owner signs to put a broker command in an environment. Its prefix differs from every other challenge's. */
+export function environmentCommandChallenge(nonce: Uint8Array, content: EnvironmentCommandContent): Uint8Array<ArrayBuffer> {
+  const { environment, command, program, args, variables, at } = content;
+  return boundChallenge(nonce, "klyro-environment-command", { environment, command, program, args, variables, at });
+}
+
 /** A change of the environments that the owner signs (SPEC "What needs the owner's signature"). */
 export type EnvironmentChange =
   | { readonly kind: "environment-secret"; readonly content: EnvironmentSecretContent }
+  | { readonly kind: "environment-command"; readonly content: EnvironmentCommandContent }
   | { readonly kind: "environment-binding"; readonly content: EnvironmentBindingContent }
   | { readonly kind: "environment-unbinding"; readonly content: EnvironmentUnbindingContent };
 
 function environmentChallenge(change: EnvironmentChange, nonce: Uint8Array): Uint8Array<ArrayBuffer> {
   if (change.kind === "environment-secret") return environmentSecretChallenge(nonce, change.content);
+  if (change.kind === "environment-command") return environmentCommandChallenge(nonce, change.content);
   if (change.kind === "environment-binding") return environmentBindingChallenge(nonce, change.content);
   return environmentUnbindingChallenge(nonce, change.content);
 }
@@ -521,6 +543,7 @@ const ANOTHER: Readonly<Record<OwnerKind, string>> = {
   "ruling-retire": "the signature is for another ruling",
   "draft-approval": "the signature is for another draft approval, or the draft was sent back since; read the draft and approve it again",
   "environment-secret": `the signature is for another change, or ${ENVIRONMENTS_CHANGED}`,
+  "environment-command": `the signature is for another change, or ${ENVIRONMENTS_CHANGED}`,
   "environment-binding": `the signature is for another change, or ${ENVIRONMENTS_CHANGED}`,
   "environment-unbinding": `the signature is for another change, or ${ENVIRONMENTS_CHANGED}`,
 };
@@ -1123,7 +1146,7 @@ export class Signer {
     return this.ownerOptions(change.kind, { content: change.content, seen }, (nonce) => environmentChallenge(change, nonce));
   }
 
-  /** Checks a signed change of the environments against the challenge issued for exactly this content and `seen`; returns what an entry or a binding stores. */
+  /** Checks a signed change of the environments against the challenge issued for exactly this content and `seen`; returns what an entry, a command or a binding stores. */
   verifyEnvironment(change: EnvironmentChange, assertion: AuthenticationResponseJSON | undefined, seen: string): Promise<OwnerSignature> {
     return this.verifyOwner(change.kind, { content: change.content, seen }, (nonce) => environmentChallenge(change, nonce), assertion);
   }
@@ -1468,6 +1491,11 @@ export function checkSignedApproval(approval: DraftApprovalContent & { readonly 
 /** Checks a stored entry of an environment, as `checkMacSignature` says: one with any changed part no longer verifies. */
 export function checkSignedEnvironmentSecret(entry: EnvironmentSecretContent & { readonly signature?: unknown }, passkeys: PasskeyStore): Promise<SignatureCheck> {
   return checkMacSignature(entry.signature, (nonce) => environmentSecretChallenge(nonce, entry), "entry", passkeys);
+}
+
+/** Checks a stored broker command of an environment, as `checkMacSignature` says: one with any changed part no longer verifies. */
+export function checkSignedEnvironmentCommand(command: EnvironmentCommandContent & { readonly signature?: unknown }, passkeys: PasskeyStore): Promise<SignatureCheck> {
+  return checkMacSignature(command.signature, (nonce) => environmentCommandChallenge(nonce, command), "command", passkeys);
 }
 
 /** Checks a stored binding of an environment, as `checkMacSignature` says: one with any changed part no longer verifies. */

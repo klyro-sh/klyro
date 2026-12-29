@@ -6,7 +6,7 @@ import { runDoctor } from "../src/doctor.js";
 import { FrictionLog } from "../src/friction.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { TRIAGE_SESSION } from "../src/sessions/service.js";
-import { describeRun, forcedStartsToday, newestTriageStart, readTriageRuns, recordTriageStart, recordTriageStartForPulls, triagePause, type TriageRun } from "../src/triage-cost.js";
+import { describeRun, forcedStartsToday, newestTriageStart, failureStartsSince, readTriageRuns, recordTriageStart, recordTriageStartForFailures, recordTriageStartForPulls, triagePause, type TriageRun } from "../src/triage-cost.js";
 import { claudeTranscripts } from "../src/runtimes/claude-code/transcripts.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -242,6 +242,25 @@ describe("triage runs", () => {
     const runs = await readTriageRuns({ stateDir, friction: [], usage: false });
     expect(runs.map((r) => r.pulls)).toEqual([undefined, 2, 1]);
     expect(runs.map((r) => describeRun(r, () => "17 Dec").split(";")[0])).toEqual(["- 17 Dec: 2 waited", "- 17 Dec: for 2 pull requests", "- 17 Dec: for 1 pull request"]);
+  });
+
+  it("treats a run for failures on main as one for pull requests: out of the stop rule and of the newest start", async () => {
+    const failures = (startedAt: number, acted = 0): TriageRun => ({ ...run(startedAt, acted), pending: 0, failures: 1 });
+    const never = Number.NEGATIVE_INFINITY;
+    expect(triagePause([run(1, 0), failures(2), run(3, 0), failures(4, 1)], 2, never)).toEqual({ paused: true, idleRuns: 2 });
+    expect(triagePause([run(1, 0), failures(2), failures(3)], 2, never)).toEqual({ paused: false, idleRuns: 1 });
+    expect(triagePause([run(1, 0), run(2, 0), failures(3)], 2, never, true)).toEqual({ paused: true, idleRuns: 2 });
+
+    const stateDir = await tempDir();
+    expect(await failureStartsSince(stateDir, 0)).toBe(0);
+    await recordTriageStart(stateDir, 1, 2);
+    await recordTriageStartForFailures(stateDir, { at: 5, runtime: "claude-code", failures: 2 });
+    await recordTriageStartForFailures(stateDir, { at: 6, runtime: "claude-code", failures: 1 });
+    expect(await newestTriageStart(stateDir)).toBe(1);
+    expect(await failureStartsSince(stateDir, 5)).toBe(1);
+    const runs = await readTriageRuns({ stateDir, friction: [], usage: false });
+    expect(runs.map((r) => r.failures)).toEqual([undefined, 2, 1]);
+    expect(runs.map((r) => describeRun(r, () => "17 Dec").split(";")[0])).toEqual(["- 17 Dec: 2 waited", "- 17 Dec: for 2 failures on main", "- 17 Dec: for 1 failure on main"]);
   });
 });
 

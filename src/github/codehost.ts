@@ -6,7 +6,7 @@ import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
 import { downloadArtifact, downloadJobLog, latestCiRun, latestDefaultBranchRun, readJob, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
-import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
+import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo, type ViewerOptions } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import { parseRepo } from "./refs.js";
 import {
@@ -257,8 +257,8 @@ export class GitHubCodeHost implements CodeHost {
   }
 
   /** The signed-in login and GitHub's rate limit; GitHub's alone, so not on CodeHost. */
-  viewer(): Promise<ViewerInfo> {
-    return fetchViewer(this.client);
+  viewer(options?: ViewerOptions): Promise<ViewerInfo> {
+    return fetchViewer(this.client, options);
   }
 
   /** The token's scopes and push access on one repo, read once without retries; GitHub's alone, so not on CodeHost. */
