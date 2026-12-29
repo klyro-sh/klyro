@@ -2371,7 +2371,7 @@ describe("the klyro check on the channel release", () => {
 
   it("is ok with no config file on a clone past the newest release, and names the way back to the branch", async () => {
     const { remote, root } = await w.make();
-    for (const repo of [remote, root]) await w.sign(repo, "v0.1.0", w.commits.bare);
+    await w.sign(remote, "v0.1.0", w.commits.bare);
     const line = await doctorLine(root, await tempPaths());
     expect(line.status).toBe("ok");
     for (const part of ["follows signed releases", "no signed release newer than", "klyro config set updates.channel branch"]) expect(line.detail).toContain(part);
