@@ -373,7 +373,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
   registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
-  registerDraftCommands(program, deps, { out: deps.out });
+  registerDraftCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerEnvCommands(program, deps, { out: deps.out, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 

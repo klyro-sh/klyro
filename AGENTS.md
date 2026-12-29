@@ -138,7 +138,7 @@ flowchart LR
   - `checks.ts`: the quality gate.
   - `comment-lines.ts`: prints other people's comments, marked and escaped, for `changes` and `klyro worker issue`.
   - `decisions.ts`: decision, inbox, passkey.
-  - `drafts.ts`: `klyro draft return`.
+  - `drafts.ts`: `klyro draft approve` and `return`.
   - `egress.ts`: the egress proxy of every session.
   - `extras.ts`: away, snapshot, friction, triage, scorecard, stats, daily.
   - `findings.ts`: `klyro finding`.
@@ -183,6 +183,7 @@ flowchart LR
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
   - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason.
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing.
+  - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token are in `src/runtimes/claude-code/shell.ts`.

@@ -630,7 +630,7 @@ An older build refuses a config that holds `gates`, or a gate it does not know s
 
 ## Track Authoring
 
-**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), the signature of [Approving a draft](#approving-a-draft), and [Draft states](#draft-states), which are built in `src/drafts/`. The record of publishing and the move to `published` are built with them (klyro-sh/klyro#1032), and nothing writes that record yet: klyro-sh/klyro#1015 does. The texts of the issues that publishing opens are built too (`src/drafts/issue-text.ts`, klyro-sh/klyro#1014), and nothing opens an issue yet. The routes to read, check, approve and send back a draft (see [API](#api), Drafts) and `klyro draft return` reach them (klyro-sh/klyro#842), and so does the page where the owner reads, approves or returns a draft (klyro-sh/klyro#816). Nothing makes a draft yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
+**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), the signature of [Approving a draft](#approving-a-draft), and [Draft states](#draft-states), which are built in `src/drafts/`. The record of publishing and the move to `published` are built with them (klyro-sh/klyro#1032), and nothing writes that record yet: klyro-sh/klyro#1015 does. The texts of the issues that publishing opens are built too (`src/drafts/issue-text.ts`, klyro-sh/klyro#1014), and nothing opens an issue yet. The routes to read, check, approve and send back a draft (see [API](#api), Drafts) and `klyro draft return` reach them (klyro-sh/klyro#842), and so does the page where the owner reads, approves or returns a draft (klyro-sh/klyro#816). `klyro draft approve` prints what waits and leads to that page (klyro-sh/klyro#1012). Nothing makes a draft yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
 
 Everything above starts at a parent issue that somebody wrote by hand. Track Authoring adds the step before it: the owner tells Klyro what they want, works it out with an author session in a conversation, approves one exact revision of the result, and has Klyro publish it as an ordinary track. The runner, the manager, the workers and the clerk then run it like any other track. What stays out of v1 is under [Non-goals for v1](#non-goals-for-v1).
 
@@ -655,7 +655,7 @@ These rules hold across the whole section:
 | klyro-sh/klyro#703 | The signed approval in [Approving a draft](#approving-a-draft), and the moves to `approved` and, sent back, to `draft` in [Draft states](#draft-states), as a library |
 | klyro-sh/klyro#842 | The routes to read, check, approve and return a draft (see [API](#api), Drafts), with `return` in [Authoring commands](#authoring-commands). Built |
 | klyro-sh/klyro#816 | The page where the owner reads and approves or returns a draft, in [Approving a draft](#approving-a-draft). Built |
-| klyro-sh/klyro#1012 | `klyro draft approve` in [Authoring commands](#authoring-commands) |
+| klyro-sh/klyro#1012 | `klyro draft approve` in [Authoring commands](#authoring-commands). Built |
 | klyro-sh/klyro#704 | [Publishing a draft](#publishing-a-draft) as the owner starts it, with `publish` in [Authoring commands](#authoring-commands) |
 | klyro-sh/klyro#1032 | The record of publishing, its steps in order and the move to `published`, in [Draft states](#draft-states) and [Publishing a draft](#publishing-a-draft), as a library. Built |
 | klyro-sh/klyro#1015 | The run that publishes by that record, in [Publishing a draft](#publishing-a-draft) |
@@ -769,7 +769,7 @@ Messages between the owner and the author are stored with the draft. Each has it
 
 ### Approving a draft
 
-The owner approves one revision by its hash, always with a passkey signature. The signature, its check and the moves are built (`src/drafts/approval.ts`), and so are the routes that take the signature and `klyro draft return` (klyro-sh/klyro#842), and the page (klyro-sh/klyro#816; see [Web UI](#web-ui), Studio). `klyro draft approve` is klyro-sh/klyro#1012.
+The owner approves one revision by its hash, always with a passkey signature. The signature, its check and the moves are built (`src/drafts/approval.ts`), and so are the routes that take the signature and `klyro draft return` (klyro-sh/klyro#842), and the page (klyro-sh/klyro#816; see [Web UI](#web-ui), Studio), and `klyro draft approve`, which leads there from a terminal (klyro-sh/klyro#1012; see [Authoring commands](#authoring-commands)).
 
 - **What is signed.** The draft's id, the revision, its hash and the time Klyro issued the challenge: a random nonce followed by `sha256("klyro-draft-approval\0" + canonicalJson({ draft, revision, hash, at }))`. No other kind of signature uses that prefix. The challenge is single-use and expires after two minutes.
 - **Which passkey.** Only the Mac's, on the localhost page. A Tailscale page issues no such challenge, and a signature made on any other origin never counts. The key is read from `passkey.json` alone, never from its public copy.
@@ -778,7 +778,7 @@ The owner approves one revision by its hash, always with a passkey signature. Th
 - **What is checked first.** A revision reaches approval only through the checks before its review, and the secret check is one of them.
 - **A newer revision** written meanwhile makes the approval fail. So does a draft that was abandoned or sent back meanwhile, and so does a second approval beside one that counts.
 - **What stays on record.** Every approval is kept, so Klyro can show what changed since the last one.
-- **How the terminal hands the approval to the page** that takes the signature is left to klyro-sh/klyro#1012.
+- **From the terminal** the owner gets to the page by its address alone: `klyro draft approve` prints it under a summary, signs nothing, writes nothing and opens no browser.
 
 ### Publishing a draft
 
@@ -845,7 +845,7 @@ A draft over a limit is refused before its review, not while publishing.
 
 ### Authoring commands
 
-`klyro author` is the conversation and `klyro draft` is the artifact. Flags, output and the names of the session's own subcommands are left to the ticket that builds each. Built so far: `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842).
+`klyro author` is the conversation and `klyro draft` is the artifact. Flags, output and the names of the session's own subcommands are left to the ticket that builds each. Built so far: `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842); and `klyro draft approve <draft>` (klyro-sh/klyro#1012), described under the table.
 
 | Command | Who runs it |
 | --- | --- |
@@ -855,6 +855,20 @@ A draft over a limit is refused before its review, not while publishing.
 | `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon` | Only the owner |
 
 The commands that are only the owner's are refused in every Klyro session, whatever its role.
+
+`klyro draft approve <draft>` says what waits for the owner's approval and where to sign it. It only reads: the signature needs the page (see [Approving a draft](#approving-a-draft)). What it does depends on the state of the draft:
+
+| State | What it prints | Exit code |
+| --- | --- | --- |
+| `in-review`, and `approved` with an approval that does not count | Runs [the checks](#the-checks-before-a-review), then prints the summary and the page's address, whatever the checks say now | 0 |
+| `draft` | Runs the checks, then prints the errors and the checks that could not run; when there are none, that the revision passes and a review must be asked for first. No address | 1 |
+| `approved` with an approval that counts | One line: there is nothing to sign. No checks | 0 |
+| `published`, `abandoned` | A refusal that names the state. No checks | 1 |
+
+It also refuses, with nothing on standard output, when the draft got a newer revision before the checks read it.
+
+- **The summary** (`src/drafts/summary.ts`) has, in this order: the draft's id, the revision and its hash; an earlier approval and why it does not count; the title; the objective; the tickets by repository; the repositories to change, then those only read; the open questions, each with whether it blocks; what the checks say; what changed since the last approved revision. It ends with how many errors, checks that could not run and warnings there are, that it is not the whole revision, and the address on localhost with `inbox.port`.
+- **Whose words.** Every text that comes from the draft, or can repeat a part of it, stands on lines of its own behind `| `, with control and hidden characters as escapes. A line without that mark is Klyro's. A marked line holds at most 76 columns of text, where a character outside printable ASCII counts as two, and a longer one goes on behind a mark of its own, so that nothing is cut and a terminal of 80 columns wraps no text to a row without the mark.
 
 ## Secrets
 
