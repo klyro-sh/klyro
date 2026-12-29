@@ -786,7 +786,7 @@ describe("with selfImprovement.autoMerge on", () => {
   });
 
   it.each([["build.ts", "it changes sensitive files"], ["src/config.ts", ALWAYS_REASON]])("names auto update and a change to %s in one question", async (file, reason) => {
-    const w = await due({ config: { ...ON, updates: { auto: true } }, pull: { files: changed(file) } });
+    const w = await due({ config: { ...ON, updates: { auto: true, channel: "branch" } }, pull: { files: changed(file) } });
     await w.run();
     expect(await w.questions()).toEqual(["open"]);
     const { posted } = await w.last();
@@ -796,7 +796,7 @@ describe("with selfImprovement.autoMerge on", () => {
   });
 
   it("asks nothing while auto update follows the branch and the files cannot be read", async () => {
-    const w = await open({ config: { ...ON, updates: { auto: true } } });
+    const w = await open({ config: { ...ON, updates: { auto: true, channel: "branch" } } });
     w.hook.before = (op) => (op.endsWith("/files") ? Response.json({ message: "no" }, { status: 403 }) : undefined);
     expect((await w.settle()).notes).toContain("could not read its files");
     expect(await w.questions()).toEqual([]);
