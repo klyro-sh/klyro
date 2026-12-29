@@ -401,8 +401,8 @@ const CONFIG_HELP: SettingsHelp = {
   },
   runtimes: {
     title: "Runtimes",
-    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. Without localModel it can also run a worker, as a preview: ${NO_REAL_CODEX}. The id claude-code exists without an entry, with Claude Code's defaults.`,
-    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick or a reviewer, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
+    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. The id claude-code exists without an entry, with Claude Code's defaults.`,
+    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
@@ -1284,10 +1284,10 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Local model`,
-        what: `The model server on this machine that Codex uses for the runtime ${id}: its address, the model, and the context in tokens the server gives it. The blind pick and helpers on this runtime then send prompts and code to that address, and need no OpenAI sign-in. No session runs on it. Klyro does not see what the server does with them: it may forward or log them. ${NO_REAL_LOCAL_MODEL} Only a runtime of the kind codex has this setting.`,
-        when: "Set it to run the blind pick or a read-only helper on a model of your own. A small model's review is a second opinion, not the only review.",
+        what: `The model server on this machine that Codex uses for the runtime ${id}: its address, the model, and the context in tokens the server gives it. The blind pick and helpers on this runtime then send prompts and code to that address, and need no OpenAI sign-in. A worker can run on it too, as a preview that is off by default, with at least 65,536 tokens: the ticket, the code and the output of its commands then go to that address. Klyro does not see what the server does with them: it may forward or log them. ${NO_REAL_LOCAL_MODEL} Only a runtime of the kind codex has this setting.`,
+        when: "Set it to run the blind pick, a read-only helper or, as a preview, a worker on a model of your own. A small model's review is a second opinion, not the only review.",
         default: "None: Codex uses your own Codex sign-in and provider.",
-        confirm: { text: `The blind pick and helpers on the runtime ${id} will send prompts and code to this address. A small model's review is a second opinion, not the only review. Change it?` },
+        confirm: { text: `The blind pick and helpers on the runtime ${id} will send prompts and code to this address. A worker on it sends the ticket and the code there too, with the output of its commands. A small model's review is a second opinion, not the only review. Change it?` },
         takesEffect: "now",
         source: "src/runtimes/codex/local-model.ts",
       };

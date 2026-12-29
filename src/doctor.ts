@@ -2,10 +2,12 @@ import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, type RuntimeEntry } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
+import type { LocalModelSettings } from "./runtimes/codex/local-model.js";
 import { probeRuntimes } from "./runtimes/probes.js";
 import { missingTextWithHint, probeText, roleRefusals, unusedText } from "./runtimes/status.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
@@ -838,7 +840,7 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
     throw error;
   }
   const options = config.sessions.sandbox;
-  const workerRuntime = () => resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env });
+  const workerRuntime = () => resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env, request: deps.localFetch });
   if (!options.enabled) {
     const fixes = [settingLink("sessions.sandbox.enabled", configCommand("sessions.sandbox.enabled", "true"))];
     let needing: KnownRuntime | undefined;
@@ -853,7 +855,8 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
     return { status: "warn", detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox", fixes };
   }
   const runtime = workerRuntime();
-  const support = await cachedReadiness(deps, runtime);
+  const support = await cachedReadiness(deps, runtime, localModelOf(config, runtime.id));
+  if (support.cause === "model-server") return { status: "fail", detail: `no worker starts on runtime ${runtime.id}: ${support.detail}` };
   if (!support.ok) {
     if (runtime.security.sandboxRequired === true) {
       return { status: "fail", detail: `${support.detail}; no worker starts without it, whatever sessions.sandbox.whenUnavailable says` };
@@ -1022,22 +1025,56 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 /** The sandbox probe and `claude --version` are kept this long: doctor runs on every Now page load. */
 export const SANDBOX_CACHE_MS = 60 * 60_000;
 
-/** Raise it when a runtime's check tries something new, so no answer of the older check is used. */
-const SANDBOX_CHECK = 5;
+/** A no is kept only this long where the runtime uses a model server on this machine, so a server that was started counts soon. */
+export const LOCAL_MODEL_RETRY_MS = 5 * 60_000;
 
-async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise<SandboxSupport> {
-  // The cache keeps its shape: the runtime's command under `claude`.
-  const claude = runtime.command;
+/** Raise it when a runtime's check tries something new, so no answer of the older check is used. */
+const SANDBOX_CHECK = 6;
+
+/** The model server on this machine that the runtime `id` uses for sessions, or undefined. */
+function localModelOf(config: KlyroConfig, id: string): LocalModelSettings | undefined {
+  const entry = runtimeEntries(config)[id];
+  return entry?.kind === "codex" ? entry.localModel : undefined;
+}
+
+/** What `sandbox.json` holds. The runtime's command is under `claude`, as in older files. */
+interface KeptReadiness {
+  readonly at: number;
+  readonly check?: number;
+  readonly platform: string;
+  readonly claude: string;
+  readonly localModel?: LocalModelSettings;
+  readonly support: SandboxSupport;
+}
+
+/** The checks that run now in this process, by what decides their answer. */
+const readinessNow = new Map<string, Promise<SandboxSupport>>();
+
+/** The runtime's readiness, kept or asked now. Calls at once for the same cache file, platform, command and model server share one answer. */
+function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime, localModel: LocalModelSettings | undefined): Promise<SandboxSupport> {
   const file = join(deps.paths.cacheDir, "sandbox.json");
+  const key = JSON.stringify([file, deps.platform, runtime.command, localModel?.baseUrl, localModel?.model, localModel?.contextTokens]);
+  const running = readinessNow.get(key);
+  if (running !== undefined) return running;
+  const answer = keptOrAskedReadiness(deps, file, runtime, localModel).finally(() => readinessNow.delete(key));
+  readinessNow.set(key, answer);
+  return answer;
+}
+
+async function keptOrAskedReadiness(deps: DoctorDeps, file: string, runtime: KnownRuntime, localModel: LocalModelSettings | undefined): Promise<SandboxSupport> {
+  const { platform } = deps;
+  const claude = runtime.command;
   const now = deps.now ?? Date.now();
   const kept = await readFile(file, "utf8").then(
-    (text) => JSON.parse(text) as { at: number; check?: number; platform: string; claude: string; support: SandboxSupport },
+    (text) => JSON.parse(text) as KeptReadiness,
     () => undefined,
   );
-  if (kept !== undefined && kept.check === SANDBOX_CHECK && kept.platform === deps.platform && kept.claude === claude && now - kept.at <= SANDBOX_CACHE_MS) return kept.support;
-  const support = await runtime.security.sandboxReadiness(deps.platform, deps.run);
+  const same = kept !== undefined && kept.check === SANDBOX_CHECK && kept.platform === platform && kept.claude === claude && isDeepStrictEqual(kept.localModel, localModel);
+  if (same && now - kept.at <= (localModel !== undefined && !kept.support.ok ? LOCAL_MODEL_RETRY_MS : SANDBOX_CACHE_MS)) return kept.support;
+  const support = await runtime.security.sandboxReadiness(platform, deps.run);
   await ensurePrivateDir(deps.paths.cacheDir);
-  await writeFileAtomic(file, JSON.stringify({ at: now, check: SANDBOX_CHECK, platform: deps.platform, claude, support }));
+  const next: KeptReadiness = { at: now, check: SANDBOX_CHECK, platform, claude, ...(localModel !== undefined ? { localModel } : {}), support };
+  await writeFileAtomic(file, JSON.stringify(next));
   return support;
 }
 

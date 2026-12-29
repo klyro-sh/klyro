@@ -1,8 +1,9 @@
 /**
  * Codex on a model server of this machine (SPEC "Codex CLI", A local model):
  * a `codex` runtime's `localModel` setting, and what an ask and a helper run
- * get with it. A session's command line is built from it too
- * (src/runtimes/codex/argv.ts), but no session role may run on it yet.
+ * get with it. A worker's command line is built from it too
+ * (src/runtimes/codex/argv.ts), and src/runtimes/codex/local-tool-check.ts
+ * tries whether the server can do a worker's work.
  * Written from Codex's source at 0.180.0; no real Codex and no real server has
  * run it.
  */
@@ -77,7 +78,7 @@ const LOOPBACK = ["127.0.0.1", "::1"];
 /**
  * What keeps a session's prompts from a proxy in the owner's environment. The
  * owner's own exceptions are not added, as they are for a run: a launch record
- * is compared with these. No session role may run on it yet.
+ * is compared with these.
  */
 export const LOCAL_MODEL_SESSION_ENV: Readonly<Record<string, string>> = { NO_PROXY: LOOPBACK.join(","), no_proxy: LOOPBACK.join(",") };
 

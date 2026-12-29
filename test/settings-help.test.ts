@@ -156,7 +156,9 @@ describe("settingHelp", () => {
   it("says of a local model, in its help and before a change, that prompts and code go to its address", () => {
     const help = settingHelp("runtimes.own.localModel");
     expect(help?.what).toContain("The blind pick and helpers on this runtime then send prompts and code to that address");
+    expect(help?.what).toContain("A worker can run on it too, as a preview");
     expect(help?.confirm?.text).toContain("The blind pick and helpers on the runtime own will send prompts and code to this address");
+    expect(help?.confirm?.text).toContain("A worker on it sends the ticket and the code there too");
   });
 
   it("says for each setting which kinds have it, as the config view lists them", () => {

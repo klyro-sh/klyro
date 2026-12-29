@@ -3,6 +3,7 @@ import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
+import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import type { SessionRole } from "../choices.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexLaunchOptions, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
@@ -10,6 +11,7 @@ import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
 import { LOCAL_MODEL_OFF_FEATURES, type LocalModelDeps, localModelProbe, localModelSettings, type LocalModelSettings, runOnLocalModel } from "./local-model.js";
+import { TOOL_CHECK_TIMEOUT_MS, toolCallProblem } from "./local-tool-check.js";
 import { NO_REAL_CODEX } from "./preview.js";
 import { CODEX_RULES_APPENDIX } from "./rules.js";
 import { CODEX_NAME, CODEX_SCREEN } from "./screen.js";
@@ -69,9 +71,9 @@ export interface CodexDeps extends LocalModelDeps {
  * renders the security policy, tries it with `codex sandbox`, and gives a
  * session its command line, its variable and its settings file. Of the session
  * roles only the worker may run on it (`CODEX_SESSION_ROLES`), as a preview
- * that no real Codex has run. With `localModel` it has no sign-in, and answers
- * asks and runs helpers on that server. A session's command line, variables and
- * preparation know that server too, but no session role may run on it yet.
+ * that no real Codex has run. With `localModel` it has no sign-in, answers asks
+ * and runs helpers and workers on that server, and `sandboxReadiness` also
+ * tries whether the model there calls Klyro's tool.
  */
 export function codexRuntime(id: string, { command, localModel }: CodexSettings, { stateDir, env, clock, request }: CodexDeps = {}): CodexRuntime {
   const local = localModel === undefined ? undefined : { settings: localModel, deps: { clock, request, stateDir } };
@@ -84,7 +86,9 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
-    ...(localModel === undefined ? sessionMembers(command) : { sessionRoles: [], runsLocalModel: true as const }),
+    sessionRoles: CODEX_SESSION_ROLES,
+    workerPreview: `${NO_REAL_CODEX} or Klyro's hooks`,
+    ...(localModel === undefined ? signInMembers(command) : { runsLocalModel: { model: localModel.model, contextTokens: localModel.contextTokens } }),
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).
@@ -102,7 +106,10 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
       render: renderCodexSessionSettings,
       sandboxRequired: true,
       closedFolders,
-      sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH, home: env?.HOME }),
+      sandboxReadiness: async (platform, run) => {
+        const support = await sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH, home: env?.HOME });
+        return localModel === undefined || !support.ok ? support : withToolCheck(support, localModel, request);
+      },
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
     signInArgs: localModel === undefined ? ["login"] : null,
@@ -115,10 +122,14 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
   };
 }
 
-/** What only a runtime that may run a worker has. */
-const sessionMembers = (command: string): Pick<CodexRuntime, "sessionRoles" | "workerPreview" | "sessionSignIn" | "sessionSignInPlace" | "refuseOrNoteOwnSignIn"> => ({
-  sessionRoles: CODEX_SESSION_ROLES,
-  workerPreview: `${NO_REAL_CODEX} or Klyro's hooks`,
+/** The answer of a sandbox check that passed, once the model on this machine was asked to call Klyro's tool. */
+async function withToolCheck({ detail }: SandboxSupport, local: LocalModelSettings, request: typeof fetch = fetch): Promise<SandboxSupport> {
+  const problem = await toolCallProblem(local, request, AbortSignal.timeout(TOOL_CHECK_TIMEOUT_MS));
+  return problem === undefined ? { ok: true, detail: `${detail}. The model server called Klyro's tool` } : { ok: false, detail: problem, cause: "model-server" };
+}
+
+/** What only a runtime with a sign-in has. */
+const signInMembers = (command: string): Pick<CodexRuntime, "sessionSignIn" | "sessionSignInPlace" | "refuseOrNoteOwnSignIn"> => ({
   sessionSignIn: (state) => codexSessionSignIn(command, state),
   sessionSignInPlace: codexSessionSignInPlace,
   refuseOrNoteOwnSignIn: refuseOrNoteCodexOwnSignIn,
