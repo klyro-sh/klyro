@@ -10,6 +10,7 @@ import { isProtectedPath } from "../sessions/protected-paths.js";
 import { AUTHOR_COMMAND_REASON, AUTHOR_REFUSED } from "../sessions/author-commands.js";
 import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../sessions/sandbox.js";
 import { RESULT_TEXT } from "../tickets/result-marker.js";
+import { clearsEnvironment, QUOTED_SEPARATOR } from "./cleared-environment.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
@@ -325,6 +326,8 @@ function checkReading(command: string, stripped: string, role: string | undefine
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
   // Read over the whole command: `export` or `unset` in one part changes the next.
   if (SESSION_VARIABLE.test(stripped) && TICKET_CLOSE.test(ownerText ?? stripped) && role === "manager") return TICKET_CLOSE_IDENTITY_REASON;
+  // A lone text command (ownerText) starts no session, whatever its text says.
+  if (ownerText === undefined && startsSessionAsAnother(command, stripped)) return SESSION_START_IDENTITY_REASON;
   // Each part of a chain, pipe or background `&` is checked on its own, after
   // heredoc bodies are removed and quoted text is made one word (see withoutQuoted).
   // An `&` in a redirection (`2>&1`, `>&2`, `&>file`) is not a separator, and
@@ -650,7 +653,7 @@ function unquoted(noHeredocs: string, mask: (text: string) => string = maskQuote
 
 /** Quoted text as one word: its spaces and separators become "\u00b7", its `<` and `>` text that is no redirect. */
 function maskQuoted(text: string): string {
-  return text.replace(/[\s;&|]/g, "\u00b7").replace(/</g, "\u2039").replace(/>/g, "\u203a");
+  return text.replace(/[\s;&|]/g, QUOTED_SEPARATOR).replace(/</g, "\u2039").replace(/>/g, "\u203a");
 }
 
 /** Leading `VAR=value` assignments, then the program. The name holds no `=`, so each word has one reading and a long one costs linear time. */
@@ -871,6 +874,51 @@ const SESSION_VARIABLE = /KLYRO_(?:ROLE|SESSION)(?![A-Za-z0-9_])/;
 /** Why a manager's `klyro ticket close` is refused when the command also names one of SESSION_VARIABLE. */
 export const TICKET_CLOSE_IDENTITY_REASON =
   "Run klyro ticket close without KLYRO_ROLE or KLYRO_SESSION in the command: it closes a ticket as the session that calls it, never as another one.";
+
+const SESSION_START = ownerCall("session", "start");
+/** Why a `klyro session start` that also names one of SESSION_VARIABLE, or clears the environment, is refused in every session. */
+export const SESSION_START_IDENTITY_REASON =
+  "Run klyro session start without KLYRO_ROLE or KLYRO_SESSION in the command, and without clearing the environment (env -i, exec -c): it runs as the session that calls it, never as the owner or another session.";
+
+// The patterns below read withoutQuoted's text, where a space inside quotes is "\u00b7". test/playbooks.test.ts has the calls they refuse and let pass.
+/**
+ * `git commit` as the first words of a part: its arguments are text.
+ * Matches `git commit -m x` and `git -C dir commit`. Not `GIT_EDITOR=x git commit` or
+ * `git -c core.editor=x commit`, which could name a program to run.
+ */
+const GIT_COMMIT = /^\s*git(?:\s+-C\s+\S+)?\s+commit(?=\s|$)/;
+/**
+ * `KLYRO` completed by the shell. Matches `KLYRO_{ROLE,SESSION}`, `KLYRO{_ROLE,_SESSION}`, `${!KLYRO_*}`
+ * and `KLYRO_$x`. Not `$KLYRO_REF` or `${KLYRO_REF}`.
+ * A known limit: a name the shell puts together from smaller pieces, such as
+ * `K{LYRO_ROLE,LYRO_SESSION}`, is not seen, as a program that a manager writes is not.
+ */
+const EXPANDED_VARIABLE = /KLYRO(?:_[A-Za-z0-9_]{0,20})?[{[*?@$]/;
+
+/**
+ * Whether a call runs `klyro session start` and names SESSION_VARIABLE or
+ * clears the environment, so that a session could pass for the owner. It is
+ * read over the whole call, as `unset` in one part changes the next, but
+ * without the `git commit` parts, whose text may say these words; with a
+ * command substitution in the call those count too.
+ */
+function startsSessionAsAnother(command: string, stripped: string): boolean {
+  if (!SESSION_START.test(stripped)) return false;
+  const all = commandParts(stripped);
+  const parts = substitutionTexts(command)?.length === 0 ? all.filter((part) => !GIT_COMMIT.test(part)) : all;
+  return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || EXPANDED_VARIABLE.test(part) || partClearsEnvironment(part));
+}
+
+/**
+ * Whether a part clears the environment, up to the end of its last `klyro
+ * session start` where it holds one: what follows is that call's arguments.
+ * Nothing before is left out, as an earlier match can be values of `env` with
+ * its `-i` between them (`env -u klyro -i -u session start=1`).
+ */
+function partClearsEnvironment(part: string): boolean {
+  const last = [...part.matchAll(new RegExp(SESSION_START, `${SESSION_START.flags}g`))].at(-1);
+  return clearsEnvironment(last === undefined ? part : part.slice(0, last.index + last[0].length));
+}
 
 /** Any of these keys of `klyro config set`, with quotes or backslashes around any of its names. */
 const anyKey = (keys: readonly string[]): string => String.raw`(?:${keys.map((key) => key.replaceAll(".", String.raw`["'\\]*\.["'\\]*`)).join("|")})`;

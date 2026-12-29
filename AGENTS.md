@@ -309,6 +309,7 @@ flowchart LR
   - `sandbox-seatbelt.ts`: Seatbelt's arguments.
   - `sandbox-server.ts`: runs inside the sandbox, alone in Node, starts the server, waits until it is ready and runs the program beside it.
 - `src/plugin/`: The code behind the plugin's hooks: the guard and activity records.
+  - `cleared-environment.ts`: whether a command clears the environment, for the guard.
   - `guard-hook.ts`: the guard, with `hooks.ts`.
   - `heredocs.ts`: finds the heredoc bodies the shell reads, for the guard.
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
@@ -433,6 +434,7 @@ flowchart LR
 - `src/tracks/`: The track registry (`tracks.json`) and service.
   - `claim-order.ts`: the order tickets are claimed in.
   - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`.
+  - `manager-caller.ts`: whether a command that a session runs is a manager's, in its own folder, for `klyro ticket close` and `klyro session start worker`.
 - `src/triage-cost.ts`: Triage cost.
 - `src/triage-held.ts`: The record of a triage that an earlier one's session holds back (`triage-held.json`).
 - `src/triage-standing.ts`: Where each pull request of the triage stands for the Board (`triage-standing.json`).
