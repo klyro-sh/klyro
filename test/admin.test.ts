@@ -2030,9 +2030,12 @@ it("shows a failed klyro verify of its own clone on Health and under what needs 
   const root = await tempDir();
   const lock = "{}\n";
   await writeFile(join(root, "package-lock.json"), lock);
+  const build = { commit: "a".repeat(40), dirty: false };
+  await mkdir(join(root, "dist"));
+  await writeFile(join(root, "dist", "build.json"), JSON.stringify(build));
   await mkdir(paths.stateDir, { recursive: true });
   const checks = [{ name: "dependencies", status: "fail", detail: "x" }, { name: "signatures", status: "pass", detail: "x" }];
-  await writeFile(join(paths.stateDir, "verify.json"), JSON.stringify({ at: "2026-12-26T09:30:00.000Z", root, lock: createHash("sha512").update(lock).digest("hex"), checks }));
+  await writeFile(join(paths.stateDir, "verify.json"), JSON.stringify({ at: "2026-12-26T09:30:00.000Z", root, lock: createHash("sha512").update(lock).digest("hex"), build, checks }));
   const clock = new FakeClock();
   const { run, calls } = fakeRunner(() => undefined);
   const deps: ContextDeps = { env: {}, paths, run, root, clock, localFetch: async () => Promise.reject(new Error("off")) };
