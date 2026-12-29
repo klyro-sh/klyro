@@ -14,6 +14,8 @@ export interface DraftsServiceDeps {
   readonly passkeys: PasskeyStore;
   readonly clock: Clock;
   readonly run: Runner;
+  /** Klyro's state folder, where gitleaks gets its empty folder. */
+  readonly stateDir: string;
   /** `providers` of the config, read at each check. */
   readonly providers: () => Promise<KlyroConfig["providers"]>;
 }
@@ -82,7 +84,7 @@ export class DraftsService {
     if (running !== undefined) return running;
     const run = this.deps
       .providers()
-      .then((providers) => checkRevision(revision, { run: this.deps.run, providers }))
+      .then((providers) => checkRevision(revision, { run: this.deps.run, stateDir: this.deps.stateDir, providers }))
       .finally(() => this.checking.delete(key));
     this.checking.set(key, run);
     return run;

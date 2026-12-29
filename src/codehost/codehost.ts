@@ -237,6 +237,9 @@ export interface ChangeThreadsRead {
   readonly threads: readonly ChangeThread[];
 }
 
+/** A comment of a change's conversation, with who edited it last, as `changeComments` reads it. */
+export interface ChangeComment extends ConversationComment, Pick<FindingComment, "editedAt" | "editedBy" | "editedByBot"> {}
+
 /** A submitted review with its text, as `changeComments` reads it; `at` is when it was submitted. */
 export interface ReviewText extends ConversationComment {
   /** The host's word for it, lowercased, such as `commented` or `changes_requested`. */
@@ -247,7 +250,7 @@ export interface ReviewText extends ConversationComment {
 export interface ChangeCommentsRead {
   readonly state: LinkedPull["state"];
   /** Every comment, oldest first. */
-  readonly comments: readonly ConversationComment[];
+  readonly comments: readonly ChangeComment[];
   /** Every submitted review whose text is more than white space, oldest first. */
   readonly reviews: readonly ReviewText[];
 }
@@ -488,6 +491,8 @@ export type LinkedChange = Pick<LinkedPull, "ref" | "state" | "draft" | "author"
  * that does not name one fails the read.
  */
 export interface ChangeOrigin {
+  /** As the host has it: other people's text, neither escaped nor cut. */
+  readonly title: string;
   readonly state: LinkedPull["state"];
   readonly author: string;
   /** Whether its head is in the repo itself, in another one, or in one the host no longer names. */

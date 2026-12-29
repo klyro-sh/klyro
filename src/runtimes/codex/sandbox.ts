@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
+import { withRunFolder } from "../../run-folder.js";
 import { bothNames, credentialFiles, namedFolderProblem, PATTERN_CHARACTERS } from "../../sessions/credential-files.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "../../sessions/protected-paths.js";
 import type { SandboxSupport } from "../../sessions/sandbox.js";
@@ -63,20 +64,18 @@ export function codexHomeProblem(env: Env): string | undefined {
   return namedFolderProblem("CODEX_HOME", env.CODEX_HOME);
 }
 
-/** Whether this Codex enforces such a profile: it must read an ordinary file, and refuse a protected read and every write, in a disposable folder. */
+/** Whether this Codex enforces such a profile: it must read an ordinary file, and refuse a protected read and every write, in a disposable folder in `<state>/run`. */
 export async function probeSandbox(command: string, run: Runner, env: Env, paths: KlyroPaths): Promise<SandboxSupport> {
   const failure = { ok: false, detail: "Codex's read-only permission profile did not pass Klyro's isolation check. Update Codex CLI, or go back to the earlier blind-pick runtime." };
   try {
     // The ask's own profile must build here too.
     askProfile(env, paths);
-    return await probeProfile(command, run, env) ? { ok: true, detail: "Codex's read-only isolation verified" } : failure;
+    return await probeProfile(command, run, env, paths.stateDir) ? { ok: true, detail: "Codex's read-only isolation verified" } : failure;
   } catch { return failure; }
 }
 
-async function probeProfile(command: string, run: Runner, env: Env): Promise<boolean> {
-  const temp = await mkdtemp(join(tmpdir(), "klyro-codex-probe-"));
-  try {
-    const root = await realpath(temp);
+async function probeProfile(command: string, run: Runner, env: Env, stateDir: string): Promise<boolean> {
+  return withRunFolder(stateDir, "codex-probe", async (root) => {
     const cwd = join(root, "workspace");
     const home = join(root, "home");
     await mkdir(cwd);
@@ -95,7 +94,7 @@ async function probeProfile(command: string, run: Runner, env: Env): Promise<boo
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
     return true;
-  } finally { await rm(temp, { recursive: true, force: true }); }
+  });
 }
 
 /**
@@ -104,8 +103,8 @@ async function probeProfile(command: string, run: Runner, env: Env): Promise<boo
  */
 const TEMP_FOLDERS = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
 
-/** A helper's environment: Codex signs in with what `codex login` saved, and no variable moves it to another account or host. */
-export function helperEnvironment<Value extends string | undefined>(env: Readonly<Record<string, Value>>): Record<string, Value> {
+/** `env` without the variables that move Codex to another home, account or host, for every run of a helper and any run on a local model. */
+export function withoutCodexVariables<Value extends string | undefined>(env: Readonly<Record<string, Value>>): Record<string, Value> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("CODEX_") && !name.startsWith("OPENAI_")));
 }
 
@@ -151,18 +150,18 @@ export interface HelperCheckInput {
 
 /** Whether this Codex holds a command to `profile`, tried on disposable files that are gone afterwards. Never throws. */
 export async function helperProfileHolds(command: string, run: Runner, profile: CodexProfile, input: HelperCheckInput): Promise<boolean> {
-  const made: string[] = [];
-  const disposable = async (parent: string) => {
-    const folder = await mkdtemp(join(parent, "klyro-codex-check-"));
-    made.push(folder);
-    return realpath(folder);
-  };
   try {
-    try {
-      return await tryProfile(command, run, profile, input, await disposable(input.stateDir), await disposable(input.tempRoot ?? HELPER_TEMP_ROOT));
-    } finally {
-      await Promise.all(made.map((folder) => rm(folder, { recursive: true, force: true })));
-    }
+    // withRunFolder would make a missing one.
+    await stat(input.stateDir);
+    return await withRunFolder(input.stateDir, "codex-check", async (root) => {
+      // Not in `<state>/run`: the check must see that the profile refuses the temp folder.
+      const temp = await mkdtemp(join(input.tempRoot ?? HELPER_TEMP_ROOT, "klyro-codex-check-"));
+      try {
+        return await tryProfile(command, run, profile, input, root, await realpath(temp));
+      } finally {
+        await rm(temp, { recursive: true, force: true });
+      }
+    });
   } catch {
     return false;
   }

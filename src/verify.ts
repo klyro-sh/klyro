@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, readdir, readFile, readlink, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { Runner, RunResult } from "./exec.js";
 import { isNotFound, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsutil.js";
+import { withRunFolder } from "./run-folder.js";
 import { LINE_END, safeText } from "./text.js";
 
 /**
@@ -296,7 +296,7 @@ interface Comparison {
 /** Compares each installed package with the tarball its integrity names. */
 async function comparePackages(deps: VerifyDeps, entries: readonly Installed[]): Promise<Comparison> {
   if (entries.length === 0) return { compared: 0, problems: [] };
-  return withTempDir(async (dir) => {
+  return withRunFolder(deps.stateDir, "verify", async (dir) => {
     const fetched = await deps.fetchTarballs([...new Set(entries.map((entry) => entry.tarball.url))], dir);
     if (fetched.code !== 0) return { compared: 0, problems: [], fetchProblem: `could not fetch tarballs: ${npmReason(fetched)}` };
     const tarballs = await byIntegrity(dir);
@@ -308,7 +308,7 @@ async function comparePackages(deps: VerifyDeps, entries: readonly Installed[]):
         problems.push(`${key}: no tarball matches package-lock.json`);
         continue;
       }
-      await withTempDir(async (extracted) => {
+      await withRunFolder(deps.stateDir, "verify", async (extracted) => {
         const tar = await deps.run("tar", ["-xzf", file, "-C", extracted, "--strip-components=1"], { timeoutMs: TAR_TIMEOUT_MS });
         if (tar.code !== 0) {
           problems.push(`${key}: could not extract: ${firstLine(tar.stderr) ?? `exit ${tar.code}`}`);
@@ -320,15 +320,6 @@ async function comparePackages(deps: VerifyDeps, entries: readonly Installed[]):
     }
     return { compared, problems };
   });
-}
-
-async function withTempDir<T>(body: (dir: string) => Promise<T>): Promise<T> {
-  const dir = await mkdtemp(join(tmpdir(), "klyro-verify-"));
-  try {
-    return await body(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
 }
 
 /** The files in `dir` by the integrity of their bytes. */

@@ -1,12 +1,12 @@
 import { z } from "zod";
 import type { ProbeRun, RuntimeProbe } from "../types.js";
+import { modelListProblem, READINESS_TIMEOUT_MS } from "../local-server.js";
 import { type LocalPiSettings, LOOPBACK_ENDPOINT } from "./settings.js";
 
 /** A failure in Klyro's own words, safe to show: it never holds model output, a prompt or a program's own text. */
 export class LocalPiError extends Error {}
 
-/** Each readiness step's limit. */
-export const READINESS_TIMEOUT_MS = 10_000;
+export { READINESS_TIMEOUT_MS };
 
 /** The Pi versions a live run has shown to work. Another version is reported, never refused: `readReply` refuses a stream it does not know. */
 export const KNOWN_PI_VERSIONS: readonly string[] = ["1.10.0"];
@@ -26,7 +26,6 @@ export type LocalReadiness =
 
 const RecStatus = z.object({ ready: z.literal(true), model: z.literal("flint"), endpoint: LOOPBACK_ENDPOINT, context: z.number().int().positive() });
 const RecNotReady = z.object({ ready: z.literal(false) });
-const ModelList = z.object({ data: z.array(z.object({ id: z.string() })) });
 
 /** `text` as JSON, or undefined: a parse error's message may quote the text, so it is dropped. */
 function jsonOrUndefined(text: string): unknown {
@@ -70,17 +69,8 @@ async function serverReadiness(run: ProbeRun, local: Extract<LocalPiSettings, { 
   const notReady = (problem: string): LocalReadiness => ({ state: "not-ready", version, problem });
   if (pi.code === 124) return notReady("`pi --version` did not answer in time; check Pi");
   if (pi.code !== 0) return notReady(`\`pi --version\` exited ${pi.code}; run it yourself to see why`);
-  const signal = AbortSignal.timeout(timeoutMs());
-  let response: Response;
-  try {
-    response = await request(`${local.baseUrl}/models`, { redirect: "error", signal });
-  } catch {
-    return notReady(`no model server answers at ${local.baseUrl}; start it`);
-  }
-  if (!response.ok) return notReady(`the model server at ${local.baseUrl} answered HTTP ${response.status} for its model list`);
-  const list = ModelList.safeParse(await response.json().catch(() => undefined));
-  if (!list.success) return notReady(`the model server at ${local.baseUrl} gave a model list Klyro cannot read`);
-  if (!list.data.data.some((model) => model.id === local.model)) return notReady(`the model server at ${local.baseUrl} does not list ${local.model}`);
+  const problem = await modelListProblem(local, request, AbortSignal.timeout(timeoutMs()));
+  if (problem !== undefined) return notReady(problem);
   return { state: "ready", version, contextTokens: null, note: `${KNOWN}; ${local.baseUrl} lists ${local.model}` };
 }
 

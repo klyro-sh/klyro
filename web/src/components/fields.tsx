@@ -118,7 +118,7 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
   );
 }
 
-export interface CheckboxProps {
+export interface CheckboxProps extends Pick<FieldContext, "labelHidden"> {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -146,7 +146,7 @@ function CheckControl({ label, labelHidden, describedBy, checked, onChange, hint
           aria-describedby={describedByIds(id, { describedBy, hint })}
           onChange={(e) => onChange(e.target.checked)}
         />
-        {/* Only the text: the switch stands inside the label. */}
+        {/* Only the text: the control stands inside the label. */}
         {labelHidden === true ? <span className={labelClass(labelHidden)}>{label}</span> : label}
       </label>
       <FieldNotes id={id} hint={hint} error={undefined} />

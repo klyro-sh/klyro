@@ -1,11 +1,12 @@
 /** The plain-code check of a draft and the move to `in-review` (klyro-sh/klyro#697). */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { type CheckResult, checkRevision, passed } from "../src/drafts/check.js";
+import { issueTexts } from "../src/drafts/issue-text.js";
 import { type DraftAuthor, type DraftContent, type DraftRevision, DRAFT_STATES, type DraftTicket, revisionHash, revisionSchema } from "../src/drafts/model.js";
 import { requestReview } from "../src/drafts/review.js";
 import { checkSecrets } from "../src/drafts/secret-check.js";
@@ -13,6 +14,12 @@ import { DraftStore } from "../src/drafts/store.js";
 import { type Runner, type RunOptions, type RunResult, runProcess } from "../src/exec.js";
 import { BriefError, parseBrief } from "../src/tickets/brief.js";
 import { FakeClock, tempDir } from "./helpers.js";
+
+/** Klyro's state folder, where gitleaks gets its folder. */
+let stateDir: string;
+beforeEach(async () => {
+  stateDir = await tempDir();
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -65,6 +72,9 @@ const withTicket = (i: number, change: Partial<DraftTicket>): DraftContent => {
   return { ...content, tickets: content.tickets.map((t, j) => (j === i ? { ...t, ...change } : t)) };
 };
 
+/** `content` with the one repository of `LINEAR`. */
+const oneRepository = (content: DraftContent): DraftContent => ({ ...content, repositories: ["o/app"], tickets: content.tickets.map((t) => ({ ...t, repository: "o/app" })) });
+
 function revisionOf(content: DraftContent): DraftRevision {
   const unsigned = { version: 1, draft: "dr-00000001", number: 1, base: null, author: { kind: "owner" }, at: "2026-12-10T12:00:00.000Z", summary: "first", content } as const;
   return revisionSchema.parse({ ...unsigned, hash: revisionHash(unsigned) });
@@ -113,14 +123,14 @@ function machine(answers: { read?: (repo: string) => Partial<RunResult>; leaks?:
   return { run, calls, asked: () => gh().map((c) => c.args[1]), questions };
 }
 
-const check = (content: DraftContent, run: Runner = machine().run, providers = PROVIDERS) => checkRevision(revisionOf(content), { run, providers });
+const check = (content: DraftContent, run: Runner = machine().run, providers = PROVIDERS) => checkRevision(revisionOf(content), { run, stateDir, providers });
 const places = (problems: CheckResult["errors"]) => problems.map(({ rule, where }) => [rule, where]);
 const wordsOf = (result: CheckResult) => [...result.errors, ...result.warnings, ...result.notRun].flatMap(({ where, message }) => [where, message]).join("\n");
 
 describe("checkRevision", () => {
   it("finds nothing in a complete draft, and names the revision it checked", async () => {
     const revision = revisionOf(complete());
-    const result = await checkRevision(revision, { run: machine().run, providers: PROVIDERS });
+    const result = await checkRevision(revision, { run: machine().run, stateDir, providers: PROVIDERS });
     expect(result).toEqual({ draft: revision.draft, number: 1, hash: revision.hash, errors: [], warnings: [], notRun: [] });
     expect(passed(result)).toBe(true);
   });
@@ -228,6 +238,63 @@ describe("checkRevision", () => {
     expect(await limits(one("o/lib"))).toEqual([["tracker-limit", "repositories"]]);
     expect(await limits(complete())).toEqual([["tracker-limit", "repositories"]]);
     expect((await limits(complete({ repositories: [] }))).filter(([rule]) => rule === "tracker-limit")).toEqual([]);
+  });
+
+  describe("a text too long for its issue", () => {
+    const BREAKS = "a\n".repeat(3_999);
+    const HIDDEN = "\u200b".repeat(200);
+    const bodyOf = (content: DraftContent) => issueTexts(revisionOf(content));
+    it.each<[string, DraftContent, string, number]>([
+      ["a ticket's body, by its length", withTicket(0, { problem: BREAKS, outcome: "b\n".repeat(1_999), acceptance: Array.from({ length: 30 }, () => "It prints 3.\n".repeat(20)) }), "tickets[0] (store)", 45_536],
+      ["a ticket's body, by escapes alone", withTicket(1, { problem: `x${"\u200b".repeat(7_999)}` }), "tickets[1] (reader)", 45_536],
+      ["the parent's body", complete({ approach: "a\n".repeat(10_000), objective: "a\n".repeat(2_000) }), "content", 65_536],
+      ["the draft's title", complete({ title: HIDDEN }), "title", 256],
+      ["a ticket's title", withTicket(2, { title: HIDDEN }), "tickets[2].title (remover)", 256],
+    ])("is refused: %s", async (_name, content, where, most) => {
+      for (const [providers, only] of [[PROVIDERS, content], [LINEAR, oneRepository(content)]] as const) {
+        const { parent, tickets } = bodyOf(only);
+        const lengths = [parent.title, parent.body, ...tickets.flatMap((t) => [t.title, t.body])].map((text) => text.length);
+        const { errors } = await check(only, machine().run, providers);
+        expect(places(errors)).toEqual([["tracker-limit", where]]);
+        const length = Number(/would be (\d+) characters/.exec(errors[0]?.message ?? "")?.[1]);
+        expect(lengths).toContain(length);
+        expect(length).toBeGreaterThan(most);
+        expect(errors[0]?.message).toContain(`may be ${most}; hidden characters count as their escapes`);
+      }
+    });
+
+    it("is one character over the limit, and not one of exactly the limit", async () => {
+      // Short lines come near the limit, and the first one's length makes up the rest.
+      const lines = (first: number, count: number) => `${"x".repeat(first)}\n${"x\n".repeat(count)}`;
+      const grown = (make: (first: number) => DraftContent, lengthOf: (content: DraftContent) => number, most: number): DraftContent => make(1 + most - lengthOf(make(1)));
+      const bigTicket = (first: number) => withTicket(0, { problem: lines(first, 2_500), outcome: lines(1, 1_900), acceptance: ["It prints 3."], outOfScope: Array.from({ length: 20 }, () => "x\n".repeat(110)) });
+      const ticketLength = (content: DraftContent) => bodyOf(content).tickets[0]?.body.length ?? 0;
+      const bigParent = (first: number) => complete({ approach: lines(first, 8_500), objective: lines(1, 1_900) });
+      const parentLength = (content: DraftContent) => bodyOf(content).parent.body.length;
+      for (const [make, lengthOf, most, where] of [
+        [bigTicket, ticketLength, 45_536, "tickets[0] (store)"],
+        [bigParent, parentLength, 65_536, "content"],
+      ] as const) {
+        const exact = grown(make, lengthOf, most);
+        expect(lengthOf(exact)).toBe(most);
+        expect((await check(exact)).errors).toEqual([]);
+        expect(places((await check(grown(make, lengthOf, most + 1))).errors)).toEqual([["tracker-limit", where]]);
+      }
+      // 40 hidden characters of 6 and 16 letters are 256.
+      const title = `${"\u200b".repeat(40)}${"x".repeat(16)}`;
+      expect(bodyOf(complete({ title })).parent.title).toHaveLength(256);
+      expect((await check(complete({ title }))).errors).toEqual([]);
+      expect((await check(withTicket(0, { title }))).errors).toEqual([]);
+      expect(places((await check(complete({ title: `${title}x` }))).errors)).toEqual([["tracker-limit", "title"]]);
+      expect(places((await check(withTicket(0, { title: `${title}x` }))).errors)).toEqual([["tracker-limit", "tickets[0].title (store)"]]);
+    });
+
+    it("names a ticket by its index when its id may hold a secret", async () => {
+      const content = complete({ tickets: [ticket("hidden-ticket", { title: HIDDEN, problem: `x${"\u200b".repeat(7_999)}` }), ...complete().tickets] });
+      const result = await check(content, machine({ leaks: (input) => [leak(lineOf(input, "hidden-ticket"))] }).run);
+      expect(places(result.errors)).toEqual([["tracker-limit", "tickets[0].title"], ["tracker-limit", "tickets[0]"], ["secret", "tickets[0].id"]]);
+      expect(wordsOf(result)).not.toContain("hidden-ticket");
+    });
   });
 
   it.each<[string, DraftContent, [string, string]]>([
@@ -490,11 +557,12 @@ describe("checkSecrets", () => {
     vi.stubEnv("GITLEAKS_CONFIG_TOML", "x");
     const inside: string[][] = [];
     const { run, calls } = machine({ gitleaks: async ({ cwd }) => void inside.push(await readdir(cwd ?? "")) });
-    await checkSecrets(complete(), run);
+    await checkSecrets(complete(), run, stateDir);
     expect(calls).toHaveLength(1);
     const { program, args, options } = calls[0] as Call;
     expect([program, ...args]).toEqual("gitleaks stdin --no-banner --redact --exit-code 0 --ignore-gitleaks-allow --report-format json --report-path -".split(" "));
     expect(inside).toEqual([[]]);
+    expect(dirname(options.cwd ?? "")).toBe(await realpath(join(stateDir, "run")));
     expect(existsSync(options.cwd ?? "")).toBe(false);
     expect(options.timeoutMs).toBe(60_000);
     expect(Object.keys(options.env ?? {}).filter((key) => key.startsWith("GITLEAKS_"))).toEqual([]);
@@ -511,18 +579,21 @@ describe("checkSecrets", () => {
       cwd = options?.cwd ?? "";
       throw new Error("MARKER");
     };
-    const { errors, notRun } = await checkSecrets(complete(), run);
+    const { errors, notRun } = await checkSecrets(complete(), run, stateDir);
     expect(errors).toEqual([]);
     expect(notRun).toHaveLength(1);
     expect(notRun[0]?.message).not.toContain("MARKER");
+    expect(notRun[0]?.message).toContain("gitleaks could not be started");
     expect(cwd).not.toBe("");
     expect(existsSync(cwd)).toBe(false);
   });
 
   it("does not run without a folder of its own", async () => {
-    vi.stubEnv("TMPDIR", join(await tempDir(), "gone"));
+    await writeFile(join(stateDir, "run"), "");
     const { run, calls } = machine();
-    expect(places((await checkSecrets(complete(), run)).notRun)).toEqual([["secret", "content"]]);
+    const { notRun } = await checkSecrets(complete(), run, stateDir);
+    expect(places(notRun)).toEqual([["secret", "content"]]);
+    expect(notRun[0]?.message).toContain("Klyro could not make an empty folder to run gitleaks in");
     expect(calls).toEqual([]);
   });
 
@@ -530,25 +601,25 @@ describe("checkSecrets", () => {
     const content = withTicket(1, { problem: "one\rtwo\r\nthe second line\nthree", dependsOn: ["last-one"] });
     const first = { ...content, title: "The first text", objective: "a\r\nb\u2028c\rd", tickets: content.tickets.slice(0, 2) };
     const leaks = (input: string) => [leak(lineOf(input, "The first text")), leak(lineOf(input, "the second line")), leak(lineOf(input, "last-one")), leak(lineOf(input, "last-one"))];
-    const { errors, notRun } = await checkSecrets(first, machine({ leaks }).run);
+    const { errors, notRun } = await checkSecrets(first, machine({ leaks }).run, stateDir);
     expect(places(errors)).toEqual([
       ["secret", "title"],
       ["secret", "tickets[1].problem (reader)"],
       ["secret", "tickets[1].dependsOn[0] (reader)"],
     ]);
     expect(notRun).toEqual([]);
-    expect((await checkSecrets(first, machine({ leaks: (input) => leaks(input).reverse() }).run)).errors).toEqual(errors);
+    expect((await checkSecrets(first, machine({ leaks: (input) => leaks(input).reverse() }).run, stateDir)).errors).toEqual(errors);
   });
 
   it("sorts the rules of one field, and names a rule only by a plain name", async () => {
     const leaks = (input: string) => ["slack-token", "Odd MARKER", "aws-key"].map((rule) => leak(lineOf(input, "Keep answers"), rule));
-    const { errors } = await checkSecrets(complete(), machine({ leaks }).run);
+    const { errors } = await checkSecrets(complete(), machine({ leaks }).run, stateDir);
     expect(errors.map((e) => /rule (\S+)/.exec(e.message)?.[1])).toEqual(["aws-key", "slack-token", "unnamed"]);
   });
 
   it("keeps a finding that is in no field", async () => {
     for (const line of [undefined, 1, 2, 9_999]) {
-      expect(places((await checkSecrets(complete(), machine({ leaks: () => [leak(line)] }).run)).errors)).toEqual([["secret", "content"]]);
+      expect(places((await checkSecrets(complete(), machine({ leaks: () => [leak(line)] }).run, stateDir)).errors)).toEqual([["secret", "content"]]);
     }
   });
 
@@ -606,7 +677,7 @@ describe.skipIf(!installed)(`with the real gitleaks${installed ? "" : " (skipped
   const ALLOW = ["gitleaks", "allow"].join(":");
   const scan = async (content: DraftContent) => {
     revisionOf(content);
-    const { errors, notRun } = await checkSecrets(content, runProcess);
+    const { errors, notRun } = await checkSecrets(content, runProcess, stateDir);
     expect(notRun).toEqual([]);
     return places(errors);
   };
@@ -639,7 +710,7 @@ describe.skipIf(!installed)(`with the real gitleaks${installed ? "" : " (skipped
     const wide = "\u4e2d";
     const content = complete({ objective: wide.repeat(3_000), background: wide.repeat(16_000), approach: "" });
     let input = "";
-    await checkSecrets(content, machine({ gitleaks: async (options) => void (input = options.input ?? "") }).run);
+    await checkSecrets(content, machine({ gitleaks: async (options) => void (input = options.input ?? "") }).run, stateDir);
     const own = input.indexOf("\n\n") + 2 + content.title.length + 2;
     const start = own + 9_000 + 2 + 48_000 + 2;
     for (const into of [10, 20, 30]) {
@@ -659,7 +730,7 @@ describe("requestReview", () => {
     clock.advance(5_000);
     const file = join(stateDir, "drafts", draft.id, "draft.json");
     const read = () => readFile(file, "utf8");
-    const ask = (run: Runner, by: DraftAuthor = SESSION) => requestReview(draft.id, { by }, { store, run, providers: PROVIDERS });
+    const ask = (run: Runner, by: DraftAuthor = SESSION) => requestReview(draft.id, { by }, { store, run, stateDir, providers: PROVIDERS });
     return { store, clock, id: draft.id, draft, revision, file, read, ask };
   }
 

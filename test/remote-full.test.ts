@@ -14,6 +14,8 @@ import { IdentityStore } from "../src/identity/store.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { FindingStore, findingsFile } from "../src/findings.js";
+import { obtainCredentials } from "../src/github/codehost.js";
+import { githubSignIn } from "../src/github/sign-in.js";
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { remoteOwnerKeysFile } from "../src/paths.js";
@@ -26,6 +28,7 @@ import { type ChangeSource, SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { PortalActions } from "../src/web/actions.js";
+import { runtimeStatuses } from "../src/runtimes/status.js";
 import { type AdminDeps, AdminService, configFields, type MemoryQuery } from "../src/web/admin.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { LiveFeed } from "../src/web/feed.js";
@@ -137,6 +140,17 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   /** What the fake `klyro uninstall` answers; a test sets it to refused. */
   const uninstall = { ok: true };
   const admin = {
+    // The real rows; no program is there.
+    runtimes: async (force: boolean) => {
+      const { config } = await loadConfig(configFile);
+      const deps = { paths: { cacheDir: join(dir, "cache"), stateDir: dir }, run: async () => ({ code: 127, stdout: "", stderr: "" }), now: clock.now() };
+      return { runtimes: await runtimeStatuses(deps, config, { force }) };
+    },
+    // The real judge; no `gh` is there.
+    codeHost: async () => {
+      const run = async () => ({ code: 127, stdout: "", stderr: "" });
+      return { signIn: await githubSignIn({ env: {}, run, credentials: () => obtainCredentials({}, run, { outgoing: undefined }), after: () => () => {} }) };
+    },
     health: async () => ({ checks: [] }),
     run: async (action: string) => {
       adminCalls.push(`run ${action}`);
@@ -559,12 +573,12 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 43 local-only routes' handlers", async () => {
+  it("hands over exactly the 45 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(43);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getLinearKey", "postAdminChallenge", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
+    expect(Object.keys(handlers)).toHaveLength(45);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -576,6 +590,8 @@ describe("remote.full on", () => {
     }
     expect((await r.call("/api/v1/health")).status).toBe(200);
     expect((await r.call("/api/v1/admin/config")).status).toBe(200);
+    expect((await r.call("/api/v1/admin/runtimes?refresh=1")).json().runtimes).toMatchObject([{ id: "claude-code", state: "missing" }]);
+    expect((await r.call("/api/v1/admin/code-host")).json().signIn).toMatchObject({ provider: "github", state: "missing", sessions: "no" });
     expect((await r.call("/api/v1/roles")).status).toBe(200);
     const sent = await r.call("/api/v1/sessions/send", { body: { session: "klyro-worker-x", text: "hi" } });
     expect(sent.status).toBe(200);
@@ -645,6 +661,10 @@ describe("remote.full on", () => {
     for (const body of [undefined, { action: "linear-key-set", value: "fixture-value" }, { action: "linear-key-remove" }]) {
       const far = await r.call("/api/v1/admin/linear-key", { method: body === undefined ? "GET" : "POST", body });
       expect([far.status, far.json().error]).toEqual([403, NOT_SERVED]);
+    }
+    for (const [path, method] of [["", "GET"], ["/challenge", "POST"], ["/sign", "POST"], ["/change", "POST"]] as const) {
+      const far = await r.call(`/api/v1/environments${path}`, { method, ...(method === "POST" ? { body: {} } : {}) });
+      expect([far.status, far.json().error], path).toEqual([403, NOT_SERVED]);
     }
     expect(r.adminCalls).not.toContain("enroll");
   });
@@ -2065,7 +2085,8 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey",
+  "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };

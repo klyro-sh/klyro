@@ -304,6 +304,16 @@ describe("a write that was not sent", () => {
     expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
   });
 
+  it("reaches the caller of createUnlinked, in a repo that has every label", async () => {
+    const gh = new FakeGitHub();
+    gh.repoLabels.set("o/r", new Set(KLYRO_LABELS.map((label) => label.name)));
+    const tracker = createTrackers(createGitHubClient({ outgoing: fakeStore().outgoing, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} })).github;
+    for (const [title, body] of [[VALUE, "b"], ["t", VALUE]] as const) {
+      expect((await refusal(tracker.createUnlinked({ owner: "o", repo: "r" }, title, body))).message).toContain("openai (plain)");
+    }
+    expect(gh.requests.filter((r) => r.method !== "GET")).toEqual([]);
+  });
+
   it("reaches the caller of a call that sends only ids", async () => {
     const s = fakeStore();
     s.state.listError = new Refusal("the keychain is locked");
@@ -393,7 +403,7 @@ describe("who can write", () => {
     }
     expect(makes.sort()).toEqual(["github/app.ts", "github/codehost.ts"]);
     expect(mutates).toEqual(["linear/tracker.ts"]);
-    // The sign-in as the App, the reads of the App, the doctor's reads, and the Linear setup that can send nothing.
-    expect(unchecked).toEqual({ "doctor.ts": 3, "github/app.ts": 2, "linear/config.ts": 1 });
+    // The sign-in as the App, the reads of the App, the doctor's reads, the read of the sign-in for the page, and the Linear setup that can send nothing.
+    expect(unchecked).toEqual({ "commands/admin.ts": 1, "doctor.ts": 3, "github/app.ts": 2, "linear/config.ts": 1 });
   });
 });

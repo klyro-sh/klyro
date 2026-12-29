@@ -845,6 +845,16 @@ describe("Settings view: runtimes", () => {
     expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both, "track-author": both } });
   });
 
+  it("offers a codex runtime with a local model to the blind pick and the helpers, and to no session role", async () => {
+    const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+    const w = await world({ config: { runtimes: { cx: { kind: "codex" }, desk: { kind: "codex", localModel } } } });
+    const { ids, sessionIds, roleIds, helperIds } = (await w.views.settings()).settings.runtimes;
+    const only = ["claude-code"];
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: only, roleIds: { manager: only, worker: ["claude-code", "cx"], triage: only, "track-author": only } });
+    // The page offers the blind pick every id.
+    expect([ids, helperIds]).toEqual([["claude-code", "cx", "desk"], ["claude-code", "cx", "desk"]]);
+  });
+
   it("offers a runtime that runs workers alone to the worker only", () => {
     const runtimeOf = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
     expect(sessionRuntimeIds(["claude-code", "cx"], runtimeOf)).toEqual({
@@ -2138,6 +2148,24 @@ describe("the Inbox: what each item is called", () => {
         { kind: "ticket", id: "triage-stuck:record", label: "Triage", title: "Klyro cannot watch the triage's pull requests", text: "Klyro's own words", since: iso(60_000), related: [] },
       ]);
     });
+  });
+
+  it("shows a failure on main that nobody works on as one item with a link to the issue alone, counted once", async () => {
+    const w = await world();
+    const count = async () => (await w.views.waiting()).waiting;
+    const before = await count();
+    const failure = (ticket: string): RaisedItem => ({ track: "triage", ticket, session: "clerk", state: "main-failure", since: 60_000, at: 90_000, text: "Klyro's own words" });
+    w.setEscalations([failure("O/k#5")]);
+    const now = await w.views.now();
+    nowSchema.parse(now);
+    const item = { kind: "ticket", label: "Failure on main", text: "Klyro's own words", since: iso(60_000) };
+    const shownItems = (needs: typeof now.needsYou) => needs.filter((n) => n.label === "Failure on main");
+    expect(shownItems(now.needsYou)).toEqual([
+      { ...item, id: "main-failure:o/k#5", title: "Nobody fixes the failure on main of O/k", link: "https://github.com/O/k/issues/5", related: [{ kind: "ticket", label: "O/k#5", href: "https://github.com/O/k/issues/5" }] },
+    ]);
+    expect(await count()).toBe(before + 1);
+    w.setEscalations([failure("javascript:alert(1)")]);
+    expect(shownItems((await w.views.now()).needsYou)).toEqual([{ ...item, id: "main-failure", title: "Nobody fixes the failure on main", related: [] }]);
   });
 
   it("never gives out an id twice, also when one looks like a second one", () => {

@@ -2,12 +2,12 @@ import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, updatesFromBranch } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, type RuntimeEntry, updatesFromBranch } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
 import { probeRuntimes } from "./runtimes/probes.js";
-import { LOCAL_ASK_ONLY, missingTextWithHint, probeText, roleRefusals } from "./runtimes/status.js";
+import { missingTextWithHint, probeText, roleRefusals, unusedText } from "./runtimes/status.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -24,6 +24,7 @@ import { z } from "zod";
 import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
 import { type BudgetView, budgetTarget, GITHUB_BUDGET_CHECK, pruneBudget, readBudget } from "./github/budget.js";
 import { ghSignIn, GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAccess, tokenVariable } from "./github/codehost.js";
+import { GH_LOGIN_COMMAND, GH_LOGIN_COMMAND_NO_VARIABLES } from "./github/sign-in.js";
 import { rateLimitedUntil } from "./github/tracker.js";
 import { linearSetup, mappedRepo } from "./linear/config.js";
 import { checkLinear } from "./linear/doctor.js";
@@ -552,7 +553,7 @@ async function checkCloneAndBuild(deps: DoctorDeps, root: string, channel: Updat
   // Never stop at a password, passphrase or host-key prompt: doctor runs unattended too.
   const env = { ...deps.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
   const timeoutMs = 20_000;
-  if (channel === "release") return checkRelease({ root, run: deps.run, env, timeoutMs });
+  if (channel === "release") return checkRelease({ root, run: deps.run, stateDir: deps.paths.stateDir, env, timeoutMs });
   const git = (...args: string[]) => deps.run("git", ["-C", root, ...args], { timeoutMs, env });
   const top = await git("rev-parse", "--show-toplevel");
   const isClone =
@@ -565,7 +566,7 @@ async function checkCloneAndBuild(deps: DoctorDeps, root: string, channel: Updat
   if (upstream.code === 0) {
     const name = upstream.stdout.trim();
     const fetched = await git("fetch", "--quiet");
-    const target = await resolveUpdateTarget({ root, run: deps.run, env, timeoutMs }, "branch");
+    const target = await resolveUpdateTarget({ root, run: deps.run, stateDir: deps.paths.stateDir, env, timeoutMs }, "branch");
     const behind = target.kind === "target" ? await git("rev-list", "--count", `HEAD..${target.commit}`) : undefined;
     const count = Number(behind?.stdout.trim());
     const stale = fetched.code === 0 ? "" : " as last fetched (could not fetch it now)";
@@ -724,7 +725,7 @@ async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<Check
       name: "github",
       status: "fail",
       detail: (error as Error).message,
-      fixes: [{ kind: "command", command: "gh auth login", why: "signs you in to GitHub in a browser; only you can do that" }],
+      fixes: [{ kind: "command", command: GH_LOGIN_COMMAND, why: "signs you in to GitHub in a browser; only you can do that" }],
     };
   }
   return guard("github", async () => {
@@ -768,7 +769,7 @@ async function checkSessionSignIn(deps: DoctorDeps): Promise<Omit<CheckResult, "
       return {
         status: "warn",
         detail: `${name} does not reach sessions, and gh has no sign-in of its own`,
-        fixes: [{ kind: "command", command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login", why: "signs gh in to GitHub in a browser, for sessions too; only you can do that" }],
+        fixes: [{ kind: "command", command: GH_LOGIN_COMMAND_NO_VARIABLES, why: "signs gh in to GitHub in a browser, for sessions too; only you can do that" }],
       };
   }
 }
@@ -1026,16 +1027,19 @@ async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise
   return support;
 }
 
+/** Whether the runtime asks a server on this machine: `local-pi` always does, a `codex` one with `localModel`. */
+const asksServerHere = (entry: RuntimeEntry): boolean => entry.kind === "local-pi" || (entry.kind === "codex" && entry.localModel !== undefined);
+
 /**
  * One `runtime <id>` check per runtime in use, in `runtimesInUse` order, then
  * one per local runtime nothing uses. The probes run at once, each runtime's
  * once, and share one read and one write of the cache, so two runtimes never
- * drop each other's entry. A local runtime only `klyro local-ask` may call is
+ * drop each other's entry. A local runtime nothing uses, or only `klyro local-ask` may call, is
  * for information: a server the owner stopped needs nothing from them.
  */
 function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<CheckResult>> {
   const used = runtimesInUse(config);
-  const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (entry.kind === "local-pi" && !used.includes(id) ? [id] : []));
+  const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (asksServerHere(entry) && !used.includes(id) ? [id] : []));
   const ids = [...used, ...unused];
   const probes = probeRuntimes(deps, config, ids);
   return ids.map((id) =>
@@ -1046,7 +1050,7 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       if (probe.status === "rejected") throw probe.reason;
       const needs = sessionNeeds(config, runtime);
       const result = runtimeResult(runtime, probe.value, needs);
-      if (!used.includes(id)) return { status: "ok", detail: `${LOCAL_ASK_ONLY}; ${result.detail}` };
+      if (!used.includes(id)) return { status: "ok", detail: `${unusedText(runtime)}; ${result.detail}` };
       const refusals = roleRefusals(config, runtime);
       const sessions = checksSessions(probe.value, needs) ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];
       const own = ownTooOldLeftOut(runtime, probe.value, needs) ? [] : [result];

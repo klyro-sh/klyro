@@ -6,7 +6,8 @@
  * ones to look at: everything a merge rests on is read fresh from GitHub, by
  * the rules a ticket's pull request goes through (./merge-rules.ts). What
  * stands against one, by the same reads, goes on the record of
- * ../triage-trouble.ts, and ./triage-tell.ts tells the triage. It writes no
+ * ../triage-trouble.ts, and ./triage-tell.ts tells the triage; where each one
+ * stands goes on that of ../triage-standing.ts, for the Board. It writes no
  * event, since no manager listens, and calls no model.
  */
 import type { z } from "zod";
@@ -18,11 +19,12 @@ import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChan
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
 import { marksFor } from "../tracker/marks.js";
+import { type OriginSeen, type TriageSeen, TriageStandings } from "../triage-standing.js";
 import type { TriageTrouble, TroubleRead } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { triageQuestionId } from "./merge-hold.js";
-import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, pullKey, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { type FileChecks, hasConflicts, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, pullKey, qualityGateGaps, type Readiness, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { KLYRO_REPO, TRIAGE_ALWAYS_ASK } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
@@ -58,7 +60,9 @@ export async function followTriageChanges(deps: TriageChangesDeps, run: TriageCh
     return;
   }
   run.trouble.keepOnly(recorded.map((r) => r.change));
-  const part = new TriageChanges({ ...deps, inbox, triageRepo, origin: origin.bind(deps.pulls), inFull: inFull.bind(deps.pulls) }, run);
+  const standings = await TriageStandings.open(deps.stateDir);
+  standings.keepOnly(recorded.map((r) => r.change));
+  const part = new TriageChanges({ ...deps, inbox, triageRepo, origin: origin.bind(deps.pulls), inFull: inFull.bind(deps.pulls) }, run, standings);
   for (const { change } of recorded) {
     try {
       await part.follow(change);
@@ -66,6 +70,7 @@ export async function followTriageChanges(deps: TriageChangesDeps, run: TriageCh
       run.note(`${formatChangeRef(change)}: could not be followed (${errorReason(error)}); tried again next run`);
     }
   }
+  if (deps.dryRun !== true) await standings.save(run.note);
   try {
     await part.dropUnrecorded(recorded.map((r) => r.change));
   } catch (error) {
@@ -97,6 +102,7 @@ class TriageChanges {
   constructor(
     private readonly deps: Deps,
     private readonly run: TriageChangesRun,
+    private readonly standings: TriageStandings,
   ) {}
 
   private get dry(): boolean {
@@ -104,21 +110,33 @@ class TriageChanges {
   }
 
   async follow(change: ChangeRef): Promise<void> {
+    const seen: TriageSeen = {};
+    try {
+      await this.followSeen(change, seen);
+    } finally {
+      this.standings.record(change, seen);
+    }
+  }
+
+  /** `seen` takes what each read shows, for the Board's record alone: nothing here reads it. */
+  private async followSeen(change: ChangeRef, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(change);
     const origin = await this.deps.origin(change, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
-    const standing = await this.standing(change, origin);
+    const standing = await this.standing(change, origin, seen);
     if (standing === undefined) return;
     const { questions, current, held } = standing;
     const { headSha, baseRef } = origin;
 
     const pull = await this.deps.inFull(change);
+    const { ready, gaps } = this.readinessOf(pull);
+    seen.full = { pull, changesAsked: asksForChanges(pull), ready };
     if (pull.headSha !== headSha || pull.baseRef !== baseRef || pull.state !== "open" || pull.draft) return this.run.note(`${pr}: changed while it was read; read again next run`);
     if (!held) this.run.trouble.judge(change, headSha, troubleOf(pull), pull.lastChangesReview?.id);
-    if (!(await this.isReady(pull, current))) return;
+    if (!(await this.isReady(pull, current, ready, gaps))) return;
 
     if (held) return this.run.note(`${pr}: ready, but you answered hold for ${headSha.slice(0, 7)}; asked again after a new push`);
-    if (ownerWithdrew(questions, headSha)) {
+    if (tookBack(questions, headSha)) {
       return this.run.note(`${pr}: ready, but you withdrew its question for ${headSha.slice(0, 7)}; asked again after a new push`);
     }
     // GitHub merged this head, and this read does not show it yet.
@@ -126,10 +144,10 @@ class TriageChanges {
     const question = current.at(-1);
     if (question === undefined) {
       const rules = await this.mergeRules();
-      return rules.autoMerge ? this.mergeOrAsk(pull, origin, questions, rules) : this.ask(pull);
+      return rules.autoMerge ? this.mergeOrAsk(pull, origin, standing, rules, seen) : this.ask(pull);
     }
     const { id } = question.decision.posted;
-    if (question.chosen === "merge") return this.merge(pull, question);
+    if (question.chosen === "merge") return this.merge(pull, question, seen);
     this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
   }
 
@@ -140,7 +158,7 @@ class TriageChanges {
    * pull request goes no further in this run; what is left of its questions is
    * about the head and base branch of this read.
    */
-  private async standing(change: ChangeRef, origin: ChangeOrigin): Promise<Standing | undefined> {
+  private async standing(change: ChangeRef, origin: ChangeOrigin, seen: TriageSeen): Promise<Standing | undefined> {
     const pr = formatChangeRef(change);
     const { headSha, baseRef } = origin;
     const { trouble } = this.run;
@@ -149,6 +167,7 @@ class TriageChanges {
     if (origin.state !== "open") await trouble.remove(change);
     else if (origin.draft || refused !== undefined) trouble.clear(change, headSha);
     else trouble.sawHead(change, headSha);
+    seen.origin = { origin, followed: refused === undefined ? "unknown" : "no", held: false };
     let questions = await this.questionsOf(change);
 
     // First, whatever else changed: from here on the clerk never asks about this head again.
@@ -162,6 +181,7 @@ class TriageChanges {
     if (origin.state !== "open") return void (await this.finish(change, origin, live));
     if (refused !== undefined) return void (await this.leave(change, headSha, live, `${pr} ${refused}`));
     const closing = await this.closing(origin);
+    seen.origin = { origin, followed: followedBy(closing), held: held || tookBack(questions, headSha) };
     if (closing?.track === true) {
       trouble.clear(change, headSha);
       return void (await this.leave(change, headSha, live, `${pr} ${closing.why}`));
@@ -282,13 +302,16 @@ class TriageChanges {
     return undefined;
   }
 
+  private readinessOf(pull: LinkedPull): { readonly ready: Readiness; readonly gaps: readonly string[] } {
+    const gaps = qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, TRIAGE_CONTEXTS);
+    return { ready: readiness(pull, gaps), gaps };
+  }
+
   /** Whether it is ready and has settled; notes why not. A conflict or a change request takes its questions back. */
-  private async isReady(pull: LinkedPull, live: readonly Question[]): Promise<boolean> {
+  private async isReady(pull: LinkedPull, live: readonly Question[], ready: Readiness, gaps: readonly string[]): Promise<boolean> {
     const pr = formatChangeRef(pull.ref);
     const { state } = this.run;
     const now = this.deps.clock.now();
-    const gaps = qualityGateGaps(pull, this.run.viewer, this.deps.checksApp ?? null, TRIAGE_CONTEXTS);
-    const ready = readiness(pull, gaps);
     if (ready.unmet.length > 0 || !ready.mergeable) {
       const changesAsked = asksForChanges(pull);
       const timer = notReadyTimer(state, pull, ready, now);
@@ -324,12 +347,12 @@ class TriageChanges {
   }
 
   /** With `selfImprovement.autoMerge` on and no question left about this head: asks when something about it does, else merges. */
-  private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, questions: readonly Question[], rules: TriageMergeRules): Promise<void> {
+  private async mergeOrAsk(pull: LinkedPull, origin: ChangeOrigin, { questions }: Standing, rules: TriageMergeRules, seen: TriageSeen): Promise<void> {
     const files = await this.filesOf(pull, { for: "auto-merge" });
     if (files === undefined) return;
     const reasons = [...(rules.updatesFromBranch ? [INSTALLS_MERGED] : []), ...this.askReasons(pull, origin, questions, files)];
     if (reasons.length > 0) return this.post(pull, files, `The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reasons.join("; ")}.`);
-    return this.mergeByItself(pull, files.excepted);
+    return this.mergeByItself(pull, files.excepted, seen);
   }
 
   /** Why this one still asks while `selfImprovement.autoMerge` is on, in Klyro's own words. */
@@ -369,16 +392,16 @@ class TriageChanges {
    * The record comes first, as a comment and then its mark in `clerk.json`:
    * a record too many is better than a merge nobody can trace.
    */
-  private async mergeByItself(pull: LinkedPull, excepted: number): Promise<void> {
+  private async mergeByItself(pull: LinkedPull, excepted: number, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const { headSha } = pull;
     const origin = await this.deps.origin(pull.ref, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
-    const standing = await this.standing(pull.ref, origin);
+    const standing = await this.standing(pull.ref, origin, seen);
     if (standing === undefined) return;
     const { questions, held } = standing;
     // `live` is as this read found it, so a question that `standing` just took back counts too.
-    const asked = held || ownerWithdrew(questions, headSha) || mergedOnAnswer(questions, headSha) || uncountedHold(questions, headSha) || questions.some((q) => q.live && isAboutHead(q, headSha));
+    const asked = held || tookBack(questions, headSha) || mergedOnAnswer(questions, headSha) || uncountedHold(questions, headSha) || questions.some((q) => q.live && isAboutHead(q, headSha));
     if (asked || origin.askBeforeMerge || aboutFact(origin) !== aboutFact(pull)) return this.run.note(`${pr}: it, its label or its questions changed right before the merge; read again next run`);
     // Last, so that turning it off, or auto update on, counts up to the end.
     const rules = await this.mergeRules();
@@ -431,7 +454,7 @@ class TriageChanges {
   }
 
   /** Merges on this signed answer, once it and the pull request are read again and are unchanged. */
-  private async merge(pull: LinkedPull, question: Question): Promise<void> {
+  private async merge(pull: LinkedPull, question: Question, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const answered = question.decision;
     const { id } = answered.posted;
@@ -439,7 +462,7 @@ class TriageChanges {
     const origin = await this.deps.origin(pull.ref, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
     // Reads the answer again too, after the pull request, since the owner can change it at any moment.
-    const standing = await this.standing(pull.ref, origin);
+    const standing = await this.standing(pull.ref, origin, seen);
     if (standing === undefined) return;
     const now = standing.current.find((q) => q.decision.posted.id === id);
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
@@ -479,8 +502,14 @@ const aboutFact = ({ headSha, baseRef }: Pick<LinkedPull, "headSha" | "baseRef">
 
 const isAboutHead = (question: Question, headSha: string): boolean => question.about.startsWith(headPart(headSha));
 
-/** The owner took a question about this head back: without `by`, it was not the clerk. */
-const ownerWithdrew = (questions: readonly Question[], headSha: string): boolean =>
+/** What the issues it closes say about following it: a track's ticket is not the triage's, and one that cannot be judged says nothing. */
+function followedBy(closing: { readonly track: boolean } | undefined): OriginSeen["followed"] {
+  if (closing === undefined) return "yes";
+  return closing.track ? "no" : "unknown";
+}
+
+/** Whether the owner took a question about this head back: a withdrawal without `by` is theirs. */
+const tookBack = (questions: readonly Question[], headSha: string): boolean =>
   questions.some((q) => isAboutHead(q, headSha) && q.decision.withdrawn !== undefined && q.decision.withdrawn.by === undefined);
 
 const mergedOnAnswer = (questions: readonly Question[], headSha: string): boolean => questions.some((q) => isAboutHead(q, headSha) && q.decision.acted?.chosen === "merge");

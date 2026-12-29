@@ -16,6 +16,8 @@ export interface ReleaseDeps {
   /** The top folder of the clone Klyro runs from. */
   readonly root: string;
   readonly run: Runner;
+  /** Klyro's state folder, where the signers file to check against is written. */
+  readonly stateDir: string;
   /** The environment of every command. Required, so that each caller chooses one: an unattended caller's never waits on a prompt. */
   readonly env: NodeJS.ProcessEnv;
   /** The time limit of each command. */

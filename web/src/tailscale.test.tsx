@@ -233,7 +233,7 @@ describe("a ticket's priority", () => {
     routes["GET /api/now"] = now;
     at("/board");
     render(<App remote />);
-    await click(await screen.findByRole("button", { name: "Two Needs a brief" }));
+    await click(await screen.findByRole("button", { name: "Two Needs a brief Issue #2" }));
     // The page offers its actions once it has read that `remote.full` is on.
     await click(await screen.findByRole("button", { name: "Prioritize" }));
     const dialog = screen.getByRole("dialog");

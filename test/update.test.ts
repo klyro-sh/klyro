@@ -93,6 +93,7 @@ describe("klyro update", () => {
     return {
       root,
       run: runProcess,
+      stateDir: join(root, "..", "state"),
       channel: "branch",
       out: (line) => lines.push(line),
       build: async (dir) => {

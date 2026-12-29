@@ -69,8 +69,8 @@ function fakeActions() {
     approveMerge: (issue) => answer("approveMerge", [issue], actionCommand({ kind: "approve-merge", issue })),
     runRunner: async (peek) => ({ ...(await answer("runRunner", [peek], actionCommand({ kind: "runner", peek }))), lines: ["NOTHING READY"] }),
     runClerk: async (dryRun) => ({ ...(await answer("runClerk", [dryRun], actionCommand({ kind: "clerk", dryRun }))), lines: ["0 events would be written."] }),
-    promoteFinding: (id, track) => answer("promoteFinding", [id, track], actionCommand({ kind: "finding-promote", id, track })),
-    dismissFinding: (id, reason) => answer("dismissFinding", [id, reason], actionCommand({ kind: "finding-dismiss", id, reason })),
+    promoteFinding: (id, track, others) => answer("promoteFinding", [id, track, ...(others !== undefined ? [others] : [])], actionCommand({ kind: "finding-promote", id, track, ...(others !== undefined ? { others } : {}) })),
+    dismissFinding: (id, reason, others) => answer("dismissFinding", [id, reason, ...(others !== undefined ? [others] : [])], actionCommand({ kind: "finding-dismiss", id, reason, ...(others !== undefined ? { others } : {}) })),
   };
   return { actions, seen };
 }
@@ -205,6 +205,19 @@ describe("owner actions on the localhost page", () => {
       expect(actionResultSchema.parse(await call(path, body)).command, path).toBe(command);
       expect(seen.at(-1), path).toEqual(expected);
     }
+  });
+
+  it("takes at most 20 findings for a ticket and 500 for a dismiss, and only finding ids", async () => {
+    const s = await local();
+    const ids = (count: number) => Array.from({ length: count }, (_, i) => `N-${(i + 1).toString(16).padStart(6, "0")}`);
+    const promote = (others: unknown) => s.api("/api/findings/promote", { id: "N-abc123", others, track: "o/r#1" });
+    const dismiss = (others: unknown) => s.api("/api/findings/dismiss", { id: "N-abc123", others, reason: "dup" });
+    for (const refused of [await promote(ids(20)), await dismiss(ids(500)), await promote(["N-zz"]), await dismiss(["--all"]), await dismiss("N-00000b")]) expect(refused.status).toBe(400);
+    expect(s.seen).toEqual([]);
+    expect((await promote(ids(19))).status).toBe(200);
+    expect(s.seen.at(-1)).toEqual(["promoteFinding", "N-abc123", "o/r#1", ids(19)]);
+    expect((await dismiss(ids(499))).status).toBe(200);
+    expect(s.seen.at(-1)).toEqual(["dismissFinding", "N-abc123", "dup", ids(499)]);
   });
 
   it("refuses a body its schema does not allow, and says why a session refused", async () => {
@@ -752,8 +765,60 @@ describe("findings on the localhost page, on a fake GitHub", () => {
     const findingsPath = findingsFile(paths.stateDir);
     const file = async () => readFile(findingsPath, "utf8");
     const stored = async () => (JSON.parse(await file()) as { findings: LoggedFinding[] }).findings.find((f) => f.id === finding.id);
-    return { ...s, gh, id: finding.id, finding, stored, file, findingsPath };
+    /** Two more open findings of o/r, or of another repo. */
+    const more = async (repo = "o/r") => {
+      const added = [];
+      for (const what of ["an empty list is read twice", "no test for a closed track"]) added.push((await store.add({ repo, priority: "low", file: "src/b.ts", line: 3, what, session: "w1" })).finding);
+      return added;
+    };
+    const all = async () => (JSON.parse(await file()) as { findings: LoggedFinding[] }).findings;
+    return { ...s, gh, id: finding.id, finding, stored, file, findingsPath, more, all };
   }
+
+  it("dismisses three at once as the owner, each once, with one reason", async () => {
+    const s = await findings();
+    const [b, c] = (await s.more()).map((f) => f.id) as [string, string];
+    expect(await s.api("/api/findings/dismiss", { id: s.id, others: [b, s.id, c, b], reason: "not worth it" })).toEqual({
+      status: 200,
+      body: { command: `klyro finding dismiss ${s.id} ${b} ${c} --reason 'not worth it'`, text: `Dismissed ${s.id}, ${b}, ${c}.` },
+    });
+    expect((await s.all()).map((f) => [f.id, f.dismissed?.by, f.dismissed?.reason])).toEqual([s.id, b, c].map((id) => [id, "owner", "not worth it"]));
+  });
+
+  it("dismisses none of three when one is dismissed already, and names it", async () => {
+    const s = await findings();
+    const [b, c] = (await s.more()).map((f) => f.id) as [string, string];
+    expect((await s.api("/api/findings/dismiss", { id: c, reason: "dup" })).status).toBe(200);
+    const before = await s.file();
+    expect(await s.api("/api/findings/dismiss", { id: s.id, others: [b, c], reason: "no" })).toEqual({ status: 409, body: { error: `${c} is already dismissed: dup; nothing was changed` } });
+    expect(await s.file()).toBe(before);
+  });
+
+  it("makes one ticket of three: the first is promoted, the others are in it", async () => {
+    const s = await findings();
+    const [b, c] = (await s.more()) as unknown as [LoggedFinding, LoggedFinding];
+    const made = await s.api("/api/findings/promote", { id: s.id, others: [b.id, c.id, b.id, s.id], track: "o/r#1" });
+    expect(made.status).toBe(200);
+    expect(made.body.command).toBe(`klyro finding promote ${s.id} ${b.id} ${c.id} --track o/r#1`);
+    const issue = (await s.stored())?.promoted?.issue ?? "";
+    expect(made.body.lines).toEqual([`Linked ${b.id}, ${c.id} to ${issue}.`]);
+    expect(s.gh.issue(issue).body).toBe(promotedBody(s.finding, [b, c]));
+    expect(s.gh.issue("o/r#1").subIssues).toEqual([issue]);
+    expect((await s.stored())?.promoted).toMatchObject({ by: "owner", at: expect.any(String) });
+    expect((await s.all()).slice(1).map((f) => [f.id, f.taken?.ticket, f.taken?.by])).toEqual([b.id, c.id].map((id) => [id, issue, "owner"]));
+  });
+
+  it("makes no ticket when one of the others is of another repo", async () => {
+    const s = await findings();
+    const [b] = (await s.more("o/other")).map((f) => f.id) as [string];
+    const before = await s.file();
+    const refused = await s.api("/api/findings/promote", { id: s.id, others: [b], track: "o/r#1" });
+    expect(refused.status).toBe(409);
+    expect(String(refused.body.error)).toContain(b);
+    expect(String(refused.body.error)).toMatch(/nothing was changed$/);
+    expect(s.gh.requests).toEqual([]);
+    expect(await s.file()).toBe(before);
+  });
 
   it("promotes a finding as the owner: a klyro:new issue on the track, with the command it stands for", async () => {
     const s = await findings();

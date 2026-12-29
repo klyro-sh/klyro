@@ -151,6 +151,11 @@
   },
   {
     "method": "GET",
+    "path": "/repos/klyro-sh/klyro/issues",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
     "path": "/repos/Zed/App",
     "authorization": "token t"
   },
@@ -467,6 +472,11 @@
   },
   {
     "method": "GET",
+    "path": "/repos/klyro-sh/klyro/issues",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
     "path": "/repos/Zed/App",
     "authorization": "token t"
   },
@@ -618,6 +628,11 @@
   },
   {
     "method": "GET",
+    "path": "/repos/klyro-sh/klyro/issues",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
     "path": "/repos/Zed/App",
     "authorization": "token t"
   },
@@ -736,6 +751,11 @@
       "repo": "App",
       "number": 2
     }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/klyro-sh/klyro/issues",
+    "authorization": "token t"
   },
   {
     "method": "GET",

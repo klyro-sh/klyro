@@ -1,4 +1,4 @@
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +9,8 @@ import { releaseSentence } from "../src/release-text.js";
 
 /** Holds the keys, the repos and the clones; nothing outside it is read or written. */
 let home: string;
+/** Klyro's state folder; no test makes it. */
+let stateDir: string;
 let env: NodeJS.ProcessEnv;
 let origin: string;
 /** A clone of `origin` at `mid`, which every test copies. */
@@ -112,7 +114,7 @@ function answering(program: string, answer: Answer): Runner {
   return async (name, args, options) => (name === program ? await answer(args, options) : undefined) ?? runProcess(name, args, options);
 }
 
-const resolve = (root: string, options?: { firstTrust: boolean }, deps: Partial<ReleaseDeps> = {}) => resolveRelease({ root, run: runProcess, env, ...deps }, options);
+const resolve = (root: string, options?: { firstTrust: boolean }, deps: Partial<ReleaseDeps> = {}) => resolveRelease({ root, run: runProcess, stateDir, env, ...deps }, options);
 
 function reasonOf(result: ReleaseResult): string {
   return "reason" in result ? result.reason : `no reason: ${JSON.stringify(result)}`;
@@ -120,6 +122,7 @@ function reasonOf(result: ReleaseResult): string {
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), "klyro-release-test-"));
+  stateDir = join(home, "state");
   // On a Mac, git on PATH is a launcher that is slow with a HOME it does not know; git's own folder holds the program.
   const programs = (await runProcess("git", ["--exec-path"])).stdout.trim();
   env = {
@@ -148,13 +151,13 @@ afterAll(() => rm(home, { recursive: true, force: true }));
 
 describe("the committed signers file", () => {
   it("lists the owner's key and no other", async () => {
-    const keys = await readSigners({ root: ".", run: runProcess, env }, await readFile(SIGNERS_FILE, "utf8"));
+    const keys = await readSigners({ root: ".", run: runProcess, stateDir, env }, await readFile(SIGNERS_FILE, "utf8"));
     expect(keys).toEqual([{ principal: "totollygeek", type: "ssh-rsa", fingerprint: "SHA256:JlUUjtBl1HUj9VvGC3Kndl5uQhgOMBfFdyLfa+BJbL4" }]);
   });
 });
 
 describe("resolveUpdateTarget", () => {
-  const targetOf = (root: string, deps: Partial<ReleaseDeps> = {}) => resolveUpdateTarget({ root, run: runProcess, env, ...deps }, "branch");
+  const targetOf = (root: string, deps: Partial<ReleaseDeps> = {}) => resolveUpdateTarget({ root, run: runProcess, stateDir, env, ...deps }, "branch");
 
   it.each<[string, (root: string) => Promise<unknown>]>([
     ["behind", async () => {}],
@@ -540,7 +543,7 @@ describe("resolveRelease", () => {
     expect(await git(root, "rev-parse", "refs/tags/v0.2.0")).toBe(other);
   });
 
-  it("verifies in a folder only the owner can open, and leaves none", async () => {
+  it("verifies in a folder in the state folder only the owner can open, and leaves none", async () => {
     const root = await cloneAt();
     await sign(root, "v0.2.0", commits.top);
     const folders: string[] = [];
@@ -554,18 +557,35 @@ describe("resolveRelease", () => {
     });
     const kinds = [(await resolve(root, undefined, { run })).kind];
     answer = { code: 124, stdout: "", stderr: "git: timed out after 1 ms" };
-    kinds.push((await resolve(root, undefined, { run })).kind);
+    const late = await resolve(root, undefined, { run });
+    expect(late).toMatchObject({ code: "no-answer" });
+    kinds.push(late.kind);
     answer = undefined;
     await sign(root, "v0.3.0", commits.top, bob);
     kinds.push((await resolve(root, undefined, { run })).kind);
     expect(kinds).toEqual(["target", "unavailable", "refused"]);
     expect(folders).toHaveLength(3);
-    for (const folder of folders) await expect(stat(folder)).rejects.toThrow("ENOENT");
+    for (const folder of folders) expect(dirname(folder)).toBe(await realpath(join(stateDir, "run")));
+    expect(await readdir(join(stateDir, "run"))).toEqual([]);
+  });
+
+  it("is unavailable without a folder for the signers file, and does not verify", async () => {
+    const root = await cloneAt();
+    await sign(root, "v0.2.0", commits.top);
+    const blocked = join(home, "blocked");
+    await mkdir(blocked);
+    await writeFile(join(blocked, "run"), "");
+    const run = answering("git", (args) => (args.includes("verify-tag") ? expect.fail("verified the tag") : undefined));
+    expect(await resolve(root, undefined, { run, stateDir: blocked })).toEqual({
+      kind: "unavailable",
+      code: "temp-file",
+      reason: `could not write the signers file to check against: Klyro could not make a folder of its own in its state folder: ${join(blocked, "run")} is not a folder`,
+    });
   });
 });
 
 describe("fetchReleaseTags", () => {
-  const fetchIn = (root: string, deps: Partial<ReleaseDeps> = {}) => fetchReleaseTags({ root, run: runProcess, env, ...deps });
+  const fetchIn = (root: string, deps: Partial<ReleaseDeps> = {}) => fetchReleaseTags({ root, run: runProcess, stateDir, env, ...deps });
 
   /** A clone and its own remote, both holding v0.1.0. */
   async function pair(): Promise<{ root: string; remote: string; object: string }> {
@@ -685,7 +705,7 @@ describe("checkReleaseTag", () => {
     return { remote, root, head };
   }
 
-  const checkTag = (root: string, tag = "v0.2.0", deps: Partial<ReleaseDeps> = {}) => checkReleaseTag({ root, run: runProcess, env, ...deps }, tag);
+  const checkTag = (root: string, tag = "v0.2.0", deps: Partial<ReleaseDeps> = {}) => checkReleaseTag({ root, run: runProcess, stateDir, env, ...deps }, tag);
 
   it.each([["main itself", "signed"], ["an ancestor of main", "later"]] as const)("takes a signed tag on %s", async (_name, main) => {
     const { remote, root } = await pair({ main: at[main] });
@@ -871,7 +891,7 @@ it("gives every command the caller's environment and limit, with its own locale"
     calls.push({ program, args, options });
     return runProcess(program, args, options);
   };
-  const deps = { root, run, env: { ...env, LC_ALL: "de_DE.UTF-8", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" }, timeoutMs: 19_000 };
+  const deps = { root, run, stateDir, env: { ...env, LC_ALL: "de_DE.UTF-8", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" }, timeoutMs: 19_000 };
   expect(await fetchReleaseTags(deps)).toEqual({ fetched: true });
   expect(await resolveRelease(deps)).toMatchObject({ kind: "target", tag: "v0.2.0" });
   expect(new Set(calls.map((call) => call.program))).toEqual(new Set(["git", "ssh-keygen"]));
@@ -910,7 +930,7 @@ describe("releaseSentence", () => {
     ["no-upstream", "check out main"],
     ["installed-signers", "docs/releasing.md says how to move by hand"],
     ["release-signers", "wait for a higher release"],
-    ["temp-file", "make room in the temp folder"],
+    ["temp-file", "make room in Klyro's state folder or let Klyro write there, then check again"],
     ["git-failed", "run `git fsck` in the clone"],
   ])("gives a check that could not be made its next step: %s", (code, step) => {
     expect(releaseSentence({ kind: "unavailable", code, reason: "why" }, context)).toContain(`the releases cannot be checked: why; ${step}`);

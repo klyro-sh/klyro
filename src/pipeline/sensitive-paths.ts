@@ -254,6 +254,9 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/agent-frontmatter.ts",
   "src/commands/overlaps.ts",
   "src/web/activity-view.ts",
+  "src/run-folder.ts",
+  "src/web/runtime-checks.ts",
+  "src/web/schemas-environments.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];

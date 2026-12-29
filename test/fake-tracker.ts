@@ -256,7 +256,7 @@ export class FakeTracker implements Tracker {
           t.author.toLowerCase() === creator.toLowerCase() &&
           Date.parse(t.updatedAt) >= Date.parse(since),
       )
-      .map((t) => ({ ref: t.ref, body: t.body, createdAt: t.createdAt, url: ticketUrl(t.ref) }));
+      .map((t) => ({ ref: t.ref, title: t.title, author: t.author, body: t.body, createdAt: t.createdAt, url: ticketUrl(t.ref) }));
   }
 
   async linkTicket(track: TicketRef, ticket: TicketRef): Promise<void> {

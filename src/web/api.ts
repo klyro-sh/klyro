@@ -76,6 +76,7 @@ import {
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
+  codeHostViewSchema,
   configSetBody,
   configSetResult,
   configViewSchema,
@@ -101,10 +102,12 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  runtimesViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
 import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftViewSchema } from "./schemas-drafts.js";
+import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 
 /**
@@ -162,6 +165,9 @@ const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, o
 
 /** What Tailscale serves on the three routes of an OAuth client's authorization request. */
 const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.";
+
+/** What a body of an environment route that does not fit is refused with. */
+const NO_ENVIRONMENT_CHANGE = "the body is not a change of an environment; nothing was changed";
 
 /** What an answer that holds a draft's texts says of them. */
 const DRAFT_TEXTS =
@@ -223,8 +229,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postTicketClaim", method: "POST", path: "/tickets/claim", summary: "Claim one ready ticket through the runner's checks and start its worker (`klyro runner --ticket`)", body: ticketIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTicketApproveMerge", method: "POST", path: "/tickets/approve-merge", summary: "Let the clerk merge a ticket's PR on a track without signatures (`klyro ticket approve-merge`); signed once the Mac has a passkey", body: ticketApproveMergeBody, response: actionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postTicketPriority", method: "POST", path: "/tickets/priority", summary: "Put a ticket ahead of the others, or take that back (`klyro ticket priority <issue> on|off`); over Tailscale it must be signed", body: ticketPriorityBody, response: actionResultSchema, remote: "signed" },
-  { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding into a ${marksFor("github").status("new")} ticket on a track of its repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
-  { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
+  { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding, or several of one repo, into one ${marksFor("github").status("new")} ticket on a track of that repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
+  { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work, or several with one reason, all or none (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
   { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", appScope: "answer", remoteNote: "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
@@ -304,6 +310,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: settingsHistorySchema,
     remote: "local-only",
   },
+  { id: "getRuntimes", method: "GET", path: "/admin/runtimes", summary: "Every configured AI runtime: whether its program is found, its version, its sign-in and whether Klyro can use it, as `klyro runtime list` says", query: { refresh: "1 asks every program again, not an answer kept for up to 10 minutes" }, response: runtimesViewSchema, remote: "local-only" },
+  { id: "getCodeHost", method: "GET", path: "/admin/code-host", summary: "The sign-in to GitHub: where Klyro's token comes from, whether GitHub takes it and for which account, and whether sessions have one; never the token", response: codeHostViewSchema, remote: "local-only" },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
@@ -322,6 +330,38 @@ export const API_ROUTES: readonly ApiRoute[] = [
     body: linearKeyBody,
     bodyRefusal: "the body is not a change of the Linear API key; nothing was changed",
     response: linearKeyResultSchema,
+    remote: "local-always",
+  },
+  // The environments (src/environments/service.ts): who may use a secret is decided on the Mac alone.
+  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
+  {
+    id: "postEnvironmentChallenge",
+    method: "POST",
+    path: "/environments/challenge",
+    summary: "Passkey options to sign one change that gives a worker more, the exact content signed, and what stands now; 409 when the environments are not as the page read them",
+    body: environmentChallengeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentChallengeSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentSign",
+    method: "POST",
+    path: "/environments/sign",
+    summary: "Make one change signed with the Mac's passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+    body: environmentSignBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentChange",
+    method: "POST",
+    path: "/environments/change",
+    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret from one, give a track none on purpose, or remove a binding",
+    body: environmentChangeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
     remote: "local-always",
   },
 ];

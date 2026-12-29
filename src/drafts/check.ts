@@ -4,12 +4,15 @@ import type { PushAccess, ReadAccess } from "../codehost/access.js";
 import type { Runner } from "../exec.js";
 import { mappedRepo } from "../linear/config.js";
 import { type AcceptanceFault, acceptanceFault } from "../tickets/brief.js";
+import { issueTexts, MAX_ISSUE_TITLE, MAX_PARENT_BODY, MAX_TICKET_BODY } from "./issue-text.js";
 import type { DraftContent, DraftRevision } from "./model.js";
 import type { CheckProblem, DraftNames } from "./problems.js";
 import { checkSecrets } from "./secret-check.js";
 
 export interface CheckDeps {
   readonly run: Runner;
+  /** Klyro's state folder, where gitleaks gets its empty folder. */
+  readonly stateDir: string;
   /** `providers` of the config: the tracker the draft is for and the code host of each repository. */
   readonly providers: KlyroConfig["providers"];
 }
@@ -40,7 +43,7 @@ export function passed(result: CheckResult): boolean {
 export async function checkRevision(revision: DraftRevision, deps: CheckDeps): Promise<CheckResult> {
   const { content, draft, number, hash } = revision;
   // First, because it says which ids and names the other rules may show.
-  const secrets = await checkSecrets(content, deps.run);
+  const secrets = await checkSecrets(content, deps.run, deps.stateDir);
   const { names } = secrets;
   const access = await checkAccess(content, names, deps);
   const repeated = repeatedIds(content, names);
@@ -55,7 +58,7 @@ export async function checkRevision(revision: DraftRevision, deps: CheckDeps): P
     ...uncheckable(content, names),
     ...uncovered(content, names),
     ...content.openQuestions.flatMap((q, i) => (q.blocking ? [{ rule: "open-question", where: `openQuestions[${i}]`, message: "this question blocks the plan; answer it, or mark it as not blocking" }] : [])),
-    ...trackerLimit(content, deps),
+    ...trackerLimit(revision, names, deps),
     ...secrets.errors,
   ];
   return { draft, number, hash, errors, warnings: [...warningsOf(content, names), ...access.warnings], notRun: [...access.notRun, ...secrets.notRun] };
@@ -266,8 +269,28 @@ function uncovered(content: DraftContent, names: DraftNames): CheckProblem[] {
   ];
 }
 
-/** On a tracker with one repository, the draft changes that one. References do not count. The other limit, 100 tickets, is the schema's. */
-function trackerLimit({ repositories }: DraftContent, { providers }: CheckDeps): CheckProblem[] {
+/** What the tracker takes, but for the limit of 100 tickets, which is the schema's. */
+function trackerLimit(revision: DraftRevision, names: DraftNames, deps: CheckDeps): CheckProblem[] {
+  return [...oneRepository(revision.content, deps), ...tooLong(revision, names)];
+}
+
+/** Each title and body that would be too long for its issue, so that publishing never stops halfway on one. */
+function tooLong(revision: DraftRevision, names: DraftNames): CheckProblem[] {
+  const over = (text: string, max: number, where: string, what: string): CheckProblem[] =>
+    text.length <= max ? [] : [{ rule: "tracker-limit", where, message: `${what} would be ${text.length} characters long, and may be ${max}; hidden characters count as their escapes; shorten it` }];
+  const { parent, tickets } = issueTexts(revision);
+  return [
+    ...over(parent.title, MAX_ISSUE_TITLE, "title", "the title of the parent issue"),
+    ...over(parent.body, MAX_PARENT_BODY, "content", "the body of the parent issue"),
+    ...tickets.flatMap(({ title, body }, i) => [
+      ...over(title, MAX_ISSUE_TITLE, at(names, "tickets", i, "title"), "the title of the ticket's issue"),
+      ...over(body, MAX_TICKET_BODY, names.place(`tickets[${i}]`, `tickets[${i}]`), "the body of the ticket's issue, with the requirements it covers,"),
+    ]),
+  ];
+}
+
+/** On a tracker with one repository, the draft changes that one. References do not count. */
+function oneRepository({ repositories }: DraftContent, { providers }: CheckDeps): CheckProblem[] {
   const only = mappedRepo(providers);
   if (only === undefined || repositories.length === 0) return [];
   if (repositories.length === 1 && repositories.every((repo) => same(repo, only))) return [];

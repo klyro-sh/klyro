@@ -67,7 +67,7 @@ const UNAVAILABLE_STEP: Readonly<Record<UnavailableCode, string>> = {
   "no-upstream": "check out main, then check again",
   "installed-signers": "docs/releasing.md says how to move by hand to a version whose list can be used",
   "release-signers": "wait for a higher release",
-  "temp-file": "make room in the temp folder or let Klyro write there, then check again",
+  "temp-file": "make room in Klyro's state folder or let Klyro write there, then check again",
   "git-failed": "run `git fsck` in the clone, repair what it names, then check again",
 };
 

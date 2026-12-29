@@ -374,8 +374,10 @@ export class LinearTracker implements Tracker {
   }
 
   async createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
-    const ref = await this.create(repo, title, body);
-    return { ref, url: ticketUrl(ref) };
+    this.checkRepo(repo);
+    // Read before `createOnce`, so that a failed read is no unconfirmed write.
+    const stateId = await this.stateId(marks.status("new"));
+    return this.createOnce({ title, description: body, stateId });
   }
 
   async createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
@@ -388,8 +390,8 @@ export class LinearTracker implements Tracker {
     return this.createOnce({ title, description: body, labelIds: [await this.label(marks.track)] });
   }
 
-  /** Opens an issue in the team's own default state, with one request: the client never repeats one. */
-  private async createOnce(fields: { title: string; description: string; labelIds?: string[] }): Promise<{ ref: TicketRef; url: string }> {
+  /** Opens an issue in the state the caller names, or else in the team's own default state, with one request: the client never repeats one. */
+  private async createOnce(fields: { title: string; description: string; stateId?: string; labelIds?: string[] }): Promise<{ ref: TicketRef; url: string }> {
     const input = { teamId: this.mapping().team, ...fields };
     try {
       const { issueCreate } = await this.api(operations.createIssue, { input });
@@ -437,7 +439,8 @@ export class LinearTracker implements Tracker {
     const issues = await readPages(async (after) => (await this.api(operations.issuesSince, { filter, after })).issues);
     return issues.filter((issue) => STATUS_OF_STATE.get(issue.state.name) !== "done").map((issue) => {
       const ref = this.ref(issue);
-      return { ref, url: ticketUrl(ref), body: issue.description ?? "", createdAt: issue.createdAt };
+      // The filter asks for this creator alone.
+      return { ref, url: ticketUrl(ref), title: issue.title, author: creator, body: issue.description ?? "", createdAt: issue.createdAt };
     });
   }
 }

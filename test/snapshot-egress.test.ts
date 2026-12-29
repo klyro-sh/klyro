@@ -1,4 +1,4 @@
-import { copyFile, readdir } from "node:fs/promises";
+import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
@@ -27,4 +27,15 @@ it("leaves out the temporary file that writing a session's egress file really ma
   const { file } = await takeSnapshot({ paths, config: parseConfig({ timeZone: "UTC", snapshots: { dir: join(home, "snaps") } }), run: runProcess, clock, home });
   const listing = await runProcess("tar", ["-tzf", file ?? ""]);
   expect(listing.stdout.split("\n").filter(Boolean)).toEqual(["state/sessions/", "state/sessions/a/"]);
+});
+
+it("leaves out Klyro's short-lived folders", async () => {
+  const paths = await tempPaths();
+  await mkdir(join(paths.stateDir, "run", "verify-abc123"), { recursive: true });
+  await writeFile(join(paths.stateDir, "run", "verify-abc123", "package.json"), "{}\n");
+  await writeFile(join(paths.stateDir, "clerk.json"), "{}\n");
+  const home = await tempDir();
+  const { file } = await takeSnapshot({ paths, config: parseConfig({ timeZone: "UTC", snapshots: { dir: join(home, "snaps") } }), run: runProcess, clock: new FakeClock(), home });
+  const listing = await runProcess("tar", ["-tzf", file ?? ""]);
+  expect(listing.stdout.split("\n").filter(Boolean)).toEqual(["state/clerk.json"]);
 });

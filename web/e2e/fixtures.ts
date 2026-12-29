@@ -28,6 +28,7 @@ import type {
 } from "../../src/web/shared.ts";
 import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
+import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -211,6 +212,13 @@ export const now = {
     { name: "Clerk", status: "warn", detail: LONG_TITLE },
   ],
   jobs: { runnerMinutes: 15, clerkMinutes: 10 },
+  triage: {
+    pulls: [
+      { ref: "klyro-sh/klyro#231", url: "https://github.com/klyro-sh/klyro/pull/231", title: "fix(clerk): read the last page of a long review", standing: "ready", needsYou: true },
+      { ref: "klyro-sh/klyro#232", url: "https://github.com/klyro-sh/klyro/pull/232", title: LONG_TITLE, standing: "checks-failed" },
+      { ref: "klyro-sh/klyro#233", url: "https://github.com/klyro-sh/klyro/pull/233" },
+    ],
+  },
 } satisfies NowView;
 
 /** A track of the Board's own fixtures that could not be read, with no earlier copy. */
@@ -219,6 +227,11 @@ const UNREAD_TRACK = "klyro-sh/klyro#148";
 const EMPTY_TRACK = "klyro-sh/klyro#149";
 const SMALL_TRACK = "klyro-sh/klyro#150";
 const short = (n: number, title: string, extra: Partial<TicketCard> = {}): TicketCard => ({ ...card(`klyro-sh/klyro#${n}`, title, `https://github.com/klyro-sh/klyro/issues/${n}`), ...extra });
+/** The card with a pull request Klyro knows, in place of the entry that says there is none. */
+const withPull = (ticket: TicketCard, ref: string): TicketCard => ({
+  ...ticket,
+  related: [...(ticket.related ?? []).filter((r) => r.kind !== "change"), { kind: "change", label: ref, href: `https://github.com/${ref.replace("#", "/pull/")}` }],
+});
 const noColumns = { new: [], ready: [], working: [], review: [], held: [], done: [] };
 
 /** The Board's own answer (`/board` in check.ts): a stage with more than five cards, blocked and held tickets, a track GitHub's limit held back, one that could not be read, an empty one and a small one. */
@@ -237,12 +250,14 @@ const boardNow = {
         new: [short(201, "Write down what the scorecard counts"), short(211, "Wait for the settings page", { blockers: { open: [LONG_REF], unread: 0 } })],
         ready: [card(LONG_REF, LONG_TITLE, LONG_URL), short(202, "Name every job on the Health page"), short(212, "Start after the release", { blocked: true, blockers: { open: [REF], unread: 0 } }), prioritized],
         working: [
-          ...column(203),
+          // The longest line of numbers: the issue and its pull request each in a repository to name.
+          withPull(card(LONG_REF, LONG_TITLE, LONG_URL), "klyro-sh/klyro#978"),
+          short(203, "Add a short ticket"),
           short(213, "Keep the terminal at 80 columns", { activity: { state: "stalled", since: EARLIER } }),
           ...[214, 215, 216, 217, 218].map((n) => short(n, `Move part ${n - 213} of the settings`)),
         ],
         // board-open opens the held one: an entry asks for its merge, and it has no pull request.
-        review: [short(204, "Check a merge twice")],
+        review: [withPull(short(204, "Check a merge twice"), "klyro-sh/klyro#979")],
         held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine")],
         done: Array.from({ length: 41 }, (_, i) => short(100 + i, `Shipped ticket ${i + 1}`)),
       },
@@ -993,6 +1008,15 @@ export const config = {
   passkey: true,
 } satisfies ConfigView;
 
+/** One runtime that is ready, one that is signed out with sessions of its own, and one that is not found, with long texts. */
+const runtimesStatus = {
+  runtimes: [
+    { id: "claude-code", kind: "claude-code", displayName: "Claude Code", program: `/opt/${TOKEN}/${TOKEN}/claude`, version: "2.1.350", used: true, state: "ok", sentence: "Claude Code 2.1.350, signed in", signIn: "yes" },
+    { id: "second", kind: "claude-code", displayName: "Claude Code", program: LONG_COMMAND, version: "2.1.350", used: true, state: "signed-out", sentence: `Claude Code (${LONG_COMMAND}) 2.1.350 is not signed in`, signIn: "no", sessions: { signIn: "no", used: true } },
+    { id: LOCAL_RUNTIME, kind: "local-pi", displayName: "Local Pi", program: "pi", version: null, used: false, state: "missing", sentence: "only `klyro local-ask` uses it; pi not found or not working (Local Pi)", installHint: "install Pi: https://pi.dev", signIn: "none" },
+  ],
+} satisfies RuntimesView;
+
 export const remote = {
   enabled: true,
   login: "owner@example.com",
@@ -1065,6 +1089,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": config,
   "/api/admin/remote": remote,
   "/api/admin/linear-key": linearKey,
+  "/api/admin/runtimes": runtimesStatus,
 };
 
 /** The shared answers with the Inbox's own decisions. */

@@ -1,7 +1,7 @@
-import { type MouseEvent, useContext, useRef, useState } from "react";
+import { type ComponentType, type MouseEvent, useContext, useRef, useState } from "react";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "../../../../src/runtimes/choices";
 import { type ConfigField, configChangeSigned, configCommand } from "../../../../src/web/shared-admin";
-import { RUNTIME_SETTINGS } from "../../../../src/web/shared-settings-help";
+import { RUNTIME_SETTINGS, type RuntimeSetting } from "../../../../src/web/shared-settings-help";
 import { Badge, Button, Select, TextField } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { namesRuntime, settingHref } from "./areas";
@@ -9,7 +9,8 @@ import { ConfigFieldRow, type RowProps } from "./ConfigSection";
 import type { SettingResult } from "./bar-state";
 import { useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
-import { confirmed, SettingLinks, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { type RuntimeCheckState, RuntimesHead, RuntimeStatusLines, useRuntimeChecks } from "./RuntimeStatus";
+import { confirmed, SettingLinks, SettingRow, settingLabel, ShownSettingRow, useDraft } from "./SettingRow";
 import { invalid, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, type LocalDraft, type LocalServer, localValue, REC_MODEL, RUNTIME_PROGRAMS } from "./validate";
 
 interface Runtime {
@@ -32,18 +33,25 @@ function runtimesOf(fields: readonly ConfigField[]): readonly Runtime[] {
   return [{ id: DEFAULT_RUNTIME_ID, kind: "claude-code" }, ...others];
 }
 
-/** The Runtimes group of Safety: every configured runtime with its own settings, then the form that adds one. The Tailscale page only shows them. */
-export function Runtimes({ fields, save }: { fields: readonly ConfigField[]; save: Save }) {
+/** What a check of the runtimes depends on, as one text: each id with its kind and its program or server. */
+const configuredText = (runtimes: readonly Runtime[], fields: readonly ConfigField[]): string =>
+  JSON.stringify(runtimes.map(({ id, kind }) => [id, kind, ...["command", "local", "localModel"].map((setting) => fields.find((f) => f.key === `runtimes.${id}.${setting}`)?.value ?? null)]));
+
+/** The Runtimes group of Safety: every configured runtime with its status and its own settings, then the form that adds one. The Tailscale page only shows them. */
+export function Runtimes({ fields, save, shown }: { fields: readonly ConfigField[]; save: Save; shown: boolean }) {
   const runtimes = runtimesOf(fields);
   const onMac = useStaysOnMac()("runtimes");
+  const checks = useRuntimeChecks(shown, configuredText(runtimes, fields));
   const [removed, setRemoved] = useState(NO_RESULT);
   const status = useRef<HTMLParagraphElement>(null);
   return (
     <>
+      <RuntimesHead checks={checks} />
       {runtimes.map((runtime) => (
         <RuntimeCard
           key={runtime.id}
           runtime={runtime}
+          checks={checks}
           fields={fields}
           save={save}
           onMac={onMac}
@@ -66,16 +74,17 @@ export function Runtimes({ fields, save }: { fields: readonly ConfigField[]; sav
   );
 }
 
-function RuntimeCard({ runtime: { id, kind }, fields, save, onMac, onRemoved }: { runtime: Runtime; fields: readonly ConfigField[]; save: Save; onMac: boolean; onRemoved: (result: SettingResult) => void }) {
+function RuntimeCard({ runtime: { id, kind }, checks, fields, save, onMac, onRemoved }: { runtime: Runtime; checks: RuntimeCheckState; fields: readonly ConfigField[]; save: Save; onMac: boolean; onRemoved: (result: SettingResult) => void }) {
   const heading = `runtime-${id}`;
   return (
     <section className="setting-runtime" aria-labelledby={heading}>
       <h4 id={heading}>
         {id} <Badge>{kind}</Badge>
       </h4>
+      <RuntimeStatusLines id={id} checks={checks} />
       {RUNTIME_SETTINGS.map((setting) => {
         const field = fields.find((f) => f.key === `runtimes.${id}.${setting}`);
-        return field !== undefined && <ConfigFieldRow key={setting} field={field} fields={fields} save={save} {...(setting === "local" ? { as: LocalRow } : {})} />;
+        return field !== undefined && <ConfigFieldRow key={setting} field={field} fields={fields} save={save} {...(OWN_ROWS[setting] !== undefined ? { as: OWN_ROWS[setting] } : {})} />;
       })}
       {id === DEFAULT_RUNTIME_ID ? (
         <p className="muted small setting-note">{id} always exists, so it cannot be removed.</p>
@@ -85,6 +94,25 @@ function RuntimeCard({ runtime: { id, kind }, fields, save, onMac, onRemoved }: 
     </section>
   );
 }
+
+/** A codex runtime's model server on this machine: its value as text, with the command that changes it. */
+function LocalModelRow({ field: { key, value, set }, saved }: RowProps) {
+  return (
+    <ShownSettingRow
+      setting={key}
+      value={saved}
+      changed={set}
+      how={
+        <>
+          Change it in a terminal: <code>{configCommand(key, value)}</code>
+        </>
+      }
+    />
+  );
+}
+
+/** The settings whose row is not the one of their type. */
+const OWN_ROWS: Readonly<Partial<Record<RuntimeSetting, ComponentType<RowProps>>>> = { local: LocalRow, localModel: LocalModelRow };
 
 /** Removes a runtime, once nothing names it: until then it links to each row that does. */
 function RemoveRuntime({ id, kind, fields, save, onRemoved }: Runtime & { fields: readonly ConfigField[]; save: Save; onRemoved: (result: SettingResult) => void }) {
@@ -213,7 +241,7 @@ function LocalRow({ field: { key }, saved, save }: RowProps) {
 function addQuestion(id: string, kind: RuntimeKind, program: string): string {
   const until = "Nothing uses it until a role, a helper agent, the default runtime or the blind pick names it";
   const local = kind === "local-pi" ? ", but klyro local-ask can call it at once" : "";
-  return `Klyro may then run the program ${program} as you, for the runtime ${id}. ${until}${local}. Add it?`;
+  return `Klyro may then run the program ${program} as you, for the runtime ${id}, and runs it at once to check it. ${until}${local}. Add it?`;
 }
 
 /** The form that adds a runtime: an id, a kind and what that kind needs. The server decides; a refusal keeps what was typed. */

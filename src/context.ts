@@ -15,6 +15,7 @@ import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
+import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
@@ -49,11 +50,11 @@ import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
-import type { TicketRef } from "./refs.js";
+import { parseRepoText, type TicketRef } from "./refs.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
-import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
+import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
@@ -62,6 +63,7 @@ import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
+import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
@@ -70,6 +72,8 @@ import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { readTriageChanges } from "./sessions/triage-change.js";
+import { readTriageStandings } from "./triage-standing.js";
 import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
@@ -117,6 +121,14 @@ export interface ContextDeps {
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
 }
+
+/** What a check of the runtimes needs, read when it starts, so what a sign-in changed is kept with the time after it. */
+export const runtimeStatusDeps = (deps: ContextDeps): StatusDeps => ({
+  paths: deps.paths,
+  run: deps.run,
+  now: (deps.clock ?? systemClock).now(),
+  ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+});
 
 /** The sessions Klyro started, `<state>/sessions.json`. */
 export function sessionRegistry(paths: KlyroPaths): SessionRegistry {
@@ -281,6 +293,17 @@ export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): En
   });
 }
 
+/** What the localhost page reads of the environments and changes in them. */
+export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, options: { machine?: StoreMachine; log?: (line: string) => void } = {}): EnvironmentsService {
+  return new EnvironmentsService({
+    store: environmentStore(deps),
+    secrets: secretStore(deps, options.machine),
+    passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
+    clock: deps.clock ?? systemClock,
+    log: options.log,
+  });
+}
+
 /** The drafts of tracks that do not exist yet: what the owner reads, checks, approves and sends back. */
 export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">): DraftsService {
   const clock = deps.clock ?? systemClock;
@@ -289,6 +312,7 @@ export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">
     passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
     clock,
     run: deps.run,
+    stateDir: deps.paths.stateDir,
     providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
   });
 }
@@ -399,6 +423,8 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return pulls;
     },
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
+    triagePulls: async () => (await readTriageChanges(deps.paths.stateDir)).map((r) => r.change),
+    triageStandings: () => readTriageStandings(deps.paths.stateDir),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
@@ -559,7 +585,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch }), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });
@@ -712,6 +738,10 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       commentTicket: async (ref, body) => {
         await trackerFor(trackers, ref).comment(ref, body);
       },
+      openIssuesBy: async (name, creator) => {
+        const [owner = "", repo = ""] = parseRepoText(name).split("/");
+        return trackers.github.listOpenBy({ owner, repo }, creator, new Date(0).toISOString());
+      },
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       origin: (pull, read) => codeHostFor(hosts, pull).changeOrigin(pull, read),
       inFull: (pull) => codeHostFor(hosts, pull).changeInFull(pull, { checksApp: config.github.checksApp.id }),
@@ -749,6 +779,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
     triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
+    pushAccess: (repo) => repoAccessForRepo(config.providers, repo).pushAccess(deps.run, repo),
+    triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),

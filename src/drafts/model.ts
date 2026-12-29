@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { canonicalJson, digestOf } from "../decisions/model.js";
-import { isRepoName } from "../patterns.js";
+import { isRepoName, UUID } from "../patterns.js";
+import { formatTicketRef, parseTicketRef, TRACKER_IDS } from "../refs.js";
 import { LINE_END } from "../text.js";
+import { traitsFor } from "../tracker/traits.js";
 
 /**
  * A track that does not exist yet (SPEC "Track Authoring", "The draft"): its
@@ -12,6 +14,12 @@ import { LINE_END } from "../text.js";
 
 /** A draft's id: `dr-` and 8 lowercase hex characters. */
 export const DRAFT_ID = /^dr-[0-9a-f]{8}$/;
+/** The text of a local id, for every pattern that holds one. */
+const LOCAL = "[a-z][a-z0-9-]{0,39}";
+/** The id of a ticket or a requirement within its draft. */
+export const LOCAL_ID = new RegExp(`^${LOCAL}$`);
+/** The name of a publishing step, as `publishSteps` in `publish-steps.ts` writes it. */
+const STEP_NAME = new RegExp(`^(?:(?<alone>parent|register|event)|(?<perTicket>ticket|child) ${LOCAL}|(?<link>blocked) ${LOCAL} by ${LOCAL})$`);
 /** The version of both files this build reads and writes. */
 export const DRAFT_VERSION = 1;
 /** The most revisions one draft keeps. */
@@ -30,7 +38,7 @@ const ID_RULE = "must be a lowercase letter, then up to 39 lowercase letters, di
 
 const text = (max: number, min = 0) => z.string().min(min).max(max);
 const line = (max: number) => text(max, 1).refine((value) => !LINE_END.test(value), ONE_LINE);
-const localId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, ID_RULE);
+const localId = z.string().regex(LOCAL_ID, ID_RULE);
 const repository = z.string().refine(isRepoName, "must be a repository as owner/repo");
 
 /** Whether no name stands twice in `names`, in any letter case. */
@@ -182,6 +190,89 @@ export const reasonSchema = text(4_000).refine((value) => value.trim() !== "", "
 
 const returnSchema = z.strictObject({ revision: number, hash, at: time, reason: reasonSchema });
 
+export type StepKind = "parent" | "ticket" | "child" | "blocked" | "register" | "event";
+
+/** What kind of publishing step has this name; undefined when it is no step's name. */
+export function stepKind(name: string): StepKind | undefined {
+  const { alone, perTicket, link } = STEP_NAME.exec(name)?.groups ?? {};
+  return (alone ?? perTicket ?? link) as StepKind | undefined;
+}
+
+/** Whether a step of this kind opens an issue. */
+export const opensIssue = (kind: StepKind | undefined): boolean => kind === "parent" || kind === "ticket";
+
+/** Whether `key` is a ticket's key, written as Klyro writes it. */
+function isTicketKey(key: string): boolean {
+  try {
+    return formatTicketRef(parseTicketRef(key)) === key;
+  } catch {
+    return false;
+  }
+}
+
+/** The issue a step opened: its ref's key and its link. */
+export const openedIssueSchema = z.strictObject({
+  key: z.string().max(400).refine(isTicketKey, "must be a ticket's key"),
+  // Not `z.url`, which drops line breaks and outer spaces instead of refusing them.
+  url: z.string().max(2_000).refine((url) => /^https:\/\/\S+$/.test(url) && URL.canParse(url), "must be an https link"),
+});
+
+/** Where a draft is published, and as whom. */
+export const publishTargetSchema = z
+  .strictObject({
+    tracker: z.enum(TRACKER_IDS),
+    /** Who is signed in there, as the tracker's `owner()` gives it. */
+    owner: line(200),
+    /** The team's id, on a tracker that has teams. */
+    team: z.string().regex(UUID, "must be a UUID").exactOptional(),
+    /** The parent's repository, in the draft's own spelling. */
+    repository,
+  })
+  .refine(({ tracker, team }) => (team !== undefined) === traitsFor(tracker).hasTeams, { path: ["team"], message: "is needed on a tracker that has teams, and only there" });
+export type PublishTarget = z.infer<typeof publishTargetSchema>;
+
+const publishStepSchema = z
+  .strictObject({
+    name: z.string().refine((name) => stepKind(name) !== undefined, "must be the name of a publishing step"),
+    /** The first attempt. */
+    startedAt: time,
+    /** The latest attempt. */
+    attemptedAt: time,
+    attempts: z.number().int().min(1),
+    doneAt: time.exactOptional(),
+    /** The sha256 of the body sent, on a step that opens an issue. */
+    bodyHash: hash.exactOptional(),
+    /** The hash of the ticket's approved section, on a `ticket` step. */
+    sectionHash: hash.exactOptional(),
+    /** When Klyro learned that an attempt may or may not have opened the issue. */
+    unconfirmedAt: time.exactOptional(),
+    issue: openedIssueSchema.exactOptional(),
+  })
+  .superRefine((step, context) => {
+    const kind = stepKind(step.name);
+    const opens = opensIssue(kind);
+    const need = (field: "bodyHash" | "sectionHash" | "issue", wanted: boolean) => {
+      if ((step[field] !== undefined) !== wanted) context.addIssue({ code: "custom", path: [field], message: wanted ? "is missing" : "does not belong to this step" });
+    };
+    need("bodyHash", opens);
+    need("sectionHash", kind === "ticket");
+    need("issue", opens && step.doneAt !== undefined);
+    if (step.unconfirmedAt !== undefined && !opens) context.addIssue({ code: "custom", path: ["unconfirmedAt"], message: "does not belong to this step" });
+  });
+export type PublishedStep = z.infer<typeof publishStepSchema>;
+
+const publishingSchema = z.strictObject({
+  /** The approved revision that is published. */
+  revision: number,
+  hash,
+  /** When publishing began. */
+  at: time,
+  target: publishTargetSchema,
+  /** The steps begun so far, in order. A record with none counts as no record. */
+  steps: z.array(publishStepSchema).refine((steps) => steps.every((step, i) => step.doneAt !== undefined || i === steps.length - 1), "only the last step may be unfinished"),
+});
+export type DraftPublishing = z.infer<typeof publishingSchema>;
+
 export const draftSchema = z
   .strictObject({
     version: z.literal(DRAFT_VERSION),
@@ -199,10 +290,12 @@ export const draftSchema = z
     approvals: z.array(approvalSchema).default([]),
     /** Each time the owner sent the draft back, oldest first. */
     returns: z.array(returnSchema).default([]),
+    /** What publishing began and what it finished. */
+    publishing: publishingSchema.exactOptional(),
   })
   .refine((draft) => draft.stateBy.kind !== "klyro" || draft.state === "published", { path: ["stateBy"], message: "may be Klyro only in the state published" });
 
-/** `draft.json`: a draft's state, the list of its revisions, and the owner's approvals and returns. */
+/** `draft.json`: a draft's state, the list of its revisions, the owner's approvals and returns, and the record of publishing. */
 export type Draft = z.infer<typeof draftSchema>;
 export type DraftEntry = Draft["revisions"][number];
 

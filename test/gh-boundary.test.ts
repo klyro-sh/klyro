@@ -13,7 +13,6 @@ const SRC = join(import.meta.dirname, "..", "src");
 
 /** Per file (relative to src), the texts that excuse a `gh auth `, `gh repo ` or `gh api ` line. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
-  "doctor.ts": ['command: "gh auth login"', 'command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login"'],
   "commands/extras.ts": ["gh repo fork"],
   "pipeline/watchdog.ts": ["gh auth login"],
   "setup/wizard.ts": ["Run `gh auth login` now?"],
@@ -67,7 +66,7 @@ describe("the gh boundary", () => {
 
   it("lets an allowed text excuse only the gh command rule", () => {
     expect(check("sessions/sandbox.ts", '  "gh api repos/*",').offences).toEqual([]);
-    expect(check("doctor.ts", 'command: "gh auth login", program: "gh"').offences).toEqual(["doctor.ts:1 names the gh program"]);
+    expect(check("commands/extras.ts", 'command: "gh repo fork", program: "gh"').offences).toEqual(["commands/extras.ts:1 names the gh program"]);
     expect(check("pipeline/watchdog.ts", "gh auth login; gh auth git-credential").offences).toEqual(["pipeline/watchdog.ts:1 names gh's git credential helper"]);
     expect(check("commands/extras.ts", "nothing here").unused).toEqual(["gh repo fork"]);
   });

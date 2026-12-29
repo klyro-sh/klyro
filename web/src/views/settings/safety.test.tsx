@@ -71,6 +71,7 @@ beforeEach(() => {
     "GET /api/settings": settingsView,
     "GET /api/admin/remote": remoteView(true),
     "GET /api/admin/config": configView(),
+    "GET /api/admin/runtimes": { runtimes: [] },
     "POST /api/admin/sign": { challenge: "abc" },
     "POST /api/admin/config": ({ key, value }: { key: string; value: string }) => {
       values[key] = asJson(value);

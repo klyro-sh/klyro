@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { type ContextDeps, environmentStore, secretStore, type StoreMachine } from "../context.js";
-import type { BindingTarget, BindingView, EntryView } from "../environments/store.js";
+import type { BindingTarget } from "../environments/model.js";
+import type { BindingView, EntryView } from "../environments/store.js";
 import { parseRepoName } from "../github/refs.js";
 import { ENV_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import { InvalidRequest } from "../refusal.js";

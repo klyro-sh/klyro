@@ -10,6 +10,7 @@ import {
   environmentBindingChallenge,
   type EnvironmentBindingContent,
   environmentSecretChallenge,
+  environmentUnbindingChallenge,
   type EnvironmentSecretContent,
   ownerKeyFile,
   type OwnerSignature,
@@ -17,6 +18,7 @@ import {
   PasskeyStore,
   rulingChallenge,
   rulingKeys,
+  SignatureError,
 } from "../src/decisions/passkey.js";
 import { DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts } from "../src/environments/model.js";
 import { EnvironmentStore } from "../src/environments/store.js";
@@ -69,8 +71,8 @@ async function world() {
   const { file } = store;
   const signSecret = (entry: EnvironmentSecretContent, key = mac, origin?: string) => signedWith(key, environmentSecretChallenge(NONCE, entry), origin);
   const signBinding = (binding: EnvironmentBindingContent, key = mac, origin?: string) => signedWith(key, environmentBindingChallenge(NONCE, binding), origin);
-  const put = (own: Partial<EnvironmentSecretContent> = {}) => store.putSecret(secretOf(own), signSecret(secretOf(own)));
-  const bind = (binding: EnvironmentBindingContent) => store.bind(binding, signBinding(binding));
+  const put = (own: Partial<EnvironmentSecretContent> = {}) => (async () => store.putSecret(secretOf(own), signSecret(secretOf(own)), await store.version()))();
+  const bind = (binding: EnvironmentBindingContent) => (async () => store.bind(binding, signBinding(binding), await store.version()))();
   const text = () => readFile(file, "utf8").catch(() => undefined);
   /** Changes the file by hand. */
   const edit = async (change: (json: any) => void) => {
@@ -213,7 +215,7 @@ describe("an entry that is not what the owner signed", () => {
     const fresh = new SoftAuthenticator();
     await w.register(fresh);
     const binding = toTrack();
-    await w.store.bind(binding, w.signBinding(binding, fresh));
+    await w.store.bind(binding, w.signBinding(binding, fresh), await w.store.version());
     const other = "signed with another passkey than the registered one";
     expect(await w.gets()).toEqual({ name: "prod", secrets: [], refused: { openai: other, other } });
     await w.passkeys.remove();
@@ -286,7 +288,7 @@ describe("a signature for one thing", () => {
     };
     const keys = await rulingKeys(w.paths.stateDir);
     for (const [kind, signature] of Object.entries(signatures)) {
-      const [env, binding] = [await w.store.putSecret(entry, signature).then(() => "signed", () => "refused"), await w.store.bind(toTrack(), signature).then(() => "signed", () => "refused")];
+      const [env, binding] = [await w.store.putSecret(entry, signature, await w.store.version()).then(() => "signed", () => "refused"), await w.store.bind(toTrack(), signature, await w.store.version()).then(() => "signed", () => "refused")];
       const draft = (await checkSignedApproval({ ...approval, signature }, w.passkeys)).state;
       const rule = (await checkSignedRuling("acme/app", { ...fact, ruling: { at: AT, ...signature } }, keys)).state;
       expect({ env, binding, draft, rule }, kind).toEqual({
@@ -304,8 +306,8 @@ describe("storing", () => {
     const w = await bound();
     const before = await w.text();
     const [entry, binding] = [secretOf({ hosts: ["new.example.com"] }), toRepo()];
-    for (const signature of [undefined, {}, w.signSecret(secretOf()), w.signSecret(entry, new SoftAuthenticator())]) await expect(w.store.putSecret(entry, signature as never)).rejects.toThrow("nothing was changed");
-    for (const signature of [undefined, {}, w.signBinding(toTrack()), w.signBinding(binding, new SoftAuthenticator())]) await expect(w.store.bind(binding, signature as never)).rejects.toThrow("nothing was changed");
+    for (const signature of [undefined, {}, w.signSecret(secretOf()), w.signSecret(entry, new SoftAuthenticator())]) await expect(w.store.putSecret(entry, signature as never, await w.store.version())).rejects.toThrow("nothing was changed");
+    for (const signature of [undefined, {}, w.signBinding(toTrack()), w.signBinding(binding, new SoftAuthenticator())]) await expect(w.store.bind(binding, signature as never, await w.store.version())).rejects.toThrow("nothing was changed");
     expect(await w.text()).toBe(before);
   });
 
@@ -388,6 +390,44 @@ describe("storing", () => {
     const w = await world();
     await Promise.all([w.make().create("one"), w.make().create("two")]);
     expect((await w.store.list()).environments.map((e) => e.name).sort()).toEqual(["one", "two"]);
+  });
+});
+
+describe("a change signed for one version of the file", () => {
+  it("is refused under the lock once the file has another", async () => {
+    const w = await bound();
+    await w.bind(toRepo());
+    const seen = await w.store.version();
+    await w.store.create("test");
+    const before = await w.text();
+    const [entry, binding, unbinding] = [secretOf({ hosts: ["b.example.com"] }), toTrack({ target: "acme/app#2" }), { track: "acme/app#1", environment: "prod", at: AT }];
+    const changes = [
+      (version: string) => w.store.putSecret(entry, w.signSecret(entry), version),
+      (version: string) => w.store.bind(binding, w.signBinding(binding), version),
+      (version: string) => w.store.unbindSigned(unbinding, signedWith(w.mac, environmentUnbindingChallenge(NONCE, unbinding)), version),
+    ];
+    for (const change of changes) await expect(change(seen)).rejects.toThrow(SignatureError);
+    expect(await w.text()).toBe(before);
+    for (const change of changes) await change(await w.store.version());
+    expect(await w.text()).not.toBe(before);
+  });
+
+  it("removes a track's binding only with the Mac's signature over exactly what stands", async () => {
+    const w = await bound();
+    await w.bind(toRepo());
+    const sign = (own: object = {}, key = w.mac) => signedWith(key, environmentUnbindingChallenge(NONCE, { track: "acme/app#1", environment: "prod", at: AT, ...own }));
+    const unbind = async (signature: OwnerSignature, environment: string | null = "prod") => w.store.unbindSigned({ track: "acme/app#1", environment, at: AT }, signature, await w.store.version());
+    const before = await w.text();
+    for (const own of [{ track: "acme/app#2" }, { environment: "test" }, { environment: null }, { at: "2026-12-10T12:00:01.000Z" }]) await expect(unbind(sign(own)), JSON.stringify(own)).rejects.toThrow("does not verify over this removal");
+    await expect(unbind(sign({}, new SoftAuthenticator()))).rejects.toThrow("another passkey");
+    await expect(unbind(w.signBinding(toTrack()))).rejects.toThrow("does not verify");
+    await expect(unbind(sign({ environment: null }), null)).rejects.toThrow("bound to something else");
+    expect(await w.text()).toBe(before);
+    await w.store.bindNone(TRACK);
+    await expect(unbind(sign())).rejects.toThrow("bound to something else");
+    await unbind(sign({ environment: null }), null);
+    expect(await w.gets()).toMatchObject({ name: "prod" });
+    await expect(unbind(sign())).rejects.toThrow("is not bound");
   });
 });
 

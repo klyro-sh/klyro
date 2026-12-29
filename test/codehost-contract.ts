@@ -712,7 +712,9 @@ const READ_CASES: readonly CodeHostCase[] = [
     async run(world) {
       const t100 = world.seedTicket("Zed/App#100");
       const seed = (n: number, fields: Partial<SeedChange> = {}) => world.seedChange(`Zed/App#${n}`, { closes: [], headRef: "fix/x", headSha: B, ...fields });
-      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false, askBeforeMerge: false };
+      // The title comes as the host has it: whoever shows it escapes it.
+      const title = "feat: a\u001b[2J title";
+      const usual = { title, state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false, askBeforeMerge: false };
       const cases: Array<[Partial<SeedChange>, object]> = [
         [{}, {}],
         [{ draft: true }, { draft: true }],
@@ -722,7 +724,7 @@ const READ_CASES: readonly CodeHostCase[] = [
         [{ headRepoGone: true }, { head: "gone" }],
         [{ baseRef: "next" }, { baseRef: "next" }],
       ];
-      for (const [i, [fields, expected]] of cases.entries()) expect(await world.host.changeOrigin(seed(110 + i, fields))).toEqual({ ...usual, ...expected });
+      for (const [i, [fields, expected]] of cases.entries()) expect(await world.host.changeOrigin(seed(110 + i, { title, ...fields }))).toEqual({ ...usual, ...expected });
       // What it closes comes only when asked for, with the count.
       const t101 = world.seedTicket("Zed/App#101");
       const closing = seed(131, { closes: [t100, t101] });
@@ -1110,7 +1112,7 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       const c111 = world.seedChange("Zed/App#111", { closes: [t100] });
       world.addComment(c110, { by: "review-bee", bot: true, text: "summary\n\n- one", at: at(1) });
       world.addComment(c110, { by: "rita", text: "off topic", at: at(2), hidden: true });
-      world.addComment(c110, { by: "sam", text: "plain", at: at(3) });
+      world.addComment(c110, { by: "sam", text: "plain", at: at(3), edited: { by: "review-bee", bot: true, at: at(5) } });
       world.addComment(c111, { by: "sam", text: "elsewhere", at: at(4) });
       world.addThread(c110, { text: "in a thread", by: "rita", resolved: false });
       const { comments, reviews } = await world.host.changeComments(c110);
@@ -1118,7 +1120,7 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       expect(comments).toEqual([
         { ...said, author: "review-bee", bot: true, body: "summary\n\n- one", at: at(1), hidden: false },
         { ...said, author: "rita", bot: false, body: "off topic", at: at(2), hidden: true },
-        { ...said, author: "sam", bot: false, body: "plain", at: at(3), hidden: false },
+        { ...said, author: "sam", bot: false, body: "plain", at: at(3), hidden: false, editedAt: at(5), editedBy: "review-bee", editedByBot: true },
       ]);
       expect(new Set(comments.map((c) => c.id)).size).toBe(3);
       expect(reviews).toEqual([]);
