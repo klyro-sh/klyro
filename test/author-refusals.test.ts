@@ -111,11 +111,12 @@ describe("the other roles", () => {
 });
 
 describe("Klyro's command line in a track author's session", () => {
-  /** Every command with an action, by its names from the top. */
-  const withAction = (command: Command, path: readonly string[] = []): (readonly [readonly string[], Command])[] => [
-    ...((command as unknown as { _actionHandler: unknown })._actionHandler ? [[path, command] as const] : []),
-    ...command.commands.flatMap((child) => withAction(child, [...path, child.name()])),
-  ];
+  /** Every command of the program, groups too, by its names from the top. */
+  const everyCommand = (command: Command, path: readonly string[] = []): (readonly [readonly string[], Command])[] =>
+    command.commands.flatMap((child) => {
+      const names = [...path, child.name()];
+      return [[names, child] as const, ...everyCommand(child, names)];
+    });
   /** A command line with every required argument and option, each with a value its own check takes. */
   const required = (path: readonly string[], command: Command): string[] => [
     ...path,
@@ -126,12 +127,7 @@ describe("Klyro's command line in a track author's session", () => {
 
   it("ends every command but recall and the hooks with the author's refusal, before anything runs or is written", async () => {
     const { program, paths, out, calls } = await cli(AUTHOR);
-    const commands = withAction(program());
-    // commander keeps the action in a field of its own: were it renamed, the commands without subcommands would be missing here.
-    const leaves = (command: Command, path: readonly string[] = []): string[] =>
-      command.commands.length === 0 ? [path.join(" ")] : command.commands.flatMap((child) => leaves(child, [...path, child.name()]));
-    const found = new Set(commands.map(([path]) => path.join(" ")));
-    expect(leaves(program()).filter((path) => !found.has(path))).toEqual([]);
+    const commands = everyCommand(program());
     const refused = commands.filter(([path]) => path[0] !== "recall" && path[0] !== "hook");
     expect(new Set(refused.map(([path]) => path[0]))).toEqual(new Set(AUTHOR_REFUSED.filter((name) => name !== "hook")));
     const answers = new Map<string, string>();
@@ -142,10 +138,15 @@ describe("Klyro's command line in a track author's session", () => {
         c.commands.forEach(quiet);
       };
       quiet(run);
-      const answer = await run.parseAsync(["node", "klyro", ...required(path, command)]).then(() => "it ran", (error: Error) => error.message);
+      const answer = await run.parseAsync(["node", "klyro", ...required(path, command)]).then(
+        () => "it ran",
+        // A group without an action of its own answers with its help, which runs nothing.
+        (error: Error & { code?: string }) => (error.code === "commander.help" && command.commands.length > 0 ? "help" : error.message),
+      );
       answers.set(path.join(" "), answer);
     }
-    expect([...answers].filter(([, answer]) => answer !== AUTHOR_COMMAND_REASON)).toEqual([]);
+    expect([...answers].filter(([, answer]) => answer !== AUTHOR_COMMAND_REASON && answer !== "help")).toEqual([]);
+    expect([...answers.values()].filter((answer) => answer === AUTHOR_COMMAND_REASON).length).toBeGreaterThan(100);
     expect(calls).toEqual([]);
     expect(out).toEqual([]);
     expect([await files(paths.stateDir), await files(paths.configDir)]).toEqual([[], []]);
