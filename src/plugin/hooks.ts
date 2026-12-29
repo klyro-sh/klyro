@@ -805,10 +805,10 @@ export const SESSION_START_IDENTITY_REASON =
  */
 const GIT_COMMIT = /^\s*git(?:\s+-C\s+\S+)?\s+commit(?=\s|$)/;
 /**
- * `KLYRO_` completed by the shell. Matches `KLYRO_{ROLE,SESSION}`, `${!KLYRO_*}`
+ * `KLYRO` completed by the shell. Matches `KLYRO_{ROLE,SESSION}`, `KLYRO{_ROLE,_SESSION}`, `${!KLYRO_*}`
  * and `KLYRO_$x`. Not `$KLYRO_REF` or `${KLYRO_REF}`.
  */
-const EXPANDED_VARIABLE = /KLYRO_[A-Za-z0-9_]{0,20}[{[*?@$]/;
+const EXPANDED_VARIABLE = /KLYRO(?:_[A-Za-z0-9_]{0,20})?[{[*?@$]/;
 
 /**
  * Whether a call runs `klyro session start` and names SESSION_VARIABLE or
@@ -828,7 +828,7 @@ function startsSessionAsAnother(command: string, stripped: string): boolean {
 function clearsEnvironment(part: string): boolean {
   // SESSION_START has no capture group, which split would add to the pieces, and no `g`, with which test() keeps a position.
   const pieces = part.split(SESSION_START);
-  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some((text) => envClears(text) || execClears(text));
+  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some((text) => hasOption(text, "env", isEnvClearOption) || hasOption(text, "exec", isExecClearOption));
 }
 
 /** Whether a word is this program, by name or path, also right after a `(`. Not `printenv` or `.env` for `env`. */
@@ -836,11 +836,16 @@ function isProgram(word: string, name: string): boolean {
   return word.toLowerCase().endsWith(name) && !/[a-z0-9_.-]/i.test(word.charAt(word.length - name.length - 1));
 }
 
-/** Whether `env` clears the environment, by any word after it: its options may stand behind others, or in the quoted text of `-S`. */
-function envClears(text: string): boolean {
+/**
+ * Whether any word after the program passes the test, quoted or not. It does
+ * not work out where the program's own options end, since names, quotes and
+ * joined values make that easy to mislead: so `exec bash -c 'klyro session
+ * start …'` is refused too, though that `-c` is the shell's.
+ */
+function hasOption(text: string, program: string, clears: (word: string) => boolean): boolean {
   const words = text.split(/[\s\u00b7]+/);
-  const env = words.findIndex((word) => isProgram(word, "env"));
-  return env !== -1 && words.slice(env + 1).some(isEnvClearOption);
+  const at = words.findIndex((word) => isProgram(word, program));
+  return at !== -1 && words.slice(at + 1).some(clears);
 }
 
 /** `-`, `-i`, also in a group (`-iv`), or `--ignore-environment`, which may be shortened; each also joined to `-S` or `--split-string=`. */
@@ -849,24 +854,9 @@ function isEnvClearOption(word: string): boolean {
   return option === "-" || option.startsWith("--i") || /^-[A-Za-z0-9]*i/.test(option);
 }
 
-/** Whether `exec -c` clears the environment, in the part's own words or in a quoted text (`sh -c 'exec -c x'`), whose words "\u00b7" parts. */
-function execClears(text: string): boolean {
-  const words = text.split(/\s+/);
-  const quoted = words.filter((word) => word.includes("\u00b7")).map((word) => word.split(/\u00b7+/));
-  return [words, ...quoted].some((list) => list.some((word, i) => isProgram(word, "exec") && hasExecClearOption(list, i + 1)));
-}
-
-/** Whether exec's own options, from `at` on, hold `-c`. They end at the program it starts, so the `-c` in `exec bash -c x` is not one. */
-function hasExecClearOption(words: readonly string[], at: number): boolean {
-  for (let i = at; i < words.length; i += 1) {
-    const word = words[i] ?? "";
-    if (/^-[al]*c/.test(word)) return true;
-    if (word === "-a" || word === "-la") {
-      // The next word is the name; an empty one ('') leaves no word.
-      if (words[i + 1]?.startsWith("-") !== true) i += 1;
-    } else if (word !== "-l") return false;
-  }
-  return false;
+/** `-c`, also in a group (`-lc`). */
+function isExecClearOption(word: string): boolean {
+  return /^-[A-Za-z]*c/.test(word);
 }
 
 /** Any of these keys of `klyro config set`, with quotes or backslashes around any of its names. */
