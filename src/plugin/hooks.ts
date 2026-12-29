@@ -796,14 +796,35 @@ const SESSION_START = ownerCall("session", "start");
 /** Why a `klyro session start` that also names one of SESSION_VARIABLE, or clears the environment, is refused in every session. */
 export const SESSION_START_IDENTITY_REASON =
   "Run klyro session start without KLYRO_ROLE or KLYRO_SESSION in the command, and without clearing the environment (env -i, exec -c): it runs as the session that calls it, never as the owner or another session.";
-/** `git commit` as the first words of a part, with no assignment or `-c` that could name a program to run: its arguments are text. */
+
+// The patterns below read withoutQuoted's text, where a space inside quotes is "\u00b7". test/playbooks.test.ts has the calls they refuse and let pass.
+/**
+ * `git commit` as the first words of a part: its arguments are text.
+ * Matches `git commit -m x` and `git -C dir commit`. Not `GIT_EDITOR=x git commit` or
+ * `git -c core.editor=x commit`, which could name a program to run.
+ */
 const GIT_COMMIT = /^\s*git(?:\s+-C\s+\S+)?\s+commit(?=\s|$)/;
-/** `env`, by name or path, anywhere in a part, also in a quoted `sh -c` string. */
+/** `env` as a word. Matches `env -i`, `/usr/bin/env -i` and the one in `sh -c 'env -i x'`. Not `printenv X` or `.env`. */
 const ENV_WORD = new RegExp(String.raw`${NAME_START}env(?=[\s\u00b7])`, "i");
-/** `env`'s `-`, `-i` (also in a group, or inside `-S`'s text) or `--ignore-environment`, which may be shortened. */
-const ENV_CLEARED = /[\s\u00b7](?:-[a-z]{0,20}S|--split-string=)?(?:-|-[a-z0-9]{0,20}i[a-z0-9]{0,20}|--i[a-z-]{0,20})(?=[\s\u00b7]|$)/i;
-/** `exec -c`, also behind or in a group with its `-l` and `-a <name>`. The `-c` of a shell that exec starts is not one. */
-const EXEC_CLEARED = new RegExp(String.raw`${NAME_START}exec(?:[\s\u00b7]+-(?:l|l?a[\s\u00b7]+[^\s\u00b7]+)){0,4}[\s\u00b7]+-[al]{0,4}c`);
+/** The ways `env` is told to clear the environment, each a whole word of the text after ENV_WORD. */
+const ENV_CLEARED = new RegExp(
+  String.raw`[\s\u00b7](?:${[ // One of:
+    "-", // `env - x`
+    "(?:-[a-z]{0,20}S|--split-string=)?-[a-z0-9]{0,20}i[a-z0-9]{0,20}", // `-i`, `-iv`, `-S-i x`; not `-u` or `FOO=-i`
+    "--i[a-z-]{0,20}", // `--ignore-environment`, which may be shortened; not `--unset`
+  ].join("|")})(?=[\s\u00b7]|$)`,
+  "i",
+);
+/**
+ * `KLYRO_` completed by the shell. Matches `KLYRO_{ROLE,SESSION}`, `${!KLYRO_*}`
+ * and `KLYRO_$x`. Not `$KLYRO_REF` or `${KLYRO_REF}`.
+ */
+const EXPANDED_VARIABLE = /KLYRO_[A-Za-z0-9_]{0,20}[{[*?@$]/;
+/**
+ * `exec -c`. Matches `exec -c x`, `exec -lc x` and `exec -a 'any name' -c x`, also with
+ * an empty name. Not `exec bash -c x`: that `-c` is the shell's.
+ */
+const EXEC_CLEARED = new RegExp(String.raw`${NAME_START}exec(?:[\s\u00b7]+-[al]{1,4}(?:[\s\u00b7]+[^\s\u00b7]+){0,8})?[\s\u00b7]+-[al]{0,4}c`);
 
 /**
  * Whether a call runs `klyro session start` and names SESSION_VARIABLE or
@@ -816,11 +837,12 @@ function startsSessionAsAnother(command: string, stripped: string): boolean {
   if (!SESSION_START.test(stripped)) return false;
   const all = commandParts(stripped);
   const parts = substitutionTexts(command)?.length === 0 ? all.filter((part) => !GIT_COMMIT.test(part)) : all;
-  return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || clearsEnvironment(part));
+  return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || EXPANDED_VARIABLE.test(part) || clearsEnvironment(part));
 }
 
 /** Whether a part clears the environment, before its `klyro session start` where it holds one: what follows that call is its arguments. */
 function clearsEnvironment(part: string): boolean {
+  // SESSION_START has no capture group, which split would add to the pieces, and no `g`, with which test() keeps a position.
   const pieces = part.split(SESSION_START);
   return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some((text) => {
     const env = ENV_WORD.exec(text);
