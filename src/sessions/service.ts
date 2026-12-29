@@ -1099,13 +1099,19 @@ export class SessionService {
     return activity !== undefined && activity.event === "stop-failure" && Date.parse(activity.runAt ?? activity.at) === runAt;
   }
 
-  /** The runtime a restore starts on. Throws, for a config problem, with a text that names the runtime and what to do. */
+  /**
+   * The runtime a restore or a restart starts on. Throws, for a config problem, with a text that names the runtime and
+   * what to do, and for a kind that runs no sessions: here, while nothing was killed yet, and not once the record is written.
+   */
   private resumeRuntime(start: ResumeStart): KnownRuntime {
+    let runtime: KnownRuntime;
     try {
-      return this.runtimeOf(start.runtime);
+      runtime = this.runtimeOf(start.runtime);
     } catch {
       throw new SessionError(`its runtime ${start.runtime} is no longer in the config; add runtimes.${start.runtime} back, or start the session again`);
     }
+    recordedKind(runtime.kind);
+    return runtime;
   }
 
   /**

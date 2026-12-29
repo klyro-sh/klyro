@@ -1811,7 +1811,20 @@ describe("a worker whose role the owner moved to another runtime", () => {
     expect(w.tmux.keys).toEqual([]);
   });
 
-  it("gets no key on the retry of an answer already acted on when the run's list has no record of it", async () => {
+  it.each(["codex", "claude-code"] as const)("on %s is covered by a standing approval for its own kind, not for its role's", async (kind) => {
+    const { w } = await moved(kind);
+    // An approval from before Codex: it covers workers on Claude Code only.
+    const { repoTrust, ...question } = repoTrustQuestion("o/r", TRACK, w.clock.now());
+    const { decision } = await w.inbox.post({ ...question, repoTrust: { repo: repoTrust.repo, expiresAt: repoTrust.expiresAt } }, { clerk: true });
+    const approval = decision.posted.id;
+    await w.sign(approval, "standing");
+    const report = await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(kind === "codex" ? [] : ["Down", "Enter"]);
+    const refusal = `${W}: the standing approval ${approval} for o/r does not cover workers on Codex CLI; asking you`;
+    expect(report.notes.includes(refusal)).toBe(kind === "codex");
+  });
+
+  it("gets no key on the retry of an answer already acted on once a run has no record of it, and is not retried later", async () => {
     const { w, id } = await moved("codex");
     await w.run();
     await w.sign(id, "trust");
@@ -1820,7 +1833,11 @@ describe("a worker whose role the owner moved to another runtime", () => {
     await w.run();
     expect((await w.store.get(id)).acted?.chosen).toBe("trust");
     await rm(lock);
-    vi.spyOn(w.svc, "list").mockResolvedValue([]);
+    const list = vi.spyOn(w.svc, "list").mockResolvedValue([]);
+    await w.run();
+    // The rule that stops the retry: the run marks that the session left the prompt. `press` checks for the record too, which no run reaches.
+    expect((await w.state.read()).trust[id]?.left).toBe(w.clock.now());
+    list.mockRestore();
     await w.run();
     expect(w.tmux.keys).toEqual([]);
   });

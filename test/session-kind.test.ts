@@ -278,6 +278,20 @@ describe("the kind on a session's record", () => {
     expect((await w.stored())?.kind).toBe(kindNow);
   });
 
+  it("keeps a restore and a restart on a runtime that runs no sessions from starting or killing anything", async () => {
+    const w = await world("codex", {}, {}, { ...fakeRuntime({ id: "cx" }), kind: "local-pi" } as unknown as KnownRuntime);
+    const refused = { kind: "prepare-failed", message: "a runtime of kind local-pi runs no sessions" };
+    const at = w.clock.now();
+    await recordActivity(w.stateDir, W, { event: "stop-failure", failure: { error: "server_error", retries: 3, runAt: at } }, at);
+    expect(await w.svc.restart(W, w.record.startedAt, at, again(w.cwd))).toEqual(refused);
+    expect([...w.tmux.live]).toEqual([W]);
+
+    w.tmux.live.clear();
+    expect(await w.svc.resume(W, w.record.startedAt, again(w.cwd))).toEqual(refused);
+    expect([...w.tmux.live]).toEqual([]);
+    expect(await w.stored()).toEqual(w.record);
+  });
+
   it("is one of the kinds that run sessions, or the file is refused", async () => {
     const w = await world("codex", {});
     for (const kind of ["local-pi", "toString", "", null]) {
