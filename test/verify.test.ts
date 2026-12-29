@@ -738,11 +738,14 @@ describe("klyro verify: release", () => {
     expect(ran()).toBe(false);
   });
 
-  it("compares the files without the clone's fsmonitor program or its hook for an index", async () => {
+  it("compares the files without the clone's fsmonitor program or its hooks for an index", async () => {
     const [ran, program] = [join(work, "ran"), join(work, "program.sh")];
     put(program, `#!/bin/sh\ntouch '${ran}'\n`);
     chmodSync(program, 0o755);
     git(root, "config", "core.fsmonitor", program);
+    // A newer git also takes a hook from its config, which core.hooksPath does not turn off.
+    git(root, "config", "hook.index.event", "post-index-change");
+    git(root, "config", "hook.index.command", program);
     put(at(".git/hooks/post-index-change"), readFileSync(program, "utf8"));
     chmodSync(at(".git/hooks/post-index-change"), 0o755);
     // The fetch before the comparison uses the clone's config, as an update's does.

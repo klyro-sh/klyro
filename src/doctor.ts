@@ -457,7 +457,7 @@ async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 
 /** Why the last run's result may not be about what is installed now, or undefined when it is. */
 async function whyUnfit(last: LastVerify, root: string): Promise<string | undefined> {
-  const [lock, build] = [await lockDigest(root), await readBuildStamp(root)];
+  const [lock, build] = await Promise.all([lockDigest(root), readBuildStamp(root)]);
   if (last.lock !== undefined && lock !== undefined && last.lock !== lock) return "the dependencies changed since";
   if (last.build !== undefined && build !== undefined && (last.build.commit !== build.commit || last.build.dirty !== build.dirty)) return "Klyro's build changed since";
   const known = last.lock !== undefined && lock !== undefined && last.build !== undefined && build !== undefined;

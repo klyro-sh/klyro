@@ -512,7 +512,8 @@ async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Pr
   }
 
   const { commit, principal, fingerprint } = release;
-  const problems = [...(await changedFiles(access, commit)), ...(await untrackedFiles(access, commit))];
+  const tree = await treeOf(access, commit);
+  const problems = [...(await changedFiles(access, tree)), ...(await untrackedFiles(access, tree.map(({ path }) => path)))];
   if (problems.length > 0) return fail(`${problems.length} ${problems.length === 1 ? "file differs" : "files differ"} from ${tag}: ${listed(problems)}`);
 
   const rebuild = "run `klyro update --force` to build it again";
@@ -522,16 +523,32 @@ async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Pr
   return pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, and dist/ was built from that commit`);
 }
 
-/** How many files one `git hash-object` gets, so that the command line stays within every system's limit. */
-const HASHED_AT_ONCE = 500;
+/** How many files are looked at together. One `git hash-object` gets them, so its command line stays within every system's limit. */
+const FILES_AT_ONCE = 500;
 const TREE_ENTRY = /^(\d+) \w+ ([0-9a-f]+)\t(.+)$/s;
 
+interface TreeEntry {
+  readonly mode: string;
+  readonly blob: string;
+  readonly path: string;
+}
+
+/** Every file of `commit`, in git's order. */
+async function treeOf(access: ReleaseDeps, commit: string): Promise<TreeEntry[]> {
+  const listed = await commandsFor(access).read(["ls-tree", "-r", "-z", "--full-tree", commit]);
+  return listed.split("\0").filter((line) => line !== "").map((line) => {
+    const [, mode = "", blob = "", path = ""] = TREE_ENTRY.exec(line) ?? [];
+    if (path === "") throw new Error("git ls-tree printed a line that Klyro cannot read");
+    return { mode, blob, path };
+  });
+}
+
 /**
- * The files of `commit` that are not on disk as it has them, by their bytes or
+ * The files of a commit's `tree` that are not on disk as it has them, by their bytes or
  * a symlink's target. It reads no index, and git hashes the bytes as they are,
  * so no mark, attribute or filter of the clone has a say.
  */
-async function changedFiles(access: ReleaseDeps, commit: string): Promise<string[]> {
+async function changedFiles(access: ReleaseDeps, tree: readonly TreeEntry[]): Promise<string[]> {
   const { read } = commandsFor(access);
   /** Each problem by its path, so that they come in the tree's order. */
   const problems = new Map<string, string>();
@@ -545,42 +562,41 @@ async function changedFiles(access: ReleaseDeps, commit: string): Promise<string
     return known;
   };
 
-  const entries = (await read(["ls-tree", "-r", "-z", "--full-tree", commit])).split("\0").filter((line) => line !== "");
-  const paths: string[] = [];
-  const toHash: { readonly path: string; readonly blob: string }[] = [];
-  for (const line of entries) {
-    const [, mode = "", blob = "", path = ""] = TREE_ENTRY.exec(line) ?? [];
-    if (path === "") throw new Error("git ls-tree printed a line that Klyro cannot read");
-    paths.push(path);
-    const kind = (await inRealFolders(path)) ? await kindAt(join(access.root, path)) : undefined;
-    if (kind === undefined) problems.set(path, `missing file ${path}`);
-    else if (kind === "file" && mode.startsWith("100")) toHash.push({ path, blob });
-    else if (kind !== "symlink" || mode !== "120000" || (await readlink(join(access.root, path))) !== (await read(["cat-file", "blob", blob]))) {
-      problems.set(path, `changed file ${path}`);
+  for (let from = 0; from < tree.length; from += FILES_AT_ONCE) {
+    const batch = tree.slice(from, from + FILES_AT_ONCE);
+    const kinds = await Promise.all(batch.map(async ({ path }) => ((await inRealFolders(path)) ? kindAt(join(access.root, path)) : undefined)));
+    const toHash: TreeEntry[] = [];
+    for (const [i, entry] of batch.entries()) {
+      const { mode, blob, path } = entry;
+      const kind = kinds[i];
+      if (kind === undefined) problems.set(path, `missing file ${path}`);
+      else if (kind === "file" && mode.startsWith("100")) toHash.push(entry);
+      else if (kind !== "symlink" || mode !== "120000" || (await readlink(join(access.root, path))) !== (await read(["cat-file", "blob", blob]))) {
+        problems.set(path, `changed file ${path}`);
+      }
     }
+    if (toHash.length === 0) continue;
+    const hashes = (await read(["hash-object", "--no-filters", "--", ...toHash.map(({ path }) => join(access.root, path))])).split("\n");
+    for (const [i, { path, blob }] of toHash.entries()) if (hashes[i] !== blob) problems.set(path, `changed file ${path}`);
   }
-  for (let from = 0; from < toHash.length; from += HASHED_AT_ONCE) {
-    const batch = toHash.slice(from, from + HASHED_AT_ONCE);
-    const hashes = (await read(["hash-object", "--no-filters", "--", ...batch.map(({ path }) => join(access.root, path))])).split("\n");
-    for (const [i, { path, blob }] of batch.entries()) if (hashes[i] !== blob) problems.set(path, `changed file ${path}`);
-  }
-  return paths.flatMap((path) => problems.get(path) ?? []);
+  return tree.flatMap(({ path }) => problems.get(path) ?? []);
 }
 
-/** What keeps the clone's own config from starting a program, writing in its .git or hiding a file. */
-const OWN_INDEX_CONFIG = ["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.splitIndex=false", "core.sparseCheckout=false", "core.untrackedCache=false", "core.ignoreCase=false"];
+/** What keeps the clone's own config from starting a program or hiding a file. */
+const LISTING_CONFIG = ["core.fsmonitor=false", "core.untrackedCache=false", "core.ignoreCase=false"];
 
-/** The files that are neither in `commit` nor ignored, by an index of the check's own. */
-async function untrackedFiles(access: ReleaseDeps, commit: string): Promise<string[]> {
+/**
+ * The files that git does not ignore and `tracked` does not name. git gets the
+ * path of an index that does not exist, so it lists every file and no mark of
+ * the clone's index counts. None is written either: that would start a hook.
+ */
+async function untrackedFiles(access: ReleaseDeps, tracked: readonly string[]): Promise<string[]> {
   return withRunFolder(access.stateDir, "verify", async (dir) => {
     const { git } = commandsFor({ ...access, env: { ...access.env, GIT_INDEX_FILE: join(dir, "index") } });
-    const read = async (...args: string[]) => {
-      const result = await git(args, OWN_INDEX_CONFIG);
-      if (result.code !== 0) throw failed(args, result);
-      return result.stdout;
-    };
-    await read("read-tree", commit);
-    const paths = (await read("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter((path) => path !== "");
-    return paths.map((path) => `untracked file ${path}`);
+    const args = ["ls-files", "--others", "--exclude-standard", "-z"];
+    const result = await git(args, LISTING_CONFIG);
+    if (result.code !== 0) throw failed(args, result);
+    const known = new Set(["", ...tracked]);
+    return result.stdout.split("\0").filter((path) => !known.has(path)).map((path) => `untracked file ${path}`);
   });
 }
