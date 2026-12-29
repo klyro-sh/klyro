@@ -96,6 +96,7 @@ export const CRYPTO_INVENTORY = [
       "src/sessions/service.ts",
       "src/tickets/brief.ts",
       "src/tracks/service.ts",
+      "src/verify.ts",
       "web/src/views/settings/LinearKey.tsx",
       "web/src/views/settings/SigningKey.tsx",
     ],

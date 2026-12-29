@@ -89,6 +89,220 @@ export const KLYRO_EXTRAS: readonly string[] = [
   "src/pipeline/dependencies.ts",
 ];
 
+/**
+ * Files whose change always asks for a pull request of the triage, in any repo
+ * and whatever `gates.sensitiveExcept` says: the code that decides these
+ * merges, so that a change to it never merges itself, code that guards the
+ * owner's machine, secrets and devices, and what a session is told, what its
+ * commands refuse, what the web API accepts, what makes a brief count as ready
+ * and how the page has the owner sign, and code that shows or records what was
+ * loosened, keeps Klyro's state and events whole or sets up what a machine
+ * runs. A file on neither this list nor the sensitive one merges without
+ * asking, but in Klyro's own repo only one of `RUNS_NOWHERE` does. It counts
+ * only while `selfImprovement.autoMerge` is on, since every pull request of the
+ * triage asks while it is off, and never for a ticket's pull request.
+ */
+export const TRIAGE_ALWAYS_ASK: readonly string[] = [
+  "src/pipeline/**",
+  "src/decisions/**",
+  "src/codehost/**",
+  "src/github/**",
+  "src/identity/**",
+  "src/crypto/**",
+  "src/quality/**",
+  "src/tracker/**",
+  "src/tracks/**",
+  "src/commands/checks.ts",
+  "src/commands/decisions.ts",
+  "src/gates.ts",
+  "src/config.ts",
+  "src/settings.ts",
+  "src/owner-only.ts",
+  "src/cli.ts",
+  "src/context.ts",
+  "src/sessions/triage-change.ts",
+  "src/plugin/**",
+  "plugin/**",
+  "src/web/server.ts",
+  "src/web/remote.ts",
+  "src/web/signing-keys.ts",
+  "src/web/shared-admin.ts",
+  "src/web/admin.ts",
+  "src/web/api.ts",
+  "src/web/actions.ts",
+  "src/secret-store/**",
+  "src/egress/**",
+  "src/remote/**",
+  "src/key-relay/**",
+  "src/janitor/**",
+  "src/install.ts",
+  "src/sessions/service.ts",
+  "src/web/signin.ts",
+  "src/web/oauth.ts",
+  "src/web/mcp.ts",
+  "src/web/terminal.ts",
+  "src/mcp/**",
+  "src/environments/**",
+  "src/platform/**",
+  "src/sessions/credential-files.ts",
+  "src/sessions/safe-read.ts",
+  "src/linear/**",
+  "src/autoupdate.ts",
+  "src/exec.ts",
+  "src/bin.ts",
+  "src/secrets.ts",
+  "src/no-echo.ts",
+  "src/fsutil.ts",
+  "src/paths.ts",
+  "src/paths-inside.ts",
+  "src/verify.ts",
+  "src/updates.ts",
+  "src/drafts/**",
+  "src/commands/secret.ts",
+  "src/commands/env.ts",
+  "src/commands/identity.ts",
+  "src/commands/remote.ts",
+  "src/commands/repo-trust.ts",
+  "src/commands/linear.ts",
+  "src/commands/mcp.ts",
+  "src/commands/egress.ts",
+  "src/commands/runtimes.ts",
+  "src/commands/pipeline.ts",
+  "src/commands/sessions.ts",
+  "src/sessions/own-change.ts",
+  "src/sessions/own-artifact.ts",
+  "src/sessions/worker-self.ts",
+  "src/sessions/new-file.ts",
+  "src/sessions/follow-up.ts",
+  "src/sessions/report.ts",
+  "src/sessions/git.ts",
+  "src/sessions/registry.ts",
+  "src/sessions/restore.ts",
+  "src/sessions/launch-record.ts",
+  "src/sessions/screen-redact.ts",
+  "src/sessions/triage-issue.ts",
+  "src/web/merge-answer.ts",
+  "src/commands/session-texts.ts",
+  "src/sessions/tmux.ts",
+  "src/commands/tracks.ts",
+  "src/commands/extras.ts",
+  "src/refs.ts",
+  "src/memory.ts",
+  "web/src/session.ts",
+  "web/src/signed-config.ts",
+  "src/sessions/brief-checkout.ts",
+  "src/commands/briefs.ts",
+  "web/src/passkey.ts",
+  "web/src/run-action.ts",
+  "web/src/action-dialog.tsx",
+  "web/src/action-specs.tsx",
+  "web/src/identity.tsx",
+  "web/src/api.ts",
+  "web/src/views/SignIn.tsx",
+  "web/src/views/Authorize.tsx",
+  "web/src/views/PasskeyNotice.tsx",
+  "web/src/views/Inbox.tsx",
+  "web/src/views/inbox/**",
+  "web/src/views/settings/**",
+  "web/src/views/Admin.tsx",
+  "web/src/views/Settings.tsx",
+  "web/src/views/Roles.tsx",
+  "web/src/views/Memory.tsx",
+  "web/src/views/Health.tsx",
+  "web/src/views/Updates.tsx",
+  "web/src/live.ts",
+  "web/src/views/terminal/**",
+  "web/*",
+  "web/public/**",
+  "website/**",
+  "vitest.config.ts",
+  "tsconfig.json",
+  "tsconfig.build.json",
+  ".klyro/**",
+  ".nvmrc",
+  ".gitignore",
+  "AGENTS.md",
+  "src/text.ts",
+  "src/shown.ts",
+  "src/commands/comment-lines.ts",
+  "src/commands/issue-text.ts",
+  "src/commands/drafts.ts",
+  "src/sessions/canary.ts",
+  "src/web/schemas.ts",
+  "src/web/schemas-admin.ts",
+  "src/web/schemas-actions.ts",
+  "src/web/schemas-terminal.ts",
+  "src/web/schemas-drafts.ts",
+  "src/web/shared-actions.ts",
+  "src/patterns.ts",
+  "src/tickets/**",
+  "src/triage-start.ts",
+  "src/roles.ts",
+  "src/commands/roles.ts",
+  "src/commands/findings.ts",
+  "src/commands/changes.ts",
+  "src/commands/memory.ts",
+  "src/findings-promote.ts",
+  "src/snapshot.ts",
+  "src/sessions/handoff.ts",
+  "src/reload.ts",
+  "src/web/shared.ts",
+  "src/web/shared-key-label.ts",
+  "src/web/shared-linear-key.ts",
+  "src/sessions/wait-review.ts",
+  "src/sessions/wait.ts",
+  "src/sessions/failures.ts",
+  "src/commands/job-log.ts",
+  "src/findings.ts",
+  "src/triage-trouble.ts",
+  "src/agent-frontmatter.ts",
+  "src/commands/overlaps.ts",
+  "src/web/activity-view.ts",
+  "src/run-folder.ts",
+  "src/web/runtime-checks.ts",
+  "src/web/schemas-environments.ts",
+  "src/doctor.ts",
+  "src/activity-log.ts",
+  "src/terminal-activity.ts",
+  "src/web/activity.ts",
+  "src/lock.ts",
+  "src/events/bus.ts",
+  "src/setup/wizard.ts",
+  "src/web/views.ts",
+  "src/web/shared-settings-help.ts",
+  "src/push/phones.ts",
+  "src/web/shared-push.ts",
+  "src/sessions/sign-in-terminal.ts",
+  "src/web/runtime-sign-ins.ts",
+  "web/src/views/studio/**",
+  "web/src/draft-api.ts",
+  "web/src/visible-text.ts",
+  "src/sessions/author-commands.ts",
+  "src/release-reminder.ts",
+  "src/commands/push.ts",
+  "src/push/credentials.ts",
+  "src/web/shared-environments.ts",
+  "web/src/views/Environments.tsx",
+  "web/src/views/environments/**",
+  // Names what may merge: a pull request that adds its own new file there must ask.
+  "test/always-ask.test.ts",
+];
+
+/**
+ * The files of Klyro's own public repo that run on nobody's machine: changelog
+ * entries and the spec. What else merges there reaches others: an install that
+ * updates itself from `main` builds `src/` and the web app, who works on
+ * Klyro and the triage run its tests and build, and `docs/` and `README.md`
+ * go to klyro.sh on each push. The clerk cannot read the settings of other
+ * people's machines, so in `KLYRO_REPO` a pull request of the triage merges
+ * without asking only when each of its files is one of these, and on neither
+ * list that asks. Nothing lifts that. Other repos do not use it.
+ */
+export const RUNS_NOWHERE: readonly string[] = ["changes/**", "SPEC.md"];
+
+/** Whether the file is outside `RUNS_NOWHERE`. That list loosens, so it is read narrowly: case counts, and a dot name matches no `*`. */
+export const mayReachOthers = (path: string): boolean => !RUNS_NOWHERE.some((glob) => posix.matchesGlob(path, glob));
+
 /** A file of a PR as the gate reads it: its name, and a renamed file's old name. */
 export interface NamedFile {
   readonly filename: string;
@@ -154,6 +368,11 @@ export function sensitiveGlobs(repo: string, extra: readonly string[]): string[]
 /** Whether one path is sensitive in `repo`, given the owner's extra globs. Case is ignored, so a name that differs only in case counts. */
 export function isSensitive(repo: string, path: string, extra: readonly string[]): boolean {
   return isDependencyFile(path, true) || sensitiveGlobs(repo, extra).some((glob) => matches(path, glob));
+}
+
+/** Whether the path matches one of the globs, read as the sensitive list is. */
+export function matchesAny(path: string, globs: readonly string[]): boolean {
+  return globs.some((glob) => matches(path, glob));
 }
 
 /** An entry of `gates.sensitiveExcept` that names its repo: `owner/repo:glob`. */

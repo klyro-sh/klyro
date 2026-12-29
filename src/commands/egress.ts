@@ -3,13 +3,13 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { type Clock, systemClock } from "../clock.js";
-import type { ContextDeps } from "../context.js";
+import { type ContextDeps, environmentStore, secretStore } from "../context.js";
 import { EgressServer, type EgressServerDeps } from "../egress/serve.js";
 import { processAlive, withLock } from "../lock.js";
 import { EGRESS_KLYRO_ONLY, refuseInSession } from "../owner-only.js";
 import type { Env } from "../paths.js";
 
-export interface EgressCommandDeps extends Pick<EgressServerDeps, "stateDir" | "clock" | "start" | "after"> {
+export interface EgressCommandDeps extends Pick<EgressServerDeps, "stateDir" | "clock" | "sources" | "start" | "after"> {
   readonly env: Env;
   /** Where the log goes. */
   readonly output: Pick<NodeJS.WritableStream, "write" | "on">;
@@ -24,10 +24,15 @@ export interface EgressCommandDeps extends Pick<EgressServerDeps, "stateDir" | "
 
 /** `klyro egress serve`'s deps from this process. */
 export function egressCommandDeps(deps: ContextDeps): EgressCommandDeps {
+  let sources: EgressCommandDeps["sources"] | undefined;
   return {
     env: deps.env,
     stateDir: deps.paths.stateDir,
     clock: deps.clock ?? systemClock,
+    // Made only when the proxy starts, and once: every klyro command builds these deps.
+    get sources() {
+      return (sources ??= { environments: environmentStore(deps), store: secretStore(deps) });
+    },
     get output() {
       return process.stdout;
     },
@@ -68,6 +73,7 @@ export function registerEgressCommands(program: Command, deps: EgressCommandDeps
         stateDir,
         clock,
         write: (text) => void output.write(text),
+        sources: deps.sources,
         ...(deps.start !== undefined ? { start: deps.start } : {}),
         ...(deps.after !== undefined ? { after: deps.after } : {}),
       });
