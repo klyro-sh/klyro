@@ -29,7 +29,7 @@ const view = (...texts: string[]) => (
 const show = (...texts: string[]) => render(view(...texts)).container;
 const buttons = () => screen.queryAllByRole("button").map((b) => b.textContent);
 const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
-const statuses = () => screen.queryAllByRole("status").map((s) => s.textContent).filter((s) => s !== "");
+const statuses = () => screen.queryAllByRole("status").map((s) => s.textContent);
 
 describe("a command", () => {
   it("has its own Copy button in a numbered list, which copies exactly it, and links nothing inside", async () => {

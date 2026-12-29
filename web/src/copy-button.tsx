@@ -38,8 +38,13 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
         }}
       >
         {said?.copied === true ? "Copied" : label}
-      </Button>{" "}
-      <span role="status">{said?.copied === false ? "The browser did not copy it. Select the command and copy it." : ""}</span>
+      </Button>
+      {said?.copied === false && (
+        <>
+          {" "}
+          <span role="status">The browser did not copy it. Select the command and copy it.</span>
+        </>
+      )}
     </>
   );
 }

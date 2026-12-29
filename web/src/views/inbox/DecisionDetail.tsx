@@ -104,6 +104,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
     </Button>
   );
 
+  // A DecisionText that is added or moved in here, in Options, Checked or factsOf has its place in formattedTexts too.
   return (
     <DecisionTexts texts={formattedTexts(view, !answered)}>
       <article ref={root} className="inbox-decision" aria-labelledby={questionId} data-decision={p.id}>
@@ -191,7 +192,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
   );
 }
 
-/** The texts the page shows with all formatting, in its order. The options and a withdrawal's reason show only without the block of the given answer. */
+/** The texts the page shows with all formatting. Their order numbers the commands, so it is the order in which the DecisionText elements stand on the page: move both together (inbox.test.tsx checks it). The options and a withdrawal's reason show only without the block of the given answer. */
 function formattedTexts({ decision: d }: DecisionViewJson, optionsShow: boolean): NamedText[] {
   const p = d.posted;
   const texts: NamedText[] = [["why", p.why]];
