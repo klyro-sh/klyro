@@ -25,6 +25,11 @@ const EMPTY_VERSION = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7
 const MARKER = "MARKER 5150 é";
 
 const SECRET = { kind: "secret", environment: "prod", secret: "openai", hosts: ["B.example.com", "a.example.com", "a.example.com"], wildcard: false, header: "Authorization", prefix: "Bearer", variable: "OPENAI_API_KEY" };
+const COMMAND = {
+  kind: "command", environment: "prod", command: "report", program: "/opt/homebrew/bin/psql",
+  args: ["--host=db.example.com", { prefix: "id=", kind: "number" }],
+  variables: [{ variable: "PGPASSWORD", secret: "db" }, { variable: "DB_USER", secret: "db-user" }],
+};
 const TO_TRACK = { kind: "bind", target: "track", name: "https://github.com/Acme/App/issues/1", environment: "prod" };
 const TO_REPO = { kind: "bind", target: "repo", name: "Acme/App", environment: "prod" };
 const UNBIND = { kind: "unbind", target: "track", name: "Acme/App#1" };
@@ -127,7 +132,7 @@ describe("a signed change", () => {
     expect(view).toEqual({
       version: await w.store.version(),
       passkey: "registered",
-      environments: [{ name: "prod", secrets: [{ ...entry, counts: true }] }],
+      environments: [{ name: "prod", secrets: [{ ...entry, counts: true }], commands: [] }],
       bindings: [
         { kind: "track", target: "acme/app#1", environment: "prod", counts: true },
         { kind: "repo", target: "acme/app", environment: "prod", counts: true },
@@ -140,9 +145,42 @@ describe("a signed change", () => {
     expect(narrower.before).toEqual({ ...entry, counts: true });
   });
 
+  it("puts a broker command in its stored form, which counts and reaches the ticket", async () => {
+    const w = await bound();
+    const variables = [{ variable: "DB_USER", secret: "db-user" }, { variable: "PGPASSWORD", secret: "db" }];
+    const { content, before } = await w.asked(COMMAND);
+    expect(content).toEqual({ ...COMMAND, variables, at: "2026-12-10T12:00:00.000Z" });
+    expect(before).toBeUndefined();
+    const view = await w.make(COMMAND);
+    const { kind: _k, environment: _e, ...row } = content;
+    expect(view.environments[0]?.commands).toEqual([{ ...row, counts: true }]);
+    expect(await w.get()).toEqual(view);
+    const { at: _at, ...given } = row;
+    expect(await w.store.forTicket(TRACK, "acme/app")).toMatchObject({ name: "prod", secrets: [{ secret: "openai" }], commands: [given], refusedCommands: [] });
+
+    // Exactly so already, in whatever order the page names the variables.
+    for (const change of [COMMAND, { ...COMMAND, variables }]) expect(await w.ask(change)).toMatchObject({ status: 409, body: { error: expect.stringContaining("nothing to sign") } });
+    expect((await w.asked({ ...COMMAND, args: [] })).before).toEqual({ ...row, counts: true });
+    const json = JSON.parse((await w.text()) ?? "") as Body;
+    delete json.environments.prod.commands.report.signature;
+    await writeFile(w.file, JSON.stringify(json));
+    expect((await w.asked(COMMAND)).before).toEqual({ ...row, why: "it is not signed" });
+    expect((await w.make(COMMAND)).environments[0]?.commands[0]?.counts).toBe(true);
+
+    // A removal is not undone by a form or a signature from before it.
+    const version = await w.store.version();
+    const old = await w.asked({ ...COMMAND, args: [] });
+    expect((await w.change({ kind: "remove-command", environment: "prod", command: "report" })).body.environments[0].commands).toEqual([]);
+    const removed = await w.text();
+    expect((await w.ask(COMMAND, version)).status).toBe(409);
+    expect((await w.sign(old.content, w.key.sign(old.options))).status).toBe(403);
+    expect(await w.text()).toBe(removed);
+  });
+
   const OTHER_TIME = { at: "2026-12-10T12:00:01.000Z" };
   const changes: [string, Body, Body[]][] = [
     ["an entry", { ...SECRET, hosts: ["c.example.com"] }, [{ environment: "test" }, { secret: "other" }, { hosts: ["d.example.com"] }, { wildcard: true }, { header: "X-Key" }, { prefix: "" }, { variable: "OTHER" }, OTHER_TIME]],
+    ["a command", COMMAND, [{ environment: "test" }, { command: "other" }, { program: "/opt/x/psql" }, { args: [] }, { args: [...COMMAND.args].reverse() }, { args: [COMMAND.args[0], { prefix: "id=", kind: "word" }] }, { variables: [{ variable: "PGPASSWORD", secret: "other" }] }, OTHER_TIME]],
     ["a binding", { ...TO_TRACK, name: "acme/app#2" }, [{ target: "repo" }, { name: "acme/app#3" }, { environment: "test" }, OTHER_TIME]],
     ["an unbinding", UNBIND, [{ name: "acme/app#2" }, { environment: "test" }, { environment: null }, OTHER_TIME]],
   ];
@@ -250,7 +288,7 @@ describe("a signed change", () => {
     for (const [state, text] of [["missing", undefined], ["unreadable", "{"]] as const) {
       if (text === undefined) await rm(w.passkeyFile);
       else await writeFile(w.passkeyFile, text);
-      for (const answer of [await w.ask({ ...SECRET, prefix: "" }), await w.sign(content, assertion)]) expect(answer, state).toMatchObject({ status: 409, body: { error: expect.stringMatching(/register (one|a new one) under Passkey in Settings/) } });
+      for (const answer of [await w.ask({ ...SECRET, prefix: "" }), await w.ask(COMMAND), await w.sign(content, assertion)]) expect(answer, state).toMatchObject({ status: 409, body: { error: expect.stringMatching(/register (one|a new one) under Passkey in Settings/) } });
       const view = await w.get();
       expect(view.passkey).toBe(state);
       expect(view.environments[0]?.secrets[0]?.why).toMatch(/passkey/);
@@ -285,6 +323,15 @@ describe("a challenge", () => {
       [{ ...SECRET, wildcard: true }, 400, "wildcard"],
       [{ ...SECRET, header: "Host" }, 400, "header"],
       [{ ...SECRET, variable: "PATH" }, 400, "variable"],
+      [{ ...COMMAND, command: "Bad" }, 400, "a command's name is"],
+      [{ ...COMMAND, program: "/bin/sh" }, 400, "that program is a shell"],
+      [{ ...COMMAND, program: `/${"a".repeat(1000)}` }, 400, "a program is"],
+      [{ ...COMMAND, args: ["a".repeat(1001)] }, 400, "a fixed argument is"],
+      [{ ...COMMAND, args: [{ prefix: "a".repeat(201), kind: "word" }] }, 400, "the text before a place is"],
+      [{ ...COMMAND, args: Array.from({ length: 33 }, () => "a") }, 400, "at most 32 arguments"],
+      [{ ...COMMAND, args: [{ prefix: "", kind: "constructor" }] }, 400, "a place is one of the kinds"],
+      [{ ...COMMAND, variables: [] }, 400, "1 to 10 variables"],
+      [{ ...COMMAND, environment: "gone" }, 409, "no environment is named gone"],
       [{ ...TO_TRACK, environment: "Bad" }, 400, "an environment's name is"],
       [{ ...TO_TRACK, name: "acme/app" }, 400, "a track is"],
       [{ ...TO_REPO, name: "acme/app#1" }, 400, "a repo is"],
@@ -302,13 +349,14 @@ describe("a challenge", () => {
     expect(made).not.toHaveBeenCalled();
   });
 
-  it("is given by no Tailscale page's signer, for any of the three kinds", async () => {
+  it("is given by no Tailscale page's signer, for any of the four kinds", async () => {
     const w = await world();
     const origin = "https://mac.tail1234.ts.net:8443";
     const remote = new Signer({ remoteKeys: new RemoteKeyStore(join(w.paths.stateDir, "remote-keys.json"), w.clock), clock: w.clock, origin });
     const at = "2026-12-10T12:00:00.000Z";
     const changes: EnvironmentChange[] = [
       { kind: "environment-secret", content: { environment: "prod", secret: "openai", hosts: ["a.example.com"], wildcard: false, header: "X", prefix: "", variable: "A", at } },
+      { kind: "environment-command", content: { environment: "prod", command: "report", program: "/opt/psql", args: [], variables: [{ variable: "A", secret: "db" }], at } },
       { kind: "environment-binding", content: { kind: "repo", target: "acme/app", environment: "prod", at } },
       { kind: "environment-unbinding", content: { track: "acme/app#1", environment: null, at } },
     ];
@@ -322,7 +370,9 @@ describe("a challenge", () => {
 describe("a change without a signature", () => {
   it("is made, or refused by a rule or by the store", async () => {
     const w = await bound();
+    await w.make(COMMAND);
     const works: Body[] = [
+      { kind: "remove-command", environment: "prod", command: "report" },
       { kind: "create", environment: "test" },
       { kind: "remove-secret", environment: "prod", secret: "openai" },
       { kind: "bind-none", track: "https://github.com/Acme/App/issues/7" },
@@ -335,11 +385,14 @@ describe("a change without a signature", () => {
       expect(answer.status, JSON.stringify(change)).toBe(200);
       environmentsSchema.parse(answer.body);
     }
-    expect(await w.get()).toMatchObject({ environments: [{ name: "test", secrets: [] }], bindings: [{ kind: "track", target: "acme/app#7", environment: null, counts: true }] });
+    expect(await w.get()).toMatchObject({ environments: [{ name: "test", secrets: [], commands: [] }], bindings: [{ kind: "track", target: "acme/app#7", environment: null, counts: true }] });
     const before = await w.text();
     const refused: [Body, number][] = [
       [{ kind: "create", environment: "Bad" }, 400],
       [{ kind: "remove-secret", environment: "test", secret: "Bad" }, 400],
+      [{ kind: "remove-command", environment: "test", command: "Bad" }, 400],
+      [{ kind: "remove-command", environment: "test", command: "gone" }, 409],
+      [{ kind: "remove-command", environment: "gone", command: "report" }, 409],
       [{ kind: "remove-environment", environment: "" }, 400],
       [{ kind: "bind-none", track: "acme/app" }, 400],
       [{ kind: "unbind", target: "track", name: "x" }, 400],
@@ -358,6 +411,8 @@ describe("a change without a signature", () => {
 describe("the activity log", () => {
   it("has one line for each change made, and none for a challenge, a read or a refusal", async () => {
     const w = await bound();
+    await w.make(COMMAND);
+    await w.change({ kind: "remove-command", environment: "prod", command: "report" });
     await w.make(UNBIND);
     await w.get();
     await w.ask(SECRET);
@@ -369,6 +424,8 @@ describe("the activity log", () => {
       ["postEnvironmentSign", "secret prod openai", true, true],
       ["postEnvironmentSign", "bind track acme/app#1 prod", true, true],
       ["postEnvironmentSign", "bind repo acme/app prod", true, true],
+      ["postEnvironmentSign", "command prod report", true, true],
+      ["postEnvironmentChange", "remove-command prod report", false, true],
       ["postEnvironmentSign", "unbind track acme/app#1", true, true],
       ["postEnvironmentChange", "bind-none acme/app#1", false, true],
       ["postEnvironmentChange", "remove-secret prod openai", false, true],
@@ -464,6 +521,13 @@ it("repeats nothing of a field that breaks a rule or of a body that does not fit
   const bad: Body[] = [
     ...["environment", "secret", "header", "prefix", "variable"].map((field) => ({ ...SECRET, [field]: MARKER })),
     { ...SECRET, hosts: [MARKER] },
+    ...["environment", "command", "program"].map((field) => ({ ...COMMAND, [field]: MARKER })),
+    { ...COMMAND, program: `/opt/${MARKER}/bash` },
+    { ...COMMAND, args: [`${MARKER}\n`] },
+    { ...COMMAND, args: [{ prefix: `${MARKER}\n`, kind: "word" }] },
+    { ...COMMAND, args: [{ prefix: "", kind: MARKER }] },
+    { ...COMMAND, variables: [{ variable: MARKER, secret: "db" }] },
+    { ...COMMAND, variables: [{ variable: "A", secret: MARKER }] },
     ...[TO_TRACK, TO_REPO].flatMap((change) => [{ ...change, name: MARKER }, { ...change, environment: MARKER }]),
     { ...UNBIND, name: MARKER },
   ];
@@ -473,7 +537,7 @@ it("repeats nothing of a field that breaks a rule or of a body that does not fit
     expect((await w.sign(content)).status, JSON.stringify(change)).toBe(403);
     expect((await w.sign(content, { id: "x" })).status).toBe(403);
   }
-  for (const change of [{ kind: "create", environment: MARKER }, { kind: "remove-secret", environment: MARKER, secret: "a" }, { kind: "remove-secret", environment: "prod", secret: MARKER }, { kind: "remove-environment", environment: MARKER }, { kind: "bind-none", track: MARKER }, { kind: "unbind", target: "track", name: MARKER }, { kind: "unbind", target: "repo", name: MARKER }]) {
+  for (const change of [{ kind: "create", environment: MARKER }, { kind: "remove-secret", environment: MARKER, secret: "a" }, { kind: "remove-secret", environment: "prod", secret: MARKER }, { kind: "remove-command", environment: MARKER, command: "a" }, { kind: "remove-command", environment: "prod", command: MARKER }, { kind: "remove-environment", environment: MARKER }, { kind: "bind-none", track: MARKER }, { kind: "unbind", target: "track", name: MARKER }, { kind: "unbind", target: "repo", name: MARKER }]) {
     expect((await w.change(change)).status, JSON.stringify(change)).toBe(400);
   }
   const text = "the body is not a change of an environment; nothing was changed";
@@ -489,7 +553,7 @@ it("is refused over Tailscale, with remote.full off and on", async () => {
   const w = await bound();
   const before = await w.text();
   for (const side of ["remote", "remote-full"] as const) {
-    for (const [method, path, body] of [["GET", "", undefined], ["POST", "/challenge", { change: SECRET, version: "x" }], ["POST", "/sign", { content: SECRET }], ["POST", "/change", { change: { kind: "create", environment: "test" } }]] as const) expect((await w.call(method, path, body, side)).status, `${side} ${path}`).toBe(403);
+    for (const [method, path, body] of [["GET", "", undefined], ["POST", "/challenge", { change: SECRET, version: "x" }], ["POST", "/challenge", { change: COMMAND, version: "x" }], ["POST", "/change", { change: { kind: "remove-command", environment: "prod", command: "report" } }], ["POST", "/sign", { content: SECRET }], ["POST", "/change", { change: { kind: "create", environment: "test" } }]] as const) expect((await w.call(method, path, body, side)).status, `${side} ${path}`).toBe(403);
   }
   expect(await w.text()).toBe(before);
 });
