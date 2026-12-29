@@ -189,6 +189,7 @@ const REFUSED_VARIABLES: ReadonlySet<string> = new Set([
   "OPENSSL_CONF",
   "REQUESTS_CA_BUNDLE",
   "AWS_CA_BUNDLE",
+  "DENO_CERT",
   "EDITOR",
   "VISUAL",
   "PAGER",

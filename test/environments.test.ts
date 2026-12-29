@@ -700,7 +700,7 @@ describe("the rules", () => {
   });
 
   it("on variables", () => {
-    const names = ["PATH", "HOME", "SHELL", "ENV", "IFS", "TMPDIR", "ZDOTDIR", "PROMPT_COMMAND", "PS4", "MAKEFLAGS", "OPENSSL_CONF", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE", "EDITOR", "VISUAL", "PAGER", "BROWSER", "BASH_ENV", "SANDBOX_RUNTIME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GRPC_PROXY"];
+    const names = ["PATH", "HOME", "SHELL", "ENV", "IFS", "TMPDIR", "ZDOTDIR", "PROMPT_COMMAND", "PS4", "MAKEFLAGS", "OPENSSL_CONF", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE", "DENO_CERT", "EDITOR", "VISUAL", "PAGER", "BROWSER", "BASH_ENV", "SANDBOX_RUNTIME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GRPC_PROXY"];
     const starts = "KLYRO_ GIT_ GH_ GITHUB_ LINEAR_ CLAUDE_ ANTHROPIC_ CODEX_ LD_ DYLD_ NODE_ NPM_ PYTHON RUBY PERL JAVA_ BASH_ ZSH_ XDG_ SSH_ SSL_ CURL_ SOPS_ DOCKER_ CLOUDSDK_ CARGO_ RUSTC_ PIP_ UV_ YARN_ PNPM_ NIX_".split(" ");
     for (const variable of [...names, ...starts.map((start) => `${start}X`), "NODE_OPTIONS", "PYTHONPATH", "openai", "1A", "_A", "A-B", "A\n", "", "A".repeat(65)]) expect(problem({ variable }), variable).toBeDefined();
     for (const variable of ["OPENAI_API_KEY", "A", "PATHS", "MY_PATH", "A".repeat(64)]) expect(problem({ variable }), variable).toBeUndefined();
