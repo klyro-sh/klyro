@@ -245,8 +245,8 @@ function warningProblems(text: string): string[] {
   return Object.entries(WARNINGS).filter(([, warning]) => !warning.test(text.slice(0, first))).map(([name]) => name);
 }
 
-/** How often a page links to the page on mixing. */
-const mixingLinks = (page: string): number => links(read(page)).filter((link) => join(dirname(page), link.split("#")[0] ?? "") === MIXING_PAGE).length;
+/** Whether `text`, from `page` or a part of it, links to the page on mixing. */
+const linksToMixing = (page: string, text = read(page)): boolean => links(text).some((link) => join(dirname(page), link.split("#")[0] ?? "") === MIXING_PAGE);
 
 const VERSION = MIN_CLAUDE_VERSION.join(".");
 const INSTALL_LINK = /https:\S+/.exec(CLAUDE_INSTALL_HINT)?.[0] ?? "no link in CLAUDE_INSTALL_HINT";
@@ -478,10 +478,12 @@ describe("the warnings in docs/runtimes/mixing.md", () => {
   });
 });
 
-it("links to docs/runtimes/mixing.md from the README, twice, and from the pages of Claude Code and Codex", () => {
-  expect(mixingLinks("README.md")).toBe(2);
-  expect(mixingLinks(CLAUDE_PAGE)).toBeGreaterThanOrEqual(1);
-  expect(mixingLinks("docs/runtimes/codex.md")).toBeGreaterThanOrEqual(1);
+it.each(["## Providers", "## Documentation"])("links to docs/runtimes/mixing.md from the README's part %s", (heading) => {
+  expect(linksToMixing("README.md", part(read("README.md"), heading))).toBe(true);
+});
+
+it.each([CLAUDE_PAGE, "docs/runtimes/codex.md"])("links to docs/runtimes/mixing.md from %s", (page) => {
+  expect(linksToMixing(page)).toBe(true);
 });
 
 it("quotes in SPEC.md why a worker on Codex is a preview as the runtime says it, and the settings help says the same", () => {
