@@ -26,8 +26,17 @@ function gateSource(gate: SkippedGate, source: GateSource): string {
 /** The one line a merge that skipped `gate` leaves as a comment on its PR. `excepted` counts its sensitive files nobody was asked about; their names come from the PR, so they stay out. */
 export function mergeRecordLine(gate: SkippedGate, source: GateSource, excepted = 0): string {
   const what = gate === "autoMerge" ? "merged without owner approval" : "merged on an owner answer without a passkey signature";
-  const files = gate === "autoMerge" && excepted > 0 ? ` It changes ${excepted} sensitive ${excepted === 1 ? "file" : "files"} that \`gates.sensitiveExcept\` lets merge without asking.` : "";
-  return `${PREFIX}${what}: ${gateSource(gate, source)}${files}`;
+  return `${PREFIX}${what}: ${gateSource(gate, source)}${gate === "autoMerge" ? exceptedFiles(excepted) : ""}`;
+}
+
+/** The sentence about the sensitive files `gates.sensitiveExcept` let through; empty for none. */
+function exceptedFiles(excepted: number): string {
+  return excepted > 0 ? ` It changes ${excepted} sensitive ${excepted === 1 ? "file" : "files"} that \`gates.sensitiveExcept\` lets merge without asking.` : "";
+}
+
+/** The comment the clerk leaves on a pull request of the triage right before it merges it without asking; `excepted` as for `mergeRecordLine`. */
+export function triageMergeRecordLine(excepted: number): string {
+  return `${PREFIX}merged without owner approval: \`selfImprovement.autoMerge\` is on.${exceptedFiles(excepted)}`;
 }
 
 /** The `gate-skipped` event's detail for a merge record: the PR, then its line without the prefix. */

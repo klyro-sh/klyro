@@ -295,6 +295,12 @@ export const configSchema = z.strictObject({
        * it and opens a PR, from a fork when the owner cannot push to `repo`.
        */
       fixes: z.enum(["issues", "prs"]).default("issues"),
+      /**
+       * Merge the triage's own pull requests without asking once they are ready
+       * (src/pipeline/triage-changes.ts); on is looser. No track's switch and no
+       * gate changes it, and only the owner sets it (src/owner-only.ts).
+       */
+      autoMerge: z.boolean().default(false),
     })
     .prefault({}),
   memoryDigest: z
@@ -476,6 +482,14 @@ export const configSchema = z.strictObject({
       intervalMinutes: z.number().int().min(10).max(24 * 60).default(30),
     })
     .prefault({}),
+  releaseReminder: z
+    .strictObject({
+      /** The repository whose releases the owner cuts, as owner/repo: the daily job reminds them in the Inbox when one is due. Null: no reminder. */
+      repo: z.string().regex(REPO_NAME, "must be owner/repo").nullable().default(null),
+      /** How many days after the last release the next one is due, once something has merged. */
+      afterDays: z.number().int().min(1).max(365).default(14),
+    })
+    .prefault({}),
 });
 
 export type KlyroConfig = z.infer<typeof configSchema>;
@@ -563,6 +577,32 @@ export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
       return (await loadConfig(file)).config.gates;
     } catch {
       return { ...DEFAULT_GATES };
+    }
+  };
+}
+
+/** Whether this machine updates itself from the branch: it then installs what is merged by itself, with no release the owner signed in between. */
+export const updatesFromBranch = ({ updates }: Pick<KlyroConfig, "updates">): boolean => updates.auto && updates.channel === "branch";
+
+/** What decides whether a ready pull request of the triage merges without asking, from one read of the config. */
+export interface TriageMergeRules {
+  /** `selfImprovement.autoMerge`. */
+  readonly autoMerge: boolean;
+  /** While this holds, each one asks (`updatesFromBranch`). */
+  readonly updatesFromBranch: boolean;
+}
+
+/** The rules when the config cannot be read, or nothing reads it: the clerk asks. */
+export const STRICT_TRIAGE_MERGE_RULES: TriageMergeRules = { autoMerge: false, updatesFromBranch: true };
+
+/** Reads the rules afresh on each call, in one load. */
+export function triageMergeRulesReader(file: string): () => Promise<TriageMergeRules> {
+  return async () => {
+    try {
+      const { config } = await loadConfig(file);
+      return { autoMerge: config.selfImprovement.autoMerge, updatesFromBranch: updatesFromBranch(config) };
+    } catch {
+      return STRICT_TRIAGE_MERGE_RULES;
     }
   };
 }

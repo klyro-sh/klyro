@@ -13,6 +13,7 @@ import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { inSession, refuseInSession, TRIAGE_FOLLOW_TRIAGE_ONLY } from "../owner-only.js";
+import { checkReleaseReminder } from "../release-reminder.js";
 import { releaseSentence } from "../release-text.js";
 import { firstStop } from "../update-survey.js";
 import { CLONE_ROOT } from "../root.js";
@@ -30,7 +31,7 @@ import { takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
 import type { ChangeRef } from "../refs.js";
 import { safeText } from "../text.js";
-import { type Examined, shownView } from "../updates.js";
+import { type Examined, FETCH_TIMEOUT_MS, QUIET_GIT_ENV, shownView } from "../updates.js";
 import type { CommandIo } from "./io.js";
 
 function friction(deps: ContextDeps): FrictionLog {
@@ -56,6 +57,21 @@ function releaseLine({ view, survey }: Examined, deps: ContextDeps): string {
   const { target, head = "" } = survey;
   if (target?.kind !== "target" || target.tag === undefined) return view.noRelease ?? "not checked";
   return releaseSentence(target, { root: deps.root ?? CLONE_ROOT, head, upstream: view.upstream ?? "" });
+}
+
+/** Looks whether a release of the repository in `releaseReminder.repo` is due, for the Inbox. Code only: no model runs. */
+async function releaseReminder(deps: ContextDeps): Promise<string> {
+  const { config } = await loadConfig(deps.paths.configFile);
+  return checkReleaseReminder({
+    root: deps.root ?? CLONE_ROOT,
+    run: deps.run,
+    stateDir: deps.paths.stateDir,
+    env: QUIET_GIT_ENV,
+    timeoutMs: FETCH_TIMEOUT_MS,
+    clock: deps.clock ?? systemClock,
+    settings: config.releaseReminder,
+    providers: config.providers,
+  });
 }
 
 export async function snapshotIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {
@@ -392,7 +408,7 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
 
   program
     .command("daily")
-    .description("What the hourly job runs: today's snapshot, the triage, the weekly scorecard and the memory digest, each only when due")
+    .description("What the hourly job runs: today's snapshot, the triage, the weekly scorecard, the release reminder and the memory digest, each only when due")
     .action(async () => {
       let failed = false;
       const counted = new JobRun({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
@@ -401,6 +417,7 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
         ["daily/triage", () => triageIfDue(deps, true)],
         ["daily/scorecard", async () => (await scorecardIfDue(deps, true)).line],
         ["daily/updates", () => checkForUpdates(deps)],
+        ["daily/release-reminder", () => releaseReminder(deps)],
         ["daily/memory-digest", async () => (await memoryDigestIfDue(deps, true)).line],
       ];
       for (const [id, step] of steps) {

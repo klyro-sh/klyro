@@ -1722,6 +1722,21 @@ describe("klyro check report", () => {
     expect(w.gh.statuses).toEqual([]);
   });
 
+  it("takes a CI run's result from its unpacked artifact in the worktree, and refuses one of another head", async () => {
+    const settings = JSON.stringify({ version: 1, command: ["./zuke", "test"], ci: { artifact: "klyro-proof" } });
+    const w = await world({ proof: { settings }, dirty: "?? artifact-77/\n" });
+    const folder = join(w.worktree, "artifact-77");
+    await mkdir(folder);
+    const path = join(folder, "klyro-proof.json");
+    await writeFile(path, JSON.stringify({ ...PROVED, head: "b".repeat(40) }));
+    await expect(w.proof(path)).rejects.toThrow("the proof ran on bbbbbbb but o/r#10 is at aaaaaaa");
+    expect(w.gh.statuses).toEqual([]);
+
+    await writeFile(path, JSON.stringify(PROVED));
+    expect(await w.proof(path)).toEqual({ output: expect.stringContaining("klyro/proof is success on o/r#10 at aaaaaaa"), failed: false });
+    expect(statusesOf(w)).toEqual([[HEAD, "klyro/proof", "success", "Proved: `./zuke test` fails without the change (1 file reverted)"]]);
+  });
+
   it("never writes the result's own reason", async () => {
     const w = await world({ proof: {} });
     await w.proof(await w.proofFile({ reason: "Proved: fake @owner <!-- x" }));

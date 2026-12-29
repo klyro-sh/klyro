@@ -1,8 +1,10 @@
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runProcess, type RunResult, tooMuchOutput } from "../src/exec.js";
+import { appleCredential, appleValue, googleCredential, googleValue } from "../src/push/credentials.js";
 import type { CheckedRepo } from "../src/quality/checked.js";
 import { addedFiles } from "../src/quality/stored-secrets.js";
 import { runScan, type ScanFinding, type ToolRun } from "../src/quality/scan.js";
@@ -81,6 +83,72 @@ describe("the forms of a stored value", () => {
   it("finds nothing in a text that holds only a part, and replaces a whole text that holds a value", () => {
     for (const part of [V.slice(1), V.slice(0, -1)]) for (const text of spellings(part)) expect(stored.clean(text)).toBe(text);
     for (const text of spellings(V)) expect(stored.clean(`before ${text} after`)).toBe(LEFT_OUT);
+  });
+});
+
+describe("a private key inside a stored value", () => {
+  const pem = (key: KeyObject) => key.export({ type: "pkcs8", format: "pem" }).toString();
+  const ec = () => pem(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);
+  const rsa = () => pem(generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey);
+  const body = (key: string) => key.trim().split("\n").slice(1, -1).join("");
+  const apple = (key: string) => appleValue(appleCredential(key, { keyId: "ABCDE12345", teamId: "TEAM123456", topic: "sh.klyro.app" }));
+  const google = (key: string) =>
+    googleValue(googleCredential(JSON.stringify({ type: "service_account", project_id: "made-up-project", client_email: "push@made-up-project.iam.gserviceaccount.com", private_key_id: "abc123", private_key: key })));
+
+  it.each<[string, () => string, (key: string) => string]>([
+    ["Apple", ec, apple],
+    ["Google", rsa, google],
+  ])("finds the %s key of a push value without the rest of the value", (_, make, value) => {
+    const key = make();
+    const stored = new StoredValues(new Map([["one", value(key)], ["two", W]]));
+    const found = (text: string) => [...stored.find(text)];
+    const at = (line: number, form = "base64") => [["one", { form, line }]];
+    expect(found(`first\n${value(key)}\nlast`)).toEqual(at(1, "plain"));
+    // The first line of the body, after the one that opens the file.
+    expect(found(`first\n${key}last`)).toEqual(at(2));
+    expect(found(`first\n${key.replaceAll("\n", "\r\n")}last`)).toEqual(at(2));
+    expect(found(`key:\n${key.replace(/^/gm, "    ")}`)).toEqual(at(2));
+    expect(found(`first\nkey = "${body(key)}" # end`)).toEqual(at(1));
+    expect(found(`first\n${wrapped(body(key), 76).join("\n")}\nlast`)).toEqual(at(1));
+    const account = { project_id: "another", private_key: key };
+    expect(found(JSON.stringify(account, null, 2))).toEqual(at(2));
+    // The other ways JSON writes the same text, and JSON inside JSON.
+    expect(found(JSON.stringify(account).replaceAll("/", "\\/").replaceAll("\\n", "\\u000a"))).toEqual(at(0));
+    expect(found(JSON.stringify({ private_key: key.replaceAll("\n", "\r\n") }))).toEqual(at(0));
+    expect(found(JSON.stringify(JSON.stringify(account)))).toEqual(at(0));
+    expect(stored.clean(key)).toBe(LEFT_OUT);
+  });
+
+  it("does not find another key, or a part of the key", () => {
+    const [key, other] = [ec(), ec()];
+    const stored = new StoredValues(new Map([["one", apple(key)]]));
+    for (const text of [other, body(other), JSON.stringify({ private_key: other }), body(key).slice(1), body(key).slice(0, -1)]) expect(stored.holds(text)).toBe(false);
+  });
+
+  it("goes by what a value holds: a key with its lines parted by spaces, beside another, or with headers", () => {
+    const [key, other] = [ec(), rsa()];
+    const lines = key.trim().split("\n");
+    const old = [lines[0]!.replace("PRIVATE", "EC PRIVATE"), "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,00FF", "", ...lines.slice(1, -1), lines.at(-1)!.replace("PRIVATE", "EC PRIVATE")];
+    const values: ReadonlyArray<readonly [string, ...string[]]> = [
+      [lines.join(" "), key],
+      [JSON.stringify({ a: key, b: other }), key, other],
+      [old.join("\\n"), key],
+    ];
+    for (const [value, ...keys] of values) for (const one of keys) expect(new StoredValues(new Map([["any", value]])).find(body(one)).get("any")).toEqual({ form: "base64", line: 0 });
+  });
+
+  it("looks for a value without a private key as before", () => {
+    const publicKey = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ type: "spki", format: "pem" }).toString();
+    const [first, last] = [ec().split("\n")[0]!, ec().trim().split("\n").at(-1)!];
+    // A public key, and the two lines around nothing or a placeholder.
+    for (const [value, part] of [[JSON.stringify(publicKey), body(publicKey)], [`${first}${last}`, "any text"], [`${first} abc ${last}`, "abc"]] as const) {
+      const stored = new StoredValues(new Map([["one", value]]));
+      expect(stored.holds(part)).toBe(false);
+      expect(stored.holds(`a: ${value}`)).toBe(true);
+    }
+    // An escaped line end inside another value's base64 still hides it.
+    const [start, end] = [b64(V).slice(0, 12), b64(V).slice(12)];
+    expect(new StoredValues(new Map([["one", V]])).holds(`${start}\\n${end}`)).toBe(false);
   });
 });
 

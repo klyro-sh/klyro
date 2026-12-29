@@ -30,7 +30,7 @@ import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer } from "./oauth.js";
 import type { OpenSessions } from "./open-sessions.js";
 import { movedPage } from "./pages.js";
-import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
+import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, type releaseNotNowBody, roleSetBody, settingsBody } from "./schemas.js";
 import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
 import type { RuntimeSignIns } from "./runtime-sign-ins.js";
@@ -124,6 +124,8 @@ export interface InboxServerDeps {
   readonly roles?: { view(): Promise<RolesView> };
   /** The Updates view; absent, its routes answer 404. */
   readonly updates?: UpdatesService;
+  /** The owner's "Not now" on the release reminder; absent, its route answers 404. */
+  readonly releaseNotNow?: (commit: string) => Promise<{ readonly until: string }>;
   /** Live updates for /api/v1/events; absent, the stream answers 404. */
   readonly feed?: LiveFeed;
   /** The web terminal: sessions' screens and their WebSocket; absent, its routes answer 404. */
@@ -679,6 +681,10 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
             return updates.view();
           }
         : none,
+    postReleaseNotNow: async ({ body }) => {
+      if (deps.releaseNotNow === undefined) throw new HttpError(404, "not found");
+      return deps.releaseNotNow((body as z.infer<typeof releaseNotNowBody>).commit);
+    },
     ...actionHandlers(deps.actions, none, signed),
     postDecisionWithdraw: async ({ params, body }) => withdraw(deps.inbox, params.id ?? "", (body as z.infer<typeof withdrawBody>).reason),
     getAway: async () => {

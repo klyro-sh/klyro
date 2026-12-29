@@ -133,13 +133,15 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     .option("--base <ref>", "the PR's base branch as origin/<branch>, fetched first with `klyro worker fetch`")
     .option("--out <file>", "where to write the result (JSON), outside the worktree")
     .option("--dir <path>", "the worktree; the current folder when omitted")
+    .option("--here", "run the proof on this machine although the repo makes it in CI; only when your manager says so")
     .option("--restore", "only put back the files of an interrupted klyro prove")
-    .action(async (options: { base?: string; out?: string; dir?: string; restore?: boolean }) => {
+    .action(async (options: { base?: string; out?: string; dir?: string; here?: boolean; restore?: boolean }) => {
       const end = await prove(
         {
           dir: options.dir ?? process.cwd(),
           ...(options.base !== undefined ? { base: options.base } : {}),
           ...(options.out !== undefined ? { out: options.out } : {}),
+          ...(options.here === true ? { here: true } : {}),
           ...(options.restore === true ? { restore: true } : {}),
         },
         { run: deps.run, env: { ...deps.env }, ...(deps.clock !== undefined ? { clock: deps.clock } : {}), queue: deps.proveQueue ?? realProveQueue(), out: print },

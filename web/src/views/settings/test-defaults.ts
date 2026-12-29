@@ -107,6 +107,8 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   signed("updates.channel", "enum", '"release"', { choices: ["branch", "release"] }),
   signed("updates.auto", "boolean", "false"),
   unsigned("updates.intervalMinutes", "integer", "30", { min: 10, max: 1440 }),
+  unsigned("releaseReminder.repo", "string", "null", { nullable: true }),
+  unsigned("releaseReminder.afterDays", "integer", "14", { min: 1, max: 365 }),
   unsigned("watchdog.autoFix", "boolean", "true"),
   unsigned("watchdog.thresholdMinutes", "integer", "15", { min: 5, max: 240 }),
   unsigned("watchdog.capPerHour", "integer", "1", { min: 1, max: 6 }),
@@ -116,6 +118,7 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   unsigned("selfImprovement.enabled", "boolean", "true"),
   unsigned("selfImprovement.triageStopAfter", "integer", "3", { min: 0, max: 30 }),
   signed("selfImprovement.fixes", "enum", '"issues"', { choices: ["issues", "prs"] }),
+  signed("selfImprovement.autoMerge", "boolean", "false"),
   signed("selfImprovement.repo", "string", '"klyro-sh/klyro"'),
 ];
 
