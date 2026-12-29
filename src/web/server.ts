@@ -99,7 +99,9 @@ export { HttpError, SECURITY_HEADERS, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design", "/more", "/studio", "/oauth/authorize"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/oauth/authorize"]);
+/** The pages of APP_ROUTES that only the localhost page serves, with `remote.full` on too: over Tailscale their API routes are not served. */
+export const LOCAL_ONLY_PAGES: ReadonlySet<string> = new Set(["/environments"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
