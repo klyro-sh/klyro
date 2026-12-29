@@ -3,16 +3,20 @@ import type { Clock } from "../clock.js";
 import { ENVIRONMENT_NEEDS_PASSKEY, ENVIRONMENT_PASSKEY_UNREADABLE, type EnvironmentChange, ENVIRONMENTS_CHANGED, type PasskeyStore, type Signer } from "../decisions/passkey.js";
 import { Refusal } from "../refusal.js";
 import type { SecretStore } from "../secret-store/store.js";
-import type { BindingRow, ChallengeAnswer, EntryRow, EnvironmentsView, SignedChange, SignedContent, Standing, UnsignedChange } from "../web/shared-environments.js";
-import { type BindingTarget, normalHosts, targetOf, trackOf } from "./model.js";
+import type { BindingRow, ChallengeAnswer, CommandRow, EntryRow, EnvironmentsView, SignedChange, SignedContent, Standing, UnsignedChange } from "../web/shared-environments.js";
+import { type BindingTarget, normalHosts, normalVariables, targetOf, trackOf } from "./model.js";
 import {
   type BindingView,
+  checkCommand,
+  checkCommandPlace,
   checkEntry,
   checkName,
   checkPlace,
+  type CommandView,
   describeTarget,
   EnvironmentsUnreadable,
   type EntryView,
+  type EnvironmentCommand,
   type EnvironmentSecret,
   type EnvironmentsSnapshot,
   type EnvironmentStore,
@@ -27,9 +31,10 @@ import {
  * read here.
  */
 
-export type { BindingRow, EntryRow, EnvironmentsView, SignedChange, SignedContent, UnsignedChange } from "../web/shared-environments.js";
+export type { BindingRow, CommandRow, EntryRow, EnvironmentsView, SignedChange, SignedContent, UnsignedChange } from "../web/shared-environments.js";
 
 type Secret = Extract<SignedChange, { readonly kind: "secret" }>;
+type Command = Extract<SignedChange, { readonly kind: "command" }>;
 type Bind = Extract<SignedChange, { readonly kind: "bind" }>;
 type UnbindTrack = Extract<SignedChange, { readonly kind: "unbind" }>;
 
@@ -71,6 +76,10 @@ function changeOf(content: SignedContent): EnvironmentChange {
     const { environment, secret, hosts, wildcard, header, prefix, variable } = content;
     return { kind: "environment-secret", content: { environment, secret, hosts, wildcard, header, prefix, variable, at } };
   }
+  if (content.kind === "command") {
+    const { environment, command, program, args, variables } = content;
+    return { kind: "environment-command", content: { environment, command, program, args, variables, at } };
+  }
   if (content.kind === "bind") {
     const { target, name, environment } = content;
     return { kind: "environment-binding", content: { kind: target, target: name, environment, at } };
@@ -88,7 +97,7 @@ export class EnvironmentsService {
     return {
       version,
       passkey,
-      environments: environments.map(({ name, entries }) => ({ name, secrets: entries.map(standing<EntryView>) })),
+      environments: environments.map(({ name, entries, commands }) => ({ name, secrets: entries.map(standing<EntryView>), commands: commands.map(standing<CommandView>) })),
       bindings: bindings.map(standing<BindingView>),
       ...(stored !== undefined ? { stored } : {}),
     };
@@ -124,6 +133,7 @@ export class EnvironmentsService {
     const change = changeOf(content);
     const signature = await signer.verifyEnvironment(change, assertion, seen);
     if (change.kind === "environment-secret") await store.putSecret(change.content, signature, seen);
+    else if (change.kind === "environment-command") await store.putCommand(change.content, signature, seen);
     else if (change.kind === "environment-binding") await store.bind(change.content, signature, seen);
     else await store.unbindSigned(change.content, signature, seen);
     return this.viewAfter();
@@ -134,6 +144,7 @@ export class EnvironmentsService {
     const { store } = this.deps;
     if (change.kind === "create") await store.create(change.environment);
     else if (change.kind === "remove-secret") await store.removeSecret(change.environment, change.secret);
+    else if (change.kind === "remove-command") await store.removeCommand(change.environment, change.command);
     else if (change.kind === "remove-environment") await store.removeEnvironment(change.environment);
     else if (change.kind === "bind-none") await store.bindNone(trackOf(change.track));
     else await store.unbind(targetOf(change.target, change.name));
@@ -175,6 +186,11 @@ function askedOf(change: SignedChange, at: string): (now: EnvironmentsSnapshot) 
       checkEntry(content);
       return (now) => secretNow(content, now);
     }
+    case "command": {
+      const content = { ...change, variables: normalVariables(change.variables), at };
+      checkCommand(content);
+      return (now) => commandNow(content, now);
+    }
     case "bind": {
       const content = { ...change, name: targetOf(change.target, change.name).target, at };
       checkName(content.environment, "an environment");
@@ -194,6 +210,17 @@ function secretNow(content: Secret & At, now: EnvironmentsSnapshot): Now {
   if (before === undefined) return { content };
   const said = ({ hosts, wildcard, header, prefix, variable }: EnvironmentSecret) => JSON.stringify([hosts, wildcard, header, prefix, variable]);
   if (before.why === undefined && said(before) === said(content)) throw new Refusal(`${content.secret} stands in ${content.environment} exactly so already; there is nothing to sign`);
+  return { content, before: standing(before) };
+}
+
+function commandNow(content: Command & At, now: EnvironmentsSnapshot): Now {
+  const commands = now.environments.find(({ name }) => name === content.environment)?.commands;
+  checkCommandPlace(content, commands?.map(({ command }) => command));
+  const before = commands?.find(({ command }) => command === content.command);
+  if (before === undefined) return { content };
+  const said = ({ program, args, variables }: EnvironmentCommand) =>
+    JSON.stringify([program, args.map((arg) => (typeof arg === "string" ? arg : [arg.prefix, arg.kind])), variables.map(({ variable, secret }) => [variable, secret])]);
+  if (before.why === undefined && said(before) === said(content)) throw new Refusal(`the command ${content.command} stands in ${content.environment} exactly so already; there is nothing to sign`);
   return { content, before: standing(before) };
 }
 

@@ -12,7 +12,11 @@ export interface Asked {
   readonly change: SignedChange;
   readonly base: EnvironmentsView;
 }
-export type Challenge = ChallengeAnswer & { readonly options: unknown };
+/** What this page asks the owner to sign: all but a broker command, which klyro-sh/klyro#1057 adds. */
+type PageContent = Exclude<SignedContent, { readonly kind: "command" }>;
+export type Challenge = Omit<ChallengeAnswer, "content" | "before"> & { readonly options: unknown; readonly content: PageContent; readonly before?: EntryRow | BindingRow };
+/** The changes without a signature that this page makes. */
+export type PageChange = Exclude<UnsignedChange, { readonly kind: "remove-command" }>;
 
 /** An answer of the reads and the changes; `api` gives {} for a success that is not Klyro's JSON. */
 function viewOf(answer: Partial<EnvironmentsView> | null): EnvironmentsView {
@@ -22,10 +26,10 @@ function viewOf(answer: Partial<EnvironmentsView> | null): EnvironmentsView {
 
 export const readEnvironments = async () => viewOf(await api(PATH));
 export const signEnvironment = async (content: SignedContent, assertion: unknown) => viewOf(await api(`${PATH}/sign`, { content, assertion }));
-export const changeEnvironment = async (change: UnsignedChange) => viewOf(await api(`${PATH}/change`, { change }));
+export const changeEnvironment = async (change: PageChange) => viewOf(await api(`${PATH}/change`, { change }));
 export async function askChallenge(change: SignedChange, version: string): Promise<Challenge> {
   const answer = await api<Partial<Challenge> | null>(`${PATH}/challenge`, { change, version });
-  if (answer?.content === undefined || answer.options === undefined) throw new Error(NOT_KLYRO);
+  if (answer?.content?.kind !== change.kind || answer.options === undefined) throw new Error(NOT_KLYRO);
   return answer as Challenge;
 }
 
@@ -52,13 +56,13 @@ export const signedOn = (at: string, now: Date): string => (Number.isNaN(Date.pa
 const isEntry = (row: EntryRow | BindingRow): row is EntryRow => "secret" in row;
 
 /** The entry or the binding that `content` is about, as `view` shows it. */
-function standsIn(view: EnvironmentsView, content: SignedContent): EntryRow | BindingRow | undefined {
+function standsIn(view: EnvironmentsView, content: PageContent): EntryRow | BindingRow | undefined {
   if (content.kind === "secret") return view.environments.find(({ name }) => name === content.environment)?.secrets.find(({ secret }) => secret === content.secret);
   return view.bindings.find(({ kind, target }) => kind === content.target && target === content.name);
 }
 
 /** What a row or a content says, but for its time and whether it counts. */
-function said(what: EntryRow | BindingRow | SignedContent): string {
+function said(what: EntryRow | BindingRow | PageContent): string {
   if ("secret" in what) return JSON.stringify([what.hosts, what.wildcard, what.header, what.prefix, what.variable]);
   return JSON.stringify(what.environment);
 }
@@ -125,7 +129,7 @@ function signedHosts(hosts: readonly string[], old: readonly string[] | undefine
 }
 
 /** The `klyro env` command that makes the same change. */
-export function changeCommand(change: UnsignedChange): string {
+export function changeCommand(change: PageChange): string {
   switch (change.kind) {
     case "create":
       return commandText(["klyro", "env", "create", change.environment]);
@@ -148,7 +152,7 @@ export interface ChangeText {
 }
 
 /** What the dialog of a change that needs no signature says. */
-export function changeText(change: UnsignedChange): ChangeText {
+export function changeText(change: PageChange): ChangeText {
   const say = (title: string, text: string, runLabel: string): ChangeText => ({ title: safeText(title), text: safeText(text), runLabel });
   switch (change.kind) {
     case "create":
@@ -158,7 +162,7 @@ export function changeText(change: UnsignedChange): ChangeText {
     case "remove-environment":
       return say(
         `Remove the environment ${change.environment}?`,
-        "Workers lose every secret in it. The values stay in the secret store. Klyro refuses while a track or a repo is bound to it: remove those bindings first.",
+        "Workers lose every secret in it, and its broker commands are removed too. The values stay in the secret store. Klyro refuses while a track or a repo is bound to it: remove those bindings first.",
         "Remove",
       );
     case "bind-none":

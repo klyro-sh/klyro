@@ -1,10 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { EnvironmentsView, UnsignedChange } from "../../../../src/web/shared-environments";
+import type { EnvironmentsView } from "../../../../src/web/shared-environments";
 import { CommandText } from "../../command-text";
 import { Badge, Button, Dialog, FactList, TextField } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
 import { safeText } from "../../../../src/text";
-import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
+import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, type PageChange, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
 
 interface DialogEnds {
   readonly readAgain: () => Promise<EnvironmentsView>;
@@ -165,13 +165,13 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
 }
 
 /** Asks once for a change that needs no signature, with what workers lose and the command that does the same. A new environment also asks for its name. */
-export function ChangeDialog({ change: given, readAgain, onClose, onDone, onLate }: DialogEnds & { change: UnsignedChange }) {
+export function ChangeDialog({ change: given, readAgain, onClose, onDone, onLate }: DialogEnds & { change: PageChange }) {
   const open = useOpen();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [asks, setAsks] = useState(true);
   const [error, setError] = useState<string>();
-  const change: UnsignedChange = given.kind === "create" ? { kind: "create", environment: name.trim() } : given;
+  const change: PageChange = given.kind === "create" ? { kind: "create", environment: name.trim() } : given;
   const complete = change.kind !== "create" || change.environment !== "";
   const { title, text, runLabel } = changeText(change);
 

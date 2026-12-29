@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { commandText, safeText } from "../../../src/text";
-import type { BindingRow, EntryRow, EnvironmentsView, UnsignedChange } from "../../../src/web/shared-environments";
+import type { BindingRow, EntryRow, EnvironmentsView } from "../../../src/web/shared-environments";
 import { CommandText } from "../command-text";
 import { Badge, Button, EmptyState, ErrorState, LoadingState } from "../components";
 import { useIdentity } from "../identity";
@@ -9,7 +9,7 @@ import { usePoll } from "../usePoll";
 import { ChangeDialog, SignDialog } from "./environments/Dialogs";
 import { BindForm, SecretForm } from "./environments/Forms";
 import { useChallenge } from "./environments/use-challenge";
-import { type Asked, type Challenge, environmentText, readEnvironments, sentAs, signedOn } from "./environments/words";
+import { type Asked, type Challenge, environmentText, type PageChange, readEnvironments, sentAs, signedOn } from "./environments/words";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./environments.css";
 
@@ -19,7 +19,7 @@ type FormKind = { readonly kind: "secret"; readonly environment: string; readonl
 type FormWanted = { readonly base: EnvironmentsView } & FormKind;
 type OpenDialog =
   /** `form`: the open form asked for it, and closes once it is signed. */
-  { readonly kind: "sign"; readonly asked: Asked; readonly challenge: Challenge; readonly form: boolean } | { readonly kind: "change"; readonly change: UnsignedChange; readonly form: boolean };
+  { readonly kind: "sign"; readonly asked: Asked; readonly challenge: Challenge; readonly form: boolean } | { readonly kind: "change"; readonly change: PageChange; readonly form: boolean };
 
 /**
  * The environments: which secrets workers may use, and where. The localhost page alone has it. A change that gives
@@ -80,7 +80,7 @@ export function Environments() {
     forms.current += 1;
     setForm({ ...next, id: forms.current });
   };
-  const change = (event: MouseEvent<HTMLElement>, what: UnsignedChange) => {
+  const change = (event: MouseEvent<HTMLElement>, what: PageChange) => {
     opener.current = event.currentTarget;
     asking.drop();
     setSaid(undefined);
@@ -255,7 +255,7 @@ interface SectionProps {
   readonly onAdd: Act;
   readonly onEdit: (event: MouseEvent<HTMLElement>, entry: EntryRow) => void;
   readonly onSign: (event: MouseEvent<HTMLElement>, entry: EntryRow) => void;
-  readonly onChange: (event: MouseEvent<HTMLElement>, change: UnsignedChange) => void;
+  readonly onChange: (event: MouseEvent<HTMLElement>, change: PageChange) => void;
 }
 
 function EnvironmentSection({ view, name, secrets, onAdd, onEdit, onSign, onChange }: SectionProps) {
@@ -350,7 +350,7 @@ interface BindingsProps {
   readonly onBind: Act;
   readonly onSign: (event: MouseEvent<HTMLElement>, binding: BindingRow) => void;
   readonly onUnbindSigned: (event: MouseEvent<HTMLElement>, track: string) => void;
-  readonly onChange: (event: MouseEvent<HTMLElement>, change: UnsignedChange) => void;
+  readonly onChange: (event: MouseEvent<HTMLElement>, change: PageChange) => void;
 }
 
 function Bindings({ view, onBind, onSign, onUnbindSigned, onChange }: BindingsProps) {

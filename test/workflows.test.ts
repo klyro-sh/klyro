@@ -349,6 +349,17 @@ function checkPermissions(file: string, where: string, job: string | undefined, 
   }
 }
 
+/** Where a workflow file lets a job write to an issue: its top level, and each job by name. */
+function issueWriters(file: string, text: string): string[] {
+  const root = readYamlSubset(text);
+  const writes = (node: YamlNode | undefined): boolean => scalarValue(node) === "write-all" || scalarValue(asMap(node)?.entries.get("issues")) === "write";
+  const jobs = [...(asMap(root.entries.get("jobs"))?.entries ?? [])];
+  return [
+    ...(writes(root.entries.get("permissions")) ? [`${file}: top level`] : []),
+    ...jobs.filter(([, job]) => writes(asMap(job)?.entries.get("permissions"))).map(([name]) => `${file}: job ${name}`),
+  ];
+}
+
 /** Every rule's failures for one workflow file, `file` being its name in .github/workflows. */
 function checkWorkflow(file: string, text: string): string[] {
   let root: YamlMap;
@@ -447,6 +458,14 @@ describe("the repository's workflows", () => {
 
   it.each(workflowFiles)("%s passes every rule", (file) => {
     expect(checkWorkflow(file, readFileSync(new URL(file, WORKFLOWS), "utf8"))).toEqual([]);
+  });
+
+  it("lets only the report of a failed main write to an issue", () => {
+    const writers = workflowFiles.flatMap((file) => issueWriters(file, readFileSync(new URL(file, WORKFLOWS), "utf8")));
+    expect(
+      writers,
+      "A triage session without a sandbox reads the failure reports of github-actions on an issue as trusted (klyro ticket text --trusted), so a workflow that writes others' text into an issue must not post as it",
+    ).toEqual(["ci.yml: job reportFailure"]);
   });
 
   it("pins every use of the Zuke action to one version, the ZUKE constant below", () => {
@@ -750,6 +769,15 @@ describe("rule (c): write grants stay inside the allowlist", () => {
   it("refuses issues: write on review", () => {
     const text = workflow(PUSH, `      - uses: ${ZUKE}`, grant("        issues: write")).replace("  build:", "  review:");
     expect(checkWorkflow("ai-review.yml", text)).toEqual(['ai-review.yml: job review: grants "issues: write" outside the allowlist']);
+  });
+
+  it("finds a write to an issue at the top level and in a job, by scope or by write-all", () => {
+    const steps = `      - uses: ${ZUKE}`;
+    expect(issueWriters("t.yml", workflow(PUSH, steps, grant("        issues: write")))).toEqual(["t.yml: job build"]);
+    expect(issueWriters("t.yml", workflow(PUSH, steps, "      permissions: write-all\n"))).toEqual(["t.yml: job build"]);
+    expect(issueWriters("t.yml", workflow(PUSH, steps, grant("        pull-requests: write\n        issues: read")))).toEqual([]);
+    expect(issueWriters("t.yml", "permissions: write-all\njobs:\n  build:\n    permissions:\n      contents: read\n")).toEqual(["t.yml: top level"]);
+    expect(issueWriters("t.yml", "permissions:\n  issues: write\njobs:\n  build:\n    permissions:\n      contents: read\n")).toEqual(["t.yml: top level"]);
   });
 
   it("allows id-token: write on scorecard.yml's analysis job only", () => {

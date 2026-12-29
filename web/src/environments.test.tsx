@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EntryRow, EnvironmentsView, SignedContent } from "../../src/web/shared-environments";
+import type { CommandRow, EntryRow, EnvironmentsView, SignedContent } from "../../src/web/shared-environments";
 import { App, viewFor } from "./App";
 import { type Call, fail, at, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
@@ -21,12 +21,13 @@ const XSS = "<img src=x onerror=alert(1)>";
 
 const openai: EntryRow = { secret: "openai", hosts: ["api.openai.com"], wildcard: false, header: "Authorization", prefix: "Bearer", variable: "OPENAI_API_KEY", at: AT, counts: true };
 const maps: EntryRow = { secret: "maps", hosts: ["*.maps.example.com"], wildcard: true, header: "X-Key", prefix: "", variable: "MAPS_API_KEY", at: AT, why: "the signature does not verify" };
+const mailer: CommandRow = { command: "send-mail", program: "/usr/local/bin/send-mail", args: ["--to", { prefix: "id=", kind: "number" }], variables: [{ variable: "MAIL_API_KEY", secret: "mail" }], at: AT, counts: true };
 const VIEW: EnvironmentsView = {
   version: "v1",
   passkey: "registered",
   environments: [
-    { name: "prod", secrets: [openai, maps] },
-    { name: "test", secrets: [] },
+    { name: "prod", secrets: [openai, maps], commands: [] },
+    { name: "test", secrets: [], commands: [] },
   ],
   bindings: [
     { kind: "track", target: TRACK, environment: "prod", counts: true },
@@ -139,7 +140,7 @@ describe("the Environments page", () => {
   });
 
   it("shows a time that is none as text", async () => {
-    await show({ ...VIEW, environments: [{ name: "prod", secrets: [{ ...openai, at: "soon" }] }] });
+    await show({ ...VIEW, environments: [{ name: "prod", secrets: [{ ...openai, at: "soon" }], commands: [] }] });
     expect(main().getByText("Signed at “soon”, which is no time")).toBeTruthy();
   });
 
@@ -185,7 +186,7 @@ describe("a signed change", () => {
     expect(Object.keys(facts())).toEqual(["Environment", "Secret", "Hosts", "Any subdomain", "Header", "Prefix", "Variable", "Time"]);
     expect(facts()).toEqual({ Environment: "prod", Secret: "mail", Hosts: "api.mail.example ", "Any subdomain": "no", Header: "Authorization", Prefix: "Bearer", Variable: "MAIL_API_KEY", Time: NEW });
     expect(passkey.get).not.toHaveBeenCalled();
-    routes[`POST ${SIGN}`] = { ...VIEW, version: "v2", environments: [{ name: "fresh", secrets: [] }] };
+    routes[`POST ${SIGN}`] = { ...VIEW, version: "v2", environments: [{ name: "fresh", secrets: [], commands: [] }] };
     const before = reads();
     await signIt();
     expect(passkey.get).toHaveBeenCalledWith({ publicKey: { challenge: "c1" } });
@@ -460,6 +461,39 @@ describe("a refusal", () => {
   });
 });
 
+describe("an environment that holds broker commands", () => {
+  const WITH: EnvironmentsView = { ...VIEW, environments: [{ name: "prod", secrets: [openai], commands: [mailer] }, { name: "tools", secrets: [], commands: [{ ...mailer, why: XSS }] }] };
+
+  it("shows its secrets as before, and nothing of a command", async () => {
+    await show(WITH);
+    expect(within(screen.getByRole("region", { name: "prod" })).getByRole("heading", { name: "openai" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "tools" })).getByText("No secrets yet.")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("send-mail");
+  });
+
+  it("still signs a secret into it, and says that removing it takes the commands too", async () => {
+    await show(WITH);
+    await fillSecret();
+    answerWith(secretContent());
+    await next();
+    routes[`POST ${SIGN}`] = { ...WITH, version: "v2" };
+    await signIt();
+    expect(posts()[1]).toEqual([SIGN, { content: secretContent(), assertion: { id: "fake-assertion" } }]);
+    await press(button("Remove: tools"));
+    expect(dialog().getByText(/its broker commands are removed too/)).toBeTruthy();
+  });
+
+  it("asks for no signature when the answer is about something else than what was asked", async () => {
+    await show(WITH);
+    await fillSecret();
+    const { counts: _, ...fields } = mailer;
+    answerWith({ kind: "command", environment: "prod", ...fields });
+    await next();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/the answer was not Klyro's/)).toBeTruthy();
+  });
+});
+
 describe("a change that needs no signature", () => {
   it.each([
     ["Remove: openai in prod", "Remove", { kind: "remove-secret", environment: "prod", secret: "openai" }, "klyro env rm prod openai"],
@@ -535,7 +569,7 @@ describe("text and focus", () => {
 
   it("shows HTML and hidden characters as text, and posts them as they came", async () => {
     const hosts = [`a${RLO}.example`, `b${ZWSP}.example`, XSS];
-    await show({ ...VIEW, environments: [{ name: "prod", secrets: [{ ...maps, hosts, why: XSS }] }] });
+    await show({ ...VIEW, environments: [{ name: "prod", secrets: [{ ...maps, hosts, why: XSS }], commands: [] }] });
     const content = secretContent({ secret: "maps", hosts });
     answerWith(content);
     for (const text of ["a\\u202e.example", "b\\u200b.example", XSS]) expect(document.querySelector("main")?.textContent).toContain(text);
@@ -587,7 +621,7 @@ describe("text and focus", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     await waitFor(() => expect(document.activeElement).toBe(remove));
     await press(remove);
-    routes[`POST ${CHANGE}`] = { ...VIEW, environments: [{ name: "prod", secrets: [maps] }] };
+    routes[`POST ${CHANGE}`] = { ...VIEW, environments: [{ name: "prod", secrets: [maps], commands: [] }] };
     await press(dialog().getByRole("button", { name: "Remove" }));
     expect(screen.queryByRole("button", { name: "Remove: openai in prod" })).toBeNull();
   });

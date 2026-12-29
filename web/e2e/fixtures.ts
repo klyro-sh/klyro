@@ -1089,8 +1089,10 @@ const environments = {
         environmentEntry,
         { secret: LONG_SECRET, hosts: ["*.maps.example.com"], wildcard: true, header: `X-${"K".repeat(38)}`, prefix: "", variable: `${LONG_SECRET.toUpperCase()}_API_KEY`, at: DAY_BEFORE, why: "its signature is not of the Mac's passkey that is registered now, so sign it again" },
       ],
+      // The page shows no broker command yet: klyro-sh/klyro#1057.
+      commands: [{ command: "send-mail", program: "/usr/local/bin/send-mail", args: ["--to", { prefix: "id=", kind: "number" }], variables: [{ variable: "MAIL_API_KEY", secret: "mail" }], at: DAY_BEFORE, counts: true }],
     },
-    { name: LONG_ENVIRONMENT, secrets: [] },
+    { name: LONG_ENVIRONMENT, secrets: [], commands: [] },
   ],
   bindings: [
     { kind: "track", target: TRACK, environment: "prod", counts: true },

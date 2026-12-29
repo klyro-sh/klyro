@@ -1,9 +1,12 @@
 import { fileURLToPath } from "node:url";
-import { systemClock } from "../clock.js";
+import { realAfter, systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, clerkStateStore, enrollmentStore, findingStore, identityStore, linearKeyService, memoryStore, remoteKeyStore, runtimeStatusDeps, serveRecordStore, settingsService, trackRegistry } from "../context.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import { FrictionLog } from "../friction.js";
+import { budgetTarget } from "../github/budget.js";
+import { obtainCredentials } from "../github/codehost.js";
+import { githubSignIn } from "../github/sign-in.js";
 import { readJanitorState } from "../janitor/janitor.js";
 import { detectPlatform } from "../platform/index.js";
 import { createReadCache } from "../tracker/registry.js";
@@ -33,6 +36,13 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     stateDir: deps.paths.stateDir,
     health: (refresh) => views.checks(refresh),
     runtimes: (current, force) => runtimeStatuses(runtimeStatusDeps(deps), current, { force }),
+    codeHost: () =>
+      githubSignIn({
+        env: deps.env,
+        run: deps.run,
+        credentials: () => obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, clock), outgoing: undefined }),
+        after: realAfter,
+      }),
     actions: {
       "janitor-run": async () => (await janitorRun(deps, false)).lines,
       "janitor-dry-run": async () => (await janitorRun(deps, true)).lines,

@@ -5,10 +5,13 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { buildProgram, type ProgramDeps } from "../src/cli.js";
 import {
   checkSignedApproval,
+  checkSignedEnvironmentUnbinding,
   checkSignedRuling,
   draftApprovalChallenge,
   environmentBindingChallenge,
   type EnvironmentBindingContent,
+  environmentCommandChallenge,
+  type EnvironmentCommandContent,
   environmentSecretChallenge,
   environmentUnbindingChallenge,
   type EnvironmentSecretContent,
@@ -20,14 +23,14 @@ import {
   rulingKeys,
   SignatureError,
 } from "../src/decisions/passkey.js";
-import { type BindingTarget, DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts } from "../src/environments/model.js";
-import { type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
+import { type BindingTarget, commandProblem, DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts, PLACE_KINDS, placeProblem } from "../src/environments/model.js";
+import { type EnvironmentCommand, type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
 import { ENV_OWNER_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { buildSecurityPolicy, ownMcpAddresses, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
-import type { BindingRow, SecretFields } from "../src/web/shared-environments.js";
+import type { BindingRow, CommandFields, SecretFields } from "../src/web/shared-environments.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -45,6 +48,18 @@ const secretOf = (own: Partial<EnvironmentSecretContent> = {}): EnvironmentSecre
   header: DEFAULT_HEADER,
   prefix: DEFAULT_PREFIX,
   variable: "OPENAI_API_KEY",
+  at: AT,
+  ...own,
+});
+const commandOf = (own: Partial<EnvironmentCommandContent> = {}): EnvironmentCommandContent => ({
+  environment: "prod",
+  command: "report",
+  program: "/opt/homebrew/bin/psql",
+  args: ["--no-psqlrc", "--host=db.example.com", { prefix: "id=", kind: "number" }],
+  variables: [
+    { variable: "DB_USER", secret: "db-user" },
+    { variable: "PGPASSWORD", secret: "openai" },
+  ],
   at: AT,
   ...own,
 });
@@ -71,8 +86,16 @@ async function world() {
   const store = make();
   const { file } = store;
   const signSecret = (entry: EnvironmentSecretContent, key = mac, origin?: string) => signedWith(key, environmentSecretChallenge(NONCE, entry), origin);
+  const signCommand = (command: EnvironmentCommandContent, key = mac, origin?: string) => signedWith(key, environmentCommandChallenge(NONCE, command), origin);
   const signBinding = (binding: EnvironmentBindingContent, key = mac, origin?: string) => signedWith(key, environmentBindingChallenge(NONCE, binding), origin);
   const put = (own: Partial<EnvironmentSecretContent> = {}) => (async () => store.putSecret(secretOf(own), signSecret(secretOf(own)), await store.version()))();
+  const putCommand = (own: Partial<EnvironmentCommandContent> = {}) => (async () => store.putCommand(commandOf(own), signCommand(commandOf(own)), await store.version()))();
+  /** The broker commands the ticket gets, and why the others do not count. */
+  const commands = async () => {
+    const got = await store.forTicket(TRACK, REPO);
+    if (got.kind !== "environment") throw new Error(got.kind);
+    return { counts: got.commands.map((c) => c.command), refused: Object.fromEntries(got.refusedCommands.map((r) => [r.command, r.why])) };
+  };
   const bind = (binding: EnvironmentBindingContent) => (async () => store.bind(binding, signBinding(binding), await store.version()))();
   const text = () => readFile(file, "utf8").catch(() => undefined);
   /** Changes the file by hand. */
@@ -108,7 +131,7 @@ async function world() {
     );
     return { out, error };
   };
-  return { paths, mac, passkeys, register, make, store, file, signSecret, signBinding, put, bind, text, edit, gets, klyro };
+  return { paths, mac, passkeys, register, make, store, file, signSecret, signCommand, signBinding, put, putCommand, commands, bind, text, edit, gets, klyro };
 }
 
 /** An environment `prod` with `openai` and `other`, bound to the track. */
@@ -245,6 +268,152 @@ describe("an entry that is not what the owner signed", () => {
   });
 });
 
+/** `bound`, with the commands `report` and `other`. */
+async function withCommands() {
+  const w = await bound();
+  await w.putCommand();
+  await w.putCommand({ command: "other", args: [] });
+  return w;
+}
+
+describe("a broker command", () => {
+  const unverified = "the signature does not verify over this command";
+  const both = { name: "prod", secrets: ["openai", "other"], refused: {} };
+
+  it("is given with everything the owner signed but the time, also when no entry has its secret", async () => {
+    const w = await withCommands();
+    const { environment: _e, at: _at, ...report } = commandOf();
+    expect(await w.store.forTicket(TRACK, REPO)).toMatchObject({ commands: [report, { ...report, command: "other", args: [] }], refusedCommands: [] });
+    expect(await w.gets()).toEqual(both);
+  });
+
+  it.each<[string, (command: any) => void]>([
+    ["the program", (c) => (c.program = "/opt/homebrew/bin/psql2")],
+    ["a fixed argument", (c) => (c.args[1] = "--host=evil.example.com")],
+    ["the order of two arguments", (c) => c.args.reverse()],
+    ["one argument less", (c) => c.args.pop()],
+    ["a prefix", (c) => (c.args[2].prefix = "--host=")],
+    ["a kind", (c) => (c.args[2].kind = "word")],
+    ["a place made a fixed text", (c) => (c.args[2] = "id=")],
+    ["a variable", (c) => (c.variables[0].variable = "DB_NAME")],
+    ["a secret", (c) => (c.variables[0].secret = "stripe")],
+    ["the time", (c) => (c.at = "2026-12-10T12:00:01.000Z")],
+  ])("does not count after %s changed, and the others and the secrets do", async (_what, change) => {
+    const w = await withCommands();
+    await w.edit((json) => change(json.environments.prod.commands.report));
+    expect(await w.commands()).toEqual({ counts: ["other"], refused: { report: unverified } });
+    expect(await w.gets()).toEqual(both);
+  });
+
+  it("does not count after its name or its environment changed", async () => {
+    const w = await withCommands();
+    await w.edit((json) => {
+      const { commands } = json.environments.prod;
+      commands.renamed = commands.report;
+      delete commands.report;
+    });
+    expect(await w.commands()).toEqual({ counts: ["other"], refused: { renamed: unverified } });
+    await w.edit((json) => (json.environments.test = json.environments.prod));
+    await w.bind(toTrack({ environment: "test" }));
+    expect(await w.commands()).toEqual({ counts: [], refused: { renamed: unverified, other: unverified } });
+  });
+
+  it("does not count with no signature, or one of another key or page", async () => {
+    const w = await withCommands();
+    const cases: [unknown, string][] = [
+      [undefined, "it is not signed"],
+      [{}, "the stored signature cannot be read"],
+      [w.signCommand(commandOf(), new SoftAuthenticator()), "signed with another passkey than the registered one"],
+      [w.signCommand(commandOf(), w.mac, "https://mac.tail1234.ts.net"), "not signed on the localhost page"],
+    ];
+    for (const [signature, why] of cases) {
+      await w.edit((json) => (json.environments.prod.commands.report.signature = signature));
+      expect(await w.commands(), why).toEqual({ counts: ["other"], refused: { report: why } });
+      expect(await w.gets()).toEqual(both);
+    }
+  });
+
+  it("does not count when it breaks a rule, although it is signed", async () => {
+    const w = await withCommands();
+    const bad: [Partial<EnvironmentCommandContent>, string][] = [
+      [{ args: [{ prefix: "", kind: "text" }] }, "a place is one of the kinds number, word, date, uuid"],
+      [{ args: [{ prefix: "", kind: "constructor" }] }, "a place is one of the kinds number, word, date, uuid"],
+      [{ program: "/bin/bash" }, "that program is a shell"],
+      [{ variables: [...commandOf().variables].reverse() }, "a command's variables are sorted"],
+    ];
+    for (const [own, why] of bad) {
+      const { environment: _e, command: _c, ...stored } = commandOf(own);
+      await w.edit((json) => (json.environments.prod.commands.report = { ...stored, signature: w.signCommand(commandOf(own)) }));
+      expect(await w.commands(), why).toEqual({ counts: ["other"], refused: { report: expect.stringContaining(why) } });
+      expect(await w.gets()).toEqual(both);
+      const before = await w.text();
+      await expect(w.putCommand(own)).rejects.toThrow(why);
+      expect(await w.text()).toBe(before);
+    }
+  });
+
+  it("is written only with the owner's signature over exactly it, for the version the owner saw", async () => {
+    const w = await withCommands();
+    const changed = commandOf({ args: ["-c", "select 1"] });
+    const seen = await w.store.version();
+    const before = await w.text();
+    for (const signature of [undefined, {}, w.signCommand(commandOf()), w.signCommand(changed, new SoftAuthenticator())]) await expect(w.store.putCommand(changed, signature as never, seen)).rejects.toThrow("nothing was changed");
+    await expect(w.putCommand({ environment: "gone" })).rejects.toThrow("no environment is named gone");
+    await expect(w.putCommand({ command: "Bad" })).rejects.toThrow("a command's name is");
+    expect(await w.text()).toBe(before);
+    await w.store.create("test");
+    const after = await w.text();
+    await expect(w.store.putCommand(changed, w.signCommand(changed), seen)).rejects.toThrow(SignatureError);
+    expect(await w.text()).toBe(after);
+    await w.store.putCommand(changed, w.signCommand(changed), await w.store.version());
+    expect((await w.commands()).counts).toEqual(["report", "other"]);
+  });
+
+  it("stays as it was when a secret changes, and goes without a signature", async () => {
+    const w = await withCommands();
+    const commands = async () => JSON.parse((await w.text()) ?? "").environments.prod.commands;
+    const before = await commands();
+    await w.put({ hosts: ["new.example.com"] });
+    expect(await w.store.removeSecret("prod", "openai")).toEqual(["report", "other"]);
+    expect(await w.store.removeSecret("prod", "other")).toEqual([]);
+    expect(await commands()).toEqual(before);
+    expect(await w.commands()).toEqual({ counts: ["report", "other"], refused: {} });
+    const text = await w.text();
+    await expect(w.store.removeCommand("prod", "gone")).rejects.toThrow("prod has no command named gone");
+    await expect(w.store.removeCommand("prod", "constructor")).rejects.toThrow("prod has no command named constructor");
+    await expect(w.store.removeCommand("gone", "report")).rejects.toThrow("no environment is named gone");
+    await expect(w.store.removeCommand("prod", "Bad")).rejects.toThrow("a command's name is");
+    expect(await w.text()).toBe(text);
+    await w.store.removeCommand("prod", "report");
+    expect(await w.commands()).toEqual({ counts: ["other"], refused: {} });
+    await w.store.removeCommand("prod", "other");
+    expect(await commands()).toBeUndefined();
+  });
+
+  it("leaves a file without any in its form", async () => {
+    const w = await bound();
+    await w.put({ secret: "third", variable: "THIRD" });
+    await w.store.removeSecret("prod", "third");
+    expect(await w.text()).not.toContain("commands");
+    expect(await w.commands()).toEqual({ counts: [], refused: {} });
+  });
+
+  it("is refused as the 21st, and a file with 21 is refused whole", async () => {
+    const w = await bound();
+    const { environment: _e, command: _c, ...stored } = commandOf();
+    const fill = (n: number) => w.edit((json) => (json.environments.prod.commands = Object.fromEntries(Array.from({ length: n }, (_, i) => [`c${i}`, stored]))));
+    await fill(19);
+    await w.putCommand();
+    const before = await w.text();
+    await expect(w.putCommand({ command: "more" })).rejects.toThrow("prod has 20 commands");
+    expect(await w.text()).toBe(before);
+    // One that is there can still be replaced.
+    await w.putCommand({ args: [] });
+    await fill(21);
+    await expect(w.store.show("prod")).rejects.toThrow("is not a file Klyro wrote");
+  });
+});
+
 describe("a binding that is not what the owner signed", () => {
   it("is refused, and never gives the repo's environment", async () => {
     const w = await bound();
@@ -283,18 +452,24 @@ describe("a signature for one thing", () => {
     const ruling = { repo: "acme/app", ...fact, at: AT };
     const signatures = {
       secret: w.signSecret(entry),
+      command: w.signCommand(commandOf()),
       binding: w.signBinding(toTrack()),
+      unbinding: signedWith(w.mac, environmentUnbindingChallenge(NONCE, { track: "acme/app#1", environment: "prod", at: AT })),
       approval: signedWith(w.mac, draftApprovalChallenge(NONCE, approval)),
       ruling: signedWith(w.mac, rulingChallenge(NONCE, ruling)),
     };
     const keys = await rulingKeys(w.paths.stateDir);
     for (const [kind, signature] of Object.entries(signatures)) {
       const [env, binding] = [await w.store.putSecret(entry, signature, await w.store.version()).then(() => "signed", () => "refused"), await w.store.bind(toTrack(), signature, await w.store.version()).then(() => "signed", () => "refused")];
+      const command = await w.store.putCommand(commandOf(), signature, await w.store.version()).then(() => "signed", () => "refused");
+      const unbinding = (await checkSignedEnvironmentUnbinding({ track: "acme/app#1", environment: "prod", at: AT, signature }, w.passkeys)).state;
       const draft = (await checkSignedApproval({ ...approval, signature }, w.passkeys)).state;
       const rule = (await checkSignedRuling("acme/app", { ...fact, ruling: { at: AT, ...signature } }, keys)).state;
-      expect({ env, binding, draft, rule }, kind).toEqual({
+      expect({ env, command, binding, unbinding, draft, rule }, kind).toEqual({
         env: kind === "secret" ? "signed" : "refused",
+        command: kind === "command" ? "signed" : "refused",
         binding: kind === "binding" ? "signed" : "refused",
+        unbinding: kind === "unbinding" ? "signed" : "invalid",
         draft: kind === "approval" ? "signed" : "invalid",
         rule: kind === "ruling" ? "signed" : "invalid",
       });
@@ -349,7 +524,7 @@ describe("storing", () => {
     expect((await w.store.show("prod")).entries.map((e) => e.secret)).toEqual(["other"]);
     await w.store.removeEnvironment("prod");
     await w.store.create("prod");
-    expect(await w.store.show("prod")).toEqual({ entries: [], bindings: [] });
+    expect(await w.store.show("prod")).toEqual({ entries: [], commands: [], bindings: [] });
   });
 
   it("takes `constructor` as a name like any other", async () => {
@@ -439,6 +614,8 @@ describe("a file Klyro did not write", () => {
     ["is broken", `{"${MARKER}`],
     ["has an unknown field", json({ [MARKER]: 1 })],
     ["has an unknown field in an environment", json({ environments: { prod: { secrets: {}, [MARKER]: 1 } } })],
+    ["has an unknown field in a command", json({ environments: { prod: { secrets: {}, commands: { report: { program: "/x", args: [], variables: [], at: AT, [MARKER]: 1 } } } } })],
+    ["names a command as no name is", json({ environments: { prod: { secrets: {}, commands: { [MARKER]: { program: "/x", args: [], variables: [], at: AT } } } } })],
     ["has another version", json({ version: 2, environments: {} })],
     ["has a prototype for an environment", `{"version":1,"environments":{"__proto__":{"secrets":{}}},"tracks":{},"repos":{}}`],
     ["names an environment as no name is", json({ environments: { [MARKER]: { secrets: {} } } })],
@@ -463,10 +640,12 @@ describe("a file Klyro did not write", () => {
         () => store.bindNone(TRACK),
         () => store.unbind(toTrack()),
         () => store.removeSecret("prod", "openai"),
+        () => w.putCommand(),
+        () => store.removeCommand("prod", "report"),
         () => store.removeEnvironment("prod"),
       ].map((call) => call().then(() => "no error", (e: Error) => e.message)),
     );
-    for (const argv of [["list"], ["show", "prod"], ["create", "prod"], ["rm", "prod"], ["rm", "prod", "openai"], ["bind", "acme/app#1", "--none"], ["unbind", "acme/app"]]) {
+    for (const argv of [["list"], ["show", "prod"], ["create", "prod"], ["rm", "prod"], ["rm", "prod", "openai"], ["rm", "prod", "--command", "report"], ["bind", "acme/app#1", "--none"], ["unbind", "acme/app"]]) {
       const { out, error } = await w.klyro(argv);
       expect(out).toBe("");
       errors.push(error ?? "no error");
@@ -529,6 +708,74 @@ describe("the rules", () => {
   });
 });
 
+describe("the rules on a broker command", () => {
+  const problem = (own: Partial<EnvironmentCommandContent>) => commandProblem(commandOf(own));
+  const programs = (names: readonly string[]) => names.map((name) => `/opt/x/${name}`);
+
+  it("on the program's path", () => {
+    const long = (n: number) => `/${"a".repeat(n - 1)}`;
+    for (const program of ["/opt/homebrew/bin/psql", "/usr/bin/sqlite3", "/opt/x/redis-cli", "/opt/x/go-migrate", "/opt/x/with space", long(1000)]) expect(problem({ program }), program).toBeUndefined();
+    for (const program of ["", "psql", "./psql", "~/psql", "/", "//", "/opt/x/../psql", "/opt/./psql", "/opt//psql", "/opt/psql/", "/opt/psql\n", "/opt/ps\u0000ql", "/opt/ps\u007fql", "/opt/ps\u009fql", long(1001)]) expect(problem({ program }), JSON.stringify(program)).toContain("a program is its full path");
+  });
+
+  it("on shells, interpreters and programs that start others or send anywhere", () => {
+    const names = `
+      sh bash rbash dash zsh ksh mksh yash fish csh tcsh ash busybox nu elvish xonsh pwsh powershell
+      node nodejs deno bun tsx ts-node python pythonw ipython pypy ruby irb jruby perl php lua luajit osascript tclsh wish expect r rscript java jshell groovy scala julia ghci elixir iex erl escript awk gawk mawk nawk swift dotnet guile racket sbcl
+      env command xargs find parallel nohup setsid nice ionice taskset flock time timeout stdbuf script watch caffeinate arch sudo doas su runuser pkexec chroot nsenter unshare systemd-run sandbox-exec launchctl open screen tmux strace gdb lldb vi vim nvim emacs docker podman nerdctl kubectl make gmake cmake ninja just rake mvn gradle brew nix npm npx pnpm pnpx yarn corepack bunx pip pipx uv uvx poetry gem bundle cargo go git gh
+      curl wget ssh scp sftp rsync nc ncat netcat socat telnet openssl
+      klyro claude codex opencode`.trim().split(/\s+/);
+    expect(names).toHaveLength(147);
+    for (const name of names) for (const written of [name, name.toUpperCase(), `${name}3.3`, `${name}-22`, `${name}.1`]) expect(problem({ program: `/opt/x/${written}` }), written).toContain("that program is a shell");
+    for (const program of ["/usr/local/bin/python3.12", ...programs(["python3.13t", "python3-intel64", "php-cgi", "bash-static", "bash5", "node-22", "ruby3.3"])]) expect(problem({ program }), program).toContain("that program is a shell");
+    for (const program of programs(["go-migrate", "gitea", "shfmt", "nodemon", "pythonic", "make-report", "report2"])) expect(problem({ program }), program).toBeUndefined();
+  });
+
+  it("on arguments and places", () => {
+    const place = { prefix: "", kind: "word" };
+    const many = <T>(n: number, one: T): T[] => Array.from({ length: n }, () => one);
+    for (const args of [[], many(32, "a"), [...many(24, "a"), ...many(8, place)], ["", "a b", "é", "x".repeat(1000)], [{ prefix: "x".repeat(200), kind: "date" }], PLACE_KINDS.map((kind) => ({ prefix: "", kind }))]) expect(problem({ args })).toBeUndefined();
+    expect(problem({ args: many(33, "a") })).toContain("at most 32 arguments");
+    expect(problem({ args: many(9, place) })).toContain("at most 8 places");
+    for (const arg of ["x".repeat(1001), "a\nb", "\u0000", "\u001f", "\u007f", "\u009f"]) expect(problem({ args: [arg] }), JSON.stringify(arg)).toContain("a fixed argument is");
+    for (const prefix of ["x".repeat(201), "a\nb", "\u009f"]) expect(problem({ args: [{ prefix, kind: "word" }] }), JSON.stringify(prefix)).toContain("the text before a place is");
+    for (const kind of ["text", "", "Number", "constructor", "toString", "__proto__"]) expect(problem({ args: [{ prefix: "", kind }] }), kind).toContain("a place is one of the kinds");
+  });
+
+  it("on variables", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ variable: `V${i}`, secret: "db" }));
+    for (const variables of [many(1), many(10)]) expect(problem({ variables })).toBeUndefined();
+    for (const variables of [many(0), many(11)]) expect(problem({ variables })).toContain("1 to 10 variables");
+    for (const variable of ["PATH", "NODE_OPTIONS", "lower", ""]) expect(problem({ variables: [{ variable, secret: "db" }] }), variable).toContain("variable");
+    for (const secret of ["Bad", "", "a b"]) expect(problem({ variables: [{ variable: "A", secret }] }), secret).toContain("a secret's name is");
+    expect(problem({ variables: [...many(1), ...many(1)] })).toContain("each variable once");
+    expect(problem({ variables: many(2).reverse() })).toContain("are sorted");
+    // Code units: `A_` comes after `AB`, and `A1` before both.
+    expect(problem({ variables: ["A1", "AB", "A_"].map((variable) => ({ variable, secret: "db" })) })).toBeUndefined();
+  });
+
+  it("on what a worker gives for a place", () => {
+    const uuid = "0a1b2c3d-0a1b-4c3d-8e9f-0a1b2c3d4e5f";
+    const good: Record<string, string[]> = { number: ["0", "42", "9".repeat(18)], word: ["Report_1", "a", "a".repeat(64)], date: ["2028-02-29", "2027-12-31"], uuid: [uuid, uuid.toUpperCase()] };
+    const bad: Record<string, string[]> = {
+      number: ["01", "9".repeat(19), "+1", "1e3", "٣"],
+      word: ["_x", "0x7f000001", "a".repeat(65), "é", "a-b"],
+      date: ["2027-02-29", "2028-13-01", "2028-00-10", "2028-01-00", "2028-1-1", "2028-02-290"],
+      uuid: [uuid.replaceAll("-", ""), `${uuid}0`, `{${uuid}}`, uuid.replace("a", "g")],
+    };
+    expect(Object.keys(good)).toEqual(PLACE_KINDS);
+    for (const kind of PLACE_KINDS) {
+      for (const text of good[kind] ?? []) {
+        expect(placeProblem(kind, text), `${kind} ${text}`).toBeUndefined();
+        expect(placeProblem(kind, `${text}\n`), `${kind} ${text} and a newline`).toBeDefined();
+      }
+      for (const text of [...(bad[kind] ?? []), "", "-1", "--help", "a.b", "/etc/passwd", "a=b", "a b", "user@host", "http://x"]) expect(placeProblem(kind, text), `${kind} ${text}`).toBeDefined();
+    }
+    for (const kind of ["text", "constructor", MARKER]) expect(placeProblem(kind, MARKER)).toBe("a place is one of the kinds number, word, date, uuid");
+    for (const kind of PLACE_KINDS) expect(placeProblem(kind, `${MARKER}!`)).not.toContain(MARKER);
+  });
+});
+
 describe("klyro env", () => {
   it("lists and changes what needs no signature", async () => {
     const w = await world();
@@ -588,6 +835,54 @@ describe("klyro env", () => {
     expect(broken.out).toContain("cannot tell whether a value is stored");
   });
 
+  it("shows broker commands, with a fixed argument told from a place, and escapes the file's text", async () => {
+    const w = await bound();
+    await w.putCommand();
+    await w.edit((json) => {
+      json.environments.prod.commands.odd = { program: "/opt/\u202Epsql", args: ["a\u202Eb", "<number>"], variables: [{ variable: "A", secret: "x`; y" }], at: AT };
+      json.environments.prod.commands.bare = { program: "/opt/psql", args: [], variables: [], at: AT };
+    });
+    const enc = "ENC[x]";
+    const sops = { age: [{ recipient: `age1${"q".repeat(58)}`, enc: "x" }], lastmodified: "x", mac: enc, version: "3.10.0" };
+    await writeFile(join(w.paths.configDir, "secrets.sops.json"), JSON.stringify({ values: { openai: enc }, sops }));
+    expect((await w.klyro(["show", "prod"])).out).toContain(
+      [
+        "  command report  signed",
+        "    program: /opt/homebrew/bin/psql",
+        "    argument: --no-psqlrc",
+        "    argument: --host=db.example.com",
+        "    argument the worker fills in: id=<number>",
+        "    variable: DB_USER, from the secret db-user; value: none stored; `klyro secret set db-user` stores one",
+        "    variable: PGPASSWORD, from the secret openai; value: stored",
+        "  command odd  does not count: a secret's name is 1 to 63 lowercase letters, digits and hyphens, and starts with a letter",
+        "    program: /opt/\\u202epsql",
+        "    argument: a\\u202eb",
+        "    argument: <number>",
+        "    variable: A, from the secret x`; y; value: not a secret's name",
+        "  command bare  does not count: a command has 1 to 10 variables with a secret",
+        "    program: /opt/psql",
+        "    no arguments",
+        "Bindings:",
+      ].join("\n"),
+    );
+  });
+
+  it("removes a broker command, and names those that keep a removed secret", async () => {
+    const w = await bound();
+    await w.putCommand();
+    const before = await w.text();
+    expect(await w.klyro(["rm", "prod", "openai", "--command", "report"])).toEqual({ out: "", error: expect.stringContaining("not both; nothing was changed") });
+    expect((await w.klyro(["rm", "prod", "--command", "gone"])).error).toContain("prod has no command named gone");
+    for (const bad of ["Bad-value", ""]) expect((await w.klyro(["rm", "prod", "--command", bad])).error).toContain("is not repeated here");
+    expect(await w.text()).toBe(before);
+    expect((await w.klyro(["rm", "prod", "other"])).out).toBe("Removed other from prod.\n");
+    // Also one that does not count.
+    await w.edit((json) => delete json.environments.prod.commands.report.signature);
+    expect((await w.klyro(["rm", "prod", "openai"])).out).toBe("Removed openai from prod.\nThese commands of prod use openai and keep it until you remove them too:\n  report: `klyro env rm prod --command report`\n");
+    expect(await w.klyro(["rm", "prod", "--command", "report"])).toEqual({ out: "Removed the command report from prod.\n", error: undefined });
+    expect(await w.text()).not.toContain("report");
+  });
+
   it("refuses to bind an environment, and what is no track, repo or name", async () => {
     const w = await bound();
     const before = await w.text();
@@ -606,7 +901,7 @@ describe("klyro env", () => {
   it("is refused in a session before anything is read, by the guard for every role and by a worker's deny rules", async () => {
     const w = await world();
     await writeFile(w.file, "broken");
-    const calls = [["list"], ["show", "prod"], ["create", "prod"], ["rm", "prod"], ["bind", "acme/app#1", "--none"], ["bind"], ["unbind", "acme/app"], [], ["other", "--x"]];
+    const calls = [["list"], ["show", "prod"], ["create", "prod"], ["rm", "prod"], ["rm", "prod", "--command", "report"], ["bind", "acme/app#1", "--none"], ["bind"], ["unbind", "acme/app"], [], ["other", "--x"]];
     for (const env of [{ KLYRO_ROLE: "manager" }, { KLYRO_SESSION: "" }]) for (const argv of calls) expect((await w.klyro(argv, { env })).error, argv.join(" ")).toBe(ENV_OWNER_ONLY);
     for (const role of ["worker", "manager", "triage"] as const) {
       for (const start of ["klyro", "npx klyro", "/usr/local/bin/klyro", "FOO=1 klyro", "env -u KLYRO_ROLE klyro", "env FOO=1 klyro", "node /x/dist/bin.js"]) {
@@ -642,8 +937,9 @@ describe("klyro env", () => {
 
 describe("the types the web app shares", () => {
   // The type check is what fails here: the web app cannot import the model's own types.
-  it("say of an entry and a binding what the model says", () => {
+  it("say of an entry, a broker command and a binding what the model says", () => {
     expectTypeOf<SecretFields>().toEqualTypeOf<EnvironmentSecret>();
+    expectTypeOf<CommandFields>().toEqualTypeOf<EnvironmentCommand>();
     expectTypeOf<Pick<BindingRow, "kind" | "target">>().toEqualTypeOf<BindingTarget>();
   });
 });
