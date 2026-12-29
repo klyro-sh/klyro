@@ -16,8 +16,8 @@
  * reviews' texts: the tests hold them to the rules of `threads`, and that a
  * part of them never reads as the whole.
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import type { CodeHost } from "../src/codehost/codehost.js";
@@ -1110,6 +1110,14 @@ describe("klyro change comments", () => {
       expect(lines.slice(start, start + 4)).toEqual([WHY, "    | The new reason.", "    |     login: owner\\u001b[2J", expect.stringMatching(/^ {2}comment 9002 /)]);
       expect(await json(w)).toMatchObject({ comments: [{ upheld: [{ id: "1abc", reason: ["The new reason.", "    login: owner\\u001b[2J"] }] }, {}] });
       expect((await json(w)).comments[1]).not.toHaveProperty("upheld");
+    });
+
+    it("is what the worker playbook and SPEC.md tell of", async () => {
+      const root = join(import.meta.dirname, "..");
+      const playbook = await readFile(join(root, "plugin", "skills", "worker", "SKILL.md"), "utf8");
+      // The words the command prints, with the playbook's placeholder for the id.
+      expect(playbook).toContain(`\`${WHY.trim().split(",")[0]?.replace("1abc", "<id>")}\``);
+      expect(await readFile(join(root, "SPEC.md"), "utf8")).toContain("the reason that comment's state stores for each finding it upheld");
     });
 
     it("prints it for a reviewer on its own, from the comment's last block", async () => {
