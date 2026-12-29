@@ -204,7 +204,7 @@ describe("Claude Code, which has neither member", () => {
 }
 `);
     expect(s.startSteps).toEqual([
-      "tmux list", "tmux list", "write sessions/<name>/settings.json", "keep awake", "write sessions/<name>/launch.json", "open session-runtimes.jsonl",
+      "tmux list", "tmux list", "write sessions/credential-files.json", "write sessions/<name>/settings.json", "keep awake", "write sessions/<name>/launch.json", "open session-runtimes.jsonl",
       "write sessions.json", "write sent/<digest>", "remove sessions/<name>/exited.json", "tmux new",
     ]);
   });

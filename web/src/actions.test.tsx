@@ -611,6 +611,67 @@ describe.each([["the localhost page", false], ["the Tailscale page", true]] as c
   });
 });
 
+describe("settling a misuse of a secret", () => {
+  const TITLE = "Did the worker on A ticket misuse a secret?";
+  const session = "klyro-worker-o-r-2-0a1b2c";
+  const PATH = "/api/secrets/misuse/settle";
+  const FIRST_SEEN = "2026-12-10T12:00:00.000Z 1";
+  let seen: string | undefined;
+  beforeEach(() => void (seen = FIRST_SEEN));
+  const show = async (remote: boolean, full: boolean, answer: () => unknown = () => ({})) => {
+    at("/inbox");
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: true, ...(remote ? { remote, full } : {}) },
+      [`POST ${PATH}`]: answer,
+      "GET /api/now": () => nowView({ needsYou: seen === undefined ? [] : [{ kind: "session", id: `misuse:${session}`, label: "Secret misuse", title: TITLE, text: "Stopped.", actions: [{ id: "settle-misuse", label: "Settle", session, seen }] }] }),
+    };
+    render(<App remote={remote} />);
+    return within((await screen.findByText(TITLE, { selector: "article h2" })).closest("article") as HTMLElement);
+  };
+  const press = async (where: Pick<typeof screen, "findByRole">) => {
+    const button = await where.findByRole("button", { name: "Settle" });
+    await act(async () => void fireEvent.click(button));
+  };
+  const posts = () => calls.filter((c) => c.method === "POST").map(({ path, body }) => ({ path, body }));
+  const reads = () => calls.filter((c) => c.path === "/api/now").length;
+
+  it.each([false, true])("asks first, then sends the item's session and seen, and the item goes (over Tailscale: %s)", async (remote) => {
+    await press(await show(remote, true, () => ((seen = undefined), { command: `klyro secret misuse settle ${session}`, text: "Settled." })));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/^The item goes away. Nothing changes for the worker, and a new misuse makes a new item. .* also what this item does not show.$/)).toBeTruthy();
+    expect(dialog.getByText(`klyro secret misuse settle ${session}`)).toBeTruthy();
+    expect(posts()).toEqual([]);
+    await press(dialog);
+    expect(await dialog.findByText("Settled.")).toBeTruthy();
+    expect(posts()).toEqual([{ path: PATH, body: { session, seen: FIRST_SEEN } }]);
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    expect(await screen.findByText("This no longer needs you.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Settle" })).toBeNull();
+  });
+
+  it("after a 409 shows why and no way to send the old one again, reads the item again, and a second try sends its new seen", async () => {
+    const newer = "2026-12-10T12:00:00.000Z 2";
+    await press(await show(false, false, () => ((seen = newer), new Response(JSON.stringify({ error: `There are new misuses of ${session}; look again.` }), { status: 409 }))));
+    const dialog = within(screen.getByRole("dialog"));
+    const before = reads();
+    await press(dialog);
+    expect(await dialog.findByText(/There are new misuses of .*; look again\./)).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: "Settle" })).toBeNull();
+    await act(async () => void fireEvent.click(dialog.getByRole("button", { name: "Close" })));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => {});
+    await press(within(screen.getByText(TITLE, { selector: "article h2" }).closest("article") as HTMLElement));
+    await press(within(screen.getByRole("dialog")));
+    expect(posts().map(({ body }) => body)).toEqual([{ session, seen: FIRST_SEEN }, { session, seen: newer }]);
+  });
+
+  it("shows no Settle over Tailscale while remote.full is off", async () => {
+    const need = await show(true, false);
+    await act(async () => {});
+    expect(need.queryByRole("button", { name: "Settle" })).toBeNull();
+  });
+});
+
 describe.each([
   ["the localhost page", false, "/api/admin/sign"],
   ["the Tailscale page", true, "/api/sign/challenge"],

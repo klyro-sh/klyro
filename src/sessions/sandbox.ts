@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
 import { codexHomeDir } from "../paths.js";
 import type { SessionRole } from "../runtimes/choices.js";
+import { CLAUDE_CODE_SESSION_ENV } from "../runtimes/credentials.js";
 import type { DenyRule, McpAddress, SandboxPolicy, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { AUTHOR_REFUSED } from "./author-commands.js";
@@ -326,6 +327,8 @@ export interface SessionSettingsInput extends BaseSettingsInput {
   readonly realPaths?: Readonly<Record<string, string>>;
   /** The credential files a variable named (src/sessions/credential-files.ts), each by its given and its real path. */
   readonly credentialFiles?: readonly string[];
+  /** The folders with other sessions' proxy tokens beside `~/.claude/session-env` (`sessionEnvFolders`, src/sessions/credential-files.ts). */
+  readonly sessionEnvFolders?: readonly string[];
 }
 
 /** What a role's sandbox opens. An author builds nothing and Klyro makes its checkouts, so it gets no folder, no host and no command outside, whatever the owner's settings add. */
@@ -361,6 +364,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...credentials.map(edit),
     ...klyroSecrets.map(read),
     ...klyroSecrets.map(edit),
+    // The files with the tokens of the sessions' egress proxies, whatever this session's role, runtime and proxy.
+    ...[CLAUDE_CODE_SESSION_ENV, ...(input.sessionEnvFolders ?? []).map(absolute)].map((folder) => read(`${folder}/**`)),
     ...PROTECTED_WRITES.map(edit),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => edit(`${d}/overlaps.json`)),
@@ -379,6 +384,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/memory/**`)),
     // What a Linear brief review receipt says is taken as the owner's own edit; only `klyro brief` writes one.
     ...states.map((d) => edit(`${d}/cache/linear-reviews/**`)),
+    // The certificates that sessions trust are written only by the egress proxy. A worker's tools must read them.
+    ...states.map((d) => edit(`${d}/egress-ca/**`)),
     // Codex reads its settings, hooks and rules here outside any sandbox, so what a session wrote would run in the next one.
     ...states.map((d) => edit(`${codexHomeDir(d)}/**`)),
     // The generated plugin copies (src/roles.ts) hold the hooks every later session runs.

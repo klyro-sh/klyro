@@ -1,4 +1,5 @@
 import { type Decision, isTriageQuestion } from "../decisions/model.js";
+import { LATER_HOSTS, type MisuseEntry, misusePairs, misusePairText, misuseSeen, RECORD_UNREADABLE } from "../egress/misuse.js";
 import type { Notice } from "../identity/notices.js";
 import { isAnyClerkMergeQuestion } from "../pipeline/merge-hold.js";
 import { MAIN_FAILURE, mainFailureKey } from "../pipeline/main-failure.js";
@@ -10,7 +11,8 @@ import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
 import { triageStuckKey } from "../triage-trouble.js";
-import { type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from "./shared.js";
+import { duration, type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from "./shared.js";
+import type { OwnerAction } from "./shared-actions.js";
 
 /**
  * What each "Needs you" item is called: its id, label and title, and the track,
@@ -114,6 +116,19 @@ export class NeedNames {
   trust(row: SessionRow): NeedAbout {
     const { whose, fields } = this.session(row);
     return { id: `trust:${row.name}`, label: "Folder trust", title: `Trust the folder of ${whose}?`, ...fields, ...sinceField(row.activity?.since) };
+  }
+
+  /** The misused secrets of one session. `track` is the registered one of the entry, `row` the session while it is listed. */
+  misuse({ session, first }: MisuseEntry, track: string | undefined, row: SessionRow | undefined): NeedAbout {
+    const listed = row === undefined ? undefined : this.session(row);
+    return {
+      id: `misuse:${session}`,
+      label: "Secret misuse",
+      title: `Did ${listed?.whose ?? shown(session)} misuse a secret?`,
+      ...(track !== undefined ? this.track(track).field : {}),
+      ...(row?.role === "worker" && listed?.fields.ticket !== undefined ? { ticket: listed.fields.ticket } : {}),
+      ...sinceField(first),
+    };
   }
 
   /** clerk.json that cannot be read. */
@@ -223,6 +238,38 @@ export function releaseNeed({ repo, commit, since, text }: DueRelease): NeedDraf
     actions: [{ id: "release-not-now", label: "Not now", commit }],
     related: [],
   };
+}
+
+/** Pairs with another place than `host` and `plain` an item names at most; the rest are counted. */
+const OTHER_PAIRS_SHOWN = 5;
+
+/**
+ * What the item about a session's misused secrets says. A worker chose the
+ * counts, the places and, under a `*.` host, the hosts, so every pair with a
+ * serious place is named: none can hide behind harmless ones. It does not say
+ * that no value was sent, which the proxy cannot know.
+ */
+export function misuseText(entry: MisuseEntry, now: number): string {
+  const pairs = misusePairs(entry);
+  const others = pairs.filter(({ place }) => place !== "host" && place !== "plain");
+  const named = [...pairs.filter(({ place }) => place === "host"), ...pairs.filter(({ place }) => place === "plain"), ...others.slice(0, OTHER_PAIRS_SHOWN)];
+  const more = others.length - OTHER_PAIRS_SHOWN;
+  const count = pairs.reduce((sum, pair) => sum + pair.count, 0);
+  const stopped = count === 1 ? "1 request" : `${count} requests, the last one`;
+  return [
+    `Klyro's egress proxy stopped ${stopped} ${duration(now - Date.parse(entry.last))} ago, for a secret's placeholder where it may not stand: ${named.map(misusePairText).join("; ")}${more > 0 ? `; and ${more} more` : ""}.`,
+    ...(named.some((pair) => pair.count > 1) ? [LATER_HOSTS] : []),
+  ].join(" ");
+}
+
+/** The button that settles what the item shows. */
+export function settleMisuseAction(entry: MisuseEntry): OwnerAction {
+  return { id: "settle-misuse", label: "Settle", session: entry.session, seen: misuseSeen(entry) };
+}
+
+/** The item for a record of misused secrets that cannot be read. */
+export function misuseRecordNeed(): NeedDraft {
+  return { kind: "health", id: "misuse:record", label: "Klyro", title: "Klyro cannot read the record of misused secrets", text: RECORD_UNREADABLE, related: [] };
 }
 
 /** The items with `~2`, `~3` and so on after an id an earlier item has, in the order they were made. Such an id can pass to the next item when an earlier one goes away. */

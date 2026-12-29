@@ -88,6 +88,12 @@ describe("the text", () => {
     expect(profile()).toEqual(made);
   });
 
+  it("denies the folders with the sessions' proxy tokens, and leaves the certificates to be read", () => {
+    const made = profile({ policy: policy({ sessionEnvFolders: ["/srv/claude/session-env"] }) }).text;
+    for (const folder of [`${HOME}/.claude/session-env`, "/srv/claude/session-env"]) expect(decided(filesOf(made), `${folder}/s/hook.sh`), folder).toBe("deny");
+    expect(decided(filesOf(made), `${STATE}/egress-ca/s/ca.pem`)).toBe("read");
+  });
+
   it("goes by a new name in each call without one", () => {
     const make = () => sessionProfile(renderCodexSessionSettings(policy()), PLACE, { realpath: disk() });
     const [a, b] = [make(), make()];

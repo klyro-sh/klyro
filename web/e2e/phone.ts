@@ -9,7 +9,7 @@
 
 import type { BrowserContext, Locator, Page, Request, Route } from "playwright-core";
 import type { ActionRequest } from "../../src/web/shared-actions.ts";
-import { LONG_REF, LONG_TITLE, NEW_DEVICE, OPEN_SESSION, RELEASE_DUE, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
+import { LONG_REF, LONG_TITLE, MISUSED_SECRET, NEW_DEVICE, OPEN_SESSION, RELEASE_DUE, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
 import { dialogProblems, escapes, hiddenFieldText, lowTargets, navigationProblems, pageScroll, type Problem, smallFieldText } from "./page-checks.ts";
 import type { Theme } from "./screenshots.ts";
 import { chooseOption } from "./select.ts";
@@ -264,6 +264,11 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
     place: "/inbox",
     steps: [{ item: { name: "the item that a release is due", row: `.inbox .k-row:has-text("${RELEASE_DUE}")`, shows: [".inbox-need"] } }, { tap: "Not now" }],
     title: "Put off the release?",
+  },
+  "settle-misuse": {
+    place: "/inbox",
+    steps: [{ item: { name: "the item about a misused secret", row: `.inbox .k-row:has-text("${MISUSED_SECRET}")`, shows: [".inbox-need"] } }, { tap: "Settle" }],
+    title: "Settle the misuses of ",
   },
   "decision-withdraw": {
     place: "/inbox",

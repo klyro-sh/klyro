@@ -102,6 +102,13 @@ export const specs = {
     build: () => ({ kind: "release-not-now", commit }),
     runLabel: "Not now",
   }),
+  settleMisuse: (session: string, seen: string): ActionSpec => ({
+    title: `Settle the misuses of ${session}?`,
+    text: "The item goes away. Nothing changes for the worker, and a new misuse makes a new item. The command below, in a terminal, settles what the record holds when it runs, also what this item does not show.",
+    build: () => ({ kind: "settle-misuse", session, seen }),
+    runLabel: "Settle",
+    rereads: true,
+  }),
   priority: (issue: string, on: boolean, blockers: { readonly open: readonly string[]; readonly unread: number } = { open: [], unread: 0 }): ActionSpec => {
     const waits = blockersText(blockers.open, blockers.unread);
     return {

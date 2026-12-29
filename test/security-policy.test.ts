@@ -136,7 +136,7 @@ const stateDir = "/klyro-test/state";
 const configDir = "/klyro-test/config";
 const host = (ok: boolean) => ({ configDir, support: async () => ({ ok, detail: ok ? "ok" : "no sandbox here" }) });
 const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
-  ({ config: parseConfig(raw), stateDir, ...(sandbox !== undefined ? { sandbox } : {}) }) as unknown as SessionServiceDeps;
+  ({ config: parseConfig(raw), stateDir, home: "/klyro-test/home", ...(sandbox !== undefined ? { sandbox } : {}) }) as unknown as SessionServiceDeps;
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
@@ -171,6 +171,12 @@ const withTriageChanges = (text: string): string => text.replace(OVERLAP_RULES, 
 /** The deny rules of the holds' reasons, added since that commit after the accepted overlaps' rules, by each name of the state folder. */
 const withHolds = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + rules.replaceAll("/overlaps.json", "/holds.json"));
 
+/** The deny rule of the folder with the sessions' proxy tokens, added since that commit before the first rule for edits alone, and the certificate folder's after the receipts' rules, by each name of the state folder. */
+const withProxyRules = (text: string): string =>
+  text
+    .replace('      "Edit(~/.npmrc)",\n', (rule) => `      "Read(~/.claude/session-env/**)",\n${rule}`)
+    .replace(RECEIPT_RULES, (rules) => rules + rules.replaceAll("/cache/linear-reviews/**", "/egress-ca/**"));
+
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {
   const line = `      "${after}",\n`;
@@ -186,9 +192,9 @@ function takeOut(text: string, removed: string): string {
   return parts.join("");
 }
 
-/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the record of misuses', the drafts folder's, the triage's pull requests' and the holds' rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the record of misuses', the drafts folder's, the triage's pull requests', the holds' and the egress proxy's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withDeniedMcp(withHolds(withTriageChanges(withDrafts(withMisuse(withCodexHome(withReceipts(fixture)))))));
+  let text = withDeniedMcp(withProxyRules(withHolds(withTriageChanges(withDrafts(withMisuse(withCodexHome(withReceipts(fixture))))))));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) {
     for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
@@ -264,17 +270,16 @@ describe("Claude Code's rendered settings", () => {
     matchesBaseCommit("extras", await sessionSettingsJson(deps(config, host(true)), "w", "worker"));
   });
 
-  it("send the sandbox's network to the port the policy names, and keep other sessions' environment files unread", () => {
+  it("send the sandbox's network to the port the policy names, and change nothing else", () => {
     const sandbox = { writable: [], allowedHosts: ["example.com"], outsideCommands: [], failIfUnavailable: true };
     const rules = [{ kind: "read", path: "~/.ssh" }] as const;
     const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], rules, sandbox } as const;
     const plain = renderClaudeSettings(policy);
     expect(plain).toMatchObject({ permissions: { deny: ["Read(~/.ssh)"] }, sandbox: { network: { allowedDomains: ["example.com"], strictAllowlist: true } } });
-    expect(JSON.stringify(plain)).not.toMatch(/ProxyPort|session-env/);
+    expect(JSON.stringify(plain)).not.toContain("ProxyPort");
     const sent = renderClaudeSettings({ ...policy, sandbox: { ...sandbox, egressPort: 26_123 } }) as typeof plain & { permissions: object; sandbox: object };
     expect(sent).toEqual({
       ...plain,
-      permissions: { ...(plain.permissions as object), deny: ["Read(~/.ssh)", "Read(~/.claude/session-env/**)"] },
       sandbox: { ...(plain.sandbox as object), network: { allowedDomains: ["example.com"], strictAllowlist: true, httpProxyPort: 26_123, socksProxyPort: 26_123 } },
     });
   });

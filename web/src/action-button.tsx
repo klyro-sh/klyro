@@ -42,6 +42,8 @@ export function ActionButton({ action, primary = false }: { action: OwnerAction;
         return action.notice !== undefined ? specs.settleNotice(action.notice) : undefined;
       case "release-not-now":
         return action.commit !== undefined ? specs.releaseNotNow(action.commit) : undefined;
+      case "settle-misuse":
+        return action.session !== undefined && action.seen !== undefined ? specs.settleMisuse(action.session, action.seen) : undefined;
     }
   };
   const spec = specOf();

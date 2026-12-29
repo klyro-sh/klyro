@@ -3,7 +3,7 @@ import { createServer as createHttpServer } from "node:http";
 import { type AddressInfo, connect, createServer, type NetConnectOpts, type Server, Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Address } from "../src/egress/addresses.js";
+import { type Address, SESSION_PORTS } from "../src/egress/addresses.js";
 import { type EgressProxy, type EgressProxyOptions, type EgressRefusal, startEgressProxy } from "../src/egress/proxy.js";
 
 // These bind a local port, which a worker's sandbox refuses (test/local-port-suites.json).
@@ -45,13 +45,13 @@ async function start(hosts: string[], options: Partial<EgressProxyOptions> = {})
   return proxy;
 }
 
-async function listen(server: Server): Promise<number> {
+async function listen(server: Server, port = 0): Promise<number> {
   const sockets = new Set<Socket>();
   server.on("connection", (socket: Socket) => {
     sockets.add(socket);
     socket.on("error", () => {});
   });
-  server.listen(0, "127.0.0.1");
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
   cleanups.push(() => {
     for (const socket of sockets) socket.destroy();
@@ -270,6 +270,40 @@ describe("a refused request gets 403 and dials nothing", () => {
     expect(status(await send(proxy, plain("http://allowed.test:3001/")))).toBe(403);
     expect(status(await send(proxy, connectTo("allowed.test:3001")))).toBe(403);
     expect(net.dialed).toEqual([]);
+  });
+});
+
+describe("a session's port on this machine", () => {
+  /** Listens on a port of the range, the last one that nothing holds. The listen is the check, so nothing can take the port in between. */
+  async function listenInRange(server: Server): Promise<number> {
+    for (let port: number = SESSION_PORTS.last; port >= SESSION_PORTS.first; port--) {
+      try {
+        return await listen(server, port);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+      }
+    }
+    throw new Error("no port of the range is free");
+  }
+
+  it("is reached by no request, though the list names the machine, while another port is", async () => {
+    let inside = 0;
+    const port = await listenInRange(createServer(() => inside++));
+    const target = await web();
+    const refusals: EgressRefusal[] = [];
+    const proxy = await start(["localhost", "127.0.0.1"], { onRefusal: (refusal) => refusals.push(refusal) });
+    for (const host of ["localhost", "127.0.0.1"]) {
+      expect(status(await send(proxy, connectTo(`${host}:${port}`))), host).toBe(403);
+      expect(status(await send(proxy, plain(`http://${host}:${port}/`))), host).toBe(403);
+      expect(status(await send(proxy, plain(`http://${host}:${target.port}/`))), host).toBe(200);
+      const client = await tunnel(proxy, `${host}:${target.port}`);
+      client.socket.write("GET / HTTP/1.0\r\n\r\n");
+      await client.until("hello");
+    }
+    expect(refusals).toEqual(["localhost", "localhost", "127.0.0.1", "127.0.0.1"].map((host) => ({ host, port, reason: "address" })));
+    expect(net.dialed).not.toContain(port);
+    expect(inside).toBe(0);
+    expect(target.requests).toHaveLength(4);
   });
 });
 

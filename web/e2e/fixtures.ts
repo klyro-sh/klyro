@@ -30,7 +30,7 @@ import type {
 } from "../../src/web/shared.ts";
 import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
-import type { ChallengeAnswer, EntryRow, EnvironmentsView } from "../../src/web/shared-environments.ts";
+import type { ChallengeAnswer, CommandRow, EntryRow, EnvironmentsView } from "../../src/web/shared-environments.ts";
 import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -1110,6 +1110,16 @@ const environmentEntry = {
   counts: true,
 } satisfies EntryRow;
 
+/** A command whose program and arguments wrap, with a place. */
+const environmentCommand = {
+  command: "send-mail",
+  program: `/opt/${"tools-".repeat(12)}/bin/send-mail`,
+  args: ["--subject", "The nightly  report, with\u00a0hidden characters", `--profile=${"p".repeat(90)}`, { prefix: "--ticket=", kind: "number" }],
+  variables: [{ variable: "MAIL_API_KEY", secret: "mail" }],
+  at: DAY_BEFORE,
+  counts: true,
+} satisfies CommandRow;
+
 const environments = {
   version: "0".repeat(64),
   passkey: "registered",
@@ -1120,8 +1130,10 @@ const environments = {
         environmentEntry,
         { secret: LONG_SECRET, hosts: ["*.maps.example.com"], wildcard: true, header: `X-${"K".repeat(38)}`, prefix: "", variable: `${LONG_SECRET.toUpperCase()}_API_KEY`, at: DAY_BEFORE, why: "its signature is not of the Mac's passkey that is registered now, so sign it again" },
       ],
-      // The page shows no broker command yet: klyro-sh/klyro#1057.
-      commands: [{ command: "send-mail", program: "/usr/local/bin/send-mail", args: ["--to", { prefix: "id=", kind: "number" }], variables: [{ variable: "MAIL_API_KEY", secret: "mail" }], at: DAY_BEFORE, counts: true }],
+      commands: [
+        environmentCommand,
+        { command: "warehouse-report", program: "/opt/homebrew/bin/psql", args: [], variables: [{ variable: "PGPASSWORD", secret: LONG_SECRET }], at: DAY_BEFORE, why: "its signature is not of the Mac's passkey that is registered now, so sign it again" },
+      ],
     },
     { name: LONG_ENVIRONMENT, secrets: [], commands: [] },
   ],
@@ -1157,6 +1169,24 @@ export const ENVIRONMENTS_FIXTURES: Readonly<Record<string, unknown>> = {
       at: CLOCK,
     },
     before: environmentEntry,
+  } satisfies ChallengeAnswer & { options: unknown },
+};
+
+/** The same page with an answer about a broker command: an edit that changes each field. */
+export const ENVIRONMENTS_COMMAND_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...ENVIRONMENTS_FIXTURES,
+  "POST /api/environments/challenge": {
+    options: { challenge: "AAAA" },
+    content: {
+      kind: "command",
+      environment: "prod",
+      command: "send-mail",
+      program: `/opt/${"n".repeat(120)}/send-mail`,
+      args: [{ prefix: `--${"q".repeat(80)}=`, kind: "word" }, "--subject", "x".repeat(200)],
+      variables: [{ variable: `${"V".repeat(60)}_KEY`, secret: LONG_SECRET }],
+      at: CLOCK,
+    },
+    before: environmentCommand,
   } satisfies ChallengeAnswer & { options: unknown },
 };
 
@@ -1394,6 +1424,8 @@ const unsignedOpen = {
 export const NEW_DEVICE = "Did you sign in on a new browser?";
 /** The item that a release is due, which offers "Not now". */
 export const RELEASE_DUE = "Time to cut a release?";
+/** The item about a misused secret, which offers "Settle". Its session's name is as long as a real one, and stands in the dialog's title. */
+export const MISUSED_SECRET = "Did klyro-worker-klyro-sh-klyro-1118-f90d88 misuse a secret?";
 const phoneNow = {
   ...now,
   needsYou: [
@@ -1418,6 +1450,17 @@ const phoneNow = {
       since: AT,
       link: "/system?tab=updates",
       actions: [{ id: "release-not-now", label: "Not now", commit: "0a1b2c3".padEnd(40, "0") }],
+      related: [],
+    },
+    {
+      id: "misuse:klyro-worker-klyro-sh-klyro-1118-f90d88",
+      kind: "session",
+      label: "Secret misuse",
+      title: MISUSED_SECRET,
+      text: "Klyro's egress proxy stopped 3 requests, the last one 5 min ago, for a secret's placeholder where it may not stand: openai for a host that is not the secret's, or after the owner removed the secret, 3 times, first to the host a-long-name-a-worker-chose.under-a-wildcard.example.com. Later requests may have gone to other hosts.",
+      since: AT,
+      command: "klyro secret misuse",
+      actions: [{ id: "settle-misuse", label: "Settle", session: "klyro-worker-klyro-sh-klyro-1118-f90d88", seen: `${AT} 1` }],
       related: [],
     },
   ],

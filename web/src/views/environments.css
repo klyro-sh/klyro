@@ -1,4 +1,4 @@
-/* The Environments page: each environment with its secrets, the bindings, the forms and the dialogs. Classes start environments-. */
+/* The Environments page: each environment with its secrets and broker commands, the bindings, the forms and the dialogs. Classes start environments-. */
 .environments-intro { max-width: 66ch; }
 
 .environments-said { max-width: var(--row-width); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-6); overflow-wrap: anywhere; }
@@ -15,9 +15,20 @@
 .environments-list, .environments-hosts { list-style: none; margin: 0; padding: 0; }
 .environments-row { max-width: var(--row-width); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-8); padding: var(--space-5) 0; border-top: 1px solid var(--line); }
 .environments-body { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); overflow-wrap: anywhere; }
-.environments-body > :is(h3, p) { max-width: 72ch; margin: 0; }
+.environments-body > :is(h3, h4, p, .k-facts) { max-width: 72ch; margin: 0; }
+.environments-body > h4 { font-size: var(--text-md); font-weight: var(--weight-strong); }
 .environments-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 0 var(--space-6); }
 .environments-was { display: block; }
+.environments-commands { max-width: var(--row-width); }
+
+/* A text of a broker command: every space in it stays, and an escape stands out from the same characters typed. */
+.environments-exact { white-space: pre-wrap; overflow-wrap: anywhere; }
+.environments-exact > mark { background: var(--accent-soft); color: var(--text); }
+.environments-args { margin: 0; padding: 0 0 0 var(--space-8); }
+
+.environments-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.environments-rows > p { margin: 0; }
+.environments-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
 
 @media (max-width: 720px) {
   .environments-row { grid-template-columns: minmax(0, 1fr); }

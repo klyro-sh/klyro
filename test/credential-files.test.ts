@@ -4,12 +4,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { parseTicketRef } from "../src/refs.js";
+import { RUNTIME_ENV_CREDENTIALS } from "../src/runtimes/credentials.js";
+import { resolveRuntime } from "../src/runtimes/index.js";
+import { refuseOrNoteCodexOwnSignIn } from "../src/runtimes/codex/own-sign-in.js";
 import { codexHomeProblem } from "../src/runtimes/codex/sandbox.js";
 import { credentialFilesFile } from "../src/paths.js";
-import { credentialFiles, namedFolderProblem, recordCredentialFiles, unrecordedCredentialFiles } from "../src/sessions/credential-files.js";
+import { credentialFiles, namedFolderProblem, recordCredentialFiles, sessionEnvFolders, unrecordedCredentialFiles } from "../src/sessions/credential-files.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
-import { type SessionServiceDeps, SessionService, sessionSettingsJson } from "../src/sessions/service.js";
+import { type SessionServiceDeps, sessionSecurityPolicy, SessionService, sessionSettingsJson } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
@@ -73,6 +76,67 @@ describe("the record of credential files", () => {
   });
 });
 
+describe("the folders with the sessions' proxy tokens", () => {
+  const HOME = "/klyro-test/home";
+
+  it("are the one in each recorded Claude Code config folder, by both names, and none for Codex's", async () => {
+    await recordCredentialFiles(stateDir, { CLAUDE_CONFIG_DIR: link, CODEX_HOME: "/klyro-test/codex" });
+    expect(sessionEnvFolders(stateDir, HOME)).toEqual([join(link, "session-env"), join(real, "session-env")]);
+    expect(credentialFiles(stateDir)).toEqual(expect.arrayContaining([join(real, ".credentials.json"), "/klyro-test/codex/auth.json"]));
+  });
+
+  it("are not looked for beside what the credentials file links to", async () => {
+    const elsewhere = join(stateDir, "..", "elsewhere");
+    await mkdir(elsewhere);
+    await writeFile(join(elsewhere, ".credentials.json"), "{}");
+    await symlink(join(elsewhere, ".credentials.json"), join(real, ".credentials.json"));
+    await recordCredentialFiles(stateDir, { CLAUDE_CONFIG_DIR: real });
+    expect(credentialFiles(stateDir)).toContain(join(elsewhere, ".credentials.json"));
+    expect(sessionEnvFolders(stateDir, HOME)).toEqual([join(real, "session-env")]);
+  });
+
+  it("are told from other runtimes' by the name of the credentials file, which no other runtime has", () => {
+    expect(RUNTIME_ENV_CREDENTIALS.filter(({ file }) => file === ".credentials.json").map(({ variable }) => variable)).toEqual(["CLAUDE_CONFIG_DIR"]);
+  });
+
+  it("have the real path of ~/.claude when that is another one", async () => {
+    const home = join(stateDir, "..", "home");
+    await mkdir(home);
+    expect(sessionEnvFolders(stateDir, home)).toEqual([]);
+    await symlink(real, join(home, ".claude"), "dir");
+    expect(sessionEnvFolders(stateDir, home)).toEqual([join(real, "session-env")]);
+    // The variable may name the same folder.
+    expect(sessionEnvFolders(stateDir, home, { CLAUDE_CONFIG_DIR: join(home, ".claude") })).toEqual([join(real, "session-env")]);
+  });
+
+  it.each(["claude", "/klyro-test/*"])("have none for a CLAUDE_CONFIG_DIR no deny rule can name: %s", async (folder) => {
+    await recordCredentialFiles(stateDir, { CLAUDE_CONFIG_DIR: folder });
+    expect(sessionEnvFolders(stateDir, HOME, { CLAUDE_CONFIG_DIR: folder })).toEqual([]);
+  });
+});
+
+describe("Codex's own checks", () => {
+  it("do not ask for a folder of Claude Code's that is not recorded", () => {
+    const codex = { CODEX_HOME: "/klyro-test/codex" };
+    const claude = { CLAUDE_CONFIG_DIR: "/klyro-test/claude" };
+    expect(unrecordedCredentialFiles(stateDir, claude)).toEqual(["/klyro-test/claude/.credentials.json"]);
+    expect(unrecordedCredentialFiles(stateDir, claude, "CODEX_HOME")).toEqual([]);
+    expect(unrecordedCredentialFiles(stateDir, { ...codex, ...claude }, "CODEX_HOME")).toEqual(["/klyro-test/codex/auth.json"]);
+  });
+
+  it("answer the same with CLAUDE_CONFIG_DIR set, before and after CODEX_HOME is recorded", async () => {
+    const codex = { CODEX_HOME: "/klyro-test/codex" };
+    const both = { ...codex, CLAUDE_CONFIG_DIR: "/klyro-test/claude" };
+    const unknown = refuseOrNoteCodexOwnSignIn(codex, stateDir);
+    expect(unknown).toContain("does not know that folder yet");
+    expect(refuseOrNoteCodexOwnSignIn(both, stateDir)).toBe(unknown);
+    await recordCredentialFiles(stateDir, codex);
+    const known = refuseOrNoteCodexOwnSignIn(codex, stateDir);
+    expect(known).not.toContain("does not know that folder yet");
+    expect(refuseOrNoteCodexOwnSignIn(both, stateDir)).toBe(known);
+  });
+});
+
 describe("a session", () => {
   const deps = (env: Record<string, string>, config: unknown = {}): SessionServiceDeps => {
     const sessions = new Map<string, TmuxSession>();
@@ -91,6 +155,7 @@ describe("a session", () => {
       stateDir,
       clock: new FakeClock(),
       env,
+      home: "/klyro-test/home",
       sandbox: { configDir: "/klyro-test/config", support: async () => ({ ok: true, detail: "ok" }) },
     };
   };
@@ -106,6 +171,54 @@ describe("a session", () => {
     expect({ ...named, permissions: { ...(named.permissions as object), deny: denied(named).filter((rule) => !rules().includes(rule)) } }).toEqual(before);
     await recordCredentialFiles(stateDir, { CODEX_HOME: link });
     expect(await sessionSettingsJson(deps({}), "s", role)).toEqual(named);
+  });
+
+  it.each(["manager", "worker", "triage", "track-author"] as const)("is denied Claude Code's session-env, once, and edits of the certificates, as a %s", async (role) => {
+    const once = (settings: Record<string, unknown>, rule: string) => denied(settings).filter((other) => other === rule).length;
+    const stateLink = join(stateDir, "..", "state-link");
+    await mkdir(stateDir, { recursive: true });
+    await symlink(stateDir, stateLink, "dir");
+    await recordCredentialFiles(stateDir, { CLAUDE_CONFIG_DIR: link });
+    for (const egressProxy of [false, true]) {
+      const settings = await sessionSettingsJson({ ...deps({}, { sessions: { network: { egressProxy } } }), stateDir: stateLink }, "s", role);
+      for (const rule of ["Read(~/.claude/session-env/**)", `Read(/${link}/session-env/**)`, `Read(/${real}/session-env/**)`, `Edit(/${stateLink}/egress-ca/**)`, `Edit(/${stateDir}/egress-ca/**)`]) {
+        expect(once(settings, rule), rule).toBe(1);
+      }
+      expect(denied(settings).filter((rule) => rule.startsWith("Read(") && rule.includes("egress-ca"))).toEqual([]);
+    }
+  });
+
+  it("is denied session-env once without a sandbox and with a proxy port, and has no rules with the deny rules off", async () => {
+    const RULE = "Read(~/.claude/session-env/**)";
+    const guardOnly = { ...deps({}, { sessions: { sandbox: { whenUnavailable: "guard-only" } } }), sandbox: { configDir: "/klyro-test/config", support: async () => ({ ok: false, detail: "none" }) } };
+    const open = await sessionSettingsJson(guardOnly, "s", "worker");
+    expect(open).not.toHaveProperty("sandbox");
+    expect(denied(open).filter((rule) => rule === RULE)).toHaveLength(1);
+    const claude = resolveRuntime(parseConfig({}), "claude-code");
+    const policy = await sessionSecurityPolicy(deps({}), "worker", claude);
+    const ported = claude.security.render({ ...policy, sandbox: { ...policy.sandbox!, egressPort: 26_123 } });
+    expect(denied(ported).filter((rule) => rule === RULE)).toHaveLength(1);
+    expect(await sessionSettingsJson(deps({}, { sessions: { sandbox: { enabled: false } } }), "s", "worker")).not.toHaveProperty("permissions");
+  });
+
+  it("is denied session-env by the real path of a ~/.claude that is a link", async () => {
+    const home = join(stateDir, "..", "home");
+    await mkdir(home);
+    await symlink(real, join(home, ".claude"), "dir");
+    const settings = await sessionSettingsJson({ ...deps({}), home }, "s", "manager");
+    expect(denied(settings).filter((rule) => rule.includes("session-env"))).toEqual(["Read(~/.claude/session-env/**)", `Read(/${real}/session-env/**)`]);
+  });
+
+  it("knows the config folder CLAUDE_CONFIG_DIR named at an earlier start, without the variable", async () => {
+    await new SessionService(deps({ CLAUDE_CONFIG_DIR: "/klyro-test/x" })).startWorker(parseTicketRef("o/r#2"));
+    expect(credentialFiles(stateDir)).toEqual(["/klyro-test/x/.credentials.json"]);
+    const { record } = await new SessionService(deps({})).startWorker(parseTicketRef("o/r#3"));
+    const later = denied(JSON.parse(await readFile(settingsFile(stateDir, record.name), "utf8")) as Record<string, unknown>);
+    expect(later.filter((rule) => rule.includes("/klyro-test/x/"))).toEqual([
+      "Read(//klyro-test/x/.credentials.json)",
+      "Edit(//klyro-test/x/.credentials.json)",
+      "Read(//klyro-test/x/session-env/**)",
+    ]);
   });
 
   it("records the file when it starts, with the deny rules on or off", async () => {
