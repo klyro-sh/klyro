@@ -119,7 +119,6 @@ const MAY_MERGE: readonly string[] = [
   "web/src/views/authorize.css",
   "web/src/views/design-components.tsx",
   "web/src/views/design.css",
-  "web/src/views/environments.css",
   "web/src/views/health-groups.ts",
   "web/src/views/health.css",
   "web/src/views/health/",
@@ -341,6 +340,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/web/shared-environments.ts",
       "web/src/views/Environments.tsx",
       "web/src/views/environments/**",
+      "web/src/views/environments.css",
       "src/dist-files.ts",
       "test/always-ask.test.ts",
     ]);
