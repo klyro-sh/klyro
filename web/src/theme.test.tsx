@@ -89,7 +89,8 @@ describe("the Theme setting", () => {
     expect(row.querySelector("label")?.className).toContain("k-sr-only");
     // No key of the config: no address, no More, no Link.
     expect(row.hasAttribute("data-setting")).toBe(false);
-    expect(row.querySelector("details, a, button")).toBeNull();
+    expect(row.querySelector("details, a")).toBeNull();
+    expect([...row.querySelectorAll("button")]).toEqual([theme()]);
   });
 
   it("the header has no theme control", () => {

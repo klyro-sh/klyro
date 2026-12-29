@@ -2,7 +2,8 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { safeText } from "../../../src/text";
 import { Button } from "./button";
 import { classes } from "./classes";
-import { type FieldContext, labelClass, Select, type SelectOption, TextField } from "./fields";
+import { type FieldContext, labelClass, TextField } from "./fields";
+import { Select, type SelectOption } from "./select";
 
 /** `labelHidden` and `describedBy` are about the group; the add field keeps its label. */
 export interface ListFieldProps extends FieldContext {
