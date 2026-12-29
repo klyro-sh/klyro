@@ -334,6 +334,8 @@ describe("the files that always ask in a pull request of the triage", () => {
       "web/src/visible-text.ts",
       "src/sessions/author-commands.ts",
       "src/release-reminder.ts",
+      "src/commands/push.ts",
+      "src/push/credentials.ts",
       "test/always-ask.test.ts",
     ]);
     const files = await tracked();
