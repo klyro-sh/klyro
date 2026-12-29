@@ -30,6 +30,7 @@ import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { buildSecurityPolicy, ownMcpAddresses, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
+import { CERTIFICATE_VARIABLES } from "../src/runtimes/claude-code/shell.js";
 import { type BindingRow, type CommandFields, DEFAULT_HEADER, DEFAULT_PREFIX, type SecretFields } from "../src/web/shared-environments.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -705,6 +706,10 @@ describe("the rules", () => {
     const starts = "KLYRO_ GIT_ GH_ GITHUB_ LINEAR_ CLAUDE_ ANTHROPIC_ CODEX_ LD_ DYLD_ NODE_ NPM_ PYTHON RUBY PERL JAVA_ BASH_ ZSH_ XDG_ SSH_ SSL_ CURL_ SOPS_ DOCKER_ CLOUDSDK_ CARGO_ RUSTC_ PIP_ UV_ YARN_ PNPM_ NIX_".split(" ");
     for (const variable of [...names, ...starts.map((start) => `${start}X`), "NODE_OPTIONS", "PYTHONPATH", "openai", "1A", "_A", "A-B", "A\n", "", "A".repeat(65)]) expect(problem({ variable }), variable).toBeDefined();
     for (const variable of ["OPENAI_API_KEY", "A", "PATHS", "MY_PATH", "A".repeat(64)]) expect(problem({ variable }), variable).toBeUndefined();
+  });
+
+  it.each(CERTIFICATE_VARIABLES)("on %s, which makes a session's tools trust its certificate", (variable) => {
+    expect(problem({ variable })).toBeDefined();
   });
 });
 

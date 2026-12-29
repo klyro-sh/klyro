@@ -33,9 +33,10 @@ const PROXY_VARIABLES = [
  * The names a program may read the file of the authorities it trusts from.
  * Node adds that file to its own list, but reads none of the system's by
  * itself, and the variable may have named a company's authority, so it gets
- * the whole bundle like the others.
+ * the whole bundle like the others. No secret may have one of these names
+ * (`src/environments/model.ts`): its placeholder would take the place of the path.
  */
-const CERTIFICATE_VARIABLES = [
+export const CERTIFICATE_VARIABLES: readonly string[] = [
   "NODE_EXTRA_CA_CERTS",
   "SSL_CERT_FILE",
   "REQUESTS_CA_BUNDLE",
