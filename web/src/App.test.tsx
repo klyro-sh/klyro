@@ -79,10 +79,13 @@ describe("app", () => {
     expect(viewFor("/system?finding=N-1&tab=improve")).toBe("/system?tab=improve");
   });
 
-  it("lists Memory after Shipped on the localhost page, and only there", async () => {
+  it("shows /runtime-sign-in only with a runtime, and only on the localhost page", () => {
     expect(viewFor("/runtime-sign-in?runtime=codex")).toBe("/runtime-sign-in");
     for (const none of ["/runtime-sign-in", "/runtime-sign-in?runtime=", "/runtime-sign-in?sessions=1"]) expect(viewFor(none), none).toBe("/inbox");
     for (const path of ["/runtime-sign-in?runtime=codex", "/runtime-sign-in"]) expect([viewFor(path, true, true), viewFor(path, true, false)], path).toEqual(["/inbox", "/inbox"]);
+  });
+
+  it("lists Memory after Shipped on the localhost page, and only there", async () => {
     expect(viewFor("/memory")).toBe("/memory");
     expect(viewFor("/memory", true, false)).toBe("/inbox");
     at("/memory");
