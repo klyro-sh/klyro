@@ -42,14 +42,10 @@ describe("what History marks as loosening", () => {
     expect(loosens({ setting: `gates.${name}`, before: [], after: ["a"] })).toBe(true);
   });
 
-  // The setting starts on the value that checks less, so that updating Klyro changes nothing for an install (klyro-sh/klyro#865).
-  const STARTS_LOOSE: readonly string[] = ["updates.channel"];
-
-  it.each(valued)("names a value of %s that the config takes and that is not its default, but for one that starts loose: %j", (key, to) => {
+  it.each(valued)("names a value of %s that the config takes and that is not its default: %j", (key, to) => {
     expect(read(configSchema.parse(setting(key, to)), key)).toEqual(to);
     expect(read(DEFAULTS, key)).not.toBeUndefined();
-    if (STARTS_LOOSE.includes(key)) expect(read(DEFAULTS, key)).toEqual(to);
-    else expect(read(DEFAULTS, key)).not.toEqual(to);
+    expect(read(DEFAULTS, key)).not.toEqual(to);
   });
 
   it.each(listed)("has a list of the config under %s, where an entry %s loosens", (key) => {

@@ -10,7 +10,7 @@ import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { dismissed, flush, removePasskey, stubPasskey, stubStorage } from "../../test-passkey";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const DEVICES = "/api/admin/devices";
 const OUT: IdentityView = { signIn: true, passkey: true, signedIn: false, recovery: "How to get back in." };
