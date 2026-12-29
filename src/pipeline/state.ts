@@ -7,6 +7,7 @@ import { ACTIVITY_STATES } from "../sessions/activity-states.js";
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
 
 const escalationSchema = z.strictObject({
+  /** The track it is about. A failure on `main` is on none and says `triage`; `ticket` names its issue. */
   track: z.string(),
   ticket: z.string().optional(),
   session: z.string(),
