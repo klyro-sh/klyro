@@ -5,7 +5,7 @@ import { type Runner, tooMuchOutput } from "../../exec.js";
 import { resolvePaths } from "../../paths.js";
 import { withRunFolder } from "../../run-folder.js";
 import { DEFAULT_SCREEN_READER } from "../default-screen.js";
-import type { AgentRuntime, AskInput } from "../types.js";
+import type { AgentRuntime, AskInput, AskSpend } from "../types.js";
 import { LOCAL_PI_CREDENTIAL_PATHS } from "./credentials.js";
 import { LOCAL_PI_INSTALL_HINTS, LocalPiError, localProbe, localReadiness, READINESS_TIMEOUT_MS, versionHint } from "./readiness.js";
 import { type LocalReply, readReply } from "./reply.js";
@@ -96,7 +96,7 @@ function unsupported(): never {
 
 export interface LocalPiRuntime extends AgentRuntime {
   readonly kind: "local-pi";
-  ask(run: Runner, input: AskInput): Promise<LocalReply | { readonly ok: false; readonly error: string }>;
+  ask(run: Runner, input: AskInput): Promise<(LocalReply & { readonly spent: AskSpend }) | { readonly ok: false; readonly error: string }>;
 }
 
 /** The `local-pi` runtime under `id`: a one-shot ask and its probe. Every session member refuses. */
@@ -121,7 +121,9 @@ export function localPiRuntime(id: string, { local }: { readonly local: LocalPiS
     probe: (run) => localProbe(run, local, deps.request ?? fetch),
     async ask(run, input) {
       try {
-        return await askLocal(run, local, input, deps);
+        const answer = await askLocal(run, local, input, deps);
+        const { usage } = answer;
+        return { ...answer, spent: { newInput: usage.input + usage.cacheWrite, cachedInput: usage.cacheRead, output: usage.output } };
       } catch (error) {
         return { ok: false, error: `Local Pi (${id}): ${error instanceof LocalPiError ? error.message : "the request could not be started"}` };
       }

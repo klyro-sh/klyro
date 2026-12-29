@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 
 /** Who a short-lived folder is for; its name starts with this. */
-export type RunFolderName = "pi" | "draft-check" | "release" | "verify" | "codex-ask" | "codex-probe" | "codex-local" | "codex-check" | "codex-session" | "opencode";
+export type RunFolderName = "pi" | "claude-ask" | "draft-check" | "release" | "verify" | "codex-ask" | "codex-probe" | "codex-local" | "codex-check" | "codex-session" | "opencode";
 
 /** The folder could not be made, so `use` never ran. */
 export class RunFolderError extends Error {

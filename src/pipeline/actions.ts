@@ -118,11 +118,16 @@ async function registeredTrack(deps: ContextDeps, issue: TicketRef): Promise<Tic
  * would follow the PR on that track, so the ticket keeps its status, with a note. A ticket that cannot be read is started as it is, with a note. A
  * ready ticket that cannot be moved starts no worker: the runner may have
  * claimed it just then, and the clerk follows no PR of a ticket left `ready`.
+ *
+ * With `managerTrack`, the track of the manager that runs the command, it
+ * starts only a ticket read as that track's own, on that track, and refuses
+ * any other before it changes anything: a worker's track will decide which
+ * secrets it can use (SPEC.md "Secrets"). The owner's starts leave it out.
  */
 export async function startWorkerByHand(
   deps: ContextDeps,
   ref: TicketRef,
-  options: { prompt?: string; track?: TicketRef } = {},
+  options: { prompt?: string; track?: TicketRef; managerTrack?: TicketRef } = {},
 ): Promise<{ view: SessionView; track?: TicketRef; claimed: boolean; notes: string[] }> {
   const name = formatTicketRef(ref);
   const tracks = await createTrackService(deps);
@@ -140,7 +145,15 @@ export async function startWorkerByHand(
     }
     track ??= own;
   } catch (error) {
+    if (options.managerTrack !== undefined) throw new Refusal(`${name} could not be read (${(error as Error).message}), so its track is not known; no worker was started`);
     notes.push(`${name} could not be read (${(error as Error).message}); its status is left as it is`);
+  }
+  if (options.managerTrack !== undefined) {
+    const mine = formatTicketRef(options.managerTrack);
+    if (own === undefined || !sameTicket(own, options.managerTrack)) throw new Refusal(`${name} is not on your track ${mine}; no worker was started`);
+    if (options.track !== undefined && !sameTicket(options.track, options.managerTrack)) {
+      throw new Refusal(`${formatTicketRef(options.track)} is not your track ${mine}; no worker was started`);
+    }
   }
   if (track === undefined) notes.push(`no track: \`klyro worker ask\` in this worker reaches no manager; name one with --track <track>`);
   if (ready && (own === undefined || track === undefined || !sameTicket(own, track))) {

@@ -1,3 +1,4 @@
+import { resolvePaths } from "../../paths.js";
 import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCatalog } from "../types.js";
 import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS, claudeProbe } from "./probe.js";
 import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs, claudeRunHelper } from "./argv.js";
@@ -50,8 +51,14 @@ export const CLAUDE_CODE_CAPABILITIES: ReadonlySet<(typeof RUNTIME_CAPABILITIES)
   RUNTIME_CAPABILITIES.filter((capability) => capability !== "helper-confinement"),
 );
 
+/** What a runtime takes from its caller. */
+export interface ClaudeCodeDeps {
+  /** Where an ask's folder is made: the caller's state folder, else this process's, never one the environment of the ask names. */
+  readonly stateDir?: string | undefined;
+}
+
 /** The `claude-code` runtime under `id`, with its resolved settings. */
-export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): ClaudeCodeRuntime {
+export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings, { stateDir }: ClaudeCodeDeps = {}): ClaudeCodeRuntime {
   const { command, permissionMode } = settings;
   return {
     id,
@@ -66,7 +73,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     promptArgs: claudePromptArgs,
     parseLaunchArgs: claudeParseLaunchArgs,
     resumeArgs: claudeResumeArgs,
-    ask: (run, input) => claudeAsk(command, run, input),
+    ask: (run, input) => claudeAsk(command, run, input, stateDir ?? resolvePaths().stateDir),
     runHelper: claudeRunHelper,
     launchOptions: () => ({ permissionMode }),
     // Hook events (klyro-sh/klyro#258), in src/runtimes/claude-code/hooks.ts.

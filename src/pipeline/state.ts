@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { RESULT_ACCEPTED_KEY, SKIPPABLE_GATES } from "../gates.js";
 import { ACTIVITY_STATES } from "../sessions/activity-states.js";
+import { MISUSE_TOLD_KEY } from "./secret-misuse.js";
 
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
 
@@ -326,6 +327,8 @@ export class ClerkStateStore {
     for (const [key, at] of Object.entries(state.sent)) {
       // Kept for good: it is what stops Klyro from accepting the same result again after a reopen.
       if (key.startsWith(RESULT_ACCEPTED_KEY)) continue;
+      // `misuseEvents` removes these with their entry. A save before it runs, after a month without a run, would send old events again.
+      if (key.startsWith(MISUSE_TOLD_KEY)) continue;
       if (now - at > SENT_RETENTION_MS) delete state.sent[key];
     }
     for (const map of [state.approvals, state.workerMissing]) {
