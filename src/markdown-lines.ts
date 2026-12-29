@@ -310,11 +310,12 @@ function protectedAt(text: string): boolean[] {
 /**
  * A sentence's end with the closing marks after it, one space, and what may start
  * the next one. Before a lower-case letter a sentence ends only when no quotation
- * mark is among the closing marks: in `it shows "Run it here." and a link` it goes on.
+ * mark or backtick is among the closing marks, and not after a run of dots: in
+ * `it shows "Run it here." and a link` it goes on.
  */
-const SENTENCE_END = /[.!?](?:(?:["'”’)\]}*_~])* (?=[\p{Lu}\d`"'“‘([{*_])|[)\]}*_~]* (?=\p{Ll}))/gu;
+const SENTENCE_END = /[.!?](?:["'”’)\]}*_~`])* (?=[\p{Lu}\d`"'“‘([{*_])|(?<!\.)[.!?][)\]}*_~]* (?=\p{Ll})/gu;
 /** An abbreviation whose full stop does not end a sentence. */
-const ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:e\.g|i\.e|etc|vs)\.$/iu;
+const ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:e\.g|i\.e|etc|vs|cf|approx|incl)\.$/iu;
 
 /** `parts` with each sentence of a part as a string of its own. The first part starts with `lead` characters that are no text. */
 function sentences(parts: readonly string[], lead: number): string[] {
