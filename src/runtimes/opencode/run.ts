@@ -5,7 +5,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../../clock.js";
 import { type KeyRelay, startKeyRelay } from "../../key-relay/relay.js";
-import { runSandboxedWithServer, type SandboxedRun, SERVER_RUN_FAILURES } from "../../platform/process-sandbox.js";
+import { PROGRAM_NOT_STARTED, runSandboxedWithServer, SANDBOX_NOT_FOUND, type SandboxedRun, SERVER_FAILED, SERVER_RUN_FAILURES } from "../../platform/process-sandbox.js";
 import { withRunFolder } from "../../run-folder.js";
 import { safeText } from "../../text.js";
 import type { AskResult } from "../types.js";
@@ -143,10 +143,9 @@ function resultOf(run: SandboxedRun, timeoutMs: number, tools: readonly string[]
 }
 
 function sandboxFailure({ code, stderr }: SandboxedRun): string | undefined {
-  if (code !== 126 && code !== 127) return undefined;
   const reason = Object.values(SERVER_RUN_FAILURES).find((why) => `\n${stderr}`.endsWith(`\nKlyro: ${why}\n`));
-  if (reason !== undefined) return reason;
-  return code === 127 && SANDBOX_MISSING.test(stderr) ? "the sandbox's own program was not found" : undefined;
+  if (reason !== undefined && (code === SERVER_FAILED || code === PROGRAM_NOT_STARTED)) return reason;
+  return code === SANDBOX_NOT_FOUND && SANDBOX_MISSING.test(stderr) ? "the sandbox's own program was not found" : undefined;
 }
 
 /**

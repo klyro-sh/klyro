@@ -24,7 +24,8 @@ export interface ServerTask {
 
 /** Its exit code when the server did not start, was not ready in time or ended first. */
 export const SERVER_FAILED = 126;
-const NOT_STARTED = 127;
+/** Its exit code when the program did not start. */
+export const PROGRAM_NOT_STARTED = 127;
 /** Why the run ended when the code is this program's own: `Klyro: `, one of these and a line break is the last of its standard error. */
 export const SERVER_RUN_FAILURES = {
   serverNotStarted: "the server did not start",
@@ -105,7 +106,7 @@ function runBesideServer({ server, program, readyLine, readyMs }: ServerTask): P
       if (ready || ending !== undefined) return;
       ready = true;
       clearTimeout(limit);
-      start(program, "inherit", { code: NOT_STARTED, why: SERVER_RUN_FAILURES.programNotStarted }, (code) => ({ code }));
+      start(program, "inherit", { code: PROGRAM_NOT_STARTED, why: SERVER_RUN_FAILURES.programNotStarted }, (code) => ({ code }));
     };
     const started = start(
       server,

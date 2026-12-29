@@ -12,7 +12,8 @@ import { run, runWithServer } from "./sandbox-run.js";
 
 export type { SandboxDeps, SandboxedCall, SandboxedRun, SandboxedServer, SandboxListener, SandboxPolicy } from "./sandbox-policy.js";
 export { listenForCheck, sandboxHolds } from "./sandbox-holds.js";
-export { SERVER_RUN_FAILURES } from "./sandbox-server.js";
+export { NOT_FOUND as SANDBOX_NOT_FOUND } from "./sandbox-run.js";
+export { PROGRAM_NOT_STARTED, SERVER_FAILED, SERVER_RUN_FAILURES } from "./sandbox-server.js";
 
 /**
  * Runs one program in the sandbox. Throws, and starts nothing, when the
