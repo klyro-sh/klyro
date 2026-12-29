@@ -3855,7 +3855,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
       A run of two or more backticks is text.
       Nothing in a command or inline code is formatted further.
     - **Links** lead to GitHub only: a ref `owner/repo#n`, and an address `https://github.com/<owner>/<repo>/` of an issue, a pull request or its files, a commit, an Actions run or its job, a release's tag, a file or a folder, with a fragment or without.
-      An address with a query, a `\`, or a path the browser would change (`..`, `%2e%2e`) is text, and so is every other page of GitHub (a sign-in or approval page, a form filled in already, a download) and of any other site.
+      An address with a query, a `` \ ``, or a path the browser would change (`..`, `%2e%2e`) is text, and so is every other page of GitHub (a sign-in or approval page, a form filled in already, a download) and of any other site.
       The ref or address must stand alone between spaces, brackets, quotes and the closing marks of a sentence.
       A link's text is exactly what was written, and it opens in a new tab.
     - A press on Copy or a link answers nothing and sends nothing to Klyro.
