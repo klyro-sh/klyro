@@ -2684,7 +2684,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and the variables that make its tools trust the certificate authority |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
-| klyro-sh/klyro#1057 | [Broker commands](#broker-commands): the form and the list on the Environments page |
+| klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands): the run |
 | klyro-sh/klyro#973 | [Redaction and leak detection](#redaction-and-leak-detection), built: the scan of a pull request |
 | klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection), built: what Klyro sends to GitHub and Linear |
@@ -2771,7 +2771,7 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
 An environment is a named set of secrets, with the [broker commands](#broker-commands) that use them.
 The file, its rules, the check of its signatures and the commands that need no signature are built (`src/environments/`).
 So are the routes that ask for a signature and store what was signed (`GET /environments` and those under it, see "[API](#api)").
-The Environments page of the web app uses them for all but a broker command (see "[Web UI](#web-ui)").
+The Environments page of the web app uses them (see "[Web UI](#web-ui)").
 No worker gets anything from an environment yet.
 
 Each secret in an environment names:
@@ -3189,7 +3189,8 @@ It is a command the owner approved, named exactly with its fixed arguments, whic
 It follows "Credentials as processes" ("[Session sandbox](#session-sandbox)").
 
 The entry is built: what the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it (`src/environments/`).
-The run is not: nothing runs a broker command until klyro-sh/klyro#329, and no page asks for the signature until klyro-sh/klyro#1057.
+The run is not: nothing runs a broker command until klyro-sh/klyro#329.
+The Environments page shows the commands and asks for their signature (see "[Web UI](#web-ui)").
 
 A broker command in an environment has a name, as a secret has, and:
 
@@ -4154,17 +4155,23 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
   Each environment is a section with what is bound to it and its secrets: the name, the hosts, how the value is sent with dots in its place, the variable and the day it was signed.
   An entry or a binding that does not count shows the server's reason and Sign again.
   A secret with no stored value shows the `klyro secret set` command.
+  An environment with broker commands lists them after its secrets: the program, the arguments as a numbered list, each variable with its secret, and the day it was signed, and says that nothing runs one yet.
+  Each text of a command shows as it is, in quotes when it holds more than plain characters and with each unseen character but the space as a marked escape; what the worker gives for a place stands in words outside it.
   Bindings lists every track, by its short name, and every repo that has a binding, with its environment or "none on purpose".
   The page has no field for a secret's value and never shows one.
   With no passkey, or one that cannot be read, it says so and what needs a signature is off.
-  - **Signed changes:** a secret's entry (Add a secret, Edit, Sign again), a binding (Bind, Sign again), and the removal of a track's binding while any repo has one.
-    Each asks `POST /environments/challenge` with the `version` its form was filled from, then shows every field of the `content` it answers, with what stands now beside each field that changes and the added and removed hosts marked.
+  - **Signed changes:** a secret's entry (Add a secret, Edit, Sign again), a broker command (Add a broker command, Edit, Sign again), a binding (Bind, Sign again), and the removal of a track's binding while any repo has one.
+    Each asks `POST /environments/challenge` with the `version` its form was filled from, then shows every field of the `content` it answers, with what stands now beside each field that changes and the added and removed hosts, and variables with their secrets, marked.
+    When a command's arguments change in anything, their order included, the whole old list stands under the new one.
+    The dialog of a command says that the program runs outside the sandbox with the secrets, and, when it has a place, that the worker chooses what goes there.
+    An answer about another command or environment than was asked for is refused.
     Only Sign with passkey in that dialog opens the prompt, and what is posted to `POST /environments/sign` is that content as it came.
     A refusal shows in the form, the dialog or the status line.
-    After a 409 of the challenge or a refused signature, Look again reads the environments and asks for a new challenge, and says when the entry or the binding was removed, added or changed meanwhile; it never signs by itself.
+    After a 409 of the challenge or a refused signature, Look again reads the environments and asks for a new challenge, and says when the entry, the command or the binding was removed, added or changed meanwhile; it never signs by itself.
     For a removal it closes the dialog, since the removal may no longer need a signature.
-  - **Unsigned changes:** a new environment, the removal of a secret, an environment or any other binding, and No environment for a track.
+  - **Unsigned changes:** a new environment, the removal of a secret, a broker command, an environment or any other binding, and No environment for a track.
     Each asks once in a dialog that says what workers lose and shows the `klyro env` command, then sends `POST /environments/change`.
+    The dialog for a secret names the broker commands of the environment that use it.
   - **No clear answer:** after a server error or a lost connection the dialog says that it is not clear whether the change was made, offers only Close, and the page reads again.
 - **More** (`/more`, on the localhost page and over Tailscale with `remote.full` on or off; in the phone's bar, not in the sidebar): a row to each of Shipped, Memory, Environments (on the localhost page only), System and Settings, the away mode line with its button, and a dark theme switch for this browser only, sent to no server.
   Shipped's row says how many tickets merged in the last 7 days, and System's how many checks failed; it shares the navigation's read of `GET /health`.
@@ -4780,7 +4787,7 @@ One route table lists every route with its method, path, zod body and answer sch
     It answers 403 for a wrong, missing, used or expired signature and for environments that changed since, and nothing `content` says is looked at before the signature.
   - `POST /environments/change` takes a `change` that needs no signature: `create`, `remove-secret`, `remove-command`, `remove-environment`, `bind-none` or `unbind`.
     Unbinding a track while a repo has an environment answers 409.
-    The answer to `remove-secret` does not name the broker commands that still use the secret, as the terminal command does: a page finds them in each command's `variables`, which `GET /environments` and this answer hold, and klyro-sh/klyro#1057 shows them.
+    The answer to `remove-secret` does not name the broker commands that still use the secret, as the terminal command does: a page finds them in each command's `variables`, which `GET /environments` and this answer hold, and the Environments page names them before it asks.
   - Both writes answer what `GET /environments` does.
     With no passkey on the Mac, or one that cannot be read, the two signing routes answer 409; an environments file that cannot be read answers 409 on all four.
     A refusal (400 to 499) means that nothing was written; an error after the write answers 500.

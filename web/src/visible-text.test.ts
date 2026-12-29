@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { shownName } from "./client-name";
-import { visibleReason, visibleText } from "./visible-text";
+import { visibleLine, visibleParts, visibleReason, visibleText } from "./visible-text";
 
 describe("visibleText", () => {
   it.each([
@@ -31,5 +31,20 @@ describe("visibleText", () => {
   it("leaves shownName as it was: a line feed is escaped there, and a lone surrogate is not", () => {
     expect(shownName("a\nb")).toBe("a\\u000ab");
     expect(shownName("a\ud800b")).toBe("a\ud800b");
+  });
+});
+
+describe("visibleParts", () => {
+  it("gives each unseen character as a piece of its own, a line feed and a lone surrogate too, and leaves spaces", () => {
+    expect(visibleParts("a  b\u00a0\n\ud800c")).toEqual([
+      { text: "a  b", escaped: false },
+      { text: "\\u00a0", escaped: true },
+      { text: "\\u000a", escaped: true },
+      { text: "\\ud800", escaped: true },
+      { text: "c", escaped: false },
+    ]);
+    expect(visibleParts("")).toEqual([]);
+    expect(visibleParts("\\u202e 😀")).toEqual([{ text: "\\u202e 😀", escaped: false }]);
+    expect(visibleLine("a\u202e\nb")).toBe("a\\u202e\\u000ab");
   });
 });
