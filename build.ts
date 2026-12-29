@@ -725,8 +725,9 @@ async function failedFileLines(repo: string, token: string | undefined, jobs: Re
     return jobs.map(() => []);
   };
   if (token === undefined || token === "") return none("GH_TOKEN is not set");
-  const known = await GitTasks.lsFileNames((s) => s.paths("test", "web/src").quiet()).catch(() => undefined);
-  if (known === undefined) return none("git ls-files failed");
+  const listed = await GitTasks.lsFileNames((s) => s.paths("test", "web/src").quiet()).catch(() => undefined);
+  if (listed === undefined) return none("git ls-files failed");
+  const known = new Set(listed);
   return Promise.all(
     jobs.map(async ({ id, name }) => {
       try {

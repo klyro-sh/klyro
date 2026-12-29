@@ -5,7 +5,7 @@ const ESC = "\u001b";
 const TIME = "2026-12-29T09:25:18.7984540Z ";
 const PAGE = "web/src/views/settings/x.test.tsx";
 const LONG = `test/${"a".repeat(188)}.test.ts`;
-const KNOWN = [PAGE, "web/src/theme.test.ts", "test/a.test.ts", "test/deep/b.test.ts"];
+const KNOWN = new Set([PAGE, "web/src/theme.test.ts", "test/a.test.ts", "test/deep/b.test.ts"]);
 
 describe("failedTestFiles", () => {
   it("finds the file in a line as CI's log holds it, with its time and colour codes", () => {
@@ -56,12 +56,12 @@ describe("failedTestFiles", () => {
     ["another ending", "test/helper.ts"],
     ["the ending .tsx under test/", "test/a.test.tsx"],
   ])("gives nothing for a tracked path with %s", (_, path) => {
-    expect(failedTestFiles(` FAIL  ${path} > x`, [path])).toEqual([]);
+    expect(failedTestFiles(` FAIL  ${path} > x`, new Set([path]))).toEqual([]);
   });
 
   it("takes a tracked path of 200 characters", () => {
     expect(LONG).toHaveLength(201);
     const path = LONG.replace("aa", "a");
-    expect(failedTestFiles(` FAIL  ${path} > x`, [path])).toEqual([path]);
+    expect(failedTestFiles(` FAIL  ${path} > x`, new Set([path]))).toEqual([path]);
   });
 });

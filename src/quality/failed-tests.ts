@@ -33,13 +33,12 @@ export function isTestFilePath(path: string): boolean {
 }
 
 /** The test files that `log` says failed, sorted, each once. `known` holds the files of the repository: a path outside it is left out. */
-export function failedTestFiles(log: string, known: readonly string[]): string[] {
-  const files = new Set(known.filter(isTestFilePath));
+export function failedTestFiles(log: string, known: ReadonlySet<string>): string[] {
   const failed = new Set<string>();
   for (const line of log.split("\n")) {
     if (!line.includes("FAIL")) continue;
     const path = FAILED.exec(line.replace(COLOUR, "").replace(TIME, ""))?.[1];
-    if (path !== undefined && files.has(path)) failed.add(path);
+    if (path !== undefined && known.has(path) && isTestFilePath(path)) failed.add(path);
   }
   return [...failed].sort();
 }
