@@ -127,6 +127,7 @@ flowchart LR
   - `access.ts`: `RepoAccess` (clone, the checkout behind `klyro brief checkout`, git credentials and URLs, push and read access, CLI sign-in, origin's repo, change links, sandbox hosts), keyed by provider.
   - `codehost.ts`: the interface, its types (`LinkedPull`, `CommitStatus`, `ReviewSnapshot` and the rest) and the ids it lets through (`SAFE_ID`).
     Its `reviewThreads`, `replyToThreadOnce` and `resolveThreadOnce` are behind `klyro change threads`, `reply` and `resolve`, its `openChanges` behind `klyro change repo`, its `changeVerdicts` behind `klyro change reviews`, and its `changeComments` behind `klyro change comments`.
+  - `download.ts`: the rules of a download the host answers with a redirect (no token to the second host, `https` only, the limits), for `src/github/actions.ts` and for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `registry.ts`: the registry keyed by provider id (`codeHostFor` picks the host of a ref, `codeHostForRepo` the one the config gives a repo, `repoAccessFor` the `RepoAccess` of a ref).
   - `sign-in-row.ts`: the type and words of the answer about the sign-in, which the browser can load.
   - `verdicts.ts`: the one rule for which reviews count and approve a head, which the GitHub code host, the clerk and `klyro change reviews` share.

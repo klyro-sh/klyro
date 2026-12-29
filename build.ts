@@ -683,42 +683,33 @@ const JOB_LOG_LIMITS = { bytes: 50 * 1024 * 1024, ms: 60_000 };
 /**
  * Reads a job's log and gives `take` its whole lines, piece by piece, so that
  * the logs of several jobs are not all in memory whole. GitHub answers with a
- * redirect to another host, which `fetch` does not follow by itself: the second
- * request goes without the token, as src/github/actions.ts does it. `gh api`
- * refuses a text with colour codes, and `gh run view` has no log of a run that
- * goes on.
+ * redirect to another host: src/codehost/download.ts holds the rules for it,
+ * such as that the second request goes without the token. `gh api` refuses a
+ * text with colour codes, and `gh run view` has no log of a run that goes on.
  */
 async function readJobLog(repo: string, id: number, token: string, take: (lines: string) => void): Promise<void> {
+  const { downloadFrom, redirectAddress } = (await import("./src/codehost/download" + ".ts")) as typeof import("./src/codehost/download.js");
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), JOB_LOG_LIMITS.ms);
-  const unfollowed = { redirect: "manual" as const, signal: limit.signal };
   try {
     const answer = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
-      ...unfollowed,
+      redirect: "manual",
+      signal: limit.signal,
       headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}` },
     });
     await answer.body?.cancel();
-    const address = new URL(answer.headers.get("location") ?? "");
-    if (answer.status < 300 || answer.status > 399 || address.protocol !== "https:") throw new Error("no address of the log");
-    const download = await fetch(address, unfollowed);
-    if (download.status !== 200 || download.body === null) {
-      await download.body?.cancel();
-      throw new Error("no log at the address");
-    }
+    const address = redirectAddress("GitHub's API", answer.status, answer.headers.get("location"));
     const decoder = new TextDecoder();
     let rest = "";
-    let bytes = 0;
-    for await (const chunk of download.body) {
-      bytes += chunk.byteLength;
-      if (bytes > JOB_LOG_LIMITS.bytes) throw new Error("the log is too large");
-      const text = decoder.decode(chunk, { stream: true });
+    await downloadFrom(fetch, address, { maxBytes: JOB_LOG_LIMITS.bytes, signal: limit.signal }, (piece) => {
+      const text = decoder.decode(piece, { stream: true });
       const end = text.lastIndexOf("\n") + 1;
       if (end > 0) {
         take(rest + text.slice(0, end));
         rest = "";
       }
       rest += text.slice(end);
-    }
+    });
     take(rest + decoder.decode());
   } finally {
     clearTimeout(timer);
