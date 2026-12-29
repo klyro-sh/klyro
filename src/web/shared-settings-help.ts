@@ -820,7 +820,7 @@ const CONFIG_HELP: SettingsHelp = {
       { value: "gitleaks", text: "Finds secrets in the change." },
       { value: "osv-scanner", text: "Finds known vulnerabilities in dependencies." },
       { value: "semgrep", text: "Finds unsafe code patterns." },
-      { value: "cve-lite", text: "Finds known vulnerabilities in JavaScript and Python dependencies, with the command that fixes each. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli." },
+      { value: "cve-lite", text: "Finds known vulnerabilities in JavaScript and Python dependencies, with a fix command where it changes the found package itself. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli." },
     ],
     risk: "high",
     confirm: { text: "This changes which scanners must run before a PR can pass the security check. Change the list?" },

@@ -306,7 +306,7 @@ describe("checking what is typed", () => {
 
   it("offers the scanners not yet in the list, each with what it finds", async () => {
     await open();
-    expect(optionsOf(addField(SCANNERS)).map((o) => o.label)).toEqual(["Choose…", "osv-scanner: Finds known vulnerabilities in dependencies.", "semgrep: Finds unsafe code patterns.", "cve-lite: Finds known vulnerabilities in JavaScript and Python dependencies, with the command that fixes each. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli."]);
+    expect(optionsOf(addField(SCANNERS)).map((o) => o.label)).toEqual(["Choose…", "osv-scanner: Finds known vulnerabilities in dependencies.", "semgrep: Finds unsafe code patterns.", "cve-lite: Finds known vulnerabilities in JavaScript and Python dependencies, with a fix command where it changes the found package itself. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli."]);
     expect(rowOf(SCANNERS).querySelector("input")).toBeNull();
     add(SCANNERS, "semgrep");
     expect(barCommand()).toBe(`klyro config set ${SCANNERS} '["gitleaks","semgrep"]'`);

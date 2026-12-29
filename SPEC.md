@@ -1762,7 +1762,7 @@ The clerk does nothing with the two results yet.
     Neither a later commit nor a rewritten branch takes the value back.
     Klyro cannot tell whether the old value was revoked.
 - **CVE Lite.**
-  `cve-lite` (OWASP's CVE Lite CLI, `cve-lite-cli`) adds npm's own advisories, CVEs that OSV does not list yet, and the command that fixes a finding.
+  `cve-lite` (OWASP's CVE Lite CLI, `cve-lite-cli`) adds npm's own advisories, CVEs that OSV does not list yet, and a fix command where it changes the found package itself.
   It is optional: `qualityGate.requiredScanners` does not hold it by default.
   It scans each changed `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `poetry.lock`, `Pipfile.lock` and `requirements.txt`, one after another, at most 20 of them and 10 minutes for all together.
   Klyro takes version 1.51.0 or newer.
@@ -1774,10 +1774,11 @@ The clerk does nothing with the two results yet.
   One lockfile that fails makes the whole tool an error.
   All severities are recorded, and a package known to be malicious (a `MAL-` id) is critical whatever its label.
   - *One vulnerability, one finding.*
-    Where osv-scanner reports the same lockfile, package and version with an id or alias in common, only osv-scanner's finding stays, with its rule, the higher severity of the two, and the fix command in its message.
+    Where osv-scanner reports the same lockfile, package and version with an id or alias in common, only osv-scanner's finding stays, with its rule, the higher severity of the two, and the fix command, where there is one, in its message.
     The detail of `cve-lite` says how many were left out.
     Klyro prints a fix command only when it is made of the npm, pnpm, yarn or bun commands that add or update dependencies, in the forms the tool writes, with names and versions from the registry: nothing a shell can read as something else, no command that runs a package, no address, git source or file as a package, and no npm alias, which reads as one package and installs another.
-    It shows one only when it changes the finding's own package and no other: the tool can also name a parent that brings the package in, and whoever wrote the lockfile chose that name.
+    It shows one only when it changes the finding's own package, by its registry name, and no other: the tool can also name a parent that brings the package in, and whoever wrote the lockfile chose that name.
+    It shows none without a version, such as `npm update a`: that takes what the lockfile calls `a`, which can be an alias of another package.
     So a finding in a package that only another one brings in mostly has no fix command.
     It leaves out one of more than 200 characters, because a cut one can name another package.
     A finding of which the tool could load only the id gets none, since nothing says that the package's fix command covers it.
