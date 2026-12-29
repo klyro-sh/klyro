@@ -55,9 +55,9 @@ const lockHash = () => createHash("sha512").update(readFileSync(at("package-lock
 const integrityOf = (file: string) => `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
 const urlOf = (name: string) => `${REGISTRY}${name}/-/${name.replace(/^@.*\//, "")}-1.0.0.tgz`;
 
-/** Packs `files` as npm does, with whatever `extra` adds to the package folder. */
-function pack(files: Files, extra: (dir: string) => void = () => undefined): string {
-  const dir = mkdtempSync(join(work, "pack-"));
+/** Packs `files` as npm does, with whatever `extra` adds to the package folder, in a new folder of `base`. */
+function pack(files: Files, extra: (dir: string) => void = () => undefined, base = work): string {
+  const dir = mkdtempSync(join(base, "pack-"));
   for (const [path, content] of Object.entries(files)) put(join(dir, "package", path), content);
   extra(join(dir, "package"));
   const file = join(dir, "packed.tgz");
@@ -561,25 +561,21 @@ describe("klyro verify: release", () => {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const keyFile = (name: string) => join(shared, name);
   const listing = (name: string) => `${name} namespaces="git" ${readFileSync(`${keyFile(name)}.pub`, "utf8").split(" ").slice(0, 2).join(" ")}\n`;
-  const sign = (tag: string, target: string, key = "alice") =>
-    git(remote, "-c", "gpg.format=ssh", "-c", `user.signingkey=${keyFile(key)}`, "tag", "-f", "-s", "-m", "release", tag, target);
-  const stamp = (commit: string, dirty = false) => put(at("dist/build.json"), JSON.stringify({ commit, dirty }));
+  const sign = (tag: string, target: string, key = "alice", to = remote) =>
+    git(to, "-c", "gpg.format=ssh", "-c", `user.signingkey=${keyFile(key)}`, "tag", "-f", "-s", "-m", "release", tag, target);
+  const stamp = (commit: string, dirty = false, clone = root) => put(join(clone, "dist/build.json"), JSON.stringify({ commit, dirty }));
   /** Commits what is in the clone and pushes it to the remote's main; the commit. */
-  const commitAll = (message: string): string => {
-    git(root, "add", "-A");
-    git(root, "commit", "--quiet", "--allow-empty", "-m", message);
-    git(root, "push", "--quiet", "origin", "HEAD:main");
-    return git(root, "rev-parse", "HEAD");
+  const commitAll = (message: string, clone = root): string => {
+    git(clone, "add", "-A");
+    git(clone, "commit", "--quiet", "--allow-empty", "-m", message);
+    git(clone, "push", "--quiet", "origin", "HEAD:main");
+    return git(clone, "rev-parse", "HEAD");
   };
   const packageJson = (version: string) => `${JSON.stringify({ name: "clone", version })}\n`;
 
-  // Builds the fixture through the file's own helpers, so it points their variables (`work`, `root`, `lock`, `served`) at
-  // `shared` for that time. Vitest runs it before the file's beforeEach, which sets them anew for every test, and the
-  // beforeEach below runs after that one and copies the fixture into the test's own `root`. The file's afterEach removes
-  // only the test's `work`, and the afterAll below removes `shared`.
   beforeAll(() => {
     shared = realpathSync(mkdtempSync(join(tmpdir(), "verify-release-")));
-    [work, root, remote, lock, served] = [shared, join(shared, "clone"), join(shared, "remote"), {}, new Map()];
+    const [clone, origin] = [join(shared, "clone"), join(shared, "remote")];
     // On a Mac, git on PATH is a launcher that is slow with a HOME it does not know; git's own folder holds the program.
     const programs = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
     env = {
@@ -590,21 +586,26 @@ describe("klyro verify: release", () => {
       ...Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => [[`GIT_${who}_NAME`, "t"], [`GIT_${who}_EMAIL`, "t@example.com"]])),
     };
     for (const name of ["alice", "bob"]) execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", keyFile(name)]);
-    install("node_modules/a", A_FILES);
-    put(at("package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "clone" }, ...lock } }));
-    put(at("package.json"), packageJson("0.2.0"));
-    put(at(".gitignore"), "node_modules/\ndist/\n");
-    put(at(".github/allowed_signers"), listing("alice"));
-    for (let i = 0; i < 7; i++) put(at(`src/f${i}.js`), `${i}\n`);
-    symlinkSync("src/f0.js", at("link.js"));
-    execFileSync("git", ["init", "--quiet", "--bare", "--template=", "--initial-branch=main", remote], { env });
-    execFileSync("git", ["init", "--quiet", "--template=", "--initial-branch=main", root], { env });
-    git(root, "remote", "add", "origin", remote);
-    const commit = commitAll("release");
-    stamp(commit);
-    sign("v0.2.0", commit);
+    const tarball = pack(A_FILES, undefined, shared);
+    const entries = { "node_modules/a": { version: "1.0.0", resolved: urlOf("a"), integrity: integrityOf(tarball) } };
+    const files: Files = {
+      ...Object.fromEntries(Object.entries(A_FILES).map(([path, content]) => [`node_modules/a/${path}`, content])),
+      ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`src/f${i}.js`, `${i}\n`])),
+      "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "clone" }, ...entries } }),
+      "package.json": packageJson("0.2.0"),
+      ".gitignore": "node_modules/\ndist/\n",
+      ".github/allowed_signers": listing("alice"),
+    };
+    for (const [path, content] of Object.entries(files)) put(join(clone, path), content);
+    symlinkSync("src/f0.js", join(clone, "link.js"));
+    execFileSync("git", ["init", "--quiet", "--bare", "--template=", "--initial-branch=main", origin], { env });
+    execFileSync("git", ["init", "--quiet", "--template=", "--initial-branch=main", clone], { env });
+    git(clone, "remote", "add", "origin", origin);
+    const commit = commitAll("release", clone);
+    stamp(commit, false, clone);
+    sign("v0.2.0", commit, "alice", origin);
     const fingerprint = execFileSync("ssh-keygen", ["-lf", `${keyFile("alice")}.pub`], { encoding: "utf8" }).split(" ")[1] ?? "";
-    fixture = { lock, served, commit, fingerprint };
+    fixture = { lock: entries, served: new Map([[urlOf("a"), tarball]]), commit, fingerprint };
   });
 
   afterAll(() => rmSync(shared, { recursive: true, force: true }));
@@ -615,8 +616,8 @@ describe("klyro verify: release", () => {
     cpSync(join(shared, "clone"), root, { recursive: true, verbatimSymlinks: true });
     cpSync(join(shared, "remote"), remote, { recursive: true });
     git(root, "remote", "set-url", "origin", remote);
-    lock = fixture.lock;
-    served = fixture.served;
+    lock = { ...fixture.lock };
+    served = new Map(fixture.served);
     putChannel("release");
   });
 
