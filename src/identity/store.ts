@@ -9,6 +9,8 @@ import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, rea
 import { type DeviceKey, DeviceKeyStore } from "./device-keys.js";
 import { NoticeStore } from "./notices.js";
 import { type OAuthClient, OAuthClientStore } from "./oauth.js";
+import { PushPhoneStore } from "../push/phones.js";
+import { toStandardError } from "../stderr.js";
 import { IdentityRemovalError, messagesOf, type Removed } from "./removal.js";
 
 export { IdentityStoreError };
@@ -32,6 +34,11 @@ export { IdentityStoreError };
  * a registration at the same time, which asks for its client under the keys'
  * lock, leaves no key that counts. Only a reset leaves the keys: they stay to
  * check older signatures, and sign nothing without their client.
+ *
+ * `phones` holds where the app's phones take pushes, in a file and under a lock
+ * of its own too (src/push/phones.ts). Its reader alone decides which count, so
+ * dropping one after a removal here only tidies up, and a failure of that is
+ * told in the log and changes nothing the removal reports.
  *
  * `notices` says which devices and clients the owner knows of, in a third file
  * with its own lock (notices.ts). Nothing here changes it: ids are random and
@@ -98,6 +105,8 @@ const sessionsFile = z.strictObject({ version: z.literal(1), sessions: z.array(s
 export interface IdentityStoreHooks {
   /** Tests: runs in `check` after its read and before it takes the lock to write `lastSeenAt`. */
   readonly beforeTouch?: () => Promise<void>;
+  /** Where a phone that could not be dropped after a removal is told of; absent, standard error. */
+  readonly report?: ((line: string) => void) | undefined;
 }
 
 /** What `addDevice` takes: `publicKey` is the passkey's COSE key, base64url, as `passkey.json` stores it. */
@@ -115,6 +124,8 @@ export class IdentityStore {
   readonly clients: OAuthClientStore;
   /** The mobile app's signing keys (`device-keys.json`). */
   readonly appKeys: DeviceKeyStore;
+  /** Where the mobile app's phones take pushes (`push-phones.json`). */
+  readonly phones: PushPhoneStore;
   /** The devices and approved clients the owner has not confirmed yet (`notices.json`). */
   readonly notices: NoticeStore;
 
@@ -127,6 +138,7 @@ export class IdentityStore {
     this.sessionsFile = join(stateDir, "identity", "sessions.json");
     this.clients = new OAuthClientStore(join(stateDir, "identity", "oauth.json"), clock);
     this.appKeys = new DeviceKeyStore(join(stateDir, "identity", "device-keys.json"), clock);
+    this.phones = new PushPhoneStore(join(stateDir, "identity", "push-phones.json"), clock, this.clients);
     this.notices = new NoticeStore(join(stateDir, "identity", "notices.json"), clock, { devices: () => this.devices(), clients: () => this.clients.list() });
   }
 
@@ -165,7 +177,9 @@ export class IdentityStore {
   async removeForCredential(credentialId: string): Promise<Removed> {
     const devices = await settled(() => this.dropDevices(() => credentialId));
     const clients = await settled(() => this.clients.removeForCredential(credentialId));
-    return finished(devices, clients, "error" in clients ? NO_KEYS : await settled(() => this.keysOf(clients.value)));
+    const keys = "error" in clients ? NO_KEYS : await settled(() => this.keysOf(clients.value));
+    await this.endPhones(() => this.phones.tidy());
+    return finished(devices, clients, keys);
   }
 
   /**
@@ -177,14 +191,26 @@ export class IdentityStore {
   async removeClient(id: string): Promise<Removed | { readonly matches: number }> {
     const client = await this.clients.remove(id);
     if ("matches" in client) return client;
-    return finished(NOTHING, { value: [client] }, await settled(() => this.keysOf([client])));
+    const keys = await settled(() => this.keysOf([client]));
+    await this.endPhones(() => this.phones.tidy());
+    return finished(NOTHING, { value: [client] }, keys);
   }
 
   /** Removes a signing key the owner named, after its client. A client that cannot be removed does not keep the key. */
   async removeAppKey(key: DeviceKey): Promise<Removed> {
     const clients = await settled(() => this.clients.removeExactly(key.client));
     const keys = await settled(async () => [(await this.appKeys.remove(key.id)) ?? key]);
+    await this.endPhones(() => this.phones.tidy());
     return finished(NOTHING, clients, keys);
+  }
+
+  /** Drops phones after the steps of a removal. It never throws: none of them counts any more, whatever the file still holds. */
+  private async endPhones(drop: () => Promise<void>): Promise<void> {
+    try {
+      await drop();
+    } catch (error) {
+      (this.hooks.report ?? toStandardError)(`the app's phones for push notifications could not be changed after a removal; none whose app lost its access gets a push: ${(error as Error).message}`);
+    }
   }
 
   /** Removes the signing keys of clients that just went. With none it still reads the file, so that a damaged one is told of. */
@@ -373,7 +399,7 @@ export class IdentityStore {
   }
 
   /**
-   * Forgets every device, session, OAuth client and signing key, after a passkey
+   * Forgets every device, session, OAuth client, signing key and phone, after a passkey
    * whose record could not be read was removed: with no credential id to match,
    * all of them go. Like `reset`, it rewrites the files without reading them, so a
    * file that does not parse cannot keep a device. A step that fails stops no
@@ -385,19 +411,24 @@ export class IdentityStore {
     });
     const clients = await settled(() => this.clients.clear());
     const keys = await settled(() => this.appKeys.clear());
+    await this.endPhones(() => this.phones.clear());
     finished(devices, "error" in clients ? clients : { value: [] }, "error" in keys ? keys : NO_KEYS);
   }
 
   /**
-   * Forgets every device, session and OAuth client, without reading the files: a
+   * Forgets every device, session, OAuth client and phone, without reading the files: a
    * torn or hand-edited store is replaced too. The signing keys' file is neither
    * read nor changed, as the passkeys' are not.
    */
   async reset(): Promise<void> {
-    await bothSides(
-      () => this.emptyDevices(),
-      () => this.clients.clear(),
-    );
+    try {
+      await bothSides(
+        () => this.emptyDevices(),
+        () => this.clients.clear(),
+      );
+    } finally {
+      await this.endPhones(() => this.phones.clear());
+    }
   }
 
   private async emptyDevices(): Promise<void> {
