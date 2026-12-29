@@ -32,7 +32,7 @@ function seamHits(path: string, text: string): string[] {
 }
 
 /** Claude Code's own session and one-shot flags, as quoted literals; only src/runtimes/claude-code/ names them. */
-const FLAG = /(["'])--(append-system-prompt|plugin-dir|permission-mode|strict-mcp-config|disable-slash-commands|no-session-persistence|setting-sources)\1/;
+const FLAG = /(["'])--(append-system-prompt|plugin-dir|permission-mode|strict-mcp-config|disable-slash-commands|no-session-persistence|setting-sources|safe-mode)\1/;
 
 /** The one flag Pi has under the same name, which src/runtimes/local-pi/ may quote too. */
 const PI_SHARED_FLAG = /(["'])--append-system-prompt\1/g;
@@ -199,7 +199,7 @@ describe("Claude Code's flags stay behind the runtime seam", () => {
   });
 
   it("fails on each flag in single or double quotes outside the runtime's folder", () => {
-    for (const flag of ["append-system-prompt", "plugin-dir", "permission-mode", "strict-mcp-config", "disable-slash-commands", "no-session-persistence", "setting-sources"]) {
+    for (const flag of ["append-system-prompt", "plugin-dir", "permission-mode", "strict-mcp-config", "disable-slash-commands", "no-session-persistence", "setting-sources", "safe-mode"]) {
       expect(flagHits("src/sessions/elsewhere.ts", `argv.indexOf("--${flag}")`), flag).toEqual(["src/sessions/elsewhere.ts:1"]);
       expect(flagHits("src/sessions/elsewhere.ts", `a\nconst f = '--${flag}';`), flag).toEqual(["src/sessions/elsewhere.ts:2"]);
     }

@@ -23,7 +23,7 @@ const OWNER = "Your repositories. Your AI providers. Your infrastructure. Your d
 const INTRO = `Klyro is ${TAGLINE.replace(/^The/, "the")} ${WHAT.replace(/^Klyro/, "It")} The AI, the tracker and the code host are pluggable providers. Today it runs Claude Code sessions and takes GitHub or Linear issues from a brief to a merged pull request.`;
 const DESCRIPTION = `${TAGLINE} ${WHAT}`;
 /** What the planned sentence names: the cases below use it as a runtime that is planned and does not ship. */
-const PLANNED_NAME = "Sessions on local models";
+const PLANNED_NAME = "Manager and triage sessions on local models";
 const PLANNED = `${PLANNED_NAME} are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.`;
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");

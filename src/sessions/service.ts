@@ -1207,7 +1207,7 @@ export class SessionService {
     return roleRefusal(role, this.runtimeOf(roleRuntime(this.deps.config, role)), this.deps.config);
   }
 
-  /** Whether the Bash sandbox can run here, or undefined when the service has no sandbox host. */
+  /** Whether the sandbox of the worker's runtime can run here, and its model server on this machine works; or undefined when the service has no sandbox host. */
   async sandboxSupport(): Promise<SandboxSupport | undefined> {
     return this.deps.sandbox?.support();
   }
@@ -1452,6 +1452,7 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
  * MCP addresses, which every session gets. A worker where the sandbox cannot
  * run is refused, unless `sessions.sandbox.whenUnavailable` is "guard-only"
  * and the runtime's deny rules hold without the sandbox (`sandboxRequired`).
+ * One whose model server on this machine failed its check is refused too.
  * A track author is refused wherever it would have no sandbox, whatever the
  * settings say.
  *
@@ -1476,6 +1477,8 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
     if (support.ok) {
       sandbox = true;
       failIfUnavailable = true;
+    } else if (support.cause === "model-server") {
+      throw new SessionError(`no worker starts on runtime ${runtime.id}: ${support.detail}`);
     } else if (author) {
       throw new SessionError(`no track-author starts without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
     } else if (runtime.security.sandboxRequired === true) {

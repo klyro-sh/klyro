@@ -9,7 +9,7 @@ import type { HookAdapter } from "../runtimes/types.js";
 import { questionReason } from "./chat-question.js";
 import { EVERY_TOOL_HOOK, NO_HOOK_KIND } from "./hook-arguments.js";
 import type { Realpath } from "./helper-guard.js";
-import { GIT_LONG_VALUE_OPTIONS, type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
+import { authorText, GIT_LONG_VALUE_OPTIONS, type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
 /** What the budget step needs, loaded only for a command with a gh read. */
 export interface BudgetGuardModule {
@@ -44,6 +44,11 @@ export interface GuardHookOptions {
 
 /** Why a call is refused when its check failed, on a kind that fails closed. Never the error's message, which can quote the call. */
 export const CHECK_FAILED_REASON = "this call could not be checked, so it is refused. If it happens again, run `klyro doctor` or tell your manager.";
+
+/** Why a call outside the sandbox is refused, for every role but a track author. */
+const OUTSIDE_SANDBOX_REASON = "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there.";
+/** The same for a track author, which has no manager to ask: it talks to the owner. */
+const AUTHOR_OUTSIDE_SANDBOX_REASON = "Klyro sessions never run a command outside the sandbox; run it inside, or tell the owner in this conversation what cannot work there.";
 
 /** Why `guard-tool` refuses a tool it does not know. */
 export const UNKNOWN_TOOL_REASON = "this tool is not part of a Klyro session, so it is refused. Work with the shell, the patch tool and the tool `run` of the server `klyro`.";
@@ -88,6 +93,7 @@ export async function runGuardHook(
     if (!closed) throw error;
     reason = CHECK_FAILED_REASON;
   }
+  if (reason !== undefined && env.KLYRO_ROLE === "track-author") reason = authorText(reason);
   return adapter.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
 }
 
@@ -129,7 +135,7 @@ async function callReason(
     // The sandbox ignores this retry already (allowUnsandboxedCommands: false); refused here too, with the reason.
     reason =
       event.outsideSandbox
-        ? "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there."
+        ? env.KLYRO_ROLE === "track-author" ? AUTHOR_OUTSIDE_SANDBOX_REASON : OUTSIDE_SANDBOX_REASON
         : await shellCallReason(command, env, context, { stateDir, configDir, now, loadBudget });
     // Last, so every other reason wins. Loaded only here: a hook of Claude Code never needs it.
     if (reason === undefined && hook === EVERY_TOOL_HOOK && env.KLYRO_ROLE === "worker" && (await import("./listed-commands.js")).isListedCommand(command)) reason = RUN_TOOL_REASON;
