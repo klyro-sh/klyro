@@ -78,9 +78,9 @@ Good to know:
 
 ## Use a model on your own machine
 
-The blind pick and the read-only helpers can use a model server on your own machine instead of your Codex provider, with no OpenAI sign-in. **Nobody has tried this with a real Codex or a real server**: it is written from Codex's source at version 0.180.0. It needs Codex CLI `0.180.0` or newer.
+The blind pick and the read-only helpers can use a model server on your own machine instead of your Codex provider, with no OpenAI sign-in. A worker can too, as a preview: see [Let a worker run on your own model](#let-a-worker-run-on-your-own-model). **Nobody has tried this with a real Codex or a real server**: it is written from Codex's source at version 0.180.0. It needs Codex CLI `0.180.0` or newer.
 
-1. Start a server that speaks the Responses API (`/v1/responses`), such as Ollama. Klyro does not check that: with a server that lacks it, `klyro doctor` is ok and each run fails.
+1. Start a server that speaks the Responses API (`/v1/responses`), such as Ollama. For the blind pick and the helpers Klyro does not check that: with a server that lacks it, `klyro doctor` is ok and each of their runs fails.
 2. Set the server's own context to at least the `contextTokens` you give below, for Ollama with `OLLAMA_CONTEXT_LENGTH`. A server may cut a longer prompt without an error, and the answer then rests on part of it. Give the blind pick at least 32,000 tokens and a helper at least 64,000.
 3. Add a runtime for it:
 
@@ -94,7 +94,7 @@ The blind pick and the read-only helpers can use a model server on your own mach
 
 A small model's review is a second opinion, not the only review. Klyro sends the prompts, with the code and briefs in them, only to the address you set. The server may still forward, redirect or log them, and Klyro cannot see that.
 
-Klyro reads the server's model list before each run, and starts no Codex when the model is not there. Each run gets an empty Codex home of its own, so your `~/.codex`, its `AGENTS.md` and its sign-in are not used, and proxy variables are dropped. No manager, worker or triage runs on such a runtime.
+Klyro reads the server's model list before each run of the blind pick or a helper, and starts no Codex when the model is not there. Each of these runs gets an empty Codex home of its own, so your `~/.codex`, its `AGENTS.md` and its sign-in are not used, and proxy variables are dropped. A worker uses the home folder of Klyro's Codex sessions instead.
 
 To go back, unbind it with `klyro config set sessions.agentRuntimes.klyro-code-reviewer null` and `klyro config set inbox.blindPickRuntime null`, then remove it with `klyro config set runtimes.desk null`. An older Klyro refuses a config that holds `localModel`: remove it before you go back to one.
 
@@ -117,7 +117,7 @@ To go back, unbind it with `klyro config set sessions.agentRuntimes.klyro-code-r
 - `sessions.sandbox.enabled` on, and a sandbox that passes doctor's check. When it fails, no worker starts, also with `sessions.sandbox.whenUnavailable` at `guard-only`.
 - The second sign-in. Klyro looks only whether its file is there, so one that has expired still counts, and Codex says so in the session. When the folder or the file is a link, doctor warns that it cannot tell: remove the link and sign in there.
 
-**What the worker reads goes to your Codex provider:** the ticket, the code of the repository, the reviews and the output of its commands. Use it only for repositories you can share with that provider.
+**What the worker reads goes to your Codex provider** (or to [your own model server](#let-a-worker-run-on-your-own-model)): the ticket, the code of the repository, the reviews and the output of its commands. Use it only for repositories you can share with that provider.
 
 **What holds it, and what nobody tried**
 
@@ -158,6 +158,46 @@ To go back, unbind it with `klyro config set sessions.agentRuntimes.klyro-code-r
 
 **To go back,** run `klyro config set sessions.worker.runtime null` and `klyro config set sessions.worker.allowPreviewRuntime false`, and set `defaultRuntime` back to `claude-code` if you changed it. New workers then run on Claude Code. One that already runs on Codex keeps running there.
 
+## Let a worker run on your own model
+
+**This is a preview that nobody has tried**, with a real Codex or a real model server. It is written from Codex's source at version 0.180.0, and it is off until you do step 5. A worker then needs no OpenAI sign-in. All of [Let a worker run on it](#let-a-worker-run-on-it) holds here too, but for the sign-in in its step 6.
+
+It needs a server that speaks the Responses API and passes Klyro's check below, and a model made for tool calls. Ollama's source passes the kind of tool Codex offers on to the model. No server and no model was tried, so this page recommends none.
+
+1. Add the runtime, with `contextTokens` at 65536 or more, and set the server's own context to the same number, for Ollama with `OLLAMA_CONTEXT_LENGTH=65536`. Klyro's rules and playbook fill a good part of it. Put your model's name in place of `my-model`:
+
+   `klyro config set runtimes.desk '{"kind":"codex","localModel":{"baseUrl":"http://127.0.0.1:11434/v1","model":"my-model","contextTokens":65536}}'`
+2. Clear the worker's own models, since the runtime runs only its configured one: `klyro config set sessions.worker.model null` and `klyro config set sessions.worker.small.model null`.
+3. Turn the sandbox on, if you turned it off: `klyro config set sessions.sandbox.enabled true`.
+4. Put the worker on it: `klyro config set sessions.worker.runtime desk`.
+5. Allow the preview: `klyro config set sessions.worker.allowPreviewRuntime true`. Read what it means in step 5 of [Let a worker run on it](#let-a-worker-run-on-it) first.
+6. Load the model in the server, then run `klyro doctor`. The checks `runtime desk` and `sandbox` must be ok, and `sandbox` must say `The model server called Klyro's tool`.
+
+**To go back,** run `klyro config set sessions.worker.runtime null` and `klyro config set sessions.worker.allowPreviewRuntime false`, and set again the models you cleared. A worker that already runs there keeps running there.
+
+**Before you try it**
+
+- The setting holds for every new worker of every track. To try one ticket, let only that one be ready, or pause the other tracks.
+- Start with a ticket whose brief names every file and edit, in a repository where a mistake costs little. A weak model fails Klyro's check, the check of the hooks or the ticket.
+- The manager and the triage cannot run on it: they have no sandbox. Keep them on Claude Code.
+- The worker's reviewers run on the same model, unless each has a runtime of its own (`sessions.agentRuntimes`). A small model that reviews its own work is no second opinion. Bind the reviewers to a stronger runtime, such as `klyro config set sessions.agentRuntimes.klyro-code-reviewer claude-code` and the same for `klyro-security-reviewer`, or read the pull request yourself.
+
+**What leaves your machine**
+
+- The worker's own model requests, with the ticket, the code and the output of its commands, go to the address you configured. The server may forward, log or redirect them. Klyro cannot see that, and Codex may follow a redirect.
+- The manager still sends the ticket and its messages to its provider, and each reviewer on another runtime the diff. The branch goes to GitHub.
+- A configuration an administrator set for Codex on this machine can outrank Klyro's settings, the server's address included.
+
+**Klyro's check of the server.** A worker reaches GitHub and its manager only through Klyro's tool, and some servers drop that kind of tool without an error. So before a worker starts or is restored, and in `klyro doctor`, Klyro asks the server for one harmless call of it. It asks at most twice, within a minute, sends nothing of your code, and runs nothing the model answers. When the model does not call the tool, no worker starts, and the `sandbox` row of doctor says why. Doctor keeps such a no for 5 minutes. One call shows little: the model may still fail to use the tool later, and the worker then goes quiet.
+
+**What you will notice**
+
+- Several workers share one server, so each gets slower. `maxWorkingSessions` limits how many run.
+- When the server stops during a turn, Codex tells Klyro nothing and the session goes quiet. After a restart of the machine a worker is restored only once the server answers.
+- After a change of `localModel` a running worker keeps its server and is not restored: start it again.
+- When the worker fails at its first turn, run `klyro config set sessions.worker.effort null`: the server or the model may refuse an effort, and Klyro's check sends none.
+- Klyro counts the tokens and shows no cost.
+
 ## When it does not work
 
 - **Not installed or signed out:** check `command` and the sign-in under the account that runs Klyro.
@@ -193,6 +233,6 @@ The sign-in there, `codex-home/auth.json`, is no copy of yours: two folders that
 
 **The try at your Keychain.** On a Mac a second part follows, also before every start of a worker. Outside the profile, Klyro asks `security` for your keychain files, opens each without reading it, and looks in it for the item `gh` keeps for github.com and the one git's `osxkeychain` helper keeps. It never asks for the password, and uses only the exit code of `security`, not what it prints about an item. When there is one, a program under a profile for your real home folder, with your real `HOME`, tries to open the keychain file that holds it, without reading it, and looks for the item again. The check passes only when every file is refused and nothing is found. A sign-in in another keychain, such as the System one, counts the same. A file outside that is there but does not open proves nothing, so then no worker starts either. The answer is of that moment: each `klyro` command and each run of the runner that starts workers tries again, while doctor keeps an answer for up to an hour, so its row may not show a sign-in you added since.
 
-**The session files.** `src/runtimes/codex/transcripts.ts` opens only files under `sessions` in the folder above, never in `$CODEX_HOME` or `~/.codex`, and follows no link there, so it opens no sign-in and none of your own Codex sessions. It takes token counts, times, ids, the model's name and a helper's type. Compressed (`.jsonl.zst`) and archived sessions are not read. The one-shot ask and the helpers save no session, so their token use stays unknown.
+**The session files.** `src/runtimes/codex/transcripts.ts` opens only files under `sessions` in the folder above, never in `$CODEX_HOME` or `~/.codex`, and follows no link there, so it opens no sign-in and none of your own Codex sessions. It takes token counts, times, ids, the model's name and a helper's type. Compressed (`.jsonl.zst`) and archived sessions are not read. The one-shot ask and the helpers save no session, so these files do not hold their token use.
 
 **The screen.** `src/runtimes/codex/screen.ts` takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. It accepts Codex's folder-trust prompt only when every part of it is what Klyro expects, both paths included.

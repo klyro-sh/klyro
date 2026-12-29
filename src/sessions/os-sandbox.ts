@@ -10,6 +10,8 @@ import type { Runner } from "../exec.js";
 export interface SandboxSupport {
   readonly ok: boolean;
   readonly detail: string;
+  /** Set when the sandbox passed and the runtime's model server on this machine did not: `detail` is then about that server. */
+  readonly cause?: "model-server";
 }
 
 /** Whether Claude Code's Bash sandbox can run here: Seatbelt on macOS, bubblewrap and socat on Linux. */

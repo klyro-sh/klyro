@@ -290,17 +290,16 @@ function agentsProblem(input: CatalogInput): string | undefined {
 /** A loaded config, as far as `effectiveCapabilitySettings` reads it. */
 export interface CapabilityConfig {
   readonly defaultRuntime: string;
-  readonly runtimes: Readonly<Record<string, { readonly kind: RuntimeKind; readonly localModel?: unknown }>>;
+  readonly runtimes: Readonly<Record<string, { readonly kind: RuntimeKind }>>;
   readonly sessions: Pick<CatalogSessions, CatalogSessionRole>;
 }
 
-/** The traits of a runtime id in a loaded config: its entry's kind, and `claude-code` for the id that needs no entry. One with `localModel` runs no session. */
+/** The traits of a runtime id in a loaded config: its entry's kind, and `claude-code` for the id that needs no entry. */
 export function configRuntimeOf(config: Pick<CapabilityConfig, "runtimes">): RuntimeOf {
   return (id) => {
-    const entry = config.runtimes[id];
-    const kind = entry?.kind ?? (id === DEFAULT_RUNTIME_ID ? "claude-code" : undefined);
+    const kind = config.runtimes[id]?.kind ?? (id === DEFAULT_RUNTIME_ID ? "claude-code" : undefined);
     if (kind === undefined) throw new Error(`unknown runtime "${id}"`);
-    return { catalog: RUNTIME_CATALOGS[kind], capabilities: RUNTIME_CAPABILITY_SETS[kind], sessionRoles: entry?.localModel === undefined ? RUNTIME_SESSION_ROLES[kind] : [] };
+    return { catalog: RUNTIME_CATALOGS[kind], capabilities: RUNTIME_CAPABILITY_SETS[kind], sessionRoles: RUNTIME_SESSION_ROLES[kind] };
   };
 }
 

@@ -5,7 +5,7 @@ import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, outgoingCheck, signInCodeHosts, trackRegistry } from "../context.js";
+import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, outgoingCheck, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
 import type { StartedRole } from "../runtimes/choices.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
@@ -34,6 +34,8 @@ import type { CommandIo, ErrIo } from "./io.js";
 import { uncheckedLine } from "./session-texts.js";
 import { isOver, isUnderWay } from "../pipeline/ticket-wait.js";
 import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
+import { inSession } from "../owner-only.js";
+import { managerCaller } from "../tracks/manager-caller.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, ticketUrl, type TicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 
@@ -53,7 +55,7 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     .command("start <role> <issue>")
     .description("Start a worker for a ticket (in its own git worktree) or a manager for a track")
     .option("--prompt <text>", "the first message, in place of the default")
-    .option("--track <issue>", "for a worker: the track its ticket belongs to, so `klyro worker ask` reaches its manager (default: the registered track that is the ticket's parent)")
+    .option("--track <issue>", "for a worker: the track its ticket belongs to, so `klyro worker ask` reaches its manager (default: the registered track that is the ticket's parent). In a manager's session only its own track, and only for that track's tickets")
     .action(async (role: string, issue: string, options: { prompt?: string; track?: string }) => {
       if (role !== "manager" && role !== "worker") throw new Error(`role must be manager or worker, not "${role}"; \`klyro triage\` starts the triage session`);
       const ref = parseTicketRef(issue);
@@ -61,11 +63,12 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
         ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
         ...(options.track !== undefined ? { track: parseTicketRef(options.track) } : {}),
       };
+      const managerTrack = role === "worker" ? await callingManagersTrack(deps) : undefined;
       // Before the start: a config that fails to load must not make a started session look failed.
       const { runtimeName } = runtimeScreenFor((await loadConfig(deps.paths.configFile)).config, role);
       let started: SessionView;
       if ((role as StartedRole) === "worker") {
-        const hand = await startWorkerByHand(deps, ref, start);
+        const hand = await startWorkerByHand(deps, ref, { ...start, ...(managerTrack !== undefined ? { managerTrack } : {}) });
         started = hand.view;
         for (const line of handStartLines(ref, hand)) print(line);
       } else {
@@ -401,6 +404,17 @@ const SAFE_GIT = [
   ...SAFE_GIT_NETWORK,
   ...repoAccess.github.gitCredentials,
 ];
+
+/**
+ * The track of the manager whose session starts a worker, or undefined for the
+ * owner, outside every session. Any other session is refused.
+ */
+async function callingManagersTrack(deps: ContextDeps): Promise<TicketRef | undefined> {
+  if (!inSession(deps.env)) return undefined;
+  const caller = await managerCaller(await sessionRegistry(deps.paths).list(), deps.env.KLYRO_SESSION ?? "", deps.cwd ?? process.cwd());
+  if (caller.kind !== "manager") throw new Refusal("only the owner or a track's manager starts a worker, the manager from its own folder; no worker was started");
+  return parseTicketRef(caller.manager.ref);
+}
 
 /**
  * `klyro session compact` runs only inside a Klyro manager session, on a

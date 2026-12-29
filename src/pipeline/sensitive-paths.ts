@@ -278,6 +278,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "web/src/views/studio/**",
   "web/src/draft-api.ts",
   "web/src/visible-text.ts",
+  "web/src/copy-button.tsx",
   "src/sessions/author-commands.ts",
   "src/release-reminder.ts",
   "src/commands/push.ts",

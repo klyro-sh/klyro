@@ -41,10 +41,16 @@ export const AWAY_ASK_REASON =
   "The owner is away. Do not ask in chat. When the evidence decides it, decide, and report the choice in one line with its evidence. " +
   "Otherwise post the question to the decision inbox (load `klyro:decision-brief`, then `klyro decision post`) and keep working on what does not depend on it.";
 
+/** Why a track author's question tool call is refused, with the owner here or away: its questions go into the conversation. */
+export const AUTHOR_ASK_REASON =
+  "Ask the owner in plain text in this conversation, one question at a time, and go on with what does not depend on the answer. " +
+  "While the owner is away, go on with what needs no answer, and ask when they are back.";
+
 /** Why a session's question tool call is refused. An away state that cannot be read counts as not away. */
 export async function questionReason(role: string | undefined, away: () => Promise<{ readonly away: boolean }>): Promise<string> {
   // The owner never answers a worker in its own chat: the manager does.
   if (role === "worker") return WORKER_ASK_REASON;
+  if (role === "track-author") return AUTHOR_ASK_REASON;
   const state = await away().catch(() => ({ away: false }));
   return state.away ? AWAY_ASK_REASON : INBOX_ASK_REASON;
 }

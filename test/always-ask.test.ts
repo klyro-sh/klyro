@@ -335,6 +335,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "web/src/views/studio/**",
       "web/src/draft-api.ts",
       "web/src/visible-text.ts",
+      "web/src/copy-button.tsx",
       "src/sessions/author-commands.ts",
       "src/release-reminder.ts",
       "src/commands/push.ts",

@@ -116,7 +116,7 @@ flowchart LR
   - `rules/KLYRO-RULES.md`: the rules.
   - `rules/claude-code.md`: Claude Code's appendix to the rules; each runtime has one.
   - `rules/codex.md`: the appendix for workers on Codex.
-  - `skills/`: the skills (`manager`, `worker`, `brief`, `decision-brief`, `gripe`, `triage`, `klyro`).
+  - `skills/`: the skills (`manager`, `worker`, `brief`, `decision-brief`, `gripe`, `triage`, `track-author`, `klyro`).
 - `src/activity-log.ts`: The activity log, `activity-log.jsonl`: who made each change in the web app or with a command in a terminal (client, device, signed or not).
   It has two writers: `dispatch` in `src/web/server.ts`, where `src/web/activity.ts` says which `POST` routes it records and what each line names, and `src/terminal-activity.ts`.
   Its one reader is the System page's Activity tab, through `src/web/activity-view.ts`; the words for its clients and actions are in `src/web/shared-activity.ts`, where a new recorded route needs a phrase.
@@ -173,6 +173,7 @@ flowchart LR
   A key is removed with its client, or with `klyro remote keys remove`; the only thing it signs is a decision answer, which `src/decisions/passkey.ts` checks with the forms and challenges in `src/decisions/device-answers.ts`, and the five decision routes of the Tailscale page take one with the app's access token and the scope `answer`, which the owner grants with a passkey on the approval page (SPEC.md "Native app keys").
   Its test vectors, `test/fixtures/device-key/vectors.json`, are shared with the app's repo.
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
+  - `decision-text.ts`: the one place that reads the formatting of a decision's text (paragraphs, lists, commands, inline code and links to GitHub); it imports nothing from node, so the web app uses it too.
   - `device-answers.ts`: the answers the mobile app's key signs.
 - `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
 - `src/doctor.ts`: The health checks.
@@ -198,6 +199,7 @@ flowchart LR
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
   - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, which none does yet; the only importer of `@peculiar/x509` and the packages it needs.
   - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
+  - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, and the recorder that `serve.ts` hands each misuse to.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.
@@ -288,6 +290,7 @@ flowchart LR
   - `overlaps.ts`: the overlap check: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`.
   - `owner-merge.ts`: when a pull request waits only for the owner's own merge on GitHub, because the AI reviewer approves none with an accepted finding, and the texts of its Inbox item.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
+  - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
@@ -307,6 +310,7 @@ flowchart LR
   - `sandbox-seatbelt.ts`: Seatbelt's arguments.
   - `sandbox-server.ts`: runs inside the sandbox, alone in Node, starts the server, waits until it is ready and runs the program beside it.
 - `src/plugin/`: The code behind the plugin's hooks: the guard and activity records.
+  - `cleared-environment.ts`: whether a command clears the environment, for the guard.
   - `guard-hook.ts`: the guard, with `hooks.ts`.
   - `heredocs.ts`: finds the heredoc bodies the shell reads, for the guard.
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
@@ -337,19 +341,21 @@ flowchart LR
   - `admin.ts`: remote setup, off and enroll, shared by the CLI and the page.
   - `keys.ts`: `klyro remote keys` and its `remove`, over the devices' passkeys and the app's signing keys.
 - `src/roles.ts`: Per-role settings and prompt additions.
-- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, the Codex runtime, the secret check of a draft, the release check, `klyro verify` and an OpenCode run.
+- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify` and an OpenCode run.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
   [docs/runtimes.md](docs/runtimes.md) says how to add one.
+  - `ask-error.ts`: the error of a failed ask or helper run, without environment values.
   - `capabilities.ts`: the check that a role's runtime has what the role needs.
   - `catalog.ts`: models, effort levels and capabilities per kind.
   - `claude-code/`: runs every session role.
-  - `codex/`: answers the blind pick, runs read-only helpers (both also on a model server of this machine) and, as a preview no real Codex has run, workers.
+  - `codex/`: answers the blind pick, runs read-only helpers and, as a preview no real Codex has run, workers (all three also on a model server of this machine).
     It has a hook adapter and a screen reader too.
     - `argv.ts`: a session's command line.
     - `home.ts`: the home folder those sessions get.
     - `keychain-check.ts`: the program `session-keychain.ts` runs.
-    - `local-model.ts`: the model server of this machine, for the blind pick and the helpers.
+    - `local-model.ts`: the model server of this machine, for the blind pick, the helpers and a worker.
+    - `local-tool-check.ts`: the check that the model there calls Klyro's tool, before a worker starts.
     - `preview.ts`: the text that says why a worker on it is a preview.
     - `session-check.ts`: the program `session-readiness.ts` runs.
     - `session-file.ts`: a session's settings file.
@@ -431,6 +437,7 @@ flowchart LR
 - `src/tracks/`: The track registry (`tracks.json`) and service.
   - `claim-order.ts`: the order tickets are claimed in.
   - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`.
+  - `manager-caller.ts`: whether a command that a session runs is a manager's, in its own folder, for `klyro ticket close` and `klyro session start worker`.
 - `src/triage-cost.ts`: Triage cost.
 - `src/triage-held.ts`: The record of a triage that an earlier one's session holds back (`triage-held.json`).
 - `src/triage-standing.ts`: Where each pull request of the triage stands for the Board (`triage-standing.json`).
@@ -478,6 +485,7 @@ flowchart LR
   - `src/action-specs.tsx`: what the dialog asks per action.
   - `src/components/`: Klyro's own components (buttons, fields, badges, cards, tables, states, dialog, menu, tabs, toasts).
     - `select.tsx`: the dropdown, with a list of its own.
+  - `src/copy-button.tsx`: the Copy button with its line for a refused copy, and the group in which only the one pressed last says "Copied".
   - `src/counts.tsx`: the navigation's counts.
   - `src/fonts.css`: declares the font.
   - `src/fonts/`: the Archivo font and its licence.
@@ -496,6 +504,7 @@ flowchart LR
   - `src/views/RuntimeSignIn.tsx`: the page that signs in to an AI runtime in a terminal.
   - `src/views/SignIn.tsx`: the sign-in screen.
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
+  - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
     - `stages.ts`: decides the Board's stages.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
