@@ -19,7 +19,7 @@ export interface FormProps {
 }
 
 /** A form over one signed change: Next asks for its challenge, and a refusal shows beside what was typed. `change` is undefined while a field is empty. */
-function ChangeForm({ title, change, onNone, base, readAgain, onChallenge, onClose, nextRef, children }: FormProps & { title: string; change: SignedChange | undefined; onNone?: (() => void) | undefined; children: ReactNode }) {
+export function ChangeForm({ title, change, onNone, base, readAgain, onChallenge, onClose, nextRef, children }: FormProps & { title: string; change: SignedChange | undefined; onNone?: (() => void) | undefined; children: ReactNode }) {
   const form = useRef<HTMLFormElement>(null);
   const asking = useChallenge(readAgain, onChallenge);
   useEffect(() => form.current?.querySelector<HTMLElement>("input, .k-select")?.focus(), []);

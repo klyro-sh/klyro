@@ -79,7 +79,7 @@ The interfaces are in place, and the list of implementations is still short. Git
 | Tracker | Holds the tracks and their tickets. | GitHub Issues (default), [Linear](#linear-tracker-adapter) (optional) | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
-GitHub tracks always work, and `providers.tracker` set to `linear` turns on Linear tracks beside them. The code host is chosen per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. The manager and the triage need Claude Code. A worker can also run on Codex CLI (`sessions.worker.runtime`, with `sessions.worker.allowPreviewRuntime` on), as a preview written from Codex's source that no real Codex has run, and so can a read-only helper (`sessions.agentRuntimes.<name>`), which is no preview. What either reads goes to your Codex provider, or to a [model server on your own machine](docs/runtimes/codex.md#use-a-model-on-your-own-machine) once you set one. [A worker on such a server](docs/runtimes/codex.md#let-a-worker-run-on-your-own-model) is a preview too, which nobody has tried with a real server. Manager and triage sessions on local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+GitHub tracks always work, and `providers.tracker` set to `linear` turns on Linear tracks beside them. The code host is chosen per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. The manager and the triage need Claude Code. A worker can also run on Codex CLI (`sessions.worker.runtime`, with `sessions.worker.allowPreviewRuntime` on), as a preview written from Codex's source that no real Codex has run, and so can a read-only helper (`sessions.agentRuntimes.<name>`), which is no preview. What either reads goes to your Codex provider, or to a [model server on your own machine](docs/runtimes/codex.md#use-a-model-on-your-own-machine) once you set one. [A worker on such a server](docs/runtimes/codex.md#let-a-worker-run-on-your-own-model) is a preview too, which nobody has tried with a real server. [Mix AI runtimes](docs/runtimes/mixing.md) shows one combination of them from start to end. Manager and triage sessions on local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
 
 [SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
 
@@ -253,7 +253,7 @@ Then watch the Board. What needs you waits in the Inbox, and each change merges 
 | **Sessions** | Every manager, worker and triage session by track, with what it does now. Open one to see its terminal, type into it, send it a message or stop it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Memory** | What sessions learned about each repository, and your own rulings. Search the facts, retire one that no longer holds, or add a ruling. |
-| **Environments** | Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo. You sign what gives workers more with your passkey. Only on the localhost page. No worker gets a secret from one yet. |
+| **Environments** | Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo, and the broker commands that use them: programs Klyro will run outside the sandbox with a secret. You sign what gives workers more with your passkey. Only on the localhost page. No worker gets a secret from one yet, and nothing runs a broker command yet. |
 | **System** | Four tabs. **Health** has the setup checks with their fixes, **Updates** what an update would bring and the button that installs it, **Improve** what slowed sessions down and the open findings, and **Activity** who made each change. |
 | **Settings** | Track switches, away hours, time zone, session limits, safety, access, and each role's model, effort and prompt additions. A change waits until you press Save, and shows the CLI command it runs. |
 
@@ -282,7 +282,7 @@ klyro remote status
 
 ### Keys for push notifications
 
-Klyro will send push notifications to the mobile app straight through Apple and Google, with keys of your own. Nothing is sent yet; you can already give Klyro the keys.
+Klyro will send push notifications to the mobile app straight through Apple and Google, with keys of your own. No event sends a push yet; you can already give Klyro the keys and send a test push.
 
 - **Apple:** in your Apple Developer account, under Certificates, Identifiers & Profiles > Keys, make a key with the Apple Push Notifications service (APNs) turned on, and download its `.p8` file. Apple offers that download only once. The key's id is on the same page, and your team id is under Membership details. A key for one environment only is set with `--environment production` or `--environment sandbox`.
 - **Google:** in the Firebase console, under Project settings > Service accounts, generate a new private key. The download is a JSON file.
@@ -291,9 +291,12 @@ Klyro will send push notifications to the mobile app straight through Apple and 
 klyro push setup apple AuthKey.p8 --key-id ABCDE12345 --team-id TEAM123456 --environment both
 klyro push setup google service-account.json
 klyro push status
+klyro push test
 ```
 
 Klyro keeps the keys in its secret store, which needs SOPS and age, and never shows them again. The files still hold the keys in the clear: move them to a safe place, such as a password manager, or delete them. Setting a key again replaces it, and `klyro push remove apple` or `klyro push remove google` removes it.
+
+`klyro push test` sends a test push to each phone the mobile app registered, and says whether Apple or Google accepted it. That does not say that the push arrived: look at the phone. `klyro doctor` says whether a key is set for each registered phone.
 
 ## Safety
 
@@ -479,6 +482,7 @@ Before you open a pull request:
 | [docs/releasing.md](docs/releasing.md) | How the owner cuts and signs a release, and changes who may sign. |
 | [docs/runtimes.md](docs/runtimes.md) | How to add an AI runtime. |
 | [docs/runtimes/claude-code.md](docs/runtimes/claude-code.md) | The Claude Code runtime: what it needs, its settings, and how to run a second install. |
+| [docs/runtimes/mixing.md](docs/runtimes/mixing.md) | How to run roles and helpers on different AI runtimes: one example from start to end, and the way back. |
 | [docs/runtimes/codex.md](docs/runtimes/codex.md) | The Codex CLI preview: how to let it answer the blind pick, run a reviewer or run a worker, what it can see, and how to go back. |
 | [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) | The local model runtime for one-shot prompts: its settings, checks, limits and errors. |
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |

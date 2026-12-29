@@ -105,6 +105,7 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
     },
   },
   postFindingDismiss: { subject: ({ body }) => idsThatFit(findingIds(body as z.infer<typeof findingDismissBody>)) },
+  postMisuseSettle: session,
   postMemoryForget: fact,
   postMemoryRuling: fact,
   postAdminAction: {

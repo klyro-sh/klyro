@@ -159,13 +159,13 @@ export const CRYPTO_INVENTORY = [
     usedIn: ["src/decisions/passkey.ts"],
   },
   {
-    // Passkeys, and the mobile app's device keys: ECDSA on P-256, verified only.
+    // Passkeys and the mobile app's device keys, verified only, and the JWT of Apple's push service: ECDSA on P-256.
     name: "ES256",
     primitive: "signature",
     oid: "1.2.840.10045.4.3.2",
     coseId: -7,
     quantumSafe: false,
-    usedIn: ["src/crypto/device-signature.ts", "src/decisions/passkey.ts"],
+    usedIn: ["src/crypto/device-signature.ts", "src/decisions/passkey.ts", "src/push/apple.ts"],
   },
   {
     name: "RS256",
@@ -180,7 +180,7 @@ export const CRYPTO_INVENTORY = [
     primitive: "signature",
     oid: "1.2.840.113549.1.1.11",
     quantumSafe: false,
-    usedIn: ["src/github/app.ts"],
+    usedIn: ["src/github/app.ts", "src/push/google.ts"],
   },
   {
     // On P-256 with SHA-256: the egress authority signs its own certificate and its hosts'. The tools that verify them set the algorithm.

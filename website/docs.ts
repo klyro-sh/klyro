@@ -45,6 +45,7 @@ const README_SKIPPED = ["Contents", "Why Klyro", "Documentation", "Acknowledgeme
 
 /** Files with a place of their own; any other file in docs/ goes under "More". */
 const FILE_PAGES: Readonly<Record<string, Partial<Place>>> = {
+  "docs/runtimes/mixing.md": { title: "Mix AI runtimes", group: "AI, tracker and code host", order: 215 },
   "docs/runtimes/claude-code.md": { title: "Claude Code", group: "AI, tracker and code host", order: 220 },
   "docs/runtimes/codex.md": { title: "Codex CLI", group: "AI, tracker and code host", order: 230 },
   "docs/runtimes/local-pi.md": { title: "Local models", group: "AI, tracker and code host", order: 240 },

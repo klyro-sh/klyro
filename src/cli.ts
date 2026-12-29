@@ -173,6 +173,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
         platform: process.platform,
         nodeVersion: process.version,
         root,
+        ...(deps.secretStore !== undefined ? { secretStore: deps.secretStore } : {}),
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
         ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
       });
@@ -379,7 +380,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     stdin: deps.stdin ?? readStdin,
     terminal: terminalInput,
   });
-  registerPushCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerPushCommands(program, deps, { out: deps.out, err, fail: deps.fail });
   registerDecisionCommands(program, deps, {
     out: deps.out,
     err,
