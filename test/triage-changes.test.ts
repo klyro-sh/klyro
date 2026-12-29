@@ -838,7 +838,7 @@ describe("with selfImprovement.autoMerge on", () => {
     await w.record("klyro-sh/klyro#9");
     await w.settle();
     await w.run();
-    expect((await w.last()).posted.why).toContain(`about this one: ${ALWAYS_REASON}.`);
+    expect((await w.last()).posted.why).toContain(`; ${ALWAYS_REASON}.`);
     expect(w.gh.merges).toEqual([]);
   });
 
