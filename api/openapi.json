@@ -3377,7 +3377,7 @@
     "/environments": {
       "get": {
         "operationId": "getEnvironments",
-        "summary": "The environments with their secrets' entries and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value",
+        "summary": "The environments with their secrets' entries, broker commands and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value",
         "description": "Refused over Tailscale, even with `remote.full` on.",
         "x-klyro-remote": "local-always",
         "responses": {
@@ -3447,7 +3447,7 @@
     "/environments/sign": {
       "post": {
         "operationId": "postEnvironmentSign",
-        "summary": "Make one change signed with the Mac's passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+        "summary": "Make one change signed with the Mac's passkey: a secret's entry, a broker command, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
         "description": "Refused over Tailscale, even with `remote.full` on.",
         "x-klyro-remote": "local-always",
         "requestBody": {
@@ -3487,7 +3487,7 @@
     "/environments/change": {
       "post": {
         "operationId": "postEnvironmentChange",
-        "summary": "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret from one, give a track none on purpose, or remove a binding",
+        "summary": "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret or a broker command from one, give a track none on purpose, or remove a binding",
         "description": "Refused over Tailscale, even with `remote.full` on.",
         "x-klyro-remote": "local-always",
         "requestBody": {
@@ -6419,10 +6419,13 @@
             "$ref": "#/components/schemas/EnvironmentSignedContent"
           },
           "before": {
-            "description": "The entry or the binding that stands now",
+            "description": "The entry, the broker command or the binding that stands now",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/EnvironmentSecret"
+              },
+              {
+                "$ref": "#/components/schemas/EnvironmentCommand"
               },
               {
                 "$ref": "#/components/schemas/EnvironmentBinding"
@@ -6485,6 +6488,85 @@
           "change"
         ],
         "additionalProperties": false
+      },
+      "EnvironmentCommand": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "prefix": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "prefix",
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "A text, or a place the worker fills in, with the fixed text right before it"
+            }
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "variable": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "variable",
+                "secret"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was signed"
+          },
+          "counts": {
+            "description": "There when it counts; else `why` is",
+            "type": "boolean",
+            "const": true
+          },
+          "why": {
+            "description": "Why it does not count",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "program",
+          "args",
+          "variables",
+          "at"
+        ],
+        "additionalProperties": false,
+        "description": "A broker command. Nothing runs one yet"
       },
       "EnvironmentSecret": {
         "type": "object",
@@ -6612,6 +6694,89 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "command"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "command": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "program": {
+                "type": "string",
+                "maxLength": 1200
+              },
+              "args": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 1200
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "prefix": {
+                          "type": "string",
+                          "maxLength": 300
+                        },
+                        "kind": {
+                          "type": "string",
+                          "maxLength": 300
+                        }
+                      },
+                      "required": [
+                        "prefix",
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "A text, or a place the worker fills in, with the fixed text right before it"
+                }
+              },
+              "variables": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variable": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "secret": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "variable",
+                    "secret"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "environment",
+              "command",
+              "program",
+              "args",
+              "variables"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "bind"
               },
               "target": {
@@ -6662,7 +6827,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "A change that needs the passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment"
+        "description": "A change that needs the passkey: a secret's entry, a broker command, a binding, or the removal of a track's binding while a repo has an environment"
       },
       "EnvironmentSignedContent": {
         "oneOf": [
@@ -6718,6 +6883,94 @@
               "header",
               "prefix",
               "variable",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "command"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "command": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "program": {
+                "type": "string",
+                "maxLength": 1200
+              },
+              "args": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 1200
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "prefix": {
+                          "type": "string",
+                          "maxLength": 300
+                        },
+                        "kind": {
+                          "type": "string",
+                          "maxLength": 300
+                        }
+                      },
+                      "required": [
+                        "prefix",
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "A text, or a place the worker fills in, with the fixed text right before it"
+                }
+              },
+              "variables": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variable": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "secret": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "variable",
+                    "secret"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "at": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "kind",
+              "environment",
+              "command",
+              "program",
+              "args",
+              "variables",
               "at"
             ],
             "additionalProperties": false
@@ -6850,6 +7103,29 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "remove-command"
+              },
+              "environment": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "command": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "kind",
+              "environment",
+              "command"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "remove-environment"
               },
               "environment": {
@@ -6939,11 +7215,18 @@
                   "items": {
                     "$ref": "#/components/schemas/EnvironmentSecret"
                   }
+                },
+                "commands": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EnvironmentCommand"
+                  }
                 }
               },
               "required": [
                 "name",
-                "secrets"
+                "secrets",
+                "commands"
               ],
               "additionalProperties": false
             }
