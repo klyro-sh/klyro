@@ -158,7 +158,7 @@ flowchart LR
   - `outside-commands.ts`: a worker's listed commands, for its runtime.
   - `overlaps.ts`: the overlap check and accepting a pair.
   - `pipeline.ts`: runner, clerk, events.
-  - `push.ts`: the owner's Apple and Google push keys: `setup`, `status` and `remove`.
+  - `push.ts`: the owner's Apple and Google push keys: `setup`, `status` and `remove`, and `test`, which sends a test push.
   - `remote.ts`: `klyro remote`.
   - `roles.ts`: `klyro role`.
   - `runtimes.ts`: `klyro runtime list` and `sign-in`.
@@ -317,10 +317,14 @@ flowchart LR
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
   - `hooks.ts`: the guard, with `guard-hook.ts`.
   - `substitutions.ts`: finds the command substitutions the guard checks as their own commands.
-- `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`); nothing is sent yet: the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
-- `src/push/phones.ts`: Where the mobile app's phones take push notifications (SPEC.md "Push notifications"), in `identity/push-phones.json`; nothing is sent yet: the rules of a push token (`PUSH_TOKENS`), the store, and `counting`, the one reader that says which records count, for all that sends or shows.
+- `src/push/apple.ts`: One push to one iPhone through Apple (APNs), with its JWTs and what each answer means.
+- `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`): the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
+- `src/push/google.ts`: One push to one Android phone through Google (FCM), with its access tokens and what each answer means.
+- `src/push/phones.ts`: Where the mobile app's phones take push notifications (SPEC.md "Push notifications"), in `identity/push-phones.json`: the rules of a push token (`PUSH_TOKENS`), the store, and `counting`, the one reader that says which records count, for all that sends or shows.
   The platforms and what the page shows of a phone are in `src/web/shared-push.ts`.
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
+- `src/push/send.ts`: `PushSender`, whose `send` is the one way to send a push: its checks, tries and waits, and the removal of a dead address; only `klyro push test` calls it yet, and no event does.
+- `src/push/transport.ts`: The requests to Apple and Google: the four fixed hosts, TLS, the time limit, and how much of an answer is read.
 - `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
   - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
@@ -476,6 +480,7 @@ flowchart LR
   - `fake-linear.ts`: the fake Linear workspace.
   - `fake-runtime.ts`: the fake runtime.
   - `fake-secret-store.ts`: the in-memory secret store.
+  - `push-world.ts`: the fake Apple and Google push services, in memory, with signed-in phones.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
 - `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.

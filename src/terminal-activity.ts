@@ -138,6 +138,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "push setup google": NO_SUBJECT,
   "push remove apple": NO_SUBJECT,
   "push remove google": NO_SUBJECT,
+  "push test": NO_SUBJECT,
   "repo-trust ask": onRepo,
   "repo-trust revoke": onRepo,
   "friction add": NO_SUBJECT,

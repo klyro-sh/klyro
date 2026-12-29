@@ -4921,9 +4921,9 @@ One route table lists every route with its method, path, zod body and answer sch
 
 The mobile app gives Klyro the address at which its phone takes pushes, and Klyro keeps it for as long as the app has access.
 The owner gives Klyro their own keys for Apple's and Google's push services.
-Built today: the registration, its store and what the owner sees of it, and the owner's keys.
-**Nothing is sent yet**, and Klyro opens no connection to Apple or Google.
-Planned: the senders (klyro-sh/klyro#1077), and then which events send a push, with their settings.
+Built today: the registration, its store and what the owner sees of it, the owner's keys, and sending one push to one phone, which only `klyro push test` does.
+**No event sends a push yet.**
+Planned: which events send one, with their settings (klyro-sh/klyro#1078).
 
 - **The routes** are `POST /push/phone`, with `{ "platform": "ios", "token", "environment" }` (`sandbox` or `production`) or `{ "platform": "android", "token" }`, and `POST /push/phone/remove`, with an empty body, which also succeeds when there is nothing to remove.
   Both answer 200 with whether the app has a phone registered afterwards: `{ "registered": true }` and `{ "registered": false }`.
@@ -4963,7 +4963,7 @@ Planned: the senders (klyro-sh/klyro#1077), and then which events send a push, w
     Apple's key is on P-256, its key id and team id are 10 capital letters and digits, and the topic is 1 to 255 letters, digits, hyphens and dots, with at least one dot and none at either end or beside another.
     Google's file has `type` `service_account`, a `project_id`, a `client_email` under `.gserviceaccount.com`, a `private_key_id`, and an RSA key (not RSA-PSS) of 2048 to 4096 bits.
     Its other fields are ignored, `token_uri` too, so a file never chooses where Klyro sends a request.
-    Klyro does not ask Apple or Google whether a key works.
+    `setup` does not ask Apple or Google whether a key works; `klyro push test` tries it.
   - **What is stored** is one line of JSON: for Apple `version` (1), `keyId`, `teamId`, `topic` and `privateKey`; for Google `version` (1), `projectId`, `clientEmail`, `privateKeyId` and `privateKey`.
     The key is exported again, never the file's own text.
     `readPushCredentials` is the one reader.
@@ -4976,7 +4976,47 @@ Planned: the senders (klyro-sh/klyro#1077), and then which events send a push, w
     For `both`, `setup` and `remove` change production first, and say what was done when the second change fails.
   - Only the owner runs these commands ("[Session sandbox](#session-sandbox)", Owner-only commands).
     No output, error or activity line holds a key, the file's path or anything else that was typed in the wrong place.
-- **Not verified until the app exists:** that a real phone's token fits the rules above, and that a real app registers.
+- **What a push holds:** a title of 1 to 200 characters, without a control or invisible character, and an opaque id of 1 to 64 letters, digits, `_` and `-`; nothing else.
+  `PushSender.send` (`src/push/send.ts`) sends one push to one phone, straight to Apple or Google, and refuses any other title or id before it reads anything.
+- **Who gets it.**
+  `send` reads the phones first, then the keys, and reads the phones again right before each request that carries the push.
+  It goes out only while a record with the same client, sign-in and address counts, so a revoke during a wait or a token request ends it.
+  When the config, the phones, the clients or the keys cannot be read, it fails with that reader's error and sends nothing.
+- **To Apple** (`src/push/apple.ts`): HTTP/2 to `api.push.apple.com` or `api.sandbox.push.apple.com`, by the environment the phone registered with and only with the key stored for it.
+  The ES256 JWT is used for 50 minutes and belongs to one key and one environment.
+  After a 403, a new one for them is made at the earliest 20 minutes after the last; until then `send` answers `refused` and sends nothing.
+- **To Google** (`src/push/google.ts`): `fcm.googleapis.com`, with an access token from `oauth2.googleapis.com` for an RS256 assertion.
+  The token is used until 5 minutes before its end, for an hour at most, and forgotten after a 401; sends at the same time share one request for it.
+  The JWTs and the token are only in the memory of the sender that made them.
+- **The connections** (`src/push/transport.ts`): the four hosts are constants.
+  Certificates are always checked and no proxy is used, whatever the environment says; no redirect is followed.
+  A request has 10 seconds from connecting to the end of its answer, and at most 64 KiB of an answer is read.
+- **Tries:** at most 5 for one push, a failed token request included.
+
+  | Answer | Result, or the shortest wait |
+  | --- | --- |
+  | 2xx for a push | `delivered`: accepted, not known to have arrived |
+  | Apple 410 `Unregistered` or `ExpiredToken`; Google 404 with `UNREGISTERED` | `dropped`: the phone's record is removed |
+  | Apple 403; Apple 400 `BadTopic` or `TopicDisallowed`; Google 401 or 403; the token request answered with 400, 401 or 403 | `refused`: the key was refused |
+  | Google 429, also for the token request; Apple 429 | 60 seconds, but 20 minutes for `TooManyProviderTokenUpdates` |
+  | Google 5xx, also for the token request; a token answer without a usable token; no connection, a broken one, or no full answer in time | 10 seconds |
+  | Apple 5xx | 15 minutes |
+  | Anything else, such as `BadDeviceToken` or a redirect | `failed`, no retry |
+
+  Each wait is the longest of the row's, twice the one before it, and a `Retry-After` in whole seconds, of which one over a day counts as a day.
+  A caller says how long `send` may wait in all; when the next wait does not fit, the result is `later`.
+  Other results are `gone` (the phone does not count) and `no-key`.
+- **A dead address** is removed under the lock, for which it waits 4 seconds at most, and only while the record still has the same client, sign-in and address.
+  A code that can also mean a wrong environment, topic or request removes nothing.
+- **Answers are untrusted.**
+  Of an answer, only its status and a code from a fixed list go into a result.
+  No result, error, log line or output holds an address, a token, a JWT, a key or other text of an answer.
+- **`klyro push test`** sends the title `Klyro test push` to every phone that counts, without a second try, and prints a line for each: the platform, for iOS the environment, when it was registered, and the result.
+  It exits with 0 only when every push was accepted, and with 1 also when no phone counts.
+- **Doctor's `push` check** warns when a registered phone has no key set for its platform and environment, and names the command that sets it.
+  It reads only the names in the secret store and the phones, asks neither Apple nor Google, and checks nothing in a Klyro session.
+- **Not verified until the app and the owner's Apple and Google accounts exist:** that a push reaches a real phone, that a real phone's token fits the rules above, and that a real app registers.
+  The senders were tested with fake servers only.
 
 ### MCP server
 
@@ -6444,7 +6484,7 @@ The clerk merges a pull request on no track only with the owner's signed answer,
   This rule matches names too, so it has the limits described for the App key above and under "Not covered", in a manager's or the triage's session as well.
   It reads the value of a git option too, so a folder named `credential` or `credential-<something>` must be written with `./` before it.
 - **Owner-only commands, every session.**
-  `klyro track set`, `klyro track remove`, `klyro decision answer`, `klyro ticket approve-merge`, `klyro ticket priority` and `klyro config set` of `gates` or a `gates.*` key, or of `sessions.worker.allowPreviewRuntime` or a parent that holds it, are the owner's, in their own terminal or on the web page, and `klyro linear key` with its `status`, `set` and `remove`, `klyro linear teams`, `klyro linear connect` and `klyro linear disconnect`, `klyro env` with all its commands, and `klyro push` with its `setup`, `status` and `remove`, in their own terminal only.
+  `klyro track set`, `klyro track remove`, `klyro decision answer`, `klyro ticket approve-merge`, `klyro ticket priority` and `klyro config set` of `gates` or a `gates.*` key, or of `sessions.worker.allowPreviewRuntime` or a parent that holds it, are the owner's, in their own terminal or on the web page, and `klyro linear key` with its `status`, `set` and `remove`, `klyro linear teams`, `klyro linear connect` and `klyro linear disconnect`, `klyro env` with all its commands, and `klyro push` with its `setup`, `status`, `remove` and `test`, in their own terminal only.
   So are `klyro draft edit`, `approve`, `return`, `publish` and `abandon`, of which only `return` exists yet; the guard refuses all five.
   So is `klyro runtime sign-in`, in their own terminal alone: it also refuses without a terminal, since a session that signs a runtime in could move Klyro's sessions to another account.
   The localhost page starts the same sign-in only with the passkey's signature (see "API", Sign-in terminal).

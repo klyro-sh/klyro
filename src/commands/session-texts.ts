@@ -89,6 +89,7 @@ export const UNCHECKED_COMMANDS: Readonly<Record<string, string>> = {
   "push setup google": OWNER,
   "push remove apple": OWNER,
   "push remove google": OWNER,
+  "push test": OWNER,
   "away on": OWNER,
   "away off": OWNER,
   "remote setup": OWNER,
