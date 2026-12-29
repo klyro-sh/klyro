@@ -1,4 +1,4 @@
-import { type MisuseEntry, readMisuses } from "../egress/misuse.js";
+import { type MisuseEntry, misusePairs, type MisusePlace, PLACE_WORDS, readMisuses } from "../egress/misuse.js";
 import { errorCode } from "../egress/serve-log.js";
 import type { NewEvent } from "../events/bus.js";
 import { formatTicketRef, type TicketRef, ticketIdentity } from "../refs.js";
@@ -13,17 +13,6 @@ import { formatTicketRef, type TicketRef, ticketIdentity } from "../refs.js";
 /** Starts a key in `sent` for each secret and place of an entry that an event named, while the entry is there. */
 export const MISUSE_TOLD_KEY = "secret-misuse:";
 const MAX_EVENTS = 5;
-
-type Place = MisuseEntry["secrets"][number]["places"][number]["place"];
-
-const PLACE_WORDS: Readonly<Record<Place, string>> = {
-  plain: "in a request without TLS",
-  host: "for a host that is not the secret's, or after the owner removed the secret",
-  path: "in a path",
-  query: "in a query",
-  header: "in a wrong header, or not as its header's whole value",
-  body: "in a body",
-};
 
 export interface MisusePass {
   readonly stateDir: string;
@@ -48,7 +37,7 @@ export async function misuseEvents(sent: Record<string, number>, { stateDir, tra
   }
   const names = new Map(tracks.map((ref) => [ticketIdentity(ref), formatTicketRef(ref)]));
   const tickets = new Map(sessions.map(({ record }) => [record.name, record.ref]));
-  const present = new Set(entries.flatMap((entry) => pairsOf(entry).map(({ secret, place }) => pairKey(entry, secret, place))));
+  const present = new Set(entries.flatMap((entry) => misusePairs(entry).map(({ secret, place }) => pairKey(entry, secret, place))));
   for (const key of told) {
     if (present.has(key)) sent[key] = now;
     else delete sent[key];
@@ -65,12 +54,11 @@ export async function misuseEvents(sent: Record<string, number>, { stateDir, tra
   return due;
 }
 
-const pairsOf = ({ secrets }: MisuseEntry): Array<{ secret: string; place: Place }> => secrets.flatMap(({ secret, places }) => places.map(({ place }) => ({ secret, place })));
-const pairKey = ({ session, first }: MisuseEntry, secret: string, place: Place): string => `${MISUSE_TOLD_KEY}${session}:${first}:${secret}:${place}`;
+const pairKey = ({ session, first }: MisuseEntry, secret: string, place: MisusePlace): string => `${MISUSE_TOLD_KEY}${session}:${first}:${secret}:${place}`;
 
 /** The secrets and places that get an event now: the most serious one first, and after it only `host` and `plain`. */
-function untold(entry: MisuseEntry, sent: Readonly<Record<string, number>>): Array<{ secret: string; place: Place }> {
-  const pairs = pairsOf(entry);
+function untold(entry: MisuseEntry, sent: Readonly<Record<string, number>>): Array<{ secret: string; place: MisusePlace }> {
+  const pairs = misusePairs(entry);
   const isTold = ({ secret, place }: (typeof pairs)[number]): boolean => sent[pairKey(entry, secret, place)] !== undefined;
   const told = pairs.filter(isTold).length;
   const first = told > 0 ? undefined : (pairs.find((p) => p.place === "host") ?? pairs.find((p) => p.place === "plain") ?? pairs[0]);
@@ -78,7 +66,7 @@ function untold(entry: MisuseEntry, sent: Readonly<Record<string, number>>): Arr
   return [...(first === undefined ? [] : [first]), ...further].slice(0, Math.max(0, MAX_EVENTS - told));
 }
 
-function detail({ session, secrets }: MisuseEntry, secret: string, place: Place): string {
+function detail({ session, secrets }: MisuseEntry, secret: string, place: MisusePlace): string {
   const others = secrets.length - 1;
   const more = others > 0 ? ` The record names ${others} more ${others === 1 ? "secret" : "secrets"}.` : "";
   return `${session} used the placeholder of the secret ${secret} ${PLACE_WORDS[place]}. Klyro's egress proxy stopped the request.${more}`;

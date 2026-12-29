@@ -199,7 +199,7 @@ flowchart LR
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
   - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, which none does yet; the only importer of `@peculiar/x509` and the packages it needs.
   - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
-  - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, and the recorder that `serve.ts` hands each misuse to.
+  - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, the recorder that `serve.ts` hands each misuse to, and how the owner settles an entry, on the page or with `klyro secret misuse settle`; the Inbox item is in `src/web/needs.ts`.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.

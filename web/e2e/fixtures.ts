@@ -1380,6 +1380,8 @@ const unsignedOpen = {
 export const NEW_DEVICE = "Did you sign in on a new browser?";
 /** The item that a release is due, which offers "Not now". */
 export const RELEASE_DUE = "Time to cut a release?";
+/** The item about a misused secret, which offers "Settle". Its session's name is as long as a real one, and stands in the dialog's title. */
+export const MISUSED_SECRET = "Did klyro-worker-klyro-sh-klyro-1118-f90d88 misuse a secret?";
 const phoneNow = {
   ...now,
   needsYou: [
@@ -1404,6 +1406,17 @@ const phoneNow = {
       since: AT,
       link: "/system?tab=updates",
       actions: [{ id: "release-not-now", label: "Not now", commit: "0a1b2c3".padEnd(40, "0") }],
+      related: [],
+    },
+    {
+      id: "misuse:klyro-worker-klyro-sh-klyro-1118-f90d88",
+      kind: "session",
+      label: "Secret misuse",
+      title: MISUSED_SECRET,
+      text: "Klyro's egress proxy stopped 3 requests, the last one 5 min ago, for a secret's placeholder where it may not stand: openai for a host that is not the secret's, or after the owner removed the secret, 3 times, first to the host a-long-name-a-worker-chose.under-a-wildcard.example.com. Later requests may have gone to other hosts.",
+      since: AT,
+      command: "klyro secret misuse",
+      actions: [{ id: "settle-misuse", label: "Settle", session: "klyro-worker-klyro-sh-klyro-1118-f90d88", seen: `${AT} 1` }],
       related: [],
     },
   ],

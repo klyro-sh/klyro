@@ -28,6 +28,7 @@ import { ServeRecordStore } from "./remote/serve.js";
 import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
+import { misuseFile, readMisuses } from "./egress/misuse.js";
 import { EventBus } from "./events/bus.js";
 import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
@@ -94,6 +95,7 @@ export const klyroFiles = {
   remoteKeys: remoteKeysFile,
   remoteServe: (stateDir: string) => join(stateDir, "remote-serve.json"),
   tracks: tracksFile,
+  misuses: misuseFile,
 } as const;
 
 export interface ContextDeps {
@@ -391,7 +393,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     // Each path comes from the helper its writer uses, so a renamed file is watched under its new name.
     { what: "switches", paths: [klyroFiles.tracks(configDir)] },
     { what: "tracks", paths: [klyroFiles.clerk(stateDir)] },
-    { what: "sessions", paths: [klyroFiles.sessions(stateDir)] },
+    { what: "sessions", paths: [klyroFiles.sessions(stateDir), klyroFiles.misuses(stateDir)] },
     { what: "config", paths: [configFile, promptsDir(configDir), klyroFiles.passkey(stateDir), klyroFiles.remoteKeys(stateDir), klyroFiles.remoteServe(stateDir)] },
     { what: "away", paths: [awayFile(stateDir)] },
     // Not update.log: a run adds to it all the time, and the Updates page reads it on its own timer while one runs.
@@ -462,6 +464,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       const reminder = await reminderDeps(deps).catch(() => undefined);
       return reminder === undefined ? undefined : dueRelease(reminder);
     },
+    misuses: () => readMisuses(deps.paths.stateDir),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });

@@ -2003,6 +2003,46 @@
         }
       }
     },
+    "/secrets/misuse/settle": {
+      "post": {
+        "operationId": "postMisuseSettle",
+        "summary": "Remove the misused secrets recorded of a session (`klyro secret misuse settle`); 409 when there are some its item did not show",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MisuseSettleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/decisions/{id}/withdraw": {
       "post": {
         "operationId": "postDecisionWithdraw",
@@ -9749,6 +9789,24 @@
         ],
         "additionalProperties": false
       },
+      "MisuseSettleRequest": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "pattern": "^(?=.{1,200}$)klyro-worker-[a-z0-9_-]+-[0-9a-f]{6}$"
+          },
+          "seen": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "session",
+          "seen"
+        ],
+        "additionalProperties": false
+      },
       "NeedItem": {
         "type": "object",
         "properties": {
@@ -10095,7 +10153,8 @@
               "approve-merge",
               "set-status",
               "settle-notice",
-              "release-not-now"
+              "release-not-now",
+              "settle-misuse"
             ]
           },
           "label": {
@@ -10120,6 +10179,9 @@
             "type": "string"
           },
           "commit": {
+            "type": "string"
+          },
+          "seen": {
             "type": "string"
           }
         },
