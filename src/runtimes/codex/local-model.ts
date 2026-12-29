@@ -1,8 +1,10 @@
 /**
  * Codex on a model server of this machine (SPEC "Codex CLI", A local model):
  * a `codex` runtime's `localModel` setting, and what an ask and a helper run
- * get with it. Written from Codex's source at 0.180.0; no real Codex and no
- * real server has run it.
+ * get with it. A session's command line is built from it too
+ * (src/runtimes/codex/argv.ts), but no session role may run on it yet.
+ * Written from Codex's source at 0.180.0; no real Codex and no real server has
+ * run it.
  */
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
@@ -48,16 +50,19 @@ interface RunDeps extends LocalModelDeps {
 /** Klyro's own provider id: `ollama` and `lmstudio` belong to Codex. */
 const PROVIDER = "klyro-local";
 
+/** The settings that hold the server's address and the context, by which a session's command line is read back. */
+export const LOCAL_MODEL_KEYS = { baseUrl: `model_providers.${PROVIDER}.base_url`, contextTokens: "model_context_window" } as const;
+
 /** The settings that send Codex's requests to the server, and nothing of its own to OpenAI. */
 export function localModelSettings({ baseUrl, contextTokens }: LocalModelSettings): string[] {
   const provider = `model_providers.${PROVIDER}`;
   return [
     `model_provider=${tomlString(PROVIDER)}`,
     `${provider}.name=${tomlString("Klyro local model")}`,
-    `${provider}.base_url=${tomlString(baseUrl)}`,
+    `${LOCAL_MODEL_KEYS.baseUrl}=${tomlString(baseUrl)}`,
     `${provider}.wire_api=${tomlString("responses")}`,
     `${provider}.requires_openai_auth=false`,
-    `model_context_window=${contextTokens}`,
+    `${LOCAL_MODEL_KEYS.contextTokens}=${contextTokens}`,
     "analytics.enabled=false",
     "feedback.enabled=false",
   ];
@@ -68,6 +73,13 @@ export const LOCAL_MODEL_OFF_FEATURES: readonly string[] = ["statsig_gates"];
 
 const PROXY_VARIABLES: ReadonlySet<string> = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]);
 const LOOPBACK = ["127.0.0.1", "::1"];
+
+/**
+ * What keeps a session's prompts from a proxy in the owner's environment. The
+ * owner's own exceptions are not added, as they are for a run: a launch record
+ * is compared with these. No session role may run on it yet.
+ */
+export const LOCAL_MODEL_SESSION_ENV: Readonly<Record<string, string>> = { NO_PROXY: LOOPBACK.join(","), no_proxy: LOOPBACK.join(",") };
 
 /** `env` without a variable that moves Codex to another account, host or proxy, with `home` as its Codex home. */
 function localModelEnvironment(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
