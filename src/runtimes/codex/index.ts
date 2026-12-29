@@ -4,7 +4,8 @@ import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import type { SessionRole } from "../choices.js";
-import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
+import { exitError } from "../ask-error.js";
+import type { AgentRuntime, AskInput, AskIsolation, AskResult, AskSpend, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexLaunchOptions, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
@@ -201,9 +202,6 @@ function execArgs(local: LocalModel | undefined, options: { readonly flags?: rea
   ];
 }
 
-const exitError = (command: string, result: { readonly code: number; readonly stderr: string }) =>
-  `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500);
-
 const notStarted = (command: string, error: unknown) => `${command} was not started: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
 
 /** One fresh Codex run with nothing to read or run and no saved session, in an empty folder, answering one prompt. */
@@ -220,9 +218,13 @@ async function codexAsk(command: string, run: Runner, input: AskInput, stateDir:
     const start = (env: NodeJS.ProcessEnv, timeoutMs: number) => run(command, args, { cwd, env: { ...env, ...NO_ENVIRONMENT }, timeoutMs, input: input.prompt });
     const result = local === undefined ? await start(input.env, input.timeoutMs) : await runOnLocalModel(local.settings, local.deps, { ...input, command }, start);
     if ("error" in result) return { ok: false, error: result.error };
-    if (result.code !== 0) return { ok: false, error: exitError(command, result) };
+    if (result.code !== 0) return { ok: false, error: exitError(command, result.code, result.stderr, input.env) };
     const reply = finalReply(result.stdout);
-    return reply === undefined ? { ok: false, error: "Incomplete Codex reply or unexpected tool activity" } : { ok: true, reply };
+    const spent = turnSpend(result.stdout);
+    return {
+      ...(reply === undefined ? { ok: false, error: "Incomplete Codex reply or unexpected tool activity" } : { ok: true, reply }),
+      ...(spent === undefined ? {} : { spent }),
+    };
   };
   try {
     return await withRunFolder(stateDir, "codex-ask", ask);
@@ -249,7 +251,7 @@ type TurnEvent = z.infer<typeof turnEvent>;
  * `error` event. A fatal error ends the run with another exit code or without
  * `turn.completed`.
  */
-const isNotice = (event: TurnEvent) => event.type === "error" || (event.type === "item.completed" && event.item?.type === "error");
+const isNotice = (event: { readonly type: string; readonly item?: { readonly type: string } | undefined }) => event.type === "error" || (event.type === "item.completed" && event.item?.type === "error");
 
 /**
  * The answer of one completed turn, or undefined when the turn is incomplete,
@@ -270,6 +272,25 @@ function finalReply(stdout: string): string | undefined {
   const marked = messages.filter(event => event.item?.phase === "final_answer");
   const answers = marked.length > 0 ? marked : messages.filter(event => !event.item?.phase);
   return answers.length === 1 && answers[0] === items.at(-1) ? answers[0]?.item?.text : undefined;
+}
+
+const tokens = z.number().int().nonnegative();
+/** An event as `turnSpend` reads it: also one of a turn whose reply is refused. */
+const spendEvent = z.object({ type: z.string(), item: z.object({ type: z.string() }).optional(), usage: z.unknown().optional() });
+/** Its input tokens hold the cached ones. */
+const turnUsage = z.object({ input_tokens: tokens, cached_input_tokens: tokens, output_tokens: tokens });
+
+/** What a run that ends in a completed turn used; undefined when it does not, or when its counts are missing or make no sense. */
+function turnSpend(stdout: string): AskSpend | undefined {
+  try {
+    const end = stdout.trim().split("\n").map((line) => spendEvent.parse(JSON.parse(line))).findLast((event) => !isNotice(event));
+    if (end?.type !== "turn.completed") return undefined;
+    const usage = turnUsage.parse(end.usage);
+    if (usage.cached_input_tokens > usage.input_tokens) return undefined;
+    return { newInput: usage.input_tokens - usage.cached_input_tokens, cachedInput: usage.cached_input_tokens, output: usage.output_tokens };
+  } catch {
+    return undefined;
+  }
 }
 
 /** What a helper's own text does not say: its file names Claude Code's tools. */
@@ -311,7 +332,7 @@ async function codexRunHelper(run: Runner, input: HelperInput, stateDir: string,
   const result = local === undefined ? await start(env, input.timeoutMs) : await runOnLocalModel(local.settings, local.deps, { ...input, env }, start);
   if (signal.aborted) return { ok: false, error: `${command} was stopped` };
   if ("error" in result) return { ok: false, error: result.error };
-  if (result.code !== 0) return { ok: false, error: exitError(command, result) };
+  if (result.code !== 0) return { ok: false, error: exitError(command, result.code, result.stderr, input.env) };
   return helperReply(result.stdout);
 }
 

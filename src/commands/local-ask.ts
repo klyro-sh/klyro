@@ -27,6 +27,8 @@ export function registerLocalAskCommand(program: Command, deps: ContextDeps, io:
       const env = Object.fromEntries(Object.entries(deps.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
       const result = await runtime.ask(deps.run, { prompt: await io.stdin(), model: null, env, timeoutMs: LOCAL_ASK_TIMEOUT_MS });
       if (!result.ok) throw new Refusal(result.error);
-      io.out(`${JSON.stringify(result)}\n`);
+      // `usage` says it in Pi's own counts.
+      const { spent: _spent, ...printed } = result;
+      io.out(`${JSON.stringify(printed)}\n`);
     });
 }
