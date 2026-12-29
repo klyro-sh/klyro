@@ -193,11 +193,11 @@ interface Instance {
 
 const LOOPBACK: Address[] = [{ address: "127.0.0.1", family: 4 }];
 
-type Open = (options: EgressProxyOptions) => Promise<EgressProxy>;
-const trusting = (authority: string): Open => (options) => startEgressProxyTrusting(options, [authority]);
+type StartProxy = (options: EgressProxyOptions) => Promise<EgressProxy>;
+const trusting = (authority: string): StartProxy => (options) => startEgressProxyTrusting(options, [authority]);
 
 /** An instance with the secret `openai` for HOST, which leads to `port` on this machine. */
-async function start(port: number, secrets: Partial<EgressSecrets> = {}, options: Partial<EgressProxyOptions> = {}, open: Open = trusting(theirs.certificate)): Promise<Instance> {
+async function start(port: number, secrets: Partial<EgressSecrets> = {}, options: Partial<EgressProxyOptions> = {}, startProxy: StartProxy = trusting(theirs.certificate)): Promise<Instance> {
   const [uses, misuses, refusals, codes]: [SecretUse[], SecretMisuse[], EgressRefusal[], string[]] = [[], [], [], []];
   const keep = <T>(list: T[]) => (item: T) => {
     list.push(item);
@@ -205,7 +205,7 @@ async function start(port: number, secrets: Partial<EgressSecrets> = {}, options
   };
   const timers = handTimers();
   const resolve = vi.fn(async (_host: string) => LOOPBACK);
-  const proxy = await open({
+  const proxy = await startProxy({
     port: 0,
     token: TOKEN,
     hosts: [HOST, TUNNELLED, `127.0.0.1:${port}`],
@@ -273,9 +273,9 @@ async function open(instance: Instance, text = "", allowHalfOpen = false): Promi
 /** A connection after the 200 to its CONNECT. */
 async function connected(instance: Instance, host = HOST, allowHalfOpen = false): Promise<Socket> {
   const { socket } = await open(instance, `CONNECT ${host}:${instance.port} HTTP/1.1\r\nHost: ${host}:${instance.port}\r\n${AUTH}\r\n`, allowHalfOpen);
-  let head = "";
-  while (!head.includes("\r\n\r\n")) head += ((await once(socket, "data")) as [Buffer])[0].toString("latin1");
-  expect(head).toMatch(/^HTTP\/1\.1 200 /);
+  let answered = "";
+  while (!answered.includes("\r\n\r\n")) answered += ((await once(socket, "data")) as [Buffer])[0].toString("latin1");
+  expect(answered).toMatch(/^HTTP\/1\.1 200 /);
   socket.removeAllListeners("data");
   return socket;
 }
@@ -383,7 +383,7 @@ describe("a request with the placeholder in the right header", () => {
 
 it("keeps a host that no secret has a tunnel, with the host's own certificate and every byte as it was", async () => {
   const bytes = Buffer.alloc(300_000, Buffer.from(Array.from({ length: 256 }, (_, i) => i)));
-  const server = tls.createServer({ ...(await theirs.credentialsFor(TUNNELLED)), allowHalfOpen: true }, (socket) => socket.pipe(socket));
+  const server = tls.createServer({ ...(await theirs.credentialsFor(TUNNELLED)), allowHalfOpen: true }, (accepted) => accepted.pipe(accepted));
   const port = await listen(server);
   const instance = await start(port);
   const socket = tls.connect({ socket: await connected(instance, TUNNELLED, true), ca: theirs.certificate, servername: TUNNELLED });

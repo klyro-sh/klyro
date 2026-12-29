@@ -278,7 +278,7 @@ async function dial(exchange: Exchange, addresses: readonly Address[]): Promise<
   const { failure, report, hostAuthorities } = instance;
   const target = await instance.step(exchange.secure, instance.limits.dialMs, `Klyro's egress proxy could not connect to ${host} in time.`, (signal) =>
     new Promise<TLSSocket>((opened, reject) => {
-      const target = instance.track(
+      const socket = instance.track(
         connect({
           host,
           port,
@@ -292,17 +292,17 @@ async function dial(exchange: Exchange, addresses: readonly Address[]): Promise<
         }),
       );
       const failed = (error?: unknown): void => reject(failure(`Klyro's egress proxy could not open a verified connection to ${host}${codeOf(error)}.`, 502));
-      signal.addEventListener("abort", () => target.destroy());
-      target.once("secureConnect", () => {
-        if (target.authorized) return opened(target);
-        target.destroy();
+      signal.addEventListener("abort", () => socket.destroy());
+      socket.once("secureConnect", () => {
+        if (socket.authorized) return opened(socket);
+        socket.destroy();
         failed();
       });
-      target.once("error", (error) => {
+      socket.once("error", (error) => {
         if (!signal.aborted) report(error);
         failed(error);
       });
-      target.once("close", () => failed());
+      socket.once("close", () => failed());
     }),
   );
   exchange.target = target;
@@ -373,7 +373,7 @@ function sendBody(exchange: Exchange, target: TLSSocket, out: ClientRequest): vo
   const { connection, secure, request } = exchange;
   const scanner = new BodyScanner(connection.instance.names);
   /** False when the host takes no more for now. */
-  const pass = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
+  const send = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
     if (decided(exchange)) return true;
     if (found === undefined) return bytes.length === 0 || out.write(bytes);
     misused(exchange, found, "body");
@@ -382,12 +382,12 @@ function sendBody(exchange: Exchange, target: TLSSocket, out: ClientRequest): vo
     return true;
   };
   request.on("data", (chunk: Buffer) => {
-    if (pass(scanner.push(chunk))) return;
+    if (send(scanner.push(chunk))) return;
     request.pause();
     out.once("drain", () => request.resume());
   });
   request.once("end", () => {
-    pass(scanner.end());
+    send(scanner.end());
     if (!decided(exchange)) out.end();
   });
 }

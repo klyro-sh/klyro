@@ -51,9 +51,9 @@ async function send(request: string, secrets: Partial<EgressSecrets> = {}, serve
         if (host.bytes.includes("\r\n\r\n")) secure.end("HTTP/1.1 204 No Content\r\n\r\n");
       });
     });
-    dialed = (there) => {
-      open.push(there);
-      server.emit("connection", there);
+    dialed = (hostSide) => {
+      open.push(hostSide);
+      server.emit("connection", hostSide);
     };
   }
   const misuses: SecretMisuse[] = [];

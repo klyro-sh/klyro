@@ -183,10 +183,13 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
   /** Runs a callback whose failure, also one of a promise it returns, changes nothing. */
   const tell = (callback: () => unknown): void => void (async () => callback())().catch(report);
 
+  const noteRefusal = (host: string, port: number, reason: EgressRefusal["reason"]): void =>
+    tell(() => options.onRefusal?.({ host: host.slice(0, MAX_HOST_LENGTH), port, reason }));
+
+  /** Notes a refusal, and gives the error that answers it. */
   const refuse = (host: string, port: number, reason: EgressRefusal["reason"]): RequestError => {
-    const shown = host.slice(0, MAX_HOST_LENGTH);
-    tell(() => options.onRefusal?.({ host: shown, port, reason }));
-    return new RequestError(`Klyro's egress proxy refused this request: ${shown} ${REFUSALS[reason]}.\n`, 403);
+    noteRefusal(host, port, reason);
+    return new RequestError(`Klyro's egress proxy refused this request: ${host.slice(0, MAX_HOST_LENGTH)} ${REFUSALS[reason]}.\n`, 403);
   };
 
   const track = <S extends Socket>(target: S): S => {
@@ -256,13 +259,12 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
 
   /** The server proxy-chain hands this one CONNECT to when the host has a secret. */
   const tlsEndFor = async (client: Socket, host: string, port: number, given: EgressSecrets): Promise<HttpServer> => {
-    const failed = new RequestError(`Klyro's egress proxy could not make a certificate for ${host}.\n`, 502);
-    const credentials = await step(client, limits.handshakeMs, `Klyro's egress proxy did not make a certificate for ${host} in time.\n`, async () => {
+    const hostCredentials = await step(client, limits.handshakeMs, `Klyro's egress proxy did not make a certificate for ${host} in time.\n`, async () => {
       try {
         return await given.authority.credentialsFor(host);
       } catch (error) {
         report(error);
-        throw failed;
+        throw new RequestError(`Klyro's egress proxy could not make a certificate for ${host}.\n`, 502);
       }
     });
     const instance = {
@@ -275,12 +277,12 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
       failure: (text: string, status: number) => new RequestError(text, status),
       statusOf: (error: unknown) => (error instanceof RequestError ? error.statusCode : undefined),
       addressesOf,
-      onUpgrade: (asked: string, at: number) => void refuse(asked, at, "upgrade"),
+      onUpgrade: (asked: string, at: number) => noteRefusal(asked, at, "upgrade"),
       track,
       report,
       tell,
     };
-    return asCustomConnectServer(endTls(instance, client, host, port, credentials));
+    return asCustomConnectServer(endTls(instance, client, host, port, hostCredentials));
   };
 
   // Without keep-alive, so no connection to a target outlives its request.
