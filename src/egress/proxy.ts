@@ -80,8 +80,6 @@ export interface EgressProxyOptions {
   readonly after?: After;
   /** Without them the instance ends no TLS and looks for no placeholder. */
   readonly secrets?: EgressSecrets;
-  /** For tests only: the authorities, as PEM, that a secret's host is checked against in place of Node's own. */
-  readonly hostAuthorities?: readonly string[];
 }
 
 export interface EgressProxy {
@@ -149,7 +147,20 @@ function asCustomConnectServer(server: Pick<TlsServer, "emit">): HttpServer {
 }
 
 /** Starts one instance, for one session. Rejects when the port is taken or an entry of `hosts` is not a host. */
-export async function startEgressProxy(options: EgressProxyOptions): Promise<EgressProxy> {
+export function startEgressProxy(options: EgressProxyOptions): Promise<EgressProxy> {
+  return startInstance(options, undefined);
+}
+
+/**
+ * For tests only: an instance that checks a secret's host against these authorities, as PEM, in place of Node's own.
+ * They are no option of `startEgressProxy`, so nothing passed to that weakens the check. No code in src/ calls this
+ * (test/egress-tls-end.test.ts).
+ */
+export function startEgressProxyTrusting(options: EgressProxyOptions, hostAuthorities: readonly string[]): Promise<EgressProxy> {
+  return startInstance(options, hostAuthorities);
+}
+
+async function startInstance(options: EgressProxyOptions, hostAuthorities: readonly string[] | undefined): Promise<EgressProxy> {
   const list = parseAllowlist(options.hosts);
   if (options.token.length < MIN_TOKEN_LENGTH) throw new Error(`The egress proxy's token is too short: it needs at least ${MIN_TOKEN_LENGTH} characters`);
   const credentials = sha256(`${EGRESS_USER}:${options.token}`);
@@ -257,7 +268,7 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     const instance = {
       secrets: given,
       names,
-      hostAuthorities: options.hostAuthorities,
+      hostAuthorities,
       limits,
       after,
       step,

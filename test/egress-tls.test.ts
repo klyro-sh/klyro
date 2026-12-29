@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { DAY, systemClock } from "../src/clock.js";
 import type { Address } from "../src/egress/addresses.js";
 import { createEgressAuthority, type EgressAuthority, type HostCredentials } from "../src/egress/authority.js";
-import { type EgressProxy, type EgressProxyOptions, type EgressRefusal, startEgressProxy } from "../src/egress/proxy.js";
+import { type EgressProxy, type EgressProxyOptions, type EgressRefusal, startEgressProxy, startEgressProxyTrusting } from "../src/egress/proxy.js";
 import type { EgressSecrets, SecretMisuse, SecretUse } from "../src/egress/tls-end.js";
 import { StoredValues } from "../src/secret-store/forms.js";
 
@@ -193,8 +193,11 @@ interface Instance {
 
 const LOOPBACK: Address[] = [{ address: "127.0.0.1", family: 4 }];
 
+type Open = (options: EgressProxyOptions) => Promise<EgressProxy>;
+const trusting = (authority: string): Open => (options) => startEgressProxyTrusting(options, [authority]);
+
 /** An instance with the secret `openai` for HOST, which leads to `port` on this machine. */
-async function start(port: number, secrets: Partial<EgressSecrets> = {}, options: Partial<EgressProxyOptions> = {}): Promise<Instance> {
+async function start(port: number, secrets: Partial<EgressSecrets> = {}, options: Partial<EgressProxyOptions> = {}, open: Open = trusting(theirs.certificate)): Promise<Instance> {
   const [uses, misuses, refusals, codes]: [SecretUse[], SecretMisuse[], EgressRefusal[], string[]] = [[], [], [], []];
   const keep = <T>(list: T[]) => (item: T) => {
     list.push(item);
@@ -202,14 +205,13 @@ async function start(port: number, secrets: Partial<EgressSecrets> = {}, options
   };
   const timers = handTimers();
   const resolve = vi.fn(async (_host: string) => LOOPBACK);
-  const proxy = await startEgressProxy({
+  const proxy = await open({
     port: 0,
     token: TOKEN,
     hosts: [HOST, TUNNELLED, `127.0.0.1:${port}`],
     resolve,
     after: timers.after,
     limits: LIMITS,
-    hostAuthorities: [theirs.certificate],
     onRefusal: keep(refusals),
     onError: keep(codes),
     secrets: {
@@ -689,7 +691,7 @@ describe("the host's certificate", () => {
       vi.stubEnv("NODE_TLS_REJECT_UNAUTHORIZED", env);
       const credentials = await expired.credentialsFor(HOST);
       const host = await httpsHost(hello, credentials);
-      const instance = await start(host.port, {}, { hostAuthorities: [expired.certificate] });
+      const instance = await start(host.port, {}, {}, trusting(expired.certificate));
       expectOwn(await send(instance, head(instance, "GET /")), 502, /CERT_HAS_EXPIRED/);
       expect([host.bytes(), instance.uses]).toEqual(["", []]);
     });
@@ -697,9 +699,19 @@ describe("the host's certificate", () => {
 
   it("is checked against Node's own authorities when the instance is given none", async () => {
     const host = await httpsHost();
-    const instance = await start(host.port, {}, { hostAuthorities: undefined as never });
+    const instance = await start(host.port, {}, {}, startEgressProxy);
     expectOwn(await send(instance, head(instance, "GET /")), 502, HOST);
     expect(host.bytes()).toBe("");
+  });
+
+  it("is checked against Node's own authorities also when a wider object names others", async () => {
+    const host = await httpsHost();
+    const instance = await start(host.port, {}, {}, (options) => {
+      const wider = { ...options, hostAuthorities: [theirs.certificate] };
+      return startEgressProxy(wider);
+    });
+    expectOwn(await send(instance, head(instance, "GET /")), 502, `could not open a verified connection to ${HOST}`);
+    expect([host.bytes(), instance.uses]).toEqual(["", []]);
   });
 });
 

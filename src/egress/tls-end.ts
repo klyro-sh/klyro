@@ -124,9 +124,27 @@ function codeOf(error: unknown): string {
   return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? ` (${code})` : "";
 }
 
+/** One client's connection whose TLS ends here, and everything about it that changes. */
+interface Connection {
+  readonly instance: TlsEndInstance;
+  readonly client: Socket;
+  readonly host: string;
+  readonly port: number;
+  /** The request in progress, if there is one. */
+  current: Exchange | undefined;
+  /** Set once the instance answered by itself or cut the connection: nothing that still arrives counts. */
+  over: boolean;
+  cancelWait: () => void;
+}
+
 /** One request on its way through the instance, from its head to the end of its answer. */
 interface Exchange {
+  readonly connection: Connection;
+  /** The client's side of the connection, inside its TLS. */
+  readonly secure: TLSSocket;
   readonly request: IncomingMessage;
+  /** Undefined for a CONNECT, which the rules refuse. */
+  readonly response: ServerResponse | undefined;
   /** The connection to the host, once there is one. */
   target: TLSSocket | undefined;
   /** The host's answer, once its head is here. */
@@ -139,11 +157,62 @@ interface Exchange {
   settled: boolean;
 }
 
-/** What the helpers of an exchange need of the client's connection. */
-interface Ending {
-  /** Answers by itself, or cuts the connection when a part of the host's answer went out. */
-  breakOff(status: number, text: string): void;
-  report(error: unknown): void;
+// The ways a request and a connection end.
+
+/** Ends a request, and tells which values it used. */
+function settle(exchange: Exchange): void {
+  if (exchange.settled) return;
+  const { connection, request, used, status } = exchange;
+  const { instance, host } = connection;
+  exchange.settled = true;
+  connection.current = undefined;
+  exchange.target?.destroy();
+  // What is left of the body goes nowhere, and must not hold up the connection.
+  request.resume();
+  const [path] = request.url!.split("?", 1);
+  for (const { secret } of used) instance.tell(() => instance.secrets.onUse?.({ secret, host, method: request.method!, path: path!, status }));
+}
+
+function finish(connection: Connection): void {
+  connection.over = true;
+  connection.cancelWait();
+  if (connection.current !== undefined) settle(connection.current);
+}
+
+function drop(connection: Connection): void {
+  finish(connection);
+  connection.client.destroy();
+}
+
+/** Ends the connection so that the client cannot take what it got for a whole answer. */
+function cut(connection: Connection): void {
+  finish(connection);
+  if (!connection.client.destroyed) connection.client.resetAndDestroy();
+}
+
+/** Answers by itself, with one line, and closes the connection. */
+function answer(connection: Connection, secure: TLSSocket, status: number, text: string): void {
+  const { client, instance } = connection;
+  if (connection.over) return;
+  finish(connection);
+  if (client.destroyed) return;
+  const line = `${text.trimEnd()}\n`;
+  const head = [`HTTP/1.1 ${status} ${STATUS_CODES[status]}`, "Connection: close", "Content-Type: text/plain; charset=utf-8", `Content-Length: ${Buffer.byteLength(line)}`];
+  secure.end(`${head.join("\r\n")}\r\n\r\n${line}`);
+  secure.resume();
+  client.once("close", instance.after(DISCARD_MS, () => client.destroy()));
+}
+
+/** Ends a request that is under way: with an answer of its own, unless a part of the host's may be on its way to the client already. */
+function breakOff(connection: Connection, secure: TLSSocket, status: number, text: string): void {
+  if (connection.current?.response?.headersSent) cut(connection);
+  else answer(connection, secure, status, text);
+}
+
+/** Closes the connection when `cancelWait` is not called in time. */
+function wait(connection: Connection, ms: number): void {
+  connection.cancelWait();
+  connection.cancelWait = connection.instance.after(ms, () => drop(connection));
 }
 
 /**
@@ -152,11 +221,63 @@ interface Ending {
  */
 const decided = (exchange: Exchange): boolean => exchange.settled || exchange.reply?.complete === true;
 
+// The stages of a request, in the order `serve` takes them.
+
+/** Asks the owner of the secrets, whose errors are not for the client. */
+function ask<T>({ connection, secure }: Exchange, work: () => Promise<T>): Promise<T> {
+  const { instance, host } = connection;
+  return instance.step(secure, instance.limits.secretMs, `Klyro's egress proxy did not get the secrets for ${host} in time.`, async () => {
+    try {
+      return await work();
+    } catch (error) {
+      instance.report(error);
+      throw instance.failure(`Klyro's egress proxy could not get the secrets for ${host}.`, 502);
+    }
+  });
+}
+
+function misused({ connection }: Exchange, secret: string, place: SecretMisuse["place"]): void {
+  const { instance, host } = connection;
+  instance.tell(() => instance.secrets.onMisuse?.({ secret, host, place }));
+}
+
+/** Holds the head against the rules. Undefined when they refuse it: the client has its answer then. */
+async function judge(exchange: Exchange): Promise<Pass | undefined> {
+  const { connection, secure, request } = exchange;
+  const { instance, host, port } = connection;
+  const secrets = await ask(exchange, async () => instance.secrets.current());
+  const verdict = judgeHead({ tls: true, host, port, method: request.method!, target: request.url!, rawHeaders: request.rawHeaders, names: instance.names, secrets });
+  if (verdict.kind !== "refuse") return verdict;
+  for (const { secret, place } of verdict.misuse) misused(exchange, secret, place);
+  if (verdict.rule === "upgrade") instance.onUpgrade(host, port);
+  answer(connection, secure, verdict.status, verdict.text);
+  return undefined;
+}
+
+/** The addresses of the host that are allowed, looked up again for each request. */
+function resolve({ connection, secure }: Exchange): Promise<readonly Address[]> {
+  return connection.instance.addressesOf(secure, connection.host, connection.port);
+}
+
+/** The headers with the values in, or a failure that names none of them. */
+async function fetchValues(exchange: Exchange, pass: Pass): Promise<readonly string[]> {
+  const { instance, host } = exchange.connection;
+  if (pass.swaps.length === 0) return pass.headers;
+  const values = await ask(exchange, () => Promise.all(pass.swaps.map(async ({ secret }) => [secret, await instance.secrets.value(secret)] as const)));
+  try {
+    return withValues(pass, new Map(values.filter((pair): pair is [string, string] => pair[1] !== undefined)));
+  } catch (error) {
+    instance.report(error);
+    throw instance.failure(`Klyro's egress proxy has no usable value for a secret of this request to ${host}, so it was not sent.`, 502);
+  }
+}
+
 /** Opens the connection to the host, and gives it only once its certificate is verified. */
-function dial(instance: TlsEndInstance, secure: TLSSocket, host: string, port: number, addresses: readonly Address[]): Promise<TLSSocket> {
+async function dial(exchange: Exchange, addresses: readonly Address[]): Promise<TLSSocket> {
+  const { instance, host, port } = exchange.connection;
   const { failure, report, hostAuthorities } = instance;
-  return instance.step(secure, instance.limits.dialMs, `Klyro's egress proxy could not connect to ${host} in time.`, (signal) =>
-    new Promise((opened, reject) => {
+  const target = await instance.step(exchange.secure, instance.limits.dialMs, `Klyro's egress proxy could not connect to ${host} in time.`, (signal) =>
+    new Promise<TLSSocket>((opened, reject) => {
       const target = instance.track(
         connect({
           host,
@@ -184,13 +305,34 @@ function dial(instance: TlsEndInstance, secure: TLSSocket, host: string, port: n
       target.once("close", () => failed());
     }),
   );
+  exchange.target = target;
+  if (exchange.settled || target.destroyed) {
+    target.destroy();
+    throw failure(`Klyro's egress proxy lost its connection to ${host}.`, 502);
+  }
+  return target;
+}
+
+/** Sends the request to the host, whose answer goes back as it comes. */
+function forward(exchange: Exchange, response: ServerResponse, target: TLSSocket, pass: Pass, headers: readonly string[], expectsContinue: boolean): void {
+  const out = sendHead(exchange, response, target, pass, headers);
+  exchange.used = pass.swaps;
+  if (pass.framed.kind === "none") {
+    out.end();
+    exchange.request.resume();
+    return;
+  }
+  if (expectsContinue) response.writeContinue();
+  sendBody(exchange, target, out);
 }
 
 /** Sends the head of a request to the host, and passes the host's answer on as it comes. */
-function sendHead(exchange: Exchange, target: TLSSocket, response: ServerResponse, pass: Pass, headers: readonly string[], host: string, ending: Ending): ClientRequest {
+function sendHead(exchange: Exchange, response: ServerResponse, target: TLSSocket, pass: Pass, headers: readonly string[]): ClientRequest {
+  const { connection, secure, request } = exchange;
+  const { instance, host } = connection;
   const out = new HostRequest({
     createConnection: () => target,
-    method: exchange.request.method!,
+    method: request.method!,
     path: pass.target,
     headers: [...headers, "Connection", "close", ...framingHeaders(pass.framed)],
     insecureHTTPParser: false,
@@ -200,8 +342,8 @@ function sendHead(exchange: Exchange, target: TLSSocket, response: ServerRespons
 
   const hostFailed = (error?: unknown): void => {
     if (decided(exchange)) return;
-    if (error !== undefined) ending.report(error);
-    ending.breakOff(502, `Klyro's egress proxy got no whole answer from ${host}${codeOf(error)}.`);
+    if (error !== undefined) instance.report(error);
+    breakOff(connection, secure, 502, `Klyro's egress proxy got no whole answer from ${host}${codeOf(error)}.`);
   };
   out.on("error", hostFailed);
   out.once("close", () => hostFailed());
@@ -226,14 +368,17 @@ function sendHead(exchange: Exchange, target: TLSSocket, response: ServerRespons
   return out;
 }
 
-/** Sends the body on as it comes, but for a placeholder: `refused` gets its secret before the whole of it went out. */
-function sendBody(exchange: Exchange, out: ClientRequest, scanner: BodyScanner, refused: (secret: string) => void): void {
-  const { request } = exchange;
+/** Sends the body on as it comes. A placeholder in it ends the request before the whole of it went out. */
+function sendBody(exchange: Exchange, target: TLSSocket, out: ClientRequest): void {
+  const { connection, secure, request } = exchange;
+  const scanner = new BodyScanner(connection.instance.names);
   /** False when the host takes no more for now. */
   const pass = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
     if (decided(exchange)) return true;
     if (found === undefined) return bytes.length === 0 || out.write(bytes);
-    refused(found);
+    misused(exchange, found, "body");
+    target.destroy();
+    breakOff(connection, secure, 403, `Klyro's egress proxy refused this request (placeholder): the secret ${found} may not stand in a body.`);
     return true;
   };
   request.on("data", (chunk: Buffer) => {
@@ -247,185 +392,83 @@ function sendBody(exchange: Exchange, out: ClientRequest, scanner: BodyScanner, 
   });
 }
 
+/** Takes one request through the rules and to the host. */
+async function serve(exchange: Exchange, expectsContinue: boolean): Promise<void> {
+  const pass = await judge(exchange);
+  if (pass === undefined) return;
+  const { response } = exchange;
+  if (response === undefined) throw new Error("the rules passed a CONNECT");
+  const addresses = await resolve(exchange);
+  const headers = await fetchValues(exchange, pass);
+  const target = await dial(exchange, addresses);
+  forward(exchange, response, target, pass, headers, expectsContinue);
+}
+
+/** Starts on a request, unless the connection is over or still has one. */
+function begin(connection: Connection, secure: TLSSocket, request: IncomingMessage, response: ServerResponse | undefined, expectsContinue: boolean): void {
+  const { instance, host } = connection;
+  request.on("error", ignore);
+  response?.on("error", ignore);
+  if (connection.over) {
+    request.resume();
+    return;
+  }
+  // One request at a time, as on a plain connection.
+  if (connection.current !== undefined) return drop(connection);
+  connection.cancelWait();
+  const exchange: Exchange = { connection, secure, request, response, target: undefined, reply: undefined, used: [], status: "failed", settled: false };
+  connection.current = exchange;
+  response?.once("close", () => {
+    settle(exchange);
+    if (!connection.over) wait(connection, instance.limits.nextRequestMs);
+  });
+  serve(exchange, expectsContinue).catch((error: unknown) => {
+    const status = instance.statusOf(error);
+    if (status !== undefined) return answer(connection, secure, status, (error as Error).message);
+    if (!connection.over) instance.report(error);
+    answer(connection, secure, 502, `Klyro's egress proxy could not send this request to ${host}.`);
+  });
+}
+
+/** Everything the client asks for inside its TLS connection. */
+function serveHttp(connection: Connection, secure: TLSSocket): void {
+  const http = createServer({ insecureHTTPParser: false, requireHostHeader: false, keepAliveTimeout: 0 });
+  // By default Node drops the headers after the 1,000th without a word, a second Host or a Content-Length too.
+  http.maxHeadersCount = 0;
+  http.on("request", (request, response) => begin(connection, secure, request, response, false));
+  // Without these two, Node would answer an Expect by itself, before the rules saw the request.
+  http.on("checkContinue", (request, response) => begin(connection, secure, request, response, true));
+  http.on("checkExpectation", (request, response) => begin(connection, secure, request, response, false));
+  http.on("connect", (request) => begin(connection, secure, request, undefined, false));
+  http.on("clientError", (error) => {
+    if (connection.over) return;
+    connection.instance.report(error);
+    breakOff(connection, secure, 400, "Klyro's egress proxy could not read this request: it is not valid HTTP/1.1.");
+  });
+  http.emit("connection", secure);
+  wait(connection, connection.instance.limits.nextRequestMs);
+}
+
 /**
  * The TLS server for one CONNECT to `host`, as `hostKey` gives it. It never
  * listens: proxy-chain hands it the client's connection once it answered 200.
  */
 export function endTls(instance: TlsEndInstance, client: Socket, host: string, port: number, credentials: HostCredentials): Server {
-  const { secrets, names, limits, after, step, failure, report, tell } = instance;
-
-  /** The request in progress, if there is one. */
-  let current: { settle: () => void; response: ServerResponse | undefined } | undefined;
-  /** Set once the instance answered by itself or cut the connection: nothing that still arrives counts. */
-  let over = false;
-
-  let cancelWait = ignore;
-  /** Closes the connection when `cancelWait` is not called in time. */
-  const wait = (ms: number): void => {
-    cancelWait();
-    cancelWait = after(ms, () => drop());
-  };
-
-  const finish = (): void => {
-    over = true;
-    cancelWait();
-    current?.settle();
-  };
-  const drop = (): void => {
-    finish();
-    client.destroy();
-  };
-  /** Ends the connection so that the client cannot take what it got for a whole answer. */
-  const cut = (): void => {
-    finish();
-    if (!client.destroyed) client.resetAndDestroy();
-  };
-  client.once("close", finish);
-
-  /** Answers by itself, with one line, and closes the connection. */
-  const answer = (secure: TLSSocket, status: number, text: string): void => {
-    if (over) return;
-    finish();
-    if (client.destroyed) return;
-    const line = `${text.trimEnd()}\n`;
-    const head = [`HTTP/1.1 ${status} ${STATUS_CODES[status]}`, "Connection: close", "Content-Type: text/plain; charset=utf-8", `Content-Length: ${Buffer.byteLength(line)}`];
-    secure.end(`${head.join("\r\n")}\r\n\r\n${line}`);
-    secure.resume();
-    client.once("close", after(DISCARD_MS, () => client.destroy()));
-  };
-
-  /** Ends a request that is under way: with an answer of its own, unless a part of the host's may be on its way to the client already. */
-  const breakOff = (secure: TLSSocket, status: number, text: string): void => {
-    if (current?.response?.headersSent) cut();
-    else answer(secure, status, text);
-  };
-
-  const misused = (secret: string, place: SecretMisuse["place"]): void => tell(() => secrets.onMisuse?.({ secret, host, place }));
-
-  /** Asks the owner of the secrets, whose errors are not for the client. */
-  const ask = <T>(secure: TLSSocket, work: () => Promise<T>): Promise<T> =>
-    step(secure, limits.secretMs, `Klyro's egress proxy did not get the secrets for ${host} in time.`, async () => {
-      try {
-        return await work();
-      } catch (error) {
-        report(error);
-        throw failure(`Klyro's egress proxy could not get the secrets for ${host}.`, 502);
-      }
-    });
-
-  /** The request with the values in, or a failure that names none of them. */
-  const headersFor = async (secure: TLSSocket, pass: Pass): Promise<readonly string[]> => {
-    if (pass.swaps.length === 0) return pass.headers;
-    const values = await ask(secure, () => Promise.all(pass.swaps.map(async ({ secret }) => [secret, await secrets.value(secret)] as const)));
-    try {
-      return withValues(pass, new Map(values.filter((pair): pair is [string, string] => pair[1] !== undefined)));
-    } catch (error) {
-      report(error);
-      throw failure(`Klyro's egress proxy has no usable value for a secret of this request to ${host}, so it was not sent.`, 502);
-    }
-  };
-
-  /** Takes one request through the rules and to the host. `response` is undefined for a CONNECT, which the rules refuse. */
-  const serve = async (secure: TLSSocket, request: IncomingMessage, response: ServerResponse | undefined, expectsContinue: boolean): Promise<void> => {
-    const exchange: Exchange = { request, target: undefined, reply: undefined, used: [], status: "failed", settled: false };
-    const settle = (): void => {
-      if (exchange.settled) return;
-      exchange.settled = true;
-      current = undefined;
-      exchange.target?.destroy();
-      // What is left of the body goes nowhere, and must not hold up the connection.
-      request.resume();
-      const [path] = request.url!.split("?", 1);
-      for (const { secret } of exchange.used) tell(() => secrets.onUse?.({ secret, host, method: request.method!, path: path!, status: exchange.status }));
-    };
-    current = { settle, response };
-    response?.once("close", () => {
-      settle();
-      if (!over) wait(limits.nextRequestMs);
-    });
-
-    const secretsNow = await ask(secure, async () => secrets.current());
-    const verdict = judgeHead({ tls: true, host, port, method: request.method!, target: request.url!, rawHeaders: request.rawHeaders, names, secrets: secretsNow });
-    if (verdict.kind === "refuse") {
-      for (const { secret, place } of verdict.misuse) misused(secret, place);
-      if (verdict.rule === "upgrade") instance.onUpgrade(host, port);
-      return answer(secure, verdict.status, verdict.text);
-    }
-    if (response === undefined) throw new Error("the rules passed a CONNECT");
-
-    const addresses = await instance.addressesOf(secure, host, port);
-    const headers = await headersFor(secure, verdict);
-    const target = await dial(instance, secure, host, port, addresses);
-    exchange.target = target;
-    if (exchange.settled || target.destroyed) {
-      target.destroy();
-      throw failure(`Klyro's egress proxy lost its connection to ${host}.`, 502);
-    }
-
-    const ending: Ending = { breakOff: (status, text) => breakOff(secure, status, text), report };
-    const out = sendHead(exchange, target, response, verdict, headers, host, ending);
-    exchange.used = verdict.swaps;
-    if (verdict.framed.kind === "none") {
-      out.end();
-      request.resume();
-      return;
-    }
-    if (expectsContinue) response.writeContinue();
-    sendBody(exchange, out, new BodyScanner(names), (secret) => {
-      misused(secret, "body");
-      target.destroy();
-      ending.breakOff(403, `Klyro's egress proxy refused this request (placeholder): the secret ${secret} may not stand in a body.`);
-    });
-  };
-
-  const http = createServer({ insecureHTTPParser: false, requireHostHeader: false, keepAliveTimeout: 0 });
-  // By default Node drops the headers after the 1,000th without a word, a second Host or a Content-Length too.
-  http.maxHeadersCount = 0;
-
-  /** Everything the client asks for inside its TLS connection. */
-  const serveHttp = (secure: TLSSocket): void => {
-    const begin = (request: IncomingMessage, response: ServerResponse | undefined, expectsContinue: boolean): void => {
-      request.on("error", ignore);
-      response?.on("error", ignore);
-      if (over) request.resume();
-      // One request at a time, as on a plain connection.
-      else if (current !== undefined) drop();
-      else {
-        cancelWait();
-        serve(secure, request, response, expectsContinue).catch((error: unknown) => {
-          const status = instance.statusOf(error);
-          if (status !== undefined) return answer(secure, status, (error as Error).message);
-          if (!over) report(error);
-          answer(secure, 502, `Klyro's egress proxy could not send this request to ${host}.`);
-        });
-      }
-    };
-    http.on("request", (request, response) => begin(request, response, false));
-    // Without these two, Node would answer an Expect by itself, before the rules saw the request.
-    http.on("checkContinue", (request, response) => begin(request, response, true));
-    http.on("checkExpectation", (request, response) => begin(request, response, false));
-    http.on("connect", (request) => begin(request, undefined, false));
-    http.on("clientError", (error) => {
-      if (over) return;
-      report(error);
-      breakOff(secure, 400, "Klyro's egress proxy could not read this request: it is not valid HTTP/1.1.");
-    });
-    http.emit("connection", secure);
-    wait(limits.nextRequestMs);
-  };
+  const connection: Connection = { instance, client, host, port, current: undefined, over: false, cancelWait: ignore };
+  client.once("close", () => finish(connection));
 
   const server = createTlsServer({ ...credentials, ALPNProtocols: ["http/1.1"], minVersion: "TLSv1.2" });
-  server.on("connection", () => wait(limits.handshakeMs));
+  server.on("connection", () => wait(connection, instance.limits.handshakeMs));
   server.on("tlsClientError", (error) => {
-    if (over) return;
-    report(error);
-    drop();
+    if (connection.over) return;
+    instance.report(error);
+    drop(connection);
   });
   server.on("secureConnection", (secure) => {
-    cancelWait();
+    connection.cancelWait();
     secure.on("error", ignore);
-    if (typeof secure.servername === "string" && hostKey(secure.servername) === host) serveHttp(secure);
-    else drop();
+    if (typeof secure.servername === "string" && hostKey(secure.servername) === host) serveHttp(connection, secure);
+    else drop(connection);
   });
   return server;
 }
