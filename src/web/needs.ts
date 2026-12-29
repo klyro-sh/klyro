@@ -220,8 +220,8 @@ export function noticeNeed({ id, about, page, since }: Notice): NeedDraft {
   return { kind: "access", id, ...named, since, link: "/settings?section=access", actions: [{ id: "settle-notice", label: "It was me", notice: id }], related: [] };
 }
 
-/** The item that a release is due. Its text holds fixed words, numbers and short commit ids only. */
-export function releaseNeed({ repo, commit, since, text }: DueRelease): NeedDraft {
+/** The item that a release is due. Its text holds fixed words, numbers and short commit ids only; the texts of changelog entries are in `release` alone. */
+export function releaseNeed({ repo, commit, since, text, release }: DueRelease): NeedDraft {
   return {
     kind: "release",
     id: `release:${repo.toLowerCase()}`,
@@ -232,6 +232,7 @@ export function releaseNeed({ repo, commit, since, text }: DueRelease): NeedDraf
     link: "/system?tab=updates",
     actions: [{ id: "release-not-now", label: "Not now", commit }],
     related: [],
+    ...(release !== undefined ? { release } : {}),
   };
 }
 

@@ -1,5 +1,5 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MAX_CHANGE_TEXT, parseChange } from "../src/changelog.js";
 import { buildProgram } from "../src/cli.js";
@@ -10,13 +10,12 @@ import type { Inbox } from "../src/decisions/inbox.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { runProcess, type Runner, type RunResult } from "../src/exec.js";
 import { SIGNERS_FILE } from "../src/release.js";
-import { checkReleaseReminder, dueRelease, releaseNotNow, releaseReminderFile } from "../src/release-reminder.js";
+import { checkReleaseReminder, releaseReminderFile } from "../src/release-reminder.js";
 import { QUIET_GIT_ENV } from "../src/updates.js";
 import { nowSchema } from "../src/web/schemas.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
-import { git, type Key, type ReleaseWorld, releaseWorld } from "./release-world.js";
+import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { changelogEntry, git, type ReleaseWorld, releaseWorld, reminderRig, REPO } from "./release-world.js";
 
-const REPO = "klyro-sh/klyro";
 const MINUTE = 60_000;
 const { providers } = configSchema.parse({});
 
@@ -26,60 +25,10 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => world.end());
 
-const entry = (security: boolean, text = "Something changed.") => `---\ntype: fix\n${security ? "security: true\n" : ""}---\n${text}\n`;
-
-type Answer = (program: string, args: readonly string[]) => RunResult | undefined;
+const entry = (security: boolean, text = "Something changed.") => changelogEntry({ security, text });
 
 /** A clone whose remote is `klyro-sh/klyro` by its URL alone; every other git call is real. */
-async function rig(options: { readonly url?: string } = {}) {
-  const { remote, root } = await world.make(world.commits.top);
-  const stateDir = await tempDir();
-  const clock = new FakeClock();
-  const calls: string[][] = [];
-  /** What each `git cat-file` over many objects was asked for. */
-  const asked: Array<{ readonly option: string; readonly blobs: readonly string[] }> = [];
-  const settings = { repo: REPO as string | null, afterDays: 14 };
-  let answer: Answer = () => undefined;
-  const run: Runner = async (program, args, runOptions) => {
-    calls.push([program, ...args]);
-    const option = args.find((arg) => arg.startsWith("--batch"));
-    if (option !== undefined) asked.push({ option: option.split("=")[0] ?? "", blobs: (runOptions?.input ?? "").trim().split("\n") });
-    const given = answer(program, args);
-    if (given !== undefined) return given;
-    if (args.includes("get-url")) return { code: 0, stdout: `${options.url ?? `https://github.com/${REPO.toUpperCase()}.git`}\n`, stderr: "" };
-    return runProcess(program, args, runOptions);
-  };
-  let made = 0;
-  /** Commits `files` on the remote's main; a file given as undefined is removed. */
-  const land = async (subject: string, files: Readonly<Record<string, string | undefined>> = {}): Promise<string> => {
-    made += 1;
-    for (const [name, text] of Object.entries({ "file.txt": `${made}\n`, ...files })) {
-      const file = join(remote, name);
-      if (text === undefined) await rm(file);
-      else {
-        await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, text);
-      }
-    }
-    await git(remote, "add", "-A");
-    await git(remote, "commit", "--quiet", "-m", subject);
-    return git(remote, "rev-parse", "HEAD");
-  };
-  const versioned = (version: string) => land(`version ${version}`, { "package.json": JSON.stringify({ version }) });
-  /** Cuts a release on the remote, and sets the clock to the time in its tag. */
-  const release = async (version: string, key?: Key): Promise<string> => {
-    const commit = await versioned(version);
-    await world.sign(remote, `v${version}`, commit, key);
-    clock.time = Number(await git(remote, "for-each-ref", "--format=%(taggerdate:unix)", `refs/tags/v${version}`)) * 1000;
-    return commit;
-  };
-  const step = () => checkReleaseReminder({ root, run, stateDir, env: QUIET_GIT_ENV, clock, settings, providers, alive: () => true });
-  const item = () => dueRelease({ stateDir, clock, settings });
-  const text = async () => (await item())?.text;
-  const file = () => readFile(releaseReminderFile(stateDir), "utf8").catch(() => undefined);
-  const notNow = async (commit?: string) => releaseNotNow({ stateDir, clock, settings }, commit ?? (await item())?.commit ?? "");
-  return { remote, root, stateDir, clock, asked, calls, settings, land, versioned, release, step, item, text, file, notNow, run, answers: (next: Answer) => (answer = next) };
-}
+const rig = (options: { readonly url?: string } = {}) => reminderRig(world, options);
 
 describe("when a release is due", () => {
   it("is due 14 days after the time in the last release's tag, once something merged", async () => {
@@ -92,7 +41,7 @@ describe("when a release is due", () => {
     expect(await r.item()).toBeUndefined();
     r.clock.time = tagged + 14 * DAY;
     await r.step();
-    expect(await r.item()).toEqual({
+    expect(await r.item()).toMatchObject({
       repo: REPO,
       commit: await git(r.remote, "rev-parse", "HEAD"),
       since: new Date(tagged + 14 * DAY).toISOString(),
@@ -251,15 +200,23 @@ describe("a security fix", () => {
     expect(counts[1]).toBe(counts[0]);
   });
 
-  it("lets no text of an entry or a commit reach the item, the record or the line", async () => {
+  it("lets the text of an entry reach only the details, and no text of a commit the item, the record or the line", async () => {
     const r = await rig();
     await r.release("1.0.0");
     const evil = "<img src=x onerror=MARKER> \u001b[31m $(touch MARKER) `rm -rf MARKER`";
-    await r.land(`${evil} \u001e\u001f (#99999999999999999999)`, { "changes/evil.md": entry(true, evil) });
+    await r.land(`SUBJECT ${evil} \u001e\u001f (#99999999999999999999)`, { "changes/evil.md": entry(true, evil) });
     const line = await r.step();
     const id = (await git(r.remote, "rev-parse", "HEAD")).slice(0, 7);
     expect(await r.text()).toContain(`: commit ${id}.`);
-    for (const shown of [line, await r.file(), JSON.stringify(await r.item())]) expect(shown).not.toMatch(/MARKER|<img|\\u001b|\u001b|touch|99999/);
+    const { release, ...item } = (await r.item()) ?? {};
+    const { due, ...record } = JSON.parse((await r.file()) ?? "");
+    const { details, ...why } = due;
+    for (const shown of [line, JSON.stringify([record, why]), JSON.stringify(item)]) expect(shown).not.toMatch(/MARKER|<img|\\u001b|\u001b|touch|99999|SUBJECT/);
+    // The entry's text is in the details alone, escaped; the commit's subject is nowhere.
+    for (const shown of [details, release]) {
+      expect(shown.entries).toEqual([{ type: "fix", security: true, by: id, text: evil.replace("\u001b", "\\u001b") }]);
+      expect(JSON.stringify(shown)).not.toMatch(/99999|SUBJECT/);
+    }
   });
 });
 
@@ -525,6 +482,7 @@ describe("klyro daily and GET /now", () => {
         link: "/system?tab=updates",
         actions: [{ id: "release-not-now", label: "Not now", commit: (await w.r.item())?.commit }],
         related: [],
+        release: { version: "0.1.0", sentences: ["First set version 0.1.0 in package.json on main, by a pull request."], sinceRelease: false, entries: [], more: 0 },
       },
     ]);
     expect(shown.waiting).toBe(shown.all);

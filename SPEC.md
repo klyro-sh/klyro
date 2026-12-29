@@ -6168,12 +6168,24 @@ It never signs, creates or pushes a tag.
   An entry over 64 KiB, or one in a form `readEntry` (`src/changelog.ts`) refuses, counts as one without the marker.
   Git gives the sizes first, so the content of a larger one is never read.
   The log, the sizes and the contents take three git processes at most, however many entries there are.
+- **What the release would bring** (`src/release-steps.ts`) is worked out while a release is due, also while "Not now" hides the item, from the clone alone.
+  The entries are the changelog entries that those changes added; without a valid release, all that were added on the branch.
+  A path that was added twice counts once, by its newest commit, and as a security fix when any of its adds had the marker.
+  At most 20 are recorded, security fixes first and then newest first, each with its type, its pull request number or short commit id, and its text on one line, escaped and cut to 200 characters; the others are counted.
+  An entry that cannot be read, or is over 64 KiB, has fixed words in place of its text and the type `change`.
+- **The version** it suggests is the one in the tracked commit's `package.json`, when that has the form of a release name without the `v` and is higher than every tag of the clone with a release name, valid or not.
+  Else it is `0.1.0` without such a tag, and otherwise the highest of them with its minor number raised when one of the entries is a `feature` or a `change`, or its patch number when none is; the item then says that a pull request sets that version first.
+  Klyro never raises the major number.
+  When the remote has no tag of the highest one's name, the item says so.
+- **A failure there** never fails the step and changes nothing about why a release is due: the record then has no details, and the step's line and the page say so.
 - **A check that cannot be made** (a failed fetch, remote tags that cannot be listed, a shallow clone, a missing tool, no usable signers file) makes the step fail with the reason and leaves the record as it was.
   It never reads as "nothing is due" or "no release".
-- **The record** is `<state>/release-reminder.json`: the repository, the commit judged, the last release's tag and time, since when a release is due and why, how many changes wait, the pull request numbers of the security fixes (or short commit ids), and the last "Not now".
+- **The record** is `<state>/release-reminder.json`: the repository, the commit judged, the last release's tag and time, since when a release is due and why, how many changes wait, the pull request numbers of the security fixes (or short commit ids), what the release would bring, and the last "Not now".
+  Details that do not parse are dropped alone; anything else that does not parse makes the record count as none.
   The start stays while a release is due and begins anew with a new release.
 - **The Inbox item** (kind `release`, id `release:<repo>`) shows while the record says that a release is due and is about the repository that is set.
   Its text holds only fixed words, counts, days, pull request numbers and short commit ids: no text from a commit, a tag or a changelog entry.
+  The entries' texts are only in its field `release`, with the version, and the page shows them as plain text under the buttons.
   It names at most five security fixes and counts the rest.
   It counts as waiting.
 - **"Not now"** (`POST /updates/release-not-now` with the commit the page showed) hides the item for 7 days.

@@ -65,6 +65,29 @@ export interface NeedItem {
   readonly since?: string;
   /** The decision that asks the owner the same thing, only while it waits for them; never on an item of kind `decision`. */
   readonly decision?: string;
+  /** On an item of kind `release` only: what the release would bring; absent while Klyro does not know it. */
+  readonly release?: NeedRelease;
+}
+
+/** What the release that is due would bring, and the version to use. */
+export interface NeedRelease {
+  /** Three numbers, without the `v`. */
+  readonly version: string;
+  /** What to know about that version, in Klyro's own words. */
+  readonly sentences: readonly string[];
+  /** There is a valid last release, which the entries came after. */
+  readonly sinceRelease: boolean;
+  /** Security fixes first, then newest first; at most 20. */
+  readonly entries: ReadonlyArray<{
+    readonly type: ChangeType;
+    readonly security: boolean;
+    /** Its pull request (`#12`), or a direct push's short commit id. */
+    readonly by: string;
+    /** The changelog entry's text on one line, escaped and cut. */
+    readonly text: string;
+  }>;
+  /** How many entries are not among them. */
+  readonly more: number;
 }
 
 /** How many things wait for the owner: the Now view's items that name no `decision`. */
