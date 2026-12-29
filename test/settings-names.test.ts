@@ -14,8 +14,8 @@ const filesIn = (folder: string, wanted: (name: string) => boolean): string[] =>
 /** Each file that holds one of the texts, with the text. */
 const found = (files: readonly string[], texts: readonly string[]): string[] =>
   files.flatMap((file) => {
-    const text = readFileSync(`${ROOT}${file}`, "utf8");
-    const content = file.endsWith(".md") ? unwrap(text) : text;
+    const raw = readFileSync(`${ROOT}${file}`, "utf8");
+    const content = file.endsWith(".md") ? unwrap(raw) : raw;
     return texts.filter((text) => content.includes(text)).map((text) => `${file}: ${text}`);
   });
 
