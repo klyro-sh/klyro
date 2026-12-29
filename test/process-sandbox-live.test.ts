@@ -1,13 +1,17 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, readdirSync } from "node:fs";
-import { cp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { createServer, type IncomingHttpHeaders, request as httpRequest } from "node:http";
+import { type AddressInfo, connect } from "node:net";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { realAfter } from "../src/clock.js";
+import { startKeyRelay } from "../src/key-relay/relay.js";
 import { listenForCheck, runSandboxed, runSandboxedWithServer, sandboxHolds, type SandboxDeps, type SandboxPolicy } from "../src/platform/process-sandbox.js";
 import type { Attempt } from "../src/platform/sandbox-check.js";
-import { goneSoon, pidIn, tempDir } from "./helpers.js";
+import { runOpenCode } from "../src/runtimes/opencode/run.js";
+import { expectOnlyEmptyRun, goneSoon, pidIn, tempDir } from "./helpers.js";
 import { cut, endOf, LIVE_VARIABLE, liveChoice, refusalOf } from "./live-sandbox.js";
 
 /**
@@ -162,6 +166,87 @@ async function besideServer({ service, stay = false }: { service: boolean; stay?
   }
 }
 
+const OPENCODE_KEY = "sk-made-up-for-this-test-0123456789";
+
+/** The code of the error when nothing answers there. */
+const refusedAt = (address: { port: number; host: string } | { path: string }) =>
+  new Promise<string | undefined>((resolve) => {
+    const socket = connect(address, () => {
+      socket.destroy();
+      resolve("it answers");
+    });
+    socket.on("error", (error: NodeJS.ErrnoException) => resolve(error.code));
+  });
+
+/**
+ * `runOpenCode` with test/fixtures/opencode/scripted.mjs for OpenCode, the real relay and the real sandbox. The relay sends to a
+ * provider of the test's own. Afterwards nothing of the run may be left. With `stay` the time is up once both programs run.
+ */
+async function openCodeRun({ reads = false, stay = false } = {}) {
+  const root = await realpath(await tempDir());
+  const [stateDir, folder, command] = ["state", "code", "opencode.mjs"].map((name) => join(root, name)) as [string, string, string];
+  await Promise.all([mkdir(stateDir), mkdir(folder), writeFile(join(root, "beside"), "closed")]);
+  await Promise.all([writeFile(join(folder, "file"), "in the folder"), symlink(join(root, "beside"), join(folder, "link"))]);
+  // The sandbox starts no `/usr/bin/env`, so the first line names Node itself.
+  const script = await readFile(join(import.meta.dirname, "fixtures/opencode/scripted.mjs"), "utf8");
+  await writeFile(command, `#!${await realpath(process.execPath)} --openssl-config=/dev/null\n${script}`, { mode: 0o755 });
+
+  const asked: IncomingHttpHeaders[] = [];
+  const provider = createServer((request, response) => {
+    asked.push(request.headers);
+    request.resume().on("end", () => response.writeHead(200, { "content-type": "application/json" }).end('{"content":[{"type":"text","text":"the model\'s answer"}]}'));
+  });
+  await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  const { port } = provider.address() as AddressInfo;
+
+  let relayAddress: Parameters<typeof refusedAt>[0] | undefined;
+  let pids: number[] = [];
+  try {
+    const result = await runOpenCode(
+      {
+        command,
+        api: "anthropic",
+        key: OPENCODE_KEY,
+        model: "model-5.1",
+        system: "You answer.",
+        prompt: JSON.stringify({ backwards: [...OPENCODE_KEY].reverse().join(""), stay, ...(reads ? { folder } : {}) }),
+        read: reads ? { folder, ripgrep: "/usr/bin/true" } : null,
+        stateDir,
+        timeoutMs: 25_000,
+      },
+      {
+        managedPaths: () => [],
+        startRelay: async (options) => {
+          const relay = await startKeyRelay({ ...options, request: ({ method, path, headers }) => httpRequest({ host: "127.0.0.1", port, method, path, headers, agent: false }) });
+          relayAddress = "socket" in options.listen ? { path: options.listen.socket } : { host: "127.0.0.1", port: relay.port! };
+          expect(await refusedAt(relayAddress)).toBe("it answers");
+          return relay;
+        },
+        runSandbox: async (policy, call, server) => {
+          const files = ["serve", "run"].map((name) => join(call.env.XDG_STATE_HOME!, name));
+          const atOnce = (ms: number, fn: () => void) => {
+            if (ms !== call.timeoutMs) return realAfter(ms, fn);
+            void vi.waitFor(() => files.map(pidIn), { timeout: ms }).catch(() => undefined).then(fn);
+            return () => undefined;
+          };
+          const run = await runSandboxedWithServer(policy, call, server, stay ? { after: atOnce } : {});
+          pids = files.map(pidIn);
+          return run;
+        },
+      },
+    );
+    expect(pids, JSON.stringify(result)).toHaveLength(2);
+    // On Linux the numbers are those of the sandbox's own list, which ended with it.
+    if (MAC) for (const pid of pids) await goneSoon(pid);
+    expect(await refusedAt(relayAddress!)).toBe(MAC ? "ECONNREFUSED" : "ENOENT");
+    await expectOnlyEmptyRun(stateDir);
+    return { result, asked };
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+}
+
 describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
   beforeEach(() => {
     if (CHOICE.do === "fail") throw new Error(CHOICE.reason);
@@ -211,6 +296,23 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
   it("ends a server and its program at the time limit", async () => {
     const run = await besideServer({ service: false, stay: true });
     expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 124, timedOut: true });
+  });
+
+  const NO_KEY = { inEnvironment: false, inConfig: false };
+  const REPORT = { model: "the model's answer", server: NO_KEY, program: NO_KEY };
+  it.each([
+    ["without a folder", false, REPORT],
+    ["with a folder, which it can only read", true, { ...REPORT, reads: { file: "in the folder", link: MAC ? "EPERM" : "ENOENT", write: MAC ? "EPERM" : "EROFS" } }],
+  ])("answers a prompt with a scripted OpenCode %s", async (_name, reads, report) => {
+    const { result, asked } = await openCodeRun({ reads });
+    expect(result).toMatchObject({ ok: true });
+    expect(JSON.parse(result.ok ? result.reply : "")).toEqual(report);
+    expect(asked.map((headers) => headers["x-api-key"])).toEqual([OPENCODE_KEY]);
+  });
+
+  it("ends a scripted OpenCode at the time limit", async () => {
+    const { result } = await openCodeRun({ stay: true });
+    expect(result).toEqual({ ok: false, error: "OpenCode took longer than 25 s" });
   });
 
   if (MAC) {

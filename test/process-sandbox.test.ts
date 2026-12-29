@@ -680,11 +680,12 @@ it("reads Node's libraries again after a read that failed, and puts the report's
   }
 });
 
-it("is imported by nothing else in src: no caller relies on it yet", () => {
+it("is imported in src only by the one OpenCode run, and only as process-sandbox.ts", () => {
   const src = join(import.meta.dirname, "../src");
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
   const parts = files.filter((name) => dirname(name) === "platform" && /\/(process-)?sandbox(-[a-z-]+)?\.ts$/.test(name));
   expect(parts).toHaveLength(10);
   const others = files.filter((name) => !parts.includes(name));
-  expect(others.filter((name) => /["/]platform\/(process-sandbox|sandbox-[a-z-]+)\.js"|"\.\/(process-sandbox|sandbox-(inner|check|server|holds|run|policy|seatbelt|bubblewrap|own-programs))\.js"/.test(readFileSync(join(src, name), "utf8")))).toEqual([]);
+  expect(others.filter((name) => /["/]platform\/(process-sandbox|sandbox-[a-z-]+)\.js"|"\.\/(process-sandbox|sandbox-(inner|check|server|holds|run|policy|seatbelt|bubblewrap|own-programs))\.js"/.test(readFileSync(join(src, name), "utf8")))).toEqual(["runtimes/opencode/run.ts"]);
+  expect(readFileSync(join(src, "runtimes/opencode/run.ts"), "utf8")).not.toMatch(/platform\/sandbox-/);
 });
