@@ -281,7 +281,7 @@ klyro remote status
 
 ### Keys for push notifications
 
-Klyro will send push notifications to the mobile app straight through Apple and Google, with keys of your own. Nothing is sent yet; you can already give Klyro the keys.
+Klyro will send push notifications to the mobile app straight through Apple and Google, with keys of your own. No event sends a push yet; you can already give Klyro the keys and send a test push.
 
 - **Apple:** in your Apple Developer account, under Certificates, Identifiers & Profiles > Keys, make a key with the Apple Push Notifications service (APNs) turned on, and download its `.p8` file. Apple offers that download only once. The key's id is on the same page, and your team id is under Membership details. A key for one environment only is set with `--environment production` or `--environment sandbox`.
 - **Google:** in the Firebase console, under Project settings > Service accounts, generate a new private key. The download is a JSON file.
@@ -290,9 +290,12 @@ Klyro will send push notifications to the mobile app straight through Apple and 
 klyro push setup apple AuthKey.p8 --key-id ABCDE12345 --team-id TEAM123456 --environment both
 klyro push setup google service-account.json
 klyro push status
+klyro push test
 ```
 
 Klyro keeps the keys in its secret store, which needs SOPS and age, and never shows them again. The files still hold the keys in the clear: move them to a safe place, such as a password manager, or delete them. Setting a key again replaces it, and `klyro push remove apple` or `klyro push remove google` removes it.
+
+`klyro push test` sends a test push to each phone the mobile app registered, and says whether Apple or Google accepted it. That does not say that the push arrived: look at the phone. `klyro doctor` says whether a key is set for each registered phone.
 
 ## Safety
 

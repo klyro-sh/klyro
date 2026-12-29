@@ -47,6 +47,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["push setup google account.json", PUSH_OWNER_ONLY],
   ["push status --json", PUSH_OWNER_ONLY],
   ["push remove apple", PUSH_OWNER_ONLY],
+  ["push test", PUSH_OWNER_ONLY],
   ["draft return dr-0a1b2c3d --reason unclear", DRAFT_OWNER_ONLY],
   ["env list", ENV_OWNER_ONLY],
   ["env show prod", ENV_OWNER_ONLY],

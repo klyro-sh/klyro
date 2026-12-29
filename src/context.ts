@@ -60,6 +60,10 @@ import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
+import type { PushCredentials } from "./push/credentials.js";
+import type { CountingPhones } from "./push/phones.js";
+import { PushSender } from "./push/send.js";
+import { type PushNetwork, REAL_PUSH_NETWORK } from "./push/transport.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
@@ -111,6 +115,8 @@ export interface ContextDeps {
   readonly localFetch?: typeof fetch;
   /** Lets tests reach a fake Linear, for `klyro linear` and doctor's Linear check. */
   readonly linearFetch?: typeof fetch;
+  /** Lets tests reach fake Apple and Google push services. */
+  readonly pushNetwork?: PushNetwork;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
   /** The folder a command runs in; tests pass their own. Defaults to the process's. */
@@ -435,6 +441,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         root: deps.root ?? CLONE_ROOT,
         // Health runs no git fetch; System > Updates shows whether the clone is current.
         checkFreshness: false,
+        ...(deps.secretStore !== undefined ? { secretStore: deps.secretStore } : {}),
         ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
         ...(deps.linearFetch !== undefined ? { linearFetch: deps.linearFetch } : {}),
       }),
@@ -650,6 +657,28 @@ export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity 
 /** The sign-in devices and sessions in `<state>/identity/`. `report` takes what a removal could not tidy up; absent, standard error does. */
 export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">, report?: (line: string) => void): IdentityStore {
   return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock, { report });
+}
+
+/**
+ * The phones that take a push now. Unlike `signInConfig`, it reads the config
+ * each time and fails when it cannot: sign-in that was just turned off ends
+ * every push at once.
+ */
+export function countingPhones(deps: Pick<ContextDeps, "paths" | "clock">): Promise<CountingPhones> {
+  return identityStore(deps).phones.counting(signInNow(deps));
+}
+
+const signInNow = (deps: Pick<ContextDeps, "paths">) => async (): Promise<boolean> => (await loadConfig(deps.paths.configFile)).config.identity.signIn;
+
+/** Sends pushes to the app's phones. `credentials` is asked once per push. */
+export function pushSender(deps: Pick<ContextDeps, "paths" | "clock" | "pushNetwork">, options: { readonly credentials: () => Promise<PushCredentials>; readonly report: (line: string) => void }): PushSender {
+  return new PushSender({
+    ...options,
+    phones: identityStore(deps).phones,
+    signInOn: signInNow(deps),
+    clock: deps.clock ?? systemClock,
+    network: deps.pushNetwork ?? REAL_PUSH_NETWORK,
+  });
 }
 
 /** Who made each change in the web app or with a command in a terminal, in `<state>/activity-log.jsonl`. */

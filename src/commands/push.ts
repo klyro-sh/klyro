@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { Command, CommanderError } from "commander";
-import { type ContextDeps, secretStore } from "../context.js";
+import { type ContextDeps, countingPhones, pushSender, secretStore } from "../context.js";
 import { PUSH_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import {
   APPLE_ENVIRONMENTS,
@@ -12,15 +12,23 @@ import {
   googleCredential,
   type GooglePublic,
   googleValue,
+  type PushCredentials,
   PUSH_SECRETS,
   readCredentialFile,
   readPushCredentials,
   type Stored,
 } from "../push/credentials.js";
+import type { PushPhone } from "../push/phones.js";
+import type { PushResult } from "../push/send.js";
 import { InvalidRequest } from "../refusal.js";
+import { safeText } from "../text.js";
+import { duration } from "../web/shared.js";
+import { PUSH_PLATFORM_WORDS } from "../web/shared-push.js";
+import { errLine } from "./io.js";
 
 export interface PushIo {
   readonly out: (text: string) => void;
+  readonly err: (text: string) => void;
   readonly fail: () => void;
 }
 
@@ -41,7 +49,7 @@ export function registerPushCommands(program: Command, deps: ContextDeps, io: Pu
   // The commands below take both settings over from the group.
   const push = program
     .command("push")
-    .description("Keep your own Apple and Google keys for push notifications to your phones; nothing is sent yet")
+    .description("Keep your own Apple and Google keys for push notifications to your phones, and send a test push")
     .configureOutput({ outputError: () => {} })
     .exitOverride(refuseUsage);
   const setup = push.command("setup").description("Check a key and keep it in the secret store, in the place of the one before");
@@ -134,6 +142,59 @@ export function registerPushCommands(program: Command, deps: ContextDeps, io: Pu
       const removed = await secretStore(deps).delete(PUSH_SECRETS.google);
       print(removed ? "The Google key is removed." : "No Google key is set.");
     });
+
+  push
+    .command("test")
+    .description("Send a test push to each of the app's registered phones, and say whether Apple or Google accepted it")
+    .action(async () => {
+      refuseInSession(deps.env, PUSH_OWNER_ONLY);
+      const read = await countingPhones(deps);
+      if ("unreadable" in read) throw read.unreadable;
+      const { phones } = read;
+      if (phones.length === 0) {
+        print("No phone is registered for push notifications, or sign-in is off (identity.signIn). Sign in to the mobile app and allow its notifications.");
+        return io.fail();
+      }
+      // Read once, however many phones there are.
+      let kept: Promise<PushCredentials> | undefined;
+      const sender = pushSender(deps, { credentials: () => (kept ??= readPushCredentials(secretStore(deps))), report: errLine(io) });
+      const results = await Promise.allSettled(phones.map((phone) => sender.send(phone, TEST_PUSH)));
+      for (const [i, phone] of phones.entries()) {
+        const result = results[i] as PromiseSettledResult<PushResult>;
+        const text = result.status === "fulfilled" ? resultText(phone, result.value) : `not sent: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`;
+        print(`${phoneText(phone)}: ${safeText(text)}`);
+      }
+      if (results.some((r) => r.status === "rejected" || r.value.state !== "delivered")) io.fail();
+    });
+}
+
+const TEST_PUSH = { title: "Klyro test push", id: "test", maxWaitMs: 0 };
+
+const phoneText = (phone: PushPhone): string =>
+  `${PUSH_PLATFORM_WORDS[phone.platform]}${phone.platform === "ios" ? ` (${phone.environment})` : ""}, registered ${phone.registeredAt}`;
+
+/** Codes a wrong clock gives too, since each JWT holds the time it was made. */
+const CLOCK_CODES: readonly string[] = ["invalid_grant", "ExpiredProviderToken"];
+
+/** What came of a test push, in the owner's words. */
+function resultText(phone: PushPhone, result: PushResult): string {
+  const service = phone.platform === "ios" ? "Apple" : "Google";
+  switch (result.state) {
+    case "delivered":
+      return `${service} accepted the push, which does not say that it arrived`;
+    case "gone":
+      return "not sent: the phone does not count any more, since its app lost its access or registered again, or sign-in was turned off";
+    case "dropped":
+      return `not sent: ${service} says that the phone's address is dead, so Klyro forgets it; the app has to register the phone again`;
+    case "no-key":
+      return `not sent: ${result.text}`;
+    case "refused":
+      return `not sent: ${service} refused your key (${result.code})${CLOCK_CODES.includes(result.code) ? "; a wrong clock on this machine gives the same answer, so check it first" : ""}`;
+    case "failed":
+      return `not sent: ${result.reason}${result.reason === "BadDeviceToken" ? "; the phone's address may be of Apple's other environment, and then the app has to register it again" : ""}`;
+    case "later":
+      return `not accepted: ${result.reason}; try again in ${result.waitMs < 60_000 ? `${Math.ceil(result.waitMs / 1000)} seconds` : duration(Math.ceil(result.waitMs / 60_000) * 60_000)}`;
+  }
 }
 
 function chosenEnvironments(given: string | undefined): readonly AppleEnvironment[] {

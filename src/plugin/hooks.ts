@@ -955,7 +955,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   // Both name the subcommand: "Klyro Linear" alone stands in ordinary commit messages.
   [{ ownerCall: ownerCall("linear", "key") }, LINEAR_KEY_OWNER_ONLY],
   [{ ownerCall: ownerCall("linear", "(?:teams|connect|disconnect)") }, LINEAR_CONNECT_OWNER_ONLY],
-  [{ ownerCall: ownerCall("push", "(?:setup|status|remove)") }, PUSH_OWNER_ONLY],
+  [{ ownerCall: ownerCall("push", "(?:setup|status|remove|test)") }, PUSH_OWNER_ONLY],
   [{ ownerCall: ownerCall("runtime", "sign-in") }, RUNTIME_SIGN_IN_OWNER_ONLY],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
   [{ ownerCall: IDENTITY_CALL }, IDENTITY_REASON],
