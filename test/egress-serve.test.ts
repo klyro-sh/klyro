@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { EgressServer, type EgressServerDeps } from "../src/egress/serve.js";
 import { egressFile, type EgressFileProblem, type EgressFileSystem } from "../src/egress/session-file.js";
-import { content, failingOpen, failingOpenOf, failure, FakePorts, put, tokenOf, watchedFiles } from "./egress-serve-fakes.js";
+import { content, failingOpen, failingOpenOf, failure, FakePorts, noSources, part, put, tokenOf, watchedFiles } from "./egress-serve-fakes.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 const P = 26_001;
@@ -25,7 +25,7 @@ async function setup(more: Partial<EgressServerDeps> = {}) {
     const timer = setImmediate(fn);
     return () => clearImmediate(timer);
   };
-  const server = new EgressServer({ stateDir, clock, write: (text) => lines.push(text), start: ports.start, after, ...more });
+  const server = new EgressServer({ stateDir, clock, write: (text) => lines.push(text), sources: noSources(), start: ports.start, after, ...more });
   const scans = async (count: number): Promise<void> => {
     for (let i = 0; i < count; i++) {
       await server.scan();
@@ -70,6 +70,7 @@ const BAD: Record<EgressFileProblem, { make?: (stateDir: string) => Promise<unkn
   token: { make: (dir) => put(dir, "a", content("a", P, { token: "MARKER" })) },
   hosts: { make: (dir) => put(dir, "a", content("a", P, { hosts: "MARKER" })) },
   host: { make: (dir) => put(dir, "a", content("a", P, { hosts: ["MARKER:99999"] })) },
+  secrets: { make: (dir) => put(dir, "a", content("a", P, { secrets: part({ environment: "MARKER" }) })) },
 };
 
 describe("a scan of klyro egress serve", () => {
