@@ -251,6 +251,10 @@ export const WORKER_DENY: readonly string[] = [
   "klyro linear*",
   "*dist/bin.js linear*",
   "env * klyro linear*",
+  // So are the Apple and Google push keys.
+  "klyro push*",
+  "*dist/bin.js push*",
+  "env * klyro push*",
   // Claude Code runs the plugin's hooks itself, not through Bash: only a worker writing another session's activity matches.
   "klyro hook*",
 ];
