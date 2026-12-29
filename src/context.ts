@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { ConfigError, configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -438,11 +438,8 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     triagePulls: async () => (await readTriageChanges(deps.paths.stateDir)).map((r) => r.change),
     triageStandings: () => readTriageStandings(deps.paths.stateDir),
     dueRelease: async () => {
-      const reminder = await reminderDeps(deps).catch((error: unknown) => {
-        // The config check has its own item about this.
-        if (error instanceof ConfigError) return undefined;
-        throw error;
-      });
+      // A config that cannot be read has an item of its own, from the config check.
+      const reminder = await reminderDeps(deps).catch(() => undefined);
       return reminder === undefined ? undefined : dueRelease(reminder);
     },
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),

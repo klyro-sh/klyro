@@ -472,6 +472,9 @@ describe("klyro daily and GET /now", () => {
     // The other items still show while the config cannot be read.
     await writeFile(w.paths.configFile, JSON.stringify({ releaseReminder: { repo: "klyro" } }));
     expect((await w.now()).items).toEqual([]);
+    await rm(w.paths.configFile);
+    await mkdir(w.paths.configFile);
+    expect((await w.now()).items).toEqual([]);
   });
 
   it("starts no program for the step while it is off, and writes no file", async () => {
