@@ -193,7 +193,7 @@ flowchart LR
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
-  A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token are in `src/runtimes/claude-code/shell.ts`.
+  A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.

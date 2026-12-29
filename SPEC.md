@@ -2723,7 +2723,8 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1103 | [Injection](#injection): `klyro egress serve` gives a session's instance the secrets of the environment its egress file names, and writes the certificate of its authority, built; no session's file names one yet |
 | klyro-sh/klyro#1104 | [Injection](#injection): the record of misused placeholders and the `secret-misuse` event, built; no session has a placeholder yet |
 | klyro-sh/klyro#1118 | [Injection](#injection): the "Needs you" item about a misuse, and how the owner settles it, built; no session has a placeholder yet |
-| klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and the variables that make its tools trust the certificate authority |
+| klyro-sh/klyro#1151 | [Injection](#injection): the variables that make a session's tools trust its certificate authority, built; no session gets them yet |
+| klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
@@ -2834,7 +2835,7 @@ Each secret in an environment names:
 - **Hosts a secret cannot name:** a host of any code host or tracker Klyro knows, whichever is configured, any name below one, or a wildcard that covers one, since a worker writes there only through Klyro's own commands.
   A local name (`localhost`, `.local`, `.internal`) neither.
 - **Headers a secret cannot name,** in any case: `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Expect` and every `Proxy-*`.
-- **Variables a secret cannot name,** since they change how programs run or sign in: `PATH`, `HOME`, `SHELL`, `ENV`, `IFS`, `TMPDIR`, `ZDOTDIR`, `PROMPT_COMMAND`, `PS4`, `MAKEFLAGS`, `OPENSSL_CONF`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE`, `EDITOR`, `VISUAL`, `PAGER`, `BROWSER`, `BASH_ENV`, `SANDBOX_RUNTIME`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `GRPC_PROXY`, and every name that starts with `KLYRO_`, `GIT_`, `GH_`, `GITHUB_`, `LINEAR_`, `CLAUDE_`, `ANTHROPIC_`, `CODEX_`, `LD_`, `DYLD_`, `NODE_`, `NPM_`, `PYTHON`, `RUBY`, `PERL`, `JAVA_`, `BASH_`, `ZSH_`, `XDG_`, `SSH_`, `SSL_`, `CURL_`, `SOPS_`, `DOCKER_`, `CLOUDSDK_`, `CARGO_`, `RUSTC_`, `PIP_`, `UV_`, `YARN_`, `PNPM_` or `NIX_`.
+- **Variables a secret cannot name,** since they change how programs run or sign in: `PATH`, `HOME`, `SHELL`, `ENV`, `IFS`, `TMPDIR`, `ZDOTDIR`, `PROMPT_COMMAND`, `PS4`, `MAKEFLAGS`, `OPENSSL_CONF`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE`, `DENO_CERT`, `EDITOR`, `VISUAL`, `PAGER`, `BROWSER`, `BASH_ENV`, `SANDBOX_RUNTIME`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `GRPC_PROXY`, and every name that starts with `KLYRO_`, `GIT_`, `GH_`, `GITHUB_`, `LINEAR_`, `CLAUDE_`, `ANTHROPIC_`, `CODEX_`, `LD_`, `DYLD_`, `NODE_`, `NPM_`, `PYTHON`, `RUBY`, `PERL`, `JAVA_`, `BASH_`, `ZSH_`, `XDG_`, `SSH_`, `SSL_`, `CURL_`, `SOPS_`, `DOCKER_`, `CLOUDSDK_`, `CARGO_`, `RUSTC_`, `PIP_`, `UV_`, `YARN_`, `PNPM_` or `NIX_`.
 - **When the rules hold.**
   When an entry is stored and again each time it is read, so an entry that a later Klyro refuses gives nothing.
   An entry that does not count never affects another.
@@ -3039,9 +3040,14 @@ How a session's commands get to it:
   For a session with a good egress file, the `session-start` hook adds lines that Claude Code runs before each command.
   They act only with `SANDBOX_RUNTIME=1` and an `HTTP_PROXY` that is exactly `http://localhost:` and digits, so a command outside the sandbox keeps its own network.
   They keep that port, which on Linux is that of a bridge inside the sandbox, and set `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `GRPC_PROXY`, in both cases, `DOCKER_HTTP_PROXY` and `DOCKER_HTTPS_PROXY` to the address with the user `klyro` and the token, and also `CLOUDSDK_PROXY_USERNAME`, `CLOUDSDK_PROXY_PASSWORD` and `GIT_HTTP_PROXY_AUTHMETHOD=basic`.
+- **The certificate variables,** in the same lines and under the same two conditions, for a session whose egress file names an environment: `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO` and `DENO_CERT`.
+  Each holds the path of the session's `bundle.pem` ([Injection](#injection)), in place of a file the owner's own shell may name there; a company's authority still works when the system trusts it, since the bundle holds the system's.
+  The path is quoted for the shell.
+  A session whose path holds a line break gets none of them.
+  No session gets them yet: klyro-sh/klyro#327, which writes the environment into the file, is the first to use them.
 - **The token in that file.**
   It is written only when it holds nothing but letters, digits, `_` and `-`, as `createEgressFile` makes it, and only into a regular file with one link that belongs to the user, opened without following a link and set to mode 0600 first.
-  The lines take the place of those of an older token.
+  The lines take the place of those of an earlier start.
   Otherwise no token is written, the hook says nothing of it, and the commands have no network, because the proxy answers 407.
   The token is also in the command line of the session's shells, which a program outside the sandbox that runs as the owner can see, and a sandboxed command of another session cannot.
 - **What gets no network through it:** programs that speak only SOCKS, rsync and FTP, and on macOS git over SSH.
@@ -3079,7 +3085,7 @@ It serves Klyro's own calls to a provider and gives no session a secret, so the 
 
 The rules on a request (`src/egress/injection.ts`) and the connections around them (`src/egress/tls-end.ts`) are built, and an instance of the proxy that is given secrets uses both.
 `klyro egress serve` gives them to the instance of a session whose egress file names an environment (`src/egress/serve-secrets.ts`, `src/egress/authority-files.ts`).
-No session uses them yet: klyro-sh/klyro#327 writes the environment into the file at a worker's start, and gives the session the variables that make its tools trust the certificate.
+No session uses them yet: klyro-sh/klyro#327 writes the environment into the file at a worker's start, and with it the session gets the variables that make its tools trust the certificate ("The certificate variables" in [The egress proxy](#the-egress-proxy)).
 No session's file tools can change the certificate files: every session has an `Edit` deny rule for `egress-ca/**` ("[Session sandbox](#session-sandbox)"), and none for reading them, since a worker's tools must.
 
 The proxy swaps a placeholder for its value only when all of this holds:
@@ -3168,6 +3174,8 @@ It is made in memory by the process that uses it, not per install.
 The part that makes it and its hosts' certificates is built (`src/egress/authority.ts`), and `klyro egress serve` makes one for each session whose egress file names an environment; no session's file does yet.
 
 - It is trusted only inside sessions that have secrets, through their environment, never in the system's or a browser's trust store.
+- A program that reads none of the certificate variables does not trust it, so its requests to a secret's hosts fail; other hosts are tunnels and work as before.
+  Such are the programs that ask only the system for its authorities, Go programs on macOS among them, and those that pin a certificate or bring a list of their own.
 - Its certificate is in two files that a sandboxed command can read, in the folder `egress-ca/<session>/` of the state folder, mode 0700: `ca.pem` holds it alone, and `bundle.pem` after the usual authorities, those of Node and of the system, each once, for a tool that takes one file in place of its own.
   When the system's cannot be read, the log says so and the bundle goes without them.
   Both files are written before the session's port opens.
