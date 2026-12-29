@@ -10,11 +10,12 @@ const ROOT = join(import.meta.dirname, "..");
 
 /**
  * Files on neither list: a pull request of the triage that changes only these
- * merges without asking. An entry that ends in a slash is a whole folder, in
- * which nothing is on a list, but for this file in test/. Under src/ each entry
- * is a file, so a new one there always needs a decision. The web app's tests
- * may merge too (`WEB_TEST`). The clerk never reads this list: it asks about a
- * file on one of its own lists, whatever stands here.
+ * merges without asking in every repo but Klyro's own, where only those of
+ * `RUNS_NOWHERE` do. An entry that ends in a slash is a whole folder, in which
+ * nothing is on a list, but for this file in test/. Under src/ each entry is a
+ * file, so a new one there always needs a decision. The web app's tests may
+ * merge too (`WEB_TEST`). The clerk never reads this list: it asks about a file
+ * on one of its own lists, whatever stands here.
  */
 const MAY_MERGE: readonly string[] = [
   "src/away.ts",
@@ -347,7 +348,7 @@ describe("the files that always ask in a pull request of the triage", () => {
     const unknown = (await tracked()).filter((path) => !asks(path) && !mayMerge(path));
     expect(
       unknown,
-      "With selfImprovement.autoMerge on, a triage pull request that changes only these files would merge without asking. If one guards the machine, a secret, a device or these merges, or decides what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready or how the page has the owner sign, or shows or records what was loosened, keeps Klyro's state and events whole or sets up what a machine runs, add it to TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts and to the list pinned in this test. If not, add it to MAY_MERGE in this test.",
+      "With selfImprovement.autoMerge on, a triage pull request that changes only these files would merge without asking in every repo but Klyro's own. If one guards the machine, a secret, a device or these merges, or decides what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready or how the page has the owner sign, or shows or records what was loosened, keeps Klyro's state and events whole or sets up what a machine runs, add it to TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts and to the list pinned in this test. If not, add it to MAY_MERGE in this test.",
     ).toEqual([]);
   });
 

@@ -98,9 +98,9 @@ export const KLYRO_EXTRAS: readonly string[] = [
  * and how the page has the owner sign, and code that shows or records what was
  * loosened, keeps Klyro's state and events whole or sets up what a machine
  * runs. A file on neither this list nor the sensitive one merges without
- * asking. It counts only while `selfImprovement.autoMerge` is on, since every
- * pull request of the triage asks while it is off, and never for a ticket's
- * pull request.
+ * asking, but in Klyro's own repo only one of `RUNS_NOWHERE` does. It counts
+ * only while `selfImprovement.autoMerge` is on, since every pull request of the
+ * triage asks while it is off, and never for a ticket's pull request.
  */
 export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/pipeline/**",
