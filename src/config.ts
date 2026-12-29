@@ -464,7 +464,7 @@ export const configSchema = z.strictObject({
        * the installed commit lists (src/release.ts). Signed from the page,
        * since on `branch` no signature is checked.
        */
-      channel: z.enum(UPDATE_CHANNELS).default("branch"),
+      channel: z.enum(UPDATE_CHANNELS).default("release"),
       /**
        * Update Klyro on its own: a job looks for what `channel` offers and,
        * when there is something new, runs the same update as `klyro update`,
@@ -545,8 +545,8 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
 
 /**
  * What an update follows, read afresh. A config that cannot be read counts as
- * `release`, never as the default, so a broken file never drops the check of a
- * signature; `problem` then says why it cannot be read.
+ * `release` by a rule of its own, whatever the default is, so a broken file never
+ * drops the check of a signature; `problem` then says why it cannot be read.
  */
 export async function readUpdateChannel(file: string): Promise<{ readonly channel: UpdateChannel; readonly problem?: string }> {
   try {
