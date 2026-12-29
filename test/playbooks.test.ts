@@ -3115,6 +3115,11 @@ describe("quality gate reviewer agents", () => {
     expect(manager).toContain("| `held-unblocked` |");
     const holds = manager.slice(manager.indexOf("## Holds"), manager.indexOf("## Never"));
     expect(holds).toContain('gets a "blocked by" dependency on that work');
+    const hold = 'klyro ticket status <ticket> held --reason "<text>" --until <time>';
+    expect(holds.split("\n")).toContain(hold);
+    expect(holds).toContain("The time ends nothing");
+    expect(await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8")).toContain("`--reason \"<text>\"` and `--until <time>`");
+    expect(guardBash('klyro ticket status o/r#2 held --reason "waits for o/r#3" --until 2026-12-29T13:24Z', "manager")).toBeUndefined();
     const commands = holds.split("\n").filter((line) => line.startsWith("klyro ticket block "));
     expect(commands).toEqual(["klyro ticket block <held ticket> --by <blocker>"]);
     expect(guardBash("klyro ticket block o/r#2 --by o/r#3", "manager")).toBeUndefined();

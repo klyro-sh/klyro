@@ -9,7 +9,7 @@
  * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the tabs, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
- * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
+ * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
@@ -48,6 +48,8 @@ import {
   BOARD_FIXTURES,
   INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
+  LONG_HOLD_FIXTURES,
+  LONG_HOLD_TICKET,
   LONG_REPO,
   NO_PASSKEY_FIXTURES,
   SIGNED_IN_FIXTURES,
@@ -258,6 +260,9 @@ const NO_PASSKEY_VIEW = "/settings/access-no-passkey";
 /** Access on the localhost page of a signed-in browser, which alone lists the devices, the clients and the app's signing keys. */
 const SIGNED_IN_VIEW = "/settings/access-signed-in";
 
+/** The Board with the longest reason a hold can have. */
+const LONG_HOLD_VIEW = "/board-long-hold";
+
 /** The address a view opens, where the view's name is not an address of the app. */
 const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
@@ -274,6 +279,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
+  [LONG_HOLD_VIEW]: "/board",
   [PHONE_VIEW]: "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. `launched` is `full` with the longest lines its header can have. */
@@ -303,6 +309,7 @@ const VIEW_READY: Readonly<Record<string, string>> = {
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "/inbox": INBOX_FIXTURES,
   "/board": BOARD_FIXTURES,
+  [LONG_HOLD_VIEW]: LONG_HOLD_FIXTURES,
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
@@ -1095,6 +1102,31 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
       });
       for (const p of problems) lines.push(`/board ${theme} ${width} board-open ${p.selector} ${p.detail}`);
       console.log(`board-open /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/** `long-hold`: the Board with a hold's reason of 200 characters without a space must keep it inside its card, and inside the open ticket, at each width. */
+async function longHoldProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, LONG_HOLD_VIEW, theme, width, async (page) => {
+        const found = await layoutProblems(page, width);
+        const reason = "x".repeat(200);
+        try {
+          const card = page.locator(`.now-ticket[title="${LONG_HOLD_TICKET}"]`, { hasText: reason });
+          await card.first().click({ timeout: STEP_MS });
+          await page.locator(".now-standing", { hasText: reason }).waitFor({ timeout: STEP_MS });
+        } catch {
+          return [...found, { selector: ".now-standing", detail: `the reason of ${LONG_HOLD_TICKET} does not show on its card and in the open ticket` }];
+        }
+        await settle(page);
+        return [...found, ...(await layoutProblems(page, width))];
+      });
+      for (const p of problems) lines.push(`/board ${theme} ${width} long-hold ${p.selector} ${p.detail}`);
+      console.log(`long-hold /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
     }
   }
   return lines;
@@ -2320,6 +2352,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await boardOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await longHoldProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

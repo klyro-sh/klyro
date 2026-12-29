@@ -78,6 +78,7 @@ import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
+import { HoldStore, holdsFile } from "./pipeline/holds.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { FrictionLog, frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
@@ -182,6 +183,11 @@ export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
 /** The pairs of tickets accepted to run together despite sharing files. */
 export function overlapStore(deps: Pick<ContextDeps, "paths" | "clock">): OverlapStore {
   return new OverlapStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** Why managers put tickets on hold, and until when. */
+export function holdStore(deps: Pick<ContextDeps, "paths" | "clock">): HoldStore {
+  return new HoldStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** The overlap check, signed in to GitHub for reads, and the track service it reads through. */
@@ -358,7 +364,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     // The track list and its switches apart from the clerk's state, which each clerk run rewrites: Settings shows only the former.
     // Each path comes from the helper its writer uses, so a renamed file is watched under its new name.
     { what: "switches", paths: [klyroFiles.tracks(configDir)] },
-    { what: "tracks", paths: [klyroFiles.clerk(stateDir)] },
+    { what: "tracks", paths: [klyroFiles.clerk(stateDir), holdsFile(stateDir)] },
     { what: "sessions", paths: [klyroFiles.sessions(stateDir)] },
     { what: "config", paths: [configFile, promptsDir(configDir), klyroFiles.passkey(stateDir), klyroFiles.remoteKeys(stateDir), klyroFiles.remoteServe(stateDir)] },
     { what: "away", paths: [awayFile(stateDir)] },
@@ -414,6 +420,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
     waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
     mergeHolds: async () => mergeHolds(await clerkStateStore(deps).read()),
+    holdNotes: () => holdStore(deps).read(),
     openPulls: async () => {
       const state = await clerkStateStore(deps).read();
       const pulls = new Map<string, string>();

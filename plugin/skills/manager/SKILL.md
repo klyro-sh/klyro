@@ -110,7 +110,13 @@ Workers reach you only through events; you never see their chat. `klyro session 
 
 ## Holds
 
-`klyro ticket status <ticket> held` keeps a ticket from being started or merged. Record in `current-state.md` why and what releases it, and set it back (`ready` or `review`) when that happens.
+`klyro ticket status <ticket> held` keeps a ticket from being started or merged. Say why with it, since the Board shows the owner what you give:
+
+```
+klyro ticket status <ticket> held --reason "<text>" --until <time>
+```
+
+The reason names what the hold waits for in one line of at most 200 characters, such as `waits for o/r#978`. Leave `--until` out unless there is a limit; it is a date and time with `Z` or an offset, such as `2026-12-29T13:24Z`, at most 30 days ahead. The time ends nothing: still record in `current-state.md` why the ticket is held and what releases it, and set it back (`ready` or `review`) when that happens. Each `held` replaces what the last one said, so give both again.
 
 A ticket held to wait for other work gets a "blocked by" dependency on that work: a wait written only in a comment or in `current-state.md` is seen by no code. With it, `held-unblocked` tells you when the last blocker closes. Add it on GitHub and Linear alike; on GitHub the blocker may be in another repo and on no track:
 

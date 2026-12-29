@@ -23,6 +23,7 @@ import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isClerkFindingQuestion } from "../decisions/model.js";
 import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
 import { errorReason } from "./errors.js";
+import { holdKey, HoldStore } from "./holds.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, type GateRecord, managerKey, mergeQuestionKey, SENT_RETENTION_MS } from "./state.js";
 import { dependencyCount, type PullFile } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
@@ -260,7 +261,11 @@ export interface ClerkReport {
  * triage's PRs are followed too (./triage-changes.ts). It calls no model. One clerk runs at a time; a second exits at once.
  */
 export class Clerk {
-  constructor(private readonly deps: ClerkDeps) {}
+  private readonly holds: HoldStore;
+
+  constructor(private readonly deps: ClerkDeps) {
+    this.holds = new HoldStore(deps);
+  }
 
   async run(): Promise<ClerkReport> {
     try {
@@ -291,19 +296,45 @@ export class Clerk {
    * the page's "Set status"). A hold the clerk had on it becomes the caller's
    * too: with its record gone, the clerk leaves the ticket alone until it is
    * set back to review. `setHeld` changes the status, with the checks every
-   * status set by hand gets. Waits for a running clerk to finish, as
-   * `approveMerge` does: a clerk that runs could write the record back.
+   * status set by hand gets, and `record` keeps what the caller said of the
+   * hold. Waits for a running clerk to finish, as `approveMerge` does: a clerk
+   * that runs could write the record back.
    */
-  async holdByHand(ticket: TicketRef, setHeld: () => Promise<unknown>): Promise<void> {
+  async holdByHand(ticket: TicketRef, setHeld: () => Promise<unknown>, record: () => Promise<void>): Promise<void> {
     await withLock(this.lockFile(), { clock: this.deps.clock, waitMs: 5 * 60_000 }, async () => {
       // The label first: when it fails, the clerk's own hold stays as it was.
       await setHeld();
       const state = await this.deps.state.read();
       const key = formatTicketRef(ticket).toLowerCase();
-      if (state.heldForMerge[key] === undefined) return;
-      delete state.heldForMerge[key];
-      await this.deps.state.write(state, this.deps.clock.now());
+      if (state.heldForMerge[key] !== undefined) {
+        delete state.heldForMerge[key];
+        await this.deps.state.write(state, this.deps.clock.now());
+      }
+      // Last: when it fails, the hold is the caller's all the same.
+      await record();
     });
+  }
+
+  /** The hold notes this run started with; none, with one note, when they cannot be read, and none on a dry run, which removes nothing. */
+  private async holdNotes(note: (line: string) => void): Promise<ReadonlySet<string>> {
+    if (this.deps.dryRun === true) return new Set();
+    try {
+      return new Set((await this.holds.read()).keys());
+    } catch (error) {
+      note(`the reasons of holds could not be read (${errorReason(error)})`);
+      return new Set();
+    }
+  }
+
+  /** Removes the hold notes of a track's tickets that are not on hold any more, also when their label was changed on GitHub. */
+  private async dropHoldNotes(tickets: readonly Ticket[], noted: ReadonlySet<string>, note: (line: string) => void): Promise<void> {
+    const over = tickets.filter((t) => noted.has(holdKey(t.ref)) && t.statusProblem === undefined && (t.closed || t.status !== "held"));
+    if (over.length === 0) return;
+    try {
+      await this.holds.remove(over.map((t) => t.ref));
+    } catch (error) {
+      note(`the reasons of ended holds could not be removed (${errorReason(error)}); tried again next run`);
+    }
   }
 
   /** Writes events an earlier run could not, oldest first. */
@@ -381,6 +412,7 @@ export class Clerk {
     const closedTracks = new Set<string>();
     const taken = new TakenFindings({ stateDir: this.deps.stateDir, clock: this.deps.clock, events: this.deps.events, dryRun: this.deps.dryRun === true, act, note });
     const links = viewer === undefined ? [] : await taken.links();
+    const holdNotes = viewer === undefined ? new Set<string>() : await this.holdNotes(note);
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
@@ -400,6 +432,7 @@ export class Clerk {
         continue;
       }
       fresh.push({ entry, track: view.track });
+      await this.dropHoldNotes(view.track.tickets, holdNotes, note);
       // Under the budget guard, the tickets this run still reads: those whose last read had an open PR, with that PR.
       const withPull = new Map<string, NonNullable<ClerkState["tickets"][string]["pull"]>>();
       if (low !== undefined) {

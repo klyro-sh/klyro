@@ -65,6 +65,7 @@ describe("buildSessionSettings", () => {
     expect(deny).toContain("Edit(~/.npmrc)");
     // Accepted overlaps change only through `klyro overlaps accept`.
     expect(deny).toContain("Edit(//Users/me/.local/state/klyro/overlaps.json)");
+    expect(deny).toContain("Edit(//Users/me/.local/state/klyro/holds.json)");
     expect(deny).toContain("Edit(//Users/me/.local/state/klyro/runner-waits.json)");
     // A single leading slash would anchor at the settings file's folder.
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);

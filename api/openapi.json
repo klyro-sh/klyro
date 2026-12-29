@@ -11486,6 +11486,20 @@
           "heldReason": {
             "type": "string"
           },
+          "hold": {
+            "description": "What the manager said of a held ticket's hold, at least one of the two, and never beside heldReason. The time only informs: no hold ends by itself",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "until": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              }
+            },
+            "additionalProperties": false
+          },
           "readyPull": {
             "description": "Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold",
             "type": "boolean",

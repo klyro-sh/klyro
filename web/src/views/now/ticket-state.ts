@@ -2,7 +2,9 @@
 import { type ChangeRef, changeRepo, changeRepoKey, changeShortId, formatChangeRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo, ticketRepoKey, ticketShortId } from "../../../../src/refs";
 import { blockersText, heldBlockersText } from "../../../../src/tickets/priority-text";
 import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
+import { timeOf } from "../../by-day";
 import { byTime } from "../../by-time";
+import { type DayPlace, dayOf } from "../../day";
 
 /** A ticket where the board has it: its card, the column it is in and the track. */
 export interface Place {
@@ -87,8 +89,21 @@ function workerState({ activity }: TicketCard, status: TicketStatusName, now: nu
   return capital(activityText(activity, now));
 }
 
-/** Where a ticket stands, in a few words. */
-export function ticketState({ card, status }: Pick<Place, "card" | "status">, now: number): string {
+/** When a hold should be over, in the reader's time, with the date when it is not today. */
+function untilText(until: string, now: number, place: DayPlace | undefined): string {
+  const day = dayOf(until, new Date(now), place);
+  return `until ${day === "today" ? "" : `${day}, `}${timeOf(until, place)}${Date.parse(until) <= now ? " (passed)" : ""}`;
+}
+
+/** What a manager said of its hold. */
+function holdText({ reason, until }: NonNullable<TicketCard["hold"]>, now: number, place: DayPlace | undefined): string {
+  const time = until === undefined ? undefined : untilText(until, now, place);
+  if (reason === undefined) return time === undefined ? "On hold" : `On hold ${time}`;
+  return `On hold: ${reason}${time === undefined ? "" : `, ${time}`}`;
+}
+
+/** Where a ticket stands, in a few words. `place` is the reader's own when left out. */
+export function ticketState({ card, status }: Pick<Place, "card" | "status">, now: number, place?: DayPlace): string {
   if (card.problem !== undefined) return card.problem;
   const worker = workerState(card, status, now);
   if (worker !== undefined) return worker;
@@ -104,6 +119,7 @@ export function ticketState({ card, status }: Pick<Place, "card" | "status">, no
       return "In review";
     case "held":
       if (card.heldReason !== undefined) return capital(card.heldReason);
+      if (card.hold !== undefined) return holdText(card.hold, now, place);
       return heldFor(card) === undefined ? "On hold" : "On hold, waits for other tickets";
     case "done":
       return "Done";
@@ -133,7 +149,8 @@ function nextStep({ card, status, board }: Place, entry: NeedItem | undefined): 
       // The answer does not say whether the track merges by itself, so nothing here promises a merge.
       return "Its checks and its review come first.";
     case "held":
-      return card.heldReason === undefined ? (heldFor(card) ?? "The board cannot say why.") : undefined;
+      if (card.heldReason !== undefined) return undefined;
+      return heldFor(card) ?? (card.hold === undefined ? "The board cannot say why." : undefined);
     case "working":
     case "done":
       return undefined;
@@ -141,11 +158,11 @@ function nextStep({ card, status, board }: Place, entry: NeedItem | undefined): 
 }
 
 /** Where an open ticket stands and what comes next, in sentences. */
-export function standing(place: Place, entry: NeedItem | undefined, now: number): string {
+export function standing(place: Place, entry: NeedItem | undefined, now: number, dayPlace?: DayPlace): string {
   const { card, status } = place;
   return [
     card.urgent ? "Prioritized." : undefined,
-    sentence(ticketState(place, now)),
+    sentence(ticketState(place, now, dayPlace)),
     nextStep(place, entry),
     card.askBeforeMerge && status !== "done" && entry === undefined ? "Klyro merges it only with your go-ahead." : undefined,
   ]

@@ -162,6 +162,9 @@ const withDrafts = (text: string): string => text.replace(IDENTITY_RULES, (rule)
 const OVERLAP_RULES = /(?: {6}"Edit\(\/\/[^"]*\/overlaps\.json\)",\n)+/;
 const withTriageChanges = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + ["changes", "standing", "trouble"].map((name) => rules.replaceAll("/overlaps.json", `/triage-${name}.json`)).join("") + rules.replaceAll("/overlaps.json", "/main-failures.json"));
 
+/** The deny rules of the holds' reasons, added since that commit after the accepted overlaps' rules, by each name of the state folder. */
+const withHolds = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + rules.replaceAll("/overlaps.json", "/holds.json"));
+
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {
   const line = `      "${after}",\n`;
@@ -177,9 +180,9 @@ function takeOut(text: string, removed: string): string {
   return parts.join("");
 }
 
-/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the drafts folder's and the triage's pull requests' rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the drafts folder's, the triage's pull requests' and the holds' rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withDeniedMcp(withTriageChanges(withDrafts(withCodexHome(withReceipts(fixture)))));
+  let text = withDeniedMcp(withHolds(withTriageChanges(withDrafts(withCodexHome(withReceipts(fixture))))));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) {
     for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);

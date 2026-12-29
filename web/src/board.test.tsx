@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeedItem, NowView, RelatedLink, SessionRow, TicketCard, TicketStatusName, TrackBoard } from "../../src/web/shared";
 import { ActionHost } from "./action-dialog";
 import { App } from "./App";
+import { timeOf } from "./by-day";
+import { dayOf } from "./day";
 import { changed } from "./live";
 import { at, type Call, stubFetch } from "./test-fetch";
 import { stubWidth } from "./test-media";
@@ -168,6 +170,16 @@ describe("a card's state", () => {
     }
   });
 
+  it("shows a hold's reason and time on the card, on a phone too", async () => {
+    const until = "2026-12-20T19:14:00Z";
+    for (const phone of [false, true]) {
+      stubWidth(phone);
+      await show(view([track(1, { held: [card(3, { readyPull: true, hold: { reason: "waits for o/r#978", until } })] })]));
+      expect(state(3)).toBe(`On hold: waits for o/r#978, until ${dayOf(until, new Date(AT))}, ${timeOf(until)}`);
+      cleanup();
+    }
+  });
+
   it("marks only a card that an entry names, in any case of its ref", async () => {
     await show(view([track(1, { held: [card(2, { urgent: true }), card(3), card(4)] })], [need({ ticket: "O/R#2" }), need({ id: "x", ticket: "o/r#3" }), need({ id: "y", ticket: undefined as never })]));
     fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
@@ -178,11 +190,17 @@ describe("a card's state", () => {
   });
 
   it("shows markup in every text of a ticket as text", async () => {
-    const names = [card(2, { title: XSS, problem: XSS, related: [session({ label: XSS })] }), card(3, { heldReason: XSS })];
+    const reason = `<img src=x onerror=alert(1)> [a](https://x.test) **b** https://x.test`;
+    const names = [card(2, { title: XSS, problem: XSS, related: [session({ label: XSS })] }), card(3, { heldReason: XSS }), card(4, { hold: { reason } })];
     await show(view([track(1, { held: names })], [need({ title: XSS })]));
-    fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 on hold" }));
     expect(cardOf(2).textContent).toBe(`${XSS} Needs you: ${XSS} Issue #2`);
     expect(state(3)).toBe(XSS);
+    expect(state(4)).toBe(`On hold: ${reason}`);
+    await press(cardOf(4));
+    expect(standing()).toBe(`On hold: ${reason}.`);
+    expect(document.querySelector(".now-standing")?.children).toHaveLength(0);
+    expect(cardOf(4).querySelector("img, a, strong")).toBeNull();
     await press(cardOf(2));
     expect(inPanel().getByRole("heading", { name: XSS })).toBeTruthy();
     expect(standing()).toBe(`${XSS}. ${XSS}`);
@@ -439,6 +457,8 @@ describe("where the open ticket stands", () => {
     ["held, two blockers", "held", { blockers: { open: ["o/r#978", "o/r#979"], unread: 0 } }, "On hold, waits for other tickets. It waits for o/r#978 and o/r#979 to close."],
     ["held, an unread blocker", "held", { blockers: { open: [], unread: 1 } }, "On hold, waits for other tickets. It has 1 blocker Klyro cannot read."],
     ["held, both kinds", "held", { blockers: { open: ["o/r#7", "o/r#8", "o/r#9"], unread: 2 } }, "On hold, waits for other tickets. It waits for o/r#7, o/r#8 and o/r#9 to close. It also has 2 blockers Klyro cannot read."],
+    ["held, a manager's reason", "held", { hold: { reason: "waits for o/r#978" } }, "On hold: waits for o/r#978."],
+    ["held, a manager's reason and blockers", "held", { hold: { reason: "waits for a file" }, blockers: { open: ["o/r#978"], unread: 0 } }, "On hold: waits for a file. It waits for o/r#978 to close."],
     ["done, asks", "done", { askBeforeMerge: true }, "Done."],
     ["problem", "ready", { problem: "two status labels" }, "Two status labels."],
     ["entry", "held", { askBeforeMerge: true, problem: "p" }, "P. Merge T2?", {}, need()],

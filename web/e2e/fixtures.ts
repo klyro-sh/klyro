@@ -258,7 +258,7 @@ const boardNow = {
         ],
         // board-open opens the held one: an entry asks for its merge, and it has no pull request.
         review: [withPull(short(204, "Check a merge twice"), "klyro-sh/klyro#979")],
-        held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine"), withPull(short(220, "Merge after the settings page", { readyPull: true }), "klyro-sh/klyro#980"), short(221, "Hold until the release is out", { blockers: { open: [REF, LONG_REF], unread: 1 } })],
+        held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine"), withPull(short(220, "Merge after the settings page", { readyPull: true, hold: { reason: "waits for klyro-sh/klyro#978", until: "2026-12-14T19:14:00.000Z" } }), "klyro-sh/klyro#980"), short(221, "Hold until the release is out", { blockers: { open: [REF, LONG_REF], unread: 1 } })],
         done: Array.from({ length: 41 }, (_, i) => short(100 + i, `Shipped ticket ${i + 1}`)),
       },
     },
@@ -1109,6 +1109,20 @@ export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/now": boardNow,
   // Every track's events were read, so each says when it last merged.
   "/api/shipped": { ...shipped, unread: [] } satisfies ShippedView,
+};
+
+/** The held ticket of LONG_HOLD_FIXTURES, which the Board shows among those in review. */
+export const LONG_HOLD_TICKET = "klyro-sh/klyro#220";
+/** The Board's answers with the longest reason a hold can have, in one word. */
+export const LONG_HOLD_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...BOARD_FIXTURES,
+  "/api/now": {
+    ...boardNow,
+    tracks: boardNow.tracks.map((track) => ({
+      ...track,
+      columns: { ...track.columns, held: track.columns.held.map((held: TicketCard) => (held.ref === LONG_HOLD_TICKET ? { ...held, hold: { reason: "x".repeat(200), until: "2027-01-05T19:14:00.000Z" } } : held)) },
+    })),
+  } satisfies NowView,
 };
 
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */

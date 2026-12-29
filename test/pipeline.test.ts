@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -40,6 +40,7 @@ import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
+import { holdsFile } from "../src/pipeline/holds.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
@@ -4642,6 +4643,7 @@ describe("clerk", () => {
           clock.advance(SETTLE_MS);
           await ok("clerk");
           expect(Object.keys(await holds())).toEqual([T]);
+          expect(existsSync(holdsFile(paths.stateDir))).toBe(false);
 
           if (by === "cli") await ok("ticket", "status", T, "held");
           else expect((await portalActions(deps).setTicketStatus(T, "held")).text).toBe("o/r#2 is now held.");
