@@ -2,13 +2,14 @@
  * The triage's part of a clerk run (SPEC.md "Triage pull requests"): follows
  * the pull requests on the triage's record, asks the owner about each one that
  * is ready, and merges it on their signed answer, or without asking while
- * `selfImprovement.autoMerge` is on, auto update does not follow the branch, and nothing about it asks. The record only says which
- * ones to look at: everything a merge rests on is read fresh from GitHub, by
- * the rules a ticket's pull request goes through (./merge-rules.ts). What
- * stands against one, by the same reads, goes on the record of
- * ../triage-trouble.ts, and ./triage-tell.ts tells the triage; where each one
- * stands goes on that of ../triage-standing.ts, for the Board. It writes no
- * event, since no manager listens, and calls no model.
+ * `selfImprovement.autoMerge` is on, auto update does not follow the branch,
+ * and nothing about it asks. The record only says which ones to look at:
+ * everything a merge rests on is read fresh from GitHub, by the rules a
+ * ticket's pull request goes through (./merge-rules.ts). What stands against
+ * one, by the same reads, goes on the record of ../triage-trouble.ts, and
+ * ./triage-tell.ts tells the triage; where each one stands goes on that of
+ * ../triage-standing.ts, for the Board. It writes no event, since no manager
+ * listens, and calls no model.
  */
 import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
