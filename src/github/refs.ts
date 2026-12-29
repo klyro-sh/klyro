@@ -16,6 +16,12 @@ const URL_FORM = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/issues/(\
 const PULL_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/pull/(\\d+)$`);
 /** A GitHub Actions run page: no query, fragment, attempt or job suffix, a run id of 1 to 16 digits. */
 const RUN_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/actions/runs/[1-9]\\d{0,15}$`);
+/** An issue's, pull request's, run's or job's number in an address. */
+const PAGE_NUMBER = "[1-9]\\d{0,15}";
+/** The pages of a repository that only show something, with a fragment or without, and with no query. */
+const PAGE_URL = new RegExp(
+  `^https://github\\.com/(${NAME})/(${NAME})/(?:issues/${PAGE_NUMBER}|pull/${PAGE_NUMBER}(?:/files)?|commit/[0-9a-fA-F]{7,40}|actions/runs/${PAGE_NUMBER}(?:/job/${PAGE_NUMBER})?|(?:releases/tag|blob|tree)/[^?#]+)(?:#.*)?$`,
+);
 /** A number as Klyro writes it in a folder name: decimal, no leading zero. */
 const NUMBER_SEGMENT = /^[1-9]\d*$/;
 
@@ -51,6 +57,29 @@ export function parseGitHubRef(text: string): GitHubRefParts {
   const read = partsOf(SHORT.exec(trimmed) ?? URL_FORM.exec(trimmed));
   if (read === undefined) throw new TicketRefError(text);
   return read;
+}
+
+/** Reads `owner/repo#123` alone, by the rules of `parseGitHubRef`: no link and no space around it. */
+export function githubShortRef(text: string): GitHubRefParts | undefined {
+  return partsOf(SHORT.exec(text));
+}
+
+/**
+ * The address as given when it names a page of a repository that is safe to
+ * link to from other people's text: an issue, a pull request or its files, a
+ * commit, a run or its job, a release, a file or a folder. Undefined for any
+ * other: a sign-in or approval page, a form filled in by a query, a download,
+ * and an address a browser would read as another one.
+ */
+export function githubPageUrl(text: string): string | undefined {
+  const match = PAGE_URL.exec(text);
+  if (match === null || !validName(match[1] ?? "") || !validName(match[2] ?? "") || text.includes("\\")) return undefined;
+  try {
+    // A browser resolves "..", "%2e%2e" and "\" as steps to another page.
+    return new URL(text).href === text ? text : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The parts a pattern above matched; undefined for no match, a number no issue has and a name no repo has. */

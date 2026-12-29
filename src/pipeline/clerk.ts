@@ -37,6 +37,7 @@ import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
+import { misuseEvents } from "./secret-misuse.js";
 import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
@@ -582,6 +583,9 @@ export class Clerk {
     const left = followed.filter((s) => !canaries.ended.has(s.record.name));
     const resumed = await resumeSignedIn(this.deps, state, report, left.filter((s) => !canaries.unproven.has(s.record.name)), active);
     const told = await this.watchSessions(state, report, left, trackNames, resumed, facts, canaries.unproven);
+    // Misused placeholders: local files only, so it runs when GitHub cannot be reached.
+    const misuses = await misuseEvents(state.sent, { stateDir: this.deps.stateDir, tracks: kept.map((e) => e.ref), sessions, now: this.deps.clock.now(), note });
+    await this.sendByTrack(state, report, misuses, "secret-misuse");
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.

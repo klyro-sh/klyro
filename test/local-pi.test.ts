@@ -67,6 +67,30 @@ it("uses the configured local model for a blind pick with no model override", as
   expect(pick).toEqual({ state: "done", picked: "disk", reason: "Offline." });
 });
 
+it("says what an ask used, and leaves that out of what klyro local-ask prints", async () => {
+  const usage = { input: 5, output: 1, cacheRead: 4, cacheWrite: 3, totalTokens: 13 };
+  const printed = output.replaceAll(JSON.stringify(message.usage), JSON.stringify(usage));
+  const run: Runner = async (_, args) => ok(args[0] === "status" ? status : printed);
+  const runtime = resolveRuntime(parseConfig({ runtimes }), "offline", { stateDir });
+  const answer = { ok: true, model: "flint", reply: "answer", usage, costUsd: 0 };
+  expect(await runtime.ask(run, input)).toEqual({ ...answer, spent: { newInput: 8, cachedInput: 4, output: 1 } });
+
+  const paths = resolvePaths({ KLYRO_CONFIG_DIR: stateDir, KLYRO_STATE_DIR: stateDir }, stateDir);
+  await writeFile(paths.configFile, JSON.stringify({ runtimes }));
+  let out = "";
+  const program = buildProgram({ paths, env: input.env, stdin: async () => input.prompt, interactive: async () => 0, run, out: (text) => (out += text), fail: () => {} });
+  await program.parseAsync(["node", "klyro", "local-ask", "offline"]);
+  expect(out).toBe(`${JSON.stringify(answer)}\n`);
+});
+
+it("fails an ask whose usage is missing or malformed, and does not say what it used", async () => {
+  const runtime = resolveRuntime(parseConfig({ runtimes }), "offline", { stateDir });
+  for (const bad of [output.replaceAll("usage", "missing"), output.replaceAll('"input":5', '"input":-5')]) {
+    const run: Runner = async (_, args) => ok(args[0] === "status" ? status : bad);
+    expect(await runtime.ask(run, input)).toEqual({ ok: false, error: expect.stringContaining("Pi's reply was incomplete") });
+  }
+});
+
 it("rejects a valid turn for a different request and malformed tool result containers", async () => {
   const run: Runner = async (_, args) => ok(args[0] === "status" ? status : output);
   await expect(askLocal(run, local, { ...input, prompt: "Different question" }, { stateDir })).rejects.toThrow();

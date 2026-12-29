@@ -358,6 +358,13 @@ export const updatesSchema = z
   })
   .meta({ id: "UpdatesView" });
 
+/** Where SPEC.md says how a client may format a decision's texts. */
+const FORMATTING = 'SPEC.md, "The formatting of a decision\'s text"';
+/** A text of a decision, as it was posted. */
+const decisionText = () => z.string().meta({ description: `As it was posted, and untrusted. A client that formats it keeps the rules of ${FORMATTING}.` });
+const decisionLine = () => z.string().meta({ description: `As it was posted, and untrusted. A client that formats it keeps the rules of ${FORMATTING}: on one line, with inline code and links only.` });
+const decisionLabel = () => z.string().meta({ description: `Plain text: ${FORMATTING}, does not apply to it.` });
+
 /** A decision as the API sends it; the server may add fields, so it is open. */
 const decision = z
   .looseObject({
@@ -370,13 +377,13 @@ const decision = z
       ticket: z.string().optional(),
       pr: z.string().optional(),
       session: z.string(),
-      question: z.string(),
-      why: z.string(),
-      evidence: z.array(z.strictObject({ fact: z.string(), source: z.string() })),
-      options: z.array(z.strictObject({ id: z.string(), label: z.string(), effect: z.string(), example: z.string() })),
+      question: decisionLine(),
+      why: decisionText(),
+      evidence: z.array(z.strictObject({ fact: decisionText(), source: decisionLine() })),
+      options: z.array(z.strictObject({ id: z.string(), label: decisionLabel(), effect: decisionText(), example: decisionText() })),
       recommended: z.string(),
-      recommendedBecause: z.string(),
-      meanwhile: z.string(),
+      recommendedBecause: decisionText(),
+      meanwhile: decisionText(),
       askFirst: z.enum(ASK_FIRST).optional(),
       important: z.boolean(),
       triage: z.literal(true).optional().meta({ description: "Set on the merge question for a pull request of the triage, which is on no track: track is then the pull request's ref." }),
@@ -384,13 +391,13 @@ const decision = z
     blindPick: z
       .discriminatedUnion("state", [
         z.strictObject({ state: z.literal("pending") }),
-        z.strictObject({ state: z.literal("done"), picked: z.string(), reason: z.string() }),
+        z.strictObject({ state: z.literal("done"), picked: z.string(), reason: decisionText() }),
         z.strictObject({ state: z.literal("failed"), error: z.string() }),
       ])
       .optional(),
     answer: z.looseObject({ chosen: z.string(), note: z.string(), at: iso, by: z.string() }).optional(),
     acted: z.strictObject({ chosen: z.string(), at: iso }).optional(),
-    withdrawn: z.strictObject({ reason: z.string(), at: iso, by: z.literal("clerk").optional() }).optional(),
+    withdrawn: z.strictObject({ reason: decisionText(), at: iso, by: z.literal("clerk").optional() }).optional(),
   })
   .meta({ id: "Decision" });
 export const decisionViewSchema = z

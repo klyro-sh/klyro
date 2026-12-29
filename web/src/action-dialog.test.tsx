@@ -172,4 +172,20 @@ describe("the action dialog", () => {
     expect(writeText).toHaveBeenCalledWith("klyro session attach m-1");
     expect(d.button("Copied")).toBeTruthy();
   });
+
+  it("says when the browser refuses to copy that command, and has no Copy without a clipboard", async () => {
+    answers["/api/sessions/start"] = { command: "klyro session start manager o/r#1", text: "Started.", session: "m-1" };
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => Promise.reject(new Error("no"))) }, configurable: true });
+    const refused = await open(specs.start("manager", "o/r#1"));
+    await refused.press("Start manager");
+    await refused.press("Copy");
+    expect(refused.dialog.getByText("The browser did not copy it. Select the command and copy it.").getAttribute("role")).toBe("status");
+    expect(refused.button("Copy")).toBeTruthy();
+    cleanup();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const without = await open(specs.start("manager", "o/r#1"));
+    await without.press("Start manager");
+    expect(without.dialog.getByText("klyro session attach m-1")).toBeTruthy();
+    expect(without.dialog.queryByRole("button", { name: "Copy" })).toBeNull();
+  });
 });

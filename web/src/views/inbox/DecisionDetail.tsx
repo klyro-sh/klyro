@@ -7,6 +7,7 @@ import { groupOf, kindOf } from "../../decision-groups";
 import { RelatedBar } from "../../related";
 import { useTrackNames } from "../../track-names";
 import { settingHref } from "../settings/areas";
+import { DecisionLine, DecisionText, DecisionTexts } from "./DecisionText";
 import { EntryExtras } from "./NeedDetail";
 
 /** What became of an answer, for a status line. */
@@ -47,7 +48,7 @@ export interface DecisionDetailProps {
   readonly arriving: RefObject<string | undefined>;
 }
 
-/** The open decision. Mount it with the decision's id as its key. Every text of it is text, some of it from GitHub. */
+/** The open decision. Mount it with the decision's id as its key. Its texts can hold text from GitHub: DecisionText formats a few things in them, and all else is text. */
 export function DecisionDetail({ view, entry, current, busy, remote, passkey, status, draft, onDraft, select, onAnswer, onNext, arriving }: DecisionDetailProps) {
   const d = view.decision;
   const p = d.posted;
@@ -104,87 +105,89 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
   );
 
   return (
-    <article ref={root} className="inbox-decision" aria-labelledby={questionId} data-decision={p.id}>
-      <About view={view} />
-      <h2 ref={heading} id={questionId} className="inbox-question" tabIndex={-1}>
-        {p.question}
-      </h2>
-      <p className="inbox-why">{p.why}</p>
-      {answered ? (
-        <div ref={block} className="inbox-answer" role="group" aria-label="Your answer" tabIndex={-1}>
-          <p>
-            You answered: <strong>{labelOf(view, d.answer?.chosen)}</strong>
-          </p>
-          {view.signature.state === "signed" && <p>Signed with your passkey.</p>}
-          {d.answer?.note && <p>Note: {d.answer.note}</p>}
-          <p className="muted">{p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
-          <div className="inbox-buttons">
-            {!localhostOnly && (
+    <DecisionTexts within={root}>
+      <article ref={root} className="inbox-decision" aria-labelledby={questionId} data-decision={p.id}>
+        <About view={view} />
+        <h2 ref={heading} id={questionId} className="inbox-question" tabIndex={-1}>
+          <DecisionLine text={p.question} />
+        </h2>
+        <DecisionText className="inbox-why" text={p.why} />
+        {answered ? (
+          <div ref={block} className="inbox-answer" role="group" aria-label="Your answer" tabIndex={-1}>
+            <p>
+              You answered: <strong>{labelOf(view, d.answer?.chosen)}</strong>
+            </p>
+            {view.signature.state === "signed" && <p>Signed with your passkey.</p>}
+            {d.answer?.note && <p>Note: {d.answer.note}</p>}
+            <p className="muted">{p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
+            <div className="inbox-buttons">
+              {!localhostOnly && (
+                <Button
+                  variant="secondary"
+                  disabled={busy || !current}
+                  onClick={() => {
+                    setChanging(true);
+                    setMove({ to: "first" });
+                  }}
+                >
+                  Change answer
+                </Button>
+              )}
+              {nextButton}
+            </div>
+          </div>
+        ) : (
+          <>
+            {group === "open" && d.answer !== undefined && <p>This answer is not signed, so nobody acts on it yet.</p>}
+            <Options view={view} buttons={buttons} disabled={busy || !current} onPress={(id) => void press(id)} />
+            {group !== "past" && localhostOnly && (
+              <p className="notice">This answer needs your passkey. Register one for this page (above), or give it on the localhost page of the machine Klyro runs on.</p>
+            )}
+            {buttons ? (
+              <TextField multiline label="Note for the session" placeholder="Optional" className="inbox-note" value={note} onChange={(e) => onDraft(e.target.value)} />
+            ) : (
+              d.answer?.note && <p>Note: {d.answer.note}</p>
+            )}
+            {buttons && group === "answered" && (
               <Button
                 variant="secondary"
                 disabled={busy || !current}
                 onClick={() => {
-                  setChanging(true);
-                  setMove({ to: "first" });
+                  setChanging(false);
+                  setMove({ to: "answer" });
                 }}
               >
-                Change answer
+                Keep this answer
               </Button>
             )}
-            {nextButton}
+            {d.acted !== undefined && <p>Acted on {new Date(d.acted.at).toLocaleString()}</p>}
+            {d.withdrawn !== undefined && <DecisionText className="inbox-reason" before="Withdrawn:" text={d.withdrawn.reason} />}
+          </>
+        )}
+        <p className={status?.error ? "status error" : "status"} role="status" aria-live="polite">
+          {status?.text ?? ""}
+        </p>
+        {select !== undefined && (
+          <div className="inbox-buttons">
+            <label className="toggle inbox-select">
+              <input type="checkbox" checked={select.selected} disabled={busy} aria-describedby={questionId} onChange={(e) => select.onSelect(e.target.checked)} /> Select for one signed answer
+            </label>
+            {select.selected && nextButton}
           </div>
-        </div>
-      ) : (
-        <>
-          {group === "open" && d.answer !== undefined && <p>This answer is not signed, so nobody acts on it yet.</p>}
-          <Options view={view} buttons={buttons} disabled={busy || !current} onPress={(id) => void press(id)} />
-          {group !== "past" && localhostOnly && (
-            <p className="notice">This answer needs your passkey. Register one for this page (above), or give it on the localhost page of the machine Klyro runs on.</p>
-          )}
-          {buttons ? (
-            <TextField multiline label="Note for the session" placeholder="Optional" className="inbox-note" value={note} onChange={(e) => onDraft(e.target.value)} />
+        )}
+        <Settings settings={view.settings} />
+        <Checked view={view} />
+        {entry !== undefined && <EntryExtras entry={entry} />}
+        <FactList facts={factsOf(view)} />
+        {d.status === "open" &&
+          // Over Tailscale the server refuses to withdraw a decision whose answer counts only signed; signOnPage does not matter here.
+          (remote && view.needsSignature ? (
+            <p className="muted">A decision that needs your passkey is withdrawn only on the localhost page of the machine Klyro runs on.</p>
           ) : (
-            d.answer?.note && <p>Note: {d.answer.note}</p>
-          )}
-          {buttons && group === "answered" && (
-            <Button
-              variant="secondary"
-              disabled={busy || !current}
-              onClick={() => {
-                setChanging(false);
-                setMove({ to: "answer" });
-              }}
-            >
-              Keep this answer
-            </Button>
-          )}
-          {d.acted !== undefined && <p>Acted on {new Date(d.acted.at).toLocaleString()}</p>}
-          {d.withdrawn !== undefined && <p>Withdrawn: {d.withdrawn.reason}</p>}
-        </>
-      )}
-      <p className={status?.error ? "status error" : "status"} role="status" aria-live="polite">
-        {status?.text ?? ""}
-      </p>
-      {select !== undefined && (
-        <div className="inbox-buttons">
-          <label className="toggle inbox-select">
-            <input type="checkbox" checked={select.selected} disabled={busy} aria-describedby={questionId} onChange={(e) => select.onSelect(e.target.checked)} /> Select for one signed answer
-          </label>
-          {select.selected && nextButton}
-        </div>
-      )}
-      <Settings settings={view.settings} />
-      <Checked view={view} />
-      {entry !== undefined && <EntryExtras entry={entry} />}
-      <FactList facts={factsOf(view)} />
-      {d.status === "open" &&
-        // Over Tailscale the server refuses to withdraw a decision whose answer counts only signed; signOnPage does not matter here.
-        (remote && view.needsSignature ? (
-          <p className="muted">A decision that needs your passkey is withdrawn only on the localhost page of the machine Klyro runs on.</p>
-        ) : (
-          <Withdraw id={p.id} disabled={!current} />
-        ))}
-    </article>
+            <Withdraw id={p.id} disabled={!current} />
+          ))}
+      </article>
+    </DecisionTexts>
   );
 }
 
@@ -240,7 +243,7 @@ function Options({ view, buttons, disabled, onPress }: OptionsProps) {
       {ordered.map((o, i) => (
         <li key={o.id}>
           {o.id === answer?.chosen && <p className="inbox-given">Your answer</p>}
-          {o.id === p.recommended && <p className="inbox-recommended">Recommended: {p.recommendedBecause}</p>}
+          {o.id === p.recommended && <DecisionText className="inbox-recommended" before="Recommended:" text={p.recommendedBecause} />}
           {buttons ? (
             <Button variant={o.id === p.recommended ? "primary" : "secondary"} disabled={disabled} aria-describedby={`${id}-${i}`} data-option={o.id} onClick={() => onPress(o.id)}>
               {view.signOnPage ? "Sign: " : ""}
@@ -249,8 +252,8 @@ function Options({ view, buttons, disabled, onPress }: OptionsProps) {
           ) : (
             <p className="inbox-label">{o.label}</p>
           )}
-          <p id={`${id}-${i}`}>{o.effect}</p>
-          <p className="muted">Example: {o.example}</p>
+          <DecisionText id={`${id}-${i}`} text={o.effect} />
+          <DecisionText className="muted" before="Example:" text={o.example} />
         </li>
       ))}
     </ul>
@@ -290,14 +293,23 @@ function Checked({ view }: { view: DecisionViewJson }) {
       <ul className="inbox-checked">
         {p.evidence.map((e, i) => (
           <li key={i}>
-            {e.fact} <span className="muted">({e.source})</span>
+            <DecisionText
+              text={e.fact}
+              after={
+                <span className="muted">
+                  (<DecisionLine text={e.source} />)
+                </span>
+              }
+            />
           </li>
         ))}
       </ul>
       {blind?.state === "done" && (
-        <p>
-          The second, blind pick {blind.picked === p.recommended ? "agrees with" : "differs from"} the recommendation: {labelOf(view, blind.picked)}. {blind.reason}
-        </p>
+        <DecisionText
+          className="inbox-reason"
+          before={`The second, blind pick ${blind.picked === p.recommended ? "agrees with" : "differs from"} the recommendation: ${labelOf(view, blind.picked)}.`}
+          text={blind.reason}
+        />
       )}
       {blind?.state === "pending" && <p className="muted">The second, blind pick is still running.</p>}
       {blind?.state === "failed" && <p className="muted">The second pick failed: {blind.error}</p>}
@@ -310,7 +322,7 @@ function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["
   const facts: Array<{ label: string; value: ReactNode }> = [
     { label: "Asked by", value: p.session },
     { label: "Asked", value: new Date(d.postedAt).toLocaleString() },
-    { label: "Meanwhile", value: p.meanwhile },
+    { label: "Meanwhile", value: <DecisionText text={p.meanwhile} /> },
   ];
   if (p.askFirst !== undefined) facts.push({ label: "Asks first", value: signOnPage ? `${p.askFirst}, needs your passkey` : p.askFirst });
   if (p.important) facts.push({ label: "Important", value: "Yes, so a second agent is asked too" });
