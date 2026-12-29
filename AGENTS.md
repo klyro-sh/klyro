@@ -588,7 +588,7 @@ In short:
 - One change per PR, with its changelog entry.
   The PR body says what changed and why, what was reviewed, the findings declined or deferred with their reason, and what was not verified on a real machine (real Claude Code, Docker, Tailscale, a phone).
 - A change of scope, behaviour or a security boundary updates SPEC.md in the same PR.
-- This file holds one sentence per line, and its repository map one line per file, in the order of their paths, so that pull requests seldom conflict in it.
+- This file and `SPEC.md` hold one sentence per line, and this file's repository map one line per file, in the order of their paths, so that pull requests seldom conflict in them.
   `./zuke reflow` puts the sentences right.
 - Before a push, run the type check and the suites the change touches; the full check runs in CI, on every pull request:
   - Run `./zuke typecheck`, and after it `./node_modules/.bin/vitest run <files>` with every test file the change adds or edits, and the test files that import or name a source file it changes.
