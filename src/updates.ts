@@ -226,7 +226,8 @@ export class UpdateRefused extends Error {
 
 const INSTALLED_SHOWN = 15;
 const GIT_TIMEOUT_MS = 30_000;
-const FETCH_TIMEOUT_MS = 60_000;
+/** The time limit of each git command of an unattended fetch. */
+export const FETCH_TIMEOUT_MS = 60_000;
 
 /** One look at the clone: what the page shows, and what Klyro's own jobs decide by. */
 export interface Examined {

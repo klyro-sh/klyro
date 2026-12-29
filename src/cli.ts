@@ -28,6 +28,7 @@ import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-
 import { egressCommandDeps, registerEgressCommands } from "./commands/egress.js";
 import { registerLinearCommands } from "./commands/linear.js";
 import { registerLocalAskCommand } from "./commands/local-ask.js";
+import { registerPushCommands } from "./commands/push.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerVerifyCommands } from "./commands/verify.js";
 import { registerIdentityCommands } from "./commands/identity.js";
@@ -377,6 +378,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     stdin: deps.stdin ?? readStdin,
     terminal: terminalInput,
   });
+  registerPushCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerDecisionCommands(program, deps, {
     out: deps.out,
     err,

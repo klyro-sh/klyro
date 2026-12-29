@@ -18,6 +18,7 @@ export const DRAFT_OWNER_ONLY = "Only the owner edits, approves, sends back, pub
 export const ENV_OWNER_ONLY = "Only the owner lists, makes, binds or removes environments, in a terminal; a Klyro session never does.";
 export const LINEAR_KEY_OWNER_ONLY = "Only the owner checks, sets or removes the Linear API key, in a terminal; a Klyro session never does.";
 export const LINEAR_CONNECT_OWNER_ONLY = "Only the owner lists the Linear teams, connects one or disconnects Linear, in a terminal; a Klyro session never does.";
+export const PUSH_OWNER_ONLY = "Only the owner checks, sets or removes the Apple and Google push keys, in a terminal; a Klyro session never does.";
 export const RUNTIME_SIGN_IN_OWNER_ONLY = "Only the owner signs an AI runtime in, in a terminal on Klyro's machine; a Klyro session or a script never does.";
 export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager closes a ticket; no other Klyro session does.";
 export const TICKET_BLOCK_MANAGER_ONLY = "Only the owner or a track's manager makes one ticket block another; no other Klyro session does.";
