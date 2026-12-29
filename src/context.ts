@@ -5,6 +5,7 @@ import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
+import { recordAskRun } from "./ask-runs.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -624,8 +625,20 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     appKeys: identityStore(deps).appKeys,
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
-    blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir }), model: config.inbox.blindPickModel }),
+    blindPick: (decision) => {
+      const { stateDir } = deps.paths;
+      const id = blindPickRuntime(config);
+      const model = config.inbox.blindPickModel;
+      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir });
+      const at = clock.now();
+      return runBlindPick(decision, {
+        run: deps.run,
+        env: deps.env,
+        runtime,
+        model,
+        record: (outcome) => recordAskRun(stateDir, { at, ms: Math.max(0, clock.now() - at), purpose: "blind-pick", runtime: id, model, ...outcome }),
+      });
+    },
     url: inboxUrl(config),
     now: () => clock.now(),
   });
