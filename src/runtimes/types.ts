@@ -132,9 +132,36 @@ export interface UsageLine {
   /** The raw line's length. */
   readonly length: number;
   /** Only on a model reply with a usage record; each field a safe non-negative integer, else 0. */
-  readonly usage?: { readonly input: number; readonly cacheCreation: number; readonly cacheRead: number; readonly output: number };
+  readonly usage?: {
+    readonly input: number;
+    readonly cacheCreation: number;
+    /** The part of `cacheCreation` kept for 1 hour, never more than it; absent when there is none. */
+    readonly cacheCreation1h?: number;
+    readonly cacheRead: number;
+    readonly output: number;
+  };
   /** The model that wrote the reply, only with `usage`; at most 60 characters of `A-Z a-z 0-9 . _ : / @ - ?`, so a report prints it as is. */
   readonly model?: string;
+  /** Only on the record of a compaction, which then also has `at`: its own id, for comparing and never printed, and the context in tokens when it began, when the record says so. */
+  readonly compaction?: { readonly id: string; readonly before?: number };
+}
+
+/** What a model's tokens weigh in units of its own uncached input token. */
+export interface TokenWeights {
+  /** A token written to the cache for 5 minutes. */
+  readonly cacheWrite5m: number;
+  /** A token written to the cache for 1 hour. */
+  readonly cacheWrite1h: number;
+  readonly cacheRead: number;
+  readonly output: number;
+}
+
+/** The weights a runtime's transcripts are read with. */
+export interface TokenWeightList {
+  /** Whose price list the ratios are from, and its date, as a report names it. */
+  readonly priceList: string;
+  /** The weights of a model as `UsageLine` names it, or undefined when they are not known. */
+  of(model: string): TokenWeights | undefined;
 }
 
 /** Where a runtime keeps its transcripts, and how Klyro reads them. */
@@ -149,6 +176,12 @@ interface TranscriptReads {
   list(folder: string, onError?: (error: unknown) => void): Promise<TranscriptFile[]>;
   /** Every line of a transcript's text that parses as a JSON object, in order. */
   usageLines(text: string): UsageLine[];
+  /** Set when `usageLines` gives compactions; without it a report shows them as unknown, never 0. */
+  readonly reportsCompactions?: true;
+  /** What a reader of the compactions must know about their spend, as a sentence for a report. */
+  readonly compactionNote?: string;
+  /** What its models' tokens weigh; without it a report shows their weighted spend as unknown. */
+  readonly tokenWeights?: TokenWeightList;
   /** A helper transcript's agent type, cut and escaped for a Markdown table. */
   helperType(file: string): Promise<string | undefined>;
   /** When the session last did work, in its own transcript or its helpers'. */

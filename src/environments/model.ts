@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { repoAccess } from "../codehost/access.js";
-import type { EnvironmentSecretContent } from "../decisions/passkey.js";
+import type { EnvironmentBindingContent, EnvironmentSecretContent } from "../decisions/passkey.js";
 import { parseRepoName } from "../github/refs.js";
 import { LINEAR_HOSTS } from "../linear/refs.js";
-import { parseTicketRef, type ProviderId, ticketIdentity, type TrackerId } from "../refs.js";
+import { InvalidRequest } from "../refusal.js";
+import { parseTicketRef, type ProviderId, type TicketRef, ticketIdentity, type TrackerId } from "../refs.js";
 import { SECRET_NAME } from "../secret-store/store.js";
 
 /**
@@ -53,6 +54,32 @@ const written = (normal: (text: string) => string) => (key: string) => {
 export const isTrackKey = written((text) => ticketIdentity(parseTicketRef(text)));
 /** Whether this is a repo's key in the file. */
 export const isRepoKey = written(parseRepoName);
+
+/** What an environment is bound to: a track by its `ticketIdentity`, or a repo as `parseRepoName` gives it. */
+export type BindingTarget = Pick<EnvironmentBindingContent, "kind" | "target">;
+
+/** A track as the page sent it. The parser's own error quotes the text, which may be a key pasted in the wrong field. */
+export function trackOf(text: string): TicketRef {
+  try {
+    const track = parseTicketRef(text);
+    if (isTrackKey(ticketIdentity(track))) return track;
+  } catch {
+    // Refused below.
+  }
+  throw new InvalidRequest("a track is its issue, such as owner/repo#123; what was given is not, and is not repeated here; nothing was changed");
+}
+
+/** A track or a repo as the page sent it, named as `environments.json` names it. */
+export function targetOf(kind: BindingTarget["kind"], text: string): BindingTarget {
+  if (kind === "track") return { kind, target: ticketIdentity(trackOf(text)) };
+  try {
+    const target = parseRepoName(text);
+    if (isRepoKey(target)) return { kind, target };
+  } catch {
+    // Refused below.
+  }
+  throw new InvalidRequest("a repo is owner/repo; what was given is not, and is not repeated here; nothing was changed");
+}
 
 const atMost = (max: number) => (record: object) => Object.keys(record).length <= max;
 

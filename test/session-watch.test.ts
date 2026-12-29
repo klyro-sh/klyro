@@ -732,12 +732,12 @@ describe("session service", () => {
     expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 5 * MIN });
   });
 
-  it("counts a background shell for four hours, longer than a klyro prove can take", async () => {
-    const { svc, stateDir } = await setup("", T0 - 10 * HOUR);
+  it("counts a background shell for twelve hours, since a klyro prove can wait for hours in a long line", async () => {
+    const { svc, stateDir } = await setup("", T0 - 20 * HOUR);
     const transcript = join(stateDir, "t.jsonl");
     const launch = (id: string, at: number) => entry("user", at, { message: { content: [{ type: "tool_result" }] }, toolUseResult: { backgroundTaskId: id } });
-    await writeFile(transcript, launch("old", T0 - 4 * HOUR - MIN) + launch("proof", T0 - 4 * HOUR + MIN) + entry("assistant", T0 - 3 * HOUR));
-    await recordActivity(stateDir, "w", { event: "start", transcriptPath: transcript }, T0 - 5 * HOUR);
+    await writeFile(transcript, launch("old", T0 - 13 * HOUR) + launch("proof", T0 - 11 * HOUR) + entry("assistant", T0 - 3 * HOUR));
+    await recordActivity(stateDir, "w", { event: "start", transcriptPath: transcript }, T0 - 14 * HOUR);
     await recordActivity(stateDir, "w", { event: "stop" }, T0 - 3 * HOUR);
     expect((await svc.list())[0]?.activity).toMatchObject({ state: "idle", background: 1 });
   });

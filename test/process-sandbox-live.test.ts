@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, readdirSync } from "node:fs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -59,6 +60,61 @@ const writableMount = loosened((given, beside) => {
   return mounted(given, "--bind", beside);
 });
 
+/** Runs `look` while a program outside the sandbox holds `value` in its environment. The value is never in the test's own. */
+async function besideProgram(look: (pid: number, value: string) => Promise<void>): Promise<void> {
+  const value = randomUUID();
+  // It ends by itself when its standard input closes, so that it never outlives the tests.
+  const script = 'process.stdin.resume(); process.stdout.write("ready")';
+  const outside = spawn(process.execPath, ["-e", script], { env: { KLYRO_TEST_VALUE: value }, stdio: ["pipe", "pipe", "ignore"] });
+  const ended = new Promise<string>((resolve) => {
+    outside.once("exit", (code, signal) => resolve(endOf(code, signal)));
+    outside.once("error", (error) => resolve(error.message));
+  });
+  try {
+    const ready = new Promise<string>((resolve) => outside.stdout.once("data", (part: Buffer) => resolve(part.toString("utf8"))));
+    expect(await Promise.race([ready, ended])).toBe("ready");
+    await look(outside.pid!, value);
+  } finally {
+    outside.kill("SIGKILL");
+    await ended;
+  }
+}
+
+/** Asks macOS for the environment and arguments of the program with this number (`kern.procargs2`). Node cannot make the call. */
+const PROCARGS = `my ($pid, $marker) = @ARGV; my $mib = pack("iii", 1, 49, $pid + 0);
+my $buf = "\\0" x 1048576; my $len = pack("Q", length $buf);
+my $r = syscall(202, $mib, 3, $buf, $len, 0, 0);
+print $r == -1 ? "error " . ($! + 0) . "\\n" : (index($buf, $marker) >= 0 ? "seen\\n" : "not seen\\n");`;
+const PERL = "/usr/bin/perl";
+const perlArgs = (pid: number, value: string) => ["-e", PROCARGS, String(pid), value];
+
+/** What the script prints in the sandbox. */
+async function perlInside(pid: number, value: string, deps: SandboxDeps = {}) {
+  // `perl` starts the real one beside it.
+  const versions = readdirSync("/usr/bin").filter((name) => /^perl5\.\d+$/.test(name));
+  expect(versions).not.toEqual([]);
+  const cwd = await realpath(await tempDir());
+  const policy = { read: [cwd], write: [], execute: [PERL, ...versions.map((name) => join("/usr/bin", name))] };
+  return runSandboxed(policy, { program: PERL, args: perlArgs(pid, value), cwd, env: {} }, deps);
+}
+
+/** A spawn that takes these lines out of the macOS profile, each of which must be there. */
+function without(lines: readonly string[]): SandboxDeps {
+  return {
+    spawn: ((command: string, given: readonly string[], options: object) => {
+      const profile = given[1]!.split("\n");
+      expect(profile).toEqual(expect.arrayContaining([...lines]));
+      return spawn(command, given.with(1, profile.filter((line) => !lines.includes(line)).join("\n")), options);
+    }) as unknown as NonNullable<SandboxDeps["spawn"]>,
+  };
+}
+
+/** Looks for two values in the environment of every program that `/proc` shows. */
+const PROC_ENVIRON = `own="own not seen"; other="not seen"
+if "$1" -qsaF -e "$2" /proc/[0-9]*/environ; then own="own seen"; fi
+if "$1" -qsaF -e "$3" /proc/[0-9]*/environ; then other="seen"; fi
+echo "$own"; echo "$other"`;
+
 describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
   beforeEach(() => {
     if (CHOICE.do === "fail") throw new Error(CHOICE.reason);
@@ -97,4 +153,40 @@ describe.skipIf(CHOICE.do === "skip")(TITLE, () => {
     const { answer, log } = await held(FULL, deps);
     expect(answer, log).toMatchObject({ ok: false, detail: expect.stringMatching(detail) });
   });
+
+  if (MAC) {
+    it("does not let a program read the environment of one outside", async () => {
+      await besideProgram(async (pid, value) => {
+        const plain = spawnSync(PERL, perlArgs(pid, value), { encoding: "utf8", env: {} });
+        expect(plain.stdout, cut(plain.stderr)).toBe("seen\n");
+        const run = await perlInside(pid, value);
+        expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: "error 1\n" });
+      });
+    });
+
+    it.each<[string, readonly string[]]>([
+      ["`sysctl-read` rule", ['(deny sysctl-read (sysctl-name-prefix "kern.procargs"))']],
+      ["`process-info*` rules", ["(deny process-info*)", "(allow process-info* (target same-sandbox))"]],
+    ])("lets a program read it without the %s", async (_name, lines) => {
+      await besideProgram(async (pid, value) => {
+        const run = await perlInside(pid, value, without(lines));
+        expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: "seen\n" });
+      });
+    });
+  } else {
+    it("does not let a program read the environment of one outside", async () => {
+      await besideProgram(async (_pid, value) => {
+        const [bash, grep] = [await realpath("/bin/bash"), await realpath("/usr/bin/grep")];
+        const cwd = await realpath(await tempDir());
+        // Its own value, which it must find: finding nothing at all would prove nothing.
+        const own = randomUUID();
+        const args = ["-c", PROC_ENVIRON, "bash", grep, own, value];
+        const env = { KLYRO_TEST_OWN: own };
+        const plain = spawnSync(bash, args, { encoding: "utf8", env });
+        expect(plain.stdout, cut(plain.stderr)).toBe("own seen\nseen\n");
+        const run = await runSandboxed({ read: [cwd], write: [], execute: [bash, grep] }, { program: bash, args, cwd, env });
+        expect(run, cut(JSON.stringify(run))).toMatchObject({ code: 0, stdout: "own seen\nnot seen\n" });
+      });
+    });
+  }
 });

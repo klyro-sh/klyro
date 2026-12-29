@@ -1,0 +1,4 @@
+{"type":"step_start","timestamp":1798416000137,"sessionID":"ses_made_up","part":{"id":"prt_1","sessionID":"ses_made_up","messageID":"msg_1","type":"step-start"}}
+{"type":"reasoning","timestamp":1798416000274,"sessionID":"ses_made_up","part":{"id":"prt_2","sessionID":"ses_made_up","messageID":"msg_1","type":"reasoning","text":"The second option is safer."}}
+{"type":"text","timestamp":1798416000411,"sessionID":"ses_made_up","part":{"id":"prt_3","sessionID":"ses_made_up","messageID":"msg_1","type":"text","text":"Pick option B."}}
+{"type":"step_finish","timestamp":1798416000548,"sessionID":"ses_made_up","part":{"id":"prt_4","sessionID":"ses_made_up","messageID":"msg_1","type":"step-finish","reason":"stop","cost":0,"tokens":{"input":900,"output":40,"reasoning":0,"cache":{"read":0,"write":0}}}}

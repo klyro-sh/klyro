@@ -42,6 +42,7 @@ import {
 } from "../src/runtimes/types.js";
 import { CREDENTIAL_PATHS } from "../src/sessions/protected-paths.js";
 import { buildSecurityPolicy, ownMcpAddresses } from "../src/sessions/sandbox.js";
+import { expectOnlyEmptyRun } from "./helpers.js";
 
 /** What a program run gives back. */
 export interface CliOutput {
@@ -139,6 +140,19 @@ async function inTempDir(use: (dir: string) => Promise<void>): Promise<void> {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Runs `use` with a state folder that the runtime takes as its own, outside
+ * the home `isolate` watches. Afterwards it may hold an empty `run` and
+ * nothing else.
+ */
+async function inOwnStateDir(use: (stateDir: string) => Promise<void>): Promise<void> {
+  await inTempDir(async (stateDir) => {
+    vi.stubEnv("KLYRO_STATE_DIR", stateDir);
+    await use(stateDir);
+    await expectOnlyEmptyRun(stateDir);
+  });
 }
 
 /** What `run` resolves with; a rejection fails the case. */
@@ -311,29 +325,31 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     async run({ runtime, promptOf, answer }) {
       const env = { KLYRO_CONTRACT_A: "klyro-env-value-one", KLYRO_CONTRACT_B: "klyro env value two" };
       const timeoutMs = 12_345;
-      for (const prompt of ["hello", "-rf /"]) {
-        const calls: Parameters<Runner>[] = [];
-        const run: Runner = async (...call) => {
-          calls.push(call);
-          return answer("klyro contract reply");
-        };
-        const result = await resolved("ask", () => runtime.ask(run, { prompt, model: runtime.catalog.models[0] ?? null, env, timeoutMs }));
-        expect(result).toEqual({ ok: true, reply: "klyro contract reply" });
-        expect(calls).toHaveLength(1);
-        const [program, args, options] = calls[0] ?? expect.fail("ask ran nothing");
-        expect(program).toBe(runtime.command);
-        if (options?.input?.includes(prompt) !== true) expect(promptOf([program, ...args]), "the prompt, on stdin or in the argv").toBe(prompt);
-        expect(options?.timeoutMs).toBe(timeoutMs);
-        expect(options?.env).toMatchObject(env);
-      }
-      for (const code of [1, 127]) {
-        const run: Runner = async () => ({ code, stdout: "", stderr: "klyro contract: it broke\n" });
-        const result = await resolved("ask", () => runtime.ask(run, { prompt: "hello", model: null, env, timeoutMs }));
-        if (result.ok) return expect.fail(`ask took exit code ${code} for a reply`);
-        expect(result.error).toContain(runtime.command);
-        expect(result.error).toMatch(new RegExp(`\\b${code}\\b`));
-        for (const value of Object.values(env)) expect(result.error).not.toContain(value);
-      }
+      await inOwnStateDir(async () => {
+        for (const prompt of ["hello", "-rf /"]) {
+          const calls: Parameters<Runner>[] = [];
+          const run: Runner = async (...call) => {
+            calls.push(call);
+            return answer("klyro contract reply");
+          };
+          const result = await resolved("ask", () => runtime.ask(run, { prompt, model: runtime.catalog.models[0] ?? null, env, timeoutMs }));
+          expect(result).toEqual({ ok: true, reply: "klyro contract reply" });
+          expect(calls).toHaveLength(1);
+          const [program, args, options] = calls[0] ?? expect.fail("ask ran nothing");
+          expect(program).toBe(runtime.command);
+          if (options?.input?.includes(prompt) !== true) expect(promptOf([program, ...args]), "the prompt, on stdin or in the argv").toBe(prompt);
+          expect(options?.timeoutMs).toBe(timeoutMs);
+          expect(options?.env).toMatchObject(env);
+        }
+        for (const code of [1, 127]) {
+          const run: Runner = async () => ({ code, stdout: "", stderr: "klyro contract: it broke\n" });
+          const result = await resolved("ask", () => runtime.ask(run, { prompt: "hello", model: null, env, timeoutMs }));
+          if (result.ok) return expect.fail(`ask took exit code ${code} for a reply`);
+          expect(result.error).toContain(runtime.command);
+          expect(result.error).toMatch(new RegExp(`\\b${code}\\b`));
+          for (const value of Object.values(env)) expect(result.error).not.toContain(value);
+        }
+      });
     },
   },
   {
@@ -489,17 +505,19 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     async run({ runtime }) {
       const { askIsolation } = runtime;
       if (askIsolation === undefined) return;
-      // `isolate` gave this case a fresh folder as its home.
-      const paths = resolvePaths({ HOME: homedir() });
       const failing: Runner = async () => ({ code: 1, stdout: "", stderr: "" });
       const throwing: Runner = async () => {
         throw new Error("the CLI did not start");
       };
-      for (const run of [failing, throwing]) {
-        const isolation = await resolved("askIsolation", () => askIsolation(run, {}, paths));
-        expect(isolation.status).toBe("fail");
-        expect(isolation.detail.trim()).not.toBe("");
-      }
+      await inOwnStateDir(async (stateDir) => {
+        // `isolate` gave this case a fresh folder as its home.
+        const paths = resolvePaths({ HOME: homedir(), KLYRO_STATE_DIR: stateDir });
+        for (const run of [failing, throwing]) {
+          const isolation = await resolved("askIsolation", () => askIsolation(run, {}, paths));
+          expect(isolation.status).toBe("fail");
+          expect(isolation.detail.trim()).not.toBe("");
+        }
+      });
     },
   },
   {
@@ -513,8 +531,7 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
       const throwing: Runner = async () => {
         throw new Error("the CLI did not start");
       };
-      // The state folder is outside the home `isolate` watches, and must be as it was afterwards.
-      await inTempDir(async (stateDir) => {
+      await inOwnStateDir(async (stateDir) => {
         const secret = "klyro-env-value-one";
         const env = { HOME: homedir(), KLYRO_STATE_DIR: stateDir, KLYRO_CONTRACT_A: secret };
         const { signal } = new AbortController();
@@ -542,7 +559,6 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
           expect(isolation.status).toBe("fail");
           expect(isolation.detail.trim()).not.toBe("");
         }
-        expect(await readdir(stateDir), "the state folder afterwards").toEqual([]);
       });
     },
   },
