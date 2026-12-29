@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { unwrap } from "../src/markdown-lines.js";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -13,7 +14,8 @@ const filesIn = (folder: string, wanted: (name: string) => boolean): string[] =>
 /** Each file that holds one of the texts, with the text. */
 const found = (files: readonly string[], texts: readonly string[]): string[] =>
   files.flatMap((file) => {
-    const content = readFileSync(`${ROOT}${file}`, "utf8");
+    const text = readFileSync(`${ROOT}${file}`, "utf8");
+    const content = file.endsWith(".md") ? unwrap(text) : text;
     return texts.filter((text) => content.includes(text)).map((text) => `${file}: ${text}`);
   });
 

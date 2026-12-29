@@ -20,6 +20,7 @@ import { FakeGitHub } from "./fake-github.js";
 import { expectFast, FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { type LimitsFlag, withoutLimits } from "./lifted-limits.js";
 import { appendBudget, BUDGET_DIR, budgetFileName, GUARD_LOG } from "../src/github/budget.js";
+import { unwrap } from "../src/markdown-lines.js";
 
 const limits: LimitsFlag = vi.hoisted(() => ({ lifted: false }));
 vi.mock("../src/plugin/command-limits.js", async (importOriginal) => (await import("./lifted-limits.js")).liftableLimits(limits, importOriginal));
@@ -376,7 +377,7 @@ describe("brief lines", () => {
 
   it("is described in the brief skill, the brief reviewer and SPEC.md", async () => {
     const skill = await readFile(join(pluginDir(), "skills", "brief", "SKILL.md"), "utf8");
-    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"));
     const githubModel = spec.slice(spec.indexOf("## GitHub model"), spec.indexOf("## Pipeline"));
     for (const text of [skill, githubModel]) {
       expect(text).toContain("size: small");
@@ -416,7 +417,7 @@ describe("brief lines", () => {
     for (const text of ["`gates.messagePeople`", "`gates.breakingChanges`", "`Not asked:`", "`production`, `delete-data` and `loosen-access` always ask"]) expect(line).toContain(text);
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
     expect(rules.split("\n").find((l) => l.startsWith("- Act only on"))).toContain("`Not asked:` from `klyro decision post`");
-    const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
+    const spec = unwrap(await readFile(new URL("../SPEC.md", import.meta.url), "utf8"));
     const gates = spec.slice(spec.indexOf("### Gates"), spec.indexOf("## Components"));
     for (const text of ["`gates.messagePeople`", "`gates.breakingChanges`", "a worker and a triage session still ask"]) expect(gates).toContain(text);
   });
@@ -471,7 +472,7 @@ describe("brief lines", () => {
     expect(between(manager, "\n## Answering workers\n", "\n## ")).toContain(
       '- **A command only the owner may run**, for you or for a worker: post a decision that holds it (the `klyro:decision-brief` skill, "A command only the owner can run"). Never leave it in your own session or a worker\'s: the owner may not look there for days. A host or folder the sandbox refuses follows its own bullet below.',
     );
-    const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
+    const spec = unwrap(await readFile(new URL("../SPEC.md", import.meta.url), "utf8"));
     expect(between(spec, "\n### Decision inbox\n", "\n### ")).toContain(
       "picks up the answer when it arrives. A command that only the owner may run is asked the same way: the option that says they ran it holds the command, and the session checks its effect itself.",
     );
@@ -3202,7 +3203,7 @@ describe("rules for installed skills and model cost", () => {
   });
 
   it("makes every model token bring value, and tells reviewers what to flag", async () => {
-    const agents = await readFile(join(pluginDir(), "..", "AGENTS.md"), "utf8");
+    const agents = unwrap(await readFile(join(pluginDir(), "..", "AGENTS.md"), "utf8"));
     const section = agents.split("\n## Token cost\n")[1]?.split("\n## ")[0] ?? "";
     expect(section).toContain("never a clock alone");
     expect(section).toContain("An empty run spends no model tokens.");
@@ -3212,7 +3213,7 @@ describe("rules for installed skills and model cost", () => {
   });
 
   it("asks for the touched suites before a push, and leaves the full check to CI", async () => {
-    const agents = await readFile(join(pluginDir(), "..", "AGENTS.md"), "utf8");
+    const agents = unwrap(await readFile(join(pluginDir(), "..", "AGENTS.md"), "utf8"));
     const section = agents.split("\n## Pull requests\n")[1]?.split("\n## ")[0] ?? "";
     expect(section).toContain("`./node_modules/.bin/vitest run <files>`");
     expect(section).toContain("the full check runs in CI, on every pull request");
@@ -3400,7 +3401,7 @@ describe("the playbooks on repo memory", () => {
     const klyro = await read("skills", "klyro", "SKILL.md");
     const rows = klyro.split("\n").filter((line) => line.startsWith("| "));
     expect(rows.find((row) => row.includes("klyro session compact"))).toContain("`klyro session compact <session>`");
-    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"));
     expect(spec).toContain("`klyro session compact <session>`");
     expect(spec).toContain("  - **Compaction.**");
   });
@@ -3454,7 +3455,7 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(waits).toContain("After a review request with nothing to push, add `--after-request`");
     expect(waits).toContain("after a push, leave it out");
     expect(review.split("\n").find((line) => line.includes("post `@klyro-worker-bee review`")) ?? "").toContain("wait with `--after-request`");
-    const spec = section(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"), "### Waiting for a review", "\n### ");
+    const spec = section(unwrap(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8")), "### Waiting for a review", "\n### ");
     expect(spec).toContain("the worker adds `--after-request`");
     expect(spec).toContain("An approval on the head ends it only when the head's checks are settled");
     expect(review).not.toContain("Push fixes only for findings where");
@@ -3484,7 +3485,7 @@ describe("the playbooks on a PR that waits on review", () => {
   });
 
   it("is in SPEC.md's event list and session watch", async () => {
-    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"));
     const events = section(spec, "Events go to the track's manager", "### Session watch");
     for (const event of ["`review-stuck`", "`finding-stands`"]) expect(events, event).toContain(event);
     expect(section(spec, "### Session watch", "\n### ")).toContain("A `review-stuck` PR is its manager's too");
@@ -3514,7 +3515,7 @@ describe("the playbooks on a hook that asks for /compact", () => {
   });
 
   it("names palette 240 in SPEC.md's unsent-prompt row, watchdog line and peek paragraph", async () => {
-    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"));
     const lines = spec.split("\n");
     const row = lines.find((l) => l.includes("| `unsent-prompt` |")) ?? "";
     const watchdog = lines.find((l) => l.includes("The watchdog captures the screen with its SGR attributes")) ?? "";
@@ -3546,7 +3547,7 @@ describe("the playbooks on recording a wait (#350)", () => {
     for (const skill of ["worker", "manager"]) expect(await readFile(join(pluginDir(), "skills", skill, "SKILL.md"), "utf8"), skill).toContain("run `klyro worker waiting ticket <owner/repo#n>`");
     expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting decision <id>`");
     for (const skill of ["worker", "manager"]) expect(await readFile(join(pluginDir(), "skills", skill, "SKILL.md"), "utf8"), skill).toContain("run `klyro worker waiting decision <id>`");
-    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"));
     expect(spec).toContain("wait.json");
     expect(spec).toContain("  - **Waits.**");
   });
@@ -3853,7 +3854,7 @@ describe("the gh calls the plugin's texts still name", () => {
   });
 
   it("are none that SPEC.md lists as outside the sandbox", async () => {
-    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"));
     const paragraph = spec.split("\n").find((line) => line.startsWith("- **Credentials as processes.**")) ?? "";
     expect(paragraph).toContain("No call of the GitHub CLI runs outside");
     expect([...paragraph.matchAll(/`(gh [^`]+)`/g)].map((m) => m[1])).toEqual([]);
