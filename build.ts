@@ -1105,7 +1105,8 @@ class KlyroBuild extends Build {
    * The test command `klyro prove` runs on Klyro's own PRs (.klyro/proof.json).
    * The suites in test/local-port-suites.json start a real HTTP server, and a
    * worker's sandbox refuses to bind a local port, so the proof leaves them
-   * out. `test` and CI's Full check still run every suite.
+   * out. `test` and CI's Full check still run every suite. It stops at the
+   * first failure: a proof needs only one, and a head that passes has run them all.
    */
   proof = target()
     .description("Run the tests klyro prove runs: every suite but those in test/local-port-suites.json, which bind a local port")
@@ -1114,7 +1115,7 @@ class KlyroBuild extends Build {
       // Node runs build.ts with type stripping, which needs the .ts suffix; tsc reads the types through the .js path.
       const suites = (await import("./test/local-port-suites" + ".ts")) as typeof import("./test/local-port-suites.js");
       const excludes = suites.proofExcludeArgs(await suites.readLocalPortSuites());
-      await VitestTasks.run((s) => s.args(...excludes));
+      await VitestTasks.run((s) => s.args(...excludes, "--bail=1"));
     });
 
   compile = target()
