@@ -45,8 +45,9 @@ export interface GuardHookOptions {
 /** Why a call is refused when its check failed, on a kind that fails closed. Never the error's message, which can quote the call. */
 export const CHECK_FAILED_REASON = "this call could not be checked, so it is refused. If it happens again, run `klyro doctor` or tell your manager.";
 
-/** Why a call outside the sandbox is refused. A track author has no manager to ask. */
+/** Why a call outside the sandbox is refused, for every role but a track author. */
 const OUTSIDE_SANDBOX_REASON = "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there.";
+/** The same for a track author, which has no manager to ask: it talks to the owner. */
 const AUTHOR_OUTSIDE_SANDBOX_REASON = "Klyro sessions never run a command outside the sandbox; run it inside, or tell the owner in this conversation what cannot work there.";
 
 /** Why `guard-tool` refuses a tool it does not know. */
