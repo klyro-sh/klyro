@@ -1112,7 +1112,7 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       const c111 = world.seedChange("Zed/App#111", { closes: [t100] });
       world.addComment(c110, { by: "review-bee", bot: true, text: "summary\n\n- one", at: at(1) });
       world.addComment(c110, { by: "rita", text: "off topic", at: at(2), hidden: true });
-      world.addComment(c110, { by: "sam", text: "plain", at: at(3) });
+      world.addComment(c110, { by: "sam", text: "plain", at: at(3), edited: { by: "review-bee", bot: true, at: at(5) } });
       world.addComment(c111, { by: "sam", text: "elsewhere", at: at(4) });
       world.addThread(c110, { text: "in a thread", by: "rita", resolved: false });
       const { comments, reviews } = await world.host.changeComments(c110);
@@ -1120,7 +1120,7 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       expect(comments).toEqual([
         { ...said, author: "review-bee", bot: true, body: "summary\n\n- one", at: at(1), hidden: false },
         { ...said, author: "rita", bot: false, body: "off topic", at: at(2), hidden: true },
-        { ...said, author: "sam", bot: false, body: "plain", at: at(3), hidden: false },
+        { ...said, author: "sam", bot: false, body: "plain", at: at(3), hidden: false, editedAt: at(5), editedBy: "review-bee", editedByBot: true },
       ]);
       expect(new Set(comments.map((c) => c.id)).size).toBe(3);
       expect(reviews).toEqual([]);
