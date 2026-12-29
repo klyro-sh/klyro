@@ -194,9 +194,9 @@ flowchart LR
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
   - `session-file.ts`: the file per session that holds its port, token and hosts, with the choice of the port.
 - `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); no worker gets one yet.
-  - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables.
+  - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
-  - `store.ts`: the store, which checks each entry's and binding's passkey signature at every read and says what a ticket's worker gets (`forTicket`).
+  - `store.ts`: the store, which checks each entry's, broker command's and binding's passkey signature at every read and says what a ticket's worker gets (`forTicket`).
 - `src/events/`: The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack.
 - `src/findings.ts`: The findings store.
 - `src/friction.ts`: The friction log.
