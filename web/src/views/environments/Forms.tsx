@@ -1,10 +1,10 @@
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { safeText } from "../../../../src/text";
-import type { EntryRow, EnvironmentsView, SignedChange } from "../../../../src/web/shared-environments";
-import { CommandText } from "../../command-text";
+import { DEFAULT_HEADER, DEFAULT_PREFIX, type EntryRow, type EnvironmentsView, isWildcard, type SignedChange } from "../../../../src/web/shared-environments";
 import { Button, Checkbox, ListField, Select, TextField } from "../../components";
 import { trackOptions } from "../../track-choices";
 import { useTrackNames } from "../../track-names";
+import { Refused } from "./Refused";
 import { useChallenge } from "./use-challenge";
 import { type Asked, type Challenge, variableOf } from "./words";
 
@@ -33,11 +33,7 @@ function ChangeForm({ title, change, onNone, base, readAgain, onChallenge, onClo
     <form ref={form} className="environments-form" aria-label={title} onSubmit={next}>
       <h2>{title}</h2>
       {children}
-      {asking.error !== undefined && (
-        <p className="status error" role="alert">
-          <CommandText text={asking.error} />
-        </p>
-      )}
+      <Refused text={asking.error} />
       <div className="environments-form-actions">
         <Button ref={nextRef} type="submit" busy={asking.busy} disabled={change === undefined && onNone === undefined}>
           Next
@@ -63,8 +59,8 @@ export function SecretForm({ environment, entry, ...form }: FormProps & { enviro
   const [hosts, setHosts] = useState<readonly string[]>(entry?.hosts ?? []);
   const [host, setHost] = useState("");
   const [wildcard, setWildcard] = useState(entry?.wildcard ?? false);
-  const [header, setHeader] = useState(entry?.header ?? "Authorization");
-  const [prefix, setPrefix] = useState(entry?.prefix ?? "Bearer");
+  const [header, setHeader] = useState(entry?.header ?? DEFAULT_HEADER);
+  const [prefix, setPrefix] = useState(entry?.prefix ?? DEFAULT_PREFIX);
   // Undefined until the owner edits it: it follows the name.
   const [ownVariable, setVariable] = useState(entry?.variable);
   const secret = name.trim();
@@ -72,7 +68,7 @@ export function SecretForm({ environment, entry, ...form }: FormProps & { enviro
 
   const typed = host.trim();
   const all = typed === "" || hosts.includes(typed) ? hosts : [...hosts, typed];
-  const anyWildcard = all.some((h) => h.startsWith("*."));
+  const anyWildcard = all.some(isWildcard);
   const complete = secret !== "" && all.length > 0 && header.trim() !== "" && variable.trim() !== "";
   const change: SignedChange | undefined = complete
     ? { kind: "secret", environment, secret, hosts: all, wildcard: anyWildcard && wildcard, header: header.trim(), prefix: prefix.trim(), variable: variable.trim() }

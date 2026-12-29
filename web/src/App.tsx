@@ -10,7 +10,7 @@ import { ErrorState, LoadingState, ToastHost } from "./components";
 import { CountsProvider, useCounts } from "./counts";
 import { type Identity, IdentityProvider, isSignedIn, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
-import { AUTHORIZE_PATH, AUTHORIZE_TITLE, PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
+import { AUTHORIZE_PATH, AUTHORIZE_TITLE, isLocalOnly, PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
 import { createUnsaved, UnsavedContext } from "./unsaved";
@@ -54,7 +54,7 @@ export function viewFor(address: string, remote = false, full = false): ViewPath
   const page = path === "/system" ? systemView(query) : path;
   if (!isView(page)) return HOME;
   if (!remote) return page;
-  if (PLACES.some((p) => p.path === page && "localOnly" in p)) return HOME;
+  if (isLocalOnly(page)) return HOME;
   return full || REMOTE_PLACES.some((p) => p.path === page) ? page : HOME;
 }
 

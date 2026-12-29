@@ -1,5 +1,12 @@
 // What the environment routes take and answer, for the server (src/environments/service.ts) and the web app. It imports nothing.
 
+/** What an entry says when the owner names no other header or prefix. */
+export const DEFAULT_HEADER = "Authorization";
+export const DEFAULT_PREFIX = "Bearer";
+
+/** Whether a host of an entry stands for any subdomain, which its `wildcard` must allow. */
+export const isWildcard = (host: string): boolean => host.startsWith("*.");
+
 /** Whether something stands: one of the two is there. */
 export interface Standing {
   readonly counts?: true;

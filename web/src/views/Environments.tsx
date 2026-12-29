@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { commandText, safeText } from "../../../src/text";
-import type { BindingRow, EntryRow, EnvironmentsView } from "../../../src/web/shared-environments";
+import { type BindingRow, type EntryRow, type EnvironmentsView, isWildcard } from "../../../src/web/shared-environments";
 import { CommandText } from "../command-text";
 import { Badge, Button, EmptyState, ErrorState, LoadingState } from "../components";
 import { useIdentity } from "../identity";
@@ -9,7 +9,7 @@ import { usePoll } from "../usePoll";
 import { ChangeDialog, SignDialog } from "./environments/Dialogs";
 import { BindForm, SecretForm } from "./environments/Forms";
 import { useChallenge } from "./environments/use-challenge";
-import { type Asked, type Challenge, environmentText, type PageChange, readEnvironments, sentAs, signedOn } from "./environments/words";
+import { type Asked, canSign, type Challenge, environmentText, type PageChange, readEnvironments, sentAs, signedOn } from "./environments/words";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./environments.css";
 
@@ -87,6 +87,7 @@ export function Environments() {
     setSaid(undefined);
     open({ kind: "change", change: what, form: false });
   };
+  const create: Act = (event) => change(event, { kind: "create", environment: "" });
   const sign = (event: MouseEvent<HTMLElement>, asked: Asked) => {
     opener.current = event.currentTarget;
     setSaid(undefined);
@@ -100,6 +101,12 @@ export function Environments() {
     if (ofForm) setForm(undefined);
   };
   const ends = { readAgain, onClose: () => setDialog(undefined), onLate: (text: string) => setSaid({ text, error: true }) };
+  const formEnds = {
+    readAgain,
+    onChallenge: (asked: Asked, challenge: Challenge) => open({ kind: "sign", asked, challenge, form: true }),
+    onClose: () => setForm(undefined),
+    nextRef: formNext,
+  };
 
   const view = polled.data;
   const error = asking.error ?? (said?.error === true ? said.text : undefined);
@@ -110,7 +117,7 @@ export function Environments() {
         <h1 ref={heading} tabIndex={-1}>
           Environments
         </h1>
-        {view !== undefined && view.environments.length > 0 && <Button onClick={(e) => change(e, { kind: "create", environment: "" })}>New environment</Button>}
+        {view !== undefined && view.environments.length > 0 && <Button onClick={create}>New environment</Button>}
       </div>
       <p className="muted environments-intro">Which secrets workers may use, and where. No worker gets a secret yet: that part of Klyro is still to come.</p>
       {polled.error !== undefined && <ErrorState title="Could not load the environments" message={<CommandText text={safeText(polled.error)} />} onRetry={() => void polled.reload()} />}
@@ -139,25 +146,19 @@ export function Environments() {
               base={form.base}
               environment={form.environment}
               entry={form.entry}
-              readAgain={readAgain}
-              onChallenge={(asked, challenge) => open({ kind: "sign", asked, challenge, form: true })}
-              onClose={() => setForm(undefined)}
-              nextRef={formNext}
+              {...formEnds}
             />
           )}
           {form?.kind === "bind" && (
             <BindForm
               key={form.id}
               base={form.base}
-              readAgain={readAgain}
-              onChallenge={(asked, challenge) => open({ kind: "sign", asked, challenge, form: true })}
+              {...formEnds}
               onNone={(track) => open({ kind: "change", change: { kind: "bind-none", track }, form: true })}
-              onClose={() => setForm(undefined)}
-              nextRef={formNext}
             />
           )}
           {view.environments.length === 0 && (
-            <EmptyState title="No environments yet" action={<Button onClick={(e) => change(e, { kind: "create", environment: "" })}>New environment</Button>}>
+            <EmptyState title="No environments yet" action={<Button onClick={create}>New environment</Button>}>
               An environment is a named set of secrets, each with the only hosts it may go to. You bind it to a track or a repo, whose workers may then use them.
             </EmptyState>
           )}
@@ -262,7 +263,7 @@ interface SectionProps {
 }
 
 function EnvironmentSection({ view, name, secrets, onAdd, onEdit, onSign, onChange }: SectionProps) {
-  const off = view.passkey !== "registered";
+  const off = !canSign(view);
   const bound = view.bindings.filter((b) => b.environment === name);
   const now = new Date();
   return (
@@ -303,7 +304,7 @@ function EnvironmentSection({ view, name, secrets, onAdd, onEdit, onSign, onChan
               <ul className="environments-hosts" aria-label="Hosts">
                 {entry.hosts.map((host) => (
                   <li key={host}>
-                    {safeText(host)} {host.startsWith("*.") && <Badge>any subdomain</Badge>}
+                    {safeText(host)} {isWildcard(host) && <Badge>any subdomain</Badge>}
                   </li>
                 ))}
               </ul>
@@ -357,7 +358,7 @@ interface BindingsProps {
 }
 
 function Bindings({ view, onBind, onSign, onUnbindSigned, onChange }: BindingsProps) {
-  const off = view.passkey !== "registered";
+  const off = !canSign(view);
   // As the server decides it: any repo's binding, whether it counts or not, is one the track's workers could then get.
   const anyRepo = view.bindings.some((b) => b.kind === "repo");
   return (

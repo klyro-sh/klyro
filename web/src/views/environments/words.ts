@@ -40,6 +40,9 @@ export const isRefusal = (error: unknown): error is ApiError => error instanceof
 export const unclear = (error: unknown, readAgain: boolean): string =>
   `It is not clear whether the change was made (${messageOf(error)}). ${readAgain ? "The page has read the environments again: look there." : "The page could not read the environments again, so what it shows may be old: reload it before you decide."}`;
 
+/** Whether the page can ask for a signature: the Mac has a passkey that can be read. */
+export const canSign = ({ passkey }: EnvironmentsView): boolean => passkey === "registered";
+
 /** The variable the form proposes for a secret's name. */
 export function variableOf(secret: string): string {
   if (secret === "") return "";

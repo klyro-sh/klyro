@@ -7,6 +7,7 @@ import { LINEAR_HOSTS } from "../linear/refs.js";
 import { InvalidRequest } from "../refusal.js";
 import { parseTicketRef, type ProviderId, type TicketRef, ticketIdentity, type TrackerId } from "../refs.js";
 import { SECRET_NAME } from "../secret-store/store.js";
+import { isWildcard } from "../web/shared-environments.js";
 
 /**
  * What an environment may hold (SPEC "Environments"): the shape of
@@ -23,10 +24,6 @@ export const MAX_SECRETS = 50;
 const MAX_HOSTS = 20;
 /** Broker commands in one environment. */
 export const MAX_COMMANDS = 20;
-
-/** What an entry says when the owner names no other header or prefix. */
-export const DEFAULT_HEADER = "Authorization";
-export const DEFAULT_PREFIX = "Bearer";
 
 const name = z.string().regex(SECRET_NAME);
 /** Any shape: whether it is a signature, and of what, is checked for each entry, so a broken one costs only its own. */
@@ -147,7 +144,7 @@ function hostsProblem(hosts: readonly string[], wildcard: boolean): string | und
     const problem = hostProblem(host);
     if (problem !== undefined) return problem;
   }
-  const named = hosts.some((host) => host.startsWith("*."));
+  const named = hosts.some(isWildcard);
   if (named && !wildcard) return "a wildcard host needs `wildcard: true` in what is signed";
   if (!named && wildcard) return "`wildcard: true` goes only with a wildcard host";
   return undefined;

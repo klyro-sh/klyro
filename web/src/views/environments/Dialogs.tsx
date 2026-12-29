@@ -1,9 +1,9 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { EnvironmentsView } from "../../../../src/web/shared-environments";
-import { CommandText } from "../../command-text";
 import { Badge, Button, Dialog, FactList, TextField } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
 import { safeText } from "../../../../src/text";
+import { Refused } from "./Refused";
 import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, type PageChange, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
 
 interface DialogEnds {
@@ -33,15 +33,6 @@ const readOnce = (readAgain: () => Promise<EnvironmentsView>): Promise<boolean> 
     () => true,
     () => false,
   );
-
-function Refused({ text }: { text: string | undefined }) {
-  if (text === undefined) return null;
-  return (
-    <p className="status error" role="alert">
-      <CommandText text={text} />
-    </p>
-  );
-}
 
 function FieldValue({ field }: { field: SignedField }) {
   if ("hosts" in field) {

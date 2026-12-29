@@ -5,6 +5,7 @@ import { api } from "../api";
 import { AwayLine } from "../away";
 import { LinkRow, Toggle } from "../components";
 import { fresh, useHealthLine } from "../counts";
+import { isLocalOnly } from "../places";
 import { appliedTheme, onThemeChange, setTheme } from "../theme";
 import { usePoll } from "../usePoll";
 import { SignOut } from "./settings/SignOut";
@@ -35,13 +36,13 @@ export function More({ go }: { go: Go }) {
 function Places({ go, remote }: { go: Go; remote: boolean }) {
   const shipped = usePoll(() => api<ShippedView>("/api/shipped"), 60_000, { on: ["merged"] });
   const health = useHealthLine();
-  const row = (label: string, to: MorePlace, value: string) => <LinkRow label={label} to={to} value={value} onClick={(e) => go(e, to)} />;
+  // Over Tailscale a place that only the localhost page has gets no row.
+  const row = (label: string, to: MorePlace, value: string) => !(remote && isLocalOnly(to)) && <LinkRow label={label} to={to} value={value} onClick={(e) => go(e, to)} />;
   return (
     <div className="more-places">
       {row("Shipped", "/shipped", fresh(shipped, (view) => `${view.total} in the last 7 days`) ?? "Merged tickets")}
       {row("Memory", "/memory", "Facts sessions saved, and your rulings")}
-      {/* Only the localhost page has it. */}
-      {!remote && row("Environments", "/environments", "Secrets workers may use, and where")}
+      {row("Environments", "/environments", "Secrets workers may use, and where")}
       {row("System", "/system?tab=health", health ?? "Health, Updates, Improve and Activity")}
       {row("Settings", "/settings", "Workers, roles, tracks and access")}
     </div>

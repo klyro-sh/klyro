@@ -23,14 +23,14 @@ import {
   rulingKeys,
   SignatureError,
 } from "../src/decisions/passkey.js";
-import { type BindingTarget, commandProblem, DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts, PLACE_KINDS, placeProblem } from "../src/environments/model.js";
+import { type BindingTarget, commandProblem, entryProblem, normalHosts, PLACE_KINDS, placeProblem } from "../src/environments/model.js";
 import { type EnvironmentCommand, type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
 import { ENV_OWNER_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { buildSecurityPolicy, ownMcpAddresses, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
-import type { BindingRow, CommandFields, SecretFields } from "../src/web/shared-environments.js";
+import { type BindingRow, type CommandFields, DEFAULT_HEADER, DEFAULT_PREFIX, type SecretFields } from "../src/web/shared-environments.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 

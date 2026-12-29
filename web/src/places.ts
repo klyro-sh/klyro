@@ -15,8 +15,11 @@ export type PlacePath = (typeof PLACES)[number]["path"];
 /** The places a phone reaches through More: the bar has no room for them. */
 export const MORE_PATHS: ReadonlySet<PlacePath> = new Set(PLACES.filter((p) => p.on === "wide").map((p) => p.path));
 
+/** Whether only the localhost page has the place at `path`. */
+export const isLocalOnly = (path: string): boolean => PLACES.some((p) => p.path === path && "localOnly" in p);
+
 /** The places the Tailscale page has with `remote.full` on. */
-export const FULL_PLACES = PLACES.filter((p) => !("localOnly" in p));
+export const FULL_PLACES = PLACES.filter((p) => !isLocalOnly(p.path));
 
 const REMOTE_PATHS: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more"]);
 /** The places the Tailscale listener serves with `remote.full` off. */
