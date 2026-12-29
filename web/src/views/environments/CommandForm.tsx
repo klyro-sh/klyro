@@ -97,7 +97,7 @@ function ArgumentRows({ rows, list, add, edit, remove, up }: Rows<ArgumentRow>) 
             <TextField {...PLAIN} label={`Argument ${n}: ${kind === "fixed" ? "text" : "text before it"}`} value={text} hint={kind === "fixed" ? undefined : "May be empty"} onChange={(e) => edit(id, { text: e.target.value })} />
             <div className="environments-actions">
               {i > 0 && (
-                <Button variant="text" className="environments-up" aria-label={`Move argument ${n} up`} onClick={() => up(id)}>
+                <Button variant="text" className="environments-up" aria-label={`Move up: argument ${n}`} onClick={() => up(id)}>
                   Move up
                 </Button>
               )}

@@ -615,7 +615,7 @@ describe("an environment that holds broker commands", () => {
     expect(chosen(screen.getByLabelText("Argument 2: kind"))).toBe("number");
     expect([1, 2].map((n) => [value(`Variable ${n}: secret`), value(`Variable ${n}: name`)])).toEqual([["host", "HOST_KEY"], ["mail", "MAIL_API_KEY"]]);
     type("Program", "/opt/new");
-    await press(button("Move argument 3 up"));
+    await press(button("Move up: argument 3"));
     type("Variable 2: secret", "openai");
     const change = { program: "/opt/new", args: ["--to", "--now", place], variables: [{ variable: "HOST_KEY", secret: "host" }, { variable: "MAIL_API_KEY", secret: "openai" }] };
     const content = commandContent(change);
@@ -683,6 +683,22 @@ describe("an environment that holds broker commands", () => {
     expect(dialog().queryByText(outside)).toBeNull();
   });
 
+  it("opens a long signing dialog at its top, though the focus is on a button at its end", async () => {
+    await show(WITH);
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement) {
+      // What a browser does for a focused button that is out of sight.
+      const around = this.closest("dialog");
+      if (around !== null) around.scrollTop = 500;
+      focus.call(this);
+    });
+    answerWith(commandContent(fieldsOf(stale)), { before: stale });
+    await press(button("Sign again: report in prod"));
+    expect(document.activeElement).toBe(dialog().getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog").scrollTop).toBe(0);
+    spy.mockRestore();
+  });
+
   it("orders the arguments, and moves the focus with each step", async () => {
     await show(WITH);
     await fillCommand();
@@ -692,10 +708,10 @@ describe("an environment that holds broker commands", () => {
       expect(focused()).toBe(screen.getByLabelText(`Argument ${i + 1}: kind`));
       type(`Argument ${i + 1}: text`, text);
     }
-    expect(screen.queryByRole("button", { name: "Move argument 1 up" })).toBeNull();
-    await press(button("Move argument 3 up"));
-    expect(focused()).toBe(button("Move argument 2 up"));
-    await press(button("Move argument 2 up"));
+    expect(screen.queryByRole("button", { name: "Move up: argument 1" })).toBeNull();
+    await press(button("Move up: argument 3"));
+    expect(focused()).toBe(button("Move up: argument 2"));
+    await press(button("Move up: argument 2"));
     expect(value("Argument 1: text")).toBe("three");
     expect(focused()).toBe(screen.getByLabelText("Argument 1: kind"));
     await press(button("Remove argument 2"));

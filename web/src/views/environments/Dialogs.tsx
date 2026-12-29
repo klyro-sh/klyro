@@ -96,6 +96,12 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const { content, before, options, repos } = challenge;
+  // The dialog gives its first button the focus, which scrolls a long one to its end: it must open with what is signed in view.
+  const intro = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const dialog = intro.current?.closest("dialog");
+    if (dialog != null) dialog.scrollTop = 0;
+  }, []);
 
   const sign = async () => {
     setBusy(true);
@@ -175,7 +181,7 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
           The worker chooses what goes into each place. Check that none of them, with the text before it, can choose a host or a file: a number can be read as an address, and a word as a host’s name or a file’s.
         </p>
       )}
-      <p>Your passkey signs exactly this:</p>
+      <p ref={intro}>Your passkey signs exactly this:</p>
       {since !== undefined && <p className="notice">{since}</p>}
       <FactList facts={facts} />
       {before?.why !== undefined && <p>What stands now does not count: {safeText(before.why)}.</p>}
