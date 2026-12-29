@@ -2,13 +2,15 @@ import { type KlyroConfig, type RuntimeEntry, runtimeEntries } from "../config.j
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeDeps, type ClaudeCodeRuntime, claudeCodeRuntime } from "./claude-code/index.js";
 import { CODEX_INHERITED_ENV_PREFIXES, type CodexDeps, type CodexRuntime, codexRuntime } from "./codex/index.js";
 import { CLAUDE_CODE_NAME, CLAUDE_CODE_SCREEN } from "./claude-code/screen.js";
+import { claudeTranscripts } from "./claude-code/transcripts.js";
 import { CODEX_NAME, CODEX_SCREEN } from "./codex/screen.js";
+import { codexTranscripts } from "./codex/transcripts.js";
 import { boundHelperRuntimes, inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
-import { type SessionRole, STARTED_ROLES, type StartedRole } from "./choices.js";
+import { SESSION_KINDS, type SessionKind, type SessionRole, STARTED_ROLES, type StartedRole } from "./choices.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
 import { type OpenCodeDeps, type OpenCodeRuntime, openCodeRuntime } from "./opencode/index.js";
 import type { Env } from "../paths.js";
-import type { AgentRuntime, RuntimeKind, RuntimeScreen, ScreenReader, TranscriptSource } from "./types.js";
+import type { AgentRuntime, RuntimeKind, RuntimeScreen, TranscriptSource } from "./types.js";
 export { requirementText, type RuntimeVerdict, runtimeVerdict, versionText } from "./verdict.js";
 
 export {
@@ -106,25 +108,54 @@ export function blindPickRuntime(config: KlyroConfig): string {
   return inboxBlindPickRuntime(config);
 }
 
-/** The screen reader of the runtime a session role uses (`roleRuntime`). */
-export function screenReaderFor(config: KlyroConfig, role: StartedRole): ScreenReader {
-  return runtimeScreenFor(config, role).reader;
-}
-
-/** The screen reader and display name of the runtime a session role uses, resolved once: the one place both are picked. */
+/**
+ * The screen reader and display name of the runtime a new session of this
+ * role will use. A session that exists is read by its own kind
+ * (`sessionScreen`), since the owner may have moved its role meanwhile.
+ */
 export function runtimeScreenFor(config: KlyroConfig, role: StartedRole): RuntimeScreen {
   const runtime = resolveRuntime(config, roleRuntime(config, role));
   return { reader: runtime.screen, runtimeName: runtime.displayName, kind: runtime.kind };
 }
 
-/**
- * The screen reader and display name of each kind with a screen of its own,
- * whatever the config names: for a text about the kind.
- */
+/** The screen reader and display name of each kind that runs sessions, whatever the config names. */
 export const SESSION_SCREENS = {
   "claude-code": { reader: CLAUDE_CODE_SCREEN, runtimeName: CLAUDE_CODE_NAME, kind: "claude-code" },
   codex: { reader: CODEX_SCREEN, runtimeName: CODEX_NAME, kind: "codex" },
-} as const satisfies Partial<Record<RuntimeKind, RuntimeScreen>>;
+} as const satisfies Record<SessionKind, RuntimeScreen>;
+
+/** The transcripts of each kind that runs sessions, whatever the config names. */
+const SESSION_TRANSCRIPTS: Readonly<Record<SessionKind, (env: Env, home: string) => TranscriptSource>> = {
+  "claude-code": claudeTranscripts,
+  codex: (env, home) => codexTranscripts(env, home),
+};
+
+/** What a session's record says of its runtime (`SessionRecord`, src/sessions/registry.ts). */
+export interface RecordedKind {
+  /** Unset for Claude Code. */
+  readonly kind?: SessionKind | undefined;
+}
+
+/**
+ * What a session's record keeps of the runtime it starts on: nothing for
+ * Claude Code. Throws for a kind that runs no sessions, which `roleRefusal`
+ * (src/runtimes/capabilities.ts) refuses before a start gets this far.
+ */
+export function recordedKind(kind: RuntimeKind): { readonly kind?: SessionKind } {
+  const found = SESSION_KINDS.find((k) => k === kind);
+  if (found === undefined) throw new Error(`a runtime of kind ${kind} runs no sessions`);
+  return found === "claude-code" ? {} : { kind: found };
+}
+
+/** The screen reader and display name of the runtime a session runs on, from its record alone: it still works once the config names no such runtime. */
+export function sessionScreen(record: RecordedKind): RuntimeScreen & { readonly kind: SessionKind } {
+  return SESSION_SCREENS[record.kind ?? "claude-code"];
+}
+
+/** The transcripts of the runtime a session runs on, from its record alone. */
+export function sessionTranscripts(record: RecordedKind, env: Env, home: string): TranscriptSource {
+  return SESSION_TRANSCRIPTS[record.kind ?? "claude-code"](env, home);
+}
 
 /** The session roles whose transcripts the cost reports read. */
 export type TranscriptRole = StartedRole;

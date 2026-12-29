@@ -281,6 +281,16 @@ describe("settings help catalogue", () => {
     expect(entry("selfImprovement.autoMerge").default).toContain("needs the passkey while selfImprovement.requireSignature is on");
   });
 
+  it("says, also before the gate of the triage's pull requests is turned off, what then stands between the triage and the branch", () => {
+    const { what, confirm, risk } = entry("selfImprovement.qualityGate");
+    expect([risk, confirm?.value]).toEqual(["high", false]);
+    for (const text of [what, confirm?.text]) {
+      expect(text).toMatch(/othing of Klyro (scans|will scan) .*for a secret or reviews? /);
+      expect(text).toMatch(/With selfImprovement\.autoMerge on.* in which nothing asks (then )?merges on GitHub's approval and checks alone\./);
+      expect(text).toContain("With selfImprovement.requireSignature off as well, only GitHub's approval and checks are left between the triage session, which has no OS sandbox, and the branch.");
+    }
+  });
+
   it("asks about the disposable files with a text that is true for every value", () => {
     const files = entry("janitor.disposableIgnored").confirm?.text;
     for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);

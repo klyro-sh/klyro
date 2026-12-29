@@ -23,7 +23,7 @@ import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { roleRuntime, transcriptSources } from "../runtimes/index.js";
 import { forcedStartsToday, newestTriageStart, recordTriageStart, resumeTriage } from "../triage-cost.js";
 import { clearTriageHold, HOLD_WORDS, recordTriageHold } from "../triage-held.js";
-import { TRIAGE_PROMPT, type TriageStateOptions, triageState as readTriageState } from "../triage-start.js";
+import { GATE_OFF_PROMPT, TRIAGE_PROMPT, type TriageStateOptions, triageState as readTriageState } from "../triage-start.js";
 import { standingTrouble } from "../triage-trouble.js";
 import { InvalidRequest } from "../refusal.js";
 import { localDate } from "../local-time.js";
@@ -142,8 +142,9 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
   const where = await whereFixesGo(deps, config.selfImprovement);
   const standing = await standingTrouble(stateDir);
   const pulls = standing.length === 0 ? "" : ` These pull requests of the triage need work too; do for each what pull-request.md beside that skill says:\n${standing.join("\n")}`;
+  const gate = config.selfImprovement.qualityGate ? "" : ` ${GATE_OFF_PROMPT}`;
   const started = await sessions.startTriage(
-    `${TRIAGE_PROMPT} ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}${pulls}`,
+    `${TRIAGE_PROMPT} ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}${gate}${pulls}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
   await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced, roleRuntime(config, "triage"));
