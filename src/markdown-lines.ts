@@ -203,7 +203,7 @@ function joined(paragraph: Paragraph): string[] {
   return parts;
 }
 
-/** The end of the code span that starts at `at`, or undefined when its backticks open none. */
+/** The end of the code span that starts at `at`; `closed` is false, and `end` the end of its backticks, when no run of as many closes it. */
 function codeSpanEnd(text: string, at: number): { end: number; closed: boolean } {
   const mark = /^`+/.exec(text.slice(at))![0];
   for (const m of text.slice(at + mark.length).matchAll(/`+/g)) {

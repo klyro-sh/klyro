@@ -242,6 +242,7 @@ flowchart LR
   - `tracker.ts`: issues, and the receipts of reviewed briefs.
   - `visible-lines.ts`: the lines of a body Markdown shows as text.
 - `src/local-time.ts`: Dates and times in the owner's time zone for the reports, such as the scorecard and triage cost.
+- `src/markdown-lines.ts`: One sentence per line in Markdown: `SENTENCE_PER_LINE`, the files that hold it, `reflow`, behind `./zuke reflow`, and `unwrap`, through which the tests read those documents.
 - `src/mcp/`: The MCP server for the owner's own client.
   - `server.ts`: the server, over stdio by `klyro mcp` and over HTTP by `src/web/mcp.ts`, where the token's scopes pick the tools: five read tools over the track and inbox services, with untrusted text escaped, two write tools (a finding, a friction entry), and, over stdio only, `decision_withdraw`, which the owner confirms with a code typed in the client's dialog.
 - `src/memory-digest.ts`: The repo memory's daily digest (`klyro memory-digest`, a `daily` step registered in `extras`).
