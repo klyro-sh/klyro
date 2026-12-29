@@ -322,7 +322,9 @@ flowchart LR
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
 - `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep, cve-lite) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
-  - `cve-lite.ts`: the scanner `cve-lite`: its own folder and environment, its output, and the findings it shares with osv-scanner.
+  - `cve-lite-fix.ts`: which fix commands of `cve-lite` Klyro shows.
+  - `cve-lite-folder.ts`: the folder, copied files and environment `cve-lite` gets.
+  - `cve-lite.ts`: the scanner `cve-lite`: its runs, its output, and the findings it shares with osv-scanner.
   - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
