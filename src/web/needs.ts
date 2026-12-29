@@ -1,9 +1,10 @@
 import { type Decision, isTriageQuestion } from "../decisions/model.js";
 import type { Notice } from "../identity/notices.js";
 import { isAnyClerkMergeQuestion } from "../pipeline/merge-hold.js";
+import { MAIN_FAILURE, mainFailureKey } from "../pipeline/main-failure.js";
 import { OWNER_APPROVAL } from "../pipeline/owner-merge.js";
 import type { Escalation } from "../pipeline/state.js";
-import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, ticketRepo, type TicketRef } from "../refs.js";
 import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
@@ -80,6 +81,17 @@ export class NeedNames {
       id: triageStuckKey(pull),
       label: "Triage",
       title: pr === undefined ? "Klyro cannot watch the triage's pull requests" : `The triage is stuck on ${shown(shortRef(pr))}`,
+      ...sinceField(e.since),
+    };
+  }
+
+  /** An issue about a failure on `main` that nobody works on. */
+  mainFailure(e: Escalation, issue: TicketRef | undefined): NeedAbout {
+    const repo = issue === undefined ? undefined : ticketRepo(issue);
+    return {
+      id: issue === undefined ? MAIN_FAILURE : mainFailureKey(issue),
+      label: "Failure on main",
+      title: `Nobody fixes the failure on main${repo === undefined ? "" : ` of ${shown(repo)}`}`,
       ...sinceField(e.since),
     };
   }

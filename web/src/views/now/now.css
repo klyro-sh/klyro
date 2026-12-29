@@ -33,20 +33,31 @@
   .now-stages { grid-template-columns: repeat(3, minmax(0, 1fr)) 8rem; margin-top: 0; padding-top: 0; padding-left: var(--space-5); border-top: none; border-left: 1px solid var(--line); }
 }
 
+/* The triage's cards, in place of a track's stages: as many beside each other as fit. */
+.now-stages.now-triage { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0 var(--space-5); }
+
 .now-ticket { display: block; width: 100%; min-height: var(--control-height); margin: 0 0 var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; font-size: var(--text-sm); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 /* In a block, whose surface is --panel; before the open card, which keeps its own. */
 .now-board .now-ticket { background: var(--bg); }
+a.now-ticket { text-decoration: none; }
 .now-ticket:hover { border-color: var(--accent); }
 .now-ticket:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .now-ticket[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .now-ticket.now-ticket-needs { border-color: var(--warn-edge); }
 .now-ticket-title, .now-ticket-state { display: block; }
 .now-ticket-state { color: var(--muted); }
+/* The two numbers go under each other before either breaks; only a repository's name longer than the card breaks inside. */
+.now-ticket-numbers { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); margin-top: var(--space-1); color: var(--muted); font-size: var(--text-xs); }
+.now-ticket-numbers > span { min-width: 0; }
+/* The comma for a screen reader. Inline, since a positioned one is a block and gets a space before it in the card's name; so it is hidden here, however .sr-only does it. */
+.now-ticket-numbers .sr-only { position: static; clip-path: inset(50%); }
+.now-ticket-icon { width: 1em; height: 1em; margin-right: var(--space-2); vertical-align: -0.125em; }
 .now-ticket-needs > .now-ticket-state { color: var(--text); font-weight: var(--weight-strong); }
 
 /* A phone: the track picker, the stages under each other, and the options as buttons. */
 .now-phone { overflow-wrap: anywhere; }
 .now-phone h2 { margin: var(--space-6) 0 var(--space-3); }
+.now-phone .now-triage > p { margin: 0 0 var(--space-3); font-size: var(--text-sm); }
 .now-number { color: var(--muted); font-weight: normal; }
 .now-aside > p, .now-aside .now-unread > p, .now-aside > .now-jobs > p { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 .now-aside .k-button { width: 100%; margin-top: var(--space-4); }

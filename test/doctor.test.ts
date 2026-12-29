@@ -17,6 +17,7 @@ import { trackKey } from "../src/tracks/service.js";
 import { createGitHubClient, fetchViewer } from "../src/github/client.js";
 import { NoTokenError, resolveToken, tokenVariable } from "../src/github/token.js";
 import type { KeyExchange } from "../src/remote/key-exchange.js";
+import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { type ClerkState, ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { appendBudget } from "../src/github/budget.js";
@@ -27,8 +28,12 @@ import { autoFile } from "../src/autoupdate.js";
 import { channelPaths, doctorLine, releaseWorld, type ReleaseWorld } from "./release-world.js";
 import { checkAutoUpdate } from "../src/doctor.js";
 import { runProcess, type RunOptions } from "../src/exec.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
+
+// A worker's sandbox refuses /tmp, so a helper's check uses another temp folder here.
+vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
 
 // The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.
 vi.mock("../src/runtimes/codex/session-readiness.js", () => ({ sessionSandboxReadiness: vi.fn(async () => { throw new Error("a doctor test ran the Codex session check"); }) }));
@@ -1233,6 +1238,37 @@ describe("doctor: the AI runtime check", () => {
     });
   });
 
+  describe("a codex runtime with a local model", () => {
+    const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+    const bound = { sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" } } };
+
+    async function row({ uses = {}, up = true, env = {} }: { uses?: object; up?: boolean; env?: Record<string, string> }) {
+      const { run, calls } = fakeRunner((program, args) =>
+        program !== "codex" ? allToolsWork(program, args) : { stdout: args[0] === "--version" ? "codex-cli 0.180.0\n" : HELPER_ISOLATED },
+      );
+      const base = await deps({ run, localFetch: async () => { if (!up) throw new Error("off"); return Response.json({ data: [{ id: "tiny" }] }); } });
+      const d = { ...base, env: { ...base.env, HOME: await tempDir(), ...env } };
+      await withConfig(d, { runtimes: { desk: { kind: "codex", localModel } }, ...uses });
+      const found = (await runDoctor(d)).find((r) => r.name === "runtime desk");
+      expect(calls.filter((call) => call.program === "codex" && call.args[0] === "login")).toEqual([]);
+      return found ?? expect.fail("no row");
+    }
+
+    it("fails for a stopped server only when something uses it", async () => {
+      expect(await row({ uses: bound, up: false })).toMatchObject({ status: "fail", detail: expect.stringContaining("no model server answers at http://127.0.0.1:11434/v1") });
+      expect(await row({ up: false })).toMatchObject({ status: "ok", detail: expect.stringMatching(/^nothing uses it; .*no model server answers/) });
+    });
+
+    it("names the address and the model, says what it cannot see, and asks for no sign-in", async () => {
+      for (const env of [{}, { CODEX_HOME: "/klyro-test/codex" }] as Record<string, string>[]) {
+        const { status, detail } = await row({ uses: bound, env });
+        expect(status, detail).toBe("ok");
+        expect(detail).toContain("http://127.0.0.1:11434/v1 lists tiny; Klyro does not see how much context the server really gives it");
+        expect(detail).not.toMatch(/sign|log ?in|CODEX_HOME/i);
+      }
+    });
+  });
+
   it("keeps the entries of two runtimes probed in one run, so neither runs again within 10 minutes", async () => {
     const { run, calls } = fakeRunner((program, args) => (program === "/x/claude" ? allToolsWork("claude", args) : allToolsWork(program, args)));
     const d = await deps({ run, now: Date.UTC(2026, 11, 10, 12) });
@@ -1346,7 +1382,10 @@ describe("doctor's klyro check", () => {
       if (command === `rev-list --count HEAD..${TARGET}`) return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
       return allToolsWork(program, args);
     }).run;
-    const results = await runDoctor(await deps({ run, root }));
+    const d = await deps({ run, root });
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ updates: { channel: "branch" } }));
+    const results = await runDoctor(d);
     return { root, check: results.find((r) => r.name === "klyro") };
   }
 
@@ -1902,7 +1941,7 @@ describe("doctor: checks app", () => {
   });
 
   it("is described in SPEC.md with the App's six setup steps and its cache", async () => {
-    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8"));
     const gate = spec.slice(spec.indexOf("### Quality gate"));
     const setup = gate.slice(gate.indexOf("- **Checks App setup.**"), gate.indexOf("- **`checks app` check.**"));
     expect(setup.match(/^ {2}\d\. /gm)).toEqual(["  1. ", "  2. ", "  3. ", "  4. ", "  5. ", "  6. "]);
@@ -2330,6 +2369,14 @@ describe("the klyro check on the channel release", () => {
     w = await releaseWorld();
   });
   afterAll(() => w.end());
+
+  it("is ok with no config file on a clone past the newest release, and names the way back to the branch", async () => {
+    const { remote, root } = await w.make();
+    await w.sign(remote, "v0.1.0", w.commits.bare);
+    const line = await doctorLine(root, await tempPaths());
+    expect(line.status).toBe("ok");
+    for (const part of ["follows signed releases", "no signed release newer than", "klyro config set updates.channel branch"]) expect(line.detail).toContain(part);
+  });
 
   it("runs each command with doctor's env and time limit", async () => {
     const { remote, root } = await w.make();

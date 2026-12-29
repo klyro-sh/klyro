@@ -3,12 +3,14 @@ import type { z } from "zod";
 import { type ActivityLog, idsThatFit, MAX_SUBJECT } from "../activity-log.js";
 import { noticeSignature } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
+import { targetOf } from "../environments/model.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { draftApproveBody, draftReturnBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
-import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearConnectionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
+import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearConnectionBody, linearKeyBody, memoryForgetBody, runtimeSignInBody } from "./schemas-admin.js";
+import type { environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { findingIds } from "./shared-actions.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
 
@@ -38,6 +40,26 @@ const fact: RecordedRoute = {
     return `${repo} ${id}`;
   },
 };
+
+/** The names alone, a track or a repo as the store names it: never a host, header, prefix, variable, program or argument. */
+function environmentSubject(change: z.infer<typeof environmentSignBody>["content"] | z.infer<typeof environmentChangeBody>["change"]): string {
+  switch (change.kind) {
+    case "secret":
+    case "remove-secret":
+      return `${change.kind} ${change.environment} ${change.secret}`;
+    case "command":
+    case "remove-command":
+      return `${change.kind} ${change.environment} ${change.command}`;
+    case "bind":
+      return `bind ${change.target} ${targetOf(change.target, change.name).target} ${change.environment}`;
+    case "unbind":
+      return `unbind ${change.target} ${targetOf(change.target, change.name).target}`;
+    case "bind-none":
+      return `bind-none ${targetOf("track", change.track).target}`;
+    default:
+      return `${change.kind} ${change.environment}`;
+  }
+}
 
 const draft: RecordedRoute = { subject: ({ params, body }) => `${params.id} revision ${(body as z.infer<typeof draftApproveBody> | z.infer<typeof draftReturnBody>).revision}` };
 
@@ -106,12 +128,22 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   },
   postRunner: { changes: (body) => !(body as z.infer<typeof runnerBody>).peek },
   postClerk: { changes: (body) => !(body as z.infer<typeof clerkBody>).dryRun },
+  postPushPhone: {},
+  postPushPhoneRemove: {},
   postAway: {},
   postUpdatesRun: {},
   postPasskeyReplace: {},
   postRemoteEnroll: {},
+  postEnvironmentSign: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentSignBody>).content) },
+  postEnvironmentChange: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentChangeBody>).change) },
   postLinearKey: { subject: ({ body }) => (body as z.infer<typeof linearKeyBody>).action },
   postLinearConnection: { subject: ({ body }) => (body as z.infer<typeof linearConnectionBody>).action.id },
+  postRuntimeSignIn: {
+    subject: ({ body }) => {
+      const { runtime, sessions } = body as z.infer<typeof runtimeSignInBody>;
+      return `${runtime}${sessions ? " sessions" : ""}`;
+    },
+  },
   postDraftApprove: draft,
   postDraftReturn: draft,
 };
@@ -128,6 +160,7 @@ export const UNRECORDED_ROUTES: readonly string[] = [
   "postAdminChallenge",
   "postLinearPlan",
   "postDraftApproveChallenge",
+  "postEnvironmentChallenge",
   "postPasskeyOptions",
   "postSignInOptions",
   "postOAuthRequest",

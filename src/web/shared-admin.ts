@@ -10,6 +10,7 @@ import type { MemoryDigestRepo } from "../memory-digest-types.js";
 import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
 import type { TeamMapping } from "./shared-linear-connect.js";
+import type { ShownPhone } from "./shared-push.js";
 
 export type { MemoryDigestRepo };
 
@@ -595,6 +596,8 @@ export interface ClientRow {
   readonly approvedAt: string;
   /** Absent when it never used a token. */
   readonly lastSeenAt?: string;
+  /** The app's phone for push notifications, never its push token. Absent when it registered none that counts, and when they could not be read. */
+  readonly push?: ShownPhone;
 }
 
 /** One signing key of the mobile app. Its public key, proof and counter are never in it. */
@@ -688,6 +691,8 @@ export type AdminAction =
   | { readonly id: "linear-key-set"; readonly digest: string }
   | { readonly id: "linear-key-remove" }
   | LinearConnectionAction
+  /** Starts the runtime's own sign-in, or with `sessions` that of Klyro's own sessions on it. On the localhost page only. */
+  | { readonly id: "runtime-sign-in"; readonly runtime: string; readonly sessions: boolean }
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -736,13 +741,17 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
       return `klyro linear connect ${action.mapping.prefix} ${action.mapping.repo}`;
     case "linear-disconnect":
       return "klyro linear disconnect";
+    case "runtime-sign-in":
+      return `klyro runtime sign-in ${quote(action.runtime)}${action.sessions ? " --sessions" : ""}`;
     case "uninstall":
       return "klyro uninstall";
   }
 }
 
-/** The command for a change of a config key; a value is quoted only when the shell needs it. */
+/** One word of a command, quoted only when the shell needs it. */
+const quote = (word: string) => (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
+
+/** The command for a change of a config key. */
 export function configCommand(key: string, value: string): string {
-  const quote = (word: string) => (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
   return ["klyro", "config", "set", key, value].map(quote).join(" ");
 }

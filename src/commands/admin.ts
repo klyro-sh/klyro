@@ -1,9 +1,12 @@
 import { fileURLToPath } from "node:url";
-import { systemClock } from "../clock.js";
+import { realAfter, systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, clerkStateStore, enrollmentStore, findingStore, identityStore, linearConnection, linearKeyService, memoryStore, registeredTracks, remoteKeyStore, runtimeStatusDeps, serveRecordStore, settingsService, trackRegistry } from "../context.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import { FrictionLog } from "../friction.js";
+import { budgetTarget } from "../github/budget.js";
+import { obtainCredentials } from "../github/codehost.js";
+import { githubSignIn } from "../github/sign-in.js";
 import { readJanitorState } from "../janitor/janitor.js";
 import { detectPlatform } from "../platform/index.js";
 import { createReadCache } from "../tracker/registry.js";
@@ -22,7 +25,7 @@ const USAGE_DAYS = 30;
  * Settings, for `klyro inbox serve`. Each action is the function its
  * `klyro` command runs, so the page and the terminal never drift.
  */
-export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "checks">, passkeys: PasskeyStore): AdminService {
+export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "checks">, passkeys: PasskeyStore, log?: (line: string) => void): AdminService {
   const clock = deps.clock ?? systemClock;
   const config = async () => (await loadConfig(deps.paths.configFile)).config;
   const friction = new FrictionLog({ stateDir: deps.paths.stateDir, clock });
@@ -33,6 +36,13 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     stateDir: deps.paths.stateDir,
     health: (refresh) => views.checks(refresh),
     runtimes: (current, force) => runtimeStatuses(runtimeStatusDeps(deps), current, { force }),
+    codeHost: () =>
+      githubSignIn({
+        env: deps.env,
+        run: deps.run,
+        credentials: () => obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, clock), outgoing: undefined }),
+        after: realAfter,
+      }),
     actions: {
       "janitor-run": async () => (await janitorRun(deps, false)).lines,
       "janitor-dry-run": async () => (await janitorRun(deps, true)).lines,
@@ -53,7 +63,7 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     },
     remote: { tailscale: new Tailscale(deps.run), records: serveRecordStore(deps), settings: settingsService(deps), config, clock },
     remoteKeys: remoteKeyStore(deps),
-    identity: identityStore(deps),
+    identity: identityStore(deps, log),
     enrollment: enrollmentStore(deps),
     linearKey: linearKeyService(deps),
     linearConnection: linearConnection(deps),

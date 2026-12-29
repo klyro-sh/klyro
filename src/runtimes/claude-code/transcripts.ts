@@ -9,18 +9,26 @@ import { safeText } from "../../text.js";
 import { lastEntryReader, NODE_FILES, TRANSCRIPT_SCAN_BYTES, type TranscriptFileHandle, type TranscriptFileSystem } from "../last-entry.js";
 import { helperTypeText, modelId, tokenCount } from "../transcript-fields.js";
 import type { TranscriptFile, TranscriptSource, UsageLine } from "../types.js";
+import { TOKEN_WEIGHTS } from "./token-weights.js";
 
 /**
  * Claude Code's transcripts (klyro-sh/klyro#259): its projects folder, its
  * folder names, its JSONL lines and its helpers' `subagents` layout. Only
- * numbers, timestamps, request and message ids, the working folder, the model
- * id (cleaned and cut), a helper's type (cut and escaped) and a conversation
- * id leave this file.
+ * numbers (a request's tokens and the size of the context at a compaction),
+ * timestamps, request, message and compaction ids, the working folder, the
+ * model id (cleaned and cut), a helper's type (cut and escaped) and a
+ * conversation id leave this file.
  */
 
 /** What Klyro reads from a transcript line; everything else in it stays unread. Claude Code writes it, so no type here is checked. */
 export interface TranscriptLine {
   readonly type?: string;
+  /** `compact_boundary` on the `system` line that records a compaction. */
+  readonly subtype?: unknown;
+  /** The line's own id; read only from a compaction's line. */
+  readonly uuid?: unknown;
+  /** A compaction's numbers; only the size of the context before it is read. */
+  readonly compactMetadata?: { readonly preTokens?: unknown } | null;
   readonly timestamp?: string;
   readonly requestId?: string;
   readonly cwd?: string;
@@ -250,6 +258,13 @@ export async function helperType(transcript: string): Promise<string> {
   return helperTypeText(type);
 }
 
+/** The compaction a line records; undefined for any other line, and for one without an id. */
+function compactionIn(line: TranscriptLine): UsageLine["compaction"] {
+  if (line.type !== "system" || line.subtype !== "compact_boundary" || typeof line.uuid !== "string" || line.uuid === "") return undefined;
+  const before = tokenCount(line.compactMetadata?.preTokens);
+  return { id: line.uuid, ...(before > 0 ? { before } : {}) };
+}
+
 /** Every line of `text` that parses as a JSON object, reduced to the fields a consumer may use. */
 export function usageLines(text: string): UsageLine[] {
   const lines: UsageLine[] = [];
@@ -258,6 +273,11 @@ export function usageLines(text: string): UsageLine[] {
     // An array parses too, but is no line Claude Code writes.
     if (record === undefined || Array.isArray(record)) continue;
     const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN;
+    const compaction = Number.isFinite(at) ? compactionIn(record) : undefined;
+    if (compaction !== undefined) {
+      lines.push({ length: raw.length, at, ...(typeof record.cwd === "string" ? { cwd: record.cwd } : {}), compaction });
+      continue;
+    }
     const message: unknown = record.message;
     const fields = typeof message === "object" && message !== null ? (message as { id?: unknown; usage?: unknown; model?: unknown }) : {};
     const usage = fields.usage;
@@ -265,6 +285,9 @@ export function usageLines(text: string): UsageLine[] {
       record.type === "assistant" && typeof usage === "object" && usage !== null
         ? (usage as Record<string, unknown>)
         : undefined;
+    const cacheCreation = tokenCount(counted?.cache_creation_input_tokens);
+    const written = counted?.cache_creation;
+    const cacheCreation1h = typeof written === "object" && written !== null ? Math.min(cacheCreation, tokenCount((written as Record<string, unknown>).ephemeral_1h_input_tokens)) : 0;
     const model = counted !== undefined ? modelId(fields.model) : undefined;
     lines.push({
       length: raw.length,
@@ -276,7 +299,8 @@ export function usageLines(text: string): UsageLine[] {
         ? {
             usage: {
               input: tokenCount(counted.input_tokens),
-              cacheCreation: tokenCount(counted.cache_creation_input_tokens),
+              cacheCreation,
+              ...(cacheCreation1h > 0 ? { cacheCreation1h } : {}),
               cacheRead: tokenCount(counted.cache_read_input_tokens),
               output: tokenCount(counted.output_tokens),
             },
@@ -354,6 +378,9 @@ export function claudeTranscripts(env: Env, home: string): TranscriptSource {
     folderOf: projectFolderName,
     list: (folder, onError) => listTranscripts(join(location, folder), onError),
     usageLines,
+    reportsCompactions: true,
+    compactionNote: "The call that writes a compaction's summary is not in any spend here: Claude Code records no usage for it. More compactions mean more of it.",
+    tokenWeights: TOKEN_WEIGHTS,
     helperType,
     lastWorkAt: (path) => transcriptWrittenAt(path),
     backgroundShells: (path, since) => runningBackgroundShells(path, since),

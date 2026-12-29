@@ -100,6 +100,8 @@ export interface TicketCard {
   readonly activity?: ActivityJson;
   /** For a held ticket: why it is held, when Klyro knows. */
   readonly heldReason?: string;
+  /** Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look during a hold. */
+  readonly readyPull?: true;
   /** What this ticket links to; the Now view always sets it. */
   readonly related?: readonly RelatedLink[];
 }
@@ -217,6 +219,22 @@ export function helpersText(helpers: readonly HelperCount[]): string {
   return `Helpers: ${helpers.map(({ helper, runtime, runs }) => `${helper} on ${runtime} (${runs})`).join(", ")}`;
 }
 
+/** Where a pull request of the triage stands, in the order the clerk looks: the first that fits (src/triage-standing.ts). */
+export const TRIAGE_STANDINGS = ["not-followed", "draft", "held", "conflict", "checks-failed", "changes", "checks-running", "waiting", "ready"] as const;
+export type TriageStandingName = (typeof TRIAGE_STANDINGS)[number];
+
+/** A pull request on the triage's record. */
+export interface TriagePull {
+  readonly ref: string;
+  readonly url: string;
+  /** Escaped and cut; absent while Klyro knows none, and on one it does not follow. */
+  readonly title?: string;
+  /** What the clerk's last run saw; absent before one looked at this head. */
+  readonly standing?: TriageStandingName;
+  /** A merge question about it waits for the owner, or the Inbox says that it stands still. */
+  readonly needsYou?: true;
+}
+
 export interface NowView {
   readonly at: string;
   readonly needsYou: readonly NeedItem[];
@@ -226,6 +244,14 @@ export interface NowView {
   readonly health: readonly HealthItem[];
   /** How often the runner and the clerk run by themselves, in minutes; absent when the config could not be read. */
   readonly jobs?: { readonly runnerMinutes: number; readonly clerkMinutes: number };
+  /** The triage's pull requests, those that need the owner first; absent when there is none and nothing went wrong. */
+  readonly triage?: {
+    readonly pulls: readonly TriagePull[];
+    /** The triage's record cannot be read: then there are no pulls. */
+    readonly error?: string;
+    /** The record of where they stand is there but cannot be read: the pulls are complete, without title and standing. Never with `error`. */
+    readonly standingError?: string;
+  };
 }
 
 export interface ShippedItem {
@@ -551,6 +577,105 @@ export interface WorkerCount {
 /** What the live stream's `changed` event names: data a view shows that has no event of its own (SPEC "Live updates"). */
 export const FEED_CHANGES = ["tracks", "switches", "sessions", "config", "away", "updates", "improve", "drafts"] as const;
 export type FeedChange = (typeof FEED_CHANGES)[number];
+
+/** What one revision of a draft holds (SPEC "The draft"). Its texts are as stored, and untrusted. */
+export interface DraftContentView {
+  readonly title: string;
+  readonly objective: string;
+  readonly background: string;
+  readonly approach: string;
+  readonly requirements: ReadonlyArray<{ readonly id: string; readonly text: string }>;
+  readonly nonGoals: readonly string[];
+  readonly assumptions: readonly string[];
+  readonly repositories: readonly string[];
+  /** The repositories the track only reads. */
+  readonly references: readonly string[];
+  readonly decisions: ReadonlyArray<{ readonly decision: string; readonly reason: string; readonly alternatives: ReadonlyArray<{ readonly option: string; readonly whyNot: string }> }>;
+  readonly risks: ReadonlyArray<{ readonly risk: string; readonly mitigation: string }>;
+  readonly openQuestions: ReadonlyArray<{ readonly question: string; readonly blocking: boolean }>;
+  readonly evidence: ReadonlyArray<{ readonly repository: string; readonly commit: string; readonly path: string; readonly line?: number; readonly note: string }>;
+  readonly tickets: readonly DraftTicketView[];
+}
+
+export interface DraftTicketView {
+  readonly id: string;
+  readonly repository: string;
+  readonly title: string;
+  readonly problem: string;
+  readonly outcome: string;
+  readonly acceptance: readonly string[];
+  readonly outOfScope: readonly string[];
+  readonly covers: readonly string[];
+  readonly dependsOn: readonly string[];
+}
+
+/**
+ * Every field of a revision's content, with one item in each list: what the page holds an answer against
+ * before it shows it. A test holds it to the server's schema. An evidence item may have no `line`.
+ */
+export const DRAFT_CONTENT_SHAPE: DraftContentView = {
+  title: "",
+  objective: "",
+  background: "",
+  approach: "",
+  requirements: [{ id: "", text: "" }],
+  nonGoals: [""],
+  assumptions: [""],
+  repositories: [""],
+  references: [""],
+  decisions: [{ decision: "", reason: "", alternatives: [{ option: "", whyNot: "" }] }],
+  risks: [{ risk: "", mitigation: "" }],
+  openQuestions: [{ question: "", blocking: false }],
+  evidence: [{ repository: "", commit: "", path: "", note: "" }],
+  tickets: [{ id: "", repository: "", title: "", problem: "", outcome: "", acceptance: [""], outOfScope: [""], covers: [""], dependsOn: [""] }],
+};
+
+/** GET /drafts/{id}: a draft with its newest revision, and its last approval as it stands now. */
+export interface DraftAnswer {
+  readonly id: string;
+  readonly state: "draft" | "in-review" | "approved" | "published" | "abandoned";
+  readonly stateAt: string;
+  readonly revision: {
+    readonly number: number;
+    readonly hash: string;
+    readonly at: string;
+    readonly author: { readonly kind: "owner" } | { readonly kind: "session"; readonly session: string };
+    readonly summary: string;
+    readonly content: DraftContentView;
+  };
+  /** Absent when nothing was ever approved. */
+  readonly approval?: {
+    readonly revision: number;
+    readonly hash: string;
+    readonly at: string;
+    readonly counts: boolean;
+    /** Why it does not count. */
+    readonly why?: string;
+    /** The lines that changed since; absent when Klyro could not work them out. */
+    readonly changes?: readonly string[];
+  };
+}
+
+export interface DraftProblemView {
+  readonly rule: string;
+  readonly where: string;
+  readonly message: string;
+}
+
+/** GET /drafts/{id}/checks: what the checks say of the revision with this hash. */
+export interface DraftChecksAnswer {
+  readonly draft: string;
+  readonly number: number;
+  readonly hash: string;
+  readonly errors: readonly DraftProblemView[];
+  readonly warnings: readonly DraftProblemView[];
+  /** The checks that could not run. */
+  readonly notRun: readonly DraftProblemView[];
+}
+
+const PROBLEM: DraftProblemView = { rule: "", where: "", message: "" };
+/** The checks' answer with one item in each list: what the page holds an answer against before it shows it. */
+export const DRAFT_CHECKS_SHAPE: DraftChecksAnswer = { draft: "", number: 0, hash: "", errors: [PROBLEM], warnings: [PROBLEM], notRun: [PROBLEM] };
 
 /** What a changelog entry says a PR did. */
 export const CHANGE_TYPES = ["feature", "fix", "change"] as const;

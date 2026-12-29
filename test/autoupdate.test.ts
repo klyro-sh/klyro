@@ -260,7 +260,7 @@ describe("the auto update tick", () => {
   it("counts three skips in a row as a doctor warning, and a current check clears it", async () => {
     const root = await currentClone();
     const w = await world(root);
-    const paths = await pathsFor(w.stateDir, { updates: { auto: true } });
+    const paths = await pathsFor(w.stateDir, { updates: { channel: "branch", auto: true } });
     await writeFile(join(root, "file.txt"), "edited\n");
     for (let i = 0; i < 3; i += 1) {
       await w.tick();
@@ -412,6 +412,9 @@ async function pathsFor(stateDir: string, config: unknown): Promise<KlyroPaths> 
   await writeFile(paths.configFile, typeof config === "string" ? config : JSON.stringify(config));
   return paths;
 }
+
+/** Paths of the test's own, whose config follows the tracked branch. */
+const branchPaths = async () => pathsFor(join(await tempDir(), "state"), { updates: { channel: "branch" } });
 
 describe("auto update's state", () => {
   it("bounds the interval and the skips in the API schema as the config and auto.json do", () => {
@@ -584,7 +587,7 @@ describe("klyro update --scheduled and --auto", () => {
   });
 
   it("ticks from the job without taking the update lock or touching status.json", async () => {
-    const paths = await pathsFor(join(await tempDir(), "state"), { updates: { auto: true } });
+    const paths = await pathsFor(join(await tempDir(), "state"), { updates: { channel: "branch", auto: true } });
     await mkdir(join(paths.stateDir, "update"), { recursive: true });
     const status = '{"state":"succeeded","startedAt":"2026-01-01T00:00:00.000Z","by":"cli","pid":1}\n';
     await writeFile(join(paths.stateDir, "update", "status.json"), status);
@@ -608,7 +611,7 @@ describe("klyro update --scheduled and --auto", () => {
   });
 
   it("records a failed build of the commit, by auto, so the tick does not try it again", async () => {
-    const paths = await tempPaths();
+    const paths = await branchPaths();
     const { root, target } = await behindClone();
     const run = await cli(root, paths, ["--auto", target], { answer: (program) => (program.endsWith("zuke") ? { code: 1, stdout: "", stderr: "tsc: error" } : undefined) });
     expect(run.failed).toBe(true);
@@ -619,7 +622,7 @@ describe("klyro update --scheduled and --auto", () => {
   });
 
   it("records a build failure even when removing the worktree fails too", async () => {
-    const paths = await tempPaths();
+    const paths = await branchPaths();
     const { root, target } = await behindClone();
     let built = false;
     await cli(root, paths, ["--auto", target], {
@@ -636,7 +639,7 @@ describe("klyro update --scheduled and --auto", () => {
   });
 
   it("does not record a failure the commit did not cause, and the next tick tries the same commit", async () => {
-    const paths = await pathsFor(join(await tempDir(), "state"), { updates: { auto: true } });
+    const paths = await pathsFor(join(await tempDir(), "state"), { updates: { channel: "branch", auto: true } });
     const { root, target } = await behindClone();
     const fetch128 = (_: string, args: readonly string[]) =>
       args.includes("fetch") ? { code: 128, stdout: "", stderr: "fatal: unable to access 'https://u:secret@github.com/o/r/': denied" } : undefined;
@@ -657,7 +660,7 @@ describe("klyro update --scheduled and --auto", () => {
     expect((await relaunch.tick()).outcome).toBe("started");
     expect((await relaunch.state()).skips).toBe(3);
     // The warning still names why the checks were skipped, not the run just started.
-    const relaunchPaths = await pathsFor(relaunch.stateDir, { updates: { auto: true } });
+    const relaunchPaths = await pathsFor(relaunch.stateDir, { updates: { channel: "branch", auto: true } });
     expect((await checkAutoUpdate({ paths: relaunchPaths })).detail).toBe(
       "skipped the last 3 checks: git fetch failed: fatal: unable to access 'https://***@github.com/o/r/': denied",
     );
@@ -684,6 +687,7 @@ describe("klyro update --scheduled and --auto", () => {
     const error = await runUpdate({
       root,
       run: runProcess,
+      stateDir: await tempDir(),
       channel: "branch",
       out: () => {},
       build: async (dir) => {
@@ -700,6 +704,7 @@ describe("klyro update --scheduled and --auto", () => {
     const notStarting = await runUpdate({
       root: (await behindClone()).root,
       run: runProcess,
+      stateDir: await tempDir(),
       channel: "branch",
       out: () => {},
       build: async (dir) => {
@@ -714,7 +719,7 @@ describe("klyro update --scheduled and --auto", () => {
   });
 
   it("refuses, without recording a failed commit, when a push lands between the tick and the run", async () => {
-    const paths = await tempPaths();
+    const paths = await branchPaths();
     const { root, target } = await behindClone();
     const newer = await pushCommit();
     let built = 0;
@@ -735,16 +740,16 @@ describe("klyro update --scheduled and --auto", () => {
 
   it("passes the quiet git environment only on the auto run", async () => {
     const { root, target } = await behindClone();
-    const auto = await cli(root, await tempPaths(), ["--auto", target], { answer: (program) => (program.endsWith("zuke") ? { code: 1, stdout: "", stderr: "" } : undefined) });
+    const auto = await cli(root, await branchPaths(), ["--auto", target], { answer: (program) => (program.endsWith("zuke") ? { code: 1, stdout: "", stderr: "" } : undefined) });
     const env = fetches(auto.calls)[0]?.env;
     expect(env).toMatchObject({ GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" });
-    const plain = await cli(root, await tempPaths(), [], { answer: (program) => (program.endsWith("zuke") ? { code: 1, stdout: "", stderr: "" } : undefined) });
+    const plain = await cli(root, await branchPaths(), [], { answer: (program) => (program.endsWith("zuke") ? { code: 1, stdout: "", stderr: "" } : undefined) });
     expect(fetches(plain.calls)).toHaveLength(1);
     expect(fetches(plain.calls)[0]?.env).toBeUndefined();
   });
 
   it("notes a run refused by the update lock, keeping the skips and the failed commit", async () => {
-    const paths = await tempPaths();
+    const paths = await branchPaths();
     const { root, target } = await behindClone();
     await mkdir(join(paths.stateDir, "update"), { recursive: true });
     const failed = { commit: "a".repeat(40), at: "2026-12-10T12:00:00.000Z", message: "the build of aaaaaaa failed" };
@@ -755,7 +760,7 @@ describe("klyro update --scheduled and --auto", () => {
   });
 
   it("clears the failed commit and the skips after any successful run, and warns when it cannot record that", async () => {
-    const paths = await tempPaths();
+    const paths = await branchPaths();
     const { root, target } = await behindClone();
     await mkdir(join(paths.stateDir, "update"), { recursive: true });
     await writeFile(autoFile(paths.stateDir), JSON.stringify({ skips: 2, failed: { commit: "a".repeat(40), at: "2026-12-10T12:00:00.000Z", message: "x" } }));
@@ -797,6 +802,19 @@ describe("auto update on the channel release", () => {
     expect(state).toMatchObject({ skips: 1, last: { outcome: "skipped" } });
     expect(state).not.toHaveProperty("failed");
   });
+
+  it("follows signed releases when the config turns auto update on and names no channel", async () => {
+    const { root, remote } = await w.make();
+    const paths = await pathsFor(join(await tempDir(), "state"), { updates: { auto: true } });
+    const clock = new FakeClock();
+    const none = await updateCli(root, paths, ["--scheduled"], { clock });
+    expect(none).toMatchObject({ failed: false, launched: [], out: expect.stringContaining("no signed release newer than") as string });
+    expect((await readAutoState(paths.stateDir)).last).toMatchObject({ outcome: "current" });
+
+    await w.sign(remote, "v0.2.0", w.commits.next);
+    clock.advance(60 * MINUTE);
+    expect((await updateCli(root, paths, ["--scheduled"], { clock })).launched).toEqual([`update --auto ${w.commits.next}`]);
+  }, 60_000);
 
   it("forgets a failed commit once a check finds nothing or another target, and names both while the check is refused", async () => {
     const { root, remote } = await w.make();

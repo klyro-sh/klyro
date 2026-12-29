@@ -31,8 +31,9 @@ import { AuthorizationServer } from "./oauth.js";
 import type { OpenSessions } from "./open-sessions.js";
 import { movedPage } from "./pages.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
-import { toStandardError } from "./stderr.js";
+import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
+import type { RuntimeSignIns } from "./runtime-sign-ins.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -42,6 +43,7 @@ import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
+import { type EnvironmentsService, ReadAfterChangeError } from "../environments/service.js";
 import { type Recording, recorded } from "./activity.js";
 import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
@@ -80,10 +82,13 @@ import type {
   memoryForgetChallengeBody,
   memoryRulingBody,
   memoryRulingChallengeBody,
+  runtimeSignInBody,
   signedBody,
 } from "./schemas-admin.js";
+import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
+import type { ShownPhone } from "./shared-push.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { checkRegistration, notRegistered, saveRegistration, signingKeyRows } from "./signing-keys.js";
 import { addBrowser, claimOf, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
@@ -94,7 +99,7 @@ export { HttpError, SECURITY_HEADERS, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design", "/more", "/oauth/authorize"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design", "/more", "/studio", "/oauth/authorize"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -123,6 +128,8 @@ export interface InboxServerDeps {
   readonly feed?: LiveFeed;
   /** The web terminal: sessions' screens and their WebSocket; absent, its routes answer 404. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "upgrade" | "close">;
+  /** The sign-ins to AI runtimes, the same object the terminal has; absent, their routes answer 404. */
+  readonly signIns?: RuntimeSignIns;
   /** The owner's actions (tracks, sessions, tickets, jobs); absent, their routes answer 404. */
   readonly actions?: PortalActions;
   /** Away mode; absent, its routes answer 404. */
@@ -133,6 +140,8 @@ export interface InboxServerDeps {
   readonly admin?: AdminService;
   /** The drafts of tracks; absent, their routes answer 404. */
   readonly drafts?: DraftsService;
+  /** The environments; absent, their routes answer 404. */
+  readonly environments?: EnvironmentsService;
   /** Sign-in devices and sessions. */
   readonly identity: IdentityStore;
   /** Takes the codes `klyro identity code` makes. */
@@ -179,7 +188,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
-  // A WebSocket upgrade is only ever the web terminal's; terminal.ts checks the rest.
+  // A WebSocket upgrade is only ever a terminal's; terminal.ts checks the rest.
   const upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (deps.terminal === undefined) return refuseUpgrade(socket, 404, "not found");
     deps.terminal.upgrade(req, socket, head, port).catch(() => socket.destroy());
@@ -200,6 +209,8 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
       throw new Error(`cannot serve on [::1]:${port}: ${error.message}`);
     },
   );
+  // Not awaited: the sign-in routes wait for it, and no other.
+  deps.signIns?.begin();
   const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
   const page = localPage({ ...deps, port });
   signer = local;
@@ -217,6 +228,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
     },
     close: async () => {
       deps.terminal?.close();
+      await deps.signIns?.close();
       await close(v4);
       if (hasV6) await close(v6);
     },
@@ -392,6 +404,8 @@ export function errorAnswer(error: unknown): { readonly status: number; readonly
   if (error instanceof SignatureError) return { status: 403, message: error.message };
   if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };
   if (error instanceof InvalidRequest) return { status: 400, message: error.message };
+  // No refusal: the change was made, and the environments' service has logged why they cannot be read.
+  if (error instanceof ReadAfterChangeError) return { status: 500, message: error.message };
   if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof ChangeRefError || error instanceof RoleError) {
     return { status: 400, message: error.message.replace(/^[^:]*config: /, "") };
   }
@@ -713,9 +727,32 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       }
       return { registered: true };
     },
+    ...environmentHandlers(deps, none),
     ...adminHandlers(deps, mode),
   };
   return handlers;
+}
+
+/**
+ * The environment routes, which only the localhost page serves, with that
+ * page's own signer. The service refuses to sign while no passkey is
+ * registered. When the environments cannot be read after a change, the service
+ * has logged the reason (`ReadAfterChangeError`) and the server only answers.
+ */
+function environmentHandlers({ environments, signer }: Handling, none: RouteHandler): Handlers {
+  if (environments === undefined) return { getEnvironments: none, postEnvironmentChallenge: none, postEnvironmentSign: none, postEnvironmentChange: none };
+  return {
+    getEnvironments: async () => environments.view(),
+    postEnvironmentChallenge: async ({ body }) => {
+      const { change, version } = body as z.infer<typeof environmentChallengeBody>;
+      return environments.challenge(change, version, signer);
+    },
+    postEnvironmentSign: async ({ body }) => {
+      const { content, assertion } = body as z.infer<typeof environmentSignBody>;
+      return environments.sign(content, assertion !== undefined ? assertionOf(assertion) : undefined, signer);
+    },
+    postEnvironmentChange: async ({ body }) => environments.change((body as z.infer<typeof environmentChangeBody>).change),
+  };
 }
 
 /** The handlers of the localhost-only action routes, each calling the same service its `klyro` command does. Only approving a merge is `signed`. */
@@ -821,9 +858,10 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
 }
 
 /** An approved client as the Access page shows it; none for one that waits. Field by field: the stored client holds hashes and a credential id. */
-function clientRow(client: OAuthClient): ClientRow[] {
+function clientRow(client: OAuthClient, phones: ReadonlyMap<string, ShownPhone>): ClientRow[] {
   const { id, name, redirectUris, approval, lastSeenAt } = client;
   if (approval === undefined) return [];
+  const phone = phones.get(id);
   return [
     {
       id,
@@ -834,6 +872,7 @@ function clientRow(client: OAuthClient): ClientRow[] {
       scopes: approval.scopes,
       approvedAt: approval.at,
       ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
+      ...(phone !== undefined ? { push: phone } : {}),
     },
   ];
 }
@@ -884,7 +923,9 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
   // Undefined when the file cannot be read or a stored client cannot be shown: the devices must stay in reach without it.
   const clientRows = async (): Promise<ClientRow[] | undefined> => {
     try {
-      return (await deps.identity.clients.list()).flatMap(clientRow);
+      const all = await deps.identity.clients.list();
+      const phones = await deps.identity.phones.shown(() => signInNeeded(deps), log);
+      return all.flatMap((client) => clientRow(client, phones));
     } catch (error) {
       log(`the OAuth clients could not be read, so the Access page does not list them: ${(error as Error).message}`);
       return undefined;
@@ -1102,6 +1143,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return admin.rule({ repo, id, text, at }, assertion, mode.rulings);
     },
     getRuntimes: async ({ query }) => admin.runtimes(query.get("refresh") === "1"),
+    getCodeHost: async () => admin.codeHost(),
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {
       const { key, value, assertion } = body as z.infer<typeof configSetBody>;
@@ -1176,6 +1218,26 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       await signedStrictly({ kind: "admin", action }, assertion, action.id === "linear-connect" ? "connecting Linear" : "disconnecting Linear");
       const { warning } = await admin.saveLinearConnection(action, mode.by);
       return { command: adminCommand(action), ...(warning !== undefined ? { warning } : {}) };
+    },
+    postRuntimeSignIn: async ({ body }) => {
+      const { signIns } = deps;
+      if (signIns === undefined) throw new HttpError(404, "not found");
+      await signIns.ready;
+      const { assertion, ...request } = body as z.infer<typeof runtimeSignInBody>;
+      const what = "signing in to an AI runtime";
+      // Every refusal but the signature's own comes before it, so none uses up a challenge; and no program starts for a request with no assertion.
+      await needPasskey(what);
+      if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
+      signIns.refuseOpen(request.runtime);
+      const plan = await signIns.plan(request);
+      const action = { id: "runtime-sign-in", ...request } as const;
+      // As for the Linear key: false means that the passkey went after the first look.
+      if (!(await signedAdmin({ kind: "admin", action }, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+      return { run: signIns.keep(request.runtime, plan), command: adminCommand(action), sentence: plan.sentence };
+    },
+    getRuntimeSignInTerminal: async () => {
+      if (deps.signIns === undefined) throw new HttpError(404, "not found");
+      throw new HttpError(426, "open this address as a WebSocket");
     },
   };
 }

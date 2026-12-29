@@ -7,9 +7,9 @@ import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-
 import { MAPPING_FIELDS, mappingSchema } from "./linear/config.js";
 import { CLOCK_TIME, HOST_ENTRY, isRepoName, REPO_NAME, RESERVED_KEYS, RUNTIME_ID } from "./patterns.js";
 import { PROVIDER_IDS, REPO_KEY, TRACKER_IDS, type TrackerId } from "./refs.js";
-import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
+import { catalogProblem, configRuntimeOf, inboxBlindPickRuntime, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
-import { CODEX_DEFAULT_COMMAND, type CodexSettings } from "./runtimes/codex/index.js";
+import { CODEX_DEFAULT_COMMAND, type CodexSettings, LOCAL_MODEL_SETTINGS } from "./runtimes/codex/index.js";
 import { LOCAL_PI_SETTINGS, type LocalPiSettings } from "./runtimes/local-pi/index.js";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl, RUNNER_TICK_MINUTES, UPDATE_CHANNELS, type UpdateChannel } from "./web/shared.js";
@@ -92,6 +92,8 @@ const runtimeEntry = z.strictObject({
   plugin: z.boolean().optional(),
   /** A `local-pi` runtime's server and model, its only setting; no other kind takes it. */
   local: LOCAL_PI_SETTINGS.optional(),
+  /** A `codex` runtime's model server on this machine; no other kind takes it. */
+  localModel: LOCAL_MODEL_SETTINGS.optional(),
 });
 
 /** A provider id: only one Klyro has passes, so an unknown id never reaches a provider lookup. */
@@ -462,7 +464,7 @@ export const configSchema = z.strictObject({
        * the installed commit lists (src/release.ts). Signed from the page,
        * since on `branch` no signature is checked.
        */
-      channel: z.enum(UPDATE_CHANNELS).default("branch"),
+      channel: z.enum(UPDATE_CHANNELS).default("release"),
       /**
        * Update Klyro on its own: a job looks for what `channel` offers and,
        * when there is something new, runs the same update as `klyro update`,
@@ -543,8 +545,8 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
 
 /**
  * What an update follows, read afresh. A config that cannot be read counts as
- * `release`, never as the default, so a broken file never drops the check of a
- * signature; `problem` then says why it cannot be read.
+ * `release` by a rule of its own, whatever the default is, so a broken file never
+ * drops the check of a signature; `problem` then says why it cannot be read.
  */
 export async function readUpdateChannel(file: string): Promise<{ readonly channel: UpdateChannel; readonly problem?: string }> {
   try {
@@ -574,7 +576,7 @@ export function parseConfig(written: unknown, file = "config"): KlyroConfig {
   if (!result.success) throw new ConfigError(file, `\n${z.prettifyError(result.error)}`);
   const config = result.data;
   if (config.providers.tracker === "linear" && !config.providers.linear) throw new ConfigError(file, `tracker "linear" needs ${MAPPING_FIELDS}`);
-  const problem = localPiProblem(config) ?? legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: configRuntimeOf(config) });
+  const problem = localModelProblem(config) ?? localPiProblem(config) ?? legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: configRuntimeOf(config) });
   if (problem !== undefined) throw new ConfigError(file, problem);
   return config;
 }
@@ -600,6 +602,23 @@ function setsTriageTrack(keyPath: string, value: string): boolean {
   if (keyPath !== "selfImprovement") return false;
   const group = parseValue(value);
   return isPlainObject(group) && Object.hasOwn(group, "track");
+}
+
+/** Why a `localModel` is on the wrong kind, or what runs on it names another model, or undefined. */
+function localModelProblem(config: KlyroConfig): string | undefined {
+  const { agentRuntimes, agents } = config.sessions;
+  for (const [id, { kind, localModel }] of Object.entries(config.runtimes)) {
+    if (localModel === undefined) continue;
+    if (kind !== "codex") return `runtimes.${id}.localModel: only a codex runtime takes it`;
+    const { model } = localModel;
+    const { blindPickModel } = config.inbox;
+    if (inboxBlindPickRuntime(config) === id && blindPickModel !== null && blindPickModel !== model) {
+      return `inbox.blindPickModel: it must match ${id}'s model, ${model}, or be null`;
+    }
+    const helper = READ_ONLY_HELPERS.find((name) => agentRuntimes[name] === id && agents[name] !== undefined && agents[name] !== model);
+    if (helper !== undefined) return `sessions.agents.${helper}: it must be unset, since ${id} runs only its configured model, ${model}; run \`klyro role set ${helper} model default\``;
+  }
+  return undefined;
 }
 
 /** Why a `local-pi` entry is wrong, or is named where only a session runtime may be, or undefined. */
@@ -720,7 +739,7 @@ export function runtimeEntries(config: KlyroConfig): Readonly<Record<string, Run
   const none: Partial<KlyroConfig["sessions"]> = {};
   for (const [id, entry] of Object.entries(configured)) {
     if (entry.kind === "codex") {
-      entries[id] = { kind: entry.kind, command: entry.command ?? CODEX_DEFAULT_COMMAND };
+      entries[id] = { kind: entry.kind, command: entry.command ?? CODEX_DEFAULT_COMMAND, ...(entry.localModel === undefined ? {} : { localModel: entry.localModel }) };
       continue;
     }
     if (entry.kind === "local-pi") {

@@ -1,10 +1,12 @@
 import type { Command } from "commander";
 import { type ContextDeps, environmentStore, secretStore, type StoreMachine } from "../context.js";
-import type { BindingTarget, BindingView, EntryView } from "../environments/store.js";
+import type { BindingTarget } from "../environments/model.js";
+import type { BindingView, CommandView, EntryView } from "../environments/store.js";
 import { parseRepoName } from "../github/refs.js";
 import { ENV_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import { InvalidRequest } from "../refusal.js";
 import { parseTicketRef, type TicketRef, ticketIdentity } from "../refs.js";
+import { SECRET_NAME } from "../secret-store/store.js";
 import { safeText } from "../text.js";
 
 export interface EnvIo {
@@ -40,16 +42,17 @@ export function registerEnvCommands(program: Command, deps: ContextDeps, io: Env
   group
     .command("show")
     .argument("<name>")
-    .description("Show an environment's secrets with their hosts, never a value, and what it is bound to")
+    .description("Show an environment's secrets with their hosts, never a value, its broker commands, and what it is bound to")
     .action(async (name: string) => {
       refuseInSession(deps.env, ENV_OWNER_ONLY);
-      const { entries, bindings } = await store.show(name);
+      const { entries, commands, bindings } = await store.show(name);
       const stored = await secretStore(deps, io.machine)
         .list()
         .catch(() => undefined);
       print([
         `${name}:`,
         ...(entries.length === 0 ? ["  no secrets"] : entries.flatMap((entry) => entryLines(entry, stored))),
+        ...commands.flatMap((command) => commandLines(command, stored)),
         ...bindingLines(bindings),
         ...(stored === undefined ? ["The secret store cannot be listed, so Klyro cannot tell whether a value is stored; `klyro secret list` says why."] : []),
       ]);
@@ -69,15 +72,24 @@ export function registerEnvCommands(program: Command, deps: ContextDeps, io: Env
     .command("rm")
     .argument("<name>")
     .argument("[secret]")
-    .description("Remove an environment that nothing is bound to, or one secret from it; the secret's value stays stored")
-    .action(async (name: string, secret: string | undefined) => {
+    .option("--command <command>", "remove this broker command from the environment instead")
+    .description("Remove an environment that nothing is bound to, or one secret or broker command from it; a secret's value stays stored")
+    .action(async (name: string, secret: string | undefined, { command }: { command?: string }) => {
       refuseInSession(deps.env, ENV_OWNER_ONLY);
+      if (command !== undefined) {
+        if (secret !== undefined) throw new InvalidRequest("name a secret or `--command <command>`, not both; nothing was changed");
+        await store.removeCommand(name, command);
+        return print([`Removed the command ${command} from ${name}.`]);
+      }
       if (secret === undefined) {
         await store.removeEnvironment(name);
         return print([`Removed the environment ${name}.`]);
       }
-      await store.removeSecret(name, secret);
-      print([`Removed ${secret} from ${name}.`]);
+      const using = await store.removeSecret(name, secret);
+      print([
+        `Removed ${secret} from ${name}.`,
+        ...(using.length === 0 ? [] : [`These commands of ${name} use ${secret} and keep it until you remove them too:`, ...using.map((command) => `  ${command}: \`klyro env rm ${name} --command ${command}\``)]),
+      ]);
     });
 
   group
@@ -144,15 +156,31 @@ function bindingLines(bindings: readonly BindingView[]): string[] {
   ];
 }
 
-/** `stored` is undefined when the secret store cannot be listed. */
+/** Whether a secret has a value. `stored` is undefined when the secret store cannot be listed. */
+function valueOf(secret: string, stored: readonly string[] | undefined): string {
+  // A command changed by hand can name anything, which is no text for a command to copy.
+  if (!SECRET_NAME.test(secret)) return "not a secret's name";
+  if (stored === undefined) return "cannot tell";
+  return stored.includes(secret) ? "stored" : `none stored; \`klyro secret set ${secret}\` stores one`;
+}
+
 function entryLines(entry: EntryView, stored: readonly string[] | undefined): string[] {
-  const value = stored === undefined ? "cannot tell" : stored.includes(entry.secret) ? "stored" : `none stored; \`klyro secret set ${entry.secret}\` stores one`;
   return [
     `  ${entry.secret}  ${standing(entry.why)}`,
     `    hosts: ${entry.hosts.join(", ")}`,
     `    header: ${entry.header}`,
     `    prefix: ${entry.prefix === "" ? "none" : entry.prefix}`,
     `    variable: ${entry.variable}`,
-    `    value: ${value}`,
+    `    value: ${valueOf(entry.secret, stored)}`,
+  ];
+}
+
+/** A place is named as one, since a fixed argument may read `<number>` too. */
+function commandLines({ command, program, args, variables, why }: CommandView, stored: readonly string[] | undefined): string[] {
+  return [
+    `  command ${command}  ${standing(why)}`,
+    `    program: ${program}`,
+    ...(args.length === 0 ? ["    no arguments"] : args.map((arg) => (typeof arg === "string" ? `    argument: ${arg}` : `    argument the worker fills in: ${arg.prefix}<${arg.kind}>`))),
+    ...variables.map(({ variable, secret }) => `    variable: ${variable}, from the secret ${secret}; value: ${valueOf(secret, stored)}`),
   ];
 }

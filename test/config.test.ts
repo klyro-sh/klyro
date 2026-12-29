@@ -9,7 +9,7 @@ import {
   GLOBAL_GATE_NAMES,
   getConfigValue,
   loadConfig,
-  parseConfig,
+  parseConfig, runtimeEntries,
   providersInUse,
   readUpdateChannel,
   saveConfig,
@@ -427,8 +427,9 @@ describe("config", () => {
     expect(configChangeSigned("updates.intervalMinutes")).toBe(false);
   });
 
-  it("follows the branch by default, takes only the two channels, and signs the key", () => {
-    expect(parseConfig({}).updates.channel).toBe("branch");
+  it("follows signed releases by default, takes only the two channels, and signs the key", () => {
+    expect(parseConfig({}).updates.channel).toBe("release");
+    expect(parseConfig({ updates: { auto: true, intervalMinutes: 60 } }).updates.channel).toBe("release");
     for (const channel of ["branch", "release"]) expect(parseConfig({ updates: { channel } }).updates.channel).toBe(channel);
     for (const channel of ["", "releases", "Release", null, true]) expect(() => parseConfig({ updates: { channel } }), String(channel)).toThrow(ConfigError);
     expect(configChangeSigned("updates.channel")).toBe(true);
@@ -436,8 +437,12 @@ describe("config", () => {
 
   it("reads the channel of a config that cannot be read as release, with the reason", async () => {
     const { configDir, configFile } = await tempPaths();
-    expect(await readUpdateChannel(configFile)).toEqual({ channel: "branch" });
+    expect(await readUpdateChannel(configFile)).toEqual({ channel: "release" });
     await mkdir(configDir, { recursive: true });
+    for (const [text, channel] of [["{}", "release"], ['{"updates":{"auto":true}}', "release"], ['{"updates":{"channel":"branch"}}', "branch"]] as const) {
+      await writeFile(configFile, text);
+      expect(await readUpdateChannel(configFile), text).toEqual({ channel });
+    }
     await writeFile(configFile, '{"updates":{"channel":"release"}}');
     expect(await readUpdateChannel(configFile)).toEqual({ channel: "release" });
     for (const text of ["{ not json", '{"unknown":1}', '{"updates":{"channel":"branches"}}']) {
@@ -674,3 +679,36 @@ function configError(fn: () => unknown): ConfigError {
   }
   throw new Error("expected a ConfigError, but nothing was thrown");
 }
+
+describe("a codex runtime's localModel", () => {
+  const LOCAL = { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen3.6:35b", contextTokens: 65_536 };
+  const desk = (localModel: unknown = LOCAL, rest: object = {}) => ({ runtimes: { desk: { kind: "codex", localModel } }, ...rest });
+
+  it("loads, and reaches the runtime", () => {
+    expect(runtimeEntries(parseConfig(desk())).desk).toEqual({ kind: "codex", command: "codex", localModel: LOCAL });
+    expect(runtimeEntries(parseConfig({ runtimes: { desk: { kind: "codex" } } })).desk).toEqual({ kind: "codex", command: "codex" });
+    expect(() => parseConfig(desk(LOCAL, { inbox: { blindPickRuntime: "desk" }, sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" } } }))).not.toThrow();
+    const plain = { ...LOCAL, model: "tiny" };
+    expect(() => parseConfig(desk(plain, { inbox: { blindPickRuntime: "desk", blindPickModel: "tiny" }, sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" }, agents: { "klyro-code-reviewer": "tiny" } } }))).not.toThrow();
+  });
+
+  const { contextTokens: _left, ...noContext } = LOCAL;
+  it.each<[string, unknown, string | RegExp]>([
+    ["a claude-code runtime", { runtimes: { x: { kind: "claude-code", localModel: LOCAL } } }, "runtimes.x.localModel: only a codex runtime takes it"],
+    ["a local-pi runtime", { runtimes: { x: { kind: "local-pi", local: { server: "rec", model: "flint" }, localModel: LOCAL } } }, "runtimes.x.localModel: only a codex runtime takes it"],
+    ["another host", desk({ ...LOCAL, baseUrl: "http://models.example:11434/v1" }), "runtimes.desk.localModel.baseUrl"],
+    ["no port", desk({ ...LOCAL, baseUrl: "http://127.0.0.1/v1" }), "runtimes.desk.localModel.baseUrl"],
+    ["an unknown key", desk({ ...LOCAL, apiKey: "k" }), "apiKey"],
+    ["no contextTokens", desk(noContext), "runtimes.desk.localModel.contextTokens"],
+    ["too few tokens", desk({ ...LOCAL, contextTokens: 16_383 }), "runtimes.desk.localModel.contextTokens"],
+    ["too many tokens", desk({ ...LOCAL, contextTokens: 272_001 }), "runtimes.desk.localModel.contextTokens"],
+    ["a -cloud model", desk({ ...LOCAL, model: "x-cloud" }), /a -cloud model does not run on this machine[^]*runtimes\.desk\.localModel\.model/],
+    ["a :cloud model", desk({ ...LOCAL, model: "x:cloud" }), /a -cloud model does not run on this machine[^]*runtimes\.desk\.localModel\.model/],
+    ["a model with a quote", desk({ ...LOCAL, model: 'x"y' }), "runtimes.desk.localModel.model"],
+    ["another blind pick model", desk(LOCAL, { inbox: { blindPickRuntime: "desk", blindPickModel: "gpt-x" } }), "inbox.blindPickModel: it must match desk's model, qwen3.6:35b"],
+    ["another blind pick model on the default runtime", desk(LOCAL, { defaultRuntime: "desk", inbox: { blindPickModel: "gpt-x" } }), "inbox.blindPickModel: it must match desk's model, qwen3.6:35b"],
+    ["another model for a bound helper", desk(LOCAL, { sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" }, agents: { "klyro-code-reviewer": "gpt-x" } } }), "sessions.agents.klyro-code-reviewer: it must be unset, since desk runs only its configured model, qwen3.6:35b; run `klyro role set klyro-code-reviewer model default`"],
+  ])("refuses %s, and names the key", (_what, raw, message) => {
+    expect(() => parseConfig(raw)).toThrow(message);
+  });
+});

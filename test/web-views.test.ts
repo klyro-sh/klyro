@@ -17,7 +17,7 @@ import type { SessionView } from "../src/sessions/service.js";
 import { liveWorkers, workerSlots } from "../src/sessions/slots.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { formatChangeRef, parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
+import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { trackKey, type TrackView } from "../src/tracks/service.js";
@@ -105,7 +105,8 @@ async function world(
   let holds: () => MergeHolds = () => new Map();
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
   let runs: () => ReadonlyMap<string, string> = () => new Map();
-  let eventsFail = false;
+  /** All logs, or one track's. */
+  let eventsFail: boolean | string = false;
   let configFails = false;
   const launchReads: string[] = [];
   const helperReads: number[] = [];
@@ -135,7 +136,7 @@ async function world(
     ...(options.cache !== undefined ? { cache: options.cache } : {}),
     events: {
       read: async (track, after) => {
-        if (eventsFail) throw new Error("events could not be read");
+        if (eventsFail === true || eventsFail === formatTicketRef(track)) throw new Error("events could not be read");
         return events.read(track, after);
       },
       cursor: (track) => events.cursor(track),
@@ -200,7 +201,7 @@ async function world(
       (runs = () => {
         throw new Error("ci-runs.json could not be read");
       }),
-    failEvents: () => (eventsFail = true),
+    failEvents: (track?: string) => (eventsFail = track ?? true),
     failConfig: () => (configFails = true),
     failSessions: () => (sessionsFail = true),
     views,
@@ -845,6 +846,16 @@ describe("Settings view: runtimes", () => {
     expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both, "track-author": both } });
   });
 
+  it("offers a codex runtime with a local model to the blind pick and the helpers, and to no session role", async () => {
+    const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+    const w = await world({ config: { runtimes: { cx: { kind: "codex" }, desk: { kind: "codex", localModel } } } });
+    const { ids, sessionIds, roleIds, helperIds } = (await w.views.settings()).settings.runtimes;
+    const only = ["claude-code"];
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: only, roleIds: { manager: only, worker: ["claude-code", "cx"], triage: only, "track-author": only } });
+    // The page offers the blind pick every id.
+    expect([ids, helperIds]).toEqual([["claude-code", "cx", "desk"], ["claude-code", "cx", "desk"]]);
+  });
+
   it("offers a runtime that runs workers alone to the worker only", () => {
     const runtimeOf = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
     expect(sessionRuntimeIds(["claude-code", "cx"], runtimeOf)).toEqual({
@@ -1254,6 +1265,122 @@ describe("Now view: related links", () => {
     const hrefs = now.tracks.flatMap((b) => Object.values(b.columns).flatMap((cards) => cards.flatMap((c) => (c.related ?? []).flatMap((r) => (r.href !== undefined ? [r.href] : [])))));
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
+  });
+});
+
+describe("Now view: the pull request of a held ticket", () => {
+  type World = Awaited<ReturnType<typeof world>>;
+  const track = parseTicketRef("o/r#1");
+  const other = parseTicketRef("o/r#50");
+  const pull = (n: number) => ({ kind: "change", label: `o/r#${n}`, href: `https://github.com/o/r/pull/${n}` });
+  const none = { kind: "change", label: "PR", missing: "no PR known to Klyro" };
+
+  /** Writes events about o/r#4, a minute apart. */
+  async function log(w: World, ...events: ReadonlyArray<readonly [type: "pr-opened" | "pr-closed" | "merged", pr: string, track?: typeof track]>) {
+    for (const [type, pr, on] of events) {
+      await w.events.append(on ?? track, [{ type, ticket: "O/r#4", pr, detail: type }]);
+      w.clock.advance(60_000);
+    }
+  }
+
+  /** What the Board has of o/r#4: `readyPull`, if there, and its `change` entry. */
+  async function seen(w: World) {
+    const now = nowSchema.parse(await w.views.now());
+    const card = Object.values(now.tracks[0]!.columns).flat().find((c) => c.ref === "o/r#4")!;
+    return { ...("readyPull" in card ? { ready: card.readyPull } : {}), change: card.related?.find((r) => r.kind === "change") };
+  }
+
+  it("is the one the log says was opened, with readyPull, when clerk.json has none", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "o/r#12"]);
+    expect(await seen(w)).toStrictEqual({ ready: true, change: pull(12) });
+  });
+
+  it("has no readyPull without such an event, or once it was closed or merged", async () => {
+    const w = await world();
+    expect(await seen(w)).toStrictEqual({ change: none });
+    await log(w, ["pr-opened", "o/r#12"], ["pr-closed", "o/r#12"]);
+    expect(await seen(w)).toStrictEqual({ change: none });
+    const merged = await world();
+    await log(merged, ["pr-opened", "o/r#12"], ["merged", "o/r#12"]);
+    expect(await seen(merged)).toStrictEqual({ change: pull(12) });
+  });
+
+  it("is the open one of clerk.json before the log's, and ready only when both are the same", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "o/r#12"]);
+    w.setOpenPulls([["o/r#4", "o/r#13"]]);
+    expect(await seen(w)).toStrictEqual({ change: pull(13) });
+    w.setOpenPulls([["o/r#4", "O/R#12"]]);
+    expect((await seen(w)).ready).toBe(true);
+  });
+
+  it("is the newer of a merged and an opened one", async () => {
+    const opened = await world();
+    await log(opened, ["merged", "o/r#11"], ["pr-opened", "o/r#12"]);
+    expect(await seen(opened)).toStrictEqual({ ready: true, change: pull(12) });
+    const merged = await world();
+    await log(merged, ["pr-opened", "o/r#12"], ["merged", "o/r#11"]);
+    expect(await seen(merged)).toStrictEqual({ change: pull(11) });
+  });
+
+  it.each([
+    ["first", track, other],
+    ["second", other, track],
+  ])("is the newer one when the older is in the log of the %s track", async (_name, older, newer) => {
+    const opened = await world();
+    await opened.registry.add(other, new Date(0));
+    await log(opened, ["merged", "o/r#11", older], ["pr-opened", "o/r#12", newer]);
+    expect(await seen(opened)).toStrictEqual({ ready: true, change: pull(12) });
+    const merged = await world();
+    await merged.registry.add(other, new Date(0));
+    await log(merged, ["pr-opened", "o/r#12", older], ["merged", "o/r#11", newer]);
+    expect(await seen(merged)).toStrictEqual({ change: pull(11) });
+  });
+
+  it("is, of two events at the same time, the later in a log, and that of the later track", async () => {
+    const w = await world();
+    await w.registry.add(other, new Date(0));
+    const event = (type: "pr-opened" | "merged", pr: string) => ({ type, ticket: "o/r#4", pr, detail: type });
+    await w.events.append(track, [event("merged", "o/r#11"), event("pr-opened", "o/r#12")]);
+    expect(await seen(w)).toStrictEqual({ ready: true, change: pull(12) });
+    await w.events.append(other, [event("merged", "o/r#13")]);
+    expect(await seen(w)).toStrictEqual({ change: pull(13) });
+  });
+
+  it("is the last merged one after another was opened and closed", async () => {
+    const w = await world();
+    await log(w, ["merged", "o/r#11"], ["pr-opened", "o/r#12"], ["pr-closed", "o/r#12"]);
+    expect(await seen(w)).toStrictEqual({ change: pull(11) });
+  });
+
+  it("is no link and not ready when its ref does not parse", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "https://evil.example/o/r/pull/1"]);
+    expect(await seen(w)).toStrictEqual({ change: { kind: "change", label: "PR", missing: "not a PR ref" } });
+  });
+
+  it("changes nothing for a ticket of another status, or for the row of its session", async () => {
+    const w = await world();
+    await log(w, ["pr-opened", "o/r#12"]);
+    w.setSessions([session("klyro-worker-o-r-4", "worker", "o/r#4", "running", "o/r#1")]);
+    for (const status of ["new", "ready", "working", "review", "done"] as const) {
+      w.setNext(() => trackView([ticket(4, status)]));
+      await w.views.now({ refresh: true });
+      const early = status !== "review" && status !== "done";
+      expect(await seen(w), status).toStrictEqual({ change: early ? { ...none, missing: "no PR yet" } : none });
+    }
+    const { rows } = await w.views.sessionRows();
+    expect(rows[0]?.related?.find((r) => r.kind === "change")).toStrictEqual(none);
+  });
+
+  it("is unknown while its track's log cannot be read, and the view still answers", async () => {
+    const w = await world();
+    await w.registry.add(other, new Date(0));
+    await log(w, ["pr-opened", "o/r#12"]);
+    expect((await seen(w)).ready).toBe(true);
+    w.failEvents("o/r#1");
+    expect(await seen(w)).toStrictEqual({ change: none });
   });
 });
 
@@ -2138,6 +2265,24 @@ describe("the Inbox: what each item is called", () => {
         { kind: "ticket", id: "triage-stuck:record", label: "Triage", title: "Klyro cannot watch the triage's pull requests", text: "Klyro's own words", since: iso(60_000), related: [] },
       ]);
     });
+  });
+
+  it("shows a failure on main that nobody works on as one item with a link to the issue alone, counted once", async () => {
+    const w = await world();
+    const count = async () => (await w.views.waiting()).waiting;
+    const before = await count();
+    const failure = (ticket: string): RaisedItem => ({ track: "triage", ticket, session: "clerk", state: "main-failure", since: 60_000, at: 90_000, text: "Klyro's own words" });
+    w.setEscalations([failure("O/k#5")]);
+    const now = await w.views.now();
+    nowSchema.parse(now);
+    const item = { kind: "ticket", label: "Failure on main", text: "Klyro's own words", since: iso(60_000) };
+    const shownItems = (needs: typeof now.needsYou) => needs.filter((n) => n.label === "Failure on main");
+    expect(shownItems(now.needsYou)).toEqual([
+      { ...item, id: "main-failure:o/k#5", title: "Nobody fixes the failure on main of O/k", link: "https://github.com/O/k/issues/5", related: [{ kind: "ticket", label: "O/k#5", href: "https://github.com/O/k/issues/5" }] },
+    ]);
+    expect(await count()).toBe(before + 1);
+    w.setEscalations([failure("javascript:alert(1)")]);
+    expect(shownItems((await w.views.now()).needsYou)).toEqual([{ ...item, id: "main-failure", title: "Nobody fixes the failure on main", related: [] }]);
   });
 
   it("never gives out an id twice, also when one looks like a second one", () => {

@@ -15,6 +15,7 @@ import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
+import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
@@ -49,11 +50,11 @@ import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
-import type { TicketRef } from "./refs.js";
+import { parseRepoText, type TicketRef } from "./refs.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
-import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
+import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
@@ -67,10 +68,14 @@ import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
 import { OpenSessions } from "./web/open-sessions.js";
+import { RuntimeSignIns } from "./web/runtime-sign-ins.js";
 import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
+import { SignInTmux, type SignInTmuxDeps } from "./sessions/sign-in-terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { readTriageChanges } from "./sessions/triage-change.js";
+import { readTriageStandings } from "./triage-standing.js";
 import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
@@ -133,7 +138,7 @@ export function sessionRegistry(paths: KlyroPaths): SessionRegistry {
 }
 
 /** The web terminal: sessions' screens and their WebSocket, for the registry's sessions only. */
-export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTerminalsDeps, "signInOn" | "openSessions" | "log" | "spawn" | "after">): SessionTerminals {
+export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTerminalsDeps, "signInOn" | "openSessions" | "signIns" | "log" | "spawn" | "after">): SessionTerminals {
   const identity = identityStore(deps);
   return new SessionTerminals({
     ...options,
@@ -143,6 +148,16 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
     clock: deps.clock ?? systemClock,
     // Passkeys, and so sign-in sessions, belong to localhost: a page on 127.0.0.1 has none.
     authorize: async (token, host) => /^localhost:\d+$/.test(host) && (await identity.check(token, `http://${host}`)) !== undefined,
+  });
+}
+
+/** The sign-ins to AI runtimes that the localhost page starts: one object for the server and its terminals. */
+export function runtimeSignIns(deps: ContextDeps, options: Pick<SignInTmuxDeps, "log" | "spawn" | "after">): RuntimeSignIns {
+  const { run, env, paths } = deps;
+  return new RuntimeSignIns({
+    signIn: { run, env, paths },
+    config: async () => (await loadConfig(paths.configFile)).config,
+    tmux: new SignInTmux({ ...options, run, env, home: deps.home ?? homedir() }),
   });
 }
 
@@ -290,6 +305,17 @@ export function environmentStore(deps: Pick<ContextDeps, "paths" | "clock">): En
   });
 }
 
+/** What the localhost page reads of the environments and changes in them. */
+export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "run" | "clock">, options: { machine?: StoreMachine; log?: (line: string) => void } = {}): EnvironmentsService {
+  return new EnvironmentsService({
+    store: environmentStore(deps),
+    secrets: secretStore(deps, options.machine),
+    passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
+    clock: deps.clock ?? systemClock,
+    log: options.log,
+  });
+}
+
 /** The drafts of tracks that do not exist yet: what the owner reads, checks, approves and sends back. */
 export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">): DraftsService {
   const clock = deps.clock ?? systemClock;
@@ -298,6 +324,7 @@ export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">
     passkeys: new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir)),
     clock,
     run: deps.run,
+    stateDir: deps.paths.stateDir,
     providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
   });
 }
@@ -408,6 +435,8 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return pulls;
     },
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
+    triagePulls: async () => (await readTriageChanges(deps.paths.stateDir)).map((r) => r.change),
+    triageStandings: () => readTriageStandings(deps.paths.stateDir),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
@@ -568,7 +597,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch }), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch, stateDir: deps.paths.stateDir }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });
@@ -593,9 +622,9 @@ export function remoteKeyStore(deps: Pick<ContextDeps, "paths" | "clock">): Remo
 /** What taking a sign-in code says when none is waiting. */
 export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity code` in a terminal on Klyro's machine";
 
-/** The sign-in devices and sessions in `<state>/identity/`. */
-export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): IdentityStore {
-  return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock);
+/** The sign-in devices and sessions in `<state>/identity/`. `report` takes what a removal could not tidy up; absent, standard error does. */
+export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">, report?: (line: string) => void): IdentityStore {
+  return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock, { report });
 }
 
 /** Who made each change in the web app or with a command in a terminal, in `<state>/activity-log.jsonl`. */
@@ -721,6 +750,10 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       commentTicket: async (ref, body) => {
         await trackerFor(trackers, ref).comment(ref, body);
       },
+      openIssuesBy: async (name, creator) => {
+        const [owner = "", repo = ""] = parseRepoText(name).split("/");
+        return trackers.github.listOpenBy({ owner, repo }, creator, new Date(0).toISOString());
+      },
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       origin: (pull, read) => codeHostFor(hosts, pull).changeOrigin(pull, read),
       inFull: (pull) => codeHostFor(hosts, pull).changeInFull(pull, { checksApp: config.github.checksApp.id }),
@@ -757,6 +790,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
+    pushAccess: (repo) => repoAccessForRepo(config.providers, repo).pushAccess(deps.run, repo),
+    triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),

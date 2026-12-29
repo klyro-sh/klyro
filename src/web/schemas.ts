@@ -4,6 +4,7 @@ import { FIRST_COUNTER } from "../crypto/device-signature.js";
 import { deviceForm } from "../decisions/device-answers.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import { CLIENT_SCOPES } from "../identity/oauth.js";
+import { phoneAddress } from "../push/phones.js";
 import {
   AUTO_OUTCOMES,
   CHANGE_TYPES,
@@ -24,6 +25,7 @@ import {
   type TrackNamesView,
   SWITCHES,
   TICKET_STATUSES,
+  TRIAGE_STANDINGS,
   UPDATE_CHANNELS,
   type UpdatesView,
   type WaitingView,
@@ -118,6 +120,7 @@ const card = z
     blockers: z.strictObject({ open: z.array(z.string()), unread: z.number().int() }).optional(),
     activity: activity.optional(),
     heldReason: z.string().optional(),
+    readyPull: z.literal(true).optional().describe("Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold"),
     related: z.array(related).optional(),
   })
   .meta({ id: "TicketCard" });
@@ -135,6 +138,16 @@ const board = z
   })
   .meta({ id: "TrackBoard" });
 
+const triagePull = z
+  .strictObject({
+    ref: z.string(),
+    url: z.string(),
+    title: z.string().optional().describe("Absent while Klyro knows none, and on one it does not follow"),
+    standing: z.enum(TRIAGE_STANDINGS).optional().describe("What the clerk's last run saw; absent before one looked at this head"),
+    needsYou: z.literal(true).optional().describe("A merge question about it waits for the owner, or the Inbox says that it stands still"),
+  })
+  .meta({ id: "TriagePull" });
+
 export const nowSchema = z
   .strictObject({
     at: iso,
@@ -147,6 +160,14 @@ export const nowSchema = z
       .strictObject({ runnerMinutes: z.number().int().positive(), clerkMinutes: z.number().int().positive() })
       .optional()
       .describe("How often the runner and the clerk run by themselves; absent when the config could not be read"),
+    triage: z
+      .strictObject({
+        pulls: z.array(triagePull),
+        error: z.string().optional().describe("The triage's record cannot be read; pulls is then empty"),
+        standingError: z.string().optional().describe("Where they stand cannot be read; pulls is complete, without title and standing. Never with error"),
+      })
+      .optional()
+      .describe("The pull requests the daily triage opened, those that need the owner first; absent when there is none"),
   })
   .meta({ id: "NowView" });
 
@@ -542,6 +563,11 @@ export const signInBody = z.strictObject({ assertion: webauthnResponse, code: z.
 export const signedInSchema = z
   .strictObject({ token: z.string().describe("Sent as `Authorization: Bearer <token>`; shown once"), expiresAt: iso })
   .meta({ id: "SignedIn" });
+/** The rules of a push token are in src/push/phones.ts. */
+export const pushPhoneBody = phoneAddress.meta({ id: "PushPhoneRequest" });
+/** What is so after the request: whether the calling app has a phone registered. */
+export const pushPhoneResult = z.strictObject({ registered: z.boolean() }).meta({ id: "PushPhoneResult" });
+
 export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
 
 /** The query of the authorization URL a client opened, as the browser has it; the server checks it anew each time. */

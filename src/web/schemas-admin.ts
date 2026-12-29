@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { mappingSchema } from "../linear/config.js";
+import { CODE_HOST_SIGN_IN_STATES, type CodeHostView, SESSIONS_SIGN_IN, SIGN_IN_SOURCES } from "../codehost/sign-in-row.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import { TRACKER_IDS } from "../refs.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
@@ -38,6 +39,7 @@ import {
   type SettingsHistoryView,
 } from "./shared-admin.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
+import { PUSH_PLATFORMS } from "./shared-push.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 
 /**
@@ -309,6 +311,19 @@ const runtimeStatusRow = z
   })
   .meta({ id: "RuntimeStatus" });
 export const runtimesViewSchema = z.strictObject({ runtimes: z.array(runtimeStatusRow) }).meta({ id: "RuntimesView" });
+const codeHostSignIn = z
+  .strictObject({
+    provider: z.literal("github"),
+    uses: z.enum(SIGN_IN_SOURCES).nullable().meta({ description: "Where Klyro's own token comes from; never its value." }),
+    state: z.enum(CODE_HOST_SIGN_IN_STATES).meta({ description: "Klyro's own sign-in; refused when GitHub answers 401." }),
+    account: z.string().nullable().meta({ description: "The login GitHub names; only with ok." }),
+    sessions: z.enum(SESSIONS_SIGN_IN).meta({ description: "Whether a session has a sign-in: only ever that of gh, never a variable." }),
+    command: z.string().nullable().meta({ description: "What to type in a terminal to repair it." }),
+    sentence: z.string(),
+    installHint: z.string().nullable().meta({ description: "Where to get gh; only when it is not installed." }),
+  })
+  .meta({ id: "CodeHostSignIn" });
+export const codeHostViewSchema = z.strictObject({ signIn: codeHostSignIn }).meta({ id: "CodeHostView" });
 /** One config key; a key that weakens a safety check carries an assertion once a passkey is registered. */
 export const configSetBody = z
   .strictObject({ key: z.string().min(1).max(100), value: z.string().max(4000), assertion: webauthnResponse.optional() })
@@ -371,6 +386,10 @@ const linearConnectionActions = [
   z.strictObject({ id: z.literal("linear-connect"), mapping: mappingSchema, seen: signedSeen }),
   z.strictObject({ id: z.literal("linear-disconnect"), seen: signedSeen }),
 ] as const;
+const runtimeSignIn = {
+  runtime: z.string().min(1).max(100).describe("The id of a configured runtime"),
+  sessions: z.boolean().describe("true: the sign-in of Klyro's own sessions on it, where they have one of their own"),
+};
 /** An admin action to sign on the local page: those, and the ones with a route of their own. */
 export const adminActionSchema = z
   .discriminatedUnion("id", [
@@ -385,6 +404,7 @@ export const adminActionSchema = z
     deviceKeyAddAction,
     ...linearKeyActions,
     ...linearConnectionActions,
+    z.strictObject({ id: z.literal("runtime-sign-in"), ...runtimeSignIn }),
   ])
   .meta({ id: "AdminAction" });
 /** What the local page asks to sign: an admin action, a config key, a track switch, or the approval of a ticket's merge. */
@@ -431,6 +451,10 @@ export const devicesSchema = z
           scopes: z.array(z.enum(["read", "records", "answer"])),
           approvedAt: iso,
           lastSeenAt: iso.optional().describe("Left out when it was never seen"),
+          push: z
+            .strictObject({ platform: z.enum(PUSH_PLATFORMS), registeredAt: iso })
+            .optional()
+            .describe("The app's phone for push notifications; left out when it registered none that counts, and when they could not be read"),
         }),
       )
       .optional()
@@ -516,6 +540,15 @@ export const linearConnectionBody = z
 export const linearConnectionResultSchema = z
   .strictObject({ command: z.string(), warning: z.string().optional().describe("The change is made, but settings.log has no line for it") })
   .meta({ id: "LinearConnectionResult" });
+/** Starts one sign-in to an AI runtime, with the passkey's assertion over both fields. It names no program, argument, variable or folder. */
+export const runtimeSignInBody = z.strictObject({ ...runtimeSignIn, assertion: webauthnResponse.optional() }).meta({ id: "RuntimeSignInRequest" });
+export const runtimeSignInResultSchema = z
+  .strictObject({
+    run: z.string().describe("Opens the sign-in's terminal, once and within 30 seconds"),
+    command: z.string().describe("The command that does the same in a terminal"),
+    sentence: z.string().describe("What is signed in, for the owner"),
+  })
+  .meta({ id: "RuntimeSignInResult" });
 /** A request whose only content is the passkey's assertion over it. */
 export const signedBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "SignedRequest" });
 export const passkeyReplaceResult = z
@@ -543,6 +576,7 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof activityViewSchema>, ActivityView>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof runtimesViewSchema>, RuntimesView>>,
+  Assert<Matches<z.infer<typeof codeHostViewSchema>, CodeHostView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,
   Assert<Matches<z.infer<typeof devicesSchema>, DevicesView>>,

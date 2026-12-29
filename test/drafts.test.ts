@@ -20,6 +20,7 @@ import {
 } from "../src/drafts/model.js";
 import { DraftError, DraftNotFoundError, DraftStore, DraftVersionError } from "../src/drafts/store.js";
 import { draftDiff, draftMarkdown } from "../src/drafts/text.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** When set, the write of a file whose path ends with it fails. */
@@ -454,7 +455,7 @@ describe("DraftStore", () => {
 
 describe("draft states", () => {
   it("move exactly as SPEC.md's table says", async () => {
-    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8"));
     const table = spec.slice(spec.indexOf("### Draft states"), spec.indexOf("### The conversation"));
     const names = (cell: string) => [...cell.matchAll(/`([a-z-]+)`/g)].map((m) => m[1] as string);
     const inSpec = new Set<string>();

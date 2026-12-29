@@ -23,6 +23,8 @@ import {
   oauthRedirectSchema,
   oauthRequestSchema,
   passkeyOptionsBody,
+  pushPhoneBody,
+  pushPhoneResult,
   promptBody,
   promptChallengeBody,
   promptResult,
@@ -48,7 +50,7 @@ import {
   updatesSchema,
   webauthnOptionsSchema,
 } from "./schemas.js";
-import { screenSchema, terminalSocketText } from "./schemas-terminal.js";
+import { screenSchema, sessionSocket, signInSocket, type SocketText } from "./schemas-terminal.js";
 import {
   actionResultSchema,
   awayBody,
@@ -76,6 +78,7 @@ import {
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
+  codeHostViewSchema,
   configSetBody,
   configSetResult,
   configViewSchema,
@@ -106,11 +109,14 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  runtimeSignInBody,
+  runtimeSignInResultSchema,
   runtimesViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
 import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftViewSchema } from "./schemas-drafts.js";
+import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 
 /**
@@ -144,7 +150,7 @@ const LINEAR_WITHOUT_PAGE = "Without the page, use `klyro linear connect` or `kl
  */
 export type RemotePolicy = "read" | "allowed" | "signed" | "local-only" | "local-always" | "remote-only";
 
-export interface ApiRoute {
+interface RouteBase {
   readonly id: string;
   readonly method: "GET" | "POST";
   /** OpenAPI path template under API_PREFIX, e.g. /decisions/{id}/answer. */
@@ -156,8 +162,6 @@ export interface ApiRoute {
   readonly query?: Readonly<Record<string, string>>;
   /** The names in `query` a request must give; the handler refuses one without them. */
   readonly requiredQuery?: readonly string[];
-  /** The JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade. */
-  readonly response: z.ZodType | "event-stream" | "websocket";
   readonly status?: 200 | 202;
   readonly remote: RemotePolicy;
   /** What Tailscale serves, where the policy's default text would be wrong for this route. */
@@ -166,11 +170,22 @@ export interface ApiRoute {
   readonly appScope?: AppScope;
 }
 
+/** With the JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade and what the document says of it. */
+export type ApiRoute = RouteBase & ({ readonly response: z.ZodType | "event-stream" } | { readonly response: "websocket"; readonly socket: SocketText });
+
 /** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
 const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.";
 
 /** What Tailscale serves on the three routes of an OAuth client's authorization request. */
 const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.";
+
+/** What a body of an environment route that does not fit is refused with. */
+const NO_ENVIRONMENT_CHANGE = "the body is not a change of an environment; nothing was changed";
+
+/** What a body of the two routes of the app's phone that does not fit is refused with: it repeats nothing of it. */
+const NO_PHONE = "the body is not what this address takes; nothing was changed";
+/** What Tailscale serves on them. */
+const PHONE_NOTE = "Served only over Tailscale, to the mobile app's access token alone: a signed-in browser gets 403, and so does every request while sign-in is off.";
 
 /** What an answer that holds a draft's texts says of them. */
 const DRAFT_TEXTS =
@@ -218,7 +233,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postOAuthAnswer", method: "POST", path: "/oauth/answer", summary: "Approve or deny an OAuth client's request; a new client, or a scope it was not approved for, needs the passkey assertion; 409 while sign-in is off", body: oauthAnswerBody, response: oauthRedirectSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
   // The web terminal (src/web/terminal.ts).
   { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read", appScope: "read" },
-  { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", remote: "local-only" },
+  { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", socket: sessionSocket, remote: "local-only" },
   // The owner's actions: each runs what its `klyro` command runs and answers with that command.
   { id: "postTrackAdd", method: "POST", path: "/tracks/add", summary: "Run a parent issue as a track (`klyro track add`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTrackRemove", method: "POST", path: "/tracks/remove", summary: "Stop running a track here (`klyro track remove`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
@@ -235,6 +250,9 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding, or several of one repo, into one ${marksFor("github").status("new")} ticket on a track of that repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
   { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work, or several with one reason, all or none (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
   { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", appScope: "answer", remoteNote: "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
+  // Where the mobile app's phone takes pushes (src/push/phones.ts); nothing is sent yet.
+  { id: "postPushPhone", method: "POST", path: "/push/phone", summary: "Register the address at which the calling app's phone takes push notifications, in place of the one it registered before", body: pushPhoneBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
+  { id: "postPushPhoneRemove", method: "POST", path: "/push/phone/remove", summary: "Forget the calling app's phone; it succeeds too when there is none", body: emptyBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
@@ -314,6 +332,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     remote: "local-only",
   },
   { id: "getRuntimes", method: "GET", path: "/admin/runtimes", summary: "Every configured AI runtime: whether its program is found, its version, its sign-in and whether Klyro can use it, as `klyro runtime list` says", query: { refresh: "1 asks every program again, not an answer kept for up to 10 minutes" }, response: runtimesViewSchema, remote: "local-only" },
+  { id: "getCodeHost", method: "GET", path: "/admin/code-host", summary: "The sign-in to GitHub: where Klyro's token comes from, whether GitHub takes it and for which account, and whether sessions have one; never the token", response: codeHostViewSchema, remote: "local-only" },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
@@ -353,6 +372,49 @@ export const API_ROUTES: readonly ApiRoute[] = [
     body: linearConnectionBody,
     bodyRefusal: `the body is not a tested Linear connection or a disconnect; nothing was changed. ${LINEAR_WITHOUT_PAGE}`,
     response: linearConnectionResultSchema,
+    remote: "local-always",
+  },
+  // A runtime's own sign-in (src/web/runtime-sign-ins.ts), shown by a terminal of its own.
+  {
+    id: "postRuntimeSignIn",
+    method: "POST",
+    path: "/admin/runtime-sign-in",
+    summary: "Start one sign-in to a configured AI runtime (`klyro runtime sign-in`), which runs once its terminal opens; needs a passkey registered first and its signature; 409 while one of that runtime or to the same folder is open",
+    body: runtimeSignInBody,
+    response: runtimeSignInResultSchema,
+    remote: "local-always",
+  },
+  { id: "getRuntimeSignInTerminal", method: "GET", path: "/admin/runtime-sign-in/{run}/terminal", summary: "The terminal of one started sign-in as a WebSocket: what its program shows, and keys typed into it", response: "websocket", socket: signInSocket, remote: "local-always" },
+  // The environments (src/environments/service.ts): who may use a secret is decided on the Mac alone.
+  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries, broker commands and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
+  {
+    id: "postEnvironmentChallenge",
+    method: "POST",
+    path: "/environments/challenge",
+    summary: "Passkey options to sign one change that gives a worker more, the exact content signed, and what stands now; 409 when the environments are not as the page read them",
+    body: environmentChallengeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentChallengeSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentSign",
+    method: "POST",
+    path: "/environments/sign",
+    summary: "Make one change signed with the Mac's passkey: a secret's entry, a broker command, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+    body: environmentSignBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postEnvironmentChange",
+    method: "POST",
+    path: "/environments/change",
+    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret or a broker command from one, give a track none on purpose, or remove a binding",
+    body: environmentChangeBody,
+    bodyRefusal: NO_ENVIRONMENT_CHANGE,
+    response: environmentsSchema,
     remote: "local-always",
   },
 ];
@@ -422,6 +484,8 @@ export interface AppCaller {
   readonly id: string;
   /** What the token holds. */
   readonly scopes: readonly OAuthScopeName[];
+  /** The name hash of the token's family, which one sign-in of the app keeps. */
+  readonly family: string;
 }
 
 export const SECURITY_HEADERS: Record<string, string> = {
@@ -489,7 +553,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       ...(route.response === "websocket"
         ? [
             { name: "Upgrade", in: "header", required: true, schema: { type: "string", enum: ["websocket"] } },
-            { name: "Origin", in: "header", required: true, description: "The page's own origin, http://localhost:<inbox.port>, or with remote.full on, the Tailscale page's https://<machine>.ts.net[:port]", schema: { type: "string" } },
+            { name: "Origin", in: "header", required: true, description: route.socket.origin, schema: { type: "string" } },
           ]
         : []),
     ];
@@ -497,7 +561,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       route.response === "event-stream"
         ? { description: "A stream of server-sent events; each `data:` line is one FeedEvent as JSON, `id:` resumes with Last-Event-ID", content: { "text/event-stream": { schema: { $ref: "#/components/schemas/FeedEvent" } } } }
         : route.response === "websocket"
-          ? { description: `Switching Protocols. ${terminalSocketText}` }
+          ? { description: `Switching Protocols. ${route.socket.text}` }
           : { description: "OK", content: { "application/json": { schema: ref(route.response, "output") } } };
     paths[route.path] ??= {};
     (paths[route.path] as Record<string, unknown>)[route.method.toLowerCase()] = {

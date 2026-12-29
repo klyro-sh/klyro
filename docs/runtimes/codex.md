@@ -76,6 +76,28 @@ Good to know:
 - Text the model types into a running command is not reported on its own. The command stays in the same sandbox.
 - On Linux, older versions keep a writable copy of the root folder in memory, which the check refuses. Version `0.176.0` and newer do not.
 
+## Use a model on your own machine
+
+The blind pick and the read-only helpers can use a model server on your own machine instead of your Codex provider, with no OpenAI sign-in. **Nobody has tried this with a real Codex or a real server**: it is written from Codex's source at version 0.180.0. It needs Codex CLI `0.180.0` or newer.
+
+1. Start a server that speaks the Responses API (`/v1/responses`), such as Ollama. Klyro does not check that: with a server that lacks it, `klyro doctor` is ok and each run fails.
+2. Set the server's own context to at least the `contextTokens` you give below, for Ollama with `OLLAMA_CONTEXT_LENGTH`. A server may cut a longer prompt without an error, and the answer then rests on part of it. Give the blind pick at least 32,000 tokens and a helper at least 64,000.
+3. Add a runtime for it:
+
+   ```json
+   { "runtimes": { "desk": { "kind": "codex", "localModel": { "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3.6:35b", "contextTokens": 65536 } } } }
+   ```
+
+   In a terminal: `klyro config set runtimes.desk '{"kind":"codex","localModel":{"baseUrl":"http://127.0.0.1:11434/v1","model":"qwen3.6:35b","contextTokens":65536}}'`. The address must be on this machine, with its port and `/v1`. `contextTokens` takes 16384 to 272000. A model whose name ends in `-cloud` or `:cloud` is refused, since Ollama runs it on its own servers.
+4. Bind a helper to it with `klyro config set sessions.agentRuntimes.klyro-code-reviewer desk`, or the blind pick with `klyro config set inbox.blindPickRuntime desk`. Leave their own model unset: the runtime runs only its configured model. `klyro role set klyro-code-reviewer model default` clears one you set.
+5. Run `klyro doctor`. The `runtime desk` row says whether the server answers and lists the model. It cannot see how much context the server really gives.
+
+A small model's review is a second opinion, not the only review. Klyro sends the prompts, with the code and briefs in them, only to the address you set. The server may still forward, redirect or log them, and Klyro cannot see that.
+
+Klyro reads the server's model list before each run, and starts no Codex when the model is not there. Each run gets an empty Codex home of its own, so your `~/.codex`, its `AGENTS.md` and its sign-in are not used, and proxy variables are dropped. No manager, worker or triage runs on such a runtime.
+
+To go back, unbind it with `klyro config set sessions.agentRuntimes.klyro-code-reviewer null` and `klyro config set inbox.blindPickRuntime null`, then remove it with `klyro config set runtimes.desk null`. An older Klyro refuses a config that holds `localModel`: remove it before you go back to one.
+
 ## Let a worker run on it
 
 **This is a preview: no real Codex has run a worker.** Klyro's code for it is written from Codex's source at version 0.180.0 and tested on made-up samples. Try it on a repository where a mistake costs little, and watch the first tickets.

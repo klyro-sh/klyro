@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SESSION_ROLES } from "../src/runtimes/choices.js";
 import { runtimeStatuses } from "../src/runtimes/status.js";
 import { loadConfig, parseConfig, PERMISSION_MODES, type RawConfig } from "../src/config.js";
@@ -11,6 +11,8 @@ import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js"
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { obtainCredentials } from "../src/github/codehost.js";
+import { githubSignIn } from "../src/github/sign-in.js";
 import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.js";
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
@@ -30,7 +32,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
 import { nowSchema } from "../src/web/schemas.js";
-import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, runtimesViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
+import { codeHostViewSchema, configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, runtimesViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
@@ -45,6 +47,7 @@ const MALFORMED = [{}, { response: {} }];
 const UNREADABLE = "the passkey response cannot be read";
 const servers: RunningInboxServer[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const s of servers.splice(0)) await s.close();
 });
 
@@ -117,8 +120,21 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     probed.push([name, ...args].join(" "));
     return { code: 0, stdout: args[0] === "--version" ? "2.1.350" : JSON.stringify({ loggedIn: true, email: "owner@example.com" }), stderr: "owner@example.com" };
   };
+  /** The page's read of the sign-in to GitHub: what `gh` answers, its starts, and the requests GitHub got. */
+  const signIn = { gh: { code: 0, stdout: "fixture-from-gh", stderr: "fixture-in-stderr" }, starts: [] as string[], requests: 0, gate: undefined as Promise<void> | undefined };
+  const ghRun = async (name: string, args: readonly string[]) => {
+    signIn.starts.push([name, ...args].join(" "));
+    const answer = signIn.gh;
+    await signIn.gate;
+    return answer;
+  };
+  const viewerFetch = (async () => {
+    signIn.requests += 1;
+    return Response.json({ data: { viewer: { login: "octo-owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } } });
+  }) as typeof fetch;
   const admin = new AdminService({
     clock,
+    codeHost: () => githubSignIn({ env: {}, run: ghRun, credentials: () => obtainCredentials({}, ghRun, { fetch: viewerFetch, throttle: false, onWarn: () => {}, outgoing: undefined }), after: () => () => {} }),
     runtimes: (config, force) => runtimeStatuses({ paths: { cacheDir: join(dir, "cache"), stateDir }, run: probeRun, now: clock.now() }, config, { force }),
     configFile,
     stateDir,
@@ -200,12 +216,12 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     expect(options.status).toBe(200);
     return key.sign(options.body as { challenge: string });
   };
-  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, probed, kept, peeked, startAgain: () => startInboxServer(serverDeps).then((again) => (servers.push(again), again)) };
+  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, probed, signIn, kept, peeked, startAgain: () => startInboxServer(serverDeps).then((again) => (servers.push(again), again)) };
 }
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postRuntimeSignIn", "getRuntimeSignInTerminal"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -246,6 +262,48 @@ describe("GET /admin/runtimes", () => {
     expect(config.status).toBe(400);
     expect(await s.api(PATH)).toEqual(config);
     expect(s.probed).toEqual([]);
+  });
+});
+
+describe("GET /admin/code-host", () => {
+  const PATH = "/api/v1/admin/code-host";
+  const read = async (s: Awaited<ReturnType<typeof serve>>, query = "") => {
+    const answer = await s.api(`${PATH}${query}`);
+    expect(answer.status).toBe(200);
+    return codeHostViewSchema.parse(answer.body).signIn;
+  };
+
+  it("shows a sign-in made in a terminal at the next read, and shares a read that runs", async () => {
+    const s = await serve();
+    const signedIn = s.signIn.gh;
+    s.signIn.gh = { code: 1, stdout: "", stderr: "not logged in" };
+    let release = () => {};
+    s.signIn.gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const service = vi.spyOn(AdminService.prototype, "codeHost");
+    const both = Promise.all([read(s), read(s)]);
+    await vi.waitFor(() => expect(service).toHaveBeenCalledTimes(2));
+    release();
+    const [first, second] = await both;
+    expect(first.state).toBe("signed-out");
+    expect(second).toEqual(first);
+    expect(s.signIn.starts.splice(0)).toEqual(["gh auth token"]);
+    expect(s.signIn.requests).toBe(0);
+
+    s.signIn.gh = signedIn;
+    expect(await read(s)).toMatchObject({ uses: "gh-cli", state: "ok", account: "octo-owner", sessions: "yes" });
+    expect(s.signIn.starts).toEqual(["gh auth token", "gh auth token"]);
+    expect(s.signIn.requests).toBe(1);
+    expect(s.logged.join("\n")).not.toContain("fixture-");
+  });
+
+  it("takes nothing from the request", async () => {
+    const s = await serve();
+    const plain = await read(s);
+    const starts = s.signIn.starts.splice(0);
+    expect(await read(s, "?command=x&provider=y")).toEqual(plain);
+    expect(s.signIn.starts).toEqual(starts);
   });
 });
 
@@ -655,7 +713,7 @@ describe("the config keys", () => {
     expect(byKey.get("watchdog.autoFix")).toMatchObject({ type: "boolean", set: false, value: "true" });
     expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });
     expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
-    expect(byKey.get("updates.channel")).toMatchObject({ type: "enum", group: "updates", choices: ["branch", "release"], default: '"branch"', signed: true });
+    expect(byKey.get("updates.channel")).toMatchObject({ type: "enum", group: "updates", choices: ["branch", "release"], default: '"release"', signed: true });
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
     const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));

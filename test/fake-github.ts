@@ -779,6 +779,8 @@ export class FakeGitHub {
       url: c.url,
       body: c.body,
       isMinimized: c.hidden === true,
+      lastEditedAt: c.editedBy === undefined ? null : (c.editedAt ?? "2026-12-10T10:00:00Z"),
+      editor: c.editedBy === undefined ? null : { __typename: c.editedByType ?? "User", login: c.editedBy },
     }));
   }
 
@@ -1299,17 +1301,19 @@ export class FakeGitHub {
       const since = query.get("since");
       const keep = (item: { repo: string; author: string; open: boolean; updatedAt: string }) =>
         item.repo.toLowerCase() === repo &&
-        (creator === null || item.author.toLowerCase() === creator.toLowerCase()) &&
+        // An app is asked for as `app/<name>` and answered as `<name>[bot]`.
+        (creator === null || item.author.toLowerCase() === creator.toLowerCase().replace(/^app\/(.+)$/, "$1[bot]")) &&
         (state === "all" || (state === "open") === item.open) &&
         (since === null || Date.parse(item.updatedAt) >= Date.parse(since));
       const issues = [...this.issues.values()]
         .filter((i) => keep({ repo: `${i.owner}/${i.repo}`, author: i.author, open: i.state === "OPEN", updatedAt: i.updatedAt }))
-        .map((i) => ({ id: FakeGitHub.idOf(i), number: i.number, body: i.body, user: { login: i.author }, created_at: i.createdAt, updated_at: i.updatedAt, html_url: htmlUrl(i) }));
+        .map((i) => ({ id: FakeGitHub.idOf(i), number: i.number, title: i.title, body: i.body, user: { login: i.author }, created_at: i.createdAt, updated_at: i.updatedAt, html_url: htmlUrl(i) }));
       const pulls = this.pulls
         .filter((p) => keep({ repo: `${p.owner}/${p.repo}`, author: p.author, open: p.state === "OPEN", updatedAt: this.now }))
         .map((p) => ({
           id: p.number + 900_000,
           number: p.number,
+          title: p.title,
           body: p.body,
           user: { login: p.author },
           created_at: this.now,
@@ -1508,7 +1512,7 @@ const REVIEW_THREADS_NAMES = new Set([
 const CHANGE_COMMENTS_NAMES = new Set([
   "query", "KlyroChangeComments", "owner", "repo", "number", "after", "String", "Int", "name",
   "repository", "pullRequest", "state", "comments", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
-  "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body", "isMinimized",
+  "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body", "isMinimized", "lastEditedAt", "editor",
 ]);
 
 /** The names a KlyroIssueConversation query may use, as GitHub's Issue and IssueComment types have them. */

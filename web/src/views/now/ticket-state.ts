@@ -1,6 +1,7 @@
 // What the board says of a ticket, on its card and in its panel, in fixed words and without React. No model writes them.
-import { blockersText } from "../../../../src/tickets/priority-text";
-import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard } from "../../../../src/web/shared";
+import { type ChangeRef, changeRepo, changeRepoKey, changeShortId, formatChangeRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo, ticketRepoKey, ticketShortId } from "../../../../src/refs";
+import { blockersText, heldBlockersText } from "../../../../src/tickets/priority-text";
+import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
 import { byTime } from "../../by-time";
 
 /** A ticket where the board has it: its card, the column it is in and the track. */
@@ -13,11 +14,71 @@ export interface Place {
 /** Refs are compared ignoring case: GitHub does. */
 export const sameRef = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+/** The short numbers a card shows, in words; one that is not known is absent. */
+export interface CardNumbers {
+  readonly issue?: string;
+  readonly pull?: string;
+}
+
+/** A ref as `parse` reads it, or undefined for a text that is none: a card shows without its number then. */
+function read<T>(parse: (text: string) => T, text: string): T | undefined {
+  try {
+    return parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A pull request's ref in the one form Klyro writes. The parser takes an issue's link too, which names no pull request. */
+function readPull(text: string): ChangeRef | undefined {
+  const ref = read(parseChangeRef, text);
+  return ref !== undefined && formatChangeRef(ref) === text ? ref : undefined;
+}
+
+/** `#12`, or `website#12` where the repository must be named, without its owner. */
+const numbered = (id: string, repo: string | undefined) => `${repo === undefined ? "" : repo.slice(repo.indexOf("/") + 1)}#${id}`;
+
+const pullText = (ref: ChangeRef, named: boolean) => `PR ${numbered(changeShortId(ref), named ? changeRepo(ref) : undefined)}`;
+
+function issueText(ref: TicketRef, track: string): string {
+  // A Linear key says by itself which issue it is.
+  if (ref.provider === "linear") return `Issue ${ticketShortId(ref)}`;
+  const own = read(parseTicketRef, track);
+  const named = own === undefined || ticketRepoKey(own) !== ticketRepoKey(ref);
+  return `Issue ${numbered(ticketShortId(ref), named ? ticketRepo(ref) : undefined)}`;
+}
+
+/**
+ * The numbers of a ticket and of the pull request Klyro knows for it. Each
+ * names its repository only where that is another one: the issue's than its
+ * track's, the pull request's than its ticket's.
+ */
+export function numbersOf({ card, board }: Pick<Place, "card" | "board">): CardNumbers {
+  const ticket = read(parseTicketRef, card.ref);
+  if (ticket === undefined) return {};
+  const label = card.related?.find((entry) => entry.kind === "change" && entry.href !== undefined)?.label;
+  const pull = label === undefined ? undefined : readPull(label);
+  return {
+    issue: issueText(ticket, board.ref),
+    ...(pull !== undefined ? { pull: pullText(pull, changeRepoKey(pull) !== ticketRepoKey(ticket)) } : {}),
+  };
+}
+
+/** The number of each of the triage's pull requests, in their order; all name their repository once two of them differ in it. */
+export function pullNumbers(pulls: readonly Pick<TriagePull, "ref">[]): (string | undefined)[] {
+  const refs = pulls.map(({ ref }) => readPull(ref));
+  const repos = new Set(refs.flatMap((ref) => (ref === undefined ? [] : [changeRepoKey(ref)])));
+  return refs.map((ref) => (ref === undefined ? undefined : pullText(ref, repos.size > 1)));
+}
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? capital(text) : `${capital(text)}.`);
 
 /** Why a ticket cannot start yet, or undefined when no blocker holds it. */
 const waitsFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : blockersText(blockers.open, blockers.unread));
+
+/** What a held ticket waits for, or undefined when no blocker is known. */
+const heldFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : heldBlockersText(blockers.open, blockers.unread));
 
 /** What a ticket's worker does, where that says more than its column. In review an ended turn is the rule. */
 function workerState({ activity }: TicketCard, status: TicketStatusName, now: number): string | undefined {
@@ -42,7 +103,8 @@ export function ticketState({ card, status }: Pick<Place, "card" | "status">, no
     case "review":
       return "In review";
     case "held":
-      return card.heldReason === undefined ? "On hold" : capital(card.heldReason);
+      if (card.heldReason !== undefined) return capital(card.heldReason);
+      return heldFor(card) === undefined ? "On hold" : "On hold, waits for other tickets";
     case "done":
       return "Done";
   }
@@ -71,7 +133,7 @@ function nextStep({ card, status, board }: Place, entry: NeedItem | undefined): 
       // The answer does not say whether the track merges by itself, so nothing here promises a merge.
       return "Its checks and its review come first.";
     case "held":
-      return card.heldReason === undefined ? "The board cannot say why." : undefined;
+      return card.heldReason === undefined ? (heldFor(card) ?? "The board cannot say why.") : undefined;
     case "working":
     case "done":
       return undefined;

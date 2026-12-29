@@ -10,7 +10,7 @@ import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, t
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingReview, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, ClosedTickets, CommitStatus, DraftChange, FindingReview, FindingThread, FindingComment, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 import { NotSentError } from "../secret-store/outgoing.js";
 
@@ -495,6 +495,7 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
 
 /** A pull request as `readPullOrigin` needs it. GitHub gives a null head repo for a deleted fork; a missing one is not read as that. */
 const originSchema = z.object({
+  title: z.string(),
   state: z.enum(["open", "closed"]),
   merged: z.boolean(),
   draft: z.boolean(),
@@ -549,9 +550,10 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef, opti
   }
   const parsed = originSchema.safeParse(data);
   if (!parsed.success) throw unexpectedShape("pull request", formatChangeRef(pull));
-  const { state, merged, draft, user, head, base, labels } = parsed.data;
+  const { title, state, merged, draft, user, head, base, labels } = parsed.data;
   const closes = options.closes === true ? await readClosedIssues(client, pull) : undefined;
   return {
+    title,
     state: merged ? "merged" : state,
     author: user.login,
     head: head.repo === null ? "gone" : head.repo.id === base.repo.id ? "own" : "fork",
@@ -785,7 +787,7 @@ query KlyroChangeComments($owner: String!, $repo: String!, $number: Int!, $after
       state
       comments(first: ${PER_PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { ${CONVERSATION_COMMENT_FIELDS} }
+        nodes { ${CONVERSATION_COMMENT_FIELDS} lastEditedAt editor { __typename login } }
       }
     }
   }
@@ -804,6 +806,16 @@ query KlyroChangeReviewTexts($owner: String!, $repo: String!, $number: Int!, $af
   }
 }`;
 
+const changeCommentSchema = conversationCommentSchema.extend({ lastEditedAt: z.string().nullable(), editor: threadCommentSchema.shape.author });
+
+/** Who edited a conversation comment last, and when; nothing for what GitHub does not say. */
+function lastEdit({ lastEditedAt, editor }: { readonly lastEditedAt?: string | null; readonly editor?: GqlAuthor }): Pick<FindingComment, "editedAt" | "editedBy" | "editedByBot"> {
+  return {
+    ...(typeof lastEditedAt === "string" ? { editedAt: lastEditedAt } : {}),
+    ...(editor !== null && editor !== undefined ? { editedBy: editor.login, editedByBot: editor.__typename === "Bot" } : {}),
+  };
+}
+
 /** Only a review that is not submitted yet has no `submittedAt`. */
 const reviewTextSchema = conversationCommentSchema
   .omit({ createdAt: true })
@@ -818,9 +830,9 @@ function toReviewText({ state, submittedAt, ...node }: z.infer<typeof reviewText
 
 /** A pull request's conversation comments, then its reviews' texts, and its state as the last answer gives it. */
 export async function readChangeComments(client: GitHubClient, pr: ChangeRef): Promise<ChangeCommentsRead> {
-  const comments = await readAllPages(client, pr, { query: CHANGE_COMMENTS_QUERY, field: "comments", node: conversationCommentSchema, what: "comments" });
+  const comments = await readAllPages(client, pr, { query: CHANGE_COMMENTS_QUERY, field: "comments", node: changeCommentSchema, what: "comments" });
   const reviews = await readAllPages(client, pr, { query: CHANGE_REVIEW_TEXTS_QUERY, field: "reviews", node: reviewTextSchema, what: "reviews" });
-  return { state: reviews.state, comments: comments.nodes.map(toConversationComment), reviews: reviews.nodes.flatMap(toReviewText) };
+  return { state: reviews.state, comments: comments.nodes.map((node) => ({ ...toConversationComment(node), ...lastEdit(node) })), reviews: reviews.nodes.flatMap(toReviewText) };
 }
 
 /** Replies to a review thread's first comment without the client's retries. Any 2xx is done; gives the reply's link when the answer holds one. */
@@ -953,8 +965,7 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
         ...who(c.author),
         body: c.body ?? "",
         at: c.createdAt,
-        ...(typeof c.lastEditedAt === "string" ? { editedAt: c.lastEditedAt } : {}),
-        ...(c.editor !== null && c.editor !== undefined ? { editedBy: c.editor.login, editedByBot: c.editor.__typename === "Bot" } : {}),
+        ...lastEdit(c),
       })),
     ...(typeof moreComments === "boolean" ? { moreComments } : {}),
     ...(typeof pull.viewerCanMergeAsAdmin === "boolean" ? { viewerMayBypassRules: pull.viewerCanMergeAsAdmin } : {}),

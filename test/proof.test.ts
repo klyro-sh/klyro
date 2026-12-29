@@ -1,13 +1,18 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
+import { unwrap } from "../src/markdown-lines.js";
 import {
+  type ChangedFile,
+  changedTestsRun,
   classify,
+  COULD_NOT_PROVE,
   JOURNAL_NAME,
   KILL_GRACE_MS,
   type OnSignals,
@@ -23,8 +28,10 @@ import {
   type ProveDeps,
   renderProofBlock,
   runGroup,
+  settleProof,
   skipReason,
 } from "../src/quality/proof.js";
+import { type ProveQueue, TURN_ENV } from "../src/quality/prove-queue.js";
 import { isTestPath } from "../src/quality/report.js";
 import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -535,6 +542,340 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
   });
 });
 
+describe("klyro prove with the changed tests first", () => {
+  const ALL = "node cmd.mjs all";
+  const OWN = "node cmd.mjs own";
+  /** Does what $DOES says for this command, at the head or without the change; passes at the head and fails without the change by default. */
+  const CMD = `import { appendFileSync, readFileSync } from "node:fs";
+const [name, ...files] = process.argv.slice(2);
+const at = readFileSync("src/a.txt", "utf8").trim() === "new" ? "head" : "base";
+if (process.env.SEEN) appendFileSync(process.env.SEEN, JSON.stringify({ run: name + ":" + at, files }) + "\\n");
+const does = JSON.parse(process.env.DOES ?? "{}")[name + ":" + at] ?? (at === "head" ? "pass" : "fail");
+if (does === "edit") appendFileSync("README.md", "touched\\n");
+if (does === "litter") appendFileSync("src/gone.gen", "made\\n");
+if (does === "hang") {
+  console.log("hanging");
+  setInterval(() => {}, 1000);
+} else process.exit(does === "fail" ? 1 : 0);
+`;
+  type Does = "pass" | "fail" | "hang" | "edit" | "litter";
+  type RunName = "all:head" | "own:head" | "own:base" | "all:base";
+  const settings = (over: object = {}) => JSON.stringify({ version: 1, command: ["node", "cmd.mjs", "all"], changedTests: ["node", "cmd.mjs", "own"], ...over });
+  const files = (proof = settings()): Files => ({ ".klyro/proof.json": proof, "cmd.mjs": CMD, "src/a.txt": "old\n", "README.md": "hi\n" });
+  // The suite itself may run inside a proof, which sets this for its test command.
+  const { [TURN_ENV]: _held, ...env } = gitEnv as NodeJS.ProcessEnv;
+
+  interface Options {
+    readonly does?: Partial<Record<RunName, Does>>;
+    /** The load a queue reads: calm in every wait, and this once a run hung. Without it there is no queue. */
+    readonly loadAfterHang?: number;
+    /** What happens when a run hangs: its timeout by default. */
+    readonly onHang?: "timeout" | "signal";
+    readonly deps?: Partial<ProveDeps>;
+  }
+
+  /** Runs a proof and lists its runs as they start. */
+  async function first(base: string, options: Options = {}) {
+    const lines: string[] = [];
+    const runs: string[] = [];
+    let hung = false;
+    let fire: (() => void) | undefined;
+    let signal: ((s: NodeJS.Signals) => void) | undefined;
+    const queue: ProveQueue = { folder: join(scratch, `queue-${n}`), load: () => (hung ? (options.loadAfterHang ?? 0) : 1), cores: () => 10, clock: new FakeClock(), every: () => () => undefined };
+    const deps: ProveDeps = {
+      run: runProcess,
+      env: { ...env, DOES: JSON.stringify(options.does ?? {}), SEEN: join(scratch, `seen-${n}`) },
+      clock: new FakeClock(),
+      out: (line) => lines.push(line),
+      signals: (handler) => {
+        signal = handler;
+        return () => undefined;
+      },
+      after: (ms, fn) => {
+        if (ms !== KILL_GRACE_MS) fire = fn;
+        return () => undefined;
+      },
+      spawn: ((program: string, args: string[], o: object) => {
+        runs.push(`${args[1] ?? program}:${readFileSync(join(repo, "src/a.txt"), "utf8").trim() === "new" ? "head" : "base"}`);
+        const child = spawn(program, args, o);
+        child.stdout?.once("data", () => {
+          hung = true;
+          if (options.onHang === "signal") signal?.("SIGTERM");
+          else fire?.();
+        });
+        return child;
+      }) as unknown as NonNullable<ProveDeps["spawn"]>,
+      ...(options.loadAfterHang !== undefined ? { queue } : {}),
+      ...options.deps,
+    };
+    const end = await prove({ dir: repo, base, out: out() }, deps);
+    return { end, lines, runs };
+  }
+
+  const expectClean = async () => {
+    expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("new\n");
+    expect(await status()).toBe("");
+    expect(await present(await journalPath())).toBe(false);
+  };
+
+  /** What klyro check report makes of the result file: it must take it. */
+  async function reported(base: string) {
+    const parsed = parseProofResult(await readFile(out(), "utf8"));
+    if (!("result" in parsed)) throw new Error(parsed.problems.join("; "));
+    const plan = await proofPlan((args) => runProcess("git", ["-C", repo, ...args], { env: gitEnv }), (await git(repo, "merge-base", base, "HEAD")).trim(), "HEAD");
+    expect(proofRefusal(parsed.result, plan)).toBeUndefined();
+    return { status: settleProof(parsed.result, plan), block: renderProofBlock(parsed.result, plan, parsed.result.head).split("\n"), short: parsed.result.mergeBase.slice(0, 7) };
+  }
+
+  it("proves by a changed test that fails without the change, and runs nothing after it", async () => {
+    const base = await pr(files(), proving);
+    const { end, lines, runs } = await first(base);
+    expect(end.code).toBe(0);
+    expect(runs).toEqual(["all:head", "own:head", "own:base"]);
+    expect(lines).toEqual([`Proved: \`${OWN}\` passes at the head and fails without the change (1 file reverted)`]);
+    const result = await readResult();
+    expect(result).toMatchObject({ version: 1, outcome: "proved", command: ["node", "cmd.mjs", "all"], changedTests: ["node", "cmd.mjs", "own"] });
+    expect(result.runs).toEqual({ head: { code: 0, timedOut: false, seconds: 0 }, filesAtHead: { code: 0, timedOut: false, seconds: 0 }, filesReverted: { code: 1, timedOut: false, seconds: 0 } });
+    await expectClean();
+
+    const { status: settled, block, short } = await reported(base);
+    expect(settled).toMatchObject({ state: "success", description: `Proved: \`${OWN}\` fails without the change (1 file reverted)` });
+    expect(block.slice(2)).toEqual([
+      `- Proved: \`${OWN}\` fails without the change (1 file reverted)`,
+      `- Test command: \`${ALL}\``,
+      `- Changed tests first: \`${OWN}\` with 1 file`,
+      "- Tests kept at the head: 1 (test/a.test.txt)",
+      `- Files reverted to ${short}: 1 (src/a.txt)`,
+      "- Runs: head exit 0 in 0 s; changed tests at the head exit 0 in 0 s; changed tests without the change exit 1 in 0 s",
+    ]);
+  });
+
+  it("gives the command exactly the added and modified test files, each as one unchanged argument", async () => {
+    const odd = ["test/$(x).test.txt", "test/*.test.txt", "test/;.test.txt", "test/a b.test.txt", "test/mod.test.txt"];
+    const base = await pr({ ...files(), "test/gone.test.txt": "x\n", "test/mod.test.txt": "x\n", "test/same.test.txt": "x\n" }, { "src/a.txt": "new\n", "test/gone.test.txt": null, ...Object.fromEntries(odd.map((f) => [f, "t\n"])) });
+    expect((await first(base)).end.code).toBe(0);
+    const seen = (await readFile(join(scratch, `seen-${n}`), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as unknown);
+    expect(seen).toEqual([
+      { run: "all:head", files: [] },
+      { run: "own:head", files: odd },
+      { run: "own:base", files: odd },
+    ]);
+    expect((await readResult()).tests).toContain("test/gone.test.txt");
+    expect((await reported(base)).block).toContain(`- Changed tests first: \`${OWN}\` with 5 files`);
+  });
+
+  it("runs every test when the changed ones pass without the change, and that run decides", async () => {
+    let base = await pr(files(), proving);
+    const proved = await first(base, { does: { "own:base": "pass" } });
+    expect(proved.end.code).toBe(0);
+    expect(proved.runs).toEqual(["all:head", "own:head", "own:base", "all:base"]);
+    expect(proved.lines).toEqual([`Proved: \`${ALL}\` passes at the head and fails without the change (1 file reverted)`]);
+    await expectClean();
+    let report = await reported(base);
+    expect(report.status.description).toBe(`Proved: \`${ALL}\` fails without the change (1 file reverted)`);
+    expect(report.block.at(-1)).toBe("- Runs: head exit 0 in 0 s; changed tests at the head exit 0 in 0 s; changed tests without the change exit 0 in 0 s; without the change exit 1 in 0 s");
+
+    // The same for a command that finds no test without the change and passes then.
+    base = await pr(files(), proving);
+    const not = await first(base, { does: { "own:base": "pass", "all:base": "pass" } });
+    expect(not.end.code).toBe(1);
+    expect(not.runs).toEqual(["all:head", "own:head", "own:base", "all:base"]);
+    expect(not.lines[0]).toBe(`Not proved: \`${ALL}\` passes without the change: no test fails when the PR's non-test files are reverted`);
+    await expectClean();
+    report = await reported(base);
+    expect(report.status).toMatchObject({ state: "failure", description: `Not proved: \`${ALL}\` passes without the change, so no test depends on it` });
+  });
+
+  it("runs every test without the change when the changed ones fail by themselves at the head", async () => {
+    const alone = "The changed tests do not pass by themselves at the head; running every test without the change.";
+    let base = await pr(files(), proving);
+    const proved = await first(base, { does: { "own:head": "fail" } });
+    expect(proved.end.code).toBe(0);
+    expect(proved.runs).toEqual(["all:head", "own:head", "all:base"]);
+    expect(proved.lines).toEqual([alone, `Proved: \`${ALL}\` passes at the head and fails without the change (1 file reverted)`]);
+    expect((await reported(base)).block).toContain("- Runs: head exit 0 in 0 s; changed tests at the head exit 1 in 0 s; without the change exit 1 in 0 s");
+
+    // A command that always fails, and one that does not exist, prove nothing.
+    for (const [proof, code] of [[settings(), 1], [settings({ changedTests: ["./no-such-program"] }), 127]] as const) {
+      base = await pr(files(proof), proving);
+      const not = await first(base, { does: { "own:head": "fail", "all:base": "pass" } });
+      expect(not.end.code).toBe(1);
+      expect(not.lines[0]).toBe(alone);
+      expect(not.runs.at(-1)).toBe("all:base");
+      expect(not.runs).toHaveLength(3);
+      expect(await readResult()).toMatchObject({ outcome: "not-proved", runs: { filesAtHead: { code } } });
+      await expectClean();
+    }
+  });
+
+  it("could not prove when the changed tests time out by themselves at the head, and reverts nothing", async () => {
+    const calm = `Could not prove now: ${OWN} timed out at the head after 10 min, though every test passed there. Nothing was reverted; see whether a changed test hangs when it runs without the others.`;
+    const high = `Could not prove now: ${OWN} timed out at the head while the machine was busy (load average 28.00 on 10 cores). This says nothing about the change; run klyro prove again later.`;
+    const base = await pr(files(), proving);
+    for (const [load, line] of [[28, high], [1, calm], [undefined, calm]] as const) {
+      await writeFile(out(), "an earlier proof\n");
+      const { end, lines, runs } = await first(base, { does: { "own:head": "hang" }, ...(load !== undefined ? { loadAfterHang: load } : {}) });
+      expect(end).toEqual({ code: COULD_NOT_PROVE });
+      expect(lines).toEqual([line, "Last lines of its output:", "  hanging"]);
+      expect(runs).toEqual(["all:head", "own:head"]);
+      expect(await present(out())).toBe(false);
+      await expectClean();
+    }
+  });
+
+  it("follows today's rules for a timeout without the change, in either run", async () => {
+    const cases = [
+      { does: { "own:base": "hang" }, command: OWN },
+      { does: { "own:base": "pass", "all:base": "hang" }, command: ALL },
+    ] as const;
+    for (const { does, command } of cases) {
+      const base = await pr(files(), proving);
+      await writeFile(out(), "an earlier proof\n");
+      const busy = await first(base, { does, loadAfterHang: 28 });
+      expect(busy.end).toEqual({ code: COULD_NOT_PROVE });
+      expect(busy.lines[0]).toBe(`Could not prove now: ${command} timed out without the change while the machine was busy (load average 28.00 on 10 cores). This says nothing about the change; run klyro prove again later.`);
+      expect(await present(out())).toBe(false);
+      await expectClean();
+
+      const calm = await first(base, { does, loadAfterHang: 1 });
+      expect(calm.end.code).toBe(0);
+      expect(calm.lines).toEqual([`Proved: \`${command}\` passes at the head and fails without the change (1 file reverted) (timed out without the change)`]);
+      expect((await reported(base)).status.description).toBe(`Proved: \`${command}\` fails without the change (1 file reverted) (timed out without the change)`);
+      await expectClean();
+    }
+  });
+
+  it("goes straight to every test when the files or the settings allow no run of the changed ones", async () => {
+    const many = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`test/f${i}.test.txt`, "t\n"]));
+    const cases: [Files, Files][] = [
+      [files(settings({ tests: ["*.test.txt", "test/**"] })), { ...proving, "-x.test.txt": "t\n" }],
+      [files(), { "src/a.txt": "new\n", ...many }],
+      [{ ...files(), "package.json": "{}\n" }, { ...proving, "package.json": "{ }\n" }],
+      [files(), { ...proving, "web/package-lock.json": "{}\n" }],
+    ];
+    for (const [baseSet, change] of cases) {
+      const base = await pr(baseSet, change);
+      const { end, lines, runs } = await first(base);
+      expect(end.code).toBe(0);
+      expect(runs).toEqual(["all:head", "all:base"]);
+      expect(lines[0]).toContain(`Proved: \`${ALL}\``);
+      expect((await reported(base)).block.filter((line) => /changed tests/i.test(line))).toEqual([]);
+      await expectClean();
+    }
+    const base = await pr({ ...files(), "test/old.test.txt": "x\n" }, { "src/a.txt": "new\n", "test/old.test.txt": null });
+    const skipped = await first(base);
+    expect(skipped.lines).toEqual(["Skipped: the PR adds or changes no test file."]);
+    expect(skipped.runs).toEqual([]);
+    expect(await readResult()).not.toHaveProperty("changedTests");
+  });
+
+  it("decides the run of the changed tests from the settings and the files alone", () => {
+    const parsed = parseProofSettings(settings());
+    if (!("settings" in parsed)) throw new Error(parsed.problem);
+    const src: ChangedFile = { path: "src/a.ts", status: "M" };
+    const run = (tests: ChangedFile[], reverted: ChangedFile[] = [src]) => changedTestsRun(parsed.settings, { tests, reverted });
+    const suites = (count: number): ChangedFile[] => Array.from({ length: count }, (_, i) => ({ path: `test/${i}.test.ts`, status: "A" }));
+    expect(run([{ path: "test/b.test.ts", status: "M" }, { path: "test/d.test.ts", status: "D" }, { path: "test/a.test.ts", status: "A" }])).toEqual({
+      command: ["node", "cmd.mjs", "own"],
+      files: ["test/b.test.ts", "test/a.test.ts"],
+      argv: ["node", "cmd.mjs", "own", "test/b.test.ts", "test/a.test.ts"],
+    });
+    expect(run(suites(100))?.files).toHaveLength(100);
+    expect(run(suites(101))).toBeUndefined();
+    expect(run([...suites(100), { path: "test/d.test.ts", status: "D" }])?.files).toHaveLength(100);
+    expect(run([{ path: "-t.test.ts", status: "A" }])).toBeUndefined();
+    expect(run([...suites(1), { path: "-t.test.ts", status: "D" }])).toBeDefined();
+    for (const name of ["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"]) {
+      for (const path of [name, `web/app/${name}`]) {
+        for (const status of ["A", "M", "D"] as const) expect(run(suites(1), [src, { path, status }]), path).toBeUndefined();
+      }
+    }
+    expect(run(suites(1), [{ path: "src/my-package.json", status: "M" }])).toBeDefined();
+    expect(changedTestsRun({ version: 1, command: ["x"] }, { tests: suites(1), reverted: [src] })).toBeUndefined();
+  });
+
+  it("fails the head when a run there changes a tracked file, and names that run's command", async () => {
+    for (const [does, command, runs] of [
+      [{ "all:head": "edit" }, ALL, ["all:head"]],
+      [{ "own:head": "edit" }, OWN, ["all:head", "own:head"]],
+    ] as const) {
+      const base = await pr(files(), proving);
+      const failed = await first(base, { does });
+      expect(failed.end.code).toBe(1);
+      expect(failed.lines).toEqual([`Head failed: \`${command}\` changes tracked files (README.md)`]);
+      expect(failed.runs).toEqual(runs);
+      expect((await readResult()).outcome).toBe("head-failed");
+      await git(repo, "checkout", "-q", "--", "README.md");
+      expect((await reported(base)).status.description).toBe(`Head failed: \`${command}\` changes tracked files at the head`);
+      await expectClean();
+    }
+  });
+
+  it("refuses an ignored file that the changed tests leave where the revert writes, changing nothing", async () => {
+    const base = await pr({ ...files(), ".gitignore": "*.gen\n", "src/gone.gen": "tracked\n" }, { ...proving, "src/gone.gen": null });
+    await expect(first(base, { does: { "own:head": "litter" } })).rejects.toThrow("src/gone.gen is on disk but not tracked at HEAD, and the revert would overwrite or delete it, left by the head run; nothing was changed");
+    expect(await readFile(join(repo, "src/gone.gen"), "utf8")).toBe("made\n");
+    expect(await present(out())).toBe(false);
+    await expectClean();
+    await unlink(join(repo, "src/gone.gen"));
+  });
+
+  it("stops on a signal in each run after the first, with every file at the head and no journal", async () => {
+    const cases: [Options["does"] & object, string[]][] = [
+      [{ "own:head": "hang" }, ["all:head", "own:head"]],
+      [{ "own:base": "hang" }, ["all:head", "own:head", "own:base"]],
+      [{ "own:base": "pass", "all:base": "hang" }, ["all:head", "own:head", "own:base", "all:base"]],
+    ];
+    const base = await pr(files(), proving);
+    for (const [does, runs] of cases) {
+      const stopped = await first(base, { does, onHang: "signal" });
+      expect(stopped.end).toEqual({ code: 143 });
+      expect(stopped.runs).toEqual(runs);
+      expect(stopped.lines).toEqual(["Interrupted by SIGTERM; the worktree is restored."]);
+      expect(await present(out())).toBe(false);
+      await expectClean();
+    }
+  });
+
+  it("restores with --restore after klyro prove was killed in either run without the change", async () => {
+    const base = await pr(files(), proving);
+    for (const [does, at] of [[{ "own:base": "hang" }, 3], [{ "own:base": "pass", "all:base": "hang" }, 4]] as const) {
+      // A klyro prove that does not hear of its last run's end, under a pid that is gone, is as good as killed.
+      let count = 0;
+      let last: ChildProcess | undefined;
+      const unheard = new Map<string, (code: number | null, signal: NodeJS.Signals | null) => void>();
+      const deaf = ((program: string, args: string[], o: object) => {
+        const child = spawn(program, args, o);
+        if (++count < at) return child;
+        last = child;
+        return { pid: child.pid, stdout: child.stdout, stderr: child.stderr, on: (event: string, fn: () => void) => unheard.set(event, fn) };
+      }) as unknown as NonNullable<ProveDeps["spawn"]>;
+      let over = false;
+      const killed = first(base, { does, deps: { spawn: deaf, pid: 999_999 } }).finally(() => {
+        over = true;
+      });
+      // Until the journal names the last run's group: only the test's own time limit bounds this.
+      const journal = await journalPath();
+      const pgid = async () => (JSON.parse(await readFile(journal, "utf8").catch(() => "{}")) as { pgid?: number }).pgid;
+      while (!over && (last?.pid === undefined || (await pgid()) !== last.pid)) await new Promise((resolve) => setImmediate(resolve));
+      expect(over).toBe(false);
+      expect(JSON.parse(await readFile(journal, "utf8"))).toMatchObject({ pid: 999_999, pgid: last?.pid });
+      const ended = new Promise((resolve) => last?.once("exit", (_code, signal) => resolve(signal)));
+      expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("old\n");
+      const h = harness();
+      expect((await prove({ dir: repo, restore: true }, h.deps)).code).toBe(0);
+      expect(h.lines.join("\n")).toContain("Restored 1 file");
+      expect(await ended).toBe("SIGKILL");
+      await expectClean();
+      // Let the run that stood in for the killed one hear of it, so nothing of it outlives the test.
+      unheard.get("exit")?.(null, "SIGKILL");
+      unheard.get("close")?.(null, "SIGKILL");
+      await killed;
+      await expectClean();
+    }
+  });
+});
+
 describe("the proof's shared rules", () => {
   const repoGit = (args: readonly string[]) => runProcess("git", ["-C", repo, ...args], { env: gitEnv });
   const planOf = async (base: string) => proofPlan(repoGit, (await git(repo, "merge-base", base, "HEAD")).trim(), "HEAD");
@@ -578,6 +919,95 @@ describe("the proof's shared rules", () => {
       outcomeOfRuns({ head: slow, reverted: bad }),
       outcomeOfRuns({ reverted: bad }),
     ]).toEqual(["head-failed", "head-failed", "head-failed", "proved", "proved", "not-proved", undefined, undefined, undefined, undefined]);
+  });
+
+  it("reads the outcome from runs with the changed tests first", () => {
+    const ok = { code: 0, timedOut: false, seconds: 1 };
+    const bad = { code: 1, timedOut: false, seconds: 1 };
+    const slow = { code: 143, timedOut: true, seconds: 600 };
+    const rows: [Parameters<typeof outcomeOfRuns>[0], ReturnType<typeof outcomeOfRuns>][] = [
+      [{ head: bad }, "head-failed"],
+      [{ head: slow }, "head-failed"],
+      [{ head: ok }, "head-failed"],
+      [{ head: ok, filesAtHead: ok }, "head-failed"],
+      [{ head: ok, filesAtHead: bad }, "head-failed"],
+      [{ head: ok, filesAtHead: ok, filesReverted: bad }, "proved"],
+      [{ head: ok, filesAtHead: ok, filesReverted: slow }, "proved"],
+      [{ head: ok, filesAtHead: ok, filesReverted: ok, reverted: bad }, "proved"],
+      [{ head: ok, filesAtHead: ok, filesReverted: ok, reverted: slow }, "proved"],
+      [{ head: ok, filesAtHead: ok, filesReverted: ok, reverted: ok }, "not-proved"],
+      [{ head: ok, reverted: bad }, "proved"],
+      [{ head: ok, reverted: slow }, "proved"],
+      [{ head: ok, filesAtHead: bad, reverted: bad }, "proved"],
+      [{ head: ok, filesAtHead: bad, reverted: slow }, "proved"],
+      [{ head: ok, reverted: ok }, "not-proved"],
+      [{ head: ok, filesAtHead: bad, reverted: ok }, "not-proved"],
+      // No run of klyro prove ends with these.
+      [{ head: ok, filesReverted: bad }, undefined],
+      [{ head: ok, filesReverted: ok, reverted: bad }, undefined],
+      [{ head: ok, filesAtHead: bad, filesReverted: bad }, undefined],
+      [{ head: ok, filesAtHead: ok, filesReverted: bad, reverted: bad }, undefined],
+      [{ head: ok, filesAtHead: ok, filesReverted: ok }, undefined],
+      [{ head: ok, filesAtHead: ok, reverted: bad }, undefined],
+      [{ head: ok, filesAtHead: slow }, undefined],
+      [{ head: ok, filesAtHead: slow, reverted: bad }, undefined],
+      [{ head: ok, filesAtHead: { ...slow, code: 0 }, filesReverted: bad }, undefined],
+      [{ head: bad, filesAtHead: ok }, undefined],
+      [{ head: slow, filesReverted: bad }, undefined],
+      [{ filesAtHead: ok, filesReverted: bad }, undefined],
+    ];
+    for (const [runs, outcome] of rows) expect(outcomeOfRuns(runs), JSON.stringify(runs)).toBe(outcome);
+  });
+
+  it("refuses a result whose runs of the changed tests are not what git's files and the settings give", () => {
+    const ok = { code: 0, timedOut: false, seconds: 1 };
+    const bad = { code: 1, timedOut: false, seconds: 1 };
+    const changedTests = ["vitest", "run"];
+    const plan = (reverted: string[], own: string[] | undefined = changedTests): ProofPlan => ({
+      kind: "run",
+      settings: { version: 1, command: ["./zuke", "test"], ...(own.length > 0 ? { changedTests: own } : {}) },
+      classes: { tests: [{ path: "test/a.test.ts", status: "M" }], reverted: reverted.map((path) => ({ path, status: "M" })) },
+    });
+    const result = (over: Partial<ProofResult>, reverted = ["src/a.ts"]): ProofResult => ({
+      version: 1, head: "a".repeat(40), mergeBase: "c".repeat(40), base: "origin/main", command: ["./zuke", "test"], tests: ["test/a.test.ts"], reverted, outcome: "proved", changedTests, runs: { head: ok, filesAtHead: ok, filesReverted: bad }, ...over,
+    });
+    expect(proofRefusal(result({}), plan(["src/a.ts"]))).toBeUndefined();
+    expect(proofRefusal(result({ outcome: "head-failed", runs: { head: ok } }), plan(["src/a.ts"]))).toBeUndefined();
+
+    const { changedTests: _none, ...without } = result({});
+    const other = "the result's changedTests is not the one in .klyro/proof.json at the merge base";
+    for (const wrong of [without, result({ changedTests: ["vitest"] }), result({ changedTests: ["vitest", "list"] })]) expect(proofRefusal(wrong, plan(["src/a.ts"]))).toContain(other);
+    expect(proofRefusal(result({}), plan(["src/a.ts"], []))).toContain(other);
+
+    const locked = ["package.json", "src/a.ts"];
+    expect(proofRefusal(result({}, locked), plan(locked))).toContain("the result has a run of the changed tests by themselves");
+    expect(proofRefusal(result({ runs: { head: ok, reverted: bad } }, locked), plan(locked))).toBeUndefined();
+    expect(proofRefusal(result({ runs: { head: ok, reverted: bad } }), plan(["src/a.ts"]))).toContain("the result has no run of the changed tests by themselves");
+    expect(proofRefusal(result({ outcome: "not-proved" }), plan(["src/a.ts"]))).toContain("the outcome not-proved does not follow from its runs");
+  });
+
+  it("refuses a changedTests that is empty, has an empty word or is too long", () => {
+    const parse = (changedTests: unknown) => parseProofSettings(JSON.stringify({ version: 1, command: ["x"], changedTests }));
+    for (const wrong of [[], ["vitest", ""], Array.from({ length: 21 }, () => "x"), "vitest"]) expect(parse(wrong), JSON.stringify(wrong)).toEqual({ problem: expect.stringContaining("changedTests") });
+    expect(parse(Array.from({ length: 20 }, () => "x"))).toHaveProperty("settings");
+  });
+
+  it("defuses backticks and Klyro's markers in changedTests and the paths", () => {
+    const ok = { code: 0, timedOut: false, seconds: 1 };
+    const changedTests = ["x`<!`-- klyro:brief --`>", "@owner"];
+    const path = "test/@`owner<!`--x.test.ts";
+    const plan: ProofPlan = { kind: "run", settings: { version: 1, command: ["y"], changedTests }, classes: { tests: [{ path, status: "A" }], reverted: [{ path: "src/a.ts", status: "M" }] } };
+    const result: ProofResult = { version: 1, head: "a".repeat(40), mergeBase: "c".repeat(40), base: "origin/main", command: ["y"], changedTests, tests: [path], reverted: ["src/a.ts"], outcome: "proved", runs: { head: ok, filesAtHead: ok, filesReverted: { ...ok, code: 1 } } };
+    const block = renderProofBlock(result, plan, result.head);
+    const settled = settleProof(result, plan).description;
+    for (const text of [block, settled]) {
+      expect(text).not.toContain("<!--");
+      expect(text).not.toContain("@owner");
+      expect(text).toContain("@\u200bowner");
+    }
+    // Only Klyro's own backticks are left: a pair in the verdict and one in each command's line.
+    expect(settled.split("`")).toHaveLength(3);
+    expect(block.split("`")).toHaveLength(7);
   });
 
   it("parses a result file klyro prove wrote, and refuses one with a problem", async () => {
@@ -783,18 +1213,22 @@ describe("Klyro's own proof settings", () => {
     expect(JSON.parse(text)).toEqual({
       version: 1,
       command: ["./zuke", "proof"],
+      // Vitest must pass where it finds no test in the files: a run that fails for that would count as proof.
+      changedTests: ["./node_modules/.bin/vitest", "run", "--bail=1", "--passWithNoTests"],
       timeoutMinutes: 20,
-      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
+      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|runtime-sign-in-socket.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
     });
   });
 
   it("names the proof target and its list in build.ts and AGENTS.md", async () => {
     const build = await readFile(join(REPO, "build.ts"), "utf8");
     expect(build).toMatch(/^ {2}proof = target\(\)$/m);
-    const agents = await readFile(join(REPO, "AGENTS.md"), "utf8");
-    const row = agents.split("\n").find((line) => line.startsWith("| `.klyro/proof.json` |"));
-    expect(row).toContain("`./zuke proof`");
-    expect(row).toContain("`test/local-port-suites.json`");
+    const agents = unwrap(await readFile(join(REPO, "AGENTS.md"), "utf8"));
+    const item = agents.split("\n").find((line) => line.startsWith("- `.klyro/proof.json`: "));
+    expect(item).toContain("`./zuke proof`");
+    expect(item).toContain("`test/local-port-suites.json`");
+    expect(item).toContain("`changedTests`");
+    expect(item).toContain("`--bail=1`");
   });
 
   it("calls a file a test exactly when isTestPath does and it is not a listed suite", async () => {
@@ -844,12 +1278,12 @@ describe("Klyro's own proof settings", () => {
     }
   });
 
-  it("excludes the listed suites in the proof target", async () => {
+  it("excludes the listed suites in the proof target, and stops at the first failure", async () => {
     const build = await readFile(join(REPO, "build.ts"), "utf8");
     expect(build).toContain("test/local-port-suites.json");
     expect(build).toContain('"--exclude"');
     expect(build).toContain("suites.proofExcludeArgs(await suites.readLocalPortSuites())");
-    expect(build).toContain("s.args(...excludes)");
+    expect(build).toContain('s.args(...excludes, "--bail=1")');
   });
 
   it("passes vitest one --exclude per listed suite, and nothing else", () => {

@@ -13,6 +13,8 @@ import type { LinearKeyView } from "../../src/web/shared-linear-key.ts";
 import type { AwayView, CommandResult } from "../../src/web/shared-actions.ts";
 import type {
   DecisionsResponse,
+  DraftAnswer,
+  DraftChecksAnswer,
   NowView,
   OAuthRequestView,
   RolesView,
@@ -212,6 +214,13 @@ export const now = {
     { name: "Clerk", status: "warn", detail: LONG_TITLE },
   ],
   jobs: { runnerMinutes: 15, clerkMinutes: 10 },
+  triage: {
+    pulls: [
+      { ref: "klyro-sh/klyro#231", url: "https://github.com/klyro-sh/klyro/pull/231", title: "fix(clerk): read the last page of a long review", standing: "ready", needsYou: true },
+      { ref: "klyro-sh/klyro#232", url: "https://github.com/klyro-sh/klyro/pull/232", title: LONG_TITLE, standing: "checks-failed" },
+      { ref: "klyro-sh/klyro#233", url: "https://github.com/klyro-sh/klyro/pull/233" },
+    ],
+  },
 } satisfies NowView;
 
 /** A track of the Board's own fixtures that could not be read, with no earlier copy. */
@@ -220,6 +229,11 @@ const UNREAD_TRACK = "klyro-sh/klyro#148";
 const EMPTY_TRACK = "klyro-sh/klyro#149";
 const SMALL_TRACK = "klyro-sh/klyro#150";
 const short = (n: number, title: string, extra: Partial<TicketCard> = {}): TicketCard => ({ ...card(`klyro-sh/klyro#${n}`, title, `https://github.com/klyro-sh/klyro/issues/${n}`), ...extra });
+/** The card with a pull request Klyro knows, in place of the entry that says there is none. */
+const withPull = (ticket: TicketCard, ref: string): TicketCard => ({
+  ...ticket,
+  related: [...(ticket.related ?? []).filter((r) => r.kind !== "change"), { kind: "change", label: ref, href: `https://github.com/${ref.replace("#", "/pull/")}` }],
+});
 const noColumns = { new: [], ready: [], working: [], review: [], held: [], done: [] };
 
 /** The Board's own answer (`/board` in check.ts): a stage with more than five cards, blocked and held tickets, a track GitHub's limit held back, one that could not be read, an empty one and a small one. */
@@ -238,13 +252,15 @@ const boardNow = {
         new: [short(201, "Write down what the scorecard counts"), short(211, "Wait for the settings page", { blockers: { open: [LONG_REF], unread: 0 } })],
         ready: [card(LONG_REF, LONG_TITLE, LONG_URL), short(202, "Name every job on the Health page"), short(212, "Start after the release", { blocked: true, blockers: { open: [REF], unread: 0 } }), prioritized],
         working: [
-          ...column(203),
+          // The longest line of numbers: the issue and its pull request each in a repository to name.
+          withPull(card(LONG_REF, LONG_TITLE, LONG_URL), "klyro-sh/klyro#978"),
+          short(203, "Add a short ticket"),
           short(213, "Keep the terminal at 80 columns", { activity: { state: "stalled", since: EARLIER } }),
           ...[214, 215, 216, 217, 218].map((n) => short(n, `Move part ${n - 213} of the settings`)),
         ],
         // board-open opens the held one: an entry asks for its merge, and it has no pull request.
-        review: [short(204, "Check a merge twice")],
-        held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine")],
+        review: [withPull(short(204, "Check a merge twice"), "klyro-sh/klyro#979")],
+        held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine"), withPull(short(220, "Merge after the settings page", { readyPull: true }), "klyro-sh/klyro#980"), short(221, "Hold until the release is out", { blockers: { open: [REF, LONG_REF], unread: 1 } })],
         done: Array.from({ length: 41 }, (_, i) => short(100 + i, `Shipped ticket ${i + 1}`)),
       },
     },
@@ -1095,6 +1111,66 @@ export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/now": boardNow,
   // Every track's events were read, so each says when it last merged.
   "/api/shipped": { ...shipped, unread: [] } satisfies ShippedView,
+};
+
+/** The draft whose approval `/studio-approve` in check.ts opens. */
+export const DRAFT_ID = "dr-0a1b2c3d";
+const DRAFT_HASH = "4f1c9a07e2b85d63".repeat(4);
+const draftTicket = (id: string, repository: string, title: string) => ({
+  id,
+  repository,
+  title,
+  problem: "There is no place for a person's quiet hours.",
+  outcome: "Each person has a start and an end time, in their own time zone.",
+  acceptance: ["Saving 22:00 to 07:00 and reading it back gives the same hours.", "An end before the start\n  counts as the next day."],
+  outOfScope: [],
+  covers: ["quiet"],
+  dependsOn: id === "store" ? [] : ["store"],
+});
+/** A field with the longest text a ticket's takes and no space, and one of many lines: neither may be cut, folded or put in a scroll area. */
+const draft = {
+  id: DRAFT_ID,
+  state: "in-review",
+  stateAt: AT,
+  revision: {
+    number: 9,
+    hash: DRAFT_HASH,
+    at: EARLIER,
+    author: { kind: "session", session: `klyro-author-${TOKEN}` },
+    summary: LONG_TITLE,
+    content: {
+      title: "Quiet hours for notifications",
+      objective: "A person sets the hours in which their phone stays quiet. What came in meanwhile is there in the morning, and nothing is lost.",
+      background: Array.from({ length: 80 }, (_, i) => `Line ${i + 1}${" ".repeat(i)}of the background.`).join("\n"),
+      approach: "",
+      requirements: [{ id: "quiet", text: "Nothing sounds in the quiet hours.\u202e\u200b" }],
+      nonGoals: ["The weekly digest.", "Quiet hours for a whole team."],
+      assumptions: [],
+      repositories: ["example/server", LONG_REPO],
+      references: ["example/brand-kit"],
+      decisions: [{ decision: "Store the hours on the server.", reason: "A phone can be off.", alternatives: [{ option: "Store them on the phone.", whyNot: "Two phones would differ." }] }],
+      risks: [{ risk: "A time zone changes in the night.", mitigation: "" }],
+      openQuestions: [{ question: "May an urgent alert still sound?", blocking: false }],
+      evidence: [{ repository: "example/server", commit: "0123456789".repeat(4), path: `src/${TOKEN}/${TOKEN}.ts`, line: 12, note: "Sends at once." }],
+      tickets: [draftTicket("store", "example/server", "Store quiet hours per person"), { ...draftTicket("app", LONG_REPO, LONG_TITLE), problem: "w".repeat(8_000) }],
+    },
+  },
+  approval: { revision: 7, hash: "7".repeat(64), at: EARLIER, counts: false, why: "revision 9 is newer than the approved revision 7", changes: ["objective", "- Phones stay quiet.", "+ A person sets the hours."] },
+} satisfies DraftAnswer;
+const draftChecks = {
+  draft: DRAFT_ID,
+  number: 9,
+  hash: DRAFT_HASH,
+  errors: [{ rule: "required", where: "tickets[1].outcome (app)", message: "say what is true when the ticket is done" }],
+  warnings: [{ rule: "acceptance", where: "tickets[0].acceptance (store)", message: "one acceptance check cannot be tested" }],
+  notRun: [{ rule: "secrets", where: "draft", message: "gitleaks is not installed; install it, then check again" }],
+} satisfies DraftChecksAnswer;
+
+/** The shared answers with a draft in review, for the page that approves it. */
+export const STUDIO_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  [`/api/drafts/${DRAFT_ID}`]: draft,
+  [`/api/drafts/${DRAFT_ID}/checks`]: draftChecks,
 };
 
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */

@@ -436,6 +436,19 @@ export async function writeCbom(path: string): Promise<void> {
   await FileTasks.writeText(path, `${JSON.stringify(bom, null, 2)}\n`);
 }
 
+/** The `reflow` target's body: rewrites each file of SENTENCE_PER_LINE under `root` that is not in its form, and prints its name. */
+export async function reflowDocuments(root: string): Promise<void> {
+  const { SENTENCE_PER_LINE, reflow } = (await import("./src/markdown-lines" + ".ts")) as typeof import("./src/markdown-lines.js");
+  for (const file of SENTENCE_PER_LINE) {
+    const path = join(root, file);
+    const text = await readFile(path, "utf8");
+    const lines = reflow(text);
+    if (lines === text) continue;
+    await writeFile(path, lines);
+    console.log(`Rewrote ${file}`);
+  }
+}
+
 /** What other targets write under dist/, which is no part of an install. */
 const NOT_IN_MANIFEST = new Set(["release", "webshots", "cbom.cdx.json"]);
 
@@ -647,14 +660,11 @@ gh release create "$GITHUB_REF_NAME" \\
   --title "Klyro $GITHUB_REF_NAME" \\
   --notes "How to check this release: https://github.com/klyro-sh/klyro/blob/main/docs/releasing.md#check-a-release"`;
 
-/** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. */
+/** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. The clerk looks for it (src/pipeline/main-failure.ts holds the same text). */
 export const MAIN_FAILURE_TITLE = "CI failed on main";
 
-/** The login gh reports for an issue the workflow's own token opened. */
-const ACTIONS_AUTHOR = "app/github-actions";
-
-/** The track a failed main's issue goes to, so its manager briefs it and a worker fixes it: klyro-sh/klyro#689. */
-const MAIN_FAILURE_TRACK = 689;
+/** The login gh reports for an issue the workflow's own token opened; src/github/workflow-bot.ts holds the same text. */
+export const ACTIONS_AUTHOR = "app/github-actions";
 
 /** The macOS job's name, a required check on main; src/pipeline/macos-rerun.ts matches the same name. */
 const MACOS_CHECK = "Full check (macos-latest)";
@@ -664,53 +674,17 @@ const runJobsSchema = z.object({
   jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
 });
 
-/** The field of GitHub's "get an issue" the report reads: the id "add sub-issue" takes, which is not the issue's number. */
-const issueIdSchema = z.object({ id: z.number().int().positive() });
-
 /** What the issue says about a job, by its conclusion. */
 const FAILURE_WORDS: Record<string, string> = { failure: "failed", timed_out: "timed out" };
-
-/** The number of the issue `gh issue create` made, from the address it prints; undefined unless that is an issue of `repo`. */
-function createdIssueNumber(repo: string, stdout: string): string | undefined {
-  const address = `https://github.com/${repo}/issues/`;
-  const numbers = stdout
-    .split(/\s+/)
-    .filter((word) => word.startsWith(address))
-    .map((word) => word.slice(address.length));
-  return numbers.find((number) => /^[1-9]\d*$/.test(number));
-}
-
-/**
- * Adds the issue just filed to the track. GitHub can refuse (a parent takes at
- * most 100 sub-issues), and the issue matters more than its track, so any
- * failure only warns. The warning is a command to the Actions runner, so it
- * holds nothing from gh's error or output but the issue's number, and a fixed
- * text for the step that failed.
- */
-async function addToFailureTrack(repo: string, created: string): Promise<void> {
-  const number = createdIssueNumber(repo, created);
-  const track = `klyro-sh/klyro#${MAIN_FAILURE_TRACK}`;
-  if (number === undefined) {
-    console.log(`::warning::The issue was filed but not added to ${track}: its number could not be read. Add it to a track by hand.`);
-    return;
-  }
-  let failed = "its id could not be read";
-  try {
-    const read = await GhTasks.api(`repos/${repo}/issues/${number}`);
-    const { id } = issueIdSchema.parse(JSON.parse(read.stdout));
-    failed = "the call that adds it failed, which happens when the track is full";
-    await GhTasks.api(`repos/${repo}/issues/${MAIN_FAILURE_TRACK}/sub_issues`, (s) => s.method("POST").field("sub_issue_id", String(id)));
-  } catch {
-    console.log(`::warning::Issue #${number} was filed but could not be added to ${track}: ${failed}. Add it to a track by hand.`);
-  }
-}
 
 /**
  * The `reportMainFailure` target's body: reads the jobs of the CI run it is
  * part of and files one issue for those that failed, or comments on the one
- * still open. A job cancelled after it got a runner most likely timed out, so it
- * counts as failed. One cancelled without a runner tested nothing and does not count:
- * GitHub is short of macOS runners, and no change to Klyro fixes that.
+ * still open. It names no track: the owner's clerk gives the issue to a triage
+ * session (src/pipeline/main-failure.ts). A job cancelled after it got a runner
+ * most likely timed out, so it counts as failed. One cancelled without a runner
+ * tested nothing and does not count: GitHub is short of macOS runners, and no
+ * change to Klyro fixes that.
  * Exported so test/main-failure.test.ts can run it.
  */
 export async function reportMainFailure(env: (name: string) => string | undefined = (name) => EnvTasks.get(name)): Promise<void> {
@@ -753,15 +727,13 @@ export async function reportMainFailure(env: (name: string) => string | undefine
     () => ["klyro:urgent"],
     () => [],
   );
-  // Not with --parent: gh creates the issue first, and a refused parent then fails the call without its address, so a retry would file it twice.
-  const created = await GhTasks.issueCreate((s) =>
+  await GhTasks.issueCreate((s) =>
     s
       .repo(repo)
       .title(`${MAIN_FAILURE_TITLE}: ${failed.map((job) => job.name).join(", ")}`)
       .label("klyro:new", ...urgent)
       .body(body),
   );
-  await addToFailureTrack(repo, created.stdout);
 }
 
 /**
@@ -780,7 +752,7 @@ class KlyroBuild extends Build {
    * runs today; Ubuntu keeps it honest for the Linux adapter to come. macOS
    * runs on main only, after Ubuntu passes: GitHub is short of macOS runners,
    * and a PR waited hours for one. When a job fails on main, reportFailure
-   * files an issue on Klyro's own track. On main each
+   * files an issue, which the clerk gives to the triage. On main each
    * commit gets its own concurrency group, so merges never cancel each other's
    * run; a PR branch keeps one group, and a new push cancels its older run.
    */
@@ -865,6 +837,27 @@ class KlyroBuild extends Build {
           ],
         },
         {
+          // Makes the proof of a pull request (`klyro prove`) at its head commit
+          // and keeps the result file as the `klyro-proof` artifact. It sets no
+          // status, and any outcome is a success: only a missing result fails it.
+          // It runs the pull request's code, so it holds no secret.
+          id: "proof",
+          name: "Proof (tests depend on the change)",
+          runsOn: "ubuntu-latest",
+          if: "github.event_name == 'pull_request'",
+          timeoutMinutes: 50,
+          permissions: { contents: "read" },
+          steps: [
+            { name: "Prove the change", run: "./zuke proveInCi" },
+            {
+              name: "Upload the result",
+              uses: UPLOAD_ARTIFACT,
+              // The name is CI_PROOF_FILE in src/quality/ci-proof.ts.
+              with: { name: "klyro-proof", path: "${{ runner.temp }}/klyro-proof.json", "if-no-files-found": "error", "retention-days": "7", overwrite: "true" },
+            },
+          ],
+        },
+        {
           // Files an issue when a job of this run failed on main, or comments on
           // the open one. Not for a run someone cancelled: cancelled() is about the
           // whole run. A cancelled job counts here because a timeout reads as one.
@@ -874,11 +867,13 @@ class KlyroBuild extends Build {
           // still reported. On its own the lost job starts no report: `needs` gives
           // it neither `failure` nor `cancelled` (run 51140057795, attempt 1,
           // skipped this job under always()). Should GitHub change that, the target
-          // drops the job. The clerk re-runs it (src/pipeline/macos-rerun.ts). Klyro's own repository only: a fork has no such track.
+          // drops the job. The clerk re-runs it (src/pipeline/macos-rerun.ts). Klyro's own repository only: nobody watches a fork's main.
           id: "reportFailure",
           name: "Report a failed main",
           runsOn: "ubuntu-latest",
-          needs: ["check", "checkMacos", "workflowLint", "web", "sandboxLinux"],
+          // Every other job, so that a new one is never forgotten: test/workflows.test.ts compares the lists.
+          // `proof` is always skipped on main, so it never causes a report.
+          needs: ["check", "checkMacos", "workflowLint", "web", "sandboxLinux", "proof"],
           if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
           timeoutMinutes: 10,
           permissions: { actions: "read", contents: "read", issues: "write" },
@@ -1105,7 +1100,8 @@ class KlyroBuild extends Build {
    * The test command `klyro prove` runs on Klyro's own PRs (.klyro/proof.json).
    * The suites in test/local-port-suites.json start a real HTTP server, and a
    * worker's sandbox refuses to bind a local port, so the proof leaves them
-   * out. `test` and CI's Full check still run every suite.
+   * out. `test` and CI's Full check still run every suite. It stops at the
+   * first failure: a proof needs only one, and a head that passes has run them all.
    */
   proof = target()
     .description("Run the tests klyro prove runs: every suite but those in test/local-port-suites.json, which bind a local port")
@@ -1114,7 +1110,7 @@ class KlyroBuild extends Build {
       // Node runs build.ts with type stripping, which needs the .ts suffix; tsc reads the types through the .js path.
       const suites = (await import("./test/local-port-suites" + ".ts")) as typeof import("./test/local-port-suites.js");
       const excludes = suites.proofExcludeArgs(await suites.readLocalPortSuites());
-      await VitestTasks.run((s) => s.args(...excludes));
+      await VitestTasks.run((s) => s.args(...excludes, "--bail=1"));
     });
 
   compile = target()
@@ -1126,6 +1122,16 @@ class KlyroBuild extends Build {
       // `klyro update` and `klyro doctor` read the stamp to tell a stale build.
       const git = await gitInfo();
       await FileTasks.writeText("dist/build.json", `${JSON.stringify({ commit: git.commit, dirty: git.dirty })}\n`);
+    });
+
+  /** Loads the compiled module, as releaseCheck does: Node cannot load a source file whose imports end in .js. */
+  proveInCi = target()
+    .description("CI only: run klyro prove on the head of the run's pull request and leave the result file under RUNNER_TEMP")
+    .dependsOn(this.compile)
+    .executes(async () => {
+      const { proveInCi } = (await import("./dist/quality/ci-proof" + ".js")) as typeof import("./src/quality/ci-proof.js");
+      const { runProcess } = (await import("./dist/exec" + ".js")) as typeof import("./src/exec.js");
+      await proveInCi({ root: process.cwd(), run: runProcess, env: process.env, out: (line) => console.log(line) });
     });
 
   ui = target()
@@ -1432,6 +1438,15 @@ class KlyroBuild extends Build {
     .description("Write dist/cbom.cdx.json, the cryptographic bill of materials, from src/crypto/inventory.ts")
     .executes(() => writeCbom("dist/cbom.cdx.json"));
 
+  /**
+   * One sentence per line in the documents of src/markdown-lines.ts, which
+   * loads with Node's type stripping, as the cbom target's files do. No other
+   * target depends on this one: test/markdown-lines.test.ts only checks them.
+   */
+  reflow = target()
+    .description("Rewrite the documents of SENTENCE_PER_LINE (src/markdown-lines.ts) with one sentence per line, and print which changed")
+    .executes(() => reflowDocuments("."));
+
   /** Checks the pushed tag a release is built from. It loads the compiled module: Node cannot load src/release.ts, whose imports end in .js. */
   releaseCheck = target()
     .description("Fail unless GITHUB_REF_NAME names a signed release tag on main whose commit is checked out")
@@ -1439,7 +1454,9 @@ class KlyroBuild extends Build {
     .executes(async () => {
       const { checkReleaseTag } = (await import("./dist/release" + ".js")) as typeof import("./src/release.js");
       const { runProcess } = (await import("./dist/exec" + ".js")) as typeof import("./src/exec.js");
-      await releaseCheck((name) => EnvTasks.get(name), (tag) => checkReleaseTag({ root: process.cwd(), run: runProcess, env: process.env }, tag));
+      const { resolvePaths } = (await import("./dist/paths" + ".js")) as typeof import("./src/paths.js");
+      const { stateDir } = resolvePaths();
+      await releaseCheck((name) => EnvTasks.get(name), (tag) => checkReleaseTag({ root: process.cwd(), run: runProcess, stateDir, env: process.env }, tag));
     });
 
   /** The files a release carries. Run it twice on one clean commit to compare two builds. */

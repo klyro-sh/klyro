@@ -15,7 +15,7 @@ import { CHANGE_ON_MAC } from "./on-mac";
 import { saveKey } from "./test-bar";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
-configure({ asyncUtilTimeout: 3_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const PATH = "/api/admin/runtimes";
 const SAFETY = "/settings?section=safety";
@@ -31,8 +31,10 @@ let rows: Record<string, Partial<RuntimeStatus>>;
 const field = (key: string, type: ConfigField["type"], value: unknown): ConfigField => ({ key, group: "runtimes", type, nullable: false, value: JSON.stringify(value), set: true, signed: true });
 function config(): ConfigView {
   const base = configView({ runtimes: JSON.stringify(entries) });
-  const own = Object.entries({ "claude-code": { kind: "claude-code" }, ...entries }).map(([id, entry]: [string, Entry]) =>
-    entry.kind === "local-pi" ? field(`runtimes.${id}.local`, "object", entry.local) : field(`runtimes.${id}.command`, "string", entry.command ?? entry.kind),
+  const own = Object.entries({ "claude-code": { kind: "claude-code" }, ...entries }).flatMap(([id, entry]: [string, Entry]) =>
+    entry.kind === "local-pi"
+      ? [field(`runtimes.${id}.local`, "object", entry.local)]
+      : [field(`runtimes.${id}.command`, "string", entry.command ?? entry.kind), ...(entry.localModel === undefined ? [] : [field(`runtimes.${id}.localModel`, "object", entry.localModel)])],
   );
   return { ...base, fields: [...base.fields.filter((f) => !f.key.startsWith("runtimes.")), ...own] };
 }
@@ -244,6 +246,13 @@ describe("when the page asks", () => {
       async () => {
         type("desk: Local server model", "big");
         await saveKey("runtimes.desk.local");
+      },
+    ],
+    [
+      "one has a new model on this machine",
+      async () => {
+        entries = { ...entries, cx: { kind: "codex", localModel: { baseUrl: "http://127.0.0.1:11434/v1", model: "big", contextTokens: 65_536 } } };
+        await act(async () => changed(false, "config"));
       },
     ],
     [

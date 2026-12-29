@@ -80,12 +80,33 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postOAuthAnswer: [{ body: { query: `response_type=code&client_id=client-1&state=${M}&scope=${M}&redirect_uri=${M}`, approve: true, assertion: ASSERTION }, subject: "client-1" }],
   postRunner: [{ body: { peek: false }, subject: undefined }],
   postClerk: [{ body: { dryRun: false }, subject: undefined }],
+  postPushPhone: [
+    { body: { platform: "android", token: M }, subject: undefined },
+    { body: { platform: "ios", token: "ab".repeat(32), environment: "sandbox" }, subject: undefined },
+  ],
+  postPushPhoneRemove: [{ body: {}, subject: undefined }],
   postAway: [{ body: { on: true, assertion: ASSERTION }, subject: undefined }],
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postDraftApprove: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, at: M, assertion: ASSERTION }, subject: "dr-0a1b2c3d revision 2" }],
   postDraftReturn: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, reason: M }, subject: "dr-0a1b2c3d revision 2" }],
+  postEnvironmentSign: [
+    { body: { content: { kind: "secret", environment: "prod", secret: "openai", hosts: [M], wildcard: false, header: M, prefix: M, variable: M, at: M }, assertion: ASSERTION }, subject: "secret prod openai" },
+    { body: { content: { kind: "command", environment: "prod", command: "report", program: M, args: [M, { prefix: M, kind: M }], variables: [{ variable: M, secret: M }], at: M }, assertion: ASSERTION }, subject: "command prod report" },
+    { body: { content: { kind: "bind", target: "track", name: URL_OF(1), environment: "prod", at: M }, assertion: ASSERTION }, subject: "bind track o/r#1 prod" },
+    { body: { content: { kind: "bind", target: "repo", name: "O/r", environment: "prod", at: M }, assertion: ASSERTION }, subject: "bind repo o/r prod" },
+    { body: { content: { kind: "unbind", target: "track", name: "o/r#1", environment: M, at: M }, assertion: ASSERTION }, subject: "unbind track o/r#1" },
+  ],
+  postEnvironmentChange: [
+    { body: { change: { kind: "create", environment: "prod" } }, subject: "create prod" },
+    { body: { change: { kind: "remove-secret", environment: "prod", secret: "openai" } }, subject: "remove-secret prod openai" },
+    { body: { change: { kind: "remove-command", environment: "prod", command: "report" } }, subject: "remove-command prod report" },
+    { body: { change: { kind: "remove-environment", environment: "prod" } }, subject: "remove-environment prod" },
+    { body: { change: { kind: "bind-none", track: URL_OF(1) } }, subject: "bind-none o/r#1" },
+    { body: { change: { kind: "unbind", target: "track", name: URL_OF(1) } }, subject: "unbind track o/r#1" },
+    { body: { change: { kind: "unbind", target: "repo", name: "O/r" } }, subject: "unbind repo o/r" },
+  ],
   postLinearKey: [
     { body: { action: "linear-key-set", value: M, assertion: ASSERTION }, subject: "linear-key-set" },
     { body: { action: "linear-key-remove", assertion: ASSERTION }, subject: "linear-key-remove" },
@@ -93,6 +114,10 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postLinearConnection: [
     { body: { action: { id: "linear-connect", mapping: LINEAR_MAPPING, seen: { tracker: "github", linear: null, stops: [M] } }, assertion: ASSERTION }, subject: "linear-connect" },
     { body: { action: { id: "linear-disconnect", seen: { tracker: "linear", linear: LINEAR_MAPPING, stops: [M] } }, assertion: ASSERTION }, subject: "linear-disconnect" },
+  ],
+  postRuntimeSignIn: [
+    { body: { runtime: "codex", sessions: false, assertion: ASSERTION }, subject: "codex" },
+    { body: { runtime: "codex", sessions: true, assertion: ASSERTION }, subject: "codex sessions" },
   ],
 };
 

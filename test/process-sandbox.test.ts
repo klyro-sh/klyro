@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { runSandboxed, sandboxHolds, type SandboxDeps, type SandboxedCall, type SandboxListener, type SandboxPolicy } from "../src/platform/process-sandbox.js";
+import { runSandboxed, runSandboxedWithServer, sandboxHolds, type SandboxDeps, type SandboxedCall, type SandboxedServer, type SandboxListener, type SandboxPolicy } from "../src/platform/process-sandbox.js";
 import { attempt, type Attempt, DONE, WRITTEN } from "../src/platform/sandbox-check.js";
-import { tempDir } from "./helpers.js";
+import { goneSoon, pidIn, tempDir } from "./helpers.js";
 
 type Spawn = NonNullable<SandboxDeps["spawn"]>;
 interface Started {
@@ -105,6 +105,9 @@ const BASE = `(version 1)
 (deny mach-lookup (xpc-service-name-prefix ""))
 (deny mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))
 (deny file-read* file-write* (subpath "/System/Volumes/Data"))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny process-info*)
+(allow process-info* (target same-sandbox))
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow file-read-metadata)
@@ -392,6 +395,143 @@ describe("the process group, with real processes and no sandbox", () => {
   });
 });
 
+describe("a program beside a server", () => {
+  const SERVER_FILE = join(import.meta.dirname, "../src/platform/sandbox-server.ts");
+  let policy: SandboxPolicy;
+  let server: SandboxedServer;
+  beforeEach(() => {
+    policy = { ...w.policy, execute: [w.at("tools/tool"), w.at("plain"), process.execPath] };
+    server = { program: w.at("plain"), args: ["serve"], readyLine: "it's ready" };
+  });
+
+  /** What is inside the sandbox: Klyro's Node, its program and the one JSON argument, checked and taken apart. */
+  async function inside(command: readonly string[], readyMs = 20_000) {
+    expect(command.slice(0, -1)).toEqual([await realpath(process.execPath), "--openssl-config=/dev/null", await realpath(SERVER_FILE)]);
+    expect(JSON.parse(command.at(-1)!)).toEqual({
+      server: { program: w.at("plain"), args: ["serve"] },
+      program: { program: w.at("tools/tool"), args: ["--flag", "value"] },
+      readyLine: "it's ready",
+      readyMs,
+    });
+  }
+
+  async function started(platform: "darwin" | "linux", more: Partial<SandboxPolicy> = {}, given = server): Promise<Started> {
+    const fake = scripted(() => ({ code: 3, stdout: "out" }));
+    expect(await runSandboxedWithServer({ ...policy, ...more }, w.call, given, { ...w.deps, ...fake, platform })).toMatchObject({ code: 3, stdout: "out" });
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0]!.args.join("\n")).not.toContain("hidden-value");
+    expect(fake.calls[0]!.options).toEqual({ cwd: w.call.cwd, env: w.call.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    return fake.calls[0]!;
+  }
+
+  it.each([["without a service", {}], ["with one", { service: { port: 4100, socket: "/missing" } }]])("starts Klyro's Node in the macOS sandbox %s, and lets nothing start that the caller did not name", async (_name, more) => {
+    const { program, args } = await started("darwin", more);
+    expect(program).toBe("/usr/bin/sandbox-exec");
+    await inside(args.slice(args.lastIndexOf("-D") + 2));
+    const paths = new Map(args.filter((arg) => /^P\d+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+    const rules = args[1]!.split("\n").filter((line) => line.includes("process-exec"));
+    const allowed = rules.map((line) => paths.get(/^\(allow process-exec \(literal \(param "(P\d+)"\)\)\)$/.exec(line)?.[1] ?? ""));
+    expect(allowed).toEqual([w.at("tools/tool"), w.at("plain"), await realpath(process.execPath)]);
+  });
+
+  it("starts it in the Linux sandbox, behind the service's program where there is one", async () => {
+    const node = await realpath(process.execPath);
+    const plain = (await started("linux", {}, { ...server, readyMs: 60_000 })).args;
+    await inside(plain.slice(plain.indexOf("--") + 1), 60_000);
+    const socket = await realSocket();
+    const { args } = await started("linux", { service: { port: 4100, socket } });
+    const command = args.slice(args.indexOf("--") + 1);
+    const inner = await realpath(join(import.meta.dirname, "../src/platform/sandbox-inner.ts"));
+    expect(command.slice(0, 5)).toEqual([node, "--openssl-config=/dev/null", inner, "4100", socket]);
+    await inside(command.slice(5));
+    // Beside the system's folders and the libraries of Node, only the policy's paths and Klyro's own files.
+    const own = [w.at("home/project"), w.at("tools/tool"), w.at("plain"), node, await realpath(SERVER_FILE)];
+    for (const [given, files] of [[plain, own], [args, [...own, inner, socket]]] as const) {
+      const mounts = withoutLibraries(given).slice(given.indexOf("/dev") + 1);
+      const triples = Array.from({ length: mounts.indexOf("--remount-ro") / 3 }, (_, index) => mounts.slice(index * 3, index * 3 + 3).join(" "));
+      const expected = [...files.map((path) => `--ro-bind ${path} ${path}`), `--bind ${w.at("home/project/out")} ${w.at("home/project/out")}`];
+      expect(triples.filter((one) => !one.startsWith("--ro-bind-try ")).sort()).toEqual(expected.sort());
+      expect(triples.filter((one) => one.startsWith("--ro-bind-try "))).toHaveLength((SYSTEM_MOUNTS.length + ETC_MOUNTS.length) / 3);
+    }
+  });
+
+  const withoutNode = () => ({ execute: [w.at("tools/tool"), w.at("plain")] });
+  it.each<[string, () => { policy?: Partial<SandboxPolicy>; call?: Partial<SandboxedCall>; server?: Partial<SandboxedServer> }, RegExp]>([
+    ["a policy that does not name Klyro's Node", () => ({ policy: withoutNode() }), /execute does not name Klyro's Node.*Add process\.execPath/],
+    ["a program that is Klyro's Node, which execute does not name", () => ({ policy: withoutNode(), call: { program: process.execPath } }), /program .* is not in execute/],
+    ["a server that is Klyro's Node, which execute does not name", () => ({ policy: withoutNode(), server: { program: process.execPath } }), /server program .* is not in execute/],
+    ["another program that is not in execute", () => ({ call: { program: w.at("bin/bwrap") } }), /program .* is not in execute/],
+    ["another server that is not in execute", () => ({ server: { program: w.at("bin/bwrap") } }), /server program .* is not in execute/],
+    ["a server that does not exist", () => ({ server: { program: w.at("missing") } }), /server program .* is not in execute/],
+    ["a relative server", () => ({ server: { program: "plain" } }), /server program .* is not in execute/],
+    ["an empty ready line", () => ({ server: { readyLine: "" } }), /readyLine/],
+    ["a ready line with a \\n", () => ({ server: { readyLine: "a\nb" } }), /readyLine/],
+    ["a ready line with a \\r", () => ({ server: { readyLine: "a\r" } }), /readyLine/],
+    ["a ready line of 1,025 characters", () => ({ server: { readyLine: "x".repeat(1_025) } }), /readyLine/],
+    ["a readyMs of 0", () => ({ server: { readyMs: 0 } }), /readyMs/],
+    ["a readyMs of 1.5", () => ({ server: { readyMs: 1.5 } }), /readyMs/],
+    ["a readyMs of 60,001", () => ({ server: { readyMs: 60_001 } }), /readyMs/],
+    ["a NUL in an argument of the program", () => ({ call: { args: ["a\0b"] } }), /holds a NUL/],
+    ["a NUL in an argument of the server", () => ({ server: { args: ["a\0b"] } }), /holds a NUL/],
+  ])("throws and starts nothing for %s", async (_name, change, message) => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const fake = scripted();
+      const { policy: less = {}, call = {}, server: other = {} } = change();
+      await expect(runSandboxedWithServer({ ...policy, ...less }, { ...w.call, ...call }, { ...server, ...other }, { ...w.deps, ...fake, platform })).rejects.toThrow(message);
+      expect(fake.calls).toEqual([]);
+    }
+  });
+
+  it("takes a ready line of 1,024 characters", async () => {
+    expect(JSON.parse((await started("darwin", {}, { ...server, readyLine: "x".repeat(1_024) })).args.at(-1)!)).toMatchObject({ readyLine: "x".repeat(1_024) });
+  });
+
+  /**
+   * Real processes without a sandbox, both of which ignore SIGTERM. The test acts once those that must run have noted
+   * their numbers. The wait for a closed output never gives up here, so a run that ends at all left nothing that holds it.
+   */
+  describe.each([["before the ready line", false], ["while the program runs", true]])("%s", (_name, ready) => {
+    const LIMIT = 7_000;
+    async function running(act: (atLimit: () => void) => void, signal?: AbortSignal) {
+      const sh = await realpath("/bin/sh");
+      const [serverPid, programPid] = [w.at("server-pid"), w.at("program-pid")];
+      const stays = (file: string, then: string) => ["-c", `trap '' TERM; echo $$ > "$1"; ${then} exec sleep 60`, "sh", file];
+      let atLimit = () => {};
+      const after = (ms: number, fn: () => void) => {
+        if (ms === LIMIT) atLimit = fn;
+        return () => undefined;
+      };
+      const call = { program: sh, args: stays(programPid, ""), cwd: w.at("home/project"), env: { PATH: "/usr/bin:/bin" }, timeoutMs: LIMIT, ...(signal === undefined ? {} : { signal }) };
+      const beside = { program: sh, args: stays(serverPid, ready ? "echo ready;" : ""), readyLine: "ready" };
+      const run = runSandboxedWithServer({ ...w.policy, execute: [sh, process.execPath] }, call, beside, { ...w.deps, spawn: bare, after, platform: "darwin" });
+      const pids = await vi.waitFor(() => (ready ? [serverPid, programPid] : [serverPid]).map(pidIn), { timeout: 10_000 });
+      act(atLimit);
+      const result = await run;
+      for (const pid of pids) await goneSoon(pid);
+      expect(existsSync(programPid)).toBe(ready);
+      return { result, sh };
+    }
+
+    it("ends both at the time limit", async () => {
+      const { result, sh } = await running((atLimit) => atLimit());
+      expect(result).toEqual({ code: 124, stdout: "", stderr: `${sh}: timed out after ${LIMIT} ms`, timedOut: true });
+    });
+
+    it("ends both on an abort", async () => {
+      const abort = new AbortController();
+      const { result, sh } = await running(() => abort.abort(), abort.signal);
+      expect(result).toEqual({ code: 1, stdout: "", stderr: `${sh}: stopped`, timedOut: false });
+    });
+  });
+
+  it("starts nothing when the abort came first", async () => {
+    const fake = scripted();
+    const run = await runSandboxedWithServer(policy, { ...w.call, signal: AbortSignal.abort() }, server, { ...w.deps, ...fake, platform: "darwin" });
+    expect(run).toEqual({ code: 1, stdout: "", stderr: `${w.call.program}: stopped before it started`, timedOut: false });
+    expect(fake.calls).toEqual([]);
+  });
+});
+
 describe("sandboxHolds, with a scripted sandbox", () => {
   const GOOD = { darwin: { denied: "EPERM", other: "EPERM", outside: "EPERM" }, linux: { denied: "ENOENT", other: "ECONNREFUSED", outside: "ENETUNREACH" } };
 
@@ -544,7 +684,7 @@ it("is imported by nothing else in src: no caller relies on it yet", () => {
   const src = join(import.meta.dirname, "../src");
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
   const parts = files.filter((name) => dirname(name) === "platform" && /\/(process-)?sandbox(-[a-z-]+)?\.ts$/.test(name));
-  expect(parts).toHaveLength(9);
+  expect(parts).toHaveLength(10);
   const others = files.filter((name) => !parts.includes(name));
-  expect(others.filter((name) => /["/]platform\/(process-sandbox|sandbox-[a-z-]+)\.js"|"\.\/(process-sandbox|sandbox-(inner|check|holds|run|policy|seatbelt|bubblewrap|own-programs))\.js"/.test(readFileSync(join(src, name), "utf8")))).toEqual([]);
+  expect(others.filter((name) => /["/]platform\/(process-sandbox|sandbox-[a-z-]+)\.js"|"\.\/(process-sandbox|sandbox-(inner|check|server|holds|run|policy|seatbelt|bubblewrap|own-programs))\.js"/.test(readFileSync(join(src, name), "utf8")))).toEqual([]);
 });

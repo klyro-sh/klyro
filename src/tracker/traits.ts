@@ -6,11 +6,13 @@ export interface TrackerTraits {
   readonly keepsLastStatus: boolean;
   /** Whether Klyro keeps the last good copy of each track, to show while the tracker's limit is used up. Without it, every read is fresh or fails. */
   readonly cachesTracks: boolean;
+  /** Whether a ticket belongs to a team of the tracker, beside its repository. */
+  readonly hasTeams: boolean;
 }
 
 const TRAITS: Readonly<Record<TrackerId, TrackerTraits>> = {
-  github: { keepsLastStatus: true, cachesTracks: true },
-  linear: { keepsLastStatus: false, cachesTracks: false },
+  github: { keepsLastStatus: true, cachesTracks: true, hasTeams: false },
+  linear: { keepsLastStatus: false, cachesTracks: false, hasTeams: true },
 };
 
 /** The traits of the tracker that holds `provider`'s tickets. */

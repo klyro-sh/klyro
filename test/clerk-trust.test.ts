@@ -19,6 +19,7 @@ import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
 import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { parseGitHubRef } from "../src/github/refs.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
@@ -1741,7 +1742,7 @@ describe("gates.folderTrust", () => {
 
   it("is named in SPEC and the manager playbook", async () => {
     const root = join(import.meta.dirname, "..");
-    const lines = (await readFile(join(root, "SPEC.md"), "utf8")).split("\n");
+    const lines = unwrap(await readFile(join(root, "SPEC.md"), "utf8")).split("\n");
     expect(lines.filter((l) => l.includes("gates.folderTrust")).length).toBeGreaterThanOrEqual(6);
     expect(lines.find((l) => l.startsWith("- **Standing folder trust.**"))).toContain("`gates.folderTrust`");
     const skill = await readFile(join(root, "plugin", "skills", "manager", "SKILL.md"), "utf8");
@@ -2345,7 +2346,7 @@ describe("the texts", () => {
     expect(skill).toContain(
       "- A session in `needs-trust` gets a trust decision from the clerk. Only when `klyro decision list` shows none for it after the next clerk run, tell the owner once which session.",
     );
-    const spec = await readFile(join(root, "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(root, "SPEC.md"), "utf8"));
     expect(spec).toContain(
       "- Claude Code asks whether to trust each folder it has not seen. Klyro answers that prompt only from the owner's passkey signature (on the clerk's trust decision for that session and folder, or, for a worker folder that passes every check of \"Standing folder trust\" (see \"Session watch\"), on the owner's standing approval for its repository (`klyro repo-trust ask`)), or, for such a worker folder, because the owner listed its repository in `gates.folderTrust`. Until then it shows the session as `needs-trust` and sends nothing.",
     );

@@ -2,8 +2,9 @@ import { useId, useState } from "react";
 import type { NeedItem } from "../../../../src/web/shared";
 import { ago } from "../../api";
 import { Button } from "../../components";
+import { Numbers } from "./Numbers";
 import { NEXT_SHOWN, shownAfter, type Stage, type StageCard } from "./stages";
-import { type Place, ticketState } from "./ticket-state";
+import { numbersOf, type Place, ticketState } from "./ticket-state";
 
 /** A stage's button that a new answer or a press can take away, by what it does. */
 export type Part = "more" | "fewer" | "count" | "more-counted";
@@ -102,7 +103,7 @@ function Tickets({ list, now, isOpen, onOpen, trackOf }: CardsProps & { readonly
   ));
 }
 
-/** A ticket's card: its title and its state, which open it beside the board. */
+/** A ticket's card: its title, its state and its numbers, which open it beside the board. */
 function Ticket({ place, entry, track, now, chosen, onOpen }: { place: Place; entry: NeedItem | undefined; track: string | undefined; now: number; chosen: boolean; onOpen: () => void }) {
   const { card } = place;
   return (
@@ -114,6 +115,7 @@ function Ticket({ place, entry, track, now, chosen, onOpen }: { place: Place; en
         {ticketState(place, now)}
         {track !== undefined && `, ${track}`}
       </span>
+      <Numbers {...numbersOf(place)} />
     </button>
   );
 }

@@ -9,6 +9,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CI_PROOF_FILE } from "../src/quality/ci-proof.js";
 import { readYamlSubset, scalar, type YamlMap, type YamlNode, YamlSubsetError } from "./yaml-subset.js";
 
 // ---------------------------------------------------------------------------
@@ -349,6 +350,17 @@ function checkPermissions(file: string, where: string, job: string | undefined, 
   }
 }
 
+/** Where a workflow file lets a job write to an issue: its top level, and each job by name. */
+function issueWriters(file: string, text: string): string[] {
+  const root = readYamlSubset(text);
+  const writes = (node: YamlNode | undefined): boolean => scalarValue(node) === "write-all" || scalarValue(asMap(node)?.entries.get("issues")) === "write";
+  const jobs = [...(asMap(root.entries.get("jobs"))?.entries ?? [])];
+  return [
+    ...(writes(root.entries.get("permissions")) ? [`${file}: top level`] : []),
+    ...jobs.filter(([, job]) => writes(asMap(job)?.entries.get("permissions"))).map(([name]) => `${file}: job ${name}`),
+  ];
+}
+
 /** Every rule's failures for one workflow file, `file` being its name in .github/workflows. */
 function checkWorkflow(file: string, text: string): string[] {
   let root: YamlMap;
@@ -447,6 +459,14 @@ describe("the repository's workflows", () => {
 
   it.each(workflowFiles)("%s passes every rule", (file) => {
     expect(checkWorkflow(file, readFileSync(new URL(file, WORKFLOWS), "utf8"))).toEqual([]);
+  });
+
+  it("lets only the report of a failed main write to an issue", () => {
+    const writers = workflowFiles.flatMap((file) => issueWriters(file, readFileSync(new URL(file, WORKFLOWS), "utf8")));
+    expect(
+      writers,
+      "A triage session without a sandbox reads the failure reports of github-actions on an issue as trusted (klyro ticket text --trusted), so a workflow that writes others' text into an issue must not post as it",
+    ).toEqual(["ci.yml: job reportFailure"]);
   });
 
   it("pins every use of the Zuke action to one version, the ZUKE constant below", () => {
@@ -625,6 +645,39 @@ describe("the repository's workflows", () => {
     expect([...(asMap(steps[1]?.entries.get("env"))?.entries ?? [])]).toEqual([["KLYRO_SANDBOX_LIVE", scalar("required")]]);
   });
 
+  it("reads ci.yml's proof job: pull requests only, contents: read alone, no secret, and the pinned upload last", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const job = asMap(asMap(root.entries.get("jobs"))?.entries.get("proof")) ?? { kind: "map", entries: new Map() };
+    // The whole job: no `needs`, no `continue-on-error`, no `env`.
+    expect([...job.entries.keys()]).toEqual(["name", "runs-on", "permissions", "if", "timeout-minutes", "steps"]);
+    expect(scalarValue(job.entries.get("name"))).toBe("Proof (tests depend on the change)");
+    expect(scalarValue(job.entries.get("runs-on"))).toBe("ubuntu-latest");
+    expect(scalarValue(job.entries.get("if"))).toBe("github.event_name == 'pull_request'");
+    expect(scalarValue(job.entries.get("timeout-minutes"))).toBe("50");
+    expect([...(asMap(job.entries.get("permissions"))?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+    expect(referencesSecret(job)).toBe(false);
+    expect(JSON.stringify([...job.entries.values()], (_, value: unknown) => (value instanceof Map ? [...value] : value))).not.toContain("github.token");
+    const steps = stepsOf(job);
+    expect(steps).toHaveLength(3);
+    const [zuke, prove, upload] = steps;
+    expect(scalarValue(zuke?.entries.get("uses"))?.startsWith("zuke-build/zuke@")).toBe(true);
+    expect(scalarValue(asMap(zuke?.entries.get("with"))?.entries.get("persist-credentials"))).toBe("false");
+    expect([...(prove?.entries ?? [])].map(([key, value]) => [key, scalarValue(value)])).toEqual([
+      ["name", "Prove the change"],
+      ["run", "./zuke proveInCi"],
+    ]);
+    // No `if`: with no result file the step before it already failed the job.
+    expect([...(upload?.entries.keys() ?? [])]).toEqual(["name", "uses", "with"]);
+    expect(scalarValue(upload?.entries.get("uses"))).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
+    expect([...(asMap(upload?.entries.get("with"))?.entries ?? [])].map(([key, value]) => [key, scalarValue(value)])).toEqual([
+      ["name", "klyro-proof"],
+      ["path", `\${{ runner.temp }}/${CI_PROOF_FILE}`],
+      ["if-no-files-found", "error"],
+      ["retention-days", "7"],
+      ["overwrite", "true"],
+    ]);
+  });
+
   it("has no workflow that consumes a pull request's artifact with privilege", () => {
     for (const file of workflowFiles) {
       const root = readYamlSubset(readFileSync(new URL(file, WORKFLOWS), "utf8"));
@@ -750,6 +803,15 @@ describe("rule (c): write grants stay inside the allowlist", () => {
   it("refuses issues: write on review", () => {
     const text = workflow(PUSH, `      - uses: ${ZUKE}`, grant("        issues: write")).replace("  build:", "  review:");
     expect(checkWorkflow("ai-review.yml", text)).toEqual(['ai-review.yml: job review: grants "issues: write" outside the allowlist']);
+  });
+
+  it("finds a write to an issue at the top level and in a job, by scope or by write-all", () => {
+    const steps = `      - uses: ${ZUKE}`;
+    expect(issueWriters("t.yml", workflow(PUSH, steps, grant("        issues: write")))).toEqual(["t.yml: job build"]);
+    expect(issueWriters("t.yml", workflow(PUSH, steps, "      permissions: write-all\n"))).toEqual(["t.yml: job build"]);
+    expect(issueWriters("t.yml", workflow(PUSH, steps, grant("        pull-requests: write\n        issues: read")))).toEqual([]);
+    expect(issueWriters("t.yml", "permissions: write-all\njobs:\n  build:\n    permissions:\n      contents: read\n")).toEqual(["t.yml: top level"]);
+    expect(issueWriters("t.yml", "permissions:\n  issues: write\njobs:\n  build:\n    permissions:\n      contents: read\n")).toEqual(["t.yml: top level"]);
   });
 
   it("allows id-token: write on scorecard.yml's analysis job only", () => {
