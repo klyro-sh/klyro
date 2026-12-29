@@ -1326,6 +1326,7 @@ const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
   "/system?tab=updates": { holds: [".updates-list"] },
   "/system?tab=improve": { holds: [".improve-row"] },
   "/memory": { holds: [".memory-item", ".memory-filters"] },
+  "/studio-approve": { holds: [".studio-approve"] },
   "/settings?section=general": { holds: [".setting-row"] },
   // The prompts are in the roles' details.
   "/settings?section=roles": {

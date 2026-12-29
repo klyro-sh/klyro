@@ -72,7 +72,7 @@ The page `/design` shows every token in both themes: its name, a live sample, an
 
 Signed in, the view takes the whole width of the window beside the sidebar, with the same padding on both sides: `.app > main` has no `max-width`. What would read worse when wider has a limit of its own, and stands at the left:
 
-- `--read-width` holds an open item in the Inbox (`.inbox-decision`, `.inbox-need`) in a window over 720px wide.
+- `--read-width` holds an open item in the Inbox (`.inbox-decision`, `.inbox-need`) in a window over 720px wide, and the approval of a draft (`.studio-approve`).
 - `--row-width` holds a row with a text and, at its other end, a control, a count or a time (`.setting-row`, `.setting-bar`, `.health-row`, the summaries of `.health-group` and `.health-fix`, `.health-needs .k-banner`, `.improve-row`, `.improve-bar`, `.memory-item`), a form (`.memory-filters`, `form.setting-form`, `.setting-prompt`) and long text (`.updates-list`, `.setting-history`, `.setting-note`, `.setting-runtime-status`). A dividing line the row draws ends with the row; one its list draws goes on to the edge of the view.
 - A paragraph, a fact list or a small form keeps the limit its view's stylesheet gives it, such as `72ch`, `66ch` or `40rem`.
 

@@ -770,7 +770,7 @@ export function boardInside({ blockSelector }: BoardTools): Problem[] {
 
 /** What each width token holds: no element of these selectors is wider than the token (docs/design.md, "Width"). */
 export const HELD = {
-  "--read-width": [".inbox-decision", ".inbox-need"],
+  "--read-width": [".inbox-decision", ".inbox-need", ".studio-approve"],
   "--row-width": [
     ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".improve-bar", ".memory-item", ".setting-bar"],
     ...[".memory-filters", "form.setting-form", ".setting-prompt"],

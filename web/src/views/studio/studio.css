@@ -3,7 +3,7 @@
  * The owner signs what stands here, so nothing may hide a text: test/design.test.ts refuses the properties that cut,
  * clamp or scroll one.
  */
-.studio-approve { max-width: 52rem; }
+.studio-approve { max-width: var(--read-width); }
 .studio-approve > h1 > .studio-text { margin-top: var(--space-4); }
 .studio-standing { margin: var(--space-3) 0 var(--space-6); font-size: var(--text-lead); line-height: var(--leading-lead); overflow-wrap: anywhere; }
 .studio-approve > section { border-top: 1px solid var(--line); padding: var(--space-5) 0 var(--space-6); }

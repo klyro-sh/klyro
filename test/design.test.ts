@@ -895,6 +895,7 @@ describe("the width tokens", () => {
     "updates.css": [".updates-list"],
   };
   const ITEMS = [".inbox-decision", ".inbox-need"];
+  const APPROVAL = ".studio-approve";
 
   it.each(Object.entries(ROWS))("hold the rows, forms and long texts of %s to --row-width", async (file, selectors) => {
     const css = await readFile(join(WEB_SRC, "views", file), "utf8");
@@ -915,11 +916,16 @@ describe("the width tokens", () => {
     }
   });
 
+  it("hold the approval of a draft to --read-width", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "studio", "studio.css"), "utf8");
+    expect(declsFor(css, APPROVAL)["max-width"]).toBe("var(--read-width)");
+  });
+
   it("hold what the browser check measures", async () => {
     // Loaded as test/webcheck.test.ts loads it: its siblings' .ts suffixes are not for the root tsconfig.
     const { HELD } = (await import("../web/e2e/page-checks" + ".ts")) as { HELD: Readonly<Record<string, readonly string[]>> };
     expect(Object.keys(HELD).sort()).toEqual(["--read-width", "--row-width"]);
-    expect([...(HELD["--read-width"] ?? [])].sort()).toEqual([...ITEMS].sort());
+    expect([...(HELD["--read-width"] ?? [])].sort()).toEqual([...ITEMS, APPROVAL].sort());
     expect([...(HELD["--row-width"] ?? [])].sort()).toEqual(Object.values(ROWS).flat().sort());
   });
 });
