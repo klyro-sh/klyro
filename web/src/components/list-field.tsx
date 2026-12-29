@@ -18,6 +18,9 @@ export interface ListFieldProps extends FieldContext {
   placeholder?: string | undefined;
   disabled?: boolean | undefined;
   className?: string | undefined;
+  /** The text in the add field, for a form that takes what was typed and not added yet; the field keeps its own when left out. */
+  draft?: string | undefined;
+  onDraft?: ((draft: string) => void) | undefined;
 }
 
 /**
@@ -33,11 +36,16 @@ const sameItems = (a: readonly string[], b: readonly string[]) => a.length === b
  * Edits a list of strings: a Remove button per item and an add field with an Add button.
  * Each new item is trimmed and checked (empty, repeated, then `validate`) before onChange.
  */
-export function ListField({ label, labelHidden, describedBy, items, onChange, validate, choices, error, hint, placeholder, disabled, className }: ListFieldProps) {
+export function ListField({ label, labelHidden, describedBy, items, onChange, validate, choices, error, hint, placeholder, disabled, className, draft: givenDraft, onDraft }: ListFieldProps) {
   const labelId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const pending = useRef<PendingFocus | null>(null);
-  const [draft, setDraft] = useState("");
+  const [ownDraft, setOwnDraft] = useState("");
+  const draft = givenDraft ?? ownDraft;
+  const setDraft = (text: string) => {
+    setOwnDraft(text);
+    onDraft?.(text);
+  };
   const [ownError, setOwnError] = useState<string | undefined>(undefined);
   // `n` changes with every message, so the status text remounts and a repeat is announced again.
   const [status, setStatusState] = useState({ text: "", n: 0 });

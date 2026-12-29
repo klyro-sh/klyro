@@ -130,7 +130,7 @@ flowchart LR
 | Clerk | scheduled, every 10 minutes | Follows each change and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
-| Decision inbox and web app | kept running (`klyro inbox serve`) | The local web app, on `http://localhost:6767`: the Inbox, where decisions wait, and the Board, Sessions, Shipped, Memory, System and Settings. |
+| Decision inbox and web app | kept running (`klyro inbox serve`) | The local web app, on `http://localhost:6767`: the Inbox, where decisions wait, and the Board, Sessions, Shipped, Memory, Environments, System and Settings. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. Closes old findings that only one session saw. |
 | Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
@@ -253,6 +253,7 @@ Then watch the Board. What needs you waits in the Inbox, and each change merges 
 | **Sessions** | Every manager, worker and triage session by track, with what it does now. Open one to see its terminal, type into it, send it a message or stop it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Memory** | What sessions learned about each repository, and your own rulings. Search the facts, retire one that no longer holds, or add a ruling. |
+| **Environments** | Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo. You sign what gives workers more with your passkey. Only on the localhost page. No worker gets a secret from one yet. |
 | **System** | Four tabs. **Health** has the setup checks with their fixes, **Updates** what an update would bring and the button that installs it, **Improve** what slowed sessions down and the open findings, and **Activity** who made each change. |
 | **Settings** | Track switches, away hours, time zone, session limits, safety, access, and each role's model, effort and prompt additions. A change waits until you press Save, and shows the CLI command it runs. |
 

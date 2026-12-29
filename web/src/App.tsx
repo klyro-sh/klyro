@@ -16,6 +16,7 @@ import { TrackNamesProvider } from "./track-names";
 import { createUnsaved, UnsavedContext } from "./unsaved";
 import { Authorize } from "./views/Authorize";
 import { Design } from "./views/Design";
+import { Environments } from "./views/Environments";
 import { Inbox } from "./views/Inbox";
 import { Memory } from "./views/Memory";
 import { More } from "./views/More";
@@ -45,14 +46,16 @@ const here = () => location.pathname + location.search;
 /**
  * The view an address (a path and its query) shows. It goes through `movedPage` first: an old address that an earlier
  * version of the app left in the browser's history comes back without a request, so no server redirects it.
- * /system shows the view its `tab` names, or Health. Over Tailscale every view shows only with `remote.full` on; REMOTE_PLACES always do.
+ * /system shows the view its `tab` names, or Health. Over Tailscale every view shows only with `remote.full` on, but a `localOnly` place, which never does; REMOTE_PLACES always do.
  */
 export function viewFor(address: string, remote = false, full = false): ViewPath {
   const [typedPath, typedQuery] = splitQuery(address);
   const [path, query] = splitQuery(movedPage(typedPath, typedQuery) ?? address);
   const page = path === "/system" ? systemView(query) : path;
   if (!isView(page)) return HOME;
-  return !remote || full || REMOTE_PLACES.some((p) => p.path === page) ? page : HOME;
+  if (!remote) return page;
+  if (PLACES.some((p) => p.path === page && "localOnly" in p)) return HOME;
+  return full || REMOTE_PLACES.some((p) => p.path === page) ? page : HOME;
 }
 
 /** An address as its path and its query, the query with its "?" or "". */
@@ -275,7 +278,7 @@ function Page({ remote }: { remote: boolean }) {
             <ViewTitle path={path} />
             <ToastHost>
               <div className="app">
-                <Navigation brand={brand} place={placeOf(path)} all={all} go={go} />
+                <Navigation brand={brand} place={placeOf(path)} remote={remote} all={all} go={go} />
                 <main>
                   {known && path === "/board" && <Now />}
                   {known && path === "/inbox" && <Inbox />}
@@ -288,6 +291,7 @@ function Page({ remote }: { remote: boolean }) {
                   {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
                   {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
                   {known && path === "/memory" && <Memory />}
+                  {known && path === "/environments" && <Environments />}
                   {known && path === "/design" && <Design />}
                   {known && path === "/more" && <More go={go} />}
                 </main>

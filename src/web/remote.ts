@@ -20,7 +20,7 @@ import { type answerBody, type batchAnswerBody, type batchChallengeBody, type ch
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
-import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, LOCAL_ONLY_PAGES, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, ticketPriorityBody, withdrawBody } from "./schemas-actions.js";
@@ -54,6 +54,8 @@ function signedWhat(action: SignedAction): string {
 
 /** The only pages of the React app served over Tailscale with `remote.full` off. */
 export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more", "/oauth/authorize"]);
+/** Its pages with `remote.full` on. */
+const FULL_ROUTES: ReadonlySet<string> = new Set([...APP_ROUTES].filter((path) => !LOCAL_ONLY_PAGES.has(path)));
 const ALLOW_TTL_MS = 30_000;
 const REFUSED = "this device is not let in: only the owner's Tailscale login, on an untagged device";
 const MAX_WHOIS = 4;
@@ -339,8 +341,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
     const moved = movedPage(url.pathname, url.search);
     // An old address leads only to a page this listener serves; any other is not found.
     if (moved !== undefined && (full || REMOTE_ROUTES.has(moved.split("?", 1)[0] ?? ""))) return redirect(res, moved);
-    // With remote.full on, the whole app, and the Sessions page's terminal policy as on the localhost page.
-    if (full) return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
+    // With remote.full on, the whole app but its localhost-only pages, and the Sessions page's terminal policy as on the localhost page.
+    if (full) return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, FULL_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
     return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, REMOTE_ROUTES);
   }
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });

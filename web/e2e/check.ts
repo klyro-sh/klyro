@@ -46,6 +46,7 @@ import {
   CLOCK,
   FIXTURES,
   BOARD_FIXTURES,
+  ENVIRONMENTS_FIXTURES,
   INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
   LONG_REPO,
@@ -274,6 +275,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
+  "/environments-open": "/environments",
   [PHONE_VIEW]: "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. `launched` is `full` with the longest lines its header can have. */
@@ -307,6 +309,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
+  "/environments-open": ENVIRONMENTS_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
@@ -952,6 +955,38 @@ async function memoryOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `environments-open`: /environments at 360px, with the form of a secret open and then with the dialog that shows what
+ * the passkey signs, must not scroll sideways, let nothing past its edge, and break no axe rule. The view's own check
+ * sees both closed. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function environmentsOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/environments-open", theme, 360, async (page) => {
+      const found: Array<[string, Problem[]]> = [];
+      const look = async (part: string) => {
+        await settle(page);
+        found.push([`${part} page-scroll`, await page.evaluate(pageScroll)], [`${part} escapes`, await page.evaluate(escapes)]);
+        await page.evaluate(axeCore.source);
+        found.push([`${part} axe`, await page.evaluate(axeCheck)]);
+      };
+      await page.getByRole("button", { name: "Edit: openai in prod", exact: true }).click();
+      await page.getByLabel("Add to Hosts").fill(`*.${"h".repeat(60)}.example.com`);
+      await page.getByLabel("Allow any subdomain").check();
+      await look("form");
+      await page.getByRole("button", { name: "Next", exact: true }).click();
+      await page.locator("dialog[open]").waitFor();
+      await look("dialog");
+      found.push(["dialog", await page.evaluate(dialogProblems)]);
+      return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
+    });
+    for (const p of problems) lines.push(`/environments ${theme} 360 environments-open ${p.selector} ${p.detail}`);
+    console.log(`environments-open /environments ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
 /** One problem per element of `selector` under THUMB high, and one when the page shows none. */
 async function lowControls(page: Page, selector: string): Promise<Problem[]> {
   const boxes = await Promise.all((await page.locator(selector).all()).map((l) => l.boundingBox()));
@@ -1288,6 +1323,7 @@ const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
   "/system?tab=updates": { holds: [".updates-list"] },
   "/system?tab=improve": { holds: [".improve-row"] },
   "/memory": { holds: [".memory-item", ".memory-filters"] },
+  "/environments": { holds: [".environments-row", ".environments-head"] },
   "/settings?section=general": { holds: [".setting-row"] },
   // The prompts are in the roles' details.
   "/settings?section=roles": {
@@ -2306,6 +2342,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await memoryOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await environmentsOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

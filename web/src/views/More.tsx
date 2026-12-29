@@ -11,7 +11,7 @@ import { SignOut } from "./settings/SignOut";
 import "./more.css";
 
 /** The places the rows open. */
-export type MorePlace = "/shipped" | "/memory" | "/system?tab=health" | "/settings";
+export type MorePlace = "/shipped" | "/memory" | "/environments" | "/system?tab=health" | "/settings";
 type Go = (event: MouseEvent<HTMLAnchorElement>, to: MorePlace) => void;
 
 /** What the phone's bar has no room for: the other places, away mode and the dark theme; and Sign out where Settings, which has it, is not served. */
@@ -24,7 +24,7 @@ export function More({ go }: { go: Go }) {
         <h1>More</h1>
       </div>
       {/* Over Tailscale with remote.full off these pages are not served, nor is what their rows read. */}
-      {all && <Places go={go} />}
+      {all && <Places go={go} remote={remote} />}
       <AwayLine />
       <DarkTheme />
       {!all && <SignOut />}
@@ -32,7 +32,7 @@ export function More({ go }: { go: Go }) {
   );
 }
 
-function Places({ go }: { go: Go }) {
+function Places({ go, remote }: { go: Go; remote: boolean }) {
   const shipped = usePoll(() => api<ShippedView>("/api/shipped"), 60_000, { on: ["merged"] });
   const health = useHealthLine();
   const row = (label: string, to: MorePlace, value: string) => <LinkRow label={label} to={to} value={value} onClick={(e) => go(e, to)} />;
@@ -40,6 +40,8 @@ function Places({ go }: { go: Go }) {
     <div className="more-places">
       {row("Shipped", "/shipped", fresh(shipped, (view) => `${view.total} in the last 7 days`) ?? "Merged tickets")}
       {row("Memory", "/memory", "Facts sessions saved, and your rulings")}
+      {/* Only the localhost page has it. */}
+      {!remote && row("Environments", "/environments", "Secrets workers may use, and where")}
       {row("System", "/system?tab=health", health ?? "Health, Updates, Improve and Activity")}
       {row("Settings", "/settings", "Workers, roles, tracks and access")}
     </div>

@@ -493,6 +493,7 @@ describe("addresses", () => {
     ["Sessions", "/sessions", "Sessions"],
     ["Shipped", "/shipped", "Nothing merged in 7 days"],
     ["Memory", "/memory", "Memory"],
+    ["Environments", "/environments", "Environments"],
     ["System", "/system?tab=health", "System"],
     ["Settings", "/settings", "Settings"],
     ["More", "/more", "More"],
