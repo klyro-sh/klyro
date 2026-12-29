@@ -69,10 +69,9 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
       ownerOnly();
       const { clients: stored, phones } = store();
       const all = await stored.list();
-      const read = await phones.counting(() => signInConfig(deps).signInOn());
-      if ("unreadable" in read) warn(`The app's phones for push notifications could not be read, so none is shown: ${(read.unreadable as Error).message}`);
+      const shown = await phones.shown(() => signInConfig(deps).signInOn(), warn);
       const pushOf = (id: string): string => {
-        const phone = "unreadable" in read ? undefined : read.phones.find((p) => p.client === id);
+        const phone = shown.get(id);
         return phone === undefined ? "" : `  registered for push notifications: ${phone.platform} since ${phone.registeredAt}`;
       };
       const approved = all.filter((c) => c.approval !== undefined);

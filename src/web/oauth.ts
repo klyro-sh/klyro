@@ -109,9 +109,9 @@ export async function checkAccessToken(
   try {
     if (!(await signInNeeded(deps))) return undefined;
     const found = await deps.identity.clients.check(token, resource);
-    if (found?.client.family === undefined) return undefined;
-    const { id, name, family, lastSeenAt } = found.client;
-    return { id, ...(name !== undefined ? { name } : {}), scopes: found.scopes, family: family.name, ...(lastSeenAt !== undefined ? { lastSeenAt } : {}) };
+    if (found === undefined) return undefined;
+    const { id, name, lastSeenAt } = found.client;
+    return { id, ...(name !== undefined ? { name } : {}), scopes: found.scopes, family: found.family, ...(lastSeenAt !== undefined ? { lastSeenAt } : {}) };
   } catch {
     return undefined;
   }

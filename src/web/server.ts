@@ -13,7 +13,7 @@ import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
 import { IdentityRemovalError, keysRemain } from "../identity/removal.js";
 import type { IdentityStore } from "../identity/store.js";
-import type { PushPhone } from "../push/phones.js";
+import type { ShownPhone } from "../push/phones.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
@@ -849,10 +849,10 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
 }
 
 /** An approved client as the Access page shows it; none for one that waits. Field by field: the stored client holds hashes and a credential id. */
-function clientRow(client: OAuthClient, phones: readonly PushPhone[]): ClientRow[] {
+function clientRow(client: OAuthClient, phones: ReadonlyMap<string, ShownPhone>): ClientRow[] {
   const { id, name, redirectUris, approval, lastSeenAt } = client;
   if (approval === undefined) return [];
-  const phone = phones.find((p) => p.client === id);
+  const phone = phones.get(id);
   return [
     {
       id,
@@ -863,7 +863,7 @@ function clientRow(client: OAuthClient, phones: readonly PushPhone[]): ClientRow
       scopes: approval.scopes,
       approvedAt: approval.at,
       ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
-      ...(phone !== undefined ? { push: { platform: phone.platform, registeredAt: phone.registeredAt } } : {}),
+      ...(phone !== undefined ? { push: phone } : {}),
     },
   ];
 }
@@ -911,9 +911,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const clientRows = async (): Promise<ClientRow[] | undefined> => {
     try {
       const all = await deps.identity.clients.list();
-      const read = await deps.identity.phones.counting(() => signInNeeded(deps));
-      if ("unreadable" in read) log(`the app's phones for push notifications could not be read, so the Access page shows none: ${(read.unreadable as Error).message}`);
-      const phones = "unreadable" in read ? [] : read.phones;
+      const phones = await deps.identity.phones.shown(() => signInNeeded(deps), log);
       return all.flatMap((client) => clientRow(client, phones));
     } catch (error) {
       log(`the OAuth clients could not be read, so the Access page does not list them: ${(error as Error).message}`);

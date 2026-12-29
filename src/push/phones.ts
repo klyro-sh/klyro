@@ -60,6 +60,9 @@ export class PushPhonesUnreadableError extends Error {
 /** The records that count, or why nobody can say which do. */
 export type CountingPhones = { readonly phones: readonly PushPhone[] } | { readonly unreadable: unknown };
 
+/** What the owner sees of a phone: never its push token. */
+export type ShownPhone = Pick<PushPhone, "platform" | "registeredAt">;
+
 /** Who registers: the client and the token family its access token is of. */
 export interface PhoneOwner {
   readonly client: string;
@@ -89,6 +92,20 @@ export class PushPhoneStore {
     } catch (error) {
       return { unreadable: error };
     }
+  }
+
+  /**
+   * What the page and `klyro identity clients` show, by client id: the phones
+   * that count. When nobody can say which do, it is empty and `report` gets one line.
+   */
+  async shown(signInOn: () => Promise<boolean>, report: (line: string) => void): Promise<ReadonlyMap<string, ShownPhone>> {
+    const read = await this.counting(signInOn);
+    if ("unreadable" in read) {
+      const { unreadable } = read;
+      report(`the app's phones for push notifications could not be read, so none is shown: ${unreadable instanceof Error ? unreadable.message : String(unreadable)}`);
+      return new Map();
+    }
+    return new Map(read.phones.map(({ client, platform, registeredAt }) => [client, { platform, registeredAt }]));
   }
 
   /**

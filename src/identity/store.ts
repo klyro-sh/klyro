@@ -10,7 +10,6 @@ import { type DeviceKey, DeviceKeyStore } from "./device-keys.js";
 import { NoticeStore } from "./notices.js";
 import { type OAuthClient, OAuthClientStore } from "./oauth.js";
 import { PushPhoneStore } from "../push/phones.js";
-import { toStandardError } from "../web/stderr.js";
 import { IdentityRemovalError, messagesOf, type Removed } from "./removal.js";
 
 export { IdentityStoreError };
@@ -209,7 +208,8 @@ export class IdentityStore {
     try {
       await drop();
     } catch (error) {
-      (this.hooks.report ?? toStandardError)(`the app's phones for push notifications could not be changed after a removal; none whose app lost its access gets a push: ${(error as Error).message}`);
+      const report = this.hooks.report ?? ((line: string) => void process.stderr.write(`${line}\n`));
+      report(`the app's phones for push notifications could not be changed after a removal; none whose app lost its access gets a push: ${(error as Error).message}`);
     }
   }
 
