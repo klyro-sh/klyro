@@ -827,12 +827,15 @@ function startsSessionAsAnother(command: string, stripped: string): boolean {
   return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || EXPANDED_VARIABLE.test(part) || partClearsEnvironment(part));
 }
 
-/** Whether a part clears the environment, before its last `klyro session start` where it holds one: what follows that call is its arguments. */
+/**
+ * Whether a part clears the environment, up to the end of its last `klyro
+ * session start` where it holds one: what follows is that call's arguments.
+ * Nothing before is left out, as an earlier match can be values of `env` with
+ * its `-i` between them (`env -u klyro -i -u session start=1`).
+ */
 function partClearsEnvironment(part: string): boolean {
-  // SESSION_START has no capture group, which split would add to the pieces, and no `g`, with which test() keeps a position.
-  const pieces = part.split(SESSION_START);
-  // Joined, not read one by one: a quoted call can stand as a value between `env` and its `-i`.
-  return clearsEnvironment(pieces.length > 1 ? pieces.slice(0, -1).join(" ") : part);
+  const last = [...part.matchAll(new RegExp(SESSION_START, `${SESSION_START.flags}g`))].at(-1);
+  return clearsEnvironment(last === undefined ? part : part.slice(0, last.index + last[0].length));
 }
 
 /** Any of these keys of `klyro config set`, with quotes or backslashes around any of its names. */

@@ -1024,6 +1024,7 @@ describe("guardBash", () => {
       "exec -a -sh -c klyro session start worker o/r#1",
       "exec -a 'klyro session start' -c klyro session start worker o/r#1",
       "env -u 'klyro session start' -i klyro session start worker o/r#1",
+      'env -u klyro -i -u session start=1 PATH="$PATH" klyro session start worker o/r#1',
       "exec -ax -c klyro session start worker o/r#1",
       "eval 'exec ' -c klyro session start worker o/r#1",
       "bash -c \"exec -a 'x y' -c klyro session start worker o/r#1\"",
