@@ -456,8 +456,10 @@ flowchart LR
   - `runtime-sign-ins.ts`: the sign-ins to AI runtimes the localhost page started, from the signed route to their terminal.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
+  - `server.ts`: the localhost page's server, and the app's pages, with those only the localhost page has (`LOCAL_ONLY_PAGES`).
   - `shared-actions.ts`: the types and texts of the owner's actions that the server and the React app share.
   - `shared-admin.ts`: the types and texts of the admin pages that the server and the React app share.
+  - `shared-environments.ts`: the types of the environment routes, and the few values and rules of an entry, that the server and the React app share.
   - `shared-role-help.ts`: what each role and helper agent does, for the owner; a new role or a new file in `plugin/agents/` needs an entry.
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
   - `signing-keys.ts`: the checks of a registration of the mobile app's signing key on the localhost page (its label's are in `src/web/shared-key-label.ts`, its form in `web/src/views/settings/SigningKey.tsx`); `src/crypto/device-signature.ts` has the rest.
@@ -469,7 +471,7 @@ flowchart LR
   - `fake-secret-store.ts`: the in-memory secret store.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
-- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
+- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.
   - `src/Navigation.tsx`: the sidebar and the phone's bar.
@@ -483,7 +485,7 @@ flowchart LR
   - `src/fonts/`: the Archivo font and its licence.
   - `src/identity.tsx`: the reads of `/api/identity`.
   - `src/live.ts`: the live event stream.
-  - `src/places.ts`: the navigation's places.
+  - `src/places.ts`: the navigation's places, with those only the localhost page has.
   - `src/run-action.ts`: the route each of the owner's actions calls.
   - `src/session.ts`: the sign-in token on the localhost page and the Tailscale page (the only file that touches it).
   - `src/signed-config.ts`: the passkey-signed config change.
@@ -491,8 +493,10 @@ flowchart LR
   - `src/tokens.css`: the design tokens.
   - `src/unsaved.ts`: the number of unsaved changes in Settings, and the question before a move that would lose them.
   - `src/views/Authorize.tsx`: the page that approves an OAuth client.
+  - `src/views/Environments.tsx`: the Environments page.
   - `src/views/Now.tsx`: the Board's view.
   - `src/views/SignIn.tsx`: the sign-in screen.
+  - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/now/`: the Board's track and ticket controls.
     - `stages.ts`: decides the Board's stages.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
@@ -543,7 +547,7 @@ In short:
   [docs/design.md](docs/design.md) has the tokens, the theme rules and the literal rule, which tests enforce.
 - Each settings change on the page shows the CLI command it runs, before and after saving.
   The page and the CLI change settings through one service, so they never drift.
-- Off the Mac, the React app shows only Inbox, Sessions, More and the page that approves an OAuth client while `remote.full` is off, and every view while it is on; the planned Flutter app is a separate client of `/api/v1`, built on its OpenAPI document.
+- Off the Mac, the React app shows only Inbox, Sessions, More and the page that approves an OAuth client while `remote.full` is off, and every view but Environments while it is on; the planned Flutter app is a separate client of `/api/v1`, built on its OpenAPI document.
   A new API route declares its remote rule (served, read-only, signed, or local-only) in the route table, and `appScope` when the mobile app's access token may open it; without one it may not, and a list in `test/remote-full.test.ts` fails until the route is on one side.
 - Brand assets live in `docs/assets/`: `logo.png` (dark mark, for light backgrounds), `logo-dark.png` (light mark, for dark backgrounds) and `mascot.png`, the Klyro bee.
   The README picks the logo by colour scheme with a `<picture>` element.

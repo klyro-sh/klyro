@@ -3,6 +3,7 @@ import type { Clock } from "../clock.js";
 import { ENVIRONMENT_NEEDS_PASSKEY, ENVIRONMENT_PASSKEY_UNREADABLE, type EnvironmentChange, ENVIRONMENTS_CHANGED, type PasskeyStore, type Signer } from "../decisions/passkey.js";
 import { Refusal } from "../refusal.js";
 import type { SecretStore } from "../secret-store/store.js";
+import { type BindingRow, type ChallengeAnswer, type CommandRow, type EntryRow, type EnvironmentsView, saysOf, type SignedChange, type SignedContent, type Standing, type UnsignedChange } from "../web/shared-environments.js";
 import { type BindingTarget, normalHosts, normalVariables, targetOf, trackOf } from "./model.js";
 import {
   type BindingView,
@@ -16,7 +17,6 @@ import {
   EnvironmentsUnreadable,
   type EntryView,
   type EnvironmentCommand,
-  type EnvironmentSecret,
   type EnvironmentsSnapshot,
   type EnvironmentStore,
   noEnvironment,
@@ -30,56 +30,14 @@ import {
  * read here.
  */
 
-/** Whether something stands: one of the two is there. */
-export interface Standing {
-  readonly counts?: true;
-  /** Why it does not count. */
-  readonly why?: string;
-}
-export type EntryRow = EnvironmentSecret & { readonly at: string } & Standing;
-export type CommandRow = EnvironmentCommand & { readonly at: string } & Standing;
-/** `environment` is null for none on purpose. */
-export type BindingRow = BindingTarget & { readonly environment: string | null } & Standing;
+export type { BindingRow, CommandRow, EntryRow, EnvironmentsView, SignedChange, SignedContent, UnsignedChange } from "../web/shared-environments.js";
 
-export interface EnvironmentsView {
-  /** The version of the environments file, which a challenge must name. */
-  readonly version: string;
-  /** The Mac's passkey. */
-  readonly passkey: "registered" | "missing" | "unreadable";
-  readonly environments: readonly { readonly name: string; readonly secrets: readonly EntryRow[]; readonly commands: readonly CommandRow[] }[];
-  readonly bindings: readonly BindingRow[];
-  /** The names the secret store has; absent when it cannot be listed. */
-  readonly stored?: readonly string[];
-}
+type Secret = Extract<SignedChange, { readonly kind: "secret" }>;
+type Command = Extract<SignedChange, { readonly kind: "command" }>;
+type Bind = Extract<SignedChange, { readonly kind: "bind" }>;
+type UnbindTrack = Extract<SignedChange, { readonly kind: "unbind" }>;
 
-type Secret = { readonly kind: "secret"; readonly environment: string } & EnvironmentSecret;
-type Command = { readonly kind: "command"; readonly environment: string } & EnvironmentCommand;
-type Bind = { readonly kind: "bind"; readonly target: BindingTarget["kind"]; readonly name: string; readonly environment: string };
-type UnbindTrack = { readonly kind: "unbind"; readonly target: "track"; readonly name: string };
-
-/** A change the owner signs, as the page sends it. */
-export type SignedChange = Secret | Command | Bind | UnbindTrack;
-
-/** Exactly what the owner signs, in the form it is stored in. */
-export type SignedContent = (Secret | Command | Bind | (UnbindTrack & { readonly environment: string | null })) & { readonly at: string };
-
-/** A change that needs no signature: it takes access away, or gives none. */
-export type UnsignedChange =
-  | { readonly kind: "create"; readonly environment: string }
-  | { readonly kind: "remove-secret"; readonly environment: string; readonly secret: string }
-  | { readonly kind: "remove-command"; readonly environment: string; readonly command: string }
-  | { readonly kind: "remove-environment"; readonly environment: string }
-  | { readonly kind: "bind-none"; readonly track: string }
-  | { readonly kind: "unbind"; readonly target: BindingTarget["kind"]; readonly name: string };
-
-export interface EnvironmentChallenge {
-  readonly options: PublicKeyCredentialRequestOptionsJSON;
-  readonly content: SignedContent;
-  /** The entry, the broker command or the binding that stands now. */
-  readonly before?: EntryRow | CommandRow | BindingRow;
-  /** For the removal of a track's binding: each bound repo, whose environment the track's workers could then get. */
-  readonly repos?: readonly { readonly repo: string; readonly environment: string }[];
-}
+export type EnvironmentChallenge = ChallengeAnswer & { readonly options: PublicKeyCredentialRequestOptionsJSON };
 
 /** The page's own signer; a Tailscale page's refuses. */
 export type EnvironmentSigner = Pick<Signer, "environmentOptions" | "verifyEnvironment">;
@@ -249,8 +207,7 @@ function secretNow(content: Secret & At, now: EnvironmentsSnapshot): Now {
   checkPlace(content, entries);
   const before = entries?.find(({ secret }) => secret === content.secret);
   if (before === undefined) return { content };
-  const said = ({ hosts, wildcard, header, prefix, variable }: EnvironmentSecret) => JSON.stringify([hosts, wildcard, header, prefix, variable]);
-  if (before.why === undefined && said(before) === said(content)) throw new Refusal(`${content.secret} stands in ${content.environment} exactly so already; there is nothing to sign`);
+  if (before.why === undefined && saysOf(before) === saysOf(content)) throw new Refusal(`${content.secret} stands in ${content.environment} exactly so already; there is nothing to sign`);
   return { content, before: standing(before) };
 }
 
