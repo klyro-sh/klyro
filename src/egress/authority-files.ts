@@ -1,4 +1,5 @@
-import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { getCACertificates } from "node:tls";
 import { isNotFound, PRIVATE_DIR_MODE, writeFileAtomic } from "../fsutil.js";
@@ -48,14 +49,37 @@ async function isFolder(dir: string): Promise<boolean> {
   throw notAFolder();
 }
 
-async function makeFolder(dir: string): Promise<void> {
+/** A folder as it was when it was made or found, so that a later look tells whether something else took its place. */
+interface Folder {
+  readonly dir: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+async function makeFolder(dir: string): Promise<Folder> {
   if (!(await isFolder(dir))) {
     await mkdir(dir, { mode: PRIVATE_DIR_MODE }).catch(async (error: unknown) => {
       // Another session's write made the folder of them all at the same moment.
       if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !(await isFolder(dir))) throw error;
     });
   }
-  await chmod(dir, PRIVATE_DIR_MODE);
+  // On the open folder, never by its path, which could lead elsewhere by now.
+  const handle = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    await handle.chmod(PRIVATE_DIR_MODE);
+    const { dev, ino } = await handle.stat({ bigint: true });
+    return { dir, dev, ino };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Throws when something else took the place of one of the folders. Node cannot write relative to an open folder, so this is asked around each write. */
+async function mustStand(folders: readonly Folder[]): Promise<void> {
+  for (const { dir, dev, ino } of folders) {
+    const now = await lstat(dir, { bigint: true });
+    if (now.dev !== dev || now.ino !== ino) throw notAFolder();
+  }
 }
 
 export class AuthorityFiles {
@@ -75,11 +99,17 @@ export class AuthorityFiles {
   /** Writes a session's two files, in the place of those of an earlier authority. */
   async write(session: string, certificate: string): Promise<void> {
     const bundle = eachOnce([...this.usualOnes(), certificate]);
-    await makeFolder(this.root);
     const dir = join(this.root, session);
-    await makeFolder(dir);
-    await writeFileAtomic(join(dir, CA_FILE), `${certificate.trimEnd()}\n`);
-    await writeFileAtomic(join(dir, BUNDLE_FILE), `${bundle.join("\n")}\n`);
+    const folders = [await makeFolder(this.root), await makeFolder(dir)];
+    const files = [
+      [CA_FILE, `${certificate.trimEnd()}\n`],
+      [BUNDLE_FILE, `${bundle.join("\n")}\n`],
+    ] as const;
+    for (const [name, text] of files) {
+      await mustStand(folders);
+      await writeFileAtomic(join(dir, name), text);
+    }
+    await mustStand(folders);
   }
 
   /** The names in the folder; none when there is no folder. */
