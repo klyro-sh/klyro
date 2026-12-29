@@ -573,6 +573,10 @@ describe("klyro verify: release", () => {
   };
   const packageJson = (version: string) => `${JSON.stringify({ name: "clone", version })}\n`;
 
+  // Builds the fixture through the file's own helpers, so it points their variables (`work`, `root`, `lock`, `served`) at
+  // `shared` for that time. Vitest runs it before the file's beforeEach, which sets them anew for every test, and the
+  // beforeEach below runs after that one and copies the fixture into the test's own `root`. The file's afterEach removes
+  // only the test's `work`, and the afterAll below removes `shared`.
   beforeAll(() => {
     shared = realpathSync(mkdtempSync(join(tmpdir(), "verify-release-")));
     [work, root, remote, lock, served] = [shared, join(shared, "clone"), join(shared, "remote"), {}, new Map()];
