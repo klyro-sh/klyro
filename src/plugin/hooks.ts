@@ -197,7 +197,9 @@ function authorReason(stripped: string, ownerText: string | undefined): string |
     const found = AUTHOR_CALL.exec(part.trim());
     if (found !== null) return AUTHOR_COMMAND_REASON + mentionHint(part.trim(), found[0]);
   }
-  return commandParts(stripped).some((part) => /^(?:\S*\/)?gh$/i.test(firstWord(programWords(part)[0] ?? ""))) ? AUTHOR_GH_REASON : undefined;
+  // A loop's condition is a command too: commandStart leaves `while` and `until` in place.
+  const programs = commandParts(stripped).map((part) => firstWord(programWords(commandStart(part).replace(/^(?:while|until)\s/, ""))[0] ?? ""));
+  return programs.some((program) => /^(?:\S*\/)?gh$/i.test(program)) ? AUTHOR_GH_REASON : undefined;
 }
 
 /** What quoted text may hold that the shell would read outside quotes. */
@@ -208,9 +210,9 @@ const masked = (text: string): string => text.replace(SHELL_SYNTAX, (c) => (c.ch
 const unmasked = (text: string): string => text.replace(/[\ue000-\ue07f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - MASK_BASE));
 
 /**
- * The texts a command has `sh -c`, `bash -c`, `zsh -c` or `eval` run, where
- * they name `gh`: withoutQuoted makes such a text one word, in which a call
- * looks like the same words in a search.
+ * The texts a command has `sh -c`, `bash -c`, `zsh -c` or `eval` run, each
+ * checked as its own command: withoutQuoted makes such a text one word, in
+ * which a call looks like the same words in a search.
  */
 function shellTexts(command: string): string[] {
   const texts: string[] = [];
@@ -223,7 +225,7 @@ function shellTexts(command: string): string[] {
     const text = option === -1 ? undefined : words.slice(option + 1).find((word) => !word.startsWith("-"));
     if (text !== undefined) texts.push(text);
   }
-  return texts.map(unmasked).filter((text) => /gh/i.test(text));
+  return texts.map(unmasked);
 }
 
 /** A heredoc opener that is not part of `<<<`. */

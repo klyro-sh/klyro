@@ -202,8 +202,13 @@ describe("the guard in a track author's session", () => {
       "gh", "ls && gh pr list", "ls | gh api -", "(gh api user)", "env -u HOME X=1 gh api user", "env gh api user", "../bin/gh api user", "'gh' api user", "if gh pr view 1; then ls; fi",
       "sh -c 'cd x; gh api user'", 'bash -lc "ls && gh api user"', "/bin/zsh -e -c 'gh api user'", "timeout 5 bash -c 'gh api user'", "eval 'gh api user'", "eval gh api user", "X=1 sh -c 'X=1 gh api user'",
       "sh -c 'echo $(gh api user)'", `sh -c "bash -c 'gh api user'"`, 'echo "$(gh api user)"', "echo `gh api user`",
+      "while /opt/homebrew/bin/gh pr checks 1; do :; done", "until ! ../bin/gh api user; do :; done",
     ];
     for (const command of calls) expect(guard(command), command).toBe(AUTHOR_GH_REASON);
+  });
+
+  it("finds a credential tool in the text a shell runs", () => {
+    for (const command of ["sh -c 'security find-generic-password -s x -w'", "eval 'git credential fill'", "bash -c 'ls; secret-tool lookup a b'", `zsh -c "sh -c 'git credential fill'"`]) expect(guard(command), command).toBe(CREDENTIAL_TOOL_REASON);
   });
 
   it("answers before every rule for all roles", () => {
