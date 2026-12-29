@@ -1,7 +1,7 @@
 /** Environments: named sets of secrets, bound to a track or a repo, each entry and binding signed by the owner (klyro-sh/klyro#324). */
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { buildProgram, type ProgramDeps } from "../src/cli.js";
 import {
   checkSignedApproval,
@@ -20,13 +20,14 @@ import {
   rulingKeys,
   SignatureError,
 } from "../src/decisions/passkey.js";
-import { DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts } from "../src/environments/model.js";
-import { EnvironmentStore } from "../src/environments/store.js";
+import { type BindingTarget, DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts } from "../src/environments/model.js";
+import { type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
 import { ENV_OWNER_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { buildSecurityPolicy, ownMcpAddresses, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
+import type { BindingRow, SecretFields } from "../src/web/shared-environments.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -636,5 +637,13 @@ describe("klyro env", () => {
     await writeFile(w.paths.configFile, "{ }\n");
     await w.klyro(["create", "prod"]);
     expect(await readFile(w.paths.configFile, "utf8")).toBe("{ }\n");
+  });
+});
+
+describe("the types the web app shares", () => {
+  // The type check is what fails here: the web app cannot import the model's own types.
+  it("say of an entry and a binding what the model says", () => {
+    expectTypeOf<SecretFields>().toEqualTypeOf<EnvironmentSecret>();
+    expectTypeOf<Pick<BindingRow, "kind" | "target">>().toEqualTypeOf<BindingTarget>();
   });
 });
