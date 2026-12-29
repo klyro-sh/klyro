@@ -41,10 +41,14 @@ const entrySchema = z.strictObject({
   at: z.string(),
   signature,
 });
+/** The parts of a broker command, in one place for the file and for the routes' bodies and answers. `long` is a program or a fixed argument, `text` anything else; a body limits both. */
+export const commandParts = (text = z.string(), long = z.string()) => ({
+  program: long,
+  args: z.array(z.union([long, z.strictObject({ prefix: text, kind: text })]).describe("A text, or a place the worker fills in, with the fixed text right before it")),
+  variables: z.array(z.strictObject({ variable: text, secret: text })),
+});
 const commandSchema = z.strictObject({
-  program: z.string(),
-  args: z.array(z.union([z.string(), z.strictObject({ prefix: z.string(), kind: z.string() })])),
-  variables: z.array(z.strictObject({ variable: z.string(), secret: z.string() })),
+  ...commandParts(),
   at: z.string(),
   signature,
 });

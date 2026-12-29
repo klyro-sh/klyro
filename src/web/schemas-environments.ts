@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { commandParts } from "../environments/model.js";
 import type { EnvironmentChallenge, EnvironmentsView, SignedChange, SignedContent, UnsignedChange } from "../environments/service.js";
 import type { Assert, Matches } from "./schema-checks.js";
 import { webauthnOptionsSchema } from "./schemas.js";
@@ -26,14 +27,14 @@ const secretFields = {
   prefix: text,
   variable: text,
 };
-const place = "A text, or a place the worker fills in, with the fixed text right before it";
+const commandBody = commandParts(text, longText);
 const commandFields = {
   kind: z.literal("command"),
   environment: text,
   command: text,
-  program: longText,
-  args: z.array(z.union([longText, z.strictObject({ prefix: text, kind: text })]).describe(place)).max(100),
-  variables: z.array(z.strictObject({ variable: text, secret: text })).max(100),
+  program: commandBody.program,
+  args: commandBody.args.max(100),
+  variables: commandBody.variables.max(100),
 };
 const bindFields = { kind: z.literal("bind"), target, name: text, environment: text };
 const unbindFields = { kind: z.literal("unbind"), target: z.literal("track"), name: text };
@@ -80,9 +81,7 @@ const entryRow = z
 const commandRow = z
   .strictObject({
     command: z.string(),
-    program: z.string(),
-    args: z.array(z.union([z.string(), z.strictObject({ prefix: z.string(), kind: z.string() })]).describe(place)),
-    variables: z.array(z.strictObject({ variable: z.string(), secret: z.string() })),
+    ...commandParts(),
     at: z.string().describe("When it was signed"),
     ...standing,
   })
