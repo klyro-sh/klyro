@@ -7,7 +7,7 @@ import { TmuxError } from "../sessions/tmux.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import type { ClerkReport } from "./clerk.js";
 import { errorReason } from "./errors.js";
-import { type HoldNote, parseHoldNote } from "./holds.js";
+import { holdKey, type HoldNote, parseHoldNote } from "./holds.js";
 import type { RunnerOutcome } from "./runner.js";
 import { resetTime } from "../github/budget-guard.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -241,7 +241,7 @@ export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status:
   const record = async () => {
     const holds = holdStore(deps);
     try {
-      await (note !== undefined ? holds.put(ref, note) : holds.remove([ref]));
+      await (note !== undefined ? holds.put(ref, note) : holds.remove([holdKey(ref)]));
     } catch (error) {
       const given = [...(note?.reason !== undefined ? ["reason"] : []), ...(note?.until !== undefined ? ["time"] : [])];
       const failed = given.length === 0 ? "the reason of an earlier hold could not be removed" : `its ${given.join(" and ")} ${given.length === 1 ? "was" : "were"} not recorded`;

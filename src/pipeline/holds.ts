@@ -110,9 +110,9 @@ export class HoldStore {
     await this.change((holds) => [...holds.filter((h) => h.ticket !== key), { ticket: key, at: new Date(this.deps.clock.now()).toISOString(), ...note }]);
   }
 
-  /** Removes the notes of these tickets; takes the lock and writes only when there is one. */
-  async remove(tickets: readonly TicketRef[]): Promise<void> {
-    const keys = new Set(tickets.map(holdKey));
+  /** Removes the notes under these keys (`holdKey`); takes the lock and writes only when there is one. */
+  async remove(tickets: readonly string[]): Promise<void> {
+    const keys = new Set(tickets);
     const gone = (hold: HoldEntry) => keys.has(hold.ticket);
     if (!(await this.load()).some(gone)) return;
     await this.change((holds) => (holds.some(gone) ? holds.filter((h) => !gone(h)) : undefined));

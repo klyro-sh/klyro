@@ -185,7 +185,7 @@ describe("the clerk's run", () => {
     "o/r#11": ["klyro:working", "klyro:review"],
     "o/r#12": [],
   };
-  const KEPT = ["o/r#2", "o/r#10", "o/r#11", "x/y#1"];
+  const KEPT = ["o/r#2", "o/r#10", "o/r#11"];
   async function noted() {
     const w = await world(TICKETS);
     for (const closed of ["o/r#8", "o/r#12"]) w.gh.issue(closed).state = "CLOSED";
@@ -195,7 +195,7 @@ describe("the clerk's run", () => {
     return { ...w, left };
   }
 
-  it("removes the entry of each ticket that is closed or not on hold, and keeps one whose labels are unclear", async () => {
+  it("removes the entry of each ticket that is closed, not on hold or on no registered track, and keeps one whose labels are unclear", async () => {
     const w = await noted();
     expect((await w.klyro("clerk")).error).toBeUndefined();
     expect(await w.left()).toEqual(KEPT);
@@ -217,5 +217,73 @@ describe("the clerk's run", () => {
     const { mtimeNs, ino } = await stat(w.file, { bigint: true });
     await w.klyro("clerk");
     expect(await stat(w.file, { bigint: true })).toMatchObject({ mtimeNs, ino });
+  });
+
+  /** Two tracks with a held ticket each, both noted. */
+  async function twoTracks() {
+    const w = await world({ [T]: ["klyro:held"] });
+    w.gh.addIssue("o/r#20", { labels: ["klyro:track"], subIssues: ["o/r#21"] });
+    w.gh.addIssue("o/r#21", { labels: ["klyro:held"] });
+    for (const track of [TRACK, "o/r#20"]) await w.klyro("track", "add", track);
+    await w.write([T, "o/r#21"]);
+    const left = async () => (await w.holds()).map((h) => (h as { ticket: string }).ticket);
+    return { ...w, left };
+  }
+
+  it("removes the entry of a held ticket once its track is removed, but not on a dry run", async () => {
+    const w = await twoTracks();
+    await w.klyro("clerk");
+    expect(await w.left()).toEqual([T, "o/r#21"]);
+    expect((await w.klyro("track", "remove", "o/r#20")).error).toBeUndefined();
+    await w.klyro("clerk", "--dry-run");
+    expect(await w.left()).toEqual([T, "o/r#21"]);
+    await w.klyro("clerk");
+    expect(await w.left()).toEqual([T]);
+  });
+
+  it("keeps every entry of a ticket on no track it read while one track cannot be read", async () => {
+    const w = await twoTracks();
+    await w.write([T, "o/r#21", "x/y#1"]);
+    const track = w.gh.issue("o/r#20");
+    w.gh.issues.delete("o/r#20");
+    expect((await w.klyro("clerk")).out).toContain("o/r#20: could not be read");
+    expect(await w.left()).toEqual([T, "o/r#21", "x/y#1"]);
+    w.gh.issues.set("o/r#20", track);
+    await w.klyro("clerk");
+    expect(await w.left()).toEqual([T, "o/r#21"]);
+  });
+
+  it("removes it too when that was the only track", async () => {
+    const w = await world({ [T]: ["klyro:held"] });
+    await w.klyro("track", "add", TRACK);
+    await w.write([T]);
+    await w.klyro("clerk");
+    expect(await w.holds()).toHaveLength(1);
+    await w.klyro("track", "remove", TRACK);
+    expect((await w.klyro("clerk")).error).toBeUndefined();
+    expect(await w.holds()).toEqual([]);
+  });
+
+  it("keeps it while a track comes from the cache", async () => {
+    const w = await twoTracks();
+    await w.klyro("clerk");
+    await w.write([T, "o/r#21", "x/y#1"]);
+    const { fetch } = w.gh;
+    w.deps.github.fetch = async (input, init) => {
+      if (typeof init?.body === "string" && /"number":20\b/.test(init.body)) w.gh.rateLimitedUntilEpochSeconds = Math.floor(w.clock.now() / 1000) + 600;
+      return fetch(input, init);
+    };
+    expect((await w.klyro("clerk")).out).toContain("o/r#20: GitHub is rate limited");
+    expect(await w.left()).toEqual([T, "o/r#21", "x/y#1"]);
+  });
+
+  it("keeps it while a track has more tickets than Klyro reads", async () => {
+    const w = await twoTracks();
+    await w.write([T, "o/r#21", "x/y#1"]);
+    const subIssues = Array.from({ length: 101 }, (_, i) => `o/r#${200 + i}`);
+    for (const ref of subIssues) w.gh.addIssue(ref, { labels: ["klyro:new"] });
+    w.gh.issue("o/r#20").subIssues = ["o/r#21", ...subIssues];
+    expect((await w.klyro("clerk")).error).toBeUndefined();
+    expect(await w.left()).toEqual([T, "o/r#21", "x/y#1"]);
   });
 });
