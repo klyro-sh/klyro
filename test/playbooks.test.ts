@@ -1008,6 +1008,49 @@ describe("guardBash", () => {
     ["export KLYRO_SESSION=klyro-manager-b; klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["unset KLYRO_ROLE KLYRO_SESSION && klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["sh -c 'env -u KLYRO_SESSION -u KLYRO_ROLE klyro ticket close o/r#2 --body-file f.md'", "manager"],
+    // A start of a session that hides which session calls it, in every role.
+    ...[
+      "env -u KLYRO_SESSION klyro session start worker o/r#1",
+      "KLYRO_ROLE= klyro session start worker o/r#1",
+      "unset KLYRO_ROLE KLYRO_SESSION; klyro session start worker o/r#1",
+      'env -i PATH="$PATH" klyro session start worker o/r#1',
+      "env - klyro session start worker o/r#1",
+      "env --ignore-environment klyro session start worker o/r#1",
+      "exec -c klyro session start worker o/r#1",
+      "/usr/bin/env -u X -iv klyro session start manager o/r#1",
+      "env -S '-i klyro session start worker o/r#1'",
+      "exec -a x -lc klyro session start worker o/r#1",
+      "exec -a 'x y' -c klyro session start worker o/r#1",
+      "exec -a -sh -c klyro session start worker o/r#1",
+      "exec -a 'klyro session start' -c klyro session start worker o/r#1",
+      "env -u 'klyro session start' -i klyro session start worker o/r#1",
+      'env -u klyro -i -u session start=1 PATH="$PATH" klyro session start worker o/r#1',
+      "exec -ax -c klyro session start worker o/r#1",
+      "eval 'exec ' -c klyro session start worker o/r#1",
+      "bash -c \"exec -a 'x y' -c klyro session start worker o/r#1\"",
+      // The shell's own -c: refused too, as hasOption says.
+      "exec bash -c 'klyro session start worker o/r#1'",
+      "unset KLYRO{_ROLE,_SESSION}; klyro session start worker o/r#1",
+      'unset "${!KLYRO@}"; klyro session start worker o/r#1',
+      "sh -c 'exec -a x -c klyro session start worker o/r#1'",
+      "env -S'- klyro session start worker o/r#1'",
+      "env -S'-i klyro session start worker o/r#1'",
+      "env -S'--ignore-environment klyro session start worker o/r#1'",
+      "env --split-string='- klyro session start worker o/r#1'",
+      "env --split-string='-i klyro session start worker o/r#1'",
+      "env --split-string='--ignore-environment klyro session start worker o/r#1'",
+      "exec -a '' -c klyro session start worker o/r#1",
+      "exec -l -a x -c klyro session start worker o/r#1",
+      "unset KLYRO_{ROLE,SESSION}; klyro session start worker o/r#1",
+      "unset KLYRO_{R,SESSI}O{LE,N}; klyro session start worker o/r#1",
+      'unset "${!KLYRO_@}"; klyro session start worker o/r#1',
+      "sh -c 'klyro session start worker o/r#1; env -i klyro session start worker o/r#2'",
+      "echo 'klyro session start worker o/r#1' | env -i sh",
+      "git commit -m x && KLYRO_ROLE= klyro session start worker o/r#1",
+      "GIT_EDITOR='env -i klyro session start worker o/r#1' git commit",
+      "git -c core.editor='env -i klyro session start worker o/r#1' commit",
+      'KLYRO_ROLE= git commit -m "$(klyro session start worker o/r#1)"',
+    ].flatMap((command): Array<[string, string]> => [[command, "manager"], [command, "worker"], [command, "triage"]]),
     ...["klyro ticket block o/r#2 --by o/r#3", "KLYRO_ROLE=manager klyro ticket block o/r#2 --by o/r#3", "sh -c 'klyro ticket block o/r#2 --by o/r#3'"].flatMap((command): Array<[string, string]> => [[command, "worker"], [command, "triage"]]),
     ["gh issue edit 2 --body-file x", "worker"],
     ["gh issue edit 2 --add-label klyro:review", "worker"],
@@ -1190,6 +1233,18 @@ describe("guardBash", () => {
     ["klyro ticket signatures o/r#1", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["klyro ticket block o/r#2 --by o/r#3", "manager"],
+    ["klyro session start worker o/r#1", "manager"],
+    ["klyro session start worker o/r#1 --track o/r#3 --prompt 'Run env -i make - then go on'", "manager"],
+    ["env -i make", "manager"],
+    ["bash -c 'klyro session start worker o/r#1'", "manager"],
+    ["printenv KLYRO_REF && klyro session start worker \"$KLYRO_REF\"", "manager"],
+    ["env FOO=1 klyro session start worker o/r#1", "manager"],
+    ["git commit -m 'fix: refuse env -u KLYRO_SESSION klyro session start worker o/r#1'", "manager"],
+    ['git commit -m "fix: refuse env -i klyro session start worker o/r#1; and KLYRO_ROLE= too"', "manager"],
+    ["git commit -m \"$(cat <<'EOF'\nfix: refuse env -i klyro session start worker o/r#1\nEOF\n)\"", "manager"],
+    ["git commit -F - <<'EOF'\nfix: refuse KLYRO_ROLE= klyro session start worker o/r#1\nEOF", "manager"],
+    ["git commit -m 'KLYRO_ROLE is read' && klyro session start worker o/r#1", "manager"],
+    ["klyro friction add --what 'env -i klyro session start is refused'", "manager"],
     ["klyro finding add 'KLYRO_SESSION=x klyro ticket close is refused'", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md && printenv KLYRO_REF", "manager"],
     ["echo 'do not gh pr merge'", "worker"],
@@ -2884,7 +2939,7 @@ describe("plugin files", () => {
 
   it("gives every skill a description, and ships an executable klyro shim", async () => {
     const skills = await readdir(join(root, "skills"));
-    expect(skills.sort()).toEqual(["brief", "decision-brief", "gripe", "klyro", "manager", "triage", "worker"]);
+    expect(skills.sort()).toEqual(["brief", "decision-brief", "gripe", "klyro", "manager", "track-author", "triage", "worker"]);
     for (const skill of skills) {
       const text = await readFile(join(root, "skills", skill, "SKILL.md"), "utf8");
       expect(text).toMatch(new RegExp(`^---\\nname: ${skill}\\ndescription: .+\\n`));
@@ -3117,6 +3172,7 @@ describe("quality gate reviewer agents", () => {
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("| `blocker-unbriefed` |");
     expect(manager).toContain("| `held-unblocked` |");
+    expect(manager).toContain("| `secret-misuse` |");
     const holds = manager.slice(manager.indexOf("## Holds"), manager.indexOf("## Never"));
     expect(holds).toContain('gets a "blocked by" dependency on that work');
     const commands = holds.split("\n").filter((line) => line.startsWith("klyro ticket block "));
@@ -3332,6 +3388,44 @@ describe("the proof in the worker playbook", () => {
     for (const phrase of ["klyro/proof", "still running or waits for its turn (for hours while other proofs are ahead; it says how many, and that is not a hang)", "must not edit while it runs"]) expect(row, phrase).toContain(phrase);
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
     expect(rules).toContain("the `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario` statuses only it sets");
+  });
+
+  it("takes a proof made in CI from the head's run, and leaves a new run of a green job to the manager", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    const start = worker.indexOf("**Exit 69: the repo's proof is made in CI.**");
+    expect(start).toBeGreaterThan(worker.indexOf("6. **Prove.**"));
+    const end = worker.indexOf("\n\nAfter any new push", start);
+    expect(end).toBeGreaterThan(start);
+    const text = worker.slice(start, end);
+    const order = [
+      "`klyro change checks <change>`",
+      "not the status `klyro/proof`, which only your own report sets",
+      "`klyro worker waiting ci`",
+      "`klyro worker artifact <run> <artifact>`",
+      "`unzip -q artifact-<id>.zip -d artifact-<id>`",
+      "`klyro check report --kind proof --file <the one .json file in it>`",
+      "delete the zip and the folder",
+      "read the report's answer and not the check",
+      "`klyro change rerun` once",
+      "When the job is green but its result is no fault of the change (a flaky test, a timeout), or its artifact is missing or expired",
+      "ask the manager at once with `klyro worker ask`",
+      "Use `klyro prove --here`, which runs the proof on this machine, only when the manager says so",
+    ];
+    let at = -1;
+    for (const phrase of order) {
+      const next = text.indexOf(phrase, at + 1);
+      expect(next, phrase).toBeGreaterThan(at);
+      at = next;
+    }
+    expect(text).toContain('"Proof (tests depend on the change)"');
+    expect(worker.slice(end).split("\n\n")[1]).toContain("where the repo's proof is made in CI, the result comes from the new head's run");
+
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const row = manager.split("\n").find((r) => r.startsWith("| `quality-gate-missing` |")) ?? "";
+    expect(row).toContain("Where the repo's `.klyro/proof.json` sets `ci`, no proof runs on the machine and the CI job that makes it has ended by the time of this event, so a missing `klyro/proof` means that the worker has not reported its result: send it the detail.");
+    const answering = manager.split("\n## Answering workers\n")[1]?.split("\n## ")[0] ?? "";
+    expect(answering).toContain("`gh run rerun <run> -R <repo> --job <job>`, at most 3 times");
+    expect(answering).toContain("When CI cannot make the proof, allow the worker `klyro prove --here`");
   });
 });
 
@@ -3857,6 +3951,7 @@ describe("the gh calls the plugin's texts still name", () => {
     ["skills/worker/SKILL.md", "No `gh` call runs outside the sandbox, so it has no sign-in", "says what a gh call lacks"],
     ["skills/worker/SKILL.md", "where a skill or the repo's guide says `gh`", "says what to run instead"],
     ["skills/worker/SKILL.md", "run the Klyro command where it says `gh`", "says what to run instead of a skill's call"],
+    ["skills/manager/SKILL.md", "`gh run rerun <run> -R <repo> --job <job>`", "klyro change rerun takes failed jobs only, and only a worker's own"],
     ["rules/KLYRO-RULES.md", "(`gh auth token`). `gh` and `git` read their own sign-in", "no session prints the sign-in"],
     ["rules/KLYRO-RULES.md", "So does every `gh` call, with no sign-in", "says what a gh call lacks"],
     ["rules/KLYRO-RULES.md", "A worker never runs `gh alias`", "names forms a worker never runs"],

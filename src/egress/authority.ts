@@ -25,7 +25,9 @@ import { hostKey } from "./allowlist.js";
  * the egress proxy to end TLS for the hosts that have a secret. Its private
  * key cannot be exported, stays in this process's memory, and nothing here
  * gives it out. So it is neither stored nor rotated: a process that needs a
- * new authority makes one. No session has one yet.
+ * new authority makes one. serve.ts makes one for each session whose file names
+ * an environment, and authority-files.ts writes its certificate for the
+ * session's tools.
  */
 
 const HOUR = 60 * 60_000;

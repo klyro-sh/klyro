@@ -1,5 +1,6 @@
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ASK_FIRST_GATES,
@@ -14,6 +15,7 @@ import {
   readUpdateChannel,
   saveConfig,
   setConfigValue,
+  triageMergeRulesReader,
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configFields } from "../src/web/admin.js";
@@ -695,6 +697,29 @@ function configError(fn: () => unknown): ConfigError {
   throw new Error("expected a ConfigError, but nothing was thrown");
 }
 
+describe("what decides whether a triage pull request merges without asking", () => {
+  it.each([
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}', true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}', true, false],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}', true, false],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":false}}', true, false],
+    ["{}", false, false],
+    ["{", false, true],
+  ])("is read afresh from %s, and strict when it cannot be read", async (text, autoMerge, updatesFromBranch) => {
+    const file = join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json");
+    const read = triageMergeRulesReader(file);
+    await writeFile(file, "{");
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: true });
+    await writeFile(file, text);
+    expect(await read()).toEqual({ autoMerge, updatesFromBranch });
+  });
+
+  it("is off and not from the branch with no config file, whose defaults hold", async () => {
+    const read = triageMergeRulesReader(join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json"));
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: false });
+  });
+});
+
 describe("a codex runtime's localModel", () => {
   const LOCAL = { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen3.6:35b", contextTokens: 65_536 };
   const desk = (localModel: unknown = LOCAL, rest: object = {}) => ({ runtimes: { desk: { kind: "codex", localModel } }, ...rest });
@@ -705,6 +730,10 @@ describe("a codex runtime's localModel", () => {
     expect(() => parseConfig(desk(LOCAL, { inbox: { blindPickRuntime: "desk" }, sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" } } }))).not.toThrow();
     const plain = { ...LOCAL, model: "tiny" };
     expect(() => parseConfig(desk(plain, { inbox: { blindPickRuntime: "desk", blindPickModel: "tiny" }, sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" }, agents: { "klyro-code-reviewer": "tiny" } } }))).not.toThrow();
+  });
+
+  it("still loads as the default runtime with a worker's model set, which only the start refuses", () => {
+    expect(parseConfig(desk(LOCAL, { defaultRuntime: "desk", sessions: { worker: { model: "other", small: { model: "other" } } } })).sessions.worker.model).toBe("other");
   });
 
   const { contextTokens: _left, ...noContext } = LOCAL;

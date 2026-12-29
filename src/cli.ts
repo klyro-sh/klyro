@@ -39,7 +39,9 @@ import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
 import { JobRun } from "./job-failures.js";
-import { resolvePaths } from "./paths.js";
+import { type Env, resolvePaths } from "./paths.js";
+import { Refusal } from "./refusal.js";
+import { AUTHOR_COMMAND_REASON, AUTHOR_COMMANDS } from "./sessions/author-commands.js";
 import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
@@ -51,7 +53,7 @@ import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autou
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
-import { GATE_OWNER_ONLY, ownerTypes, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { GATE_OWNER_ONLY, MERGE_RULE_OWNER_ONLY, ownerTypes, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, refuseInSession, setsMergeRule } from "./owner-only.js";
 import type { TerminalInput } from "./no-echo.js";
 import { confirm } from "./confirm.js";
 import { readUpTo } from "./stdin.js";
@@ -114,6 +116,16 @@ function commandPath(command: Command): string {
   return names.join(" ");
 }
 
+/**
+ * Refuses a `track-author` session every command but those in AUTHOR_COMMANDS.
+ * `klyro hook` passes: the runtime runs Klyro's hooks with the session's variables.
+ */
+function refuseAuthor(env: Env, command: Command): void {
+  if (env.KLYRO_ROLE !== "track-author") return;
+  const [name = ""] = commandPath(command).split(" ");
+  if (name !== "hook" && !AUTHOR_COMMANDS.includes(name)) throw new Refusal(AUTHOR_COMMAND_REASON);
+}
+
 export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   const { paths } = given;
   const terminalInput = given.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined));
@@ -135,6 +147,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     .enablePositionalOptions()
     // The GitHub budget record names the command that spent each call (src/github/budget.ts).
     .hook("preAction", async (_program, action) => {
+      refuseAuthor(deps.env, action);
       const path = commandPath(action);
       setBudgetCommand(path);
       activity.note(path, action);
@@ -206,6 +219,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     .description("Change one setting; the value is read as JSON when it parses, else as text")
     .action(async (key: string, value: string) => {
       if (key === "gates" || key.startsWith("gates.")) refuseInSession(deps.env, GATE_OWNER_ONLY);
+      if (setsMergeRule(key)) refuseInSession(deps.env, MERGE_RULE_OWNER_ONLY);
       if (key === "identity" || key.startsWith("identity.")) refuseInSession(deps.env, SIGN_IN_OWNER_ONLY);
       if (PREVIEW_RUNTIME_KEYS.includes(key)) refuseInSession(deps.env, PREVIEW_RUNTIME_OWNER_ONLY);
       const result = await settingsService(deps).setConfig(key, value, "cli");

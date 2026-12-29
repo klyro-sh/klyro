@@ -156,7 +156,9 @@ describe("settingHelp", () => {
   it("says of a local model, in its help and before a change, that prompts and code go to its address", () => {
     const help = settingHelp("runtimes.own.localModel");
     expect(help?.what).toContain("The blind pick and helpers on this runtime then send prompts and code to that address");
+    expect(help?.what).toContain("A worker can run on it too, as a preview");
     expect(help?.confirm?.text).toContain("The blind pick and helpers on the runtime own will send prompts and code to this address");
+    expect(help?.confirm?.text).toContain("A worker on it sends the ticket and the code there too");
   });
 
   it("says for each setting which kinds have it, as the config view lists them", () => {
@@ -237,7 +239,7 @@ describe("settings help catalogue", () => {
 
   it("asks about the guard only when it is turned off, and about remote access, the full portal and auto update only when turned on", () => {
     expect(entry("runtimes.claude-code.plugin").confirm?.value).toBe(false);
-    for (const key of ["remote.enabled", "remote.full", "updates.auto"]) expect(entry(key).confirm?.value, key).toBe(true);
+    for (const key of ["remote.enabled", "remote.full", "updates.auto", "selfImprovement.autoMerge"]) expect(entry(key).confirm?.value, key).toBe(true);
     for (const key of ["runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "selfImprovement.fixes"]) expect(entry(key).confirm?.value, key).toBeUndefined();
   });
 
@@ -247,6 +249,14 @@ describe("settings help catalogue", () => {
     expect(command).not.toContain("instead of Claude Code");
     expect(entry("runtimes").confirm?.text).toContain("guard");
     expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
+  });
+
+  it("says, also before the triage's own merges are turned on, that they do nothing while auto update follows the branch", () => {
+    for (const text of [entry("selfImprovement.autoMerge").confirm?.text, entry("selfImprovement.autoMerge").what]) {
+      expect(text).toContain("It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself");
+      expect(text).toContain("Once one of them changes, merges nobody was asked about reach this machine with the next update.");
+      expect(text).toContain("only pull requests that change nothing but changelog entries and SPEC.md merge without a question");
+    }
   });
 
   it("asks about the disposable files with a text that is true for every value", () => {
@@ -361,7 +371,7 @@ describe("settings help catalogue", () => {
       expect(text).toContain("no real Codex has run a worker");
       expect(text).toContain("preview");
     }
-    expect(worker?.confirm?.text).toContain("goes to your Codex provider");
+    for (const text of [worker?.confirm?.text, fallback?.confirm?.text]) expect(text).toContain("goes to your Codex provider, or to the server of the runtime's localModel.");
     for (const text of [fallback?.what, fallback?.confirm?.text]) expect(text).toContain("runs only the worker's sessions");
     const sandbox = SETTINGS_HELP["sessions.sandbox.whenUnavailable"];
     expect(sandbox?.what).toContain("A worker on Codex CLI never starts without its sandbox");

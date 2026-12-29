@@ -714,7 +714,7 @@ const READ_CASES: readonly CodeHostCase[] = [
       const seed = (n: number, fields: Partial<SeedChange> = {}) => world.seedChange(`Zed/App#${n}`, { closes: [], headRef: "fix/x", headSha: B, ...fields });
       // The title comes as the host has it: whoever shows it escapes it.
       const title = "feat: a\u001b[2J title";
-      const usual = { title, state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false };
+      const usual = { title, state: "open", author: world.owner, head: "own", headRef: "fix/x", headSha: B, baseRef: "main", defaultBranch: "main", draft: false, triageMark: false, askBeforeMerge: false };
       const cases: Array<[Partial<SeedChange>, object]> = [
         [{}, {}],
         [{ draft: true }, { draft: true }],

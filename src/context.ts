@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -568,8 +568,8 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     ended: (record, options) => cleanEndedSession({ run: deps.run, stateDir: deps.paths.stateDir, config: config.janitor, clock }, record, options),
     sandbox: {
       configDir: deps.paths.configDir,
-      // Probed once, when the first worker starts: the OS sandbox and Claude Code's version.
-      support: () => (support ??= resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env }).security.sandboxReadiness(process.platform, deps.run)),
+      // Probed once, when the first worker starts: the OS sandbox, Claude Code's version, and a model server on this machine.
+      support: () => (support ??= resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env, request: deps.localFetch }).security.sandboxReadiness(process.platform, deps.run)),
     },
   });
 }
@@ -815,6 +815,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
+    triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     pushAccess: (repo) => repoAccessForRepo(config.providers, repo).pushAccess(deps.run, repo),
     triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),

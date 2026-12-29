@@ -1,1 +1,42 @@
-{"version": 1, "command": ["./zuke", "proof"], "changedTests": ["./node_modules/.bin/vitest", "run", "--bail=1", "--passWithNoTests"], "timeoutMinutes": 20, "tests": ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|egress-tls.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|process-sandbox-live.test.ts|remote-full.test.ts|remote.test.ts|runtime-sign-in-socket.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"]}
+{
+  "version": 1,
+  "ci": {
+    "artifact": "klyro-proof"
+  },
+  "command": [
+    "./zuke",
+    "proof"
+  ],
+  "changedTests": [
+    "./node_modules/.bin/vitest",
+    "run",
+    "--bail=1",
+    "--passWithNoTests"
+  ],
+  "timeoutMinutes": 20,
+  "tests": [
+    "test/**",
+    "web/src/**/*.test.{ts,tsx}"
+  ],
+  "notTests": [
+    "test/admin.test.ts",
+    "test/codex-session-check-port.test.ts",
+    "test/egress-port.test.ts",
+    "test/egress-proxy.test.ts",
+    "test/egress-ready-port.test.ts",
+    "test/egress-serve-port.test.ts",
+    "test/egress-tls.test.ts",
+    "test/inbox-server.test.ts",
+    "test/key-relay-port.test.ts",
+    "test/mcp-http.test.ts",
+    "test/oauth.test.ts",
+    "test/portal-actions.test.ts",
+    "test/process-sandbox-live.test.ts",
+    "test/remote-full.test.ts",
+    "test/remote.test.ts",
+    "test/runtime-sign-in-socket.test.ts",
+    "test/sandbox-inner-port.test.ts",
+    "test/signin.test.ts",
+    "test/terminal.test.ts"
+  ]
+}

@@ -80,6 +80,8 @@ export function klyroSecretPaths(stateDir: string, configDir: string, realPaths?
       file(join(d, "remote-enroll.json")),
       file(join(d, "remote-serve.json")),
       file(join(d, "clerk.json")),
+      // Which session has which secrets, and a worker must not clear what it did.
+      file(join(d, "misuse.json")),
       // The sign-in of Klyro's own Codex sessions. The rest of that folder stays readable: a session's commands need parts of it.
       file(join(codexHomeDir(d), "auth.json")),
     ]),

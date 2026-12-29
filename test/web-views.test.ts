@@ -846,12 +846,12 @@ describe("Settings view: runtimes", () => {
     expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both, "track-author": both } });
   });
 
-  it("offers a codex runtime with a local model to the blind pick and the helpers, and to no session role", async () => {
+  it("offers a codex runtime with a local model to the worker, the blind pick and the helpers, and to no other session role", async () => {
     const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
     const w = await world({ config: { runtimes: { cx: { kind: "codex" }, desk: { kind: "codex", localModel } } } });
     const { ids, sessionIds, roleIds, helperIds } = (await w.views.settings()).settings.runtimes;
     const only = ["claude-code"];
-    expect({ sessionIds, roleIds }).toEqual({ sessionIds: only, roleIds: { manager: only, worker: ["claude-code", "cx"], triage: only, "track-author": only } });
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: only, roleIds: { manager: only, worker: ["claude-code", "cx", "desk"], triage: only, "track-author": only } });
     // The page offers the blind pick every id.
     expect([ids, helperIds]).toEqual([["claude-code", "cx", "desk"], ["claude-code", "cx", "desk"]]);
   });
@@ -2075,7 +2075,7 @@ describe("the Inbox: what each item is called", () => {
       [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
       [clerk("finding-4-x", "merge"), undefined],
       [clerk("close-track-1-x", "merge"), undefined],
-      [sampleTriageDecision(), undefined],
+      [sampleTriageDecision(), [{ key: "selfImprovement.autoMerge" }, { key: "gates.sensitiveExcept" }, { key: "gates.holdNewDependencies" }, { key: "updates.auto" }, { key: "updates.channel" }]],
       ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),
       [sampleDecision({ id: "merge-own", kind: "approval", askFirst: "merge", ...text }), undefined],
       [sampleDecision({ id: "accept-own", kind: "approval", ...text }), undefined],

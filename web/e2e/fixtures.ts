@@ -30,6 +30,7 @@ import type {
 } from "../../src/web/shared.ts";
 import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
+import type { ChallengeAnswer, EntryRow, EnvironmentsView } from "../../src/web/shared-environments.ts";
 import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -400,9 +401,36 @@ const trustOpen = {
   },
 } as const;
 
-/** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. */
+/** The question of the decision with steps, commands and links, which `inbox-commands` opens. */
+export const COMMANDS_QUESTION = "Move the finished sessions out of the way?";
+/** Wider than a phone, with two spaces in a row near its start, where no line ends. */
+export const WIDE_COMMAND = `mv  ~/.local/state/klyro/sessions/klyro-worker-${TOKEN} ~/.local/state/klyro/finished/klyro-worker-${TOKEN}`;
+/** The newest open one, so it never opens by itself. */
+const commandsOpen = {
+  ...longOpen,
+  decision: {
+    ...longOpen.decision,
+    postedAt: AT,
+    posted: {
+      ...longOpen.decision.posted,
+      id: "track-147-finished-sessions",
+      question: COMMANDS_QUESTION,
+      why: `The janitor cannot move them, see ${REF}.\nOnly you can, with \`mv\`.\n\nWhat changed: https://github.com/${LONG_REPO}/pull/4243/files`,
+      options: [
+        { id: "move", label: "Move them", effect: `Run in a terminal:\n1. \`klyro session stop klyro-worker-4242\`\n2. \`${WIDE_COMMAND}\`\n3. Answer here.`, example: "- One session is stopped.\n- Its files are kept." },
+        { id: "leave", label: "Leave them", effect: "They stay where they are.", example: "The list of sessions stays long." },
+      ],
+      recommended: "move",
+      recommendedBecause: "The files are kept.",
+      meanwhile: "The worker goes on with the tests.",
+      important: false,
+    },
+  },
+} as const;
+
+/** The Inbox's own decisions (`/inbox` in check.ts): three open and one answered. */
 const inboxDecisions = {
-  decisions: [settingsOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
+  decisions: [commandsOpen, settingsOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
   passkey: true,
 } satisfies DecisionsResponse;
 
@@ -1068,6 +1096,70 @@ const linearKey = {
   tracks: ["linear:example:owner/app:APP-1"],
 } satisfies LinearKeyView;
 
+/** Names and hosts at their longest: 40 and 63 characters without a space. */
+const LONG_SECRET = `s${"e".repeat(39)}`;
+const LONG_ENVIRONMENT = `e${"n".repeat(39)}`;
+const environmentEntry = {
+  secret: "openai",
+  hosts: ["api.openai.com", `${"h".repeat(63)}.${"o".repeat(63)}.example.com`],
+  wildcard: false,
+  header: "Authorization",
+  prefix: "Bearer",
+  variable: "OPENAI_API_KEY",
+  at: AT,
+  counts: true,
+} satisfies EntryRow;
+
+const environments = {
+  version: "0".repeat(64),
+  passkey: "registered",
+  environments: [
+    {
+      name: "prod",
+      secrets: [
+        environmentEntry,
+        { secret: LONG_SECRET, hosts: ["*.maps.example.com"], wildcard: true, header: `X-${"K".repeat(38)}`, prefix: "", variable: `${LONG_SECRET.toUpperCase()}_API_KEY`, at: DAY_BEFORE, why: "its signature is not of the Mac's passkey that is registered now, so sign it again" },
+      ],
+      // The page shows no broker command yet: klyro-sh/klyro#1057.
+      commands: [{ command: "send-mail", program: "/usr/local/bin/send-mail", args: ["--to", { prefix: "id=", kind: "number" }], variables: [{ variable: "MAIL_API_KEY", secret: "mail" }], at: DAY_BEFORE, counts: true }],
+    },
+    { name: LONG_ENVIRONMENT, secrets: [], commands: [] },
+  ],
+  bindings: [
+    { kind: "track", target: TRACK, environment: "prod", counts: true },
+    { kind: "track", target: LONG_REF, environment: null, counts: true },
+    { kind: "repo", target: LONG_REPO, environment: LONG_ENVIRONMENT, why: "its signature is not of the Mac's passkey that is registered now, so sign it again" },
+  ],
+  stored: ["openai", "mail"],
+} satisfies EnvironmentsView;
+
+/** The Environments page with an answer to its challenge, for `environments-open` in check.ts: an edit that changes each field. */
+export const ENVIRONMENTS_FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": identity,
+  "/api/away": away,
+  "/api/now/waiting": waiting,
+  "/api/tracks/names": trackNames,
+  "/api/decisions": decisions,
+  "/api/sessions": sessionsList,
+  "/api/health": health,
+  "/api/environments": environments,
+  "POST /api/environments/challenge": {
+    options: { challenge: "AAAA" },
+    content: {
+      kind: "secret",
+      environment: "prod",
+      secret: "openai",
+      hosts: [`${"n".repeat(63)}.${"o".repeat(63)}.example.com`, "*.openai.com"],
+      wildcard: true,
+      header: `X-${"K".repeat(38)}`,
+      prefix: "Token",
+      variable: `${"V".repeat(60)}_KEY`,
+      at: CLOCK,
+    },
+    before: environmentEntry,
+  } satisfies ChallengeAnswer & { options: unknown },
+};
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
@@ -1088,6 +1180,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/improve": improve,
   "/api/improve/memory-digest": memoryDigest,
   "/api/memory": memory,
+  "/api/environments": environments,
   "/api/admin/activity": activity,
   "/api/admin/settings-history": settingsHistory,
   "/api/admin/config": config,

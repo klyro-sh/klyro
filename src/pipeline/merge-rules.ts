@@ -11,7 +11,7 @@ import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { dependencyChanges, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
-import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
+import { fileNames, isExcepted, matchesAny, MAX_PULL_FILES, mayReachOthers, sensitiveFiles } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
 /** A PR must be ready on the same head this long before it merges, so a quick follow-up push or a late review is not raced. */
@@ -161,6 +161,10 @@ export interface FileChecks {
   readonly dependencies: readonly string[];
   /** Its files on the sensitive-path list, by the running build's list and the owner's config. */
   readonly sensitive: readonly string[];
+  /** Its files that ask whatever `gates.sensitiveExcept` says (`FileRules.alwaysAsk`); none of them is in `sensitive` too. */
+  readonly alwaysAsk: readonly string[];
+  /** With `klyrosOwn`, its files that may reach other people's machines (`mayReachOthers`); empty without. */
+  readonly reachesOthers: readonly string[];
   /** How many of its files would be in `sensitive` but for `gates.sensitiveExcept`. */
   readonly excepted: number;
   /** GitHub listed MAX_PULL_FILES files or more, so the list may be cut off. */
@@ -169,7 +173,7 @@ export interface FileChecks {
 
 /** Whether these file checks keep the PR for the owner's go-ahead. */
 export function filesHold(files: FileChecks): boolean {
-  return files.dependencies.length > 0 || files.sensitive.length > 0 || files.capped;
+  return files.dependencies.length > 0 || files.sensitive.length > 0 || files.alwaysAsk.length > 0 || files.capped;
 }
 
 /** What the file checks of a PR go by, besides its files. */
@@ -182,6 +186,10 @@ export interface FileRules {
   readonly sensitivePaths: readonly string[];
   /** The owner's `gates.sensitiveExcept`. */
   readonly sensitiveExcept: readonly string[];
+  /** Globs of files that ask in every repo, whatever `sensitiveExcept` says; none for a ticket's PR. */
+  readonly alwaysAsk?: readonly string[];
+  /** Whether to name the files that may reach other people's machines: only for a merge without asking in Klyro's own repo. */
+  readonly klyrosOwn?: boolean;
 }
 
 /**
@@ -202,7 +210,7 @@ export async function pullFileChecks(
   const pr = formatChangeRef(pull.ref);
   if (host.files === undefined) return { files: undefined, note: `${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run` };
   const key = pullKey(pull.ref);
-  const { holdDependencies, sensitivePaths: extra, sensitiveExcept: except } = rules;
+  const { holdDependencies, sensitivePaths: extra, sensitiveExcept: except, alwaysAsk = [] } = rules;
   let kept = state.pullFiles[key];
   let changes = state.dependencies[key];
   if (kept?.head !== pull.headSha || (holdDependencies && changes?.head !== pull.headSha)) {
@@ -221,14 +229,19 @@ export async function pullFileChecks(
   }
   const { names, capped } = kept;
   const repos = new Set(rules.repos.map((repo) => repo.toLowerCase()));
-  const listed = [...repos].flatMap((repo) => sensitiveFiles(repo, names, extra).map((name) => ({ name, excepted: isExcepted(repo, name, extra, except) })));
+  const always = names.filter((name) => matchesAny(name, alwaysAsk));
+  const asked = new Set(always);
+  const others = names.filter((name) => !asked.has(name));
+  const listed = [...repos].flatMap((repo) => sensitiveFiles(repo, others, extra).map((name) => ({ name, excepted: isExcepted(repo, name, extra, except) })));
   // Sensitive for one of the repos with no exception there is enough to ask.
   const sensitive = new Set(listed.filter((f) => !f.excepted).map((f) => f.name));
   return {
     files: {
       dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
       sensitive: names.filter((name) => sensitive.has(name)),
-      excepted: new Set(listed.map((f) => f.name)).size - sensitive.size,
+      alwaysAsk: always,
+      reachesOthers: rules.klyrosOwn === true ? names.filter(mayReachOthers) : [],
+      excepted: new Set(listed.map((f) => f.name).filter((name) => !sensitive.has(name))).size,
       capped,
     },
   };
