@@ -426,7 +426,8 @@ flowchart LR
 - `src/update-survey.ts`: `surveyClone`, the one order of the reasons that stop an update, which every reader but doctor on `branch` takes, and the record of a rejected tag.
 - `src/update.ts`: The self-update.
 - `src/updates.ts`: The data of System > Updates.
-- `src/verify.ts`: The checks of `klyro verify` (the installed dependencies and their registry signatures).
+- `src/verify.ts`: The checks of `klyro verify`: the installed dependencies, their registry signatures, and that the clone is a signed release with unchanged files whose commit `dist/build.json` names.
+  It writes in the clone only the objects it fetches, `FETCH_HEAD` and two refs under `refs/klyro-release/`.
 - `src/version.ts`: Klyro's version for `klyro --version` and `GET /meta`.
 - `src/web/`: The HTTP server, and what the server and the React app share.
   - `actions.ts`: the owner's actions on the page.
