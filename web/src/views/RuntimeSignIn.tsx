@@ -132,9 +132,11 @@ export function RuntimeSignIn({ runtime, sessions }: { runtime: string; sessions
     setLine({ text: "The sign-in ended. Klyro is checking whether you are signed in." });
     try {
       const rows = await readRows(true);
+      if (!mounted.current) return;
       setKnown((now) => now && { ...now, rows });
       setLine({ text: outcome(end, stateOf(rowOf(rows, runtime), sessions)) });
     } catch (e) {
+      if (!mounted.current) return;
       const why = "error" in end ? `${sentence(end.error)} ` : "";
       setLine({ text: `${why}Klyro could not check whether you are signed in: ${(e as Error).message}`, error: true, retry: end });
     }
