@@ -125,8 +125,9 @@ describe("when a release is due", () => {
     expect([first?.text, second?.text].map((t) => /\d+ changes? waits?/.exec(t ?? "")?.[0])).toEqual(["1 change waits", "2 changes wait"]);
   });
 
-  it("counts a merged pull request as one change, and names it for its security entry", async () => {
+  it.each(["separate", "combined"])("counts a merged pull request as one change, and names it for its security entry, with log.diffMerges %s", async (format) => {
     const r = await rig();
+    await git(r.root, "config", "log.diffMerges", format);
     await r.release("1.0.0");
     await git(r.remote, "checkout", "--quiet", "-b", "topic");
     await r.land("wip", { "changes/topic.md": entry(true) });

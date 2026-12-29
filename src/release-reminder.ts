@@ -191,7 +191,7 @@ async function fixesAfter(deps: ReleaseDeps, from: string, to: string): Promise<
  */
 async function securityFixes(deps: ReleaseDeps, from: string, to: string): Promise<string[]> {
   const log = await commandsFor(deps).read([
-    "log", "-z", "--first-parent", "-m", "--diff-filter=A", "--no-renames", "--raw", "--no-abbrev", "--no-show-signature", "--no-color",
+    "log", "-z", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A", "--no-renames", "--raw", "--no-abbrev", "--no-show-signature", "--no-color",
     "--format=%H%x1f%s", `${from}..${to}`, "--", `${CHANGES_DIR}/`,
   ]);
   const added = addedEntries(log);
