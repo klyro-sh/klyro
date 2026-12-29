@@ -21,6 +21,8 @@ interface Needles {
   readonly value: string;
   readonly base64: readonly string[];
   readonly hex: string;
+  /** The base64 body of each private key in PEM form inside the value. */
+  readonly keys: readonly string[];
 }
 
 /** A text as one form reads it. `lineAt` gives the line of the text itself that a place in the reading comes from. */
@@ -36,7 +38,7 @@ export class StoredValues {
   private readonly secrets: readonly Needles[];
 
   constructor(values: ReadonlyMap<string, string>) {
-    this.secrets = [...values].map(([name, value]) => ({ name, value, base64: base64Needles(value), hex: Buffer.from(value).toString("hex") }));
+    this.secrets = [...values].map(([name, value]) => ({ name, value, base64: base64Needles(value), hex: Buffer.from(value).toString("hex"), keys: keyBodies(value) }));
   }
 
   /** The first line that holds each value, and the first form that finds it there, by the secret's name. */
@@ -73,7 +75,8 @@ function readings(text: string): Reading[] {
     ...(text.includes("\\") ? [byLine("json", jsonDecoded(text))] : []),
     ...(text.includes("%") ? [byLine("url", urlDecoded(text))] : []),
     ...(text.includes("+") ? [byLine("url", urlDecoded(text.replaceAll("+", " ")))] : []),
-    base64Reading(text),
+    base64Reading(text, (s) => [...s.base64, ...s.keys]),
+    ...(text.includes("\\") ? [base64Reading(jsonDecoded(text).replace(ESCAPED_LINE_ENDS, ""), (s) => s.keys)] : []),
     byLine("hex", text.toLowerCase(), (s) => [s.hex]),
   ];
 }
@@ -105,13 +108,13 @@ function decoded(escape: string, code = ""): string {
  * that spans lines fills those in the middle, and only the first line can have
  * other text before it and the last one after it.
  */
-function base64Reading(text: string): Reading {
+function base64Reading(text: string, needles: Reading["needles"]): Reading {
   const lines = text.split("\n").map((line) => line.trim());
   const lineAt = (index: number) => {
     let end = 0;
     return lines.findIndex((line) => (end += line.length) > index);
   };
-  return { form: "base64", text: lines.join(""), needles: (s) => s.base64, lineAt };
+  return { form: "base64", text: lines.join(""), needles, lineAt };
 }
 
 /**
@@ -126,4 +129,26 @@ function base64Needles(value: string): string[] {
     return (["base64", "base64url"] as const).map((alphabet) => bytes.toString(alphabet).slice(...own));
   });
   return [...new Set(needles)];
+}
+
+/** The line ends inside a JSON string, as they stand after `jsonDecoded`, which leaves the line feeds escaped. */
+const ESCAPED_LINE_ENDS = /\\(?:[nr]|u000[aA])|\r/g;
+
+/** A private key in PEM form, whatever its kind. In parts, since scanners take the lines written in one piece for a key. */
+const PRIVATE_KEY = new RegExp(["BEGIN", "END"].map((edge) => `-----${edge} (?:[A-Z0-9]+ )*PRIVATE KEY-----`).join("((?:(?!-----)[^])*)"), "g");
+
+/** Shorter than the body of any key, so that a placeholder between the two lines is not looked for. */
+const SHORTEST_KEY = 40;
+
+/**
+ * The base64 body of each private key in PEM form that a value holds, on one
+ * line and without padding. A value has no line end of its own: the lines of a
+ * key in it are parted by escaped ones or by spaces. A line that is not base64
+ * is a header, such as those of an old key with a passphrase.
+ */
+function keyBodies(value: string): string[] {
+  const bodies = [...jsonDecoded(value).replace(ESCAPED_LINE_ENDS, "\n").matchAll(PRIVATE_KEY)].map(([, body = ""]) =>
+    body.split(/\s+/).filter((line) => /^[A-Za-z0-9+/]+=*$/.test(line)).join("").replace(/=+$/, ""),
+  );
+  return [...new Set(bodies)].filter((body) => body.length >= SHORTEST_KEY);
 }
