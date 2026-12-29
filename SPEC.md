@@ -1777,6 +1777,8 @@ The clerk does nothing with the two results yet.
     Where osv-scanner reports the same lockfile, package and version with an id or alias in common, only osv-scanner's finding stays, with its rule, the higher severity of the two, and the fix command in its message.
     The detail of `cve-lite` says how many were left out.
     Klyro prints a fix command only when it is made of the npm, pnpm, yarn or bun commands that add or update dependencies, in the forms the tool writes, with names and versions from the registry: nothing a shell can read as something else, no command that runs a package, no address, git source or file as a package, and no npm alias, which reads as one package and installs another.
+    It shows one only when it changes the finding's own package and no other: the tool can also name a parent that brings the package in, and whoever wrote the lockfile chose that name.
+    So a finding in a package that only another one brings in mostly has no fix command.
     It leaves out one of more than 200 characters, because a cut one can name another package.
     A finding of which the tool could load only the id gets none, since nothing says that the package's fix command covers it.
     It never runs a fix command, and never starts the tool with an option that changes files or opens a pull request.
