@@ -3,18 +3,18 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { codexHomeDir, remoteKeysFile } from "../paths.js";
 import { Refusal } from "../refusal.js";
-import { RUNTIME_CREDENTIAL_PATHS } from "../runtimes/credentials.js";
+import { CLAUDE_CODE_SESSION_ENV, RUNTIME_CREDENTIAL_PATHS } from "../runtimes/credentials.js";
 import { safeText } from "../text.js";
 import { codeOf, nodeSafeFileSystem, readVerified, type SafeFileHandle, type SafeFileSystem } from "./safe-read.js";
 
 /**
  * The one list of paths no session may read: the credentials under the home
- * folder and Klyro's own secrets. `buildSecurityPolicy` turns it into the
- * sessions' read deny rules, and `klyro check report`, which runs
- * outside a worker's sandbox as the owner, refuses a `--file` under it, so a
- * worker cannot make Klyro read for it what its own sandbox keeps from it.
- * Edit-only protections (files a worker may read but not change) are not in
- * it.
+ * folder, the files with the sessions' proxy tokens and Klyro's own secrets.
+ * `buildSecurityPolicy` turns it into the sessions' read deny rules, and
+ * `klyro check report`, which runs outside a worker's sandbox as the owner,
+ * refuses a `--file` under it, so a worker cannot make Klyro read for it what
+ * its own sandbox keeps from it. Edit-only protections (files a worker may read
+ * but not change) are not in it.
  */
 
 /**
@@ -98,6 +98,8 @@ export interface ProtectedPathsInput {
   readonly home: string;
   /** The credential files a variable named (src/sessions/credential-files.ts), each by its given and its real path. */
   readonly credentialFiles?: readonly string[];
+  /** The folders with proxy tokens beside `~/.claude/session-env` (`sessionEnvFolders` there). */
+  readonly sessionEnvFolders?: readonly string[];
   /** `stateDir` and `configDir` mapped to their real paths, where a symlink makes them differ. */
   readonly realPaths?: Readonly<Record<string, string>>;
   /** Resolves a path's symlinks; `node:fs/promises` by default. A path that does not resolve is left out. */
@@ -108,8 +110,9 @@ export interface ProtectedPathsInput {
  * Every path the sessions' `Read(...)` deny rules protect, as absolute paths,
  * each a file or a folder: the credential paths under the given home and
  * under its real path, each credential path's own real path where it
- * resolves elsewhere (`~/.ssh` as a symlink into a dotfiles folder), and
- * Klyro's secrets in both forms.
+ * resolves elsewhere (`~/.ssh` as a symlink into a dotfiles folder), the
+ * folders with the sessions' proxy tokens in the same forms, and Klyro's
+ * secrets in both forms.
  */
 export async function protectedReadPaths(input: ProtectedPathsInput): Promise<string[]> {
   const resolveReal = input.realpath ?? ((path: string) => realpath(path));
@@ -124,14 +127,14 @@ export async function protectedReadPaths(input: ProtectedPathsInput): Promise<st
   const homes = unique([home, trimEnd((await real(home)) ?? home)]);
   const credentials: string[] = [];
   for (const h of homes) {
-    for (const p of CREDENTIAL_PATHS) {
+    for (const p of [...CREDENTIAL_PATHS, CLAUDE_CODE_SESSION_ENV]) {
       const path = join(h, p.slice(2));
       credentials.push(path);
       const resolved = await real(path);
       if (resolved !== undefined) credentials.push(trimEnd(resolved));
     }
   }
-  return unique([...credentials, ...(input.credentialFiles ?? []), ...klyroSecretPaths(input.stateDir, input.configDir, input.realPaths).map((s) => s.path)]);
+  return unique([...credentials, ...(input.credentialFiles ?? []), ...(input.sessionEnvFolders ?? []), ...klyroSecretPaths(input.stateDir, input.configDir, input.realPaths).map((s) => s.path)]);
 }
 
 /**
@@ -162,18 +165,20 @@ export const nodeCheckFileSystem: CheckFileSystem = nodeSafeFileSystem;
  * The read-protected list for a command that runs outside the sandbox:
  * Klyro's state and config folders by both names, the home folder the
  * deny rules' `~/` means (`os.homedir()` unless given), and the recorded
- * credential files, never one the caller's environment names.
+ * credential files with the `session-env` folders beside them, never one the
+ * caller's environment names.
  */
 export async function protectedReadPathsFor(input: { readonly stateDir: string; readonly configDir: string; readonly home?: string }): Promise<string[]> {
   // Loaded here, not above: the guard loads this file on every tool call.
-  const { credentialFiles } = await import("./credential-files.js");
+  const { credentialFiles, sessionEnvFolders } = await import("./credential-files.js");
   const realOf = async (path: string) => realpath(path).catch(() => path);
-  const { stateDir, configDir } = input;
+  const { stateDir, configDir, home = homedir() } = input;
   return protectedReadPaths({
     stateDir,
     configDir,
-    home: input.home ?? homedir(),
+    home,
     credentialFiles: credentialFiles(stateDir),
+    sessionEnvFolders: sessionEnvFolders(stateDir, home),
     realPaths: { [stateDir]: await realOf(stateDir), [configDir]: await realOf(configDir) },
   });
 }

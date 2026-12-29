@@ -99,6 +99,7 @@ export const UNCHECKED_COMMANDS: Readonly<Record<string, string>> = {
   "secret set": OWNER,
   "secret rm": OWNER,
   "secret rotate-key": OWNER,
+  "secret misuse settle": OWNER,
   "env create": OWNER,
   "env rm": OWNER,
   "env bind": OWNER,

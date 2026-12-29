@@ -1,25 +1,33 @@
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { commandText, safeText } from "../../../src/text";
-import { type BindingRow, type EntryRow, type EnvironmentsView, isWildcard } from "../../../src/web/shared-environments";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { safeText } from "../../../src/text";
+import { type BindingRow, type CommandRow, type EntryRow, type EnvironmentsView, isWildcard, type UnsignedChange } from "../../../src/web/shared-environments";
 import { CommandText } from "../command-text";
 import { Badge, Button, EmptyState, ErrorState, LoadingState } from "../components";
 import { useIdentity } from "../identity";
 import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
+import { CommandForm } from "./environments/CommandForm";
+import { Commands } from "./environments/Commands";
 import { ChangeDialog, SignDialog } from "./environments/Dialogs";
 import { BindForm, SecretForm } from "./environments/Forms";
+import { type Act, NoValue, Row, RowButton, Warning } from "./environments/rows";
 import { useChallenge } from "./environments/use-challenge";
-import { type Asked, canSign, type Challenge, environmentText, type PageChange, readEnvironments, sentAs, signedOn } from "./environments/words";
+import { type Asked, canSign, type Challenge, environmentText, readEnvironments, sentAs, signedOn } from "./environments/words";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./environments.css";
 
 /** The form that is open, with the environments as they were when it opened. */
 type OpenForm = { readonly base: EnvironmentsView; /** Another number each time one opens, so that no field of the last one stays. */ readonly id: number } & FormKind;
-type FormKind = { readonly kind: "secret"; readonly environment: string; readonly entry?: EntryRow } | { readonly kind: "bind" };
+type FormKind =
+  | { readonly kind: "secret"; readonly environment: string; readonly entry?: EntryRow }
+  | { readonly kind: "command"; readonly environment: string; readonly entry?: CommandRow }
+  | { readonly kind: "bind" };
 type FormWanted = { readonly base: EnvironmentsView } & FormKind;
 type OpenDialog =
   /** `form`: the open form asked for it, and closes once it is signed. */
-  { readonly kind: "sign"; readonly asked: Asked; readonly challenge: Challenge; readonly form: boolean } | { readonly kind: "change"; readonly change: PageChange; readonly form: boolean };
+  { readonly kind: "sign"; readonly asked: Asked; readonly challenge: Challenge; readonly form: boolean }
+  /** `usedBy`: the broker commands that use the secret it removes, as the page showed them. */
+  | { readonly kind: "change"; readonly change: UnsignedChange; readonly usedBy?: readonly string[] | undefined; readonly form: boolean };
 
 /**
  * The environments: which secrets workers may use, and where. The localhost page alone has it. A change that gives
@@ -81,11 +89,11 @@ export function Environments() {
     forms.current += 1;
     setForm({ ...next, id: forms.current });
   };
-  const change = (event: MouseEvent<HTMLElement>, what: PageChange) => {
+  const change: OnChange = (event, what, usedBy) => {
     opener.current = event.currentTarget;
     asking.drop();
     setSaid(undefined);
-    open({ kind: "change", change: what, form: false });
+    open({ kind: "change", change: what, usedBy, form: false });
   };
   const create: Act = (event) => change(event, { kind: "create", environment: "" });
   const sign = (event: MouseEvent<HTMLElement>, asked: Asked) => {
@@ -149,6 +157,7 @@ export function Environments() {
               {...formEnds}
             />
           )}
+          {form?.kind === "command" && <CommandForm key={form.id} base={form.base} environment={form.environment} entry={form.entry} {...formEnds} />}
           {form?.kind === "bind" && (
             <BindForm
               key={form.id}
@@ -162,15 +171,19 @@ export function Environments() {
               An environment is a named set of secrets, each with the only hosts it may go to. You bind it to a track or a repo, whose workers may then use them.
             </EmptyState>
           )}
-          {view.environments.map(({ name, secrets }) => (
+          {view.environments.map(({ name, secrets, commands }) => (
             <EnvironmentSection
               key={name}
               view={view}
               name={name}
               secrets={secrets}
+              commands={commands}
               onAdd={(e) => openForm(e, { kind: "secret", environment: name, base: view })}
               onEdit={(e, entry) => openForm(e, { kind: "secret", environment: name, entry, base: view })}
               onSign={(e, { secret, hosts, wildcard, header, prefix, variable }) => sign(e, { base: view, change: { kind: "secret", environment: name, secret, hosts, wildcard, header, prefix, variable } })}
+              onAddCommand={(e) => openForm(e, { kind: "command", environment: name, base: view })}
+              onEditCommand={(e, entry) => openForm(e, { kind: "command", environment: name, entry, base: view })}
+              onSignCommand={(e, { command, program, args, variables }) => sign(e, { base: view, change: { kind: "command", environment: name, command, program, args, variables } })}
               onChange={change}
             />
           ))}
@@ -189,7 +202,7 @@ export function Environments() {
         </>
       )}
       {dialog?.kind === "sign" && <SignDialog {...ends} asked={dialog.asked} first={dialog.challenge} onDone={done("Signed and stored.", dialog.form)} />}
-      {dialog?.kind === "change" && <ChangeDialog {...ends} change={dialog.change} onDone={done("The change is made.", dialog.form)} />}
+      {dialog?.kind === "change" && <ChangeDialog {...ends} change={dialog.change} usedBy={dialog.usedBy} onDone={done("The change is made.", dialog.form)} />}
     </section>
   );
 }
@@ -217,52 +230,29 @@ function PasskeyState({ view }: { view: EnvironmentsView }) {
   return <div className="notice">What gives workers more is signed with a passkey, and this Mac has none. Register one in {access}.</div>;
 }
 
-type Act = (event: MouseEvent<HTMLElement>) => void;
-
 /** A track by its short name, with its ref in the title; a repo by its own. */
 function Target({ kind, target }: Pick<BindingRow, "kind" | "target">) {
   const { nameOf } = useTrackNames();
   return kind === "track" ? <span title={safeText(target)}>{safeText(nameOf(target))}</span> : <span>{safeText(target)}</span>;
 }
 
-function Warning({ why }: { why: string | undefined }) {
-  if (why === undefined) return null;
-  return (
-    <p className="environments-why">
-      <Badge tone="warn">Does not count</Badge> {safeText(why)}
-    </p>
-  );
-}
-
-/** A text button whose name says what it is about: the page has many of each. */
-function RowButton({ label, about, disabled, onClick }: { label: string; about: string; disabled?: boolean; onClick: Act }) {
-  return (
-    <Button variant="text" aria-label={safeText(`${label}: ${about}`)} disabled={disabled} onClick={onClick}>
-      {label}
-    </Button>
-  );
-}
-
-function Row({ children, actions }: { children: ReactNode; actions: ReactNode }) {
-  return (
-    <li className="environments-row">
-      <div className="environments-body">{children}</div>
-      <div className="environments-actions">{actions}</div>
-    </li>
-  );
-}
+type OnChange = (event: MouseEvent<HTMLElement>, change: UnsignedChange, usedBy?: readonly string[]) => void;
 
 interface SectionProps {
   readonly view: EnvironmentsView;
   readonly name: string;
   readonly secrets: readonly EntryRow[];
+  readonly commands: readonly CommandRow[];
   readonly onAdd: Act;
   readonly onEdit: (event: MouseEvent<HTMLElement>, entry: EntryRow) => void;
   readonly onSign: (event: MouseEvent<HTMLElement>, entry: EntryRow) => void;
-  readonly onChange: (event: MouseEvent<HTMLElement>, change: PageChange) => void;
+  readonly onAddCommand: Act;
+  readonly onEditCommand: (event: MouseEvent<HTMLElement>, entry: CommandRow) => void;
+  readonly onSignCommand: (event: MouseEvent<HTMLElement>, entry: CommandRow) => void;
+  readonly onChange: OnChange;
 }
 
-function EnvironmentSection({ view, name, secrets, onAdd, onEdit, onSign, onChange }: SectionProps) {
+function EnvironmentSection({ view, name, secrets, commands, onAdd, onEdit, onSign, onAddCommand, onEditCommand, onSignCommand, onChange }: SectionProps) {
   const off = !canSign(view);
   const bound = view.bindings.filter((b) => b.environment === name);
   const now = new Date();
@@ -272,6 +262,9 @@ function EnvironmentSection({ view, name, secrets, onAdd, onEdit, onSign, onChan
         <h2>{safeText(name)}</h2>
         <Button variant="secondary" aria-label={safeText(`Add a secret to ${name}`)} disabled={off} onClick={onAdd}>
           Add a secret
+        </Button>
+        <Button variant="secondary" aria-label={safeText(`Add a broker command to ${name}`)} disabled={off} onClick={onAddCommand}>
+          Add a broker command
         </Button>
         <RowButton label="Remove" about={name} onClick={(e) => onChange(e, { kind: "remove-environment", environment: name })} />
       </div>
@@ -295,7 +288,7 @@ function EnvironmentSection({ view, name, secrets, onAdd, onEdit, onSign, onChan
                 <>
                   {entry.why !== undefined && <RowButton label="Sign again" about={`${entry.secret} in ${name}`} disabled={off} onClick={(e) => onSign(e, entry)} />}
                   <RowButton label="Edit" about={`${entry.secret} in ${name}`} disabled={off} onClick={(e) => onEdit(e, entry)} />
-                  <RowButton label="Remove" about={`${entry.secret} in ${name}`} onClick={(e) => onChange(e, { kind: "remove-secret", environment: name, secret: entry.secret })} />
+                  <RowButton label="Remove" about={`${entry.secret} in ${name}`} onClick={(e) => onChange(e, { kind: "remove-secret", environment: name, secret: entry.secret }, usersOf(commands, entry.secret))} />
                 </>
               }
             >
@@ -320,41 +313,30 @@ function EnvironmentSection({ view, name, secrets, onAdd, onEdit, onSign, onChan
           ))}
         </ul>
       )}
+      {commands.length > 0 && (
+        <Commands
+          environment={name}
+          commands={commands}
+          stored={view.stored}
+          off={off}
+          onEdit={onEditCommand}
+          onSign={onSignCommand}
+          onRemove={(e, { command }) => onChange(e, { kind: "remove-command", environment: name, command })}
+        />
+      )}
     </section>
   );
 }
 
-/** The secret store has no value under the name: the command that stores one, to copy. */
-function NoValue({ secret }: { secret: string }) {
-  const [copied, setCopied] = useState(false);
-  const command = commandText(["klyro", "secret", "set", secret]);
-  return (
-    <p className="small">
-      No value is stored under this name. Store it in a terminal: <code>{command}</code>{" "}
-      {typeof navigator !== "undefined" && navigator.clipboard !== undefined && (
-        <Button
-          variant="text"
-          aria-label={`${copied ? "Copied" : "Copy"}: ${command}`}
-          onClick={() =>
-            void navigator.clipboard.writeText(command).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
-          }
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      )}
-    </p>
-  );
-}
+/** The names of the commands that use a secret, whether they count or not. */
+const usersOf = (commands: readonly CommandRow[], secret: string): string[] => commands.filter(({ variables }) => variables.some((v) => v.secret === secret)).map(({ command }) => command);
 
 interface BindingsProps {
   readonly view: EnvironmentsView;
   readonly onBind: Act;
   readonly onSign: (event: MouseEvent<HTMLElement>, binding: BindingRow) => void;
   readonly onUnbindSigned: (event: MouseEvent<HTMLElement>, track: string) => void;
-  readonly onChange: (event: MouseEvent<HTMLElement>, change: PageChange) => void;
+  readonly onChange: OnChange;
 }
 
 function Bindings({ view, onBind, onSign, onUnbindSigned, onChange }: BindingsProps) {

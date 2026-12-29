@@ -70,6 +70,8 @@ export async function runAction(request: ActionRequest, remote = false, passkey 
     case "release-not-now":
       await api("/api/updates/release-not-now", { commit: request.commit });
       return { text: `Hidden for ${NOT_NOW_DAYS} days, or until a security fix is merged.` };
+    case "settle-misuse":
+      return api("/api/secrets/misuse/settle", { session: request.session, seen: request.seen });
     case "ticket-priority": {
       // Over Tailscale, as away mode: signed by a remote passkey over exactly this ticket and value.
       const change = { issue: request.issue, on: request.on };

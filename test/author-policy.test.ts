@@ -24,7 +24,7 @@ type Host = ReturnType<typeof host>;
 type Raw = { sessions?: Record<string, unknown>; runtimes?: Record<string, unknown> };
 
 const deps = (raw: Raw = {}, sandbox: Host | undefined = host()) =>
-  ({ config: parseConfig(raw), stateDir, ...(sandbox !== undefined ? { sandbox } : {}) }) as unknown as SessionServiceDeps;
+  ({ config: parseConfig(raw), stateDir, home: "/klyro-test/home", ...(sandbox !== undefined ? { sandbox } : {}) }) as unknown as SessionServiceDeps;
 const withoutHost = (): SessionServiceDeps => {
   const { sandbox: _sandbox, ...rest } = deps();
   return rest;

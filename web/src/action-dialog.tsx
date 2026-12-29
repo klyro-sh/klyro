@@ -36,6 +36,8 @@ export interface ActionSpec {
   readonly after?: (result: ActionResult) => ReactNode;
   /** After an error the fields and the run button stay beside it, so that what was typed can be sent again. */
   readonly keepsFields?: boolean;
+  /** After an error the views read again too, since the request was about something that changed. The run button goes: the owner asks again from what is shown then. */
+  readonly rereads?: boolean;
   /** Nothing to confirm: the dialog runs it as it opens (a peek). */
   readonly auto?: boolean;
 }
@@ -141,7 +143,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
     await run(request, (o) => {
       setOutcome(o);
       // An action that may be sent again can have been done although its answer was lost, so the views read again then too.
-      if ((o.result !== undefined && request.kind !== "session-peek") || spec.keepsFields === true) changed();
+      if ((o.result !== undefined && request.kind !== "session-peek") || spec.keepsFields === true || spec.rereads === true) changed();
     });
   };
 

@@ -6,7 +6,7 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { credentialFilesFile, type Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
-import { RUNTIME_ENV_CREDENTIALS } from "../runtimes/credentials.js";
+import { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv, type CredentialVariable, RUNTIME_ENV_CREDENTIALS } from "../runtimes/credentials.js";
 
 /** Control characters, and those a deny rule reads as a pattern. */
 export const PATTERN_CHARACTERS = /[\x00-\x1f*?[\]\\]/;
@@ -55,10 +55,10 @@ function recorded(stateDir: string): string[] {
   return read.data;
 }
 
-/** The credential files `env` names that are not recorded yet. */
-export function unrecordedCredentialFiles(stateDir: string, env: Env): string[] {
+/** The credential files `env` names that are not recorded yet; with `variable`, only the ones that variable names. */
+export function unrecordedCredentialFiles(stateDir: string, env: Env, variable?: CredentialVariable): string[] {
   const known = recorded(stateDir);
-  return namedBy(env).filter((path) => !known.includes(path));
+  return namedBy(variable === undefined ? env : { [variable]: env[variable] }).filter((path) => !known.includes(path));
 }
 
 /** Records the credential files `env` names. Writes nothing when all are recorded. */
@@ -72,14 +72,32 @@ export async function recordCredentialFiles(stateDir: string, env: Env, clock: C
 
 /** The recorded credential files and those `env` names, each by its given and its real path. */
 export function credentialFiles(stateDir: string, env: Env = {}): string[] {
-  const paths = [...recorded(stateDir), ...namedBy(env)].flatMap((path) => {
+  return namesOf([...recorded(stateDir), ...namedBy(env)]);
+}
+
+/**
+ * The `session-env` folders of Claude Code's config folders that no session
+ * may read, beside `~/.claude/session-env` as written: its real path when that
+ * is another one, and the one in each config folder that is recorded or that
+ * `env` names, by its given and its real path. The folder is resolved by
+ * itself, since the credentials file beside it may be a link to elsewhere.
+ */
+export function sessionEnvFolders(stateDir: string, home: string, env: Env = {}): string[] {
+  const own = join(home, CLAUDE_CODE_SESSION_ENV.slice(2));
+  const others = [...recorded(stateDir), ...namedBy(env)].flatMap((path) => claudeCodeSessionEnv(path) ?? []);
+  return namesOf([own, ...others]).filter((path) => path !== own);
+}
+
+/** Each path by its given and its real name, or by its given one alone when the other cannot be told. */
+function namesOf(paths: readonly string[]): string[] {
+  const names = paths.flatMap((path) => {
     try {
       return bothNames(path);
     } catch {
       return [path];
     }
   });
-  return [...new Set(paths)];
+  return [...new Set(names)];
 }
 
 /** A path with its symlinks resolved, also when it, or a folder above it, does not exist yet. Only tests set `resolve`. */

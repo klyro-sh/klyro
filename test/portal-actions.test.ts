@@ -6,6 +6,7 @@ import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
+import { misuseFile } from "../src/egress/misuse.js";
 import { EventBus } from "../src/events/bus.js";
 import { SessionError, SessionService, type SessionView } from "../src/sessions/service.js";
 import { InvalidRequest, Refusal } from "../src/refusal.js";
@@ -71,6 +72,7 @@ function fakeActions() {
     runClerk: async (dryRun) => ({ ...(await answer("runClerk", [dryRun], actionCommand({ kind: "clerk", dryRun }))), lines: ["0 events would be written."] }),
     promoteFinding: (id, track, others) => answer("promoteFinding", [id, track, ...(others !== undefined ? [others] : [])], actionCommand({ kind: "finding-promote", id, track, ...(others !== undefined ? { others } : {}) })),
     dismissFinding: (id, reason, others) => answer("dismissFinding", [id, reason, ...(others !== undefined ? [others] : [])], actionCommand({ kind: "finding-dismiss", id, reason, ...(others !== undefined ? { others } : {}) })),
+    settleMisuse: (session, seen) => answer("settleMisuse", [session, seen], actionCommand({ kind: "settle-misuse", session, seen })),
   };
   return { actions, seen };
 }
@@ -200,6 +202,7 @@ describe("owner actions on the localhost page", () => {
       ["/api/jobs/clerk", {}, ["runClerk", false], "klyro clerk"],
       ["/api/findings/promote", { id: "N-abc123", track: "o/r#1" }, ["promoteFinding", "N-abc123", "o/r#1"], "klyro finding promote N-abc123 --track o/r#1"],
       ["/api/v1/findings/dismiss", { id: "N-abc123", reason: " dup " }, ["dismissFinding", "N-abc123", "dup"], "klyro finding dismiss N-abc123 --reason dup"],
+      ["/api/v1/secrets/misuse/settle", { session: "klyro-worker-o-r-2-0a1b2c", seen: "2026-12-10T12:00:00.000Z 2" }, ["settleMisuse", "klyro-worker-o-r-2-0a1b2c", "2026-12-10T12:00:00.000Z 2"], "klyro secret misuse settle klyro-worker-o-r-2-0a1b2c"],
     ];
     for (const [path, body, expected, command] of cases) {
       expect(actionResultSchema.parse(await call(path, body)).command, path).toBe(command);
@@ -744,6 +747,34 @@ describe("a worker started by hand, on a fake GitHub", () => {
     program.exitOverride();
     await program.parseAsync(["node", "klyro", "worker", "ask", "Which cache?"]);
     expect((await events()).map((e) => [e.type, e.ticket])).toEqual([["worker-question", "o/r#2"]]);
+  });
+});
+
+describe("settling a misuse on the localhost page", () => {
+  const SESSION = "klyro-worker-o-r-2-0a1b2c";
+  const FIRST = "2026-12-10T12:00:00.000Z";
+  const PATH = "/api/secrets/misuse/settle";
+
+  it("removes what was shown, answers 409 for what was not, and 400 for anything but the item's own words", async () => {
+    const paths = await tempPaths();
+    const s = await local({ real: portalActions({ env: {}, paths, run: fakeRunner(() => undefined).run, clock: new FakeClock() }) });
+    const file = misuseFile(paths.stateDir);
+    const record = JSON.stringify({ version: 1, sessions: [{ session: SESSION, track: "o/r#1", first: FIRST, last: FIRST, secrets: [{ secret: "openai", places: [{ place: "host", host: "x.example.com", count: 1 }, { place: "body", host: "x.example.com", count: 1 }] }] }] });
+    await mkdir(paths.stateDir, { recursive: true });
+    await writeFile(file, record);
+    expect(await s.api(PATH, { session: SESSION, seen: `${FIRST} 1` })).toEqual({ status: 409, body: { error: `There are new misuses of ${SESSION}; look again.` } });
+    const key = "sk-FAKEKEY0123456789";
+    for (const body of [{ session: key, seen: `${FIRST} 2` }, { session: SESSION, seen: key }, { session: SESSION }, { session: SESSION, seen: `${FIRST} 2`, force: true }]) {
+      const answer = await s.api(PATH, body);
+      expect(answer.status).toBe(400);
+      expect(JSON.stringify(answer.body)).not.toContain(key);
+    }
+    expect((await s.api(PATH, { session: SESSION, seen: `${FIRST} 2` }, { Origin: "http://evil.example" })).status).toBe(403);
+    expect(await readFile(file, "utf8")).toBe(record);
+    const settled = { status: 200, body: { command: `klyro secret misuse settle ${SESSION}`, text: `The misuses of ${SESSION} are settled.` } };
+    expect(await s.api(PATH, { session: SESSION, seen: `${FIRST} 2` })).toEqual(settled);
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ version: 1, sessions: [] });
+    expect(await s.api(PATH, { session: SESSION, seen: `${FIRST} 2` })).toEqual(settled);
   });
 });
 

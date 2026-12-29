@@ -52,6 +52,7 @@ import type {
   ticketPriorityBody,
   clerkBody,
   findingDismissBody,
+  misuseSettleBody,
   findingPromoteBody,
   runnerBody,
   sessionChooseBody,
@@ -765,7 +766,7 @@ function environmentHandlers({ environments, signer }: Handling, none: RouteHand
 
 /** The handlers of the localhost-only action routes, each calling the same service its `klyro` command does. Only approving a merge is `signed`. */
 export function actionHandlers(actions: PortalActions | undefined, none: RouteHandler, signed: SignedCheck): Handlers {
-  const ids = ["postTrackAdd", "postTrackRemove", "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postRunner", "postClerk", "postFindingPromote", "postFindingDismiss"];
+  const ids = ["postTrackAdd", "postTrackRemove", "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postRunner", "postClerk", "postFindingPromote", "postFindingDismiss", "postMisuseSettle"];
   if (actions === undefined) return Object.fromEntries(ids.map((id) => [id, none]));
   return {
     postTrackAdd: async ({ body }) => actions.addTrack((body as z.infer<typeof trackIssueBody>).issue),
@@ -811,6 +812,10 @@ export function actionHandlers(actions: PortalActions | undefined, none: RouteHa
     postFindingDismiss: async ({ body }) => {
       const input = body as z.infer<typeof findingDismissBody>;
       return actions.dismissFinding(input.id, input.reason, input.others);
+    },
+    postMisuseSettle: async ({ body }) => {
+      const input = body as z.infer<typeof misuseSettleBody>;
+      return actions.settleMisuse(input.session, input.seen);
     },
   };
 }

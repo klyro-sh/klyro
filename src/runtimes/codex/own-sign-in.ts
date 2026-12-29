@@ -4,6 +4,7 @@ import { codexHomeDir, type Env } from "../../paths.js";
 import { Refusal } from "../../refusal.js";
 import { realName, unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import { safeText } from "../../text.js";
+import { CODEX_ENV_CREDENTIALS } from "./credentials.js";
 import { codexHomeProblem } from "./sandbox.js";
 
 /**
@@ -23,7 +24,7 @@ export function refuseOrNoteCodexOwnSignIn(env: Env, stateDir: string): string |
     throw new Refusal("CODEX_HOME names the folder of Klyro's own Codex sessions. Unset it to sign yourself in, or add --sessions to sign those sessions in");
   }
   const note = `CODEX_HOME is set, so the sign-in is made in ${safeText(folder)}. Klyro's helpers use ~/.codex whatever it says.`;
-  if (unrecordedCredentialFiles(stateDir, env).length === 0) return note;
+  if (unrecordedCredentialFiles(stateDir, env, CODEX_ENV_CREDENTIALS[0].variable).length === 0) return note;
   return `${note} Klyro does not know that folder yet: run \`klyro install\` in this shell, so that its sessions are denied the sign-in file there.`;
 }
 

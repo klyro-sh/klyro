@@ -3,7 +3,7 @@ import type { Clock } from "../clock.js";
 import { ENVIRONMENT_NEEDS_PASSKEY, ENVIRONMENT_PASSKEY_UNREADABLE, type EnvironmentChange, ENVIRONMENTS_CHANGED, type PasskeyStore, type Signer } from "../decisions/passkey.js";
 import { Refusal } from "../refusal.js";
 import type { SecretStore } from "../secret-store/store.js";
-import { type BindingRow, type ChallengeAnswer, type CommandRow, type EntryRow, type EnvironmentsView, saysOf, type SignedChange, type SignedContent, type Standing, type UnsignedChange } from "../web/shared-environments.js";
+import { type BindingRow, type ChallengeAnswer, type CommandRow, commandSays, type EntryRow, type EnvironmentsView, saysOf, type SignedChange, type SignedContent, type Standing, type UnsignedChange } from "../web/shared-environments.js";
 import { type BindingTarget, normalHosts, normalVariables, targetOf, trackOf } from "./model.js";
 import {
   type BindingView,
@@ -16,7 +16,6 @@ import {
   describeTarget,
   EnvironmentsUnreadable,
   type EntryView,
-  type EnvironmentCommand,
   type EnvironmentsSnapshot,
   type EnvironmentStore,
   noEnvironment,
@@ -216,9 +215,7 @@ function commandNow(content: Command & At, now: EnvironmentsSnapshot): Now {
   checkCommandPlace(content, commands?.map(({ command }) => command));
   const before = commands?.find(({ command }) => command === content.command);
   if (before === undefined) return { content };
-  const said = ({ program, args, variables }: EnvironmentCommand) =>
-    JSON.stringify([program, args.map((arg) => (typeof arg === "string" ? arg : [arg.prefix, arg.kind])), variables.map(({ variable, secret }) => [variable, secret])]);
-  if (before.why === undefined && said(before) === said(content)) throw new Refusal(`the command ${content.command} stands in ${content.environment} exactly so already; there is nothing to sign`);
+  if (before.why === undefined && commandSays(before) === commandSays(content)) throw new Refusal(`the command ${content.command} stands in ${content.environment} exactly so already; there is nothing to sign`);
   return { content, before: standing(before) };
 }
 
