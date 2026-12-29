@@ -1,5 +1,8 @@
-import type { Runner, RunResult } from "../../exec.js";
+import type { Runner } from "../../exec.js";
+import { RunFolderError, withRunFolder } from "../../run-folder.js";
+import { exitError, startError } from "../ask-error.js";
 import type { AskInput, AskResult, HelperInput, LaunchInput, ParsedLaunch } from "../types.js";
+import { readClaudeResult } from "./result.js";
 
 /**
  * Claude Code's command lines: a session's start and resume, and the one-shot
@@ -77,20 +80,43 @@ export function claudeResumeArgs(argv: readonly string[], conversationId: string
   return [...argv, "--resume", conversationId];
 }
 
-/** A fresh Claude Code run with no tools, no MCP servers, no skills and no saved session, answering one prompt. */
-export async function claudeAsk(command: string, run: Runner, input: AskInput): Promise<AskResult> {
+/**
+ * A fresh Claude Code run with no tools, no MCP servers, no skills and no
+ * saved session, answering one prompt in an empty folder. `--safe-mode` leaves
+ * out the owner's CLAUDE.md, hooks and plugins and keeps their settings, which
+ * may hold the sign-in and the model. The prompt goes on standard input, so
+ * `ps` does not show it.
+ */
+export async function claudeAsk(command: string, run: Runner, input: AskInput, stateDir: string): Promise<AskResult> {
   const args = [
     "-p",
+    "--safe-mode",
+    "--output-format",
+    "json",
     "--tools",
     "",
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
     ...(input.model !== null ? ["--model", input.model] : []),
-    ...claudePromptArgs(input.prompt),
   ];
-  const result = await run(command, args, { timeoutMs: input.timeoutMs, env: { ...input.env }, input: "" });
-  return askResult(command, result);
+  const ask = async (cwd: string): Promise<AskResult> => {
+    const { code, stdout, stderr, silentFailure } = await run(command, args, { cwd, timeoutMs: input.timeoutMs, env: { ...input.env }, input: input.prompt });
+    const { reply, text, spent } = readClaudeResult(stdout);
+    const spend = spent === undefined ? {} : { spent };
+    if (code === 0 && reply !== undefined) return { ok: true, reply, ...spend };
+    // On a silent failure stderr holds the runner's own text, not Claude's.
+    const said = silentFailure === true ? "" : stderr;
+    const texts = code === 0 ? [text, said] : [said, text];
+    const why = texts.find((candidate) => candidate.trim() !== "") ?? "Claude printed no result";
+    return { ok: false, error: exitError(command, code, why, input.env), ...spend };
+  };
+  try {
+    return await withRunFolder(stateDir, "claude-ask", ask);
+  } catch (error) {
+    if (error instanceof RunFolderError) return { ok: false, error: startError(command, error, input.env) };
+    throw error;
+  }
 }
 
 /**
@@ -121,11 +147,6 @@ export async function claudeRunHelper(run: Runner, input: HelperInput): Promise<
     input.system,
   ];
   const result = await run(input.command, args, { cwd: input.cwd, env: { ...input.env }, timeoutMs: input.timeoutMs, signal: input.signal, input: input.prompt });
-  return askResult(input.command, result);
-}
-
-/** A run's reply, or an error with the command, the exit code and stderr's last line. */
-function askResult(command: string, result: RunResult): AskResult {
   if (result.code === 0) return { ok: true, reply: result.stdout };
-  return { ok: false, error: `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500) };
+  return { ok: false, error: exitError(input.command, result.code, result.stderr, input.env) };
 }

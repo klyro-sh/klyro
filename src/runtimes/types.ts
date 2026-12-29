@@ -478,7 +478,18 @@ export interface AskInput {
   readonly timeoutMs: number;
 }
 
-export type AskResult = { readonly ok: true; readonly reply: string } | { readonly ok: false; readonly error: string };
+/** The tokens one call used, with the meaning `Spend` has in src/token-cost.ts. */
+export interface AskSpend {
+  /** Input tokens read for the first time, those written to the cache included. */
+  readonly newInput: number;
+  readonly cachedInput: number;
+  readonly output: number;
+}
+
+/** `spent` is absent when the runtime did not say what the call used; it is never zeros in place of that. `runHelper` leaves it out. */
+export type AskResult =
+  | { readonly ok: true; readonly reply: string; readonly spent?: AskSpend }
+  | { readonly ok: false; readonly error: string; readonly spent?: AskSpend };
 
 /** One helper agent run as its own process (`klyro helper`, src/helper.ts): one prompt to one reply, with the helper's own tools. */
 export interface HelperInput {
@@ -512,7 +523,11 @@ export interface RuntimeCommandLines {
   parseLaunchArgs(argv: readonly string[]): ParsedLaunch | undefined;
   /** Only on a runtime with the `resume` capability: the argv that resumes a conversation. */
   resumeArgs?(argv: readonly string[], conversationId: string): string[];
-  /** Runs one prompt to a reply. Its error names the command, the exit code and stderr's last line, never an env value. */
+  /**
+   * Runs one prompt to a reply. Its error names the command, the exit code and
+   * the last line of what the program said, never an env value of 8 or more
+   * characters (src/runtimes/ask-error.ts).
+   */
   ask(run: Runner, input: AskInput): Promise<AskResult>;
   /** Only on a runtime that can run a helper agent as its own process, and always with `helper-confinement`. Its error names what `ask`'s does, never an env value. */
   runHelper?(run: Runner, input: HelperInput): Promise<AskResult>;
