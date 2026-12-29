@@ -226,7 +226,9 @@ describe("klyro egress serve", () => {
   it("reads the owner's environments and the secret store of this Klyro", async () => {
     const paths = await tempPaths();
     const secretStore = new FakeSecretStore();
-    const { sources } = egressCommandDeps({ env: {}, paths, run: fakeRunner(() => undefined).run, secretStore });
+    const deps = egressCommandDeps({ env: {}, paths, run: fakeRunner(() => undefined).run, secretStore });
+    const { sources } = deps;
+    expect(deps.sources).toBe(sources);
     expect(sources.store).toBe(secretStore);
     await mkdir(paths.configDir, { recursive: true });
     await writeFile(join(paths.configDir, "environments.json"), JSON.stringify({ version: 1, environments: {}, tracks: { "acme/app#1": { environment: null } }, repos: {} }));

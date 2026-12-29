@@ -24,13 +24,14 @@ export interface EgressCommandDeps extends Pick<EgressServerDeps, "stateDir" | "
 
 /** `klyro egress serve`'s deps from this process. */
 export function egressCommandDeps(deps: ContextDeps): EgressCommandDeps {
+  let sources: EgressCommandDeps["sources"] | undefined;
   return {
     env: deps.env,
     stateDir: deps.paths.stateDir,
     clock: deps.clock ?? systemClock,
-    // Made only when the proxy starts: every klyro command builds these deps.
+    // Made only when the proxy starts, and once: every klyro command builds these deps.
     get sources() {
-      return { environments: environmentStore(deps), store: secretStore(deps) };
+      return (sources ??= { environments: environmentStore(deps), store: secretStore(deps) });
     },
     get output() {
       return process.stdout;

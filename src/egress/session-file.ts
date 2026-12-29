@@ -6,7 +6,7 @@ import { constants as osConstants } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import { DNS_NAME, isRepoKey, isTrackKey } from "../environments/model.js";
+import { DNS_NAME, ENVIRONMENT_NAME, isRepoKey, isTrackKey } from "../environments/model.js";
 import { isNotFound, PRIVATE_DIR_MODE, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { SECRET_NAME } from "../secret-store/store.js";
@@ -35,7 +35,7 @@ const LOCK_WAIT_MS = 10_000;
 const portSchema = z.number().int().min(1024).max(65_535);
 const secretName = z.string().regex(SECRET_NAME);
 const secretsSchema = z.strictObject({
-  environment: secretName,
+  environment: z.string().regex(ENVIRONMENT_NAME),
   track: z.string().refine(isTrackKey),
   repo: z.string().refine(isRepoKey),
   names: z.array(secretName).min(1).max(MAX_NAMES),

@@ -370,6 +370,8 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
         // The server's own close can settle before its clients' do, and a request under way tells the secrets it used only then.
         const left = [...clients].map((client) => new Promise((ended) => client.once("close", ended)));
         await proxy.close(true);
+        // A destroyed socket always closes, so the wait below ends.
+        for (const client of clients) client.destroy();
         await Promise.all(left);
       })()),
   };
