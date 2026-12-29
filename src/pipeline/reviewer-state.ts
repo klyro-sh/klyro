@@ -137,7 +137,7 @@ interface NewestComment {
 }
 
 /** Whether no one but its own Bot author edited the comment; an edit whose editor GitHub does not name counts as someone else's. */
-function editedOnlyByAuthor(comment: FindingComment): boolean {
+function editedOnlyByAuthor(comment: Pick<FindingComment, "author" | "editedAt" | "editedBy" | "editedByBot">): boolean {
   if (comment.editedAt === undefined && comment.editedBy === undefined) return true;
   return comment.editedBy !== undefined && comment.editedByBot === true && sameLogin(comment.editedBy, comment.author);
 }
@@ -189,12 +189,15 @@ export interface UpheldReason {
  * The reasons one PR comment of an AI reviewer stores for the findings it
  * upheld. `@zuke/ai` answers in a finding's thread only the first time it
  * upholds it; when a later run upholds it for another reason, that reason
- * stands only in the hidden block. This is for reading, never for a ruling:
- * it does not ask who edited the comment. Pure.
+ * stands only in the hidden block. None for a comment someone else edited,
+ * as for `reviewerStates`: the reason might be theirs. Pure.
  */
-export function upheldReasons(comment: Pick<FindingComment, "bot" | "body">): UpheldReason[] {
+export function upheldReasons(comment: Omit<FindingComment, "at">): UpheldReason[] {
+  if (!editedOnlyByAuthor(comment)) return [];
   const { names, panel } = reviewersNamed(comment);
-  return names
+  // A panel's marker may name an empty member, which is no reviewer, or one member twice.
+  return [...new Set(names)]
+    .filter((reviewer) => reviewer !== "")
     .flatMap((reviewer) => storedIn(comment.body, reviewer, panel)?.findings ?? [])
     .flatMap(({ id, status, rationale }) => (status === "upheld" && rationale !== undefined ? [{ id, reason: rationale }] : []));
 }

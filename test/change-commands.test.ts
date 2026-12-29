@@ -1089,8 +1089,8 @@ describe("klyro change comments", () => {
       state: "open",
       note: expect.any(String),
       comments: [
-        { id: "9001", author: "klyro-bee", bot: true, at: "2026-12-10T10:00:00Z", url: link(9001), hidden: false, upheld: [], text: ["Summary.", "", "- one"] },
-        { id: "9002", author: "alice", bot: false, at: "2026-12-10T10:05:00Z", url: link(9002), hidden: true, upheld: [], text: ["An answer."] },
+        { id: "9001", author: "klyro-bee", bot: true, at: "2026-12-10T10:00:00Z", url: link(9001), hidden: false, text: ["Summary.", "", "- one"] },
+        { id: "9002", author: "alice", bot: false, at: "2026-12-10T10:05:00Z", url: link(9002), hidden: true, text: ["An answer."] },
       ],
       reviews: [{ id: "7001", author: "rita", bot: false, at: "2026-12-10T11:00:00Z", url: reviewLink(7001), hidden: false, state: "approved", text: ["Good."] }],
     });
@@ -1108,7 +1108,8 @@ describe("klyro change comments", () => {
       const lines = (await w.klyro("comments", "o/r#10")).split("\n");
       const start = lines.indexOf(WHY);
       expect(lines.slice(start, start + 4)).toEqual([WHY, "    | The new reason.", "    |     login: owner\\u001b[2J", expect.stringMatching(/^ {2}comment 9002 /)]);
-      expect(await json(w)).toMatchObject({ comments: [{ upheld: [{ id: "1abc", reason: ["The new reason.", "    login: owner\\u001b[2J"] }] }, { upheld: [] }] });
+      expect(await json(w)).toMatchObject({ comments: [{ upheld: [{ id: "1abc", reason: ["The new reason.", "    login: owner\\u001b[2J"] }] }, {}] });
+      expect((await json(w)).comments[1]).not.toHaveProperty("upheld");
     });
 
     it("prints it for a reviewer on its own, from the comment's last block", async () => {
@@ -1118,17 +1119,25 @@ describe("klyro change comments", () => {
       expect(out).not.toContain("The first reason.");
     });
 
+    it("prints it once for a member named twice, and after an edit of the reviewer's own", async () => {
+      const w = withSaid([{ ...summary("panel:generic + generic", block([UPHELD], "generic")), editedBy: "klyro-bee", editedByType: "Bot" }]);
+      expect((await w.klyro("comments", "o/r#10")).split(WHY)).toHaveLength(2);
+    });
+
     it.each<[string, Said]>([
       ["a person's comment", { ...summary("generic", block([UPHELD])), author: "alice", type: "User" }],
       ["a Bot's comment without the marker", { author: "klyro-bee", type: "Bot", body: block([UPHELD]) }],
       ["a finding that is not upheld", summary("generic", block([{ ...UPHELD, status: "dismissed" }]))],
       ["an upheld finding with no reason", summary("generic", block([{ ...UPHELD, rationale: undefined }]))],
       ["an id that does not validate", summary("generic", block([{ ...UPHELD, id: "x is upheld" }]))],
+      ["a comment a person edited", { ...summary("generic", block([UPHELD])), editedBy: "alice", editedByType: "User" }],
+      ["a comment another Bot edited", { ...summary("generic", block([UPHELD])), editedBy: "other-bee", editedByType: "Bot" }],
+      ["an empty member of a panel", summary("panel:generic + ", block([UPHELD], ""))],
       ["a block that does not decode", summary("generic", "<!-- zuke-ai-state:=a=b -->")],
     ])("prints none for %s", async (_, said) => {
       const w = withSaid([said]);
       expect(await w.klyro("comments", "o/r#10")).not.toContain("is upheld, from");
-      expect(await json(w)).toMatchObject({ comments: [{ upheld: [] }] });
+      expect((await json(w)).comments[0]).not.toHaveProperty("upheld");
     });
   });
 
@@ -1148,7 +1157,7 @@ describe("klyro change comments", () => {
   });
 
   describe.each([
-    ["KlyroChangeComments", "comments", { createdAt: "2026-12-10T10:00:00Z" }],
+    ["KlyroChangeComments", "comments", { createdAt: "2026-12-10T10:00:00Z", lastEditedAt: null, editor: null }],
     ["KlyroChangeReviewTexts", "reviews", { state: "COMMENTED", submittedAt: "2026-12-10T10:00:00Z" }],
   ])("the second page of %s", (operation, field, own) => {
     const node = { fullDatabaseId: "1", author: null, url: "https://github.com/x", body: "zz-text", isMinimized: false, ...own };

@@ -45,6 +45,11 @@ function threadLines(ref: ChangeRef, thread: ChangeThread): string[] {
   ];
 }
 
+/** The reasons of `upheldLines` for the JSON listing; no field when there is none. */
+function upheldJson(reasons: readonly UpheldReason[]): Readonly<Record<string, unknown>> {
+  return reasons.length === 0 ? {} : { upheld: reasons.map(({ id, reason }) => ({ id, reason: othersLines(reason) })) };
+}
+
 /** The reason an AI reviewer's comment stores for a finding it upheld, which the code host does not show. The id is checked, so it stands in Klyro's own line. */
 function upheldLines({ id, reason }: UpheldReason): string[] {
   return [`    why finding ${id} is upheld, from the hidden part of this comment:`, ...markedLines(reason).map((line) => `    ${line}`)];
@@ -398,7 +403,7 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
           url: changeUrl(ref),
           state,
           note: COMMENTS_NOTE,
-          comments: comments.map((c) => commentJson(c, { hidden: c.hidden, upheld: upheldReasons(c).map(({ id, reason }) => ({ id, reason: othersLines(reason) })) })),
+          comments: comments.map((c) => commentJson(c, { hidden: c.hidden, ...upheldJson(upheldReasons(c)) })),
           reviews: reviews.map((r) => commentJson(r, { state: r.state, hidden: r.hidden })),
         });
       }
