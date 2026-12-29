@@ -96,7 +96,7 @@ export class EgressServer {
   private readonly reader: SharedStoreReader;
   private readonly certificates: AuthorityFiles;
   /** For the whole process, so that its counts outlive an instance and its session's file. */
-  private readonly misuses: MisuseRecorder;
+  readonly misuses: MisuseRecorder;
   /** The certificate folders that could not be removed, each with the code last printed. */
   private readonly unremoved = new Map<string, string>();
   /** The code last printed for the folder of them all, while it cannot be listed. */

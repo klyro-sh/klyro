@@ -53,12 +53,6 @@ class Timers {
   }
 }
 
-/** Waits until no attempt of a recorder runs. */
-async function idle(recorder: MisuseRecorder): Promise<void> {
-  const inner = recorder as unknown as { running?: Promise<void> };
-  while (inner.running !== undefined) await inner.running;
-}
-
 async function setup(stateDir?: string) {
   const dir = stateDir ?? (await tempDir());
   const clock = new FakeClock();
@@ -78,7 +72,7 @@ async function setup(stateDir?: string) {
       await writeFileAtomic(file, text);
     },
   });
-  const settle = (): Promise<void> => idle(recorder);
+  const settle = (): Promise<void> => recorder.settled();
   const record = async (more: Partial<SecretMisuse> = {}, session = "a"): Promise<void> => {
     recorder.record(session, TRACK, misuse(more));
     await settle();
@@ -281,7 +275,7 @@ describe("klyro egress serve", () => {
     await put(stateDir, "a", content("a", P, { secrets: part({ names: ["openai", "stripe"] }) }));
     await server.scan();
     const report = ports.open.get(P)!.secrets!.onMisuse!;
-    const settle = (): Promise<void> => idle((server as unknown as { misuses: MisuseRecorder }).misuses);
+    const settle = (): Promise<void> => server.misuses.settled();
     /** Ends the server, moving the time only when it waits for it; gives the milliseconds that took. */
     const shutdown = async (): Promise<number> => {
       const from = clock.now();

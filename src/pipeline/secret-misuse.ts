@@ -48,10 +48,9 @@ export async function misuseEvents(sent: Record<string, number>, { stateDir, tra
   }
   const names = new Map(tracks.map((ref) => [ticketIdentity(ref), formatTicketRef(ref)]));
   const tickets = new Map(sessions.map(({ record }) => [record.name, record.ref]));
-  const present = new Set(entries.map(entryKey));
-  // Neither a secret's name nor a place holds a colon.
+  const present = new Set(entries.flatMap((entry) => pairsOf(entry).map(({ secret, place }) => pairKey(entry, secret, place))));
   for (const key of told) {
-    if (present.has(key.split(":").slice(0, -2).join(":"))) sent[key] = now;
+    if (present.has(key)) sent[key] = now;
     else delete sent[key];
   }
   for (const entry of entries) {
@@ -66,12 +65,12 @@ export async function misuseEvents(sent: Record<string, number>, { stateDir, tra
   return due;
 }
 
-const entryKey = ({ session, first }: MisuseEntry): string => `${MISUSE_TOLD_KEY}${session}:${first}`;
-const pairKey = (entry: MisuseEntry, secret: string, place: Place): string => `${entryKey(entry)}:${secret}:${place}`;
+const pairsOf = ({ secrets }: MisuseEntry): Array<{ secret: string; place: Place }> => secrets.flatMap(({ secret, places }) => places.map(({ place }) => ({ secret, place })));
+const pairKey = ({ session, first }: MisuseEntry, secret: string, place: Place): string => `${MISUSE_TOLD_KEY}${session}:${first}:${secret}:${place}`;
 
 /** The secrets and places that get an event now: the most serious one first, and after it only `host` and `plain`. */
 function untold(entry: MisuseEntry, sent: Readonly<Record<string, number>>): Array<{ secret: string; place: Place }> {
-  const pairs = entry.secrets.flatMap(({ secret, places }) => places.map(({ place }) => ({ secret, place })));
+  const pairs = pairsOf(entry);
   const isTold = ({ secret, place }: (typeof pairs)[number]): boolean => sent[pairKey(entry, secret, place)] !== undefined;
   const told = pairs.filter(isTold).length;
   const first = told > 0 ? undefined : (pairs.find((p) => p.place === "host") ?? pairs.find((p) => p.place === "plain") ?? pairs[0]);
@@ -80,6 +79,7 @@ function untold(entry: MisuseEntry, sent: Readonly<Record<string, number>>): Arr
 }
 
 function detail({ session, secrets }: MisuseEntry, secret: string, place: Place): string {
-  const more = secrets.length > 1 ? ` The record names ${secrets.length - 1} more secrets.` : "";
+  const others = secrets.length - 1;
+  const more = others > 0 ? ` The record names ${others} more ${others === 1 ? "secret" : "secrets"}.` : "";
   return `${session} used the placeholder of the secret ${secret} ${PLACE_WORDS[place]}. Klyro's egress proxy stopped the request.${more}`;
 }

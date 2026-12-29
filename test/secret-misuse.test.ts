@@ -122,7 +122,7 @@ describe("secret-misuse", () => {
     expect((await w.details()).slice(1)).toEqual([text("openai", HOST_WORDS)]);
     await w.put(entry({ openai: ["header", "path", "host"], stripe: ["host"] }));
     await w.run();
-    expect((await w.details()).slice(2)).toEqual([text("stripe", HOST_WORDS, " The record names 1 more secrets.")]);
+    expect((await w.details()).slice(2)).toEqual([text("stripe", HOST_WORDS, " The record names 1 more secret.")]);
     const many = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`s${i}`, ["host", "plain"] as Place[]]));
     const grown = entry({ openai: ["header", "path", "host"], stripe: ["host"], ...many });
     await w.put(grown);
@@ -135,16 +135,16 @@ describe("secret-misuse", () => {
   });
 
   it("names a host first, then a plain one, else the first in the record", async () => {
-    for (const [of, secret, words] of [
-      [{ a: ["header"], b: ["plain"], c: ["path", "host"] }, "c", HOST_WORDS],
-      [{ a: ["header"], b: ["path", "plain"] }, "b", "in a request without TLS"],
-      [{ a: ["query", "body"], b: ["path"] }, "a", "in a query"],
-    ] as [Record<string, Place[]>, string, string][]) {
+    for (const [of, secret, words, more] of [
+      [{ a: ["header"], b: ["plain"], c: ["path", "host"] }, "c", HOST_WORDS, "2 more secrets"],
+      [{ a: ["header"], b: ["path", "plain"] }, "b", "in a request without TLS", "1 more secret"],
+      [{ a: ["query", "body"], b: ["path"] }, "a", "in a query", "1 more secret"],
+    ] as [Record<string, Place[]>, string, string, string][]) {
       const w = await world();
       await w.put(entry(of));
       await w.run();
       const [first] = await w.details();
-      expect(first).toBe(text(secret, words, ` The record names ${Object.keys(of).length - 1} more secrets.`));
+      expect(first).toBe(text(secret, words, ` The record names ${more}.`));
     }
     const w = await world();
     await w.put(entry({ a: ["header"], b: ["host"] }));

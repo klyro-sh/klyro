@@ -181,6 +181,11 @@ export class MisuseRecorder {
     this.ended = true;
   }
 
+  /** Resolves once no attempt to write runs. */
+  async settled(): Promise<void> {
+    while (this.running !== undefined) await this.running;
+  }
+
   private async finish(): Promise<void> {
     await this.running;
     if (this.ended || this.pending.size === 0) return;
