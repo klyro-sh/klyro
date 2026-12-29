@@ -47,6 +47,8 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postUpdatesRun: "Started an update",
   postPasskeyReplace: "Started to replace the passkey",
   postRemoteEnroll: "Made a code to enroll a device",
+  postEnvironmentSign: "Gave workers more in an environment",
+  postEnvironmentChange: "Changed an environment",
   postLinearKey: "Changed the Linear API key",
   postDraftApprove: "Approved a draft",
   postDraftReturn: "Sent a draft back",

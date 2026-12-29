@@ -244,8 +244,8 @@ describe("a ticket's priority on the Board", () => {
       return { command: `klyro ticket priority o/r#2 ${body.on ? "on" : "off"}`, text: "Done." };
     };
     render(<App />);
-    expect((await cardOf(3)).textContent).toBe("T3 Prioritized, Ready");
-    expect((await cardOf(2)).textContent).toBe("T2 Needs a brief");
+    expect((await cardOf(3)).textContent).toBe("T3 Prioritized, Ready Issue #3");
+    expect((await cardOf(2)).textContent).toBe("T2 Needs a brief Issue #2");
     await openTicket(2);
     expect(item("Remove priority")).toBeNull();
     fireEvent.click(item("Prioritize") as HTMLElement);
@@ -256,7 +256,7 @@ describe("a ticket's priority on the Board", () => {
     expect(await within(dialog).findByText("Done.")).toBeTruthy();
     expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: true });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    await vi.waitFor(async () => expect((await cardOf(2)).textContent).toBe("T2 Prioritized, Needs a brief"));
+    await vi.waitFor(async () => expect((await cardOf(2)).textContent).toBe("T2 Prioritized, Needs a brief Issue #2"));
 
     calls = [];
     expect(item("Prioritize")).toBeNull();
@@ -318,7 +318,7 @@ describe("a ticket's priority on the Board", () => {
     routes["GET /api/now"] = board({ done: [{ ...card(5), closed: true }, card(6)] });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "2 done" }));
-    expect((await cardOf(5)).textContent).toBe("T5 Done");
+    expect((await cardOf(5)).textContent).toBe("T5 Done Issue #5");
     await openTicket(5);
     expect(item("Change")).toBeTruthy();
     expect(item("Prioritize")).toBeNull();
