@@ -1,5 +1,6 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+import { type AskRun, readAskRuns } from "./ask-runs.js";
 import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
 import { countResult, groupHelperRuns, type HelperRunGroup, readHelperRuns } from "./helper-runs.js";
@@ -106,6 +107,26 @@ export interface TokenCost {
   readonly unknownRoleIds: Readonly<Partial<Record<Role, string>>>;
   /** The period's runs through `klyro helper` that started; their spend is unknown. */
   readonly helperRuns: readonly HelperRunGroup[] | "unreadable";
+  /** The one-shot calls of both periods, the most calls in the period first. In no other row or sum. */
+  readonly askRuns: readonly AskCostRow[] | "unreadable";
+}
+
+/** What the one-shot calls of one purpose, runtime and model spent. */
+export interface AskCostRow {
+  readonly purpose: AskRun["purpose"];
+  readonly runtime: string;
+  /** Null when none was configured. */
+  readonly model: string | null;
+  readonly now: AskUse;
+  readonly before: AskUse;
+}
+
+/** One-shot calls of one period. */
+export interface AskUse {
+  readonly calls: number;
+  readonly failed: number;
+  /** The sum of the calls whose spend is known; its `requests` is how many those are. */
+  readonly spent: Spend;
 }
 
 /** Why nothing could be read: the error code and the folder. */
@@ -265,7 +286,28 @@ export async function readTokenCost(input: {
     unknownRoles: ROLES.filter((role) => unknownRoles.includes(role)),
     unknownRoleIds: Object.fromEntries(TRANSCRIPT_ROLES.filter((role) => unknownRoles.includes(ROW[role])).map((role) => [ROW[role], roleIds[role]])),
     helperRuns: await readHelperRuns(stateDir, now, input.days).then((runs) => groupHelperRuns(runs.filter((run) => run.result !== "refused")), () => "unreadable" as const),
+    askRuns: await readAskRuns(stateDir, now, 2 * input.days).then((runs) => askCostRows(runs, periodOf), () => "unreadable" as const),
   };
+}
+
+function askCostRows(runs: readonly AskRun[], periodOf: (at: number) => Period | undefined): AskCostRow[] {
+  const rows = new Map<string, AskCostRow>();
+  for (const { at, purpose, runtime, model, result, spent } of runs) {
+    const period = periodOf(at);
+    if (period === undefined) continue;
+    const key = JSON.stringify([purpose, runtime, model]);
+    const row = rows.get(key) ?? { purpose, runtime, model, now: NO_ASKS, before: NO_ASKS };
+    const use = row[period];
+    rows.set(key, {
+      ...row,
+      [period]: {
+        calls: use.calls + 1,
+        failed: use.failed + (result === "failed" ? 1 : 0),
+        spent: spent === undefined ? use.spent : add(use.spent, { requests: 1, ...spent }),
+      },
+    });
+  }
+  return [...rows.values()].sort((a, b) => b.now.calls - a.now.calls || compareText(a.runtime, b.runtime) || compareText(askModel(a), askModel(b)));
 }
 
 /** The report as Markdown lines, for the scorecard and `klyro stats --cost`. */
@@ -298,6 +340,7 @@ export function tokenCostLines(cost: TokenCost | TokenCostUnavailable): string[]
     ...(cost.unreadable > 0 ? ["", `${count(cost.unreadable, "transcript")} could not be read.`] : []),
     ...(cost.noUsage.length > 0 ? ["", `Spend unknown, runtime ${cost.noUsage.map(safeText).join(", ")} reports no token usage.`] : []),
     ...helperRunsLine(cost.helperRuns),
+    ...askRunsLines(cost.askRuns),
     ...contextLines(cost),
     ...byRuntimeLines(cost),
   ];
@@ -313,6 +356,43 @@ function helperRunsLine(groups: TokenCost["helperRuns"]): string[] {
     return `${helper} on ${runtime} (${count(runs.length, "run")}${failed > 0 ? `, ${failed} failed` : ""})`;
   };
   return line(groups.map(part).join(", "));
+}
+
+const PURPOSES: Readonly<Record<AskRun["purpose"], string>> = { "blind-pick": "blind pick" };
+/** The most rows of "One-shot calls", since a session can write lines with any model into the record. */
+const ASK_ROWS = 20;
+
+/** The one-shot calls, which leave no transcript; nothing when none was recorded in either period. */
+function askRunsLines(rows: TokenCost["askRuns"]): string[] {
+  if (rows === "unreadable") return ["", "Spend unknown, one-shot calls: ask-runs.jsonl could not be read."];
+  if (rows.length === 0) return [];
+  const shown = rows.slice(0, ASK_ROWS);
+  const allUnknown = ({ calls, spent }: AskUse): boolean => calls > 0 && spent.requests === 0;
+  const someUnknown = ({ calls, spent }: AskUse): boolean => spent.requests > 0 && spent.requests < calls;
+  const line = (row: AskCostRow): string => {
+    const { purpose, runtime, now, before } = row;
+    const { newInput, cachedInput, output } = now.spent;
+    const spent = [newInput, cachedInput, output, total(now.spent)].map((n) => (allUnknown(now) ? UNKNOWN : short(n)));
+    const totalBefore = allUnknown(before) ? UNKNOWN : `${short(total(before.spent))}${someUnknown(before) ? "+" : ""}`;
+    return `| ${[PURPOSES[purpose], tableText(runtime), askModel(row), short(now.calls), short(now.failed), ...spent, totalBefore].join(" | ")} |`;
+  };
+  return [
+    "",
+    "One-shot calls:",
+    "",
+    "| Purpose | Runtime | Model | Calls | Failed | New input | Cached input | Output | Total | Total before |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...shown.map(line),
+    ...(rows.length > shown.length ? ["", `and ${rows.length - shown.length} more`] : []),
+    ...shown
+      .filter(({ now }) => someUnknown(now))
+      .flatMap((row) => ["", `Spend unknown for ${row.now.calls - row.now.spent.requests} of ${row.now.calls} calls of the ${PURPOSES[row.purpose]} on ${row.runtime} (${askModel(row)}).`]),
+  ];
+}
+
+/** The model's name in the report; the reader of the record cleaned it. */
+function askModel({ model }: AskCostRow): string {
+  return model ?? "default";
 }
 
 /** The columns of "Context and compaction" after the role. */
@@ -389,6 +469,7 @@ type Period = "now" | "before";
 
 const ZERO: Spend = { requests: 0, newInput: 0, cachedInput: 0, output: 0 };
 
+const NO_ASKS: AskUse = { calls: 0, failed: 0, spent: ZERO };
 const NO_WEIGHT: Weighted = { total: 0, cached: 0 };
 const NO_CONTEXT: ContextUse = { requests: 0, tokens: 0, over: 0, compactions: { count: 0 } };
 
