@@ -28,6 +28,7 @@ import { autoFile } from "../src/autoupdate.js";
 import { channelPaths, doctorLine, releaseWorld, type ReleaseWorld } from "./release-world.js";
 import { checkAutoUpdate } from "../src/doctor.js";
 import { runProcess, type RunOptions } from "../src/exec.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { RUNTIME_PROBE_CACHE_MS } from "../src/runtimes/probes.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
@@ -1967,7 +1968,7 @@ describe("doctor: checks app", () => {
   });
 
   it("is described in SPEC.md with the App's six setup steps and its cache", async () => {
-    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8"));
     const gate = spec.slice(spec.indexOf("### Quality gate"));
     const setup = gate.slice(gate.indexOf("- **Checks App setup.**"), gate.indexOf("- **`checks app` check.**"));
     expect(setup.match(/^ {2}\d\. /gm)).toEqual(["  1. ", "  2. ", "  3. ", "  4. ", "  5. ", "  6. "]);

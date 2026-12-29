@@ -19,7 +19,8 @@ export const MCP_SCOPES = ["read", "records"] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 /**
  * Every scope the file may hold. For the mobile app `read` opens the API's read
- * routes and `answer` the five that answer and withdraw decisions. Only the app
+ * routes and the two that register and remove its phone for push notifications,
+ * and `answer` the five that answer and withdraw decisions. Only the app
  * can be granted `answer` (KIND_SCOPES in src/web/oauth.ts).
  */
 export const CLIENT_SCOPES = [...MCP_SCOPES, "answer"] as const;
@@ -271,15 +272,15 @@ export class OAuthClientStore {
   }
 
   /**
-   * The client an access token belongs to and the token's scopes, for exactly
+   * The client an access token belongs to, the name hash of the token's family and its scopes, for exactly
    * `resource`. Reads the file on every call; it throws when the file cannot be
    * read. Only `checkAccessToken` in src/web/oauth.ts calls it: that also asks whether sign-in is on.
    */
-  async check(token: string, resource: string): Promise<{ readonly client: OAuthClient; readonly scopes: readonly OAuthScope[] } | undefined> {
+  async check(token: string, resource: string): Promise<{ readonly client: OAuthClient; readonly family: string; readonly scopes: readonly OAuthScope[] } | undefined> {
     for (const client of await this.read()) {
       if (client.approval === undefined || client.family?.resource !== resource) continue;
       const found = liveAccess(client.family, token);
-      if (found !== undefined) return { client, scopes: found.scopes };
+      if (found !== undefined) return { client, family: client.family.name, scopes: found.scopes };
     }
     return undefined;
   }

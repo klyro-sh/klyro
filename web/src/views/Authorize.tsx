@@ -24,10 +24,10 @@ const SCOPES: Readonly<Record<OAuthScopeName, string>> = {
   answer:
     "Answer and withdraw your decisions, which includes merging a pull request and trusting a folder. This works only once you registered the app's signing key in Settings > Access on Klyro's Mac. An answer that must be signed is signed with that key; one that needs no signature is taken with the app's access alone.",
 };
-/** What `read` gives the app: the API's read routes, which show more than the MCP tools. */
+/** What `read` gives the app: the API's read routes, which show more than the MCP tools, and the two that register and remove its own phone for push notifications. */
 const APP_SCOPES: Readonly<Record<OAuthScopeName, string>> = {
   ...SCOPES,
-  read: "Read your tracks and tickets, what shipped, your decisions, your settings and Klyro's updates, and your sessions with everything on their screens.",
+  read: "Read your tracks and tickets, what shipped, your decisions, your settings and Klyro's updates, and your sessions with everything on their screens. It may also register its phone for notifications from Klyro.",
 };
 
 const isText = (value: unknown): value is string => typeof value === "string";
@@ -429,7 +429,7 @@ function Asked({ request, children }: { request: OAuthRequestView; children: Rea
       <p>{standing(request)}</p>
       {client.scopes.length > 0 && <ScopeList label="It may already:" kind={kind} scopes={client.scopes} />}
       <ScopeList label="It asks now to:" kind={kind} scopes={scopes} />
-      <p>{answers ? "None of this lets it change a setting." : app ? "None of this lets it answer a decision or change anything." : "None of this lets it answer a decision or change a setting."}</p>
+      <p>{answers ? "None of this lets it change a setting." : "None of this lets it answer a decision or change a setting."}</p>
 
       <p>
         <strong>Approve only what you started yourself a moment ago.</strong> For anything else, close this page: that sends nothing.
