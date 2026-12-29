@@ -25,7 +25,8 @@ import { parseTicketRef } from "../src/refs.js";
 import { DEFAULT_SWITCHES, TrackRegistry } from "../src/tracks/registry.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
-import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
+import { STRICT_TRIAGE_MERGE_RULES, type TriageMergeRules } from "../src/config.js";
+import { sampleDecision, sampleTriageDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -38,7 +39,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Example.com", tagged: false }) {
+async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Example.com", tagged: false }, rules: Partial<TriageMergeRules> = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   await mkdir(join(uiDir, "assets"), { recursive: true });
@@ -53,6 +54,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     store: new DecisionStore({ dir: join(dir, "decisions"), clock }),
     passkeys,
     remoteKeys,
+    triageMergeRules: async () => ({ ...STRICT_TRIAGE_MERGE_RULES, ...rules }),
     registry,
     events: new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} }),
     blindPick: async () => ({ state: "failed", error: "off" }),
@@ -348,6 +350,23 @@ describe("remote server: what each route does", () => {
     expect(await checkSignedAnswer(await r.inbox.store.get("deploy"), r.passkeys, r.remoteKeys)).toEqual({ state: "signed" });
     // Without the remote keys, the signature is not one Klyro knows.
     expect(await checkSignedAnswer(await r.inbox.store.get("deploy"), r.passkeys)).toMatchObject({ state: "invalid" });
+  });
+
+  it.each([true, false])("asks for the signature on a pull request of the triage and takes no unsigned answer, with selfImprovement.requireSignature %s", async (requireSignature) => {
+    const r = await remote(undefined, { requireSignature });
+    const { decision } = await r.inbox.post(sampleTriageDecision(), { clerk: true });
+    const route = `/api/v1/decisions/${decision.posted.id}`;
+    const body = { chosen: "merge", note: "", digest: decision.digest };
+    const view = { needsSignature: requireSignature, signOnPage: true };
+    expect((await r.call("/api/v1/decisions")).json().decisions).toMatchObject([view]);
+    expect((await r.call(`${route}/answer`, { body })).status).toBeGreaterThanOrEqual(400);
+    await r.enroll();
+    expect((await r.call(`${route}/answer`, { body })).status).toBe(409);
+    expect((await r.inbox.store.get(decision.posted.id)).status).toBe("open");
+    const options = (await r.call(`${route}/challenge`, { body: { chosen: "merge", note: "" } })).json();
+    const signed = await r.call(`${route}/answer`, { body: { ...body, assertion: r.phone.sign(options) } });
+    expect(signed.status).toBe(200);
+    expect(signed.json()).toMatchObject({ ...view, settled: true, gateSkipped: false, signature: { state: "signed" } });
   });
 
   it("answers several trust decisions with one remote signature, and refuses the local passkey's", async () => {

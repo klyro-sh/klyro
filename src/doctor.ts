@@ -50,7 +50,12 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { redactUrl, safeText } from "./text.js";
-import { eventBus, sessionRegistry } from "./context.js";
+import { countingPhones, eventBus, secretStore, sessionRegistry } from "./context.js";
+import { inSession } from "./owner-only.js";
+import { PUSH_SECRETS, PUSH_SETUP } from "./push/credentials.js";
+import type { PushPhone } from "./push/phones.js";
+import type { SecretStore } from "./secret-store/store.js";
+import { PUSH_PLATFORM_WORDS } from "./web/shared-push.js";
 import { Tmux } from "./sessions/tmux.js";
 import { localDate, localTime } from "./local-time.js";
 import { FAILURES_IN_A_ROW, failingSteps, isFault, type JobFailure, type JobStep, TRIAGE_STEP, UNSETTLED_AFTER_DAYS, UNSETTLED_AFTER_MS } from "./job-failures.js";
@@ -101,6 +106,8 @@ export interface DoctorDeps {
   readonly linearFetch?: typeof fetch;
   /** Lets tests reach a fake local model server. */
   readonly localFetch?: typeof fetch;
+  /** The store whose names the push check reads; tests pass a fake one. Defaults to the one on this machine. */
+  readonly secretStore?: SecretStore;
   /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
   readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
   /** Node's OpenSSL version; defaults to process.versions.openssl. */
@@ -216,6 +223,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("remote", () => checkRemote(deps, remote)),
     guard("identity", () => checkIdentity(deps)),
     guard("key exchange", () => checkKeyExchange(deps, remote)),
+    guard("push", () => checkPush(deps)),
     guard("providers", async () => checkProviders(config, inUse)),
     ...inUse.map((id) => PROVIDER_CHECKS[id](deps, runtimeConfig)),
     guard(GITHUB_BUDGET_CHECK, () => checkGitHubBudget(deps)),
@@ -364,6 +372,45 @@ async function keptState(holds: () => Promise<boolean>): Promise<Kept> {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     return code === "EPERM" || code === "EACCES" ? "denied" : "broken";
   }
+}
+
+type PushKey = keyof typeof PUSH_SECRETS;
+const PUSH_KEY_WORDS: Readonly<Record<PushKey, string>> = { production: "Apple production", sandbox: "Apple sandbox", google: "Google" };
+
+/**
+ * Push notifications (SPEC "Push notifications"): whether a key is set for
+ * each phone that counts. The Health page runs it again and again, so it reads
+ * only the names of the stored keys, and asks neither Apple nor Google.
+ */
+async function checkPush(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  if (inSession(deps.env)) return { status: "ok", detail: "not checked in a Klyro session" };
+  let names: ReadonlySet<string>;
+  let phones: readonly PushPhone[];
+  try {
+    names = new Set(await secretStore(deps).list());
+    const read = await countingPhones(deps);
+    if ("unreadable" in read) throw read.unreadable;
+    phones = read.phones;
+  } catch (error) {
+    return { status: "warn", detail: `not checked: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const isSet = (key: PushKey) => names.has(PUSH_SECRETS[key]);
+  const missing = new Map<PushKey, string>();
+  for (const phone of phones) {
+    const key = phone.platform === "ios" ? phone.environment : "google";
+    const words = PUSH_PLATFORM_WORDS[phone.platform];
+    if (!isSet(key)) missing.set(key, phone.platform === "ios" ? `${words} (${phone.environment})` : words);
+  }
+  if (missing.size > 0) {
+    return {
+      status: "warn",
+      detail: `a registered phone gets no push, since no key is set for ${[...missing.values()].join(", ")}`,
+      fixes: [...missing.keys()].map((key) => ({ kind: "command", command: PUSH_SETUP[key], why: `sets the ${PUSH_KEY_WORDS[key]} key from the file you downloaded; only you may do that, in a terminal outside Klyro sessions` })),
+    };
+  }
+  const set = (Object.keys(PUSH_SECRETS) as PushKey[]).filter(isSet).map((key) => PUSH_KEY_WORDS[key]);
+  if (set.length === 0) return { status: "ok", detail: "push notifications are not set up" };
+  return { status: "ok", detail: `keys set: ${set.join(", ")}; \`klyro push status\` checks them, and \`klyro push test\` tries them with Apple and Google` };
 }
 
 /**
@@ -965,7 +1012,7 @@ const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Every gate looser than its default, `selfImprovement.autoMerge` while it is
- * on, how many decisions managers made without asking lately, and each
+ * on, `selfImprovement.requireSignature` while it is off, how many decisions managers made without asking lately, and each
  * skipped-gate record whose comment still waits (SPEC "Gates"). Always ok: the
  * owner chose it, so it is named without a warning. `config` is undefined when
  * it cannot be read.
@@ -977,6 +1024,7 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const is = (value: string | readonly string[]) => (typeof value === "string" ? `is ${value}` : `has ${value.length} ${value.length === 1 ? "entry" : "entries"}`);
   if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} ${is(gates[name])}`));
   if (config?.selfImprovement.autoMerge === true) looser.push(`selfImprovement.autoMerge is on${updatesFromBranch(config) ? ", but does nothing while updates.auto is on and updates.channel is branch" : ""}`);
+  if (config?.selfImprovement.requireSignature === false) looser.push("selfImprovement.requireSignature is off");
   const bus = eventBus(deps);
   const since = (deps.now ?? Date.now()) - DECIDED_WINDOW_MS;
   let decided = 0;

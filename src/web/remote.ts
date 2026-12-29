@@ -427,7 +427,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       const all = query.get("all") === "1";
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
-      const views = await deps.inbox.viewsOf(shown);
+      const views = await deps.inbox.viewsOf(shown, "remote");
       const related = withDecisionRelated(views.reverse());
       // Without the full portal this page is served no Settings view to link to.
       return { decisions: deps.full === undefined ? related : withDecisionSettings(related), passkey: app === undefined ? await signer.registered() : await canAnswer(app), remote: true, full: deps.full !== undefined };

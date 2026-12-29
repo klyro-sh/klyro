@@ -10,7 +10,7 @@ import { isSecretValue, MAX_SECRET_LENGTH, type SecretStore } from "../secret-st
  * The owner's own keys for Apple's and Google's push services (SPEC "Push
  * notifications"): the checks of the file each comes in, the value the secret
  * store keeps of it, and `readPushCredentials`, the one reader of those
- * values. Nothing is sent yet.
+ * values. `src/push/send.ts` sends with them.
  *
  * No error made here holds a key, a line of the file, its path or anything
  * else that was typed.
@@ -24,6 +24,13 @@ export const PUSH_SECRETS = {
   production: "klyro-push-apple-production",
   sandbox: "klyro-push-apple-sandbox",
   google: "klyro-push-google",
+} as const satisfies Record<AppleEnvironment | "google", string>;
+
+/** The command that sets each, with a placeholder for what the owner gives. */
+export const PUSH_SETUP = {
+  production: "klyro push setup apple <file.p8> --key-id <id> --team-id <id> --environment production",
+  sandbox: "klyro push setup apple <file.p8> --key-id <id> --team-id <id> --environment sandbox",
+  google: "klyro push setup google <service-account.json>",
 } as const satisfies Record<AppleEnvironment | "google", string>;
 
 /** The bundle id of Klyro's own app. */
@@ -233,7 +240,7 @@ export async function readPushCredentials(store: Pick<SecretStore, "readAll">): 
       values.get(PUSH_SECRETS[environment]),
       appleStored,
       APPLE_KEY,
-      `klyro push setup apple <file.p8> --key-id <id> --team-id <id> --environment ${environment}`,
+      PUSH_SETUP[environment],
       ({ keyId, teamId, topic }, key): AppleCredential => ({ keyId, teamId, topic, key }),
     );
   return {
@@ -242,7 +249,7 @@ export async function readPushCredentials(store: Pick<SecretStore, "readAll">): 
       values.get(PUSH_SECRETS.google),
       googleStored,
       GOOGLE_KEY,
-      "klyro push setup google <service-account.json>",
+      PUSH_SETUP.google,
       ({ projectId, clientEmail, privateKeyId }, key): GoogleCredential => ({ projectId, clientEmail, privateKeyId, key }),
     ),
   };
