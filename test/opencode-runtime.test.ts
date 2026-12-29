@@ -13,6 +13,7 @@ import { Refusal } from "../src/refusal.js";
 import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
 import { OPENCODE_CREDENTIAL_PATHS } from "../src/runtimes/opencode/credentials.js";
 import { findOpenCode, type OpenCodeParts } from "../src/runtimes/opencode/index.js";
+import { probeRuntimes } from "../src/runtimes/probes.js";
 import { runtimeStatuses, statusLine } from "../src/runtimes/status.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
@@ -323,6 +324,13 @@ describe("the probe", () => {
     );
     const line = statusLine(row);
     for (const part of ["oc (OpenCode, opencode)  ok", "version 2.6.7", "not used", "sign-in: none"]) expect(line).toContain(part);
+  });
+
+  it("is never kept, so a key that is gone shows on the next run", async () => {
+    const probed = async () => (await probeRuntimes({ paths, run: runner(), now: clock.now(), secrets: store, openCode: { findProgram: async () => ({ file: PROGRAM }) } }, CONFIG, ["oc"])).get("oc");
+    expect(await probed()).toEqual({ status: "fulfilled", value: STATE });
+    store.data.values.clear();
+    expect(await probed()).toMatchObject({ value: { problem: expect.stringContaining("no secret is named opencode-key") } });
   });
 });
 

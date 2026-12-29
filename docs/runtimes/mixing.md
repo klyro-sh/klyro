@@ -95,7 +95,7 @@ Run `klyro doctor` again. Now the rows `runtime desk` and `sandbox` must be ok. 
 - `klyro session list` and a session's page in the web app name the runtime and the model a session started with. A session's page also names the helpers it ran through `klyro helper`, each with its runtime.
 - `klyro stats --cost` shows the tokens of the sessions by runtime and model.
 - The tokens of a helper run through `klyro helper` are not counted there, whatever runtime it ran on. In this mix that includes the worker's reviewers on Claude Code. The report only names those helpers, with the number of runs.
-- The tokens of a blind pick are in no such report.
+- The tokens of a blind pick are in the table "One-shot calls" of `klyro stats --cost`, or `unknown` there when the runtime does not say them.
 
 ## Go back
 
