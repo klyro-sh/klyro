@@ -6,6 +6,7 @@ import { buildProgram } from "../src/cli.js";
 import { EventBus } from "../src/events/bus.js";
 import { parseTicketRef } from "../src/refs.js";
 import { Refusal } from "../src/refusal.js";
+import { AUTHOR_COMMAND_REASON } from "../src/sessions/author-commands.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { TrackService } from "../src/tracks/service.js";
 import { portalActions } from "../src/web/actions.js";
@@ -111,19 +112,20 @@ describe("a worker started from a session", () => {
     await w.untouched();
   });
 
-  const callers: Array<[string, Record<string, string>]> = [
+  // A track author is refused every command but its own few before the caller is looked at.
+  const callers: Array<[string, Record<string, string>, string?]> = [
     ["a worker", { KLYRO_ROLE: "worker", KLYRO_SESSION: "w" }],
     ["the triage", { KLYRO_ROLE: "triage", KLYRO_SESSION: "t" }],
-    ["a track author, which has no record yet", { KLYRO_ROLE: "track-author", KLYRO_SESSION: "a" }],
+    ["a track author, which has no record yet", { KLYRO_ROLE: "track-author", KLYRO_SESSION: "a" }, AUTHOR_COMMAND_REASON],
     ["an empty session name", { KLYRO_SESSION: "" }],
     ["an empty session name beside a role", { KLYRO_ROLE: "manager", KLYRO_SESSION: "" }],
     ["a session name with no record", { KLYRO_ROLE: "manager", KLYRO_SESSION: "m-x" }],
     ["a role with no session name", { KLYRO_ROLE: "manager" }],
   ];
-  for (const [what, env] of callers) {
+  for (const [what, env, message = NOT_A_MANAGER] of callers) {
     it(`refuses ${what}`, async () => {
       const w = await world();
-      await expect(w.klyro(env, w.folder, "o/r#2")).rejects.toThrow(new Refusal(NOT_A_MANAGER));
+      await expect(w.klyro(env, w.folder, "o/r#2")).rejects.toThrow(new Refusal(message));
       await w.untouched();
     });
   }
