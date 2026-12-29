@@ -377,6 +377,7 @@ flowchart LR
   - `store.ts`: the `SecretStore` interface with the rules for names and values.
 - `src/session-runtimes.ts`: The runtime each session started on (`session-runtimes.jsonl`).
 - `src/sessions/`: Starting, messaging and stopping sessions under tmux; worktrees; the session registry and activity watch.
+  - `author-commands.ts`: the commands a track author may and may not run; a new top-level command goes in one of its two lists.
   - `brief-checkout.ts`: the fresh checkout a manager checks a brief against.
   - `canary.ts`: the check of Klyro's hooks before a worker on Codex gets its task, with its record `canary.json`.
   - `credential-files.ts`: the record of credential files in a folder a variable names.
@@ -505,7 +506,8 @@ In short:
 - The owner's machine and every session on it are trusted.
   A finding that needs a hostile local process or a hand-forged state file is out of scope.
 - In scope: secrets in the repo or logs, file and network permissions, anything reachable from outside the machine (the Tailscale listener, input from GitHub), and a session that follows instructions injected through GitHub text.
-- Workers run in their runtime's OS sandbox (on Claude Code the Bash sandbox; on Codex, a preview, a permission profile, with Klyro's hooks and `klyro outside-commands`), writing only their worktree, the temp folder and named package caches, and reaching only GitHub and the package registries.
+- Workers and the track author, which nothing starts yet, run in their runtime's OS sandbox; the author's opens no folder, no host and no command outside it, and it gets no web tool and no connector.
+  A worker's (on Claude Code the Bash sandbox; on Codex, a preview, a permission profile, with Klyro's hooks and `klyro outside-commands`) writes only its worktree, the temp folder and named package caches, and reaches only GitHub and the package registries.
   Deny rules keep credentials and Klyro's own state out of every session's reach.
 - A command that runs outside a worker's sandbox is named by its subcommand in `EXCLUDED_COMMANDS` (`src/sessions/sandbox.ts`), never as a whole program.
   Git never runs unsandboxed on the model's command line: Klyro's own git calls name the git folder and work tree, turn off hooks, fsmonitor and filters, and check the clone before every call (`src/sessions/safe-git.ts`).

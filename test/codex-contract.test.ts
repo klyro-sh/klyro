@@ -34,8 +34,11 @@ const MARKER = "codexgarbagemarker";
 /** The rendered object, read back; undefined for anything else, since a reader never throws. */
 const readSettings = (settings: Record<string, unknown>): CodexSessionSettings | undefined => codexSessionSettingsSchema.safeParse(settings).data;
 
-const sameRule = (a: DenyRule, b: DenyRule) =>
-  a.kind === "command" ? b.kind === "command" && a.pattern === b.pattern : b.kind === a.kind && a.path === b.path;
+const sameRule = (a: DenyRule, b: DenyRule) => {
+  if (a.kind === "command") return b.kind === "command" && a.pattern === b.pattern;
+  if (a.kind === "reach") return b.kind === "reach" && a.what === b.what;
+  return b.kind === a.kind && a.path === b.path;
+};
 
 /** Codex's options that take a value of their own, of those a session gets. */
 const VALUED: ReadonlySet<string> = new Set(["--ask-for-approval", "--profile", "--model", "-c"]);

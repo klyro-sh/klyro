@@ -212,11 +212,18 @@ export type TranscriptSource = TranscriptReads & (ShellCounts | { readonly [K in
 /**
  * One deny rule. A `path` is home-relative (`~/a`, `~/a/**`) or absolute
  * with exactly one leading `/` and no trailing `/` (`/a/b`, `/a/b/**`). A
- * command `pattern` uses `*` for any text, as `EXCLUDED_COMMANDS` does.
+ * command `pattern` uses `*` for any text, as `EXCLUDED_COMMANDS` does. A
+ * `reach` rule takes away the runtime's own tools that leave the machine and
+ * that no sandbox holds: those that read the `web`, or every MCP server and
+ * connector. Only a track author gets one, and `render` throws on one the
+ * runtime cannot hold, naming `reach`.
  */
-export type DenyRule = { readonly kind: "read" | "edit"; readonly path: string } | { readonly kind: "command"; readonly pattern: string };
+export type DenyRule =
+  | { readonly kind: "read" | "edit"; readonly path: string }
+  | { readonly kind: "command"; readonly pattern: string }
+  | { readonly kind: "reach"; readonly what: "web" | "connectors" };
 
-/** What a session's OS sandbox lets its shell commands do: only workers get one. */
+/** What a session's OS sandbox lets its shell commands do: a worker gets one, and a track author always. */
 export interface SandboxPolicy {
   /** Folders sandboxed commands may write beyond the working directory and temp. */
   readonly writable: readonly string[];
@@ -238,7 +245,7 @@ export type McpAddress = { readonly kind: "localhost"; readonly port: number } |
 
 /** Klyro's security policy for one session (src/sessions/sandbox.ts builds it); each runtime renders it in its own settings. */
 export interface SecurityPolicy {
-  readonly role: StartedRole;
+  readonly role: SessionRole;
   /** `sessions.<role>.autoCompactPercent`; null leaves the runtime's own threshold. */
   readonly autoCompactPercent: number | null;
   /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own setting. */
@@ -251,7 +258,7 @@ export interface SecurityPolicy {
   readonly ownMcpAddresses: readonly McpAddress[];
   /** Null when `sessions.sandbox.enabled` is off or there is no sandbox host; otherwise every deny rule, in order. */
   readonly rules: readonly DenyRule[] | null;
-  /** Null unless the worker's OS sandbox is on; never set while `rules` is null (a renderer refuses that). */
+  /** Null unless the worker's OS sandbox is on, and never null for a track author; never set while `rules` is null (a renderer refuses that). */
   readonly sandbox: SandboxPolicy | null;
 }
 
