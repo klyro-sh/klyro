@@ -320,6 +320,24 @@ describe("the summary", () => {
     expect(titleLines[0]).toBe(`| ${"漢".repeat(38)}`);
     expect(joined(titleLines)).toBe(title);
   });
+
+  // One or both ends of each range that `safeText` escapes, but for the characters that end a line.
+  it.each(["\u0000", "\u001b", "\u007f", "\u009f", "\u061c", "\u200b", "\u200f", "\u202a", "\u202e", "\u2060", "\u2064", "\u2066", "\u2069", "\ufeff"].map((char) => [safeText(char), char]))("keeps the escape %s whole at the edge of a line", (escape, char) => {
+    const approval: DraftApprovalView = { revision: 1, hash: "e".repeat(64), at: "", counts: false, why: "", changes: [] };
+    for (let before = 69; before <= 77; before += 1) {
+      // The backslash before it is the text's own, and stays one backslash.
+      const text = `${"a".repeat(before - 1)}\\${char}b`;
+      const shown = `${"a".repeat(before - 1)}\\${escape}b`;
+      const end = before <= 70 ? 76 : Math.min(before, 76);
+      const pieces = [`| ${shown.slice(0, end)}`, ...(shown.length > end ? [`| ${shown.slice(end)}`] : [])];
+      // A change's lines come to the summary escaped already.
+      const lines = approvalSummary(viewOf(complete({ title: text }), { ...approval, changes: [safeText(text)] }), checksOf(0, 0, 0), address("dr-0a1b2c3d"));
+      for (const heading of ["Title", "Changes since revision 1"]) {
+        expect(under(lines, heading)).toEqual(pieces);
+        expect(joined(under(lines, heading))).toBe(safeText(text));
+      }
+    }
+  });
 });
 
 describe("what it refuses", () => {

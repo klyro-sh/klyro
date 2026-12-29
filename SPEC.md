@@ -2596,6 +2596,7 @@ It also refuses, with nothing on standard output, when the draft got a newer rev
   Every text that comes from the draft, or can repeat a part of it, stands on lines of its own behind `| `, with control and hidden characters as escapes.
   A line without that mark is Klyro's.
   A marked line holds at most 76 columns of text, where a character outside printable ASCII counts as two, and a longer one goes on behind a mark of its own, so that nothing is cut and a terminal of 80 columns wraps no text to a row without the mark.
+  An escape is never cut: it goes whole to the next line, so that a hidden character is as easy to see there as anywhere.
 
 ## Secrets
 

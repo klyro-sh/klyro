@@ -13,19 +13,25 @@ import type { DraftView } from "./service.js";
 /** The most columns of a text on one marked line, so that with its mark it fits a terminal of 80. */
 const MAX_COLUMNS = 76;
 
+/**
+ * What a line is never cut inside: an escape as `safeText` writes it, or one code point.
+ * Found in the escaped text, because the lines of a change come here escaped already.
+ */
+const UNIT = /\\u[0-9a-f]{4}|./gsu;
+
 /** One escaped line in pieces of at most MAX_COLUMNS, where every code point outside printable ASCII counts as two columns. */
 function pieces(line: string): string[] {
   const done: string[] = [];
   let piece = "";
   let columns = 0;
-  for (const char of line) {
-    const width = /^[ -~]$/.test(char) ? 1 : 2;
+  for (const [unit] of line.matchAll(UNIT)) {
+    const width = /^[ -~]+$/.test(unit) ? unit.length : 2;
     if (columns + width > MAX_COLUMNS) {
       done.push(piece);
       piece = "";
       columns = 0;
     }
-    piece += char;
+    piece += unit;
     columns += width;
   }
   return [...done, piece];
