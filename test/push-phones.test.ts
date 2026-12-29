@@ -8,7 +8,7 @@ import { IdentityRemovalError } from "../src/identity/removal.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { LockTimeoutError } from "../src/lock.js";
 import { type PhoneAddress, phoneAddress, PushPhonesUnreadableError } from "../src/push/phones.js";
-import { APP_ORIGIN, APP_RESOURCE, addKey, hold } from "./app-keys.js";
+import { APP_ORIGIN, APP_RESOURCE, addKey, appClient, hold } from "./app-keys.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
 /** While `full`, the write of the phones' file fails. */
@@ -40,12 +40,7 @@ async function world() {
     return { client: id, family: hashToken(name), tokens };
   };
   /** The app, approved with the passkey `credentialId` and signed in. */
-  const app = async (credentialId = "key") => {
-    const client = await clients.register({ origin: APP_ORIGIN, name: "Klyro", redirectUris: ["sh.klyro.app:/oauth/callback"] });
-    if ("retryAfter" in client) throw new Error("no place for a client");
-    await clients.confirm(client, { credentialId, registered: on, scopes: ["read"] });
-    return signsIn(client.id);
-  };
+  const app = async (credentialId = "key") => signsIn((await appClient(identity, credentialId)).id);
   const counting = async (signInOn = on) => {
     const read = await phones.counting(signInOn);
     if ("unreadable" in read) throw read.unreadable;

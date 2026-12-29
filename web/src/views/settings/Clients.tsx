@@ -1,4 +1,5 @@
 import type { ClientRow, SigningKeyRow } from "../../../../src/web/shared-admin";
+import { PUSH_PLATFORM_WORDS } from "../../../../src/web/shared-push";
 import { ago } from "../../api";
 import { shownName } from "../../client-name";
 import { Badge, Button, ErrorState } from "../../components";
@@ -7,7 +8,6 @@ import { PAGE_WORDS } from "./page-words";
 import { KeyOfClient, LoneKey } from "./SigningKey";
 import "./devices.css";
 
-const PLATFORM = { ios: "iOS", android: "Android" } as const;
 const KIND = { app: "Mobile app", mcp: "MCP client" } as const;
 
 /** The start of a client's id, as `klyro identity clients revoke` takes it. */
@@ -102,7 +102,7 @@ function Client({ client, alike, signingKeys, noPasskey, remote, busy, onRevoke,
       sentence={`${PAGE_WORDS[client.page]} · ${client.scopes.join(", ")} · approved ${ago(client.approvedAt)} · ${seen}`}
       lines={[
         ...(keyLine === undefined ? [] : [{ key: "key", text: keyLine }]),
-        ...(client.push === undefined ? [] : [{ key: "push", text: `Registered for push notifications: ${PLATFORM[client.push.platform]}, ${ago(client.push.registeredAt)}` }]),
+        ...(client.push === undefined ? [] : [{ key: "push", text: `Registered for push notifications: ${PUSH_PLATFORM_WORDS[client.push.platform]}, ${ago(client.push.registeredAt)}` }]),
       ]}
       under={
         !mayRegister || remote

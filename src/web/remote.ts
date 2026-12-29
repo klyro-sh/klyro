@@ -22,7 +22,7 @@ import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js"
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
-import { toStandardError } from "./stderr.js";
+import { toStandardError } from "../stderr.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, ticketPriorityBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl, TicketPriority } from "./actions.js";

@@ -6,6 +6,7 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { fileExists, IDENTITY_LOCK, sameHash } from "../identity/common.js";
 import type { OAuthClient, OAuthClientStore } from "../identity/oauth.js";
 import { withLock } from "../lock.js";
+import type { PushPlatform, ShownPhone } from "../web/shared-push.js";
 
 /**
  * Where the phones of the mobile app take pushes (SPEC "Push notifications"),
@@ -24,7 +25,7 @@ export const PUSH_TOKENS = {
   /** 64 to 200 lower-case hexadecimal characters, an even number. */
   ios: /^(?:[0-9a-f]{2}){32,100}$/,
   android: /^[A-Za-z0-9_:-]{1,4096}$/,
-} as const;
+} as const satisfies Record<PushPlatform, RegExp>;
 
 const iosAddress = { platform: z.literal("ios"), token: z.string().regex(PUSH_TOKENS.ios), environment: z.enum(["sandbox", "production"]) };
 const androidAddress = { platform: z.literal("android"), token: z.string().regex(PUSH_TOKENS.android) };
@@ -32,7 +33,6 @@ const androidAddress = { platform: z.literal("android"), token: z.string().regex
 /** The address a phone takes pushes at, as the app sends it. */
 export const phoneAddress = z.discriminatedUnion("platform", [z.strictObject(iosAddress), z.strictObject(androidAddress)]);
 export type PhoneAddress = z.infer<typeof phoneAddress>;
-export type PhonePlatform = PhoneAddress["platform"];
 
 const owned = {
   /** The id of the OAuth client that registered it. */
@@ -60,9 +60,6 @@ export class PushPhonesUnreadableError extends Error {
 /** The records that count, or why nobody can say which do. */
 export type CountingPhones = { readonly phones: readonly PushPhone[] } | { readonly unreadable: unknown };
 
-/** What the owner sees of a phone: never its push token. */
-export type ShownPhone = Pick<PushPhone, "platform" | "registeredAt">;
-
 /** Who registers: the client and the token family its access token is of. */
 export interface PhoneOwner {
   readonly client: string;
@@ -88,7 +85,7 @@ export class PushPhoneStore {
       const phones = await this.read();
       // The list leaves out a family whose refresh token expired.
       const clients = await this.clients.list();
-      return { phones: phones.filter((p) => clients.some((c) => c.approval !== undefined && holds(c, p))) };
+      return { phones: phones.filter((p) => mayRegister(clients, p)) };
     } catch (error) {
       return { unreadable: error };
     }
@@ -120,7 +117,7 @@ export class PushPhoneStore {
     return this.locked(async () => {
       const phones = await this.read();
       const clients = await this.clients.list();
-      if (!clients.some((c) => c.approval !== undefined && holds(c, owner))) return false;
+      if (!mayRegister(clients, owner)) return false;
       const own = phones.find((p) => p.client === owner.client);
       if (own !== undefined && own.family === owner.family && sameAddress(own, address)) return true;
       const others = phones.filter((p) => p !== own && p.token !== address.token);
@@ -197,6 +194,11 @@ export class PushPhoneStore {
 /** Whether the client is the owner's and has the owner's token family now. */
 function holds(client: OAuthClient, owner: PhoneOwner): boolean {
   return client.id === owner.client && client.family !== undefined && sameHash(client.family.name, owner.family);
+}
+
+/** Whether the owner's client is approved and has that token family now: what a registration needs, and a record to count. */
+function mayRegister(clients: readonly OAuthClient[], owner: PhoneOwner): boolean {
+  return clients.some((c) => c.approval !== undefined && holds(c, owner));
 }
 
 /** The records whose client still has their family; all of them when the clients could not be read. */

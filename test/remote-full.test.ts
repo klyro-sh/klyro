@@ -2797,6 +2797,8 @@ describe("the mobile app over Tailscale: its phone for push notifications", () =
   const TOKEN = "fake-test-token";
   const IOS = { platform: "ios", token: "ab".repeat(32), environment: "production" };
   const ANDROID = { platform: "android", token: `${TOKEN}:android` };
+  /** Each route with a body it takes. */
+  const BOTH = [[ADD, IOS], [REMOVE, {}]] as const;
 
   async function phoneRig(options: Parameters<typeof serve>[0] = {}) {
     const r = await appRig(options);
@@ -2829,7 +2831,7 @@ describe("the mobile app over Tailscale: its phone for push notifications", () =
     // Signed in on the localhost page, so that the answer there is the route table's.
     const [device] = await r.identity.devices();
     const { token: onLocalhost } = await r.identity.startSession(device?.id ?? "", `http://localhost:${port}`);
-    for (const [path, body] of [[ADD, IOS], [REMOVE, {}]] as const) {
+    for (const [path, body] of BOTH) {
       expect((await r.send(path, body, "")).status).toBe(401);
       expect((await r.send(path, body, mcp)).status).toBe(401);
       // The page's own Origin, so the answer is the handler's.
@@ -2841,7 +2843,7 @@ describe("the mobile app over Tailscale: its phone for push notifications", () =
       expect(local.status).toBe(404);
     }
     r.clock.advance(60 * 60_000);
-    for (const [path, body] of [[ADD, IOS], [REMOVE, {}]] as const) expect((await r.send(path, body)).status).toBe(401);
+    for (const [path, body] of BOTH) expect((await r.send(path, body)).status).toBe(401);
     expect(await r.text()).toBe("none");
   });
 
@@ -2849,7 +2851,7 @@ describe("the mobile app over Tailscale: its phone for push notifications", () =
     const r = await phoneRig();
     await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false } }));
     r.clock.advance(5_000);
-    for (const [path, body] of [[ADD, IOS], [REMOVE, {}]] as const) {
+    for (const [path, body] of BOTH) {
       for (const token of [r.app.access, ""]) {
         const answer = await r.send(path, body, token, { Origin: ORIGIN });
         expect([answer.status, answer.json().error]).toEqual([403, expect.stringContaining("only the Klyro app")]);
@@ -2921,7 +2923,7 @@ describe("the mobile app over Tailscale: its phone for push notifications", () =
     if (how === "not writable") disk.full = true;
     const before = await r.text();
     const logged = r.remoteLog.length;
-    for (const [path, body] of [[ADD, IOS], [REMOVE, {}]] as const) {
+    for (const [path, body] of BOTH) {
       const answer = await r.send(path, body);
       expect([answer.status, answer.json()]).toEqual([500, { error: "the phone could not be saved or removed, so nothing was changed; Klyro's log has the reason" }]);
     }

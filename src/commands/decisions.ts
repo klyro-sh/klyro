@@ -22,7 +22,7 @@ import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
-import type { ErrIo } from "./io.js";
+import { type ErrIo, errLine } from "./io.js";
 import { createAdminService } from "./admin.js";
 import { checkSessionText } from "./session-texts.js";
 import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
@@ -375,7 +375,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       print(removed !== undefined || unreadable ? "Removed the passkey. Register a new one on the inbox page." : "No passkey was registered.");
       if (removed === undefined && !unreadable) return;
       // The devices that passkey signed in, the clients it approved and their signing keys go with it; the passkey stays removed if a step fails.
-      const identity = identityStore(deps, (line) => io.err(`${line}\n`));
+      const identity = identityStore(deps, errLine(io));
       try {
         if (removed !== undefined) for (const line of removedLines(await identity.removeForCredential(removed.id))) print(line);
         else {

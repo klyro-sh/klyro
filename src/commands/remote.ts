@@ -7,7 +7,7 @@ import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState, remoteStatus
 import { type KeysAnswer, listKeys, removeKey } from "../remote/keys.js";
 import { serveOrigin } from "../remote/serve.js";
 import { Tailscale } from "../remote/tailscale.js";
-import type { ErrIo } from "./io.js";
+import { type ErrIo, errLine } from "./io.js";
 
 const ENROLL_OWNER_ONLY = "run `klyro remote enroll` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
 const APP_KEY_OWNER_ONLY = "remove an app signing key yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
@@ -70,7 +70,7 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
       print(`Open ${serveOrigin(record.host, record.port)}/inbox on your device within 10 minutes and register a passkey with this code. It works once; a new code replaces it.`);
     });
 
-  const stores = () => ({ remoteKeys: remoteKeyStore(deps), identity: identityStore(deps, (line) => io.err(`${line}\n`)) });
+  const stores = () => ({ remoteKeys: remoteKeyStore(deps), identity: identityStore(deps, errLine(io)) });
   const answer = ({ lines, complete }: KeysAnswer): void => {
     for (const line of lines) print(line);
     if (!complete) io.fail();
