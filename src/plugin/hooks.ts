@@ -808,6 +808,8 @@ const GIT_COMMIT = /^\s*git(?:\s+-C\s+\S+)?\s+commit(?=\s|$)/;
 /**
  * `KLYRO` completed by the shell. Matches `KLYRO_{ROLE,SESSION}`, `KLYRO{_ROLE,_SESSION}`, `${!KLYRO_*}`
  * and `KLYRO_$x`. Not `$KLYRO_REF` or `${KLYRO_REF}`.
+ * A known limit: a name the shell puts together from smaller pieces, such as
+ * `K{LYRO_ROLE,LYRO_SESSION}`, is not seen, as a program that a manager writes is not.
  */
 const EXPANDED_VARIABLE = /KLYRO(?:_[A-Za-z0-9_]{0,20})?[{[*?@$]/;
 
@@ -825,11 +827,12 @@ function startsSessionAsAnother(command: string, stripped: string): boolean {
   return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || EXPANDED_VARIABLE.test(part) || partClearsEnvironment(part));
 }
 
-/** Whether a part clears the environment, before its `klyro session start` where it holds one: what follows that call is its arguments. */
+/** Whether a part clears the environment, before its last `klyro session start` where it holds one: what follows that call is its arguments. */
 function partClearsEnvironment(part: string): boolean {
   // SESSION_START has no capture group, which split would add to the pieces, and no `g`, with which test() keeps a position.
   const pieces = part.split(SESSION_START);
-  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some(clearsEnvironment);
+  // Joined, not read one by one: a quoted call can stand as a value between `env` and its `-i`.
+  return clearsEnvironment(pieces.length > 1 ? pieces.slice(0, -1).join(" ") : part);
 }
 
 /** Any of these keys of `klyro config set`, with quotes or backslashes around any of its names. */
