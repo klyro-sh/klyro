@@ -2,7 +2,7 @@ import { z } from "zod";
 import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef, ticketRepo } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
-import { TRIAGE_SPEC } from "./labels.js";
+import { ASK_BEFORE_MERGE_SPEC, TRIAGE_SPEC } from "./labels.js";
 import { hasLabel, labelNames, labelOf } from "./repo-labels.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { type BotReview, type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
@@ -563,6 +563,7 @@ export async function readPullOrigin(client: GitHubClient, pull: ChangeRef, opti
     defaultBranch: base.repo.default_branch,
     draft,
     triageMark: hasLabel(labelNames(labels), TRIAGE_SPEC),
+    askBeforeMerge: hasLabel(labelNames(labels), ASK_BEFORE_MERGE_SPEC),
     ...(closes !== undefined ? { closes } : {}),
   };
 }

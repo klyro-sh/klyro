@@ -22,7 +22,7 @@ export function registerVerifyCommands(program: Command, deps: ContextDeps, io: 
   const print = (text: string) => io.out(`${text}\n`);
   program
     .command("verify")
-    .description("Check this install: the dependencies match package-lock.json, their registry signatures verify, and the clone is a signed release; uses the network")
+    .description("Check this install: the dependencies match package-lock.json, their registry signatures verify, the clone is a signed release, and dist/ is the build it published; uses the network")
     .option("--json", "print as JSON")
     .action(async (options: { json?: boolean }) => {
       const result = await runVerify(checked);

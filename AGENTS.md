@@ -75,7 +75,7 @@ flowchart LR
   A question for the owner becomes a decision in the inbox; the session keeps working on what does not depend on it.
 - **Only the clerk merges.**
   No session merges, enables auto-merge, approves its own work or sets a commit status by hand; the plugin's guard refuses each.
-  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's signed answer.
+  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's signed answer, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks.
 - **One CLI.**
   `src/bin.ts` is the `klyro` binary.
   The hook commands the plugin runs on every tool call (`klyro hook guard-*` and the activity hooks) load only what they need; everything else loads the commander program in `src/cli.ts`.
@@ -98,6 +98,7 @@ flowchart LR
 
 - `.klyro/proof.json`: The test command `klyro prove` runs on Klyro's own PRs: `./zuke proof`, every suite but those in `test/local-port-suites.json`, which bind a local port the worker sandbox refuses.
   CI still runs them.
+  Its `notTests` names the same suites as `test/local-port-suites.json`, sorted, each on a line of its own in both files, so that pull requests seldom conflict there: a new suite that binds a local port goes into both.
   Its `changedTests` is the Vitest command that runs the changed test files by themselves first.
   Both stop at the first failure (`--bail=1`).
   Its `ci` names the artifact in which CI's job `proof` keeps the result: `klyro prove` then runs no test on the machine and exits with 69.
@@ -173,6 +174,7 @@ flowchart LR
   Its test vectors, `test/fixtures/device-key/vectors.json`, are shared with the app's repo.
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
   - `device-answers.ts`: the answers the mobile app's key signs.
+- `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
@@ -221,7 +223,8 @@ flowchart LR
   - `labels.ts`: the label names (`klyro:new` … `klyro:done`, `klyro:track`, `klyro:ask-before-merge`, `klyro:urgent`, `klyro:triage`), the only place they are spelt.
   - `ref-json.ts`: refs in JSON as `{ owner, repo, number }`: the track cache's shape (`trackToJson`, `trackFromJson`) and the `refsAsJson` replacer the CLI prints refs with.
   - `refs.ts`: GitHub's ref codec: the only place that reads `owner/repo#n` or an issue link, with `TicketRefError` and the repo name rules.
-  - `repo-access.ts`: the only place outside `src/github/token.ts` that starts `gh`, and no file outside `src/github` starts it (test/gh-boundary.test.ts checks the latter).
+  - `release-manifest.ts`: the manifest of `dist/` that a release of Klyro published, downloaded with `gh` and read only once `gh` verified its provenance, for `klyro verify`.
+  - `repo-access.ts`: with `release-manifest.ts`, the only place outside `src/github/token.ts` that starts `gh`, and no file outside `src/github` starts it (test/gh-boundary.test.ts checks the latter).
   - `repo-labels.ts`: finds and creates a label in a repo.
   - `shipped-details.ts`: one display-only read for the web app, outside both interfaces, the code host's and the tracker's (SPEC.md "Providers").
   - `sign-in.ts`: judges the sign-in to GitHub for `GET /admin/code-host` (where Klyro's token comes from, whether GitHub takes it, whether sessions have one) and holds the two sign-in commands doctor names too.
@@ -287,7 +290,7 @@ flowchart LR
   - `owner-merge.ts`: when a pull request waits only for the owner's own merge on GitHub, because the AI reviewer approves none with an accepted finding, and the texts of its Inbox item.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
   - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
-  - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names.
+  - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.
@@ -438,7 +441,7 @@ flowchart LR
 - `src/update-survey.ts`: `surveyClone`, the one order of the reasons that stop an update, which every reader but doctor on `branch` takes, and the record of a rejected tag.
 - `src/update.ts`: The self-update.
 - `src/updates.ts`: The data of System > Updates.
-- `src/verify.ts`: The checks of `klyro verify`: the installed dependencies, their registry signatures, and that the clone is a signed release with unchanged files whose commit `dist/build.json` names.
+- `src/verify.ts`: The checks of `klyro verify`: the installed dependencies, their registry signatures, that the clone is a signed release with unchanged files whose commit `dist/build.json` names, and whether `dist/` holds what that release published.
   It writes in the clone only the objects it fetches, `FETCH_HEAD` and two refs under `refs/klyro-release/`.
 - `src/version.ts`: Klyro's version for `klyro --version` and `GET /meta`.
 - `src/web/`: The HTTP server, and what the server and the React app share.
@@ -453,8 +456,10 @@ flowchart LR
   - `runtime-sign-ins.ts`: the sign-ins to AI runtimes the localhost page started, from the signed route to their terminal.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
+  - `server.ts`: the localhost page's server, and the app's pages, with those only the localhost page has (`LOCAL_ONLY_PAGES`).
   - `shared-actions.ts`: the types and texts of the owner's actions that the server and the React app share.
   - `shared-admin.ts`: the types and texts of the admin pages that the server and the React app share.
+  - `shared-environments.ts`: the types of the environment routes, and the few values and rules of an entry, that the server and the React app share.
   - `shared-role-help.ts`: what each role and helper agent does, for the owner; a new role or a new file in `plugin/agents/` needs an entry.
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
   - `signing-keys.ts`: the checks of a registration of the mobile app's signing key on the localhost page (its label's are in `src/web/shared-key-label.ts`, its form in `web/src/views/settings/SigningKey.tsx`); `src/crypto/device-signature.ts` has the rest.
@@ -466,7 +471,7 @@ flowchart LR
   - `fake-secret-store.ts`: the in-memory secret store.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
-- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
+- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.
   - `src/Navigation.tsx`: the sidebar and the phone's bar.
@@ -480,7 +485,7 @@ flowchart LR
   - `src/fonts/`: the Archivo font and its licence.
   - `src/identity.tsx`: the reads of `/api/identity`.
   - `src/live.ts`: the live event stream.
-  - `src/places.ts`: the navigation's places.
+  - `src/places.ts`: the navigation's places, with those only the localhost page has.
   - `src/run-action.ts`: the route each of the owner's actions calls.
   - `src/session.ts`: the sign-in token on the localhost page and the Tailscale page (the only file that touches it).
   - `src/signed-config.ts`: the passkey-signed config change.
@@ -488,8 +493,10 @@ flowchart LR
   - `src/tokens.css`: the design tokens.
   - `src/unsaved.ts`: the number of unsaved changes in Settings, and the question before a move that would lose them.
   - `src/views/Authorize.tsx`: the page that approves an OAuth client.
+  - `src/views/Environments.tsx`: the Environments page.
   - `src/views/Now.tsx`: the Board's view.
   - `src/views/SignIn.tsx`: the sign-in screen.
+  - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/now/`: the Board's track and ticket controls.
     - `stages.ts`: decides the Board's stages.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
@@ -540,7 +547,7 @@ In short:
   [docs/design.md](docs/design.md) has the tokens, the theme rules and the literal rule, which tests enforce.
 - Each settings change on the page shows the CLI command it runs, before and after saving.
   The page and the CLI change settings through one service, so they never drift.
-- Off the Mac, the React app shows only Inbox, Sessions, More and the page that approves an OAuth client while `remote.full` is off, and every view while it is on; the planned Flutter app is a separate client of `/api/v1`, built on its OpenAPI document.
+- Off the Mac, the React app shows only Inbox, Sessions, More and the page that approves an OAuth client while `remote.full` is off, and every view but Environments while it is on; the planned Flutter app is a separate client of `/api/v1`, built on its OpenAPI document.
   A new API route declares its remote rule (served, read-only, signed, or local-only) in the route table, and `appScope` when the mobile app's access token may open it; without one it may not, and a list in `test/remote-full.test.ts` fails until the route is on one side.
 - Brand assets live in `docs/assets/`: `logo.png` (dark mark, for light backgrounds), `logo-dark.png` (light mark, for dark backgrounds) and `mascot.png`, the Klyro bee.
   The README picks the logo by colour scheme with a `<picture>` element.

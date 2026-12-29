@@ -3,8 +3,10 @@ import { lstat, readdir, readFile, readlink, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
+import { distEntries } from "./dist-files.js";
 import type { Runner, RunResult } from "./exec.js";
 import { isNotFound, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsutil.js";
+import { type ConfirmedRelease, type DistManifest, releaseManifest } from "./github/release-manifest.js";
 import { checkReleaseTag } from "./release.js";
 import { commandsFor, failed, quoted, type ReleaseDeps } from "./release-git.js";
 import { withRunFolder } from "./run-folder.js";
@@ -15,15 +17,18 @@ import type { UpdateChannel } from "./web/shared.js";
 
 /**
  * The checks behind `klyro verify`: the installed dependencies are the ones
- * package-lock.json names, npm's registry signatures verify, and the clone is
- * a signed release. The lock's sha512 integrity is the anchor of the first: an
+ * package-lock.json names, npm's registry signatures verify, the clone is a
+ * signed release, and dist/ is what that release published. The lock's sha512 integrity is the anchor of the first: an
  * installed package is compared with a tarball only when that tarball's bytes
  * hash to it. The release's is the signers file of the remote's `main`: the
  * checkout is at a tag signed by a key it lists, its files are the ones of that
- * commit, and dist/ says it was built from it. What dist/ holds is not
- * compared. Nothing installed is trusted, and no file of the checkout, branch,
- * tag or index is written: the release check leaves in the clone's .git the
- * objects it fetched, FETCH_HEAD and the two refs of `checkReleaseTag`.
+ * commit, and dist/ says it was built from it. The build's is the manifest
+ * which that release published, once its provenance is verified
+ * (github/release-manifest.ts). An install builds dist/ itself and need not get
+ * the same bytes, so a difference there is only a warning. Nothing installed is
+ * trusted, and no file of the checkout, branch, tag or index is written: the
+ * release check leaves in the clone's .git the objects it fetched, FETCH_HEAD
+ * and the two refs of `checkReleaseTag`.
  */
 
 const REGISTRY = "https://registry.npmjs.org/";
@@ -39,7 +44,7 @@ export interface VerifyDeps {
   readonly root: string;
   readonly stateDir: string;
   readonly clock: Clock;
-  /** The environment of the release check's commands. */
+  /** The environment of the commands of the release and build checks. */
   readonly env: NodeJS.ProcessEnv;
   /** What an update of this install follows; asked once per run. */
   channel(): Promise<UpdateChannel>;
@@ -48,9 +53,13 @@ export interface VerifyDeps {
 }
 
 export interface VerifyCheck {
-  readonly name: "dependencies" | "signatures" | "release";
-  /** `skip`: the check was not made, by the owner's choice; only `release` has it. */
-  readonly status: "pass" | "fail" | "skip";
+  readonly name: "dependencies" | "signatures" | "release" | "build";
+  /**
+   * `skip`: the check was not made; only `release`, by the owner's choice, and
+   * `build`, without a confirmed release, have it. `warn`: there is a
+   * difference to look at, which proves nothing; only `build` has it.
+   */
+  readonly status: "pass" | "warn" | "fail" | "skip";
   /** Already safe to print. */
   readonly detail: string;
   /** Only on a failed `release`: the version's tag is good, but another commit is checked out. */
@@ -69,6 +78,9 @@ export interface VerifyResult {
 
 type Outcome = Omit<VerifyCheck, "name">;
 
+/** What a check gives: only a passed `release` has the release it confirmed, which is no part of the result. */
+type Checked<T> = T & { readonly confirmed?: ConfirmedRelease };
+
 const pass = (detail: string): Outcome => ({ status: "pass", detail });
 const fail = (detail: string): Outcome => ({ status: "fail", detail });
 
@@ -77,16 +89,15 @@ export async function runVerify(deps: VerifyDeps): Promise<VerifyResult> {
   // Read before the checks, so that a lock file or a build that changes while they run does not pass for the one they were about.
   const lock = await lockDigest(deps.root);
   const build = await readBuildStamp(deps.root);
-  const checks = [
-    await check("dependencies", () => checkDependencies(deps)),
-    await check("signatures", () => checkSignatures(deps)),
-    await check("release", () => checkRelease(deps, build)),
-  ];
+  const dependencies = await check("dependencies", () => checkDependencies(deps));
+  const signatures = await check("signatures", () => checkSignatures(deps));
+  const { confirmed, ...release } = await check("release", () => checkRelease(deps, build));
+  const checks = [dependencies, signatures, release, await check("build", () => checkBuild(deps, confirmed))];
   return { at: new Date(deps.clock.now()).toISOString(), root: deps.root, ...(lock !== undefined ? { lock } : {}), ...(build !== undefined ? { build } : {}), checks };
 }
 
-async function check(name: VerifyCheck["name"], body: () => Promise<Outcome>): Promise<VerifyCheck> {
-  const outcome = await body().catch((error: unknown) => fail(`error: ${messageOf(error)}`));
+async function check(name: VerifyCheck["name"], body: () => Promise<Checked<Outcome>>): Promise<Checked<VerifyCheck>> {
+  const outcome: Checked<Outcome> = await body().catch((error: unknown) => fail(`error: ${messageOf(error)}`));
   return { name, ...outcome, detail: safeText(outcome.detail) };
 }
 
@@ -117,6 +128,7 @@ const lastCheckSchema = z.discriminatedUnion("name", [
   z.object({ name: z.literal("dependencies"), status: made }),
   z.object({ name: z.literal("signatures"), status: made }),
   z.object({ name: z.literal("release"), status: z.enum(["pass", "fail", "skip"]), reason: z.literal("not-at-release").optional() }),
+  z.object({ name: z.literal("build"), status: z.enum(["pass", "warn", "fail", "skip"]) }),
 ]);
 
 /** What verify.json must hold. The stored details are not read: they can name local paths. */
@@ -126,7 +138,7 @@ const lastVerifySchema = z.object({
   // Absent in a file an earlier version wrote.
   lock: z.string().optional(),
   build: z.object({ commit: z.string(), dirty: z.boolean() }).optional(),
-  // `release` is absent in a file an earlier version wrote.
+  // `release` and `build` are absent in a file an earlier version wrote.
   checks: z.array(lastCheckSchema).refine((checks) => {
     const names = new Set(checks.map((check) => check.name));
     return names.size === checks.length && names.has("dependencies") && names.has("signatures");
@@ -492,8 +504,12 @@ async function readVersion(root: string): Promise<{ readonly version: string } |
   return parsed.success ? parsed.data : "cannot read package.json: no version";
 }
 
-/** Whether the clone is the signed release its package.json names, and `build` was made from it. It stops at the first step that does not hold. */
-async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Promise<Outcome> {
+/**
+ * Whether the clone is the signed release its package.json names, and `build`
+ * was made from it. It stops at the first step that does not hold. Only a pass
+ * has the release, as `confirmed`.
+ */
+async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Promise<Checked<Outcome>> {
   if ((await deps.channel()) === "branch") {
     return { status: "skip", detail: "this install follows its branch by choice (`updates.channel` is `branch`), where Klyro checks no signatures" };
   }
@@ -520,7 +536,8 @@ async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Pr
   if (build === undefined) return fail(`dist/ has no build stamp, so nothing says what it was built from; ${rebuild}`);
   if (build.commit !== commit) return fail(`dist/ was built from ${short(build.commit)}, not from ${tag} (${short(commit)}); ${rebuild}`);
   if (build.dirty) return fail(`dist/ was built with local changes; ${rebuild}`);
-  return pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`);
+  const passed = pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`);
+  return { ...passed, confirmed: { tag, commit } };
 }
 
 /** How many files are looked at together. One `git hash-object` gets them, so its command line stays within every system's limit. */
@@ -599,4 +616,56 @@ async function untrackedFiles(access: ReleaseDeps, tracked: readonly string[]): 
     const known = new Set(["", ...tracked]);
     return result.stdout.split("\0").filter((path) => !known.has(path)).map((path) => `untracked file ${path}`);
   });
+}
+
+/** Whether dist/ holds what the confirmed `release` published. */
+async function checkBuild(deps: VerifyDeps, release: ConfirmedRelease | undefined): Promise<Outcome> {
+  if (release === undefined) return { status: "skip", detail: "there is no confirmed release to compare dist/ with" };
+  const dist = join(deps.root, "dist");
+  const top = await kindAt(dist);
+  if (top !== "folder") return fail(`dist/: ${top === undefined ? "missing" : `unexpected ${top}`}`);
+  const manifest = await releaseManifest(deps, release);
+  if (typeof manifest === "string") return fail(manifest);
+
+  const { added, others, missing, changed } = await distDifferences(dist, manifest);
+  const problems = [...added, ...others, ...missing, ...changed];
+  if (problems.length === 0) return pass(`${manifest.size} files match the build that ${release.tag} published`);
+  const counts = [
+    [added, "added"],
+    [others, "neither a file nor a folder"],
+    [missing, "missing"],
+    [changed, "changed"],
+  ] as const;
+  const numbers = counts.flatMap(([found, what]) => (found.length > 0 ? [`${found.length} ${what}`] : [])).join(", ");
+  const total = `${problems.length} ${problems.length === 1 ? "difference" : "differences"} from the build that ${release.tag} published (${numbers})`;
+  const meaning = "the release was built on another machine, so this is a reason to look and not proof of a change; docs/releasing.md says how to compare a build by hand";
+  return { status: "warn", detail: `${total}: ${listed(problems)}. Note: ${meaning}` };
+}
+
+interface DistDifferences {
+  readonly added: readonly string[];
+  /** What is neither a file nor a folder; one in place of a file is no missing file too. */
+  readonly others: readonly string[];
+  readonly missing: readonly string[];
+  readonly changed: readonly string[];
+}
+
+/** How the files of `dist` differ from `manifest`, each kind by path. It opens only files that the manifest names, and follows no link. */
+async function distDifferences(dist: string, manifest: DistManifest): Promise<DistDifferences> {
+  const files = new Set<string>();
+  const others = new Map<string, string>();
+  for await (const { path, kind } of distEntries(dist)) {
+    if (kind === "file") files.add(path);
+    else if (kind !== "folder") others.set(path, kind);
+  }
+  const changed: string[] = [];
+  for (const [path, hash] of manifest) {
+    if (files.has(path) && createHash("sha256").update(await readFile(join(dist, path))).digest("hex") !== hash) changed.push(path);
+  }
+  return {
+    added: [...files].filter((path) => !manifest.has(path)).sort().map((path) => `added file ${path}`),
+    others: [...others.keys()].sort().map((path) => `unexpected ${others.get(path)} ${path}`),
+    missing: [...manifest.keys()].filter((path) => !files.has(path) && !others.has(path)).sort().map((path) => `missing file ${path}`),
+    changed: changed.sort().map((path) => `changed file ${path}`),
+  };
 }

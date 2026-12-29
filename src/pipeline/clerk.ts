@@ -31,7 +31,7 @@ import { watchTrust } from "./trust.js";
 import { endedDetail, watchCanaries } from "./canary-watch.js";
 import { MAX_PULL_FILES } from "./sensitive-paths.js";
 import { type TrackFacts, endedTurnOn, type WatchdogDeps, watchStalls } from "./watchdog.js";
-import type { KlyroConfig } from "../config.js";
+import type { KlyroConfig, TriageMergeRules } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
@@ -182,8 +182,10 @@ export interface PullHost {
   /** The PR's review threads with their text, for held findings (src/pipeline/held-findings.ts) and the owner's own merge (src/pipeline/owner-merge.ts). Without it and the two below, that flow is off. */
   findingThreads?(pull: ChangeRef): Promise<FindingThreadsRead>;
   /**
-   * Posts a top-level comment on the PR from the owner's login: only the accept of a held finding the owner signed,
-   * and the record of a merge that skipped a gate the owner loosened (src/gates.ts).
+   * Posts a top-level comment on the PR from the owner's login: only the accept
+   * of a held finding the owner signed, and the record of a merge that skipped a
+   * gate the owner loosened, or of one `selfImprovement.autoMerge` let through
+   * (src/gates.ts).
    */
   comment?(pull: ChangeRef, body: string): Promise<void>;
   /** The open issues of `repo` (`owner/repo`) that `creator` opened, however old. Without it, no failure on `main` is given to anybody. */
@@ -234,9 +236,11 @@ export interface ClerkDeps {
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
   /** The config's gates with no track switch that the clerk uses, as this run read them; missing means their defaults. */
-  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust">;
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies">>;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
+  /** Reads `selfImprovement.autoMerge` and the update settings afresh: whether a ready PR of the triage merges without asking. Without it, the clerk asks. */
+  readonly triageMergeRules?: () => Promise<TriageMergeRules>;
   /** The owner's push access to `triageRepo`: only a machine whose owner may push there takes its failures on `main`. Without it, none does. */
   readonly pushAccess?: (repo: string) => Promise<PushAccess>;
   /** `selfImprovement.fixes`; at `issues`, its default, no failure on `main` is given to the triage and the owner gets the item. */
@@ -503,7 +507,8 @@ export class Clerk {
     }
     // Also under the budget guard, as tickets with an open PR are, and also with no track registered.
     const trouble = await TriageTrouble.open(this.deps);
-    if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note });
+    const saveState = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
+    if (viewer !== undefined) await followTriageChanges(this.deps, { state, trouble, viewer, fresh: new Set(fresh.map((f) => ticketIdentity(f.entry.ref))), act, note, save: saveState });
     // Before the pull requests are told, so that one session takes both.
     const startedForFailures = viewer !== undefined && low === undefined && (await giveMainFailures(this.deps, { state, session: CLERK_SESSION, viewer, act, note }));
     const triageLive = await tellTriage(this.deps, { trouble, act, note }, startedForFailures || triageIsLive(sessions));
