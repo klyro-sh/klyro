@@ -8,9 +8,10 @@ Dependencies' own cryptography is out of this policy's reach: klyro-sh/klyro#151
 
 ### Key exchange
 
-Every network hop Klyro controls or configures negotiates the hybrid post-quantum group X25519MLKEM768 (ML-KEM-768 with X25519). Klyro terminates no TLS itself: the local portal is plain HTTP on loopback, and the remote portal's HTTPS ends in `tailscale serve`. What is proved, and how:
+Every network hop Klyro controls or configures negotiates the hybrid post-quantum group X25519MLKEM768 (ML-KEM-768 with X25519). Neither portal terminates TLS in Klyro: the local one is plain HTTP on loopback, and the remote one's HTTPS ends in `tailscale serve`. The egress proxy does, for the hosts of a secret (below). What is proved, and how:
 
 - **Klyro's own TLS client.** Node 26's default (`tls.DEFAULT_ECDH_CURVE` is `auto`, on OpenSSL 3.5 or newer) negotiates X25519MLKEM768, and Klyro's code never narrows it. [`test/key-exchange.test.ts`](../../test/key-exchange.test.ts) runs a handshake in memory and reads the group; [`test/crypto-policy.test.ts`](../../test/crypto-policy.test.ts) refuses any file under `src/` or `web/src/` that sets `ecdhCurve` or assigns `DEFAULT_ECDH_CURVE`.
+- **The egress proxy.** For a host that has a secret, [`src/egress/tls-end.ts`](../../src/egress/tls-end.ts) ends the TLS of a worker's program and opens its own to the host. No session uses it yet. Both sides leave the key exchange at Node's default, so each offers X25519MLKEM768; the worker's program and the host choose what they support, and nothing checks what was negotiated.
 - **The remote portal.** `klyro doctor` (and System > Health) has a `key exchange` check: it connects to the portal's ts.net endpoint with [`src/remote/key-exchange.ts`](../../src/remote/key-exchange.ts), as Node's default client, and warns when the group is not X25519MLKEM768. It shows what Node's client negotiated, not what each browser chose.
 - **Clients on the owner's devices.** The mobile app and MCP clients that reach Klyro over Tailscale are expected to use a TLS client that offers X25519MLKEM768. Klyro cannot see or refuse another group, since `tailscale serve` ends the TLS, so nothing checks what such a client negotiated.
 - **GitHub.** Klyro's calls to GitHub offer the same default; GitHub chooses its own group.
@@ -186,6 +187,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/sessions/canary.ts`: the file name in the check of a Codex worker's hooks.
 - `src/sessions/tmux.ts`: the name of the tmux buffer that holds a message.
 - `src/snapshot.ts`: the temporary file and folder names of a snapshot.
+- `src/web/runtime-sign-ins.ts`: the name that opens a runtime sign-in's terminal once.
 
 #### timingSafeEqual
 

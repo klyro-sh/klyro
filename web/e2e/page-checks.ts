@@ -101,6 +101,31 @@ export function clipped(): Problem[] {
   return out;
 }
 
+/** What hides a part of the revision on the page that approves a draft: a text cut or in a scroll area of its own, anything folded or hidden, a last line that the bar still covers with the page at its end, and a line of the bar under the phone's own bar. */
+export function hiddenRevision(): Problem[] {
+  const part = document.querySelector(".studio-whole");
+  const bar = document.querySelector(".studio-sign");
+  const texts = part?.querySelectorAll(".studio-text") ?? [];
+  if (part === null || bar === null || texts.length === 0) return [{ selector: ".studio-whole", detail: "the revision or the bar does not show" }];
+  const out: Problem[] = [];
+  for (const el of [part, ...part.querySelectorAll("*")]) {
+    const selector = `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}`;
+    if (el.matches("details, [hidden]")) out.push({ selector, detail: "folded or hidden" });
+    // An inline box has no size of its own.
+    if (getComputedStyle(el).display === "inline") continue;
+    if (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight) out.push({ selector, detail: `scroll size ${el.scrollWidth}x${el.scrollHeight} above ${el.clientWidth}x${el.clientHeight}` });
+  }
+  scrollTo(0, document.documentElement.scrollHeight);
+  const [end, top] = [texts[texts.length - 1]?.getBoundingClientRect().bottom ?? 0, bar.getBoundingClientRect().top];
+  // At the top of the page the bar sticks above the phone's own, which holds the connection line here.
+  scrollTo(0, 0);
+  const words = Math.max(...[...bar.querySelectorAll("p, button")].map((el) => el.getBoundingClientRect().bottom));
+  const phoneBar = document.querySelector(".side")?.getBoundingClientRect();
+  if (phoneBar !== undefined && phoneBar.top > 0 && words > phoneBar.top) out.push({ selector: ".studio-sign", detail: `its last line ends at ${words}, under the phone's bar at ${phoneBar.top}` });
+  if (end > top) out.push({ selector: ".studio-sign", detail: `covers the revision's last line at the page's end: ${top} is above ${end}` });
+  return out;
+}
+
 /** `overlap`: two visible interactive elements whose boxes cross by more than 1px on both axes, where neither holds the other. */
 export function overlap(within = "body"): Problem[] {
   const name = (el: Element): string => {
@@ -745,7 +770,7 @@ export function boardInside({ blockSelector }: BoardTools): Problem[] {
 
 /** What each width token holds: no element of these selectors is wider than the token (docs/design.md, "Width"). */
 export const HELD = {
-  "--read-width": [".inbox-decision", ".inbox-need"],
+  "--read-width": [".inbox-decision", ".inbox-need", ".studio-approve"],
   "--row-width": [
     ...[".setting-row", ".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner", ".improve-row", ".improve-bar", ".memory-item", ".setting-bar"],
     ...[".memory-filters", "form.setting-form", ".setting-prompt"],
@@ -1139,4 +1164,56 @@ export function tabBoxes(): TabBox[] {
     const r = el.getBoundingClientRect();
     return { name: (el.textContent ?? "").trim(), left: r.left + scrollX, top: r.top + scrollY, width: r.width };
   });
+}
+
+/** `select-open`: what is wrong with the open list of the dropdown `field` finds. `above` wants it over the field, and `least` is the least height of an option in px. */
+export function openListProblems({ field, above, least }: { readonly field: string; readonly above: boolean; readonly least: number }): Problem[] {
+  const button = document.querySelector(field);
+  const list = button?.nextElementSibling;
+  if (button === null || !list?.matches(".k-select-list")) return [{ selector: field, detail: "missing" }];
+  const f = button.getBoundingClientRect();
+  const r = list.getBoundingClientRect();
+  if (button.getAttribute("aria-expanded") !== "true" || r.width === 0 || r.height === 0) return [{ selector: field, detail: "its list is not open" }];
+  const out: Problem[] = [];
+  const add = (detail: string) => void out.push({ selector: `${field} + .k-select-list`, detail });
+  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) add(`from ${r.left},${r.top} to ${r.right},${r.bottom}, outside the window of ${innerWidth}x${innerHeight}`);
+  if (r.width < f.width - 0.5) add(`${r.width}px wide, less than its field's ${f.width}px`);
+  if (r.top < f.bottom && r.bottom > f.top) add(`from ${r.top}px to ${r.bottom}px covers its field, from ${f.top}px to ${f.bottom}px`);
+  if (above && r.bottom > f.top) add(`from ${r.top}px, not above its field at ${f.top}px`);
+  const marks = [...list.children].map((o) => (o.querySelector(".k-select-check > svg")?.getBoundingClientRect().width ?? 0) > 0);
+  const chosen = [...list.children].map((o) => o.getAttribute("aria-selected") === "true");
+  if (chosen.filter(Boolean).length !== 1 || marks.join() !== chosen.join()) add("the chosen option, and it alone, has no mark");
+  for (const option of list.children) {
+    const { height } = option.getBoundingClientRect();
+    if (height < least) add(`"${option.textContent}" is ${height}px high, under ${least}px`);
+  }
+  return out;
+}
+
+/** `select-open`: a closed dropdown whose arrow is not as far from the right edge as its text from the left, or whose text does not end before the arrow. With `cut`, some label must be too long for its field. */
+export function closedFieldProblems(cut: boolean): Problem[] {
+  const out: Problem[] = [];
+  const fields = [...document.querySelectorAll(".k-select")].filter((el) => el.getBoundingClientRect().width > 0);
+  if (fields.length === 0) return [{ selector: ".k-select", detail: "none shows" }];
+  let long = 0;
+  for (const field of fields) {
+    const add = (detail: string) => void out.push({ selector: `.k-select "${(field.textContent ?? "").slice(0, 40)}"`, detail });
+    const text = field.querySelector(".k-select-text");
+    const arrow = field.querySelector(".k-select-arrow")?.getBoundingClientRect();
+    if (text === null || arrow === undefined) {
+      add("has no text or no arrow");
+      continue;
+    }
+    const box = field.getBoundingClientRect();
+    const words = text.getBoundingClientRect();
+    const [left, right] = [words.left - box.left, box.right - arrow.right];
+    if (Math.abs(left - right) > 1) add(`its text is ${left}px from the left edge, its arrow ${right}px from the right one`);
+    if (arrow.left - words.right < 7.5) add(`its text ends ${arrow.left - words.right}px before the arrow, not 8px`);
+    if (text.scrollWidth <= text.clientWidth) continue;
+    long++;
+    const style = getComputedStyle(text);
+    if (style.overflowX !== "hidden" || style.textOverflow !== "ellipsis") add("its long text is not cut with an ellipsis");
+  }
+  if (cut && long === 0) out.push({ selector: ".k-select", detail: "no label is too long for its field" });
+  return out;
 }

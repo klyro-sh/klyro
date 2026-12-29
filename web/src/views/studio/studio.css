@@ -1,0 +1,49 @@
+/*
+ * Track Studio: the approval of a draft. Classes start studio-.
+ * The owner signs what stands here, so nothing may hide a text: test/design.test.ts refuses the properties that cut,
+ * clamp or scroll one.
+ */
+.studio-approve { max-width: var(--read-width); }
+.studio-approve > h1 > .studio-text { margin-top: var(--space-4); }
+.studio-standing { margin: var(--space-3) 0 var(--space-6); font-size: var(--text-lead); line-height: var(--leading-lead); overflow-wrap: anywhere; }
+.studio-approve > section { border-top: 1px solid var(--line); padding: var(--space-5) 0 var(--space-6); }
+.studio-approve > section > h2 { margin: 0 0 var(--space-4); }
+.studio-approve > section > p { margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
+
+/* A text of the draft. Only these stand in this block, so none can pose as Klyro's own words. */
+.studio-text { display: block; background: var(--panel); border-left: 2px solid var(--control-edge); padding: var(--space-3) var(--space-5); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.studio-list, .studio-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.studio-list { gap: var(--space-3); }
+.studio-items { gap: var(--space-6); }
+.studio-items p { margin: var(--space-2) 0; }
+.studio-items > li > .studio-item { font-weight: var(--weight-strong); }
+
+.studio-fields { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+.studio-fields dt { color: var(--muted); font-size: var(--text-sm); }
+.studio-fields dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.studio-whole h3 { font-size: var(--text-lg); margin: var(--space-8) 0 var(--space-5); }
+.studio-ticket + .studio-ticket { margin-top: var(--space-8); }
+.studio-ticket > h4 { margin: 0 0 var(--space-4); font-weight: var(--weight-section); }
+.studio-hash { font-family: var(--font-mono); font-size: var(--text-sm); }
+
+/* What a check found. Its word comes first. */
+.studio-approve > section > .studio-check { padding: var(--space-4) var(--space-5); border-radius: var(--radius-sm); background: var(--warn-soft); }
+.studio-approve > section > .studio-check-bad { background: var(--bad-soft); }
+
+.studio-sign { background: var(--bg); border-top: 1px solid var(--line); padding: var(--space-5) 0 var(--space-6); overflow-wrap: anywhere; }
+.studio-sign p { margin: 0 0 var(--space-4); }
+.studio-sign > p:last-child { margin: var(--space-4) 0 0; }
+.studio-said:focus { outline: none; }
+.studio-actions { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); align-items: center; }
+
+/* In a low window the bar would cover what is to be read, so there it stands only at the end. */
+@media (min-height: 640px) {
+  .studio-sign { position: sticky; bottom: 0; }
+}
+
+@media (max-width: 720px) {
+  /* Above the phone's own bar, which grows by the connection line while the connection is lost: the padding is that line's room. */
+  .studio-sign { bottom: calc(var(--control-height) + 2 * var(--space-4) + var(--safe-bottom)); padding-bottom: calc(var(--text-sm) * var(--leading-body) + 2 * var(--space-3)); }
+  .studio-actions .k-button-primary { width: 100%; }
+}

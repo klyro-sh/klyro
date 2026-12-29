@@ -33,6 +33,7 @@ import { movedPage } from "./pages.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
 import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
+import type { RuntimeSignIns } from "./runtime-sign-ins.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -74,11 +75,14 @@ import type {
   configSetBody,
   devicesBody,
   healthActionBody,
+  linearConnectionBody,
   linearKeyBody,
+  linearPlanBody,
   memoryForgetBody,
   memoryForgetChallengeBody,
   memoryRulingBody,
   memoryRulingChallengeBody,
+  runtimeSignInBody,
   signedBody,
 } from "./schemas-admin.js";
 import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
@@ -95,7 +99,7 @@ export { HttpError, SECURITY_HEADERS, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design", "/more", "/oauth/authorize"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design", "/more", "/studio", "/oauth/authorize"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -124,6 +128,8 @@ export interface InboxServerDeps {
   readonly feed?: LiveFeed;
   /** The web terminal: sessions' screens and their WebSocket; absent, its routes answer 404. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "upgrade" | "close">;
+  /** The sign-ins to AI runtimes, the same object the terminal has; absent, their routes answer 404. */
+  readonly signIns?: RuntimeSignIns;
   /** The owner's actions (tracks, sessions, tickets, jobs); absent, their routes answer 404. */
   readonly actions?: PortalActions;
   /** Away mode; absent, its routes answer 404. */
@@ -182,7 +188,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
-  // A WebSocket upgrade is only ever the web terminal's; terminal.ts checks the rest.
+  // A WebSocket upgrade is only ever a terminal's; terminal.ts checks the rest.
   const upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (deps.terminal === undefined) return refuseUpgrade(socket, 404, "not found");
     deps.terminal.upgrade(req, socket, head, port).catch(() => socket.destroy());
@@ -203,6 +209,8 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
       throw new Error(`cannot serve on [::1]:${port}: ${error.message}`);
     },
   );
+  // Not awaited: the sign-in routes wait for it, and no other.
+  deps.signIns?.begin();
   const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
   const page = localPage({ ...deps, port });
   signer = local;
@@ -220,6 +228,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
     },
     close: async () => {
       deps.terminal?.close();
+      await deps.signIns?.close();
       await close(v4);
       if (hasV6) await close(v6);
     },
@@ -906,6 +915,10 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     await needPasskey(what);
     return signed(action, assertion, what);
   };
+  /** The same, refused too when the passkey went after the first look, so that nothing was checked. */
+  const signedStrictly = async (action: SignedAction, assertion: Assertion | undefined, what: string): Promise<void> => {
+    if (!(await signedAdmin(action, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+  };
   const log = deps.log ?? toStandardError;
   // Undefined when the file cannot be read or a stored client cannot be shown: the devices must stay in reach without it.
   const clientRows = async (): Promise<ClientRow[] | undefined> => {
@@ -1191,11 +1204,40 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       }
       // The digest is worked out here, from the value that is stored: a signature for one key stores no other.
       const action = key === undefined ? ({ id: "linear-key-remove" } as const) : ({ id: "linear-key-set", digest: linearKeyDigest(key) } as const);
-      const what = "changing the Linear API key";
-      // False means that the passkey went after the first look, and nothing was checked.
-      if (!(await signedAdmin({ kind: "admin", action }, input.assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+      await signedStrictly({ kind: "admin", action }, input.assertion, "changing the Linear API key");
       const { warning } = await admin.changeLinearKey(key, mode.by);
       return { command: adminCommand(action), status: (await admin.linearKey()).status, ...(warning !== undefined ? { warning } : {}) };
+    },
+    getLinearTeams: async () => admin.linearTeams(),
+    postLinearPlan: async ({ body }) => {
+      const input = body as z.infer<typeof linearPlanBody>;
+      return input.action === "linear-connect" ? admin.planLinearConnect(input.team, input.repo) : admin.planLinearDisconnect();
+    },
+    postLinearConnection: async ({ body }) => {
+      const { action, assertion } = body as z.infer<typeof linearConnectionBody>;
+      await signedStrictly({ kind: "admin", action }, assertion, action.id === "linear-connect" ? "connecting Linear" : "disconnecting Linear");
+      const { warning } = await admin.saveLinearConnection(action, mode.by);
+      return { command: adminCommand(action), ...(warning !== undefined ? { warning } : {}) };
+    },
+    postRuntimeSignIn: async ({ body }) => {
+      const { signIns } = deps;
+      if (signIns === undefined) throw new HttpError(404, "not found");
+      await signIns.ready;
+      const { assertion, ...request } = body as z.infer<typeof runtimeSignInBody>;
+      const what = "signing in to an AI runtime";
+      // Every refusal but the signature's own comes before it, so none uses up a challenge; and no program starts for a request with no assertion.
+      await needPasskey(what);
+      if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
+      signIns.refuseOpen(request.runtime);
+      const plan = await signIns.plan(request);
+      const action = { id: "runtime-sign-in", ...request } as const;
+      // As for the Linear key: false means that the passkey went after the first look.
+      if (!(await signedAdmin({ kind: "admin", action }, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+      return { run: signIns.keep(request.runtime, plan), command: adminCommand(action), sentence: plan.sentence };
+    },
+    getRuntimeSignInTerminal: async () => {
+      if (deps.signIns === undefined) throw new HttpError(404, "not found");
+      throw new HttpError(426, "open this address as a WebSocket");
     },
   };
 }

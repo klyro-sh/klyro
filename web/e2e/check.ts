@@ -1,7 +1,7 @@
 /**
  * `./zuke webcheck`: opens every view the navigation links to, the System page's other tabs, `/design` and
  * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows, as are
- * `/authorize`, the page that approves an OAuth client, and `/inbox-empty`, the Inbox with nothing waiting) of the built web app in the installed Google Chrome, in both themes at 360,
+ * `/authorize`, the page that approves an OAuth client, `/inbox-empty`, the Inbox with nothing waiting, and `/studio-approve`, the approval of a draft) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
@@ -15,7 +15,7 @@
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
- * in on a phone (`runtimeFormProblems`), and that each view uses the whole width of a wide window (`wideProblems`). Last, it opens some sections
+ * in on a phone (`runtimeFormProblems`), the list of a dropdown open on three pages (`selectOpenProblems`), and that each view uses the whole width of a wide window (`wideProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways, and goes through the whole portal by touch as the
  * owner does on a phone (`phoneProblems`, phone.ts).
@@ -39,11 +39,12 @@ import { type Browser, type BrowserContext, chromium, type Locator, type Page, t
 import { z } from "zod";
 import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
 import { decodePng } from "./png.ts";
-import { chooseOption } from "./select.ts";
+import { chooseOption, intoSight } from "./select.ts";
 import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
   CLOCK,
+  DRAFT_ID,
   FIXTURES,
   BOARD_FIXTURES,
   INBOX_EMPTY_FIXTURES,
@@ -55,6 +56,7 @@ import {
   PHONE_FIXTURES,
   SIGN_IN_FIXTURES,
   sessionScreen,
+  STUDIO_FIXTURES,
   TAILSCALE_FIXTURES,
   TAILSCALE_LAUNCHED_FIXTURES,
   TAILSCALE_READ_FIXTURES,
@@ -64,6 +66,7 @@ import {
 import {
   axeCheck,
   clipped,
+  closedFieldProblems,
   type ControlHeight,
   controlBeside,
   controlHeights,
@@ -80,6 +83,7 @@ import {
   boardTools,
   FILLED,
   findingButtons,
+  hiddenRevision,
   fontMissing,
   HELD,
   type HeldSelector,
@@ -88,6 +92,7 @@ import {
   listDetailState,
   lowTargets,
   navigationProblems,
+  openListProblems,
   overlap,
   pageScroll,
   saveBarProblems,
@@ -274,6 +279,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
+  "/studio-approve": `/studio?draft=${DRAFT_ID}&step=approve`,
   [PHONE_VIEW]: "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. `launched` is `full` with the longest lines its header can have. */
@@ -297,7 +303,11 @@ export function viewOrigin(view: string): string {
 /** What a view must show before it is checked and shot: its buttons are off for a moment after they appear. */
 const VIEW_READY: Readonly<Record<string, string>> = {
   "/authorize": ".authorize-buttons .k-button-primary:enabled",
+  "/studio-approve": ".studio-actions .k-button-primary:enabled",
 };
+
+/** The views with a bar that sticks at every width, not only on a phone. */
+const STICKY_BAR_VIEWS: ReadonlySet<string> = new Set(["/studio-approve"]);
 
 /** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. A key is a GET's path, or "POST " and a path. */
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -307,6 +317,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
+  "/studio-approve": STUDIO_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
@@ -404,10 +415,10 @@ async function settle(page: Page): Promise<void> {
 
 /**
  * Scrolls a phone's page to its end, where the bar stands at its own place, below the view. Above that end it covers
- * part of the view, as a sticky bar does, so `overlap` would report what is only scrolled under it.
+ * part of the view, as a sticky bar does, so `overlap` would report what is only scrolled under it. `always` for a view with a sticky bar at every width.
  */
-async function toEnd(page: Page, width: number): Promise<void> {
-  if (width > 720) return;
+async function toEnd(page: Page, width: number, always = false): Promise<void> {
+  if (width > 720 && !always) return;
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
   await settle(page);
 }
@@ -429,7 +440,7 @@ async function checkPage(
     if (ready !== undefined) await page.locator(ready).waitFor();
     await settle(page);
     if (afterSettle !== undefined) await afterSettle(page);
-    await toEnd(page, width);
+    await toEnd(page, width, STICKY_BAR_VIEWS.has(path));
     const found: Array<[CheckName, Problem[]]> = [
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],
@@ -1223,6 +1234,31 @@ async function inboxEmptyProblems(browser: Browser): Promise<string[]> {
 }
 
 /**
+ * `studio-revision`: on the page that approves a draft, nothing of the whole revision is cut, folded or in a scroll area
+ * of its own, and its last line stands clear of the bar at the page's end. At 360px its buttons and those of the dialog that sends the draft back are THUMB high. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function studioProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/studio-approve", theme, width, async (page) => {
+        await settle(page);
+        const found = await page.evaluate(hiddenRevision);
+        if (width > 720) return found;
+        found.push(...(await lowControls(page, ".studio-approve button")));
+        await page.getByRole("button", { name: "Send back", exact: true }).click({ timeout: STEP_MS });
+        await settle(page);
+        found.push(...(await lowControls(page, DIALOG_CONTROLS)), ...(await page.evaluate(dialogProblems)));
+        return found;
+      });
+      for (const p of problems) lines.push(`/studio-approve ${theme} ${width} studio-revision ${p.selector} ${p.detail}`);
+      console.log(`studio-revision /studio-approve ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/**
  * `inbox-item`: the same for /inbox with the item that asks for a merge approval open: its main button shows and is as
  * wide as its container, the heading and Past answers do not show, and everything to tap is THUMB high.
  */
@@ -1292,6 +1328,7 @@ const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
   "/system?tab=updates": { holds: [".updates-list"] },
   "/system?tab=improve": { holds: [".improve-row"] },
   "/memory": { holds: [".memory-item", ".memory-filters"] },
+  "/studio-approve": { holds: [".studio-approve"] },
   "/settings?section=general": { holds: [".setting-row"] },
   // The prompts are in the roles' details.
   "/settings?section=roles": {
@@ -1843,6 +1880,117 @@ async function actionDialogProblems(browser: Browser, shoot: boolean): Promise<s
   return lines;
 }
 
+/** Where `select-open` opens a list: the view, its dropdown, and whether the field must stand so low that the list goes above it. */
+const SELECT_CASES = [
+  { view: "/shipped", field: ".shipped-filter .k-select", low: false },
+  { view: "/board", field: "dialog[open] .k-select", low: false },
+  { view: SECTION_VIEW, field: '[data-setting="providers.tracker"] .k-select', low: true },
+] as const;
+
+/** Scrolls until `field` ends just above the window's bottom, or the phone's bar; a page too short for that gets a lower window. */
+async function toLowest(page: Page, field: string, width: number): Promise<void> {
+  const above = () =>
+    page.locator(field).evaluate((element, phone) => {
+      const bar = phone ? document.querySelector("header:not(main header)")?.getBoundingClientRect().height ?? 0 : 0;
+      return innerHeight - bar - 4 - element.getBoundingClientRect().bottom;
+    }, width <= 720);
+  await page.evaluate((by) => scrollBy(0, -by), await above());
+  await settle(page);
+  const left = Math.floor(await above());
+  if (left > 0) await page.setViewportSize({ width, height: HEIGHT - left });
+  await settle(page);
+}
+
+/** The filter of /shipped with the keys and a second press: it opens and chooses with Enter and with Space, closes on a press, and Tab goes on to the control it goes to from the closed field. */
+async function selectKeyProblems(page: Page, selector: string): Promise<Problem[]> {
+  const found: Problem[] = [];
+  const field = page.locator(selector);
+  const isOpen = async () => {
+    await settle(page);
+    return (await field.getAttribute("aria-expanded")) === "true";
+  };
+  const value = () => field.evaluate((element) => (element as HTMLButtonElement).value);
+  const add = (detail: string) => void found.push({ selector, detail });
+  await field.focus();
+  for (const [key, name, arrow] of [["Enter", "Enter", "ArrowDown"], [" ", "Space", "ArrowUp"]] as const) {
+    const before = await value();
+    await page.keyboard.press(key);
+    if (!(await isOpen())) add(`${name} does not open the list`);
+    await page.keyboard.press(arrow);
+    await page.keyboard.press(key);
+    if (await isOpen()) add(`the list is open after ${name} chose`);
+    if ((await value()) === before) add(`${name} chooses nothing`);
+  }
+  await field.click({ timeout: STEP_MS });
+  if (!(await isOpen())) add("a press does not open the list");
+  await field.click({ timeout: STEP_MS });
+  if (await isOpen()) add("a second press does not close the list");
+  await field.focus();
+  await page.keyboard.press("Tab");
+  const next = await page.evaluateHandle(() => document.activeElement);
+  await field.click({ timeout: STEP_MS });
+  if (!(await isOpen())) add("a third press does not open the list");
+  await page.keyboard.press("Tab");
+  if (await isOpen()) add("Tab does not close the list");
+  if (!(await page.evaluate((element) => element !== document.body && !element?.matches(".k-select-list") && element === document.activeElement, next))) add("Tab on the open list does not go on to the next control");
+  return found;
+}
+
+/**
+ * `select-open`: the list of a dropdown open on /shipped, in the dialog that changes a ticket's status on /board, and for
+ * "Tracker" in General with the field as low as it can be pressed, where it must stand above it: it lies inside the
+ * window, as wide as its field or wider and not over it, with the mark on the chosen option, and Escape closes it alone.
+ * On /shipped also what the keys and a second press do, and there and on /design the space around the closed field's
+ * text and arrow. On a phone each option is THUMB high. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function selectOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  const report = (view: string, theme: Theme, width: number, problems: readonly Problem[]) => {
+    for (const p of problems) lines.push(`${view} ${theme} ${width} select-open ${p.selector} ${p.detail}`);
+    console.log(`select-open ${view} ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  };
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      for (const { view, field, low } of SELECT_CASES) {
+        const problems = await readPage(browser, view, theme, width, async (page) => {
+          const found: Problem[] = [];
+          const dialog = view === "/board";
+          try {
+            if (dialog) {
+              await page.locator(`.now-ticket[title="${BOARD_TICKET}"]`).first().click({ timeout: STEP_MS });
+              await page.locator(".k-side-panel").getByRole("button", { name: "Change", exact: true }).click({ timeout: STEP_MS });
+            }
+            await page.locator(field).waitFor({ timeout: STEP_MS });
+            if (low) await toLowest(page, field, width);
+            else await intoSight(page.locator(field), { timeout: STEP_MS });
+            if (view === "/shipped") found.push(...(await page.evaluate(closedFieldProblems, false)));
+            await page.locator(field).click({ timeout: STEP_MS });
+          } catch {
+            return [...found, { selector: field, detail: "cannot be reached or pressed" }];
+          }
+          await settle(page);
+          found.push(...(await page.evaluate(openListProblems, { field, above: low, least: width <= 720 ? THUMB : 0 })));
+          await page.evaluate(axeCore.source);
+          for (const [check, list] of [
+            ["page-scroll", await page.evaluate(pageScroll)],
+            ["clipped", await page.evaluate(clipped)],
+            ["axe", await page.evaluate(axeCheck)],
+          ] as const) found.push(...list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
+          await page.keyboard.press("Escape");
+          await settle(page);
+          if ((await page.locator(".k-select-list:popover-open").count()) > 0) found.push({ selector: field, detail: "Escape does not close the list" });
+          if (dialog && (await page.locator("dialog[open]").count()) === 0) found.push({ selector: "dialog", detail: "Escape closes the dialog with the list" });
+          if (view === "/shipped") found.push(...(await selectKeyProblems(page, field)));
+          return found;
+        });
+        report(view, theme, width, problems);
+      }
+      report("/design", theme, width, await readPage(browser, "/design", theme, width, (page) => page.evaluate(closedFieldProblems, true)));
+    }
+  }
+  return lines;
+}
+
 /** The kinds of `details` on the Improve tab. */
 const IMPROVE_DETAILS = [".improve-more", ".improve-handled", ".improve-runs", ".improve-scorecard", ".improve-digest"] as const;
 
@@ -2219,8 +2367,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client and the Inbox with nothing waiting. `viewAddress` has the address the last four open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting and the approval of a draft. `viewAddress` has the address the last five open. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -2344,6 +2492,11 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
+    for (const l of await studioProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
     for (const l of await sessionOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
@@ -2369,6 +2522,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await actionDialogProblems(browser, compared)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await selectOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

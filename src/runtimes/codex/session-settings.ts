@@ -37,16 +37,20 @@ export type CodexSessionSettings = z.infer<typeof codexSessionSettingsSchema>;
 /** Why a session without a worker's sandbox does not start: Codex has no other way to hold the deny rules. */
 export const NEEDS_SANDBOX = "A session on Codex needs `sessions.sandbox.enabled` and a worker's sandbox, so no manager or triage can run there";
 
-const ruleOf = (from: DenyRule): z.infer<typeof rule> =>
-  from.kind === "command" ? { kind: from.kind, pattern: from.pattern } : { kind: from.kind, path: from.path };
+function ruleOf(from: DenyRule): z.infer<typeof rule> {
+  if (from.kind === "reach") throw new Error(`A session on Codex cannot be held to the reach rule for ${from.what}; Klyro built a policy for another runtime.`);
+  return from.kind === "command" ? { kind: from.kind, pattern: from.pattern } : { kind: from.kind, path: from.path };
+}
 
 /**
  * The settings of one session. Key and list order are part of their hash in
  * the launch record. Throws on a policy with an OS sandbox and no deny rules,
  * which `buildSecurityPolicy` never builds, and on one that names an egress
- * proxy's port: left out, the session's network would pass the proxy by.
+ * proxy's port: left out, the session's network would pass the proxy by. Throws
+ * for a track author and on a `reach` rule too: Klyro cannot hold either there.
  */
 export function renderCodexSessionSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses, rules, sandbox }: SecurityPolicy): CodexSessionSettings {
+  if (role === "track-author") throw new Error("A track-author session cannot run on Codex; Klyro built a policy for another runtime.");
   if (rules === null && sandbox !== null) throw new Error("A session security policy with an OS sandbox needs its deny rules; Klyro built an inconsistent policy.");
   if (sandbox?.egressPort !== undefined) throw new Error("A session on Codex cannot send its network to Klyro's egress proxy; Klyro built a policy for another runtime.");
   return {

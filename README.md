@@ -79,7 +79,7 @@ The interfaces are in place, and the list of implementations is still short. Git
 | Tracker | Holds the tracks and their tickets. | GitHub Issues (default), [Linear](#linear-tracker-adapter) (optional) | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
-GitHub tracks always work, and `providers.tracker` set to `linear` turns on Linear tracks beside them. The code host is chosen per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. The manager and the triage need Claude Code. A worker can also run on Codex CLI (`sessions.worker.runtime`, with `sessions.worker.allowPreviewRuntime` on), as a preview written from Codex's source that no real Codex has run, and so can a read-only helper (`sessions.agentRuntimes.<name>`), which is no preview. What either reads goes to your Codex provider, or for the helper and the blind pick to a [model server on your own machine](docs/runtimes/codex.md#use-a-model-on-your-own-machine) once you set one. Gemini CLI, and sessions on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+GitHub tracks always work, and `providers.tracker` set to `linear` turns on Linear tracks beside them. The code host is chosen per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. The manager and the triage need Claude Code. A worker can also run on Codex CLI (`sessions.worker.runtime`, with `sessions.worker.allowPreviewRuntime` on), as a preview written from Codex's source that no real Codex has run, and so can a read-only helper (`sessions.agentRuntimes.<name>`), which is no preview. What either reads goes to your Codex provider, or for the helper and the blind pick to a [model server on your own machine](docs/runtimes/codex.md#use-a-model-on-your-own-machine) once you set one. Sessions on local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
 
 [SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
 
@@ -417,12 +417,17 @@ klyro verify
 
 - `dependencies`: every package in `node_modules/` holds the files of the tarball that `package-lock.json` names by its hash, and nothing else is there.
 - `signatures`: npm verifies the registry signatures of the installed packages.
+- `release`: the clone is at a release tag signed by a key that `main` on the remote lists, no file of it is changed or missing, none is added but what git's ignore rules match (yours too), and `dist/` says it was built from that commit.
 
-It contacts the npm registry, and downloads the tarballs npm's cache does not hold (about 250 with an empty cache). It changes nothing in the clone. `--json` prints the result as JSON.
+When `release` passes, its line shows the signer's name and the fingerprint of their key. **Compare that fingerprint with one you got another way**, not from this clone or its remote: a clone of another repository passes with that repository's key.
 
-`klyro doctor` and System > Health (Installed packages) show the last result: whether it passed, when it ran, and whether the dependencies changed since. They never start a check, so run `klyro verify` again when you want a new one.
+`release` fails when the clone is past the newest release, as a fresh clone of `main` is; the line says so, and the next signed release brings it back to one. If you follow the branch (`updates.channel` is `branch`), the line is `skip release:`, and it does not change the exit code.
 
-It does not check yet that the clone is a signed release, or that `dist/` matches what the release published. Those checks come later.
+It contacts the npm registry, and downloads the tarballs npm's cache does not hold (about 250 with an empty cache). It also fetches the release tag and `main` from the clone's remote, so git may ask for your credentials. It changes no file, branch, tag or index of the clone; in `.git` it leaves the objects it fetched, `FETCH_HEAD` and two refs under `refs/klyro-release/`. `--json` prints the result as JSON.
+
+`klyro doctor` and System > Health (Installed packages) show the last result: whether it passed, when it ran, and whether the dependencies or Klyro's build changed since. A clone that is only past the newest release shows as a warning there, not as a failure. They never start a check, so run `klyro verify` again when you want a new one.
+
+It does not check yet that the content of `dist/` is what the release published. That check comes later.
 
 ## Build and contribute
 

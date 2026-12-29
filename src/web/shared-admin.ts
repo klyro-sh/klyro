@@ -1,13 +1,15 @@
 /**
  * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
  * and the Settings page's config rows, the config file, Passkey and Remote access.
- * Like shared.ts, this file imports only types, from shared.ts and from files that import nothing,
+ * Like shared.ts, this file imports only types, from files that take nothing of Node's,
  * so the browser bundle can use it.
  */
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
+import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
+import type { TeamMapping } from "./shared-linear-connect.js";
 import type { ShownPhone } from "./shared-push.js";
 
 export type { MemoryDigestRepo };
@@ -634,6 +636,48 @@ export type DeviceAction =
   | { readonly id: "device-key-add"; readonly client: string; readonly publicKey: string; readonly proof: string; readonly label: string }
   | { readonly id: "sign-out-everywhere" };
 
+/** The most tracks a save signed on the page may stop: one that stops more is made in a terminal. */
+export const MAX_LINEAR_STOPS = 500;
+
+/** The state a tested Linear connection was made from, and what saving it stops: the owner signs it, and a save is refused once it is another. */
+export interface LinearSeen {
+  readonly tracker: TrackerId;
+  readonly linear: TeamMapping | null;
+  /** The registered Linear tracks a save stops; null when the tracks cannot be read. */
+  readonly stops: readonly string[] | null;
+}
+
+/** What `POST /admin/linear-connection` saves, on the localhost page only. */
+export type LinearConnectionAction =
+  | { readonly id: "linear-connect"; readonly mapping: TeamMapping; readonly seen: LinearSeen }
+  | { readonly id: "linear-disconnect"; readonly seen: LinearSeen };
+
+/** What `GET /admin/linear-teams` answers. */
+export interface LinearTeamsView {
+  readonly workspace: string;
+  /** Sorted by prefix. */
+  readonly teams: ReadonlyArray<{ readonly id: string; readonly prefix: string; readonly name: string }>;
+  /** The repos of the registered tracks and of the saved mapping, sorted. */
+  readonly repos: readonly string[];
+}
+
+/** What `POST /admin/linear-plan` answers for a disconnect. */
+export interface LinearDisconnectView {
+  /** Whether a save would change a setting. */
+  readonly changes: boolean;
+  readonly seen: LinearSeen;
+}
+
+/** What it answers for a team and a repo that passed the test. */
+export interface LinearConnectView extends LinearDisconnectView {
+  readonly mapping: TeamMapping;
+  readonly teamName: string;
+  /** Whether it takes the place of another mapping. */
+  readonly replaces: boolean;
+  /** Set when the repo was not checked. */
+  readonly note?: string;
+}
+
 /**
  * An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`,
  * `remote-key-remove`, `uninstall` and those of `POST /admin/devices` but `device-key-add`.
@@ -647,6 +691,9 @@ export type AdminAction =
   /** Stores the Linear API key whose SHA-256, in lowercase hex, is `digest`: the value itself is never signed. On the localhost page only, as the next. */
   | { readonly id: "linear-key-set"; readonly digest: string }
   | { readonly id: "linear-key-remove" }
+  | LinearConnectionAction
+  /** Starts the runtime's own sign-in, or with `sessions` that of Klyro's own sessions on it. On the localhost page only. */
+  | { readonly id: "runtime-sign-in"; readonly runtime: string; readonly sessions: boolean }
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -691,13 +738,21 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
       return "klyro linear key set";
     case "linear-key-remove":
       return "klyro linear key remove";
+    case "linear-connect":
+      return `klyro linear connect ${action.mapping.prefix} ${action.mapping.repo}`;
+    case "linear-disconnect":
+      return "klyro linear disconnect";
+    case "runtime-sign-in":
+      return `klyro runtime sign-in ${quote(action.runtime)}${action.sessions ? " --sessions" : ""}`;
     case "uninstall":
       return "klyro uninstall";
   }
 }
 
-/** The command for a change of a config key; a value is quoted only when the shell needs it. */
+/** One word of a command, quoted only when the shell needs it. */
+const quote = (word: string) => (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
+
+/** The command for a change of a config key. */
 export function configCommand(key: string, value: string): string {
-  const quote = (word: string) => (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
   return ["klyro", "config", "set", key, value].map(quote).join(" ");
 }

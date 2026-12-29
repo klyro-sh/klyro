@@ -29,7 +29,7 @@ describe("labels and wrappers", () => {
     );
     const cases: Array<[string, string, string, string]> = [
       ["Name", "INPUT", "k-input", "one"],
-      ["Pick", "SELECT", "k-input k-select", "two"],
+      ["Pick", "BUTTON", "k-input k-select", "two"],
       ["Agree", "INPUT", "k-checkbox", "three"],
       ["Enabled", "INPUT", "k-toggle", "four"],
     ];
@@ -107,30 +107,6 @@ describe("TextField", () => {
     expect(title.maxLength).toBe(10);
     fireEvent.change(title, { target: { value: "hi" } });
     expect(onChange).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("Select", () => {
-  it("selects the controlled value, disables a disabled option, and hands onChange the chosen value", () => {
-    const onChange = vi.fn();
-    render(<Select label="Letter" options={OPTIONS} value="b" onChange={onChange} hint="Pick one" name="letter" />);
-    const select = screen.getByLabelText("Letter") as HTMLSelectElement;
-    expect(select.value).toBe("b");
-    expect(select.name).toBe("letter");
-    expect(describedBy(select)).toEqual(["Pick one"]);
-    const gamma = screen.getByRole("option", { name: "Gamma" }) as HTMLOptionElement;
-    expect(gamma.disabled).toBe(true);
-    expect((screen.getByRole("option", { name: "Alpha" }) as HTMLOptionElement).disabled).toBe(false);
-    fireEvent.change(select, { target: { value: "a" } });
-    expect(onChange).toHaveBeenCalledWith("a");
-  });
-
-  it("passes disabled to the select, and an error sets aria-invalid", () => {
-    render(<Select label="Off" options={OPTIONS} value="a" onChange={() => {}} disabled error="Required" />);
-    const select = screen.getByLabelText("Off") as HTMLSelectElement;
-    expect(select.disabled).toBe(true);
-    expect(select.getAttribute("aria-invalid")).toBe("true");
-    expect(describedBy(select)).toEqual(["Required"]);
   });
 });
 

@@ -50,7 +50,7 @@ import {
   updatesSchema,
   webauthnOptionsSchema,
 } from "./schemas.js";
-import { screenSchema, terminalSocketText } from "./schemas-terminal.js";
+import { screenSchema, sessionSocket, signInSocket, type SocketText } from "./schemas-terminal.js";
 import {
   actionResultSchema,
   awayBody,
@@ -90,9 +90,14 @@ import {
   healthSchema,
   improveSchema,
   jobsRunSchema,
+  linearConnectionBody,
+  linearConnectionResultSchema,
   linearKeyBody,
   linearKeyResultSchema,
   linearKeySchema,
+  linearPlanBody,
+  linearPlanSchema,
+  linearTeamsSchema,
   memoryDigestSchema,
   memoryForgetBody,
   memoryForgetChallengeBody,
@@ -104,6 +109,8 @@ import {
   memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
+  runtimeSignInBody,
+  runtimeSignInResultSchema,
   runtimesViewSchema,
   settingsHistorySchema,
   signedBody,
@@ -128,6 +135,9 @@ export const API_PREFIX = `/api/v${API_VERSION}`;
 /** What `GET /meta` answers. `oldestAppApi` rises only when an app built for an older version no longer works here. */
 export const META: MetaView = { version: KLYRO_VERSION, apiVersion: API_VERSION, oldestAppApi: "1" };
 
+/** Ends the refusals of a body of the two Linear connection routes. */
+const LINEAR_WITHOUT_PAGE = "Without the page, use `klyro linear connect` or `klyro linear disconnect` in a terminal";
+
 /**
  * What a route does over Tailscale (SPEC "Remote access"):
  * - read: answered as it is;
@@ -140,7 +150,7 @@ export const META: MetaView = { version: KLYRO_VERSION, apiVersion: API_VERSION,
  */
 export type RemotePolicy = "read" | "allowed" | "signed" | "local-only" | "local-always" | "remote-only";
 
-export interface ApiRoute {
+interface RouteBase {
   readonly id: string;
   readonly method: "GET" | "POST";
   /** OpenAPI path template under API_PREFIX, e.g. /decisions/{id}/answer. */
@@ -152,8 +162,6 @@ export interface ApiRoute {
   readonly query?: Readonly<Record<string, string>>;
   /** The names in `query` a request must give; the handler refuses one without them. */
   readonly requiredQuery?: readonly string[];
-  /** The JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade. */
-  readonly response: z.ZodType | "event-stream" | "websocket";
   readonly status?: 200 | 202;
   readonly remote: RemotePolicy;
   /** What Tailscale serves, where the policy's default text would be wrong for this route. */
@@ -161,6 +169,9 @@ export interface ApiRoute {
   /** The scope with which the mobile app's access token opens this route on the Tailscale page; absent, no access token does. */
   readonly appScope?: AppScope;
 }
+
+/** With the JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade and what the document says of it. */
+export type ApiRoute = RouteBase & ({ readonly response: z.ZodType | "event-stream" } | { readonly response: "websocket"; readonly socket: SocketText });
 
 /** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
 const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.";
@@ -222,7 +233,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postOAuthAnswer", method: "POST", path: "/oauth/answer", summary: "Approve or deny an OAuth client's request; a new client, or a scope it was not approved for, needs the passkey assertion; 409 while sign-in is off", body: oauthAnswerBody, response: oauthRedirectSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
   // The web terminal (src/web/terminal.ts).
   { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read", appScope: "read" },
-  { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", remote: "local-only" },
+  { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", socket: sessionSocket, remote: "local-only" },
   // The owner's actions: each runs what its `klyro` command runs and answers with that command.
   { id: "postTrackAdd", method: "POST", path: "/tracks/add", summary: "Run a parent issue as a track (`klyro track add`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTrackRemove", method: "POST", path: "/tracks/remove", summary: "Stop running a track here (`klyro track remove`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
@@ -342,6 +353,38 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: linearKeyResultSchema,
     remote: "local-always",
   },
+  { id: "getLinearTeams", method: "GET", path: "/admin/linear-teams", summary: "The Linear workspace and the teams the key can read, as `klyro linear teams` lists them, and the repos Klyro knows; asks Linear, changes nothing", response: linearTeamsSchema, remote: "local-always" },
+  {
+    id: "postLinearPlan",
+    method: "POST",
+    path: "/admin/linear-plan",
+    summary: "Test a Linear team and a repo, or a disconnect, and answer what a save would change, replace and stop; changes nothing and needs no signature",
+    body: linearPlanBody,
+    bodyRefusal: `the body is not a Linear team and repo to test, or a disconnect; nothing was changed. ${LINEAR_WITHOUT_PAGE}`,
+    response: linearPlanSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postLinearConnection",
+    method: "POST",
+    path: "/admin/linear-connection",
+    summary: "Connect the tested Linear team or disconnect Linear (`klyro linear connect`, `klyro linear disconnect`), in one write; needs a passkey registered first and its signature over the mapping and what the test answered, and is refused once either is another",
+    body: linearConnectionBody,
+    bodyRefusal: `the body is not a tested Linear connection or a disconnect; nothing was changed. ${LINEAR_WITHOUT_PAGE}`,
+    response: linearConnectionResultSchema,
+    remote: "local-always",
+  },
+  // A runtime's own sign-in (src/web/runtime-sign-ins.ts), shown by a terminal of its own.
+  {
+    id: "postRuntimeSignIn",
+    method: "POST",
+    path: "/admin/runtime-sign-in",
+    summary: "Start one sign-in to a configured AI runtime (`klyro runtime sign-in`), which runs once its terminal opens; needs a passkey registered first and its signature; 409 while one of that runtime or to the same folder is open",
+    body: runtimeSignInBody,
+    response: runtimeSignInResultSchema,
+    remote: "local-always",
+  },
+  { id: "getRuntimeSignInTerminal", method: "GET", path: "/admin/runtime-sign-in/{run}/terminal", summary: "The terminal of one started sign-in as a WebSocket: what its program shows, and keys typed into it", response: "websocket", socket: signInSocket, remote: "local-always" },
   // The environments (src/environments/service.ts): who may use a secret is decided on the Mac alone.
   { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries, broker commands and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
   {
@@ -510,7 +553,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       ...(route.response === "websocket"
         ? [
             { name: "Upgrade", in: "header", required: true, schema: { type: "string", enum: ["websocket"] } },
-            { name: "Origin", in: "header", required: true, description: "The page's own origin, http://localhost:<inbox.port>, or with remote.full on, the Tailscale page's https://<machine>.ts.net[:port]", schema: { type: "string" } },
+            { name: "Origin", in: "header", required: true, description: route.socket.origin, schema: { type: "string" } },
           ]
         : []),
     ];
@@ -518,7 +561,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       route.response === "event-stream"
         ? { description: "A stream of server-sent events; each `data:` line is one FeedEvent as JSON, `id:` resumes with Last-Event-ID", content: { "text/event-stream": { schema: { $ref: "#/components/schemas/FeedEvent" } } } }
         : route.response === "websocket"
-          ? { description: `Switching Protocols. ${terminalSocketText}` }
+          ? { description: `Switching Protocols. ${route.socket.text}` }
           : { description: "OK", content: { "application/json": { schema: ref(route.response, "output") } } };
     paths[route.path] ??= {};
     (paths[route.path] as Record<string, unknown>)[route.method.toLowerCase()] = {

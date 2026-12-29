@@ -1491,11 +1491,14 @@ describe("doctor's verify check", () => {
   const LOCK = '{"lockfileVersion":3}\n';
   const HASH = createHash("sha512").update(LOCK).digest("hex");
   const FIX: NonNullable<CheckResult["fixes"]>[number] = { kind: "command", command: "klyro verify", why: "checks again and shows what is wrong; it can take a while and uses the network" };
-  const checksOf = (dependencies: string, signatures: string) => [
+  const BUILD = { commit: "a".repeat(40), dirty: false };
+  const checksOf = (dependencies: string, signatures: string, release: string = "pass", reason?: string) => [
     { name: "dependencies", status: dependencies, detail: "" },
     { name: "signatures", status: signatures, detail: "" },
+    { name: "release", status: release, detail: "", ...(reason !== undefined ? { reason } : {}) },
   ];
   const PASSED = checksOf("pass", "pass");
+  const AFTER = checksOf("pass", "pass", "fail", "not-at-release");
   const FAILED = checksOf("fail", "pass");
 
   interface Case {
@@ -1505,28 +1508,33 @@ describe("doctor's verify check", () => {
     readonly file?: "none" | "folder" | "not JSON";
     /** The clone has no package-lock.json. */
     readonly noLock?: boolean;
+    /** The clone has no dist/build.json. */
+    readonly noBuild?: boolean;
   }
   type Expected = Omit<CheckResult, "name">;
 
   /** A clone and a state folder set up for one case, with a runner that records its calls. */
-  async function setUp({ fields = {}, file, noLock = false }: Case) {
+  async function setUp({ fields = {}, file, noLock = false, noBuild = false }: Case) {
     const root = await tempDir();
     if (!noLock) await writeFile(join(root, "package-lock.json"), LOCK);
+    await mkdir(join(root, "dist"));
+    if (!noBuild) await writeFile(join(root, "dist", "build.json"), JSON.stringify(BUILD));
     const { run, calls } = fakeRunner(allToolsWork);
     const d = await deps({ run, root });
     const kept = join(d.paths.stateDir, "verify.json");
     await mkdir(d.paths.stateDir, { recursive: true });
     if (file === "folder") await mkdir(kept);
     else if (file === "not JSON") await writeFile(kept, "{");
-    else if (file === undefined) await writeFile(kept, JSON.stringify({ at: AT, root, lock: HASH, checks: PASSED, ...fields }));
+    else if (file === undefined) await writeFile(kept, JSON.stringify({ at: AT, root, lock: HASH, build: BUILD, checks: PASSED, ...fields }));
     return { d, calls, root };
   }
 
   const UNREADABLE: Expected = { status: "warn", detail: "the last result cannot be read", fixes: [FIX] };
   const CHANGED = "but the dependencies changed since; `klyro verify` checks again";
+  const REBUILT = "but Klyro's build changed since; `klyro verify` checks again";
   const UNKNOWN = "but it is not known whether that still fits what is installed; `klyro verify` checks again";
   const CASES: ReadonlyArray<readonly [string, Case, Expected]> = [
-    ["no file", { file: "none" }, { status: "ok", detail: "never run; `klyro verify` checks the installed packages" }],
+    ["no file", { file: "none" }, { status: "ok", detail: "never run; `klyro verify` checks this install" }],
     ["a folder in its place", { file: "folder" }, UNREADABLE],
     ["no JSON", { file: "not JSON" }, UNREADABLE],
     ["no root", { fields: { root: undefined } }, UNREADABLE],
@@ -1545,6 +1553,24 @@ describe("doctor's verify check", () => {
     ["a clone without package-lock.json", { noLock: true }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
     ["one failed check", { fields: { checks: checksOf("pass", "fail") } }, { status: "fail", detail: `the run at ${AT} failed: signatures`, fixes: [FIX] }],
     ["two failed checks", { fields: { checks: checksOf("fail", "fail") } }, { status: "fail", detail: `the run at ${AT} failed: dependencies, signatures`, fixes: [FIX] }],
+    ["a file with two checks and no build", { fields: { build: undefined, checks: PASSED.slice(0, 2) } }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
+    ["release twice", { fields: { checks: [...PASSED, PASSED[2]] } }, UNREADABLE],
+    ["a skip of dependencies", { fields: { checks: checksOf("skip", "pass") } }, UNREADABLE],
+    ["a skip of signatures", { fields: { checks: checksOf("pass", "skip") } }, UNREADABLE],
+    ["an unknown reason", { fields: { checks: checksOf("pass", "pass", "fail", "other") } }, UNREADABLE],
+    ["a build that is no stamp", { fields: { build: { commit: BUILD.commit } } }, UNREADABLE],
+    ["only release failed, past the release", { fields: { checks: AFTER } }, { status: "warn", detail: `the run at ${AT} failed: release; the checkout is not at a release, and the next signed one brings it back`, fixes: [FIX] }],
+    ["only release failed, for another reason", { fields: { checks: checksOf("pass", "pass", "fail") } }, { status: "fail", detail: `the run at ${AT} failed: release`, fixes: [FIX] }],
+    ["past the release, with another failure", { fields: { checks: checksOf("pass", "fail", "fail", "not-at-release") } }, { status: "fail", detail: `the run at ${AT} failed: signatures, release`, fixes: [FIX] }],
+    ["another build after a pass", { fields: { build: { ...BUILD, commit: "b" } } }, { status: "ok", detail: `the run at ${AT} passed, ${REBUILT}` }],
+    ["another build after a failure", { fields: { build: { ...BUILD, commit: "b" }, checks: FAILED } }, { status: "warn", detail: `the run at ${AT} failed: dependencies, ${REBUILT}`, fixes: [FIX] }],
+    ["another build past the release", { fields: { build: { ...BUILD, commit: "b" }, checks: AFTER } }, { status: "warn", detail: `the run at ${AT} failed: release, ${REBUILT}`, fixes: [FIX] }],
+    ["the same commit, now without local changes", { fields: { build: { ...BUILD, dirty: true } } }, { status: "ok", detail: `the run at ${AT} passed, ${REBUILT}` }],
+    ["another lock and no stored build", { fields: { lock: "0", build: undefined } }, { status: "ok", detail: `the run at ${AT} passed, ${CHANGED}` }],
+    ["another build and no stored lock", { fields: { lock: undefined, build: { ...BUILD, commit: "b" } } }, { status: "ok", detail: `the run at ${AT} passed, ${REBUILT}` }],
+    ["another lock and another build", { fields: { lock: "0", build: { ...BUILD, commit: "b" } } }, { status: "ok", detail: `the run at ${AT} passed, ${CHANGED}` }],
+    ["a clone without dist/build.json", { noBuild: true }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
+    ["a skipped release after a pass", { fields: { checks: checksOf("pass", "pass", "skip") } }, { status: "ok", detail: `the run at ${AT} passed, without checking the release` }],
     ["a pass, with a key it does not know", { fields: { extra: 1 } }, { status: "ok", detail: `the run at ${AT} passed` }],
   ];
 
@@ -1575,8 +1601,9 @@ describe("doctor's verify check", () => {
 
   it("shows neither a stored detail nor a path", async () => {
     const secret = "/Users/fake-owner/clone\u001b[31m";
-    const checks = [{ name: "dependencies", status: "fail", detail: `error: ${secret}` }, PASSED[1]];
-    for (const fields of [{ checks }, { checks, root: "/Users/fake-owner/other" }]) {
+    const checks = [{ name: "dependencies", status: "fail", detail: `error: ${secret}` }, PASSED[1], { ...AFTER[2], detail: secret }];
+    const build = { commit: secret, dirty: false };
+    for (const fields of [{ checks }, { checks, build }, { checks, root: "/Users/fake-owner/other" }]) {
       const { out, results } = await command(await setUp({ fields }));
       expect(results.map((r) => r.name)).toContain("verify");
       expect(out).not.toContain("fake-owner");

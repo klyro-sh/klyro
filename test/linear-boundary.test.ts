@@ -27,6 +27,7 @@ it("names Linear only where a provider is chosen or its settings are described",
   const named = (await filesWith("", /"linear[":]|LINEAR_API_KEY/)).filter((file) => !file.startsWith(join("linear", "")));
   // The provider list and codecs, the settings' own check and help, doctor's row, the environment a session never gets,
   // the owner's command and page row for the key with the guard's rule for it, which registered tracks a change of the
-  // mapping stops, and the one write that saves the mapping and the tracker together.
-  expect(named.sort()).toEqual([join("commands", "linear.ts"), "config.ts", "doctor.ts", join("plugin", "hooks.ts"), "refs.ts", join("sessions", "tmux.ts"), "settings.ts", join("web", "shared-linear-connect.ts"), join("web", "shared-linear-key.ts"), join("web", "shared-settings-help.ts")]);
+  // mapping stops, the one write that saves the mapping and the tracker together, and the name of the `klyro linear`
+  // command in the list of those a track author is refused.
+  expect(named.sort()).toEqual([join("commands", "linear.ts"), "config.ts", "doctor.ts", join("plugin", "hooks.ts"), "refs.ts", join("sessions", "author-commands.ts"), join("sessions", "tmux.ts"), "settings.ts", join("web", "shared-linear-connect.ts"), join("web", "shared-linear-key.ts"), join("web", "shared-settings-help.ts")]);
 });
