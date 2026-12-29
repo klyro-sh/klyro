@@ -39,8 +39,8 @@ afterEach(() => {
   dialed = undefined;
 });
 
-/** Sends `request` inside TLS as a client that names `servername`, and gives what came back until the end. Without `host`, no request may get as far as a dial; with it, one gets the answer of a host that keeps the bytes it was sent in `host.bytes`. */
-async function send(request: string, secrets: Partial<EgressSecrets> = {}, servername = HOST, host?: { bytes: string }) {
+/** Sends `request` inside TLS as a client that names `servername`, and gives what came back until the end. Without `host`, no request may get as far as a dial; with it, one gets the answer of a host that keeps the bytes it was sent in `host.bytes`, or whose connection ends with `host.breaks` as it opens. */
+async function send(request: string, secrets: Partial<EgressSecrets> = {}, servername = HOST, host?: { bytes: string; breaks?: Error }) {
   const authority = await createEgressAuthority({ hosts: [HOST], clock: systemClock });
   if (host !== undefined) {
     // It never listens. test/proof.test.ts takes a suite with the usual factory call for one that binds a port.
@@ -73,6 +73,10 @@ async function send(request: string, secrets: Partial<EgressSecrets> = {}, serve
     track: (target) => {
       if (host === undefined) throw new Error("nothing may be dialed");
       open.push(target);
+      // As the real one does, so that no error goes unhandled.
+      target.on("error", () => {});
+      const { breaks } = host;
+      if (breaks !== undefined) target.once("secureConnect", () => target.destroy(breaks));
       return target;
     },
     report: (error) => codes.push((error as { code?: unknown }).code),
@@ -124,6 +128,13 @@ describe("a request inside the TLS that the proxy ends", () => {
     const { received } = await send(`${method} /a HTTP/1.1\r\nHost: ${HOST}\r\nX-One: 1\r\nConnection: close\r\n\r\n`, {}, HOST, host);
     expect(host.bytes).toBe(`${method} /a HTTP/1.1\r\nHost: ${HOST}\r\nX-One: 1\r\nConnection: close\r\n\r\n`);
     expect(received).toMatch(/^HTTP\/1\.1 204 /);
+  });
+
+  it("is not sent, and the error is reported once, when the connection to the host breaks as it opens", async () => {
+    const host = { bytes: "", breaks: Object.assign(new Error("broken"), { code: "EMARK" }) };
+    const { received, codes } = await send(`GET / HTTP/1.1\r\nHost: ${HOST}\r\n\r\n`, {}, HOST, host);
+    expect(received).toMatch(/^HTTP\/1\.1 502 [^]*lost its connection/);
+    expect([host.bytes, codes]).toEqual(["", ["EMARK"]]);
   });
 
   it("gets no answer from a server the client did not name", async () => {

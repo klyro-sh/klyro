@@ -315,6 +315,8 @@ async function dial(exchange: Exchange, addresses: readonly Address[]): Promise<
   exchange.target = target;
   if (exchange.settled || target.destroyed) {
     target.destroy();
+    // It broke as it opened, when neither the dial nor the request listened.
+    if (!exchange.settled && target.errored !== null) report(target.errored);
     throw failure(`Klyro's egress proxy lost its connection to ${host}.`, 502);
   }
   return target;
