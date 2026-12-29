@@ -63,110 +63,164 @@ function indentOf(line: string): number {
 
 /** The paragraphs of `text`, whose line breaks may move, and every other line. */
 function parse(text: string): Block[] {
-  const lines = text.split("\n");
-  const blocks: Block[] = [];
+  return new Parser(text.split("\n")).blocks();
+}
+
+/** A line's text after its indent and list markers. */
+interface Opening {
+  readonly rest: string;
+  /** The length of the indent and the markers. */
+  readonly lead: number;
+  /** Whether the text is indented so far after its marker that it is code. */
+  readonly code: boolean;
+}
+
+/** Reads a document line by line. Each `continue…` method says whether the line belongs to what is open, and then has taken it. */
+class Parser {
+  private readonly lines: readonly string[];
+  private readonly found: Block[] = [];
   /** The column the text of each open list item starts at, outermost first. */
-  const items: number[] = [];
-  let open: Paragraph | undefined;
-  let fence: { mark: string; indent: number } | undefined;
+  private readonly items: number[] = [];
+  private paragraph: Paragraph | undefined;
+  private fence: { readonly mark: string; readonly indent: number } | undefined;
   /** The end mark of the HTML the line is in. */
-  let rawHtml: RegExp | undefined;
+  private rawHtml: RegExp | undefined;
   /** In a block whose every line stays until a blank one: a table, a quote, HTML. */
-  let untilBlank = false;
+  private untilBlank = false;
 
-  const keep = (line: string): void => {
-    open = undefined;
-    blocks.push({ kind: "fixed", line });
-  };
+  constructor(lines: readonly string[]) {
+    this.lines = lines;
+  }
 
-  for (const [i, line] of lines.entries()) {
+  blocks(): Block[] {
+    for (const [i, line] of this.lines.entries()) {
+      if (this.continueRawHtml(line) || this.continueFence(line) || this.blank(line)) continue;
+      if (this.continueHeading(line) || this.continueUntilBlank(line) || this.continueParagraph(line, i)) continue;
+      this.start(line, i);
+    }
+    return this.found;
+  }
+
+  /** Takes a line as it is, which ends an open paragraph. */
+  private keep(line: string): void {
+    this.paragraph = undefined;
+    this.found.push({ kind: "fixed", line });
+  }
+
+  private continueRawHtml(line: string): boolean {
+    if (this.rawHtml === undefined) return false;
+    this.keep(line);
+    if (this.rawHtml.test(line)) this.rawHtml = undefined;
+    return true;
+  }
+
+  private continueFence(line: string): boolean {
+    if (this.fence === undefined) return false;
+    const { mark, indent } = this.fence;
     const trimmed = line.trim();
-    if (rawHtml !== undefined) {
-      keep(line);
-      if (rawHtml.test(line)) rawHtml = undefined;
-      continue;
+    // A line left of the fence's list item ends the item, and the fence with it.
+    if (trimmed !== "" && indentOf(line) < indent) {
+      this.fence = undefined;
+      return false;
     }
-    if (fence !== undefined) {
-      // A line left of the fence's list item ends the item, and the fence with it.
-      if (trimmed === "" || indentOf(line) >= fence.indent) {
-        keep(line);
-        if (trimmed.startsWith(fence.mark) && trimmed.replaceAll(fence.mark.charAt(0), "") === "") fence = undefined;
-        continue;
-      }
-      fence = undefined;
-    }
-    if (trimmed === "") {
-      untilBlank = false;
-      keep(line);
-      continue;
-    }
+    this.keep(line);
+    if (trimmed.startsWith(mark) && trimmed.replaceAll(mark.charAt(0), "") === "") this.fence = undefined;
+    return true;
+  }
 
-    let lead = line.length - line.trimStart().length;
-    let column = indentOf(line);
-    let rest = line.slice(lead);
-    // The underline of a heading: the lines above it are the heading's text.
-    if (open !== undefined && SETEXT_UNDERLINE.test(rest)) {
-      const heading: Paragraph = open;
-      blocks.pop();
-      for (const l of heading.lines) keep(l);
-      keep(line);
-      continue;
-    }
+  private blank(line: string): boolean {
+    if (line.trim() !== "") return false;
+    this.untilBlank = false;
+    this.keep(line);
+    return true;
+  }
 
-    const listStart = LIST_MARKER.test(rest) && !THEMATIC_BREAK.test(rest);
-    if (untilBlank && !listStart && !HEADING.test(rest)) {
-      keep(line);
-      continue;
-    }
-    untilBlank = false;
-    const starts = startsBlock(rest);
-    if (open !== undefined && !starts) {
-      if (!TABLE_DELIMITER.test(lines[i + 1]?.trim() ?? "") || !rest.includes("|")) {
-        open.lines.push(line);
-        continue;
-      }
-    }
+  /** The underline of a heading: the lines of the paragraph above it are the heading's text, and stay too. */
+  private continueHeading(line: string): boolean {
+    if (this.paragraph === undefined || !SETEXT_UNDERLINE.test(line.trimStart())) return false;
+    const { lines } = this.paragraph;
+    this.found.pop();
+    for (const heading of [...lines, line]) this.keep(heading);
+    return true;
+  }
 
-    while (items.length > 0 && column < items.at(-1)!) items.pop();
+  private continueUntilBlank(line: string): boolean {
+    if (!this.untilBlank) return false;
+    const rest = line.trimStart();
+    this.untilBlank = !HEADING.test(rest) && (!LIST_MARKER.test(rest) || THEMATIC_BREAK.test(rest));
+    if (this.untilBlank) this.keep(line);
+    return this.untilBlank;
+  }
+
+  private continueParagraph(line: string, i: number): boolean {
+    const rest = line.trimStart();
+    if (this.paragraph === undefined || startsBlock(rest) || this.isTableHeader(rest, i)) return false;
+    this.paragraph.lines.push(line);
+    return true;
+  }
+
+  /** Whether the line is a table's first row, by the row of dashes under it. */
+  private isTableHeader(rest: string, i: number): boolean {
+    return rest.includes("|") && TABLE_DELIMITER.test(this.lines[i + 1]?.trim() ?? "");
+  }
+
+  /** Takes a line that starts a block of its own. */
+  private start(line: string, i: number): void {
+    const column = indentOf(line);
+    while (this.items.length > 0 && column < this.items.at(-1)!) this.items.pop();
     // Code by its indent. After an open paragraph the same line would be its text.
-    if (open === undefined && column >= (items.at(-1) ?? 0) + 4) {
-      keep(line);
-      continue;
+    if (this.paragraph === undefined && column >= this.itemIndent() + 4) return this.keep(line);
+
+    const { rest, lead, code } = this.openItems(line, column);
+    if (code || rest === "") this.keep(line);
+    else if (this.opensFence(rest)) this.keep(line);
+    else if (rest.startsWith("<")) {
+      this.keep(line);
+      this.openHtml(rest);
+    } else if (/^[|>]/.test(rest) || this.isTableHeader(rest, i)) {
+      this.keep(line);
+      this.untilBlank = true;
+    } else if (startsBlock(rest)) this.keep(line);
+    else {
+      this.paragraph = { kind: "paragraph", lines: [line], lead, indent: this.itemIndent() };
+      this.found.push(this.paragraph);
     }
-    let code = false;
+  }
+
+  private itemIndent(): number {
+    return this.items.at(-1) ?? 0;
+  }
+
+  /** Opens an item for each list marker at the line's start, which is at `column`. */
+  private openItems(line: string, column: number): Opening {
+    let rest = line.trimStart();
     while (!THEMATIC_BREAK.test(rest)) {
       const marker = LIST_MARKER.exec(rest)?.[0];
       if (marker === undefined) break;
       const after = rest.slice(marker.length);
       const text = after.trimStart();
       const gap = after.length - text.length;
-      code = gap > 4;
+      const code = gap > 4;
       column += marker.length + (text === "" || code ? 1 : gap);
-      items.push(column);
-      lead += marker.length + gap;
+      this.items.push(column);
       rest = text;
-      if (code) break;
+      if (code) return { rest, lead: line.length - rest.length, code };
     }
-    const opened = FENCE.exec(rest);
-    if (code || rest === "") keep(line);
-    else if (opened !== null) {
-      keep(line);
-      fence = { mark: (opened[1] ?? opened[2])!, indent: items.at(-1) ?? 0 };
-    } else if (rest.startsWith("<")) {
-      keep(line);
-      const raw = RAW_HTML.find(([start]) => start.test(rest));
-      if (raw === undefined) untilBlank = true;
-      else if (!raw[1].test(rest)) rawHtml = raw[1];
-    } else if (/^[|>]/.test(rest) || (rest.includes("|") && TABLE_DELIMITER.test(lines[i + 1]?.trim() ?? ""))) {
-      keep(line);
-      untilBlank = true;
-    } else if (startsBlock(rest)) keep(line);
-    else {
-      open = { kind: "paragraph", lines: [line], lead, indent: items.at(-1) ?? 0 };
-      blocks.push(open);
-    }
+    return { rest, lead: line.length - rest.length, code: false };
   }
-  return blocks;
+
+  private opensFence(rest: string): boolean {
+    const opened = FENCE.exec(rest);
+    if (opened === null) return false;
+    this.fence = { mark: (opened[1] ?? opened[2])!, indent: this.itemIndent() };
+    return true;
+  }
+
+  private openHtml(rest: string): void {
+    const raw = RAW_HTML.find(([start]) => start.test(rest));
+    if (raw === undefined) this.untilBlank = true;
+    else if (!raw[1].test(rest)) this.rawHtml = raw[1];
+  }
 }
 
 /** Whether a line that starts with `rest`, after its indent, starts a block of its own even under an open paragraph. */
