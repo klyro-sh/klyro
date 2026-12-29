@@ -385,6 +385,7 @@ flowchart LR
   - `safe-git.ts`: git that runs outside the sandbox safely.
   - `safe-read.ts`: the one-time read of a file a worker named.
   - `sandbox.ts`: the per-session settings file and sandbox.
+  - `sign-in-terminal.ts`: an AI runtime's own sign-in on a tmux server of its own, for the localhost page.
   - `triage-change.ts`: the record of the pull requests the triage opened and `klyro triage follow` (`triage-changes.json`), which `klyro check --change` reads too.
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.
   - `triage-issue.ts`: the issue the triage opens, with the same steps as `follow-up.ts`.
@@ -434,6 +435,7 @@ flowchart LR
   - `pages.ts`: the old page addresses and where each leads.
   - `remote.ts`: the remote listener.
   - `runtime-checks.ts`: how reads of the runtimes' status share a check.
+  - `runtime-sign-ins.ts`: the sign-ins to AI runtimes the localhost page started, from the signed route to their terminal.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
   - `shared-actions.ts`: the types and texts of the owner's actions that the server and the React app share.
