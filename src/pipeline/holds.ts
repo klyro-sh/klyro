@@ -21,12 +21,23 @@ const MAX_REASON = 200;
 /** How far ahead a hold's time may be. */
 const MAX_AHEAD_MS = 30 * 24 * 60 * 60_000;
 
+/** What was typed with a hold, unchecked. */
+export interface HoldInput {
+  readonly reason?: string;
+  readonly until?: string;
+}
+
 /** What a manager says of a hold: at least one of the two. */
 export interface HoldNote {
   readonly reason?: string;
   /** ISO 8601, in UTC. */
   readonly until?: string;
 }
+
+declare const checked: unique symbol;
+
+/** A note that `parseHoldNote` checked: the only kind the store takes. */
+export type CheckedHoldNote = HoldNote & { readonly [checked]: true };
 
 const holdSchema = z
   .strictObject({
@@ -77,12 +88,12 @@ function untilOf(text: string, now: number): string {
 }
 
 /** Checks what was typed with a hold; undefined when neither was given. */
-export function parseHoldNote(input: HoldNote, now: number): HoldNote | undefined {
+export function parseHoldNote(input: HoldInput, now: number): CheckedHoldNote | undefined {
   if (input.reason === undefined && input.until === undefined) return undefined;
   return {
     ...(input.reason !== undefined ? { reason: reasonOf(input.reason) } : {}),
     ...(input.until !== undefined ? { until: untilOf(input.until, now) } : {}),
-  };
+  } as CheckedHoldNote;
 }
 
 /** The lines `klyro ticket status` prints of a hold's note. */
@@ -105,7 +116,7 @@ export class HoldStore {
   }
 
   /** Records a hold's note in place of the one the ticket had. */
-  async put(ticket: TicketRef, note: HoldNote): Promise<void> {
+  async put(ticket: TicketRef, note: CheckedHoldNote): Promise<void> {
     const key = holdKey(ticket);
     await this.change((holds) => [...holds.filter((h) => h.ticket !== key), { ticket: key, at: new Date(this.deps.clock.now()).toISOString(), ...note }]);
   }

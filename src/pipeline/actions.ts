@@ -7,7 +7,7 @@ import { TmuxError } from "../sessions/tmux.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import type { ClerkReport } from "./clerk.js";
 import { errorReason } from "./errors.js";
-import { holdKey, type HoldNote, parseHoldNote } from "./holds.js";
+import { type HoldInput, holdKey, type HoldNote, parseHoldNote } from "./holds.js";
 import type { RunnerOutcome } from "./runner.js";
 import { resetTime } from "../github/budget-guard.js";
 import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
@@ -245,7 +245,7 @@ export function clerkLines(report: ClerkReport, janitor: JanitorReport | undefin
  * the Board; any other call removes what an earlier hold said. Returns the
  * note as recorded.
  */
-export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status: string, hold: HoldNote = {}): Promise<HoldNote | undefined> {
+export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status: string, hold: HoldInput = {}): Promise<HoldNote | undefined> {
   const note = parseHoldNote(hold, (deps.clock ?? systemClock).now());
   if (note !== undefined && status !== "held") throw new InvalidRequest("--reason and --until go only with the status held");
   const tracks = await createTrackService(deps);

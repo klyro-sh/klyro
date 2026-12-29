@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AwayMode } from "../src/away.js";
 import { type ContextDeps, feedWatch } from "../src/context.js";
 import { FindingStore } from "../src/findings.js";
-import { HoldStore } from "../src/pipeline/holds.js";
+import { HoldStore, parseHoldNote } from "../src/pipeline/holds.js";
 import { parseTicketRef } from "../src/refs.js";
 import { writeAdditions } from "../src/roles.js";
 import { recordTriageStart, resumeTriage } from "../src/triage-cost.js";
@@ -31,7 +31,9 @@ describe("feedWatch", () => {
     await writeAdditions(configDir, "worker", "Keep PRs small.");
     await new FindingStore({ stateDir, clock }).add({ repo: "o/r", priority: "low", file: "src/a.ts", what: "a stale comment", session: "w1" });
 
-    await new HoldStore({ stateDir, clock }).put(parseTicketRef("o/r#2"), { reason: "waits for o/r#3" });
+    const note = parseHoldNote({ reason: "waits for o/r#3" }, clock.now());
+    if (note === undefined) throw new Error("no note");
+    await new HoldStore({ stateDir, clock }).put(parseTicketRef("o/r#2"), note);
 
     const groups = feedWatch(deps);
     const groupOf = (file: string) => groups.find((g) => g.paths.some((p) => p === file || p === dirname(file)))?.what;
