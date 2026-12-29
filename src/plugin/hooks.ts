@@ -806,11 +806,11 @@ export const SESSION_START_IDENTITY_REASON =
 const GIT_COMMIT = /^\s*git(?:\s+-C\s+\S+)?\s+commit(?=\s|$)/;
 /** `env` as a word. Matches `env -i`, `/usr/bin/env -i` and the one in `sh -c 'env -i x'`. Not `printenv X` or `.env`. */
 const ENV_WORD = new RegExp(String.raw`${NAME_START}env(?=[\s\u00b7])`, "i");
-/** The ways `env` is told to clear the environment, each a whole word of the text after ENV_WORD. */
+/** The ways `env` is told to clear the environment, each a whole word of the text after ENV_WORD, or the first one of the text joined to `-S` or `--split-string=`. */
 const ENV_CLEARED = new RegExp(
-  String.raw`[\s\u00b7](?:${[ // One of:
+  String.raw`[\s\u00b7](?:-[a-z]{0,20}S|--split-string=)?(?:${[ // One of:
     "-", // `env - x`
-    "(?:-[a-z]{0,20}S|--split-string=)?-[a-z0-9]{0,20}i[a-z0-9]{0,20}", // `-i`, `-iv`, `-S-i x`; not `-u` or `FOO=-i`
+    "-[a-z0-9]{0,20}i[a-z0-9]{0,20}", // `-i`, `-iv`; not `-u` or `FOO=-i`
     "--i[a-z-]{0,20}", // `--ignore-environment`, which may be shortened; not `--unset`
   ].join("|")})(?=[\s\u00b7]|$)`,
   "i",
@@ -822,9 +822,9 @@ const ENV_CLEARED = new RegExp(
 const EXPANDED_VARIABLE = /KLYRO_[A-Za-z0-9_]{0,20}[{[*?@$]/;
 /**
  * `exec -c`. Matches `exec -c x`, `exec -lc x` and `exec -a 'any name' -c x`, also with
- * an empty name. Not `exec bash -c x`: that `-c` is the shell's.
+ * an empty name. Not `exec bash -c x` or `exec -a name bash -c x`: that `-c` is the shell's.
  */
-const EXEC_CLEARED = new RegExp(String.raw`${NAME_START}exec(?:[\s\u00b7]+-[al]{1,4}(?:[\s\u00b7]+[^\s\u00b7]+){0,8})?[\s\u00b7]+-[al]{0,4}c`);
+const EXEC_CLEARED = new RegExp(String.raw`${NAME_START}exec(?:[\s\u00b7]+-(?:l|l?a(?:\s+[^\s-]\S*|\u00b7+[^\s\u00b7-][^\s\u00b7]*)?)){0,4}[\s\u00b7]+-[al]{0,4}c`);
 
 /**
  * Whether a call runs `klyro session start` and names SESSION_VARIABLE or
