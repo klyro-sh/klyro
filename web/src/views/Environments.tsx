@@ -174,7 +174,10 @@ export function Environments() {
             <Bindings
               view={view}
               onBind={(e) => openForm(e, { kind: "bind", base: view })}
-              onSign={(e, { kind: target, target: name, environment }) => environment !== null && sign(e, { base: view, change: { kind: "bind", target, name, environment } })}
+              onSign={(e, binding) => {
+                const { environment } = binding;
+                if (environment !== null) sign(e, { base: view, change: { kind: "bind", target: binding.kind, name: binding.target, environment } });
+              }}
               onUnbindSigned={(e, track) => sign(e, { base: view, change: { kind: "unbind", target: "track", name: track } })}
               onChange={change}
             />
