@@ -733,6 +733,10 @@ describe("a codex runtime's localModel", () => {
     expect(() => parseConfig(desk(plain, { inbox: { blindPickRuntime: "desk", blindPickModel: "tiny" }, sessions: { agentRuntimes: { "klyro-code-reviewer": "desk" }, agents: { "klyro-code-reviewer": "tiny" } } }))).not.toThrow();
   });
 
+  it("still loads as the default runtime with a worker's model set, which only the start refuses", () => {
+    expect(parseConfig(desk(LOCAL, { defaultRuntime: "desk", sessions: { worker: { model: "other", small: { model: "other" } } } })).sessions.worker.model).toBe("other");
+  });
+
   const { contextTokens: _left, ...noContext } = LOCAL;
   it.each<[string, unknown, string | RegExp]>([
     ["a claude-code runtime", { runtimes: { x: { kind: "claude-code", localModel: LOCAL } } }, "runtimes.x.localModel: only a codex runtime takes it"],

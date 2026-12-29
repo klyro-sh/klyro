@@ -303,10 +303,11 @@ export class SessionRestore {
     // 3. Its role's runtime now has what the role needs.
     const refusal = sessions.capabilityRefusalFor(record.role);
     if (refusal !== undefined) return fail(refusal);
-    // 4. The sandbox it ran in.
+    // 4. The sandbox it ran in, and the model server on this machine where its runtime has one.
     if (launch.sandbox) {
       const support = await sessions.sandboxSupport();
       if (support === undefined) return fail("its sandbox cannot run here: no sandbox check");
+      if (support.cause === "model-server") return fail(`no worker starts on the runtime workers use now: ${support.detail}`);
       if (!support.ok) return fail(`its sandbox cannot run here: ${support.detail}`);
     }
     // 5. The record against what Klyro would start now.

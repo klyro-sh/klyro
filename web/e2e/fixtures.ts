@@ -401,9 +401,36 @@ const trustOpen = {
   },
 } as const;
 
-/** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. */
+/** The question of the decision with steps, commands and links, which `inbox-commands` opens. */
+export const COMMANDS_QUESTION = "Move the finished sessions out of the way?";
+/** Wider than a phone, with two spaces in a row near its start, where no line ends. */
+export const WIDE_COMMAND = `mv  ~/.local/state/klyro/sessions/klyro-worker-${TOKEN} ~/.local/state/klyro/finished/klyro-worker-${TOKEN}`;
+/** The newest open one, so it never opens by itself. */
+const commandsOpen = {
+  ...longOpen,
+  decision: {
+    ...longOpen.decision,
+    postedAt: AT,
+    posted: {
+      ...longOpen.decision.posted,
+      id: "track-147-finished-sessions",
+      question: COMMANDS_QUESTION,
+      why: `The janitor cannot move them, see ${REF}.\nOnly you can, with \`mv\`.\n\nWhat changed: https://github.com/${LONG_REPO}/pull/4243/files`,
+      options: [
+        { id: "move", label: "Move them", effect: `Run in a terminal:\n1. \`klyro session stop klyro-worker-4242\`\n2. \`${WIDE_COMMAND}\`\n3. Answer here.`, example: "- One session is stopped.\n- Its files are kept." },
+        { id: "leave", label: "Leave them", effect: "They stay where they are.", example: "The list of sessions stays long." },
+      ],
+      recommended: "move",
+      recommendedBecause: "The files are kept.",
+      meanwhile: "The worker goes on with the tests.",
+      important: false,
+    },
+  },
+} as const;
+
+/** The Inbox's own decisions (`/inbox` in check.ts): three open and one answered. */
 const inboxDecisions = {
-  decisions: [settingsOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
+  decisions: [commandsOpen, settingsOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
   passkey: true,
 } satisfies DecisionsResponse;
 

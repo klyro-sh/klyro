@@ -568,8 +568,8 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     ended: (record, options) => cleanEndedSession({ run: deps.run, stateDir: deps.paths.stateDir, config: config.janitor, clock }, record, options),
     sandbox: {
       configDir: deps.paths.configDir,
-      // Probed once, when the first worker starts: the OS sandbox and Claude Code's version.
-      support: () => (support ??= resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env }).security.sandboxReadiness(process.platform, deps.run)),
+      // Probed once, when the first worker starts: the OS sandbox, Claude Code's version, and a model server on this machine.
+      support: () => (support ??= resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env, request: deps.localFetch }).security.sandboxReadiness(process.platform, deps.run)),
     },
   });
 }

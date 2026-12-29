@@ -34,7 +34,7 @@ export interface SignInDeps {
 
 /** Why nobody signs in to a runtime without `signInArgs`. */
 export const noSignInText = ({ displayName, id, runsLocalModel }: Pick<KnownRuntime, "displayName" | "id" | "runsLocalModel">): string =>
-  `${displayName} (${id}) ${runsLocalModel === true ? "needs no sign-in: it runs a model on this machine" : "has no sign-in"}`;
+  `${displayName} (${id}) ${runsLocalModel !== undefined ? "needs no sign-in: it runs a model on this machine" : "has no sign-in"}`;
 
 /** What to start so that the owner signs `id` in. Throws a `Refusal`, with nothing started or made, when there is no such sign-in or it could not work. */
 export async function signInPlan(deps: SignInDeps, config: KlyroConfig, id: string, which: SignInFor): Promise<SignInPlan> {

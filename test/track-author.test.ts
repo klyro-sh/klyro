@@ -118,11 +118,10 @@ describe("the track author's settings", () => {
     expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ sessions: { "track-author": { model: "sonnet" } } });
   });
 
-  it("take prompt additions, shown after the shared rules and the runtime's appendix, with no skill in the plugin", async () => {
+  it("take prompt additions, shown after the shared rules, the runtime's appendix and the plugin's skill", async () => {
     const { printed, paths } = await cli();
-    await expect(readdir(join(pluginDir(), "skills", "track-author"))).rejects.toThrow("ENOENT");
     const rules = async (name: string) => (await readFile(join(pluginDir(), "rules", name), "utf8")).trim();
-    const shipped = `Effective prompt:\n${await rules("KLYRO-RULES.md")}\n\n${await rules("claude-code.md")}`;
+    const shipped = `Effective prompt:\n${await rules("KLYRO-RULES.md")}\n\n${await rules("claude-code.md")}\n\n---\n\n${(await readFile(join(pluginDir(), "skills", "track-author", "SKILL.md"), "utf8")).trim()}`;
     expect((await printed("role", "show", "track-author")).trimEnd().endsWith(shipped)).toBe(true);
     const file = join(await tempDir(), "add.md");
     await writeFile(file, "Plan small issues.");
