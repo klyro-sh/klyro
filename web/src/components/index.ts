@@ -1,6 +1,7 @@
 // Klyro's own components (docs/design.md, "Components"). Views import from here.
 export { Button, type ButtonProps, IconButton, type IconButtonProps, LinkButton, type LinkButtonProps } from "./button";
-export { Checkbox, type CheckboxProps, Select, type SelectOption, type SelectProps, TextField, type TextFieldProps, Toggle, type ToggleProps } from "./fields";
+export { Checkbox, type CheckboxProps, TextField, type TextFieldProps, Toggle, type ToggleProps } from "./fields";
+export { Select, type SelectOption, type SelectProps } from "./select";
 export { NumberField, type NumberFieldProps } from "./number-field";
 export { Badge, type BadgeProps, type BadgeTone, Card, type CardProps, Table, type TableColumn, type TableProps } from "./display";
 export { Banner, type BannerProps, FactList, type FactListProps, SaveBar, type SaveBarProps } from "./facts";
