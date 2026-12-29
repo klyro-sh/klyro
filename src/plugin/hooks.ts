@@ -6,6 +6,7 @@ import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY,
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
+import { AUTHOR_COMMAND_REASON, AUTHOR_REFUSED } from "../sessions/author-commands.js";
 import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../sessions/sandbox.js";
 import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
@@ -49,7 +50,7 @@ export async function sessionStartContext(
   const appendixFile = join(pluginDir(), "rules", playbookInText ? CODEX_RULES_APPENDIX : CLAUDE_CODE_RULES_APPENDIX);
   const skills = join(pluginDir(), "skills");
   const rules = `${(await readFile(rulesFile, "utf8")).trim()}\n\n${(await readFile(appendixFile, "utf8")).trim()}`;
-  const role = env.KLYRO_ROLE === "manager" ? "manager" : env.KLYRO_ROLE === "triage" ? "triage" : "worker";
+  const role = (["manager", "triage", "track-author"] as const).find((name) => name === env.KLYRO_ROLE) ?? "worker";
   const ref = env.KLYRO_REF ?? "(unknown)";
   const lines = [
     rules.trim(),
@@ -57,13 +58,18 @@ export async function sessionStartContext(
     "## This session",
     "",
     `- Role: ${role}. Session: ${env.KLYRO_SESSION ?? "(unknown)"}.`,
-    role === "manager" ? `- Track: ${ref}.` : role === "triage" ? "- You triage the friction log." : `- Ticket: ${ref}.`,
+    { manager: `- Track: ${ref}.`, triage: "- You triage the friction log.", "track-author": `- Draft: ${ref}.`, worker: `- Ticket: ${ref}.` }[role],
     ...(playbookInText
       ? [`- Before anything else, read the ${role} playbook below and follow it.`, `- The skills are in \`${skills}\`, the \`<folder>\` of the section above.`]
       : [`- Before anything else, load the \`klyro:${role}\` skill and follow it.`]),
   ];
-  if (away) lines.push("- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.");
-  if (input.source === "compact") {
+  if (role === "track-author") {
+    // Few characters are left under Claude Code's limit: a longer line here can cut the text.
+    lines.push("- Where the rules above name a command you may not run, do not run it. Ask the owner here, never in the inbox.");
+    if (away) lines.push("- The owner is away now: go on with what needs no answer.");
+    if (input.source === "compact") lines.push("- You were just compacted: load your skill again, and go on from the draft's newest revision.");
+  } else if (away) lines.push("- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.");
+  if (input.source === "compact" && role !== "track-author") {
     lines.push(
       role === "manager"
         ? "- You were just compacted: re-read `current-state.md`, and make sure exactly one `klyro events wait` watcher is running."
@@ -144,14 +150,20 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
   const legacy = legacyWithoutQuoted(command);
   if (stripped.length > MAX_READING_LENGTH || legacy.length > MAX_READING_LENGTH) return LENGTH_REASON;
   // Only the command as typed can be a text command, never a substitution's text.
-  const ownerText = depth === 0 ? ownerCallText(command) : undefined;
+  const ownerText = depth === 0 ? ownerCallText(command, role) : undefined;
+  // Before every other rule, so that no text for another role answers an author first.
+  if (role === "track-author") {
+    const refused = authorReason(stripped, ownerText) ?? authorReason(legacy, ownerText);
+    if (refused !== undefined) return refused;
+  }
   // The same holds for the plain `klyro decision post`.
   const plainPost = depth === 0 && isPlainDecisionPost(command);
   const reason = checkReading(command, stripped, role, context, ownerText, plainPost) ?? checkReading(command, legacy, role, context, ownerText, plainPost);
   if (reason !== undefined) return reason;
   // Then each command substitution the shell would run, as its own command.
-  const texts = substitutionTexts(command);
-  if (texts === undefined) return SUBSTITUTION_REASON;
+  const substitutions = substitutionTexts(command);
+  if (substitutions === undefined) return SUBSTITUTION_REASON;
+  const texts = role === "track-author" ? [...substitutions, ...shellTexts(command)] : substitutions;
   if (texts.length > 0 && depth >= MAX_SUBSTITUTION_DEPTH) return SUBSTITUTION_REASON;
   for (const text of texts) {
     const inner = guardAt(text, role, context, depth + 1);
@@ -161,6 +173,57 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
   if (role !== "worker") return undefined;
   // Only the call as typed must name its branch, never a substitution's text.
   return plainCallReason(command, stripped, legacy) ?? (depth === 0 ? pullBranchReason(command) : undefined);
+}
+
+export const AUTHOR_GH_REASON =
+  "A track author has no sign-in to GitHub and never calls `gh`. Work from the files you can read, and ask the owner in this conversation for what only GitHub shows.";
+export const AUTHOR_OTHER_REASON = "No Klyro session may make this call. Go on without it, or tell the owner in this conversation what you need it for.";
+
+/** What no text for an author holds: another role's helper, or a command it is refused. */
+const NOT_FOR_AUTHOR = new RegExp(String.raw`\bmanager\b|\bklyro (?:${AUTHOR_REFUSED.join("|")})(?![A-Za-z0-9-])`);
+
+/** A refusal as a track author gets it: one that sends another role to its manager or to a command the author may not run says less. */
+export function authorText(reason: string): string {
+  return NOT_FOR_AUTHOR.test(reason) ? AUTHOR_OTHER_REASON : reason;
+}
+
+/**
+ * Why a track author's command is refused, in one reading of it: a call of a
+ * `klyro` command in AUTHOR_REFUSED, found as an owner-only call is, or a part
+ * that starts with `gh`, also behind variables, `env` and a path.
+ */
+function authorReason(stripped: string, ownerText: string | undefined): string | undefined {
+  for (const part of ownerText === undefined ? commandParts(stripped) : [ownerText]) {
+    const found = AUTHOR_CALL.exec(part.trim());
+    if (found !== null) return AUTHOR_COMMAND_REASON + mentionHint(part.trim(), found[0]);
+  }
+  return commandParts(stripped).some((part) => /^(?:\S*\/)?gh$/i.test(firstWord(programWords(part)[0] ?? ""))) ? AUTHOR_GH_REASON : undefined;
+}
+
+/** What quoted text may hold that the shell would read outside quotes. */
+const SHELL_SYNTAX = /[\s;&|<>(){}'"`$\\#]/g;
+/** Moves SHELL_SYNTAX to Unicode's private use area, so quoted text is one word whose own text `unmasked` gives back. */
+const MASK_BASE = 0xe000;
+const masked = (text: string): string => text.replace(SHELL_SYNTAX, (c) => (c.charCodeAt(0) < 0x80 ? String.fromCharCode(MASK_BASE + c.charCodeAt(0)) : c));
+const unmasked = (text: string): string => text.replace(/[\ue000-\ue07f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - MASK_BASE));
+
+/**
+ * The texts a command has `sh -c`, `bash -c`, `zsh -c` or `eval` run, where
+ * they name `gh`: withoutQuoted makes such a text one word, in which a call
+ * looks like the same words in a search.
+ */
+function shellTexts(command: string): string[] {
+  const texts: string[] = [];
+  for (const part of commandParts(unquoted(readHeredocs(command).command, masked))) {
+    const program = programWords(part);
+    if (program[0] === "eval") texts.push(program.slice(1).join(" "));
+    const words = part.split(/\s+/);
+    const shell = words.findIndex((word) => /^\(*(?:\S*\/)?(?:ba|z)?sh$/.test(word));
+    const option = shell === -1 ? -1 : words.findIndex((word, i) => i > shell && /^-[A-Za-z]*c[A-Za-z]*$/.test(word));
+    const text = option === -1 ? undefined : words.slice(option + 1).find((word) => !word.startsWith("-"));
+    if (text !== undefined) texts.push(text);
+  }
+  return texts.map(unmasked).filter((text) => /gh/i.test(text));
 }
 
 /** A heredoc opener that is not part of `<<<`. */
@@ -539,8 +602,8 @@ function legacyWithoutQuoted(command: string): string {
   return unquoted(noHeredocs);
 }
 
-/** The quote and backslash pass both readings share. */
-function unquoted(noHeredocs: string): string {
+/** The quote and backslash pass the readings share. `mask` makes quoted text one word. */
+function unquoted(noHeredocs: string, mask: (text: string) => string = maskQuoted): string {
   // Backslashes are read as the shell reads them, left to right, so `\\` is
   // consumed before the character after it. Outside quotes:
   // - a backslash before a line break is removed with it, joining the lines,
@@ -566,7 +629,7 @@ function unquoted(noHeredocs: string): string {
       return /^\\\S$/.test(m) ? m.slice(1) : m;
     }
     const text = single ?? (double ?? "").replace(/\\(\n|[$\x60"\\])/g, (_, c: string) => (c === "\n" ? "" : c));
-    return maskQuoted(text);
+    return mask(text);
   });
 }
 
@@ -783,6 +846,10 @@ function ownerCall(...words: readonly string[]): RegExp {
   return new RegExp(String.raw`${KLYRO_NAME}${first}${words.join(next)}(?![A-Za-z0-9_-])`, "i");
 }
 
+/** Any call a track author is refused (src/sessions/author-commands.ts). */
+const AUTHOR_CALL = ownerCall(`(?:${AUTHOR_REFUSED.join("|")})`);
+const EVERY_AUTHOR_CALL = new RegExp(AUTHOR_CALL.source, "gi");
+
 const TICKET_CLOSE = ownerCall("ticket", "close");
 /** The variables that name the calling session. */
 const SESSION_VARIABLE = /KLYRO_(?:ROLE|SESSION)(?![A-Za-z0-9_])/;
@@ -835,11 +902,14 @@ function isLoneTextCommand(command: string): boolean {
  * undefined for any other command: withoutQuoted's reading, with each
  * owner-only call that is wholly inside one quoted piece written as "\u00a6".
  * A call with any of its words outside that piece stays, and is refused.
+ * For a track author the same holds for every call it is refused.
  */
-function ownerCallText(command: string): string | undefined {
+function ownerCallText(command: string, role: string | undefined): string | undefined {
   if (!isLoneTextCommand(command)) return undefined;
+  // Every owner-only call is one of an author's refused calls too.
+  const calls = role === "track-author" ? EVERY_AUTHOR_CALL : ANY_OWNER_CALL;
   return quotePieces(command)
-    ?.map(({ quoted, text }) => (quoted ? maskQuoted(text).replace(ANY_OWNER_CALL, "\u00a6") : text.replaceAll("\\'", "'")))
+    ?.map(({ quoted, text }) => (quoted ? maskQuoted(text).replace(calls, "\u00a6") : text.replaceAll("\\'", "'")))
     .join("");
 }
 
@@ -1211,8 +1281,9 @@ function guardOne(part: string, role: string | undefined, ownerPart: string | un
   return undefined;
 }
 
-/** Why polling GitHub by hand is refused: the worker waits with wait-review, every other session with its track's events. */
+/** Why polling GitHub by hand is refused: a track author never calls gh, the worker waits with wait-review, every other session with its track's events. */
 export function ghPollReason(role: string | undefined): string {
+  if (role === "track-author") return AUTHOR_GH_REASON;
   const wait =
     role === "worker"
       ? "run `klyro worker wait-review` in the background, which ends when a review lands and the head's checks finish, then end your turn."
