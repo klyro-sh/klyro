@@ -131,7 +131,7 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
     // Safari does not focus a button that is clicked.
     button.current?.focus({ preventScroll: true });
   };
-  /** The one way the list closes: by a key, a choice, and in the effect below by a press elsewhere, a scroll or a new size. */
+  /** Closes the list: by a key, a choice, and in the effect below by a press elsewhere, a scroll or a new size. */
   const close = useCallback(() => {
     forgetTyped();
     setOpen(false);
@@ -146,11 +146,17 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
   useLayoutEffect(() => {
     const panel = list.current;
     if (!open || panel === null) return;
-    if (typeof panel.showPopover === "function") panel.showPopover();
+    const popover = typeof panel.showPopover === "function";
+    if (popover) panel.showPopover();
     // A press elsewhere, or the system's own way back.
     const onToggle = (event: Event) => {
       if ((event as Event & { newState?: string }).newState === "closed") close();
     };
+    // Without a popover no toggle comes, so a press elsewhere is seen here.
+    const onPress = (event: Event) => {
+      if (!event.composedPath().some((at) => at === panel || at === button.current)) close();
+    };
+    if (!popover) document.addEventListener("pointerdown", onPress, true);
     // Seen on the way down, since a scroll does not bubble. The list's own scroll is not one of a box around the field.
     const onScroll = (event: Event) => {
       if (!(event.target instanceof Node) || event.target.contains(button.current)) close();
@@ -160,6 +166,7 @@ export function Select({ label, labelHidden, describedBy, hint, error, options, 
     window.addEventListener("resize", close);
     return () => {
       panel.removeEventListener("toggle", onToggle);
+      document.removeEventListener("pointerdown", onPress, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", close);
       if (typeof panel.hidePopover === "function") panel.hidePopover();

@@ -227,6 +227,45 @@ describe("the open list", () => {
     press("Escape");
     expect(isOpen()).toBe(false);
   });
+
+  it("closes on a press elsewhere where the browser has no popover, and listens for one only while it is open", () => {
+    for (const name of ["showPopover", "hidePopover"]) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, writable: true, value: undefined });
+    const added = vi.spyOn(document, "addEventListener");
+    const removed = vi.spyOn(document, "removeEventListener");
+    const presses = (spy: typeof added | typeof removed) => spy.mock.calls.filter(([type]) => type === "pointerdown").map(([, listener]) => listener);
+    const { unmount } = render(<Page />);
+    // React's own listeners, if any, are there before the list opens.
+    added.mockClear();
+    click();
+    expect(presses(added)).toHaveLength(1);
+    // A press in the list or on the field is not one elsewhere.
+    fireEvent.pointerDown(option("b2"));
+    fireEvent.pointerDown(field().querySelector(".k-select-text")!);
+    expect([isOpen(), presses(removed)]).toEqual([true, []]);
+    fireEvent.pointerDown(document.body);
+    expect([isOpen(), calls()]).toEqual([false, []]);
+    expect(presses(removed)).toEqual(presses(added));
+    // The field still closes an open list on a second press, and a choice still counts.
+    click();
+    click();
+    expect(isOpen()).toBe(false);
+    click();
+    fireEvent.pointerDown(option("b2"));
+    fireEvent.click(option("b2"));
+    expect([isOpen(), calls()]).toEqual([false, ["b2"]]);
+    click();
+    unmount();
+    expect(presses(added)).toHaveLength(4);
+    expect(presses(removed)).toEqual(presses(added));
+  });
+
+  it("leaves a press elsewhere to the popover where the browser has one", () => {
+    const added = vi.spyOn(document, "addEventListener");
+    render(<Page />);
+    added.mockClear();
+    click();
+    expect(added.mock.calls.filter(([type]) => type === "pointerdown")).toEqual([]);
+  });
 });
 
 describe("the keys on the closed field", () => {
