@@ -155,13 +155,21 @@ async function readPull(query: string, pull: number, env: (name: string) => stri
 }
 
 const MERGEABLE_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid mergeable } }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { headRefOid mergeable reviews(last: 1, states: [APPROVED]) { nodes { state } } }
+  }
 }`;
 
 const MergeableState = z.object({
   errors: z.undefined().optional(),
   data: z.object({
-    repository: z.object({ pullRequest: z.object({ headRefOid: CommitSha, mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]) }) }),
+    repository: z.object({
+      pullRequest: z.object({
+        headRefOid: CommitSha,
+        mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]),
+        reviews: z.object({ nodes: z.array(z.object({ state: z.literal("APPROVED") })) }),
+      }),
+    }),
   }),
 });
 
@@ -177,7 +185,9 @@ const MERGEABLE_WAIT_MS = 3_000;
  * a whole review on it and decide nothing. The push that solves the conflict
  * starts a run of its own. Two reads in a row have to say so, in case the
  * first still tells of the head before; every doubt means no, so the review
- * runs. It never throws and prints only fixed text and the head's short SHA.
+ * runs. So does an approval that still stands: GitHub dismisses approvals on a
+ * push, but one stored just after it stays, and only the reviewers withdraw it.
+ * It never throws and prints only fixed text and the head's short SHA.
  * Exported for test/review-skip.test.ts.
  */
 export async function conflictsWithBase(
@@ -193,7 +203,7 @@ export async function conflictsWithBase(
     for (let read = 1; read <= MERGEABLE_READS; read++) {
       if (read > 1) await wait(MERGEABLE_WAIT_MS);
       const pull = MergeableState.parse(await readPull(MERGEABLE_QUERY, number, env, request)).data.repository.pullRequest;
-      if (pull.headRefOid !== head.sha || pull.mergeable === "MERGEABLE") return false;
+      if (pull.headRefOid !== head.sha || pull.mergeable === "MERGEABLE" || pull.reviews.nodes.length > 0) return false;
       conflicts = pull.mergeable === "CONFLICTING" ? conflicts + 1 : 0;
       if (conflicts === 2) {
         console.log(`review: ${head.sha.slice(0, 7)} conflicts with its base branch, so GitHub has no merge of it to review and this run skips the review. The push that solves the conflict starts one.`);
