@@ -18,7 +18,7 @@ const REMOTE_PATHS: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more
 /** The places the Tailscale listener serves with `remote.full` off. */
 export const REMOTE_PLACES = PLACES.filter((p) => REMOTE_PATHS.has(p.path));
 
-/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, and the design tokens reference. */
+/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, the design tokens reference, and the approval of a draft. */
 export const TITLES = {
   "/inbox": "Inbox",
   "/board": "Board",
@@ -32,6 +32,7 @@ export const TITLES = {
   "/settings": "Settings",
   "/more": "More",
   "/design": "Design",
+  "/studio": "Studio",
 } as const;
 export type ViewPath = keyof typeof TITLES;
 

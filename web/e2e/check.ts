@@ -1,7 +1,7 @@
 /**
  * `./zuke webcheck`: opens every view the navigation links to, the System page's other tabs, `/design` and
  * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows, as are
- * `/authorize`, the page that approves an OAuth client, and `/inbox-empty`, the Inbox with nothing waiting) of the built web app in the installed Google Chrome, in both themes at 360,
+ * `/authorize`, the page that approves an OAuth client, `/inbox-empty`, the Inbox with nothing waiting, and `/studio-approve`, the approval of a draft) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
@@ -44,6 +44,7 @@ import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
   CLOCK,
+  DRAFT_ID,
   FIXTURES,
   BOARD_FIXTURES,
   INBOX_EMPTY_FIXTURES,
@@ -55,6 +56,7 @@ import {
   PHONE_FIXTURES,
   SIGN_IN_FIXTURES,
   sessionScreen,
+  STUDIO_FIXTURES,
   TAILSCALE_FIXTURES,
   TAILSCALE_LAUNCHED_FIXTURES,
   TAILSCALE_READ_FIXTURES,
@@ -80,6 +82,7 @@ import {
   boardTools,
   FILLED,
   findingButtons,
+  hiddenRevision,
   fontMissing,
   HELD,
   type HeldSelector,
@@ -274,6 +277,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
+  "/studio-approve": `/studio?draft=${DRAFT_ID}&step=approve`,
   [PHONE_VIEW]: "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. `launched` is `full` with the longest lines its header can have. */
@@ -297,7 +301,11 @@ export function viewOrigin(view: string): string {
 /** What a view must show before it is checked and shot: its buttons are off for a moment after they appear. */
 const VIEW_READY: Readonly<Record<string, string>> = {
   "/authorize": ".authorize-buttons .k-button-primary:enabled",
+  "/studio-approve": ".studio-actions .k-button-primary:enabled",
 };
+
+/** The views with a bar that sticks at every width, not only on a phone. */
+const STICKY_BAR_VIEWS: ReadonlySet<string> = new Set(["/studio-approve"]);
 
 /** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. A key is a GET's path, or "POST " and a path. */
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -307,6 +315,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
+  "/studio-approve": STUDIO_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
@@ -404,10 +413,10 @@ async function settle(page: Page): Promise<void> {
 
 /**
  * Scrolls a phone's page to its end, where the bar stands at its own place, below the view. Above that end it covers
- * part of the view, as a sticky bar does, so `overlap` would report what is only scrolled under it.
+ * part of the view, as a sticky bar does, so `overlap` would report what is only scrolled under it. `always` for a view with a sticky bar at every width.
  */
-async function toEnd(page: Page, width: number): Promise<void> {
-  if (width > 720) return;
+async function toEnd(page: Page, width: number, always = false): Promise<void> {
+  if (width > 720 && !always) return;
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
   await settle(page);
 }
@@ -429,7 +438,7 @@ async function checkPage(
     if (ready !== undefined) await page.locator(ready).waitFor();
     await settle(page);
     if (afterSettle !== undefined) await afterSettle(page);
-    await toEnd(page, width);
+    await toEnd(page, width, STICKY_BAR_VIEWS.has(path));
     const found: Array<[CheckName, Problem[]]> = [
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],
@@ -1223,6 +1232,31 @@ async function inboxEmptyProblems(browser: Browser): Promise<string[]> {
 }
 
 /**
+ * `studio-revision`: on the page that approves a draft, nothing of the whole revision is cut, folded or in a scroll area
+ * of its own, and its last line stands clear of the bar at the page's end. At 360px its buttons and those of the dialog that sends the draft back are THUMB high. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function studioProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/studio-approve", theme, width, async (page) => {
+        await settle(page);
+        const found = await page.evaluate(hiddenRevision);
+        if (width > 720) return found;
+        found.push(...(await lowControls(page, ".studio-approve button")));
+        await page.getByRole("button", { name: "Send back", exact: true }).click({ timeout: STEP_MS });
+        await settle(page);
+        found.push(...(await lowControls(page, DIALOG_CONTROLS)), ...(await page.evaluate(dialogProblems)));
+        return found;
+      });
+      for (const p of problems) lines.push(`/studio-approve ${theme} ${width} studio-revision ${p.selector} ${p.detail}`);
+      console.log(`studio-revision /studio-approve ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/**
  * `inbox-item`: the same for /inbox with the item that asks for a merge approval open: its main button shows and is as
  * wide as its container, the heading and Past answers do not show, and everything to tap is THUMB high.
  */
@@ -1292,6 +1326,7 @@ const WIDE_PAGES: Readonly<Record<string, WidePage>> = {
   "/system?tab=updates": { holds: [".updates-list"] },
   "/system?tab=improve": { holds: [".improve-row"] },
   "/memory": { holds: [".memory-item", ".memory-filters"] },
+  "/studio-approve": { holds: [".studio-approve"] },
   "/settings?section=general": { holds: [".setting-row"] },
   // The prompts are in the roles' details.
   "/settings?section=roles": {
@@ -2219,8 +2254,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client and the Inbox with nothing waiting. `viewAddress` has the address the last four open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting and the approval of a draft. `viewAddress` has the address the last five open. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -2340,6 +2375,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await inboxEmptyProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await studioProblems(browser)) {
       problems.push(l);
       console.error(l);
     }
