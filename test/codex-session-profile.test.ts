@@ -156,7 +156,7 @@ describe("the rules", () => {
     const clones = [`${GIVEN_STATE}/repos/*/*/.git/`, `${STATE}/repos/*/*/.git/`];
     const seen = new Set<string>();
     for (const rule of policy().rules ?? []) {
-      if (rule.kind === "command") continue;
+      if (rule.kind === "command" || rule.kind === "reach") continue;
       const start = clones.find((c) => rule.path.startsWith(c));
       if (start !== undefined) seen.add(rule.path.slice(start.length));
       const path = (start === undefined ? rule.path : `${CLONE}/.git/${rule.path.slice(start.length).replace("worktrees/*/", "worktrees/12/")}`)

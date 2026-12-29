@@ -75,6 +75,7 @@ describe("sensitiveFiles", () => {
       "src/release-text.ts": "src/release-text.ts",
       "src/plugin/**": "src/plugin/hooks.ts",
       "src/sessions/sandbox.ts": "src/sessions/sandbox.ts",
+      "src/sessions/author-commands.ts": "src/sessions/author-commands.ts",
       "src/sessions/protected-paths.ts": "src/sessions/protected-paths.ts",
       "src/sessions/os-sandbox.ts": "src/sessions/os-sandbox.ts",
       "src/runtimes/**": "src/runtimes/claude-code/hooks.ts",
