@@ -944,10 +944,11 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
 const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Every gate looser than its default, `selfImprovement.autoMerge` while it is on, how many decisions managers made without
- * asking lately, and each skipped-gate record whose comment still waits
- * (SPEC "Gates"). Always ok: the owner chose it, so it is named without a
- * warning. `config` is undefined when it cannot be read.
+ * Every gate looser than its default, `selfImprovement.autoMerge` while it is
+ * on, how many decisions managers made without asking lately, and each
+ * skipped-gate record whose comment still waits (SPEC "Gates"). Always ok: the
+ * owner chose it, so it is named without a warning. `config` is undefined when
+ * it cannot be read.
  */
 async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
   const onOff = (name: GateName, value: boolean) => `${name} is ${value ? "on" : "off"}`;

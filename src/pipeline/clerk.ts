@@ -181,8 +181,10 @@ export interface PullHost {
   /** The PR's review threads with their text, for held findings (src/pipeline/held-findings.ts) and the owner's own merge (src/pipeline/owner-merge.ts). Without it and the two below, that flow is off. */
   findingThreads?(pull: ChangeRef): Promise<FindingThreadsRead>;
   /**
-   * Posts a top-level comment on the PR from the owner's login: only the accept of a held finding the owner signed,
-   * and the record of a merge that skipped a gate the owner loosened, or of one `selfImprovement.autoMerge` let through (src/gates.ts).
+   * Posts a top-level comment on the PR from the owner's login: only the accept
+   * of a held finding the owner signed, and the record of a merge that skipped a
+   * gate the owner loosened, or of one `selfImprovement.autoMerge` let through
+   * (src/gates.ts).
    */
   comment?(pull: ChangeRef, body: string): Promise<void>;
   /** The open issues of `repo` (`owner/repo`) that `creator` opened, however old. Without it, no failure on `main` is given to anybody. */
