@@ -9,7 +9,8 @@ import { goneSoon, pidIn, tempDir } from "./helpers.js";
 /** The program that starts a server and the caller's program, run by Node as the sandbox does, without a sandbox and without a port. */
 
 const FILE = join(import.meta.dirname, "../src/platform/sandbox-server.ts");
-const node = (script: string): Command => ({ program: process.execPath, args: ["-e", script] });
+/** The script finds the test's folder in `dir`: a path is data, never part of the code. */
+const node = (script: string): Command => ({ program: process.execPath, args: ["-e", `const fs = require("node:fs"); const dir = process.argv[1]; ${script}`, dir] });
 const MISSING: Command = { program: "/missing/program", args: [] };
 
 let dir: string;
@@ -21,11 +22,10 @@ beforeEach(async () => {
   programPid = join(dir, "program");
 });
 
-const note = (file: string) => `require("node:fs").writeFileSync(${JSON.stringify(file)}, String(process.pid));`;
 /** A server that notes its process number, does `then`, and runs on, also after a SIGTERM. */
-const server = (then: string) => node(`${note(serverPid)} process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); ${then}`);
+const server = (then: string) => node(`fs.writeFileSync(dir + "/server", String(process.pid)); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); ${then}`);
 const READY = 'console.log("ready");';
-const program = (then: string) => node(`${note(programPid)} ${then}`);
+const program = (then: string) => node(`fs.writeFileSync(dir + "/program", String(process.pid)); ${then}`);
 const STAY = "setInterval(() => {}, 1000);";
 
 async function start(task: Partial<ServerTask>, input = "") {
@@ -46,9 +46,8 @@ const failed = (why: string, code = SERVER_FAILED) => ({ code, stdout: "", stder
 
 describe("a program beside its server", () => {
   it("starts after the ready line, with the standard streams, and the server is gone afterwards", async () => {
-    const marker = join(dir, "marker");
-    const late = server(`console.log("starting"); console.error("noise"); setTimeout(() => { require("node:fs").writeFileSync(${JSON.stringify(marker)}, ""); ${READY} }, 50);`);
-    const echo = program(`console.error("marker: " + require("node:fs").existsSync(${JSON.stringify(marker)})); process.stdin.pipe(process.stdout);`);
+    const late = server(`console.log("starting"); console.error("noise"); setTimeout(() => { fs.writeFileSync(dir + "/marker", ""); ${READY} }, 50);`);
+    const echo = program(`console.error("marker: " + fs.existsSync(dir + "/marker")); process.stdin.pipe(process.stdout);`);
     expect(await start({ server: late, program: echo }, "typed")).toEqual({ code: 0, stdout: "typed", stderr: "marker: true\n" });
     await goneSoon(pidIn(serverPid));
   });
@@ -67,14 +66,12 @@ describe("a program beside its server", () => {
   });
 
   it.each([
-    ["after its ready line", `${READY} process.stdout.write("x".repeat(10 * 1024 * 1024), () => require("node:fs").writeFileSync(process.argv[1], ""));`],
-    ["in one line before it", `process.stdout.write("x".repeat(10 * 1024 * 1024) + "\\nready\\n", () => require("node:fs").writeFileSync(process.argv[1], ""));`],
+    ["after its ready line", `${READY} process.stdout.write("x".repeat(10 * 1024 * 1024), () => fs.writeFileSync(dir + "/taken", ""));`],
+    ["in one line before it", `process.stdout.write("x".repeat(10 * 1024 * 1024) + "\\nready\\n", () => fs.writeFileSync(dir + "/taken", ""));`],
   ])("reads on when a server prints 10 MB %s", async (_name, script) => {
     // The program ends once all of it was taken from the server.
-    const taken = join(dir, "taken");
-    const loud = server(script);
-    const waits = program(`setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(taken)})) process.exit(0); }, 10);`);
-    expect(await start({ server: { ...loud, args: [...loud.args, taken] }, program: waits })).toEqual({ code: 0, stdout: "", stderr: "" });
+    const waits = program('setInterval(() => { if (fs.existsSync(dir + "/taken")) process.exit(0); }, 10);');
+    expect(await start({ server: server(script), program: waits })).toEqual({ code: 0, stdout: "", stderr: "" });
     await goneSoon(pidIn(serverPid));
   });
 });
@@ -112,7 +109,7 @@ describe("a server that fails", () => {
 
   it("gives 126 and ends the program when it ends while that runs", async () => {
     // The server goes once the program is there.
-    const leaves = server(`${READY} setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(programPid)})) process.exit(0); }, 10);`);
+    const leaves = server(`${READY} setInterval(() => { if (fs.existsSync(dir + "/program")) process.exit(0); }, 10);`);
     const stubborn = program(`process.on("SIGTERM", () => {}); ${STAY}`);
     expect(await start({ server: leaves, program: stubborn })).toEqual(failed("the server ended before the program"));
     await goneSoon(pidIn(serverPid));

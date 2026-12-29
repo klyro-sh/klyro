@@ -21,9 +21,9 @@ import { KLYRO_ROOT, nodeLibraries } from "./sandbox-own-programs.js";
  * in a `read` or `write` folder, also one it wrote, and Klyro's Node when
  * `service` is set. In a run with a server Klyro's Node can start on both
  * systems, by either program, whatever `execute` names. All of it stays in
- * the same sandbox for files and network. The program can also listen on any port of its own empty network,
- * which nobody outside reaches, and reach a Unix socket that lies in a `read`
- * or `write` folder.
+ * the same sandbox for files and network. The program can also listen on any
+ * port of its own empty network, which nobody outside reaches, and reach a
+ * Unix socket that lies in a `read` or `write` folder.
  */
 export interface SandboxPolicy {
   /** Files and folders the program may read, with what is in them. None may be or lie in a `write` folder. */
