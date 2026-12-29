@@ -1008,6 +1008,49 @@ describe("guardBash", () => {
     ["export KLYRO_SESSION=klyro-manager-b; klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["unset KLYRO_ROLE KLYRO_SESSION && klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["sh -c 'env -u KLYRO_SESSION -u KLYRO_ROLE klyro ticket close o/r#2 --body-file f.md'", "manager"],
+    // A start of a session that hides which session calls it, in every role.
+    ...[
+      "env -u KLYRO_SESSION klyro session start worker o/r#1",
+      "KLYRO_ROLE= klyro session start worker o/r#1",
+      "unset KLYRO_ROLE KLYRO_SESSION; klyro session start worker o/r#1",
+      'env -i PATH="$PATH" klyro session start worker o/r#1',
+      "env - klyro session start worker o/r#1",
+      "env --ignore-environment klyro session start worker o/r#1",
+      "exec -c klyro session start worker o/r#1",
+      "/usr/bin/env -u X -iv klyro session start manager o/r#1",
+      "env -S '-i klyro session start worker o/r#1'",
+      "exec -a x -lc klyro session start worker o/r#1",
+      "exec -a 'x y' -c klyro session start worker o/r#1",
+      "exec -a -sh -c klyro session start worker o/r#1",
+      "exec -a 'klyro session start' -c klyro session start worker o/r#1",
+      "env -u 'klyro session start' -i klyro session start worker o/r#1",
+      'env -u klyro -i -u session start=1 PATH="$PATH" klyro session start worker o/r#1',
+      "exec -ax -c klyro session start worker o/r#1",
+      "eval 'exec ' -c klyro session start worker o/r#1",
+      "bash -c \"exec -a 'x y' -c klyro session start worker o/r#1\"",
+      // The shell's own -c: refused too, as hasOption says.
+      "exec bash -c 'klyro session start worker o/r#1'",
+      "unset KLYRO{_ROLE,_SESSION}; klyro session start worker o/r#1",
+      'unset "${!KLYRO@}"; klyro session start worker o/r#1',
+      "sh -c 'exec -a x -c klyro session start worker o/r#1'",
+      "env -S'- klyro session start worker o/r#1'",
+      "env -S'-i klyro session start worker o/r#1'",
+      "env -S'--ignore-environment klyro session start worker o/r#1'",
+      "env --split-string='- klyro session start worker o/r#1'",
+      "env --split-string='-i klyro session start worker o/r#1'",
+      "env --split-string='--ignore-environment klyro session start worker o/r#1'",
+      "exec -a '' -c klyro session start worker o/r#1",
+      "exec -l -a x -c klyro session start worker o/r#1",
+      "unset KLYRO_{ROLE,SESSION}; klyro session start worker o/r#1",
+      "unset KLYRO_{R,SESSI}O{LE,N}; klyro session start worker o/r#1",
+      'unset "${!KLYRO_@}"; klyro session start worker o/r#1',
+      "sh -c 'klyro session start worker o/r#1; env -i klyro session start worker o/r#2'",
+      "echo 'klyro session start worker o/r#1' | env -i sh",
+      "git commit -m x && KLYRO_ROLE= klyro session start worker o/r#1",
+      "GIT_EDITOR='env -i klyro session start worker o/r#1' git commit",
+      "git -c core.editor='env -i klyro session start worker o/r#1' commit",
+      'KLYRO_ROLE= git commit -m "$(klyro session start worker o/r#1)"',
+    ].flatMap((command): Array<[string, string]> => [[command, "manager"], [command, "worker"], [command, "triage"]]),
     ...["klyro ticket block o/r#2 --by o/r#3", "KLYRO_ROLE=manager klyro ticket block o/r#2 --by o/r#3", "sh -c 'klyro ticket block o/r#2 --by o/r#3'"].flatMap((command): Array<[string, string]> => [[command, "worker"], [command, "triage"]]),
     ["gh issue edit 2 --body-file x", "worker"],
     ["gh issue edit 2 --add-label klyro:review", "worker"],
@@ -1190,6 +1233,18 @@ describe("guardBash", () => {
     ["klyro ticket signatures o/r#1", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["klyro ticket block o/r#2 --by o/r#3", "manager"],
+    ["klyro session start worker o/r#1", "manager"],
+    ["klyro session start worker o/r#1 --track o/r#3 --prompt 'Run env -i make - then go on'", "manager"],
+    ["env -i make", "manager"],
+    ["bash -c 'klyro session start worker o/r#1'", "manager"],
+    ["printenv KLYRO_REF && klyro session start worker \"$KLYRO_REF\"", "manager"],
+    ["env FOO=1 klyro session start worker o/r#1", "manager"],
+    ["git commit -m 'fix: refuse env -u KLYRO_SESSION klyro session start worker o/r#1'", "manager"],
+    ['git commit -m "fix: refuse env -i klyro session start worker o/r#1; and KLYRO_ROLE= too"', "manager"],
+    ["git commit -m \"$(cat <<'EOF'\nfix: refuse env -i klyro session start worker o/r#1\nEOF\n)\"", "manager"],
+    ["git commit -F - <<'EOF'\nfix: refuse KLYRO_ROLE= klyro session start worker o/r#1\nEOF", "manager"],
+    ["git commit -m 'KLYRO_ROLE is read' && klyro session start worker o/r#1", "manager"],
+    ["klyro friction add --what 'env -i klyro session start is refused'", "manager"],
     ["klyro finding add 'KLYRO_SESSION=x klyro ticket close is refused'", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md && printenv KLYRO_REF", "manager"],
     ["echo 'do not gh pr merge'", "worker"],
@@ -2884,7 +2939,7 @@ describe("plugin files", () => {
 
   it("gives every skill a description, and ships an executable klyro shim", async () => {
     const skills = await readdir(join(root, "skills"));
-    expect(skills.sort()).toEqual(["brief", "decision-brief", "gripe", "klyro", "manager", "triage", "worker"]);
+    expect(skills.sort()).toEqual(["brief", "decision-brief", "gripe", "klyro", "manager", "track-author", "triage", "worker"]);
     for (const skill of skills) {
       const text = await readFile(join(root, "skills", skill, "SKILL.md"), "utf8");
       expect(text).toMatch(new RegExp(`^---\\nname: ${skill}\\ndescription: .+\\n`));
@@ -3117,6 +3172,7 @@ describe("quality gate reviewer agents", () => {
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("| `blocker-unbriefed` |");
     expect(manager).toContain("| `held-unblocked` |");
+    expect(manager).toContain("| `secret-misuse` |");
     const holds = manager.slice(manager.indexOf("## Holds"), manager.indexOf("## Never"));
     expect(holds).toContain('gets a "blocked by" dependency on that work');
     const commands = holds.split("\n").filter((line) => line.startsWith("klyro ticket block "));

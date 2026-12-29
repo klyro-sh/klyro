@@ -9,7 +9,7 @@ import { noSignInText } from "../src/runtimes/sign-in.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionRestore } from "../src/sessions/restore.js";
-import { settingsFile } from "../src/sessions/sandbox.js";
+import { type SandboxSupport, settingsFile } from "../src/sessions/sandbox.js";
 import { launchRecordFile, sessionSecurityPolicy, SessionService, type SessionServiceDeps } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -43,7 +43,7 @@ const GUARD_ONLY: Raw = { sessions: { sandbox: { whenUnavailable: "guard-only" }
 const SANDBOX_OFF: Raw = { sessions: { sandbox: { enabled: false } } };
 
 /** A service on fakes whose `fake` id resolves to `runtime`; every other id is the real one. */
-async function world(config: KlyroConfig, runtime: KnownRuntime, support = { ok: true, detail: "ok" }) {
+async function world(config: KlyroConfig, runtime: KnownRuntime, support: SandboxSupport = { ok: true, detail: "ok" }) {
   const stateDir = await tempDir();
   const live = new Map<string, TmuxSession>();
   const tmux = {
@@ -343,12 +343,53 @@ describe("the gate at a restore", () => {
   });
 });
 
-it.each(ROLES)("refuses a %s on a codex runtime with a local model, also with the preview allowed", (role) => {
-  const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
-  for (const allowPreviewRuntime of [false, true]) {
-    const config = parseConfig({ runtimes: { desk: { kind: "codex", localModel } }, sessions: { worker: { allowPreviewRuntime } } });
-    expect(roleRefusal(role, resolveRuntime(config, "desk"), config)).toBe(
-      `${role} cannot run on runtime desk: it runs a model on this machine, which Klyro uses only for the blind pick and the read-only helpers`,
-    );
+describe("a codex runtime with a local model", () => {
+  /** The gate's answer for `role`, with the preview allowed unless `worker` says otherwise. */
+  function refusal(role: StartedRole, { contextTokens = 65_536, worker = {}, sandbox = {} }: { contextTokens?: number; worker?: object; sandbox?: object } = {}) {
+    const localModel = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens };
+    const config = parseConfig({ runtimes: { desk: { kind: "codex", localModel } }, defaultRuntime: "desk", sessions: { worker: { allowPreviewRuntime: true, ...worker }, sandbox } });
+    return roleRefusal(role, resolveRuntime(config, "desk"), config);
   }
+
+  it.each(["manager", "triage"] as const)("refuses a %s with the text for Codex", (role) => {
+    expect(refusal(role)).toBe(`${role} cannot run on runtime desk: Codex CLI runs only worker sessions in Klyro`);
+  });
+
+  it("lets a worker run with 65,536 tokens and the preview switch on", () => {
+    expect(refusal("worker")).toBeUndefined();
+  });
+
+  const modelSet = (key: string) => `worker cannot run on runtime desk: ${key} is set, and this runtime runs only its configured model, tiny. Clear it with \`klyro config set ${key} null\``;
+  it.each([
+    ["too little context", { contextTokens: 65_535, worker: { allowPreviewRuntime: false } }, "worker cannot run on runtime desk: its localModel has contextTokens 65535, and a worker needs at least 65536. Raise it, and the model server's own context too"],
+    ["a model of its own", { worker: { model: "other", allowPreviewRuntime: false } }, modelSet("sessions.worker.model")],
+    ["a model for small tickets", { worker: { small: { model: "other" } } }, modelSet("sessions.worker.small.model")],
+    ["the sandbox off", { contextTokens: 65_535, sandbox: { enabled: false } }, "worker cannot run on runtime desk: it needs sessions.sandbox.enabled"],
+    ["the preview switch off", { worker: { allowPreviewRuntime: false } }, "worker cannot run on runtime desk: it is a preview (no real Codex has run a worker or Klyro's hooks); sessions.worker.allowPreviewRuntime lets it run"],
+  ])("refuses a worker with %s", (_what, given, text) => {
+    expect(refusal("worker", given)).toBe(text);
+  });
+});
+
+describe("a model server that failed its check", () => {
+  const PROBLEM = "the model server at http://127.0.0.1:11434/v1 does not list tiny";
+  const FAILED = { ok: false, detail: PROBLEM, cause: "model-server" as const };
+
+  it("refuses a worker's start with the problem and no word about the sandbox", async () => {
+    const w = await world(configWith("worker", GUARD_ONLY), workerOnly(), FAILED);
+    const error = await w.svc.startWorker(TICKET).catch((reason: unknown) => reason);
+    expect((error as Error).message).toBe(`no worker starts on runtime fake: ${PROBLEM}`);
+    expect((error as Error).message).not.toMatch(/sandbox/i);
+    expect(w.ensureWorktree).not.toHaveBeenCalled();
+  });
+
+  it("refuses a restore the same way", async () => {
+    const w = await world(configWith("worker"), workerOnly());
+    const { record } = await w.svc.startWorker(TICKET, { track: TRACK });
+    w.host.support.mockResolvedValue(FAILED);
+    const restore = new SessionRestore({ sessions: w.svc, tracks: async () => ({ readAll: async () => [] }), clock: w.clock });
+    const result = await restore.resumeStart(record);
+    expect(result).toEqual({ fail: `no worker starts on the runtime workers use now: ${PROBLEM}` });
+    expect(JSON.stringify(result)).not.toMatch(/sandbox/i);
+  });
 });

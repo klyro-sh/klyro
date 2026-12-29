@@ -1,10 +1,9 @@
-import { useState } from "react";
 import { MAX_REASON } from "../../src/drafts/shared-rules";
 import { TICKET_STATUSES } from "../../src/web/shared";
 import { blockersText } from "../../src/tickets/priority-text";
 import { actionCommand, NOT_NOW_DAYS, terminalLink } from "../../src/web/shared-actions";
 import type { ActionSpec } from "./action-dialog";
-import { Button } from "./components";
+import { CopyButton } from "./copy-button";
 import { NOT_APPROVED, NOT_CONFIRMED } from "./run-action";
 
 /** Says how to answer a first start's trust prompt, with the way there. */
@@ -23,23 +22,9 @@ function TrustNote({ session }: { session: string }) {
 /** The terminal command that reaches a session, to copy, for when the page's terminal is not at hand. */
 function AttachLine({ session }: { session: string }) {
   const command = actionCommand({ kind: "session-attach", session });
-  const [copied, setCopied] = useState(false);
   return (
     <p className="small">
-      Or in a terminal: <code>{command}</code>{" "}
-      {typeof navigator !== "undefined" && navigator.clipboard !== undefined && (
-        <Button
-          variant="secondary"
-          onClick={() =>
-            void navigator.clipboard.writeText(command).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
-          }
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      )}
+      Or in a terminal: <code>{command}</code> <CopyButton text={command} label="Copy" />
     </p>
   );
 }
