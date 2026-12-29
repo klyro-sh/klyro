@@ -2,7 +2,8 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from "
 import { type ActionRequest, type ActionResult, actionCommand } from "../../src/web/shared-actions";
 import { Button, Checkbox, Dialog, NumberField, Select, TextField } from "./components";
 import { changed } from "./live";
-import { type Failed, nothingDone, runAction } from "./run-action";
+import type { Failed } from "./failed";
+import { nothingDone, runAction } from "./run-action";
 import { macPasskey } from "./signed-config";
 import { released } from "./usePoll";
 

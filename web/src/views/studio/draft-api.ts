@@ -1,6 +1,6 @@
 import type { DraftAnswer } from "../../../../src/web/shared";
 import { ApiError } from "../../api";
-import type { Failed } from "../../run-action";
+import type { Failed } from "../../failed";
 import { visibleReason } from "../../visible-text";
 
 export const DRAFT_NOT_APPROVED: Failed = { nothing: "Nothing was approved", unclear: "It is not clear whether the revision was approved" };
