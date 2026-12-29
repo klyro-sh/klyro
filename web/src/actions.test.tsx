@@ -572,6 +572,45 @@ describe("live updates", () => {
   });
 });
 
+describe.each([["the localhost page", false], ["the Tailscale page", true]] as const)("putting off the release reminder on %s", (_name, remote) => {
+  const TITLE = "Time to cut a release?";
+  const TEXT = "A security fix is in no release yet: pull request #12.";
+  const commit = "a".repeat(40);
+
+  const show = async (answer: () => unknown) => {
+    at("/inbox");
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: true, ...(remote ? { remote, full: true } : {}) },
+      "POST /api/updates/release-not-now": answer,
+      "GET /api/now": () => nowView({ needsYou: open ? [{ kind: "release", id: "release:o/r", label: "Release", title: TITLE, text: TEXT, link: "/system?tab=updates", actions: [{ id: "release-not-now", label: "Not now", commit }] }] : [] }),
+    };
+    render(<App remote={remote} />);
+    const need = (await screen.findByText(TITLE, { selector: "article h2" })).closest("article") as HTMLElement;
+    expect(within(need).getByText(TEXT)).toBeTruthy();
+    expect((await within(need).findByRole("link", { name: "Open Updates" })).getAttribute("href")).toBe("/system?tab=updates");
+    await act(async () => fireEvent.click(await within(need).findByRole("button", { name: "Not now" })));
+    const dialog = within(screen.getByRole("dialog"));
+    expect([dialog.queryByText(/Runs:/), dialog.queryByText("Your passkey signs this.")]).toEqual([null, null]);
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Not now" })));
+    return dialog;
+  };
+  let open = true;
+  beforeEach(() => void (open = true));
+
+  it("sends the commit the page showed, unsigned, and the item goes", async () => {
+    const dialog = await show(() => ((open = false), { until: "2026-12-17T12:00:00.000Z" }));
+    expect(await dialog.findByText("Hidden for 7 days, or until a security fix is merged.")).toBeTruthy();
+    expect(calls.filter((c) => c.method === "POST").map(({ path, body }) => ({ path, body }))).toEqual([{ path: "/api/updates/release-not-now", body: { commit } }]);
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Not now" })).toBeNull());
+  });
+
+  it("shows why it was refused", async () => {
+    const dialog = await show(() => new Response(JSON.stringify({ error: "the reminder changed since the page showed it" }), { status: 409 }));
+    expect(await dialog.findByText(/the reminder changed since the page showed it/)).toBeTruthy();
+  });
+});
+
 describe.each([
   ["the localhost page", false, "/api/admin/sign"],
   ["the Tailscale page", true, "/api/sign/challenge"],

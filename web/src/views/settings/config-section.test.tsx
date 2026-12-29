@@ -117,7 +117,7 @@ async function open(path = "/settings?section=housekeeping", view?: ConfigView) 
   return page;
 }
 
-const GROUPS = ["Janitor", "Memory digest", "Snapshots", "Updates", "Stalled sessions", "GitHub reads", "Daily triage"];
+const GROUPS = ["Janitor", "Memory digest", "Snapshots", "Updates", "Release reminder", "Stalled sessions", "GitHub reads", "Daily triage"];
 const notice = () => part().querySelector("p.notice")?.textContent;
 const sent = () => sentBodies().map(({ path, body }) => [path, body]);
 /** Opens the page with no passkey registered. */
@@ -245,8 +245,16 @@ describe("the controls", () => {
     expect(field(FOLDER).value).toBe("");
   });
 
+  it("turns the release reminder off when its repository is cleared", async () => {
+    await open(undefined, configView({ "releaseReminder.repo": '"o/r"' }));
+    type("releaseReminder.repo", "");
+    await press("releaseReminder.repo");
+    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "releaseReminder.repo", value: "null" }]);
+  });
+
   it.each([
     [REPO, "klyro", "Must be owner/repo."],
+    ["releaseReminder.repo", "klyro", "Must be owner/repo. Clear the field to turn the reminder off."],
     ["memoryDigest.at", "9:00", "Must be a 24-hour time such as 23:00."],
     [FOLDER, "backups", "Must be an absolute folder path, such as /Users/me/backups."],
     [FOLDER, `/${"x".repeat(4000)}`, "At most 4000 characters."],

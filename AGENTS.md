@@ -17,7 +17,7 @@ Today it runs Claude Code sessions and takes GitHub or Linear issues from a brie
 - Every dependency is pinned to an exact version; pin a new one to a version published more than about 7 days ago.
   On CI, the build checks registry signatures (`npm audit signatures` in the `audit` target; a local run skips it, since a worker's sandbox cannot reach sigstore), and `test/dependency-policy.test.ts` checks exact pins, licences, that the lockfile resolves only from the npm registry, and that the launchers install with `--ignore-scripts`.
   Dependabot (`.github/dependabot.yml`) proposes updates weekly after a 7-day cooldown.
-- Every pull request adds a changelog entry, `changes/<branch-name>.md`, written for the owner: [changes/README.md](changes/README.md) has the format.
+- Every pull request adds a changelog entry, `changes/<branch-name>.md`, written for the owner: [changes/README.md](changes/README.md) has the format, and says when an entry gets `security: true`.
   The `changelog` target fails a pull request without one, except one Dependabot opened (by the author GitHub reports), and the owner reads the entries in System > Updates before updating.
 
 ## What Klyro is
@@ -321,6 +321,7 @@ flowchart LR
   It imports nothing from node, so the web app uses it too.
 - `src/refusal.ts`: `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400.
 - `src/release-git.ts`: `commandsFor`, the one way the release check and the survey run git.
+- `src/release-reminder.ts`: the reminder that a release is due (the daily step, `release-reminder.json`, the Inbox item and its "Not now").
 - `src/release-text.ts`: `releaseSentence`, the one text of the update's readers on `release`.
 - `src/release.ts`: `resolveUpdateTarget`, the one place that gives the commit an update moves to on either `updates.channel` (the tracked branch, or the newest signed release; [docs/releasing.md](docs/releasing.md) says how the owner signs one).
 - `src/reload.ts`: The rerun of a command that loaded while the update swapped its modules.

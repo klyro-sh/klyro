@@ -87,6 +87,7 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postPushPhoneRemove: [{ body: {}, subject: undefined }],
   postAway: [{ body: { on: true, assertion: ASSERTION }, subject: undefined }],
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
+  postReleaseNotNow: [{ body: { commit: "a".repeat(40) }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postDraftApprove: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, at: M, assertion: ASSERTION }, subject: "dr-0a1b2c3d revision 2" }],

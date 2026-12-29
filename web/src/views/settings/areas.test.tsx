@@ -69,6 +69,8 @@ describe("settings areas", () => {
       "updates.channel",
       "updates.auto",
       "updates.intervalMinutes",
+      "releaseReminder.repo",
+      "releaseReminder.afterDays",
       "watchdog.autoFix",
       "watchdog.thresholdMinutes",
       "watchdog.capPerHour",

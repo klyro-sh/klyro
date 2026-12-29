@@ -123,6 +123,7 @@ export const CRYPTO_INVENTORY = [
       "src/memory.ts",
       "src/quality/ci-proof.ts",
       "src/quality/prove-queue.ts",
+      "src/release-reminder.ts", // A separator between changelog entries that no entry's text can match: no key, no secret.
       "src/runtimes/claude-code/plugin.ts",
       "src/runtimes/codex/sandbox.ts",
       "src/runtimes/opencode/run.ts",
