@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { safeText } from "../../../../src/text";
 import type { EntryRow, EnvironmentsView, SignedChange } from "../../../../src/web/shared-environments";
 import { CommandText } from "../../command-text";
@@ -14,10 +14,12 @@ export interface FormProps {
   readonly readAgain: () => Promise<EnvironmentsView>;
   readonly onChallenge: (asked: Asked, challenge: Challenge) => void;
   readonly onClose: () => void;
+  /** The Next button, for the page to give the focus back to. */
+  readonly nextRef: RefObject<HTMLButtonElement | null>;
 }
 
 /** A form over one signed change: Next asks for its challenge, and a refusal shows beside what was typed. `change` is undefined while a field is empty. */
-function ChangeForm({ title, change, onNone, base, readAgain, onChallenge, onClose, children }: FormProps & { title: string; change: SignedChange | undefined; onNone?: (() => void) | undefined; children: ReactNode }) {
+function ChangeForm({ title, change, onNone, base, readAgain, onChallenge, onClose, nextRef, children }: FormProps & { title: string; change: SignedChange | undefined; onNone?: (() => void) | undefined; children: ReactNode }) {
   const form = useRef<HTMLFormElement>(null);
   const asking = useChallenge(readAgain, onChallenge);
   useEffect(() => form.current?.querySelector<HTMLElement>("input, .k-select")?.focus(), []);
@@ -37,7 +39,7 @@ function ChangeForm({ title, change, onNone, base, readAgain, onChallenge, onClo
         </p>
       )}
       <div className="environments-form-actions">
-        <Button type="submit" busy={asking.busy} disabled={change === undefined && onNone === undefined}>
+        <Button ref={nextRef} type="submit" busy={asking.busy} disabled={change === undefined && onNone === undefined}>
           Next
         </Button>
         {asking.again !== undefined && (

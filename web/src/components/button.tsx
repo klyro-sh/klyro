@@ -1,8 +1,9 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { linkTarget } from "../link-target";
 import { classes } from "./classes";
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement> | undefined;
   variant?: "primary" | "secondary" | "danger" | "text" | "text-danger" | undefined;
   size?: "md" | "sm" | undefined;
   /** Disables the button and sets aria-busy while an action runs; the label stays. */

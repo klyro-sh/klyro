@@ -57,6 +57,7 @@ export function Environments() {
 
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement>(undefined);
+  const formNext = useRef<HTMLButtonElement>(null);
   const formOpener = useRef<HTMLElement>(undefined);
   // Once a form or a dialog is gone, the focus goes back to the button that opened it, or to the heading when that is gone too.
   const wasOpen = useRef<{ form: boolean; dialog: OpenDialog | undefined }>({ form: false, dialog: undefined });
@@ -67,7 +68,7 @@ export function Environments() {
     if (!closed || dialog !== undefined || (document.activeElement !== null && document.activeElement !== document.body)) return;
     const formClosed = was.form && form === undefined;
     // The dialog of a form that is still open was asked for with its Next button.
-    const next = was.dialog?.form === true && !formClosed ? document.querySelector<HTMLElement>(".environments-form button[type=submit]") : null;
+    const next = was.dialog?.form === true && !formClosed ? formNext.current : null;
     const button = next ?? (formClosed ? formOpener.current : opener.current);
     (button?.isConnected === true && !button.matches(":disabled") ? button : heading.current)?.focus();
   }, [form, dialog]);
@@ -141,6 +142,7 @@ export function Environments() {
               readAgain={readAgain}
               onChallenge={(asked, challenge) => open({ kind: "sign", asked, challenge, form: true })}
               onClose={() => setForm(undefined)}
+              nextRef={formNext}
             />
           )}
           {form?.kind === "bind" && (
@@ -151,6 +153,7 @@ export function Environments() {
               onChallenge={(asked, challenge) => open({ kind: "sign", asked, challenge, form: true })}
               onNone={(track) => open({ kind: "change", change: { kind: "bind-none", track }, form: true })}
               onClose={() => setForm(undefined)}
+              nextRef={formNext}
             />
           )}
           {view.environments.length === 0 && (
