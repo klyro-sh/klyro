@@ -473,6 +473,7 @@ flowchart LR
   - `shared-environments.ts`: the types of the environment routes, and the few values and rules of an entry and a broker command, that the server and the React app share.
   - `shared-role-help.ts`: what each role and helper agent does, for the owner; a new role or a new file in `plugin/agents/` needs an entry.
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
+  - `shared-terminal-pages.ts`: the pages that show a terminal, which the server gives the looser style policy and the React app loads as pages.
   - `signing-keys.ts`: the checks of a registration of the mobile app's signing key on the localhost page (its label's are in `src/web/shared-key-label.ts`, its form in `web/src/views/settings/SigningKey.tsx`); `src/crypto/device-signature.ts` has the rest.
   - `views.ts`: the views' data.
 - `test/`: Vitest suites, with a soft WebAuthn authenticator and shared helpers.

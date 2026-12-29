@@ -3,7 +3,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FINAL_TERMINAL_CLOSE, type SessionScreen, TERMINAL_CLOSE } from "../../../../src/web/shared";
 import { api } from "../../api";
 import { Button } from "../../components";
@@ -66,7 +66,9 @@ export function LiveTerminal({
   const pressKey = useRef<(key: SessionKey) => void>(() => {});
   const onceUrl = once?.url;
   const onEnd = useRef(once?.onEnd);
-  onEnd.current = once?.onEnd;
+  useLayoutEffect(() => {
+    onEnd.current = once?.onEnd;
+  });
   const narrow = useNarrow();
   const [focused, setFocused] = useState(false);
   const [link, setLink] = useState<Link>({ kind: "connecting" });

@@ -34,6 +34,7 @@ import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBo
 import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
 import type { RuntimeSignIns } from "./runtime-sign-ins.js";
+import { TERMINAL_PAGES } from "./shared-terminal-pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -1294,8 +1295,6 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
  */
 export const LOCAL_PAGE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-const TERMINAL_PAGES: ReadonlySet<string> = new Set(["/sessions", "/runtime-sign-in"]);
 
 /** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-in to a runtime show a terminal. */
 export const pagePolicy = (path: string): string | undefined => (TERMINAL_PAGES.has(path) ? LOCAL_PAGE_CSP : undefined);

@@ -1,3 +1,5 @@
+import { TERMINAL_PAGES } from "../../src/web/shared-terminal-pages.js";
+
 /** The places the navigation links to, in its order. `on` is where the link shows: on a wide screen, on a phone, or both. `foot` marks those at the foot of the sidebar, and `localOnly` those that only the localhost page has: over Tailscale nothing links to one, with `remote.full` on too. */
 export const PLACES = [
   { path: "/inbox", label: "Inbox", on: "both" },
@@ -21,8 +23,8 @@ export const RUNTIME_SIGN_IN_PATH = "/runtime-sign-in";
 /** The address that signs in one runtime: the owner's own sign-in, or the one of Klyro's `sessions` on it. */
 export const runtimeSignInHref = (id: string, sessions: boolean): string => `${RUNTIME_SIGN_IN_PATH}?runtime=${encodeURIComponent(id)}${sessions ? "&sessions=1" : ""}`;
 
-/** Whether the server serves the page at `path` with the policy a terminal needs, which a page gets only when it is loaded. test/page-policy.test.ts holds it to `pagePolicy` in src/web/server.ts. */
-export const hasTerminalPolicy = (path: string): boolean => path === "/sessions" || path === RUNTIME_SIGN_IN_PATH;
+/** Whether the server serves the page at `path` with the policy a terminal needs, which a page gets only when it is loaded. */
+export const hasTerminalPolicy = (path: string): boolean => TERMINAL_PAGES.has(path);
 
 /** Whether only the localhost page has the page at `path`. */
 export const isLocalOnly = (path: string): boolean => path === RUNTIME_SIGN_IN_PATH || PLACES.some((p) => p.path === path && "localOnly" in p);
