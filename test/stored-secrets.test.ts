@@ -10,6 +10,7 @@ import { LEFT_OUT, StoredValues } from "../src/secret-store/forms.js";
 import type { WorktreeGit } from "../src/sessions/safe-git.js";
 import { safeGitEnv } from "../src/sessions/safe-git.js";
 import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
+import { tempDir } from "./helpers.js";
 
 /** Made up. Its JSON, URL and form-encoded forms all differ from it, and `???` makes its two base64 alphabets differ at every offset. */
 const V = 'made-up "one" \\ & a+b/???1';
@@ -137,7 +138,7 @@ describe("the scan for stored secrets on real commits", () => {
       if (answer !== undefined) return own(answer);
       return runProcess("git", ["-C", dir, ...args], { env: safeGitEnv(), ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(maxOutputBytes !== undefined ? { maxOutputBytes } : {}) });
     };
-    const checked = (): CheckedRepo => ({ git: copyGit, fetch: async () => undefined, historyEnv: {}, withFiles: (_, use) => use("/files") });
+    const checked = (): CheckedRepo => ({ git: copyGit, fetch: async () => undefined, historyEnv: {}, withFiles: async (_, use) => use(join(await tempDir(), "files")) });
     return runScan({
       run: async (program, args) => own(scanners(program, args) ?? { code: 127 }),
       change: { owner: "o", repo: "r", head, baseRef: "main" },

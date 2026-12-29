@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { type Clock, systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
 import type { Runner, RunResult } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
@@ -10,13 +11,16 @@ import { remoteDefaultBranch } from "../sessions/git.js";
 import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { safeText } from "../text.js";
 import type { CheckedRepo } from "./checked.js";
+import { type Advisories, advisoryOf, CVE_LITE_INSTALL, CVE_LITE_TIMEOUT_MS, CVE_LITE_VERSION_ARGS, joinWithOsv, probeCveLite, runCveLite } from "./cve-lite.js";
 import { DIFF_MAX_BYTES, DIFF_MAX_MB, diffPath, firstLine, overDiffLimit, PLAIN_DIFF, ScanError } from "./diff.js";
+import { SEVERITIES, type Severity, severityOfScore } from "./severity.js";
 import { cleanRun, openStoredSecrets, scanForStoredSecrets, type StoredSecrets } from "./stored-secrets.js";
 
 export { diffPath, ScanError } from "./diff.js";
+export { SEVERITIES, type Severity, severityOfScore } from "./severity.js";
 
 /** The deterministic scanners `klyro check scan` runs, when installed. */
-export const SCANNERS = ["gitleaks", "osv-scanner", "semgrep"] as const;
+export const SCANNERS = ["gitleaks", "osv-scanner", "semgrep", "cve-lite"] as const;
 export type ScannerName = (typeof SCANNERS)[number];
 
 /**
@@ -26,9 +30,6 @@ export type ScannerName = (typeof SCANNERS)[number];
  */
 export const SCAN_TOOLS = [...SCANNERS, "klyro", "secret-store"] as const;
 export type ScanToolName = (typeof SCAN_TOOLS)[number];
-
-export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
-export type Severity = (typeof SEVERITIES)[number];
 
 /** One scanner finding, the same shape whichever tool found it. Never holds a secret's value. */
 export const scanFindingSchema = z.strictObject({
@@ -68,6 +69,7 @@ export const VERSION_ARGS: Readonly<Record<ScannerName, readonly string[]>> = {
   gitleaks: ["version"],
   "osv-scanner": ["--version"],
   semgrep: ["--version"],
+  "cve-lite": CVE_LITE_VERSION_ARGS,
 };
 
 /** The commands that install each scanner; any one of a tool's commands does. */
@@ -75,17 +77,20 @@ export const INSTALL_COMMANDS: Readonly<Record<ScannerName, readonly string[]>> 
   gitleaks: ["brew install gitleaks"],
   "osv-scanner": ["brew install osv-scanner"],
   semgrep: ["pipx install semgrep", "brew install semgrep"],
+  "cve-lite": CVE_LITE_INSTALL,
 };
 export const INSTALL_HINTS: Readonly<Record<ScannerName, string>> = {
   gitleaks: INSTALL_COMMANDS.gitleaks.join(" or "),
   "osv-scanner": INSTALL_COMMANDS["osv-scanner"].join(" or "),
   semgrep: INSTALL_COMMANDS.semgrep.join(" or "),
+  "cve-lite": INSTALL_COMMANDS["cve-lite"].join(" or "),
 };
 
 const TIMEOUT_MS: Readonly<Record<ScannerName, number>> = {
   gitleaks: 5 * 60_000,
   "osv-scanner": 5 * 60_000,
   semgrep: 10 * 60_000,
+  "cve-lite": CVE_LITE_TIMEOUT_MS,
 };
 
 /** Lockfiles osv-scanner reads; a diff that touches none of them needs no dependency scan. */
@@ -126,6 +131,8 @@ interface ScanSettings {
   /** Its values are looked for in what the PR adds, and in every text of the record. */
   readonly secretStore: SecretStore;
   readonly now: number;
+  /** Times the runs of cve-lite, which share one limit; the system's when omitted. */
+  readonly clock?: Clock;
 }
 
 /** What a worktree has checked out. */
@@ -166,8 +173,8 @@ interface ScanTarget {
 
 /**
  * Scans what a PR changes: the commits since the merge-base with its base
- * branch (gitleaks), the lockfiles it touches (osv-scanner), and the lines it
- * adds or changes (semgrep). Code only; no model runs. A scanner that is not
+ * branch (gitleaks), the lockfiles it touches (osv-scanner and cve-lite), and
+ * the lines it adds or changes (semgrep). Code only; no model runs. A scanner that is not
  * installed is recorded as such, never as a pass.
  *
  * The record names one commit, the worktree's HEAD or the head of the pull
@@ -210,19 +217,20 @@ async function scanTarget(options: ScanOptions, { owner, name, head, baseIn }: S
   const diff = stdoutOf(diffArgs, diffed);
   const clean: Clean = (text) => stored.values?.clean(text) ?? text;
   const tools: ToolRun[] = [suppressions(diff, changed)];
+  const advisories: Advisories = new Map();
   await checked.withFiles(head, async (dir) => {
     const at: ScanPlace = { dir, historyEnv: checked.historyEnv };
     for (const tool of SCANNERS) {
-      const probe = await runScanner(options, at, tool, VERSION_ARGS[tool], 15_000);
+      const probe = tool === "cve-lite" ? await probeCveLite(cveLitePlace(options, at)) : await runScanner(options, at, tool, VERSION_ARGS[tool], 15_000);
       if (probe.code === 127) {
         tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
         continue;
       }
-      tools.push(await runTool(tool, { ...options, ...at, head, mergeBase, changed, diff, clean }));
+      tools.push(await runTool(tool, { ...options, ...at, head, mergeBase, changed, diff, clean, probe, advisories }));
     }
   });
   tools.push(await scanForStoredSecrets(checked.git, stored, mergeBase, head));
-  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at: new Date(options.now).toISOString(), tools: tools.map((run) => cleanRun(run, stored.values)) };
+  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at: new Date(options.now).toISOString(), tools: joinWithOsv(tools, advisories).map((run) => cleanRun(run, stored.values)) };
 }
 
 /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
@@ -272,6 +280,9 @@ async function runScanner(options: ScanSettings, at: ScanPlace, tool: ScannerNam
   const env = tool === "gitleaks" && args[0] === "git" ? at.historyEnv : noRepoEnv();
   return options.run(tool, args, { timeoutMs, cwd: at.dir, env: withoutScannerSettings(env) });
 }
+
+/** cve-lite reads settings from the folder it starts in, so it gets folders of its own beside the commit's files. */
+const cveLitePlace = (options: ScanSettings, at: ScanPlace) => ({ run: options.run, dir: at.dir, env: withoutScannerSettings(noRepoEnv()) });
 
 /**
  * Variables the scanners read their settings from. Some replace the rules or
@@ -325,6 +336,10 @@ interface ToolContext extends ScanSettings, ScanPlace {
   /** `git diff -U0` of the PR, in a fixed format whatever the user's git config. */
   readonly diff: string;
   readonly clean: Clean;
+  /** What the tool's version call gave. */
+  readonly probe: RunResult;
+  /** Gets the advisory of each finding of osv-scanner and cve-lite. */
+  readonly advisories: Advisories;
 }
 
 /**
@@ -343,6 +358,8 @@ export async function filterHint(git: WorktreeGit): Promise<string> {
 
 /** Files that change what the scanners report; a PR touching them needs the owner's eye. */
 const SCANNER_CONFIG = new Set([".gitleaks.toml", ".gitleaksignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml", "osv-scanner.toml"]);
+/** cve-lite's exclusions and accepted findings. */
+const CVE_LITE_CONFIG = /(^|\/)\.cve-lite\/(config|baseline[^/]*)\.json$/;
 const SUPPRESSION = /gitleaks:allow|nosemgrep/;
 
 /**
@@ -353,7 +370,7 @@ const SUPPRESSION = /gitleaks:allow|nosemgrep/;
 export function suppressions(diff: string, changed: readonly string[]): ToolRun {
   const findings: ScanFinding[] = [];
   for (const file of changed) {
-    if (SCANNER_CONFIG.has(file.split("/").at(-1) ?? "")) {
+    if (SCANNER_CONFIG.has(file.split("/").at(-1) ?? "") || CVE_LITE_CONFIG.test(file)) {
       findings.push({ tool: "klyro", rule: "scanner-config", severity: "high", file, message: "the PR changes a scanner's config or ignore file" });
     }
   }
@@ -404,9 +421,10 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       // 0: nothing known; 1: vulnerabilities found. Anything else did not scan.
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       return parsed(ctx, tool, result.stdout, (stdout) => {
-        const findings = parseOsv(stdout, ctx.dir);
-        if (result.code === 1 && findings.length === 0) throw new Error("it reported vulnerabilities but listed none");
-        return findings;
+        const found = parseOsvPackages(stdout, ctx.dir);
+        if (result.code === 1 && found.length === 0) throw new Error("it reported vulnerabilities but listed none");
+        for (const { finding, ...pkg } of found) ctx.advisories.set(finding, advisoryOf(finding, pkg));
+        return found.map(({ finding }) => finding);
       });
     }
     case "semgrep": {
@@ -429,6 +447,8 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
         return ran(tool, findings.filter((f) => f.line === undefined || !known.has(f.file) || !lines.has(f.file) || touches(lines, f.file, f.line)));
       });
     }
+    case "cve-lite":
+      return runCveLite({ ...cveLitePlace(ctx, ctx), clock: ctx.clock ?? systemClock, probe: ctx.probe, changed: ctx.changed, clean: ctx.clean, advisories: ctx.advisories });
   }
 }
 
@@ -486,12 +506,13 @@ const osvSchema = z.looseObject({
                 .array(
                   z.looseObject({
                     id: z.string(),
+                    aliases: z.array(z.string()).nullish(),
                     summary: z.string().optional(),
                     database_specific: z.looseObject({ severity: z.string().optional() }).optional(),
                   }),
                 )
                 .default([]),
-              groups: z.array(z.looseObject({ ids: z.array(z.string()), max_severity: z.string().optional() })).default([]),
+              groups: z.array(z.looseObject({ ids: z.array(z.string()), aliases: z.array(z.string()).nullish(), max_severity: z.string().optional() })).default([]),
             }),
           )
           .default([]),
@@ -500,46 +521,44 @@ const osvSchema = z.looseObject({
     .default([]),
 });
 
+/** A finding of osv-scanner, with the package it is about and every id of its vulnerability. */
+interface OsvFinding {
+  readonly finding: ScanFinding;
+  readonly name: string;
+  readonly version: string | undefined;
+  readonly ids: readonly string[];
+}
+
 /** osv-scanner's JSON: one finding per group of aliased advisories, at the group's highest CVSS score. */
 export function parseOsv(stdout: string, dir: string): ScanFinding[] {
+  return parseOsvPackages(stdout, dir).map(({ finding }) => finding);
+}
+
+function parseOsvPackages(stdout: string, dir: string): OsvFinding[] {
   const data = osvSchema.parse(JSON.parse(stdout));
-  const findings: ScanFinding[] = [];
+  const findings: OsvFinding[] = [];
   const prefix = dir.endsWith("/") ? dir : `${dir}/`;
   for (const result of data.results) {
     const file = result.source.path.startsWith(prefix) ? result.source.path.slice(prefix.length) : result.source.path;
     for (const pkg of result.packages) {
-      const groups = pkg.groups.length > 0 ? pkg.groups : pkg.vulnerabilities.map((v) => ({ ids: [v.id], max_severity: undefined }));
+      const groups = pkg.groups.length > 0 ? pkg.groups : pkg.vulnerabilities.map((v) => ({ ids: [v.id], aliases: undefined, max_severity: undefined }));
       for (const group of groups) {
         const vulns = pkg.vulnerabilities.filter((v) => group.ids.includes(v.id));
         const named = vulns.map((v) => v.database_specific?.severity).find((s) => s !== undefined);
         const id = group.ids[0] ?? "unknown";
-        findings.push({
+        const finding: ScanFinding = {
           tool: "osv-scanner",
           rule: id,
           severity: severityOfScore(group.max_severity, named),
           file,
           message: `${pkg.package.name}${pkg.package.version ? `@${pkg.package.version}` : ""}: ${group.ids.join(", ")}${vulns[0]?.summary ? ` (${vulns[0].summary})` : ""}`,
-        });
+        };
+        const ids = [...group.ids, ...(group.aliases ?? []), ...vulns.flatMap((v) => v.aliases ?? [])];
+        findings.push({ finding, name: pkg.package.name, version: pkg.package.version, ids });
       }
     }
   }
   return findings;
-}
-
-/** A CVSS score as a severity; GitHub's advisory label when no score is given; medium when neither is. */
-export function severityOfScore(score: string | undefined, label: string | undefined): Severity {
-  const value = score !== undefined && score !== "" ? Number(score) : Number.NaN;
-  if (Number.isFinite(value)) return value >= 9 ? "critical" : value >= 7 ? "high" : value >= 4 ? "medium" : "low";
-  switch (label?.toUpperCase()) {
-    case "CRITICAL":
-      return "critical";
-    case "HIGH":
-      return "high";
-    case "LOW":
-      return "low";
-    default:
-      return "medium";
-  }
 }
 
 const semgrepSchema = z.looseObject({

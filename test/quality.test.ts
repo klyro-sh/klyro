@@ -258,9 +258,9 @@ function fakeWorktree(run: Runner): OpenWorktree {
   return { top: "/w", git: (args) => run("git", args) };
 }
 
-/** Klyro's copy, whose git is the runner's too, with the commit's files in `/files`. */
+/** Klyro's copy, whose git is the runner's too, with an empty folder for the commit's files. */
 function fakeChecked(run: Runner): () => CheckedRepo {
-  return () => ({ git: (args) => run("git", args), fetch: async () => undefined, historyEnv: {}, withFiles: (_commit, use) => use("/files") });
+  return () => ({ git: (args) => run("git", args), fetch: async () => undefined, historyEnv: {}, withFiles: async (_commit, use) => use(join(await tempDir(), "files")) });
 }
 
 /** Ticket o/r#2's worktree and its record in Klyro's clone, as git writes them. */
@@ -316,6 +316,7 @@ describe("klyro check scan", () => {
       ["gitleaks", "ran", 1],
       ["osv-scanner", "not-installed", 0],
       ["semgrep", "ran", 1],
+      ["cve-lite", "not-installed", 0],
       ["secret-store", "skipped", 0],
     ]);
     expect(record.tools[2]?.detail).toBe("not installed; brew install osv-scanner");
@@ -339,6 +340,7 @@ describe("klyro check scan", () => {
       ["gitleaks", "error", "exit 2: fatal: bad revision"],
       ["osv-scanner", "ran", "2 findings"],
       ["semgrep", "error", expect.stringContaining("its output did not parse")],
+      ["cve-lite", "not-installed", "not installed; brew install cve-lite-cli or npm install -g cve-lite-cli"],
       ["secret-store", "skipped", "the secret store is empty"],
     ]);
     expect(calls.find((c) => c.program === "osv-scanner" && c.args[0] === "scan")?.args).toEqual(["scan", "source", "--format", "json", "--lockfile=web/package-lock.json"]);
@@ -471,7 +473,7 @@ describe("klyro check scan", () => {
     expect(output).toContain("gitleaks: not-installed, not installed; brew install gitleaks");
     expect(output).toContain("BLOCKING: required scanner gitleaks not-installed");
     expect(failed).toBe(true);
-    expect((await loadScan(paths.stateDir, "o/r", HEAD))?.tools.map((t) => t.status)).toEqual(["ran", "not-installed", "not-installed", "ran", "skipped"]);
+    expect((await loadScan(paths.stateDir, "o/r", HEAD))?.tools.map((t) => t.status)).toEqual(["ran", "not-installed", "not-installed", "ran", "not-installed", "skipped"]);
     expect(await loadScan(paths.stateDir, "o/r", "b".repeat(40))).toBeUndefined();
   });
 });
@@ -2396,7 +2398,7 @@ describe("klyro check scan on a real repo", () => {
     await runScan({ run, worktree, checked, semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
     const raised = calls.filter((call) => call.options !== undefined && "maxOutputBytes" in call.options);
     expect(raised.map((call) => [call.program, gitCommand(call.args)[0], call.args.includes("--text"), call.options?.maxOutputBytes])).toEqual([["git", "diff", true, 128 * 1024 * 1024]]);
-    expect(new Set(calls.map((call) => call.program))).toEqual(new Set(["git", "gitleaks", "osv-scanner", "semgrep"]));
+    expect(new Set(calls.map((call) => call.program))).toEqual(new Set(["git", "gitleaks", "osv-scanner", "semgrep", "cve-lite"]));
   });
 
   it("runs every scanner on a fixed copy of the recorded commit, never the worktree, while the worktree changes under it", async () => {
@@ -2422,10 +2424,14 @@ describe("klyro check scan on a real repo", () => {
       ["gitleaks", "ran"],
       ["osv-scanner", "ran"],
       ["semgrep", "ran"],
+      ["cve-lite", "error"],
       ["secret-store", "skipped"],
     ]);
     // Each scanner's version and its scan: six calls, all in one folder of the commit's files outside the worktree and the clone.
-    expect(scanners.map((s) => [s.program, s.args[0]])).toEqual([
+    // cve-lite alone gets an empty folder beside it; its answer here is no version, so it scans nothing (test/cve-lite.test.ts).
+    const inFiles = scanners.filter((s) => s.program !== "cve-lite");
+    expect(scanners.slice(inFiles.length).map((s) => [s.program, s.args[0], s.gitDir])).toEqual([["cve-lite", "--version", "/dev/null"]]);
+    expect(inFiles.map((s) => [s.program, s.args[0]])).toEqual([
       ["gitleaks", "version"],
       ["gitleaks", "git"],
       ["osv-scanner", "--version"],
@@ -2433,12 +2439,12 @@ describe("klyro check scan on a real repo", () => {
       ["semgrep", "--version"],
       ["semgrep", "scan"],
     ]);
-    const folders = new Set(scanners.map((s) => s.cwd));
+    const folders = new Set(inFiles.map((s) => s.cwd));
     expect(folders.size).toBe(1);
     const [folder = ""] = folders;
     expect(folder.startsWith(join(state, "checked", ".files-"))).toBe(true);
     // gitleaks' git reads Klyro's copy; every other scanner's git finds no repo. No argument names a path outside that folder.
-    expect(scanners.map((s) => s.gitDir)).toEqual(["/dev/null", join(state, "checked", "o", "r.git"), "/dev/null", "/dev/null", "/dev/null", "/dev/null"]);
+    expect(inFiles.map((s) => s.gitDir)).toEqual(["/dev/null", join(state, "checked", "o", "r.git"), "/dev/null", "/dev/null", "/dev/null", "/dev/null"]);
     for (const s of scanners) for (const arg of s.args) expect(arg.startsWith("/") || arg.includes(c.root)).toBe(false);
     expect(files.get("b.ts")).toBe("recorded\n");
     expect([...files.keys()].filter((name) => name.startsWith("new-"))).toEqual([]);
@@ -2562,8 +2568,9 @@ describe("klyro check scan on a real repo", () => {
     for (const name of ["GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML", "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY", "SEMGREP_BASELINE_COMMIT", "SEMGREP_APP_TOKEN"]) vi.stubEnv(name, "set");
     try {
       const { envs } = await scanOf(c.wt, join(c.root, "state"), c.run);
-      // Each scanner's version, and gitleaks' scan.
-      expect(envs).toHaveLength(4);
+      // Each scanner's version, and gitleaks' scan. cve-lite, the last, gets no semgrep sign-in: test/cve-lite.test.ts.
+      expect(envs).toHaveLength(5);
+      expect(Object.keys(envs.pop() ?? {}).filter((key) => /^(GITLEAKS|OSV|SEMGREP)_/.test(key))).toEqual([]);
       for (const env of envs) {
         expect(Object.keys(env).filter((key) => /^(GITLEAKS|OSV|SEMGREP)_/.test(key))).toEqual(["SEMGREP_APP_TOKEN"]);
         expect(env.PATH).toBe(process.env.PATH);
@@ -2587,6 +2594,7 @@ describe("klyro check scan on a real repo", () => {
       ["gitleaks", "ran"],
       ["osv-scanner", "not-installed"],
       ["semgrep", "not-installed"],
+      ["cve-lite", "not-installed"],
       ["secret-store", "skipped"],
     ]);
     // The scanner's git read the history with its content.
@@ -2700,7 +2708,7 @@ describe("klyro check scan on a real repo", () => {
     await utimes(file, 1, 1);
     await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/If `git status` shows no change/);
     expect((await plain("status", "--porcelain")).stdout).toBe("");
-    expect((await scanOf(c.wt, join(c.root, "state"), c.run)).record.tools).toHaveLength(5);
+    expect((await scanOf(c.wt, join(c.root, "state"), c.run)).record.tools).toHaveLength(6);
     // A file without a filter is really changed, so the filter is not mentioned.
     await writeFile(join(c.wt, ".gitattributes"), "*.txt filter=Evil.x\n");
     await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/covers exactly HEAD$/);

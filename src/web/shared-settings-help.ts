@@ -794,13 +794,14 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Quality gate ----
   "qualityGate.requiredScanners": {
     title: "Required scanners",
-    what: "Scanners whose absence keeps klyro/security from passing. A scanner left out may be missing: the gap is written in the status and the PR body instead.",
+    what: "Scanners whose absence keeps klyro/security from passing. A scanner left out may be missing: the gap is written in the status and the PR body instead. cve-lite sends the names and versions of all packages in a changed lockfile, private ones included, to OSV and npm. As a required scanner it blocks a pull request whose requirements.txt has no exact versions, because it cannot check them.",
     when: "Add a scanner once it is installed, so a missing one blocks the merge.",
     default: "[\"gitleaks\"]: only gitleaks is required.",
     options: [
       { value: "gitleaks", text: "Finds secrets in the change." },
       { value: "osv-scanner", text: "Finds known vulnerabilities in dependencies." },
       { value: "semgrep", text: "Finds unsafe code patterns." },
+      { value: "cve-lite", text: "Finds known vulnerabilities in JavaScript and Python dependencies, with the command that fixes each. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli." },
     ],
     risk: "high",
     confirm: { text: "This changes which scanners must run before a PR can pass the security check. Change the list?" },

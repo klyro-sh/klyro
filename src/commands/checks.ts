@@ -152,7 +152,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
 
   check
     .command("scan")
-    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
+    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep, cve-lite) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .option("--base <ref>", "the branch the PR goes into, such as origin/main; the remote's default branch when omitted")
     .option("--change <change>", CHANGE_OPTION)
@@ -172,6 +172,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         semgrepConfig: config.qualityGate.semgrepConfig,
         secretStore: secretStore(deps),
         now: (deps.clock ?? systemClock).now(),
+        clock: deps.clock ?? systemClock,
       });
       const file = await saveScan(deps.paths.stateDir, record);
       if (options.json) print(JSON.stringify(record, null, 2));

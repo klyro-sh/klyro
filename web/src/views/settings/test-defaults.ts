@@ -74,7 +74,7 @@ export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("runtimes.claude-code.command", "string", '"claude"'),
   signed("runtimes.claude-code.permissionMode", "enum", "null", { nullable: true, choices: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"] }),
   signed("runtimes.claude-code.plugin", "boolean", "true"),
-  signed("qualityGate.requiredScanners", "list", '["gitleaks"]', { choices: ["gitleaks", "osv-scanner", "semgrep"] }),
+  signed("qualityGate.requiredScanners", "list", '["gitleaks"]', { choices: ["gitleaks", "osv-scanner", "semgrep", "cve-lite"] }),
   signed("qualityGate.semgrepConfig", "string", '"p/default"'),
   signed("github.acceptedBypass", "list", "[]"),
   signed("github.checksApp.id", "integer", "null", { nullable: true, max: Number.MAX_SAFE_INTEGER }),
