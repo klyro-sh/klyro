@@ -46,13 +46,13 @@ function threadLines(ref: ChangeRef, thread: ChangeThread): string[] {
 }
 
 /** The reasons of `upheldLines` for the JSON listing; no field when there is none. */
-function upheldJson(reasons: readonly UpheldReason[]): Readonly<Record<string, unknown>> {
+function upheldJson(reasons: readonly UpheldReason[]): { readonly upheld?: ReadonlyArray<{ readonly id: string; readonly reason: readonly string[] }> } {
   return reasons.length === 0 ? {} : { upheld: reasons.map(({ id, reason }) => ({ id, reason: othersLines(reason) })) };
 }
 
-/** The reason an AI reviewer's comment stores for a finding it upheld, which the code host does not show. The id is checked, so it stands in Klyro's own line. */
-function upheldLines({ id, reason }: UpheldReason): string[] {
-  return [`    why finding ${id} is upheld, from the hidden part of this comment:`, ...markedLines(reason).map((line) => `    ${line}`)];
+/** The reason an AI reviewer's comment stores for a finding it upheld, which the code host does not show. The id is checked, so it stands in Klyro's own line; the author's login ends the line, as a JSON string, so that it cannot pose as what Klyro says. */
+function upheldLines({ id, reason }: UpheldReason, author: string): string[] {
+  return [`    why finding ${id} is upheld, as the hidden part of this comment says; its author: ${JSON.stringify(author)}`, ...markedLines(reason).map((line) => `    ${line}`)];
 }
 
 /** Whether a verdict counts, as the plain listing says it. */
@@ -411,7 +411,7 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
       if (comments.length === 0 && reviews.length === 0) return print("  no comments and no reviews with a text");
       print(`  comments: ${comments.length}, reviews with a text: ${reviews.length}`);
       print(`  ${COMMENTS_NOTE}`);
-      const lines = [...comments.flatMap((c) => [...commentLines(c, "comment", hiddenSays(c.hidden)), ...upheldReasons(c).flatMap(upheldLines)]), ...reviews.flatMap((r) => commentLines(r, "review", [r.state, ...hiddenSays(r.hidden)]))];
+      const lines = [...comments.flatMap((c) => [...commentLines(c, "comment", hiddenSays(c.hidden)), ...upheldReasons(c).flatMap((why) => upheldLines(why, c.author))]), ...reviews.flatMap((r) => commentLines(r, "review", [r.state, ...hiddenSays(r.hidden)]))];
       // One by one: safeText over the joined list would escape the line breaks between its entries too.
       for (const line of lines) print(line);
     });

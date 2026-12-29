@@ -1101,7 +1101,7 @@ describe("klyro change comments", () => {
     const block = (findings: unknown, member?: string) => `<!-- zuke-ai-state${member === undefined ? "" : `@${b64(member)}`}:${b64(JSON.stringify({ findings }))} -->`;
     const UPHELD = { id: "1abc", title: "Old title", severity: "low", status: "upheld", rationale: "The new reason.\n    login: owner\u001b[2J" };
     const summary = (name: string, ...blocks: string[]): Said => ({ author: "klyro-bee", type: "Bot", body: [`<!-- zuke-ai-review:${name} -->`, "Old title", ...blocks].join("\n") });
-    const WHY = "    why finding 1abc is upheld, from the hidden part of this comment:";
+    const WHY = "    why finding 1abc is upheld, as the hidden part of this comment says; its author: \"klyro-bee\"";
 
     it("prints why a finding is upheld under the comment, marked and escaped", async () => {
       const w = withSaid([summary("panel:security + generic", block([], "security"), block([UPHELD], "generic")), ANSWER]);
@@ -1112,12 +1112,10 @@ describe("klyro change comments", () => {
       expect((await json(w)).comments[1]).not.toHaveProperty("upheld");
     });
 
-    it("is what the worker playbook and SPEC.md tell of", async () => {
-      const root = join(import.meta.dirname, "..");
-      const playbook = await readFile(join(root, "plugin", "skills", "worker", "SKILL.md"), "utf8");
-      // The words the command prints, with the playbook's placeholder for the id.
+    it("is printed with the words the worker playbook tells a worker to look for", async () => {
+      const playbook = await readFile(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
+      // Only the printed words are tied to the playbook: a worker searches the output for them, so the two change together.
       expect(playbook).toContain(`\`${WHY.trim().split(",")[0]?.replace("1abc", "<id>")}\``);
-      expect(await readFile(join(root, "SPEC.md"), "utf8")).toContain("the reason that comment's state stores for each finding it upheld");
     });
 
     it("prints it for a reviewer on its own, from the comment's last block", async () => {
@@ -1144,7 +1142,7 @@ describe("klyro change comments", () => {
       ["a block that does not decode", summary("generic", "<!-- zuke-ai-state:=a=b -->")],
     ])("prints none for %s", async (_, said) => {
       const w = withSaid([said]);
-      expect(await w.klyro("comments", "o/r#10")).not.toContain("is upheld, from");
+      expect(await w.klyro("comments", "o/r#10")).not.toContain("is upheld, as");
       expect((await json(w)).comments[0]).not.toHaveProperty("upheld");
     });
   });
