@@ -61,7 +61,6 @@ async function send(request: string, secrets: Partial<EgressSecrets> = {}, serve
   const addressesOf = vi.fn(async () => [{ address: "192.0.2.1", family: 4 }]);
   const instance: TlsEndInstance = {
     secrets: { authority, names: ["openai"], current: async () => [OPENAI], value: async () => undefined, onMisuse: (misuse) => misuses.push(misuse), ...secrets },
-    names: ["openai"],
     hostAuthorities: host && [authority.certificate],
     limits: { handshakeMs: 1, nextRequestMs: 1, secretMs: 1, dialMs: 1 },
     after: () => () => {},

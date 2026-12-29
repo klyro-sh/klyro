@@ -60,8 +60,6 @@ export interface TlsEndLimits {
 /** What an instance of the proxy lends to the connections whose TLS it ends. */
 export interface TlsEndInstance {
   readonly secrets: EgressSecrets;
-  /** The names of `secrets`, as they were when the instance started. */
-  readonly names: readonly string[];
   readonly hostAuthorities: readonly string[] | undefined;
   readonly limits: TlsEndLimits;
   readonly after: After;
@@ -246,7 +244,7 @@ async function judge(exchange: Exchange): Promise<Pass | undefined> {
   const { connection, secure, request } = exchange;
   const { instance, host, port } = connection;
   const secrets = await ask(exchange, async () => instance.secrets.current());
-  const verdict = judgeHead({ tls: true, host, port, method: request.method!, target: request.url!, rawHeaders: request.rawHeaders, names: instance.names, secrets });
+  const verdict = judgeHead({ tls: true, host, port, method: request.method!, target: request.url!, rawHeaders: request.rawHeaders, names: instance.secrets.names, secrets });
   if (verdict.kind !== "refuse") return verdict;
   for (const { secret, place } of verdict.misuse) misused(exchange, secret, place);
   if (verdict.rule === "upgrade") instance.onUpgrade(host, port);
@@ -380,7 +378,7 @@ function sendHead(exchange: Exchange, response: ServerResponse, target: TLSSocke
 /** Sends the body on as it comes. A placeholder in it ends the request before the whole of it went out. */
 function sendBody(exchange: Exchange, target: TLSSocket, out: ClientRequest): void {
   const { connection, secure, request } = exchange;
-  const scanner = new BodyScanner(connection.instance.names);
+  const scanner = new BodyScanner(connection.instance.secrets.names);
   /** False when the host takes no more for now. */
   const send = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
     if (decided(exchange)) return true;

@@ -160,6 +160,21 @@ export function startEgressProxyTrusting(options: EgressProxyOptions, hostAuthor
   return startInstance(options, hostAuthorities);
 }
 
+/**
+ * The secrets as an instance keeps them: with its own copy of the names, which never changes. The rest is asked of the
+ * owner's object itself, which may be of a class, whose methods a spread would lose.
+ */
+function keptSecrets(given: EgressSecrets): EgressSecrets {
+  return {
+    authority: given.authority,
+    names: Object.freeze([...given.names]),
+    current: () => given.current(),
+    value: (name) => given.value(name),
+    onUse: (use) => given.onUse?.(use),
+    onMisuse: (misuse) => given.onMisuse?.(misuse),
+  };
+}
+
 async function startInstance(options: EgressProxyOptions, hostAuthorities: readonly string[] | undefined): Promise<EgressProxy> {
   const list = parseAllowlist(options.hosts);
   if (options.token.length < MIN_TOKEN_LENGTH) throw new Error(`The egress proxy's token is too short: it needs at least ${MIN_TOKEN_LENGTH} characters`);
@@ -169,8 +184,7 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
   const after = options.after ?? realAfter;
   const lookupTurn = turns(limits.lookups);
   const closing = new AbortController();
-  const { secrets } = options;
-  const names = [...(secrets?.names ?? [])];
+  const secrets = options.secrets && keptSecrets(options.secrets);
   /** Every open or opening connection to a target. */
   const targets = new Set<Socket>();
 
@@ -269,7 +283,6 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
     });
     const instance = {
       secrets: given,
-      names,
       hostAuthorities,
       limits,
       after,
@@ -303,7 +316,7 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
     if (isHttp && request.headers.upgrade !== undefined) throw refuse(host, port, "upgrade");
     if (isHttp && secrets !== undefined) {
       const { method = "", url: target = "", rawHeaders } = request;
-      const verdict = judgeHead({ tls: false, host, port, method, target, rawHeaders, names, secrets: [] });
+      const verdict = judgeHead({ tls: false, host, port, method, target, rawHeaders, names: secrets.names, secrets: [] });
       if (verdict.kind === "refuse") {
         for (const { secret, place } of verdict.misuse) tell(() => secrets.onMisuse?.({ secret, host, place }));
         throw new RequestError(`${verdict.text}\n`, verdict.status);

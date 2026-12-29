@@ -1010,6 +1010,34 @@ describe("a failure ends one connection and nothing else", () => {
     expect(instance.codes).toEqual(["ECONNRESET"]);
   });
 
+  it("keeps the names it started with, and calls an owner of a class as that object", async () => {
+    class Owner implements EgressSecrets {
+      readonly authority = ours;
+      readonly names = ["openai"];
+      readonly seen: string[] = [];
+      async current() {
+        return this.names.length === 0 ? [OPENAI] : [];
+      }
+      async value() {
+        return this.names.length === 0 ? VALUE : undefined;
+      }
+      onUse({ secret }: SecretUse) {
+        this.seen.push(`use ${secret}`);
+      }
+      onMisuse({ secret, place }: SecretMisuse) {
+        this.seen.push(`misuse ${secret} ${place}`);
+      }
+    }
+    const owner = new Owner();
+    const host = await httpsHost();
+    const instance = await start(host.port, {}, {}, (options) => startEgressProxyTrusting({ ...options, secrets: owner }, [theirs.certificate]));
+    owner.names.length = 0;
+    expect(status(await ask(instance, head(instance, "GET /")))).toBe(200);
+    expect(host.bytes()).toContain(VALUE);
+    expectOwn(await send(instance, head(instance, "GET /", `X-Other: ${PLACEHOLDER}\r\n`)), 403, /placeholder/);
+    await vi.waitFor(() => expect(owner.seen).toEqual(["use openai", "misuse openai header"]));
+  });
+
   it("a credentialsFor that rejects gives the CONNECT 502", async () => {
     const host = await httpsHost();
     const credentialsFor = vi.fn(ours.credentialsFor).mockRejectedValueOnce(new Error(VALUE));
