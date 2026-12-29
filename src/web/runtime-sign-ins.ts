@@ -30,19 +30,19 @@ export interface RuntimeSignInsDeps {
 }
 
 /** A sign-in that waits for its terminal or runs. */
-interface Place {
+interface HeldSignIn {
   readonly runtime: string;
   readonly folder: string | null;
 }
 
 interface Waiting {
-  readonly place: Place;
+  readonly held: HeldSignIn;
   readonly plan: SignInPlan;
   readonly cancel: () => void;
 }
 
 export class RuntimeSignIns {
-  private readonly places = new Set<Place>();
+  private readonly held = new Set<HeldSignIn>();
   private readonly waiting = new Map<string, Waiting>();
   private readonly screens = new Set<SignInScreen>();
   private setReady: () => void = () => {};
@@ -63,7 +63,7 @@ export class RuntimeSignIns {
   /** Throws when a sign-in of this runtime is open, its own and its sessions' counted together. */
   refuseOpen(runtime: string): void {
     if (this.closed) throw new Refusal("Klyro's web server is stopping");
-    if ([...this.places].some((place) => place.runtime === runtime)) throw new Refusal(`a sign-in of ${runtime} is already open`);
+    if ([...this.held].some((held) => held.runtime === runtime)) throw new Refusal(`a sign-in of ${runtime} is already open`);
   }
 
   /** What would run, from the saved config. Throws a `Refusal` when it could not work or its folder is in use. */
@@ -80,9 +80,9 @@ export class RuntimeSignIns {
     this.refuseOpen(runtime);
     this.refuseFolder(plan.folder);
     const run = randomBytes(32).toString("hex");
-    const place: Place = { runtime, folder: plan.folder };
-    this.places.add(place);
-    this.waiting.set(run, { place, plan, cancel: this.deps.tmux.after(SIGN_IN_WAIT_MS, () => this.drop(run)) });
+    const held: HeldSignIn = { runtime, folder: plan.folder };
+    this.held.add(held);
+    this.waiting.set(run, { held, plan, cancel: this.deps.tmux.after(SIGN_IN_WAIT_MS, () => this.drop(run)) });
     return run;
   }
 
@@ -92,13 +92,13 @@ export class RuntimeSignIns {
     if (waiting === undefined) return undefined;
     waiting.cancel();
     this.waiting.delete(run);
-    const { place, plan } = waiting;
+    const { held, plan } = waiting;
     return (size, page) => {
-      const screen = this.deps.tmux.open({ id: place.runtime, session: `sign-in-${run.slice(0, 16)}`, plan, size }, page);
+      const screen = this.deps.tmux.open({ id: held.runtime, session: `sign-in-${run.slice(0, 16)}`, plan, size }, page);
       this.screens.add(screen);
       void screen.done.then(() => {
         this.screens.delete(screen);
-        this.places.delete(place);
+        this.held.delete(held);
       });
       return screen;
     };
@@ -125,10 +125,10 @@ export class RuntimeSignIns {
     if (waiting === undefined) return;
     waiting.cancel();
     this.waiting.delete(run);
-    this.places.delete(waiting.place);
+    this.held.delete(waiting.held);
   }
 
   private refuseFolder(folder: string | null): void {
-    if (folder !== null && [...this.places].some((place) => place.folder === folder)) throw new Refusal("a sign-in to the same folder is already open");
+    if (folder !== null && [...this.held].some((held) => held.folder === folder)) throw new Refusal("a sign-in to the same folder is already open");
   }
 }

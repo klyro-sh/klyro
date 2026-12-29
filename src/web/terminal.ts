@@ -47,6 +47,9 @@ export interface TerminalAccess {
   readonly claim?: (token: string) => SessionClaim | undefined;
 }
 
+/** Who an upgrade came through. A runtime's sign-in opens only through `localhost`. */
+type Listener = "localhost" | "tailscale";
+
 /** What a terminal holds until it ends. */
 interface Place {
   /** Frees its place among MAX_TERMINALS; a second call does nothing. */
@@ -126,7 +129,7 @@ export class SessionTerminals {
       // A session's origin is always localhost, so on 127.0.0.1 no token matches one.
       claim: (token) => ({ token, origin: `http://${host}` }),
     };
-    return this.accept(req, socket, head, `http://${host}`, access, true);
+    return this.accept(req, socket, head, `http://${host}`, access, "localhost");
   }
 
   /** Fails closed: when nobody can say whether sign-in is on, the terminal needs it. */
@@ -150,21 +153,20 @@ export class SessionTerminals {
    * runtime's sign-in, which only the localhost page has.
    */
   attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, access: TerminalAccess): Promise<void> {
-    return this.accept(req, socket, head, base, access, false);
+    return this.accept(req, socket, head, base, access, "tailscale");
   }
 
-  private async accept(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gate, claim }: TerminalAccess, localhost: boolean): Promise<void> {
+  private async accept(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gate, claim }: TerminalAccess, listener: Listener): Promise<void> {
     surviveReset(socket);
     // Gone while its listener checked it: its "close" has passed, so a slot taken now would never be freed.
     if (socket.destroyed) return;
     const url = new URL(req.url ?? "/", base);
     const path = apiPath(url.pathname);
     const match = path === undefined ? undefined : matchRoute("GET", path);
-    const signIns = localhost && match?.route?.id === "getRuntimeSignInTerminal" ? this.deps.signIns : undefined;
+    const signIns = listener === "localhost" && match?.route?.id === "getRuntimeSignInTerminal" ? this.deps.signIns : undefined;
     if (match?.route === undefined || (match.route.id !== "getSessionTerminal" && signIns === undefined) || (req.headers.upgrade ?? "").toLowerCase() !== "websocket") {
       return refuseUpgrade(socket, 404, "not found");
     }
-    const name = match.params.name ?? "";
     if (this.open >= MAX_TERMINALS) return refuseUpgrade(socket, 503, "too many terminals are open");
     this.open++;
     let released = false;
@@ -182,6 +184,7 @@ export class SessionTerminals {
       // Without the run: the log never holds one.
       return this.take(req, socket, head, "a runtime's sign-in", (ws) => this.signIn(ws, () => signIns.take(match.params.run ?? ""), gate, place));
     }
+    const name = match.params.name ?? "";
     const record = await this.deps.registry.get(name).catch(() => undefined);
     if (socket.destroyed) return;
     this.take(req, socket, head, name, (ws) => {
