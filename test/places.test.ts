@@ -5,9 +5,8 @@ import { LOCAL_ONLY_PAGES } from "../src/web/shared-local-pages.js";
 import { FULL_PLACES, isLocalOnly, PLACES } from "../web/src/places.js";
 
 describe("the pages only the localhost page has", () => {
-  // The paths are written out, so a page leaves or joins the list only with a change here.
-  it("are the environments and the sign-in to a runtime", () => {
-    expect([...LOCAL_ONLY_PAGES].sort()).toEqual(["/environments", "/runtime-sign-in"]);
+  // test/page-policy.test.ts writes the paths out.
+  it("are pages the app has", () => {
     for (const path of LOCAL_ONLY_PAGES) expect(APP_ROUTES.has(path), path).toBe(true);
   });
 

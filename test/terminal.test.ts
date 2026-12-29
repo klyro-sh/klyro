@@ -552,13 +552,6 @@ describe("web terminal socket", () => {
     expect(page.status).toBe(200);
     // Only the pages with a terminal allow the inline styles xterm.js writes; other pages and the API stay strict.
     expect(page.headers.get("content-security-policy")).toBe(LOCAL_PAGE_CSP);
-    const signIn = await fetch(`${origin}/runtime-sign-in?runtime=x`);
-    expect([signIn.status, signIn.headers.get("content-security-policy")]).toEqual([200, LOCAL_PAGE_CSP]);
-    // With no runtime it shows the Inbox, at its own address and under the strict policy.
-    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=", "/runtime-sign-in?sessions=1"]) {
-      const inbox = await fetch(`${origin}${path}`, { redirect: "manual" });
-      expect([inbox.status, inbox.headers.get("location"), inbox.headers.get("content-security-policy")], path).toEqual([302, "/inbox", SECURITY_HEADERS["Content-Security-Policy"]]);
-    }
     for (const other of ["/inbox", "/board", "/system", "/settings"]) {
       const strict = await fetch(`${origin}${other}`);
       expect(strict.status).toBe(200);
@@ -567,6 +560,17 @@ describe("web terminal socket", () => {
     expect(SECURITY_HEADERS["Content-Security-Policy"]).not.toContain("unsafe-inline");
     expect(LOCAL_PAGE_CSP).toContain("script-src 'self';");
     expect(plain.headers.get("content-security-policy")).toBe(SECURITY_HEADERS["Content-Security-Policy"]);
+  });
+
+  it("serves /runtime-sign-in with the policy of a terminal, and sends it to the Inbox without a runtime", async () => {
+    const { origin } = await local();
+    const signIn = await fetch(`${origin}/runtime-sign-in?runtime=x`);
+    expect([signIn.status, signIn.headers.get("content-security-policy")]).toEqual([200, LOCAL_PAGE_CSP]);
+    // With no runtime it shows the Inbox, at its own address and under the strict policy.
+    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=", "/runtime-sign-in?sessions=1"]) {
+      const inbox = await fetch(`${origin}${path}`, { redirect: "manual" });
+      expect([inbox.status, inbox.headers.get("location"), inbox.headers.get("content-security-policy")], path).toEqual([302, "/inbox", SECURITY_HEADERS["Content-Security-Policy"]]);
+    }
   });
 });
 
