@@ -53,11 +53,8 @@ const REVIEW_COMMANDS = [`@${REVIEW_APP} review`, `@${REVIEW_APP} accept`];
 
 const CommitSha = z.string().regex(/^[0-9a-f]{40}$/);
 
-/** The part of GitHub's event payload that says what started the run. */
-const EventAction = z.object({ action: z.string() });
-
-/** The part of a `pull_request_target` payload that names the pull request and its head. */
-const PullTargetEvent = z.object({ pull_request: z.object({ number: z.number().int().positive(), head: z.object({ sha: CommitSha }) }) });
+/** The part of a `pull_request_target` payload that says what started the run, and names the pull request and its head. */
+const PullTargetEvent = z.object({ action: z.string(), pull_request: z.object({ number: z.number().int().positive(), head: z.object({ sha: CommitSha }) }) });
 
 const RepositoryName = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
 
@@ -140,6 +137,20 @@ function approvalStands(pull: ReviewedPull, head: string): boolean {
   );
 }
 
+/** What started a `pull_request_target` run, or why that or GitHub cannot be read, as fixed text. */
+async function readTrigger(env: (name: string) => string | undefined): Promise<{ action: string; number: number; head: string } | { problem: string }> {
+  let event: z.infer<typeof PullTargetEvent>;
+  try {
+    event = PullTargetEvent.parse(JSON.parse(await readFile(env("GITHUB_EVENT_PATH") ?? "", "utf8")));
+  } catch {
+    return { problem: "cannot read the event payload (GITHUB_EVENT_PATH)" };
+  }
+  const { number, head } = event.pull_request;
+  if (env("ZUKE_REVIEW_PR") !== String(number)) return { problem: "the event payload names another pull request than ZUKE_REVIEW_PR" };
+  if ((env("GITHUB_TOKEN") ?? "") === "") return { problem: "GITHUB_TOKEN is not set, so the pull request cannot be read from GitHub" };
+  return { action: event.action, number, head: head.sha };
+}
+
 /** One GraphQL read of the pull request, with the run's own token. Throws on anything but a 200 answer. */
 async function readPull(query: string, pull: number, env: (name: string) => string | undefined, request: typeof fetch): Promise<unknown> {
   const [owner, name] = RepositoryName.parse(env("GITHUB_REPOSITORY")).split("/");
@@ -195,18 +206,20 @@ export async function conflictsWithBase(
   request: typeof fetch,
   wait: (ms: number) => Promise<unknown> = (ms) => sleep(ms),
 ): Promise<boolean> {
-  if (env("GITHUB_EVENT_NAME") !== "pull_request_target" || (env("GITHUB_TOKEN") ?? "") === "") return false;
+  if (env("GITHUB_EVENT_NAME") !== "pull_request_target") return false;
+  const trigger = await readTrigger(env);
+  // needsReview, which runs first, has printed the problem.
+  if ("problem" in trigger) return false;
+  const { number, head } = trigger;
   try {
-    const { number, head } = PullTargetEvent.parse(JSON.parse(await readFile(env("GITHUB_EVENT_PATH") ?? "", "utf8"))).pull_request;
-    if (env("ZUKE_REVIEW_PR") !== String(number)) return false;
     let conflicts = 0;
     for (let read = 1; read <= MERGEABLE_READS; read++) {
       if (read > 1) await wait(MERGEABLE_WAIT_MS);
       const pull = MergeableState.parse(await readPull(MERGEABLE_QUERY, number, env, request)).data.repository.pullRequest;
-      if (pull.headRefOid !== head.sha || pull.mergeable === "MERGEABLE" || pull.reviews.nodes.length > 0) return false;
+      if (pull.headRefOid !== head || pull.mergeable === "MERGEABLE" || pull.reviews.nodes.length > 0) return false;
       conflicts = pull.mergeable === "CONFLICTING" ? conflicts + 1 : 0;
       if (conflicts === 2) {
-        console.log(`review: ${head.sha.slice(0, 7)} conflicts with its base branch, so GitHub has no merge of it to review and this run skips the review. The push that solves the conflict starts one.`);
+        console.log(`review: ${head.slice(0, 7)} conflicts with its base branch, so GitHub has no merge of it to review and this run skips the review. The push that solves the conflict starts one.`);
         return true;
       }
     }
@@ -228,26 +241,15 @@ export async function conflictsWithBase(
  */
 export async function needsReview(env: (name: string) => string | undefined, request: typeof fetch): Promise<boolean> {
   if (env("GITHUB_EVENT_NAME") !== "pull_request_target") return true;
-  let ready: z.infer<typeof PullTargetEvent>["pull_request"];
+  const trigger = await readTrigger(env);
+  if ("problem" in trigger) {
+    console.log(`review: ${trigger.problem}, so the review runs.`);
+    return true;
+  }
+  if (trigger.action !== "ready_for_review") return true;
+  const { number, head } = trigger;
   try {
-    const payload: unknown = JSON.parse(await readFile(env("GITHUB_EVENT_PATH") ?? "", "utf8"));
-    if (EventAction.parse(payload).action !== "ready_for_review") return true;
-    ready = PullTargetEvent.parse(payload).pull_request;
-  } catch {
-    console.log("review: cannot read the event payload (GITHUB_EVENT_PATH), so the review runs.");
-    return true;
-  }
-  if (env("ZUKE_REVIEW_PR") !== String(ready.number)) {
-    console.log("review: the event payload names another pull request than ZUKE_REVIEW_PR, so the review runs.");
-    return true;
-  }
-  if ((env("GITHUB_TOKEN") ?? "") === "") {
-    console.log("review: GITHUB_TOKEN is not set, so the pull request's reviews cannot be read and the review runs.");
-    return true;
-  }
-  const head = ready.head.sha;
-  try {
-    if (!approvalStands(ReviewState.parse(await readPull(REVIEW_STATE_QUERY, ready.number, env, request)).data.repository.pullRequest, head)) {
+    if (!approvalStands(ReviewState.parse(await readPull(REVIEW_STATE_QUERY, number, env, request)).data.repository.pullRequest, head)) {
       console.log(`review: ${REVIEW_APP} has no approval of ${head.slice(0, 7)} that still stands, so the review runs.`);
       return true;
     }
