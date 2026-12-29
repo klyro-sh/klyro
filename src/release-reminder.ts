@@ -3,17 +3,18 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { CHANGES_DIR, isEntryFile, parseChange, prNumber } from "./changelog.js";
-import type { Clock } from "./clock.js";
-import { repoAccess } from "./codehost/access.js";
+import { type Clock, DAY } from "./clock.js";
+import { repoAccessForRepo } from "./codehost/registry.js";
 import type { KlyroConfig } from "./config.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
-import { REPO_NAME } from "./patterns.js";
+import { COMMIT_ID, REPO_NAME } from "./patterns.js";
 import { Refusal } from "./refusal.js";
 import { fetchReleaseTags, isHigherRelease, lastRelease, type LastRelease, trackedRemote } from "./release.js";
 import { commandsFor, NO_UPSTREAM, quoted, type ReleaseDeps, Unavailable } from "./release-git.js";
 import { isClone } from "./update-survey.js";
 import { type IsAlive, updateRunning } from "./updates.js";
+import { NOT_NOW_DAYS } from "./web/shared-actions.js";
 
 /**
  * Reminds the owner that a release is due (SPEC.md "The release reminder"): the
@@ -23,9 +24,6 @@ import { type IsAlive, updateRunning } from "./updates.js";
  * request number or the commit's id goes on to the record and the Inbox.
  */
 
-const DAY_MS = 24 * 60 * 60_000;
-/** How long "Not now" hides the item. */
-export const NOT_NOW_DAYS = 7;
 /** The most security fixes the item names. */
 const NAMED_FIXES = 5;
 /** An entry is a line or two: a larger file is not read as one. */
@@ -36,7 +34,7 @@ const MAX_LOOKS = 5;
 const LOCK = { waitMs: 10_000, retryMs: 50 } as const;
 
 const time = z.iso.datetime();
-const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const sha = z.string().regex(COMMIT_ID);
 const count = z.number().int().min(0);
 
 const recordSchema = z.strictObject({
@@ -91,7 +89,7 @@ async function changeRecord(stateDir: string, clock: Clock, change: (record: Rem
 const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 function hides(notNow: NotNow | undefined, now: number): boolean {
-  return notNow !== undefined && notNow.ended !== true && now < Date.parse(notNow.at) + NOT_NOW_DAYS * DAY_MS;
+  return notNow !== undefined && notNow.ended !== true && now < Date.parse(notNow.at) + NOT_NOW_DAYS * DAY;
 }
 
 // ---- The daily check ----
@@ -99,6 +97,8 @@ function hides(notNow: NotNow | undefined, now: number): boolean {
 export interface ReminderDeps extends ReleaseDeps {
   readonly clock: Clock;
   readonly settings: ReminderSettings;
+  /** Which code host holds the repository, for the check of the remote's URL. */
+  readonly providers: KlyroConfig["providers"];
   readonly alive?: IsAlive;
 }
 
@@ -151,12 +151,12 @@ function ownRecord(record: ReminderRecord | undefined, repo: string): ReminderRe
 }
 
 /** Throws unless the remote the checked-out branch tracks is `repo`, so that nothing is fetched from another one. */
-async function requireRemote(deps: ReleaseDeps, repo: string): Promise<void> {
+async function requireRemote(deps: ReminderDeps, repo: string): Promise<void> {
   const commands = commandsFor(deps);
   const tracked = await trackedRemote(commands);
   if (tracked === undefined) throw new Unavailable(NO_UPSTREAM, "no-upstream");
   const url = (await commands.read(["remote", "get-url", "--", tracked.remote])).split("\n")[0] ?? "";
-  const found = repoAccess.github.originRepo(url);
+  const found = repoAccessForRepo(deps.providers, repo).originRepo(url);
   if (found === undefined || !sameRepo(`${found.owner}/${found.repo}`, repo)) {
     throw new Unavailable(`the checked-out branch tracks the remote ${quoted(tracked.remote)}, which is not ${repo} (releaseReminder.repo)`);
   }
@@ -290,7 +290,7 @@ function judged({ own, repo, last, sinceRelease, after, now, afterDays }: Judgem
 function whyDue({ release }: LastRelease, changes: Changes | undefined, now: number, afterDays: number): NonNullable<ReminderRecord["due"]>["why"] | undefined {
   if (release === undefined || changes === undefined) return "no-release";
   if (changes.fixes.length > 0) return "security";
-  return changes.count > 0 && now - release.taggedAt >= afterDays * DAY_MS ? "days" : undefined;
+  return changes.count > 0 && now - release.taggedAt >= afterDays * DAY ? "days" : undefined;
 }
 
 const LINES = { "no-release": "no valid release was found", security: "a security fix is in no release", days: "the last release is old enough" } as const;
@@ -334,7 +334,7 @@ function itemText({ release }: ReminderRecord, due: NonNullable<ReminderRecord["
     if (due.fixes.length > 0) sentences.push(`Merged since your last "Not now", with a security fix: ${named(due.fixes)}.`);
   } else {
     if (due.fixes.length > 0) sentences.push(`A security fix is in no release yet: ${named(due.fixes)}.`);
-    else sentences.push(`The last release is ${plural(Math.max(0, Math.floor((now - Date.parse(release.at)) / DAY_MS)), "day")} old.`);
+    else sentences.push(`The last release is ${plural(Math.max(0, Math.floor((now - Date.parse(release.at)) / DAY)), "day")} old.`);
     if (due.changes !== undefined) sentences.push(`${plural(due.changes, "change")} ${due.changes === 1 ? "waits" : "wait"} for a release.`);
   }
   sentences.push("The steps are in docs/releasing.md.");
@@ -360,5 +360,5 @@ export async function releaseNotNow({ stateDir, clock, settings }: ReminderReadD
     if (record.commit !== commit) throw new Refusal("the reminder changed since the page showed it; look at it again");
     return { ...record, notNow: { commit, at: new Date(now).toISOString() } };
   });
-  return { until: new Date(now + NOT_NOW_DAYS * DAY_MS).toISOString() };
+  return { until: new Date(now + NOT_NOW_DAYS * DAY).toISOString() };
 }

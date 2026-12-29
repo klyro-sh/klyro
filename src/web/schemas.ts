@@ -2,6 +2,7 @@ import { z } from "zod";
 import { GATE_NAMES } from "../config.js";
 import { FIRST_COUNTER } from "../crypto/device-signature.js";
 import { deviceForm } from "../decisions/device-answers.js";
+import { COMMIT_ID } from "../patterns.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import { CLIENT_SCOPES } from "../identity/oauth.js";
 import {
@@ -488,7 +489,7 @@ export const emptyBody = z.strictObject({}).meta({ id: "Empty" });
 /** Starting an update; over Tailscale it carries an assertion signing `{ "kind": "update" }`. */
 export const updateRunBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "UpdateRunRequest" });
 /** "Not now" on the release reminder: the commit the page showed it for. */
-export const releaseNotNowBody = z.strictObject({ commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "must be a full commit id") }).meta({ id: "ReleaseNotNowRequest" });
+export const releaseNotNowBody = z.strictObject({ commit: z.string().regex(COMMIT_ID, "must be a full commit id") }).meta({ id: "ReleaseNotNowRequest" });
 export const releaseNotNowSchema = z.strictObject({ until: iso.describe("When the item shows again, unless a security fix brings it back earlier") }).meta({ id: "ReleaseNotNowResult" });
 /** A role's prompt additions to sign ("" clears them). */
 const promptFields = { role: z.string().max(80), text: z.string().max(16_000) };

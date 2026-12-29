@@ -2,6 +2,8 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { DAY } from "../src/clock.js";
+import { configSchema } from "../src/config.js";
 import { type ContextDeps, createWebViews } from "../src/context.js";
 import type { Inbox } from "../src/decisions/inbox.js";
 import { DecisionStore } from "../src/decisions/store.js";
@@ -15,7 +17,7 @@ import { git, type Key, type ReleaseWorld, releaseWorld } from "./release-world.
 
 const REPO = "klyro-sh/klyro";
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const { providers } = configSchema.parse({});
 
 let world: ReleaseWorld;
 beforeAll(async () => {
@@ -66,7 +68,7 @@ async function rig(options: { readonly url?: string } = {}) {
     clock.time = Number(await git(remote, "for-each-ref", "--format=%(taggerdate:unix)", `refs/tags/v${version}`)) * 1000;
     return commit;
   };
-  const step = () => checkReleaseReminder({ root, run, stateDir, env: QUIET_GIT_ENV, clock, settings, alive: () => true });
+  const step = () => checkReleaseReminder({ root, run, stateDir, env: QUIET_GIT_ENV, clock, settings, providers, alive: () => true });
   const item = () => dueRelease({ stateDir, clock, settings });
   const text = async () => (await item())?.text;
   const file = () => readFile(releaseReminderFile(stateDir), "utf8").catch(() => undefined);
@@ -418,9 +420,12 @@ describe("a check that cannot be made", () => {
   it("fetches nothing in a folder inside another repository, or from a remote that is another one", async () => {
     const r = await rig({ url: "https://user:fake-test-token@github.com/o/other.git" });
     await expect(r.step()).rejects.toThrow(/^release reminder: the checked-out branch tracks the remote origin, which is not klyro-sh\/klyro/);
+    const elsewhere = { ...providers, repoCodeHosts: { [REPO]: "other" as typeof providers.codeHost } };
+    const other = checkReleaseReminder({ root: r.root, run: r.run, stateDir: r.stateDir, env: QUIET_GIT_ENV, clock: r.clock, settings: r.settings, providers: elsewhere });
+    await expect(other).rejects.toThrow("the settings name a code host Klyro does not have");
     const inside = join(r.root, "inside");
     await mkdir(inside);
-    const step = checkReleaseReminder({ root: inside, run: r.run, stateDir: r.stateDir, env: QUIET_GIT_ENV, clock: r.clock, settings: r.settings });
+    const step = checkReleaseReminder({ root: inside, run: r.run, stateDir: r.stateDir, env: QUIET_GIT_ENV, clock: r.clock, settings: r.settings, providers });
     await expect(step).rejects.toThrow("is not a git clone of its own");
     expect(r.calls.filter((call) => call.includes("fetch"))).toEqual([]);
     expect(await r.file()).toBeUndefined();

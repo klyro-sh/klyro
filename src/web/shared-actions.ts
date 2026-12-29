@@ -4,6 +4,9 @@
  * as it is.
  */
 
+/** How many days "Not now" hides the reminder that a release is due. */
+export const NOT_NOW_DAYS = 7;
+
 /** What a Needs-you item or health check offers as a button. */
 export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice", "release-not-now"] as const;
 export type NeedActionId = (typeof NEED_ACTIONS)[number];
@@ -50,7 +53,7 @@ export type ActionRequest =
   | { readonly kind: "ticket-priority"; readonly issue: string; readonly on: boolean }
   /** The owner says that a new device or client is theirs. No command does it. */
   | { readonly kind: "settle-notice"; readonly notice: string }
-  /** Hides the release reminder for 7 days. No command does it. */
+  /** Hides the release reminder for `NOT_NOW_DAYS`. No command does it. */
   | { readonly kind: "release-not-now"; readonly commit: string }
   | { readonly kind: "decision-withdraw"; readonly id: string; readonly reason: string }
   | { readonly kind: "runner"; readonly peek: boolean }

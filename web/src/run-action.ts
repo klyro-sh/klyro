@@ -1,4 +1,4 @@
-import type { ActionRequest, ActionResult, AwayResult } from "../../src/web/shared-actions";
+import { type ActionRequest, type ActionResult, type AwayResult, NOT_NOW_DAYS } from "../../src/web/shared-actions";
 import { api, ApiError } from "./api";
 import { signWithPasskey } from "./passkey";
 import { type SignRequest, signChange } from "./signed-config";
@@ -71,7 +71,7 @@ export async function runAction(request: ActionRequest, remote = false, passkey 
     }
     case "release-not-now":
       await api("/api/updates/release-not-now", { commit: request.commit });
-      return { text: "Hidden for 7 days, or until a security fix is merged." };
+      return { text: `Hidden for ${NOT_NOW_DAYS} days, or until a security fix is merged.` };
     case "ticket-priority": {
       // Over Tailscale, as away mode: signed by a remote passkey over exactly this ticket and value.
       const change = { issue: request.issue, on: request.on };

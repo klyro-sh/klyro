@@ -70,6 +70,7 @@ async function releaseReminder(deps: ContextDeps): Promise<string> {
     timeoutMs: FETCH_TIMEOUT_MS,
     clock: deps.clock ?? systemClock,
     settings: config.releaseReminder,
+    providers: config.providers,
   });
 }
 
