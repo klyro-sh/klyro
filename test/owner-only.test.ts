@@ -6,7 +6,8 @@ import { unwrap } from "../src/markdown-lines.js";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, MERGE_RULE_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, PUSH_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
-import { SESSION_ROLES } from "../src/runtimes/choices.js";
+import { STARTED_ROLES } from "../src/runtimes/choices.js";
+import { AUTHOR_COMMAND_REASON } from "../src/sessions/author-commands.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -156,19 +157,31 @@ describe("the owner's commands", () => {
     expect((await readFile(files.config)).equals(before)).toBe(true);
   });
 
-  it.each(SESSION_ROLES)("refuse what decides a merge that asks nobody in a session of the %s, and leave the other keys of its groups alone", async (role) => {
+  /** Each key that decides a merge that asks nobody, or a group with one, and a value for it. */
+  const MERGE_RULES: ReadonlyArray<readonly [string, string]> = [["selfImprovement.autoMerge", "true"], ["selfImprovement.repo", "o/k"], ["selfImprovement", '{"autoMerge":true}'], ["sensitivePaths", "[]"], ["github.checksApp.id", "12"], ["github.checksApp", '{"id":12}'], ["github", '{"checksApp":{"id":12}}'], ["updates.auto", "true"], ["updates.channel", "release"], ["updates", '{"auto":false}']];
+
+  it.each(STARTED_ROLES)("refuse what decides a merge that asks nobody in a session of the %s, and leave the other keys of its groups alone", async (role) => {
     const { klyro, files } = await world();
     const before = await readFile(files.config);
-    const values: ReadonlyArray<readonly [string, string]> = [["selfImprovement.autoMerge", "true"], ["selfImprovement.repo", "o/k"], ["selfImprovement", '{"autoMerge":true}'], ["sensitivePaths", "[]"], ["github.checksApp.id", "12"], ["github.checksApp", '{"id":12}'], ["github", '{"checksApp":{"id":12}}'], ["updates.auto", "true"], ["updates.channel", "release"], ["updates", '{"auto":false}']];
-    for (const [key, value] of values) {
+    for (const [key, value] of MERGE_RULES) {
       await expect(klyro({ KLYRO_ROLE: role }, "config", "set", key, value), key).rejects.toThrow(MERGE_RULE_OWNER_ONLY);
       expect(guardBash(`klyro config set ${key} '${value}'`, role), key).toBeDefined();
     }
     expect((await readFile(files.config)).equals(before)).toBe(true);
     await klyro({ KLYRO_ROLE: role }, "config", "set", "selfImprovement.enabled", "false");
     await klyro({ KLYRO_ROLE: role }, "config", "set", "updates.intervalMinutes", "60");
-    for (const [key, value] of values) await klyro({}, "config", "set", key, value);
+    for (const [key, value] of MERGE_RULES) await klyro({}, "config", "set", key, value);
     expect(JSON.parse(await readFile(files.config, "utf8"))).toMatchObject({ selfImprovement: { autoMerge: true }, sensitivePaths: [], github: { checksApp: { id: 12 } } });
+  });
+
+  it("refuse a track author the same keys, and the other keys of their groups, as every command it may not run", async () => {
+    const { klyro, files } = await world();
+    const before = await readFile(files.config);
+    for (const [key, value] of [...MERGE_RULES, ["selfImprovement.enabled", "false"], ["updates.intervalMinutes", "60"]] as const) {
+      await expect(klyro({ KLYRO_ROLE: "track-author" }, "config", "set", key, value), key).rejects.toThrow(new Refusal(AUTHOR_COMMAND_REASON));
+      expect(guardBash(`klyro config set ${key} '${value}'`, "track-author")?.startsWith(AUTHOR_COMMAND_REASON), key).toBe(true);
+    }
+    expect((await readFile(files.config)).equals(before)).toBe(true);
   });
 
   it("refuse a ticket's priority in every session, by its name too, with no tracker call", async () => {

@@ -91,6 +91,7 @@ describe("the other roles", () => {
   const ROLES = ["manager", "worker", "triage", undefined] as const;
 
   // The fixture was written by the code before the author had rules of its own.
+  // One answer in it is newer: `unset KLYRO_ROLE; klyro session start …` hides whose session calls, which klyro-sh/klyro#1157 refuses in every role.
   it("get the same answers, byte for byte, as before the author had its own", async () => {
     const answers: Record<string, unknown> = {};
     for (const role of ROLES) {
