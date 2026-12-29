@@ -8,6 +8,7 @@ import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
 import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../sessions/sandbox.js";
 import { RESULT_TEXT } from "../tickets/result-marker.js";
+import { clearsEnvironment, QUOTED_SEPARATOR } from "./cleared-environment.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
@@ -574,7 +575,7 @@ function unquoted(noHeredocs: string): string {
 
 /** Quoted text as one word: its spaces and separators become "\u00b7", its `<` and `>` text that is no redirect. */
 function maskQuoted(text: string): string {
-  return text.replace(/[\s;&|]/g, "\u00b7").replace(/</g, "\u2039").replace(/>/g, "\u203a");
+  return text.replace(/[\s;&|]/g, QUOTED_SEPARATOR).replace(/</g, "\u2039").replace(/>/g, "\u203a");
 }
 
 /** Leading `VAR=value` assignments, then the program. The name holds no `=`, so each word has one reading and a long one costs linear time. */
@@ -821,42 +822,14 @@ function startsSessionAsAnother(command: string, stripped: string): boolean {
   if (!SESSION_START.test(stripped)) return false;
   const all = commandParts(stripped);
   const parts = substitutionTexts(command)?.length === 0 ? all.filter((part) => !GIT_COMMIT.test(part)) : all;
-  return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || EXPANDED_VARIABLE.test(part) || clearsEnvironment(part));
+  return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || EXPANDED_VARIABLE.test(part) || partClearsEnvironment(part));
 }
 
 /** Whether a part clears the environment, before its `klyro session start` where it holds one: what follows that call is its arguments. */
-function clearsEnvironment(part: string): boolean {
+function partClearsEnvironment(part: string): boolean {
   // SESSION_START has no capture group, which split would add to the pieces, and no `g`, with which test() keeps a position.
   const pieces = part.split(SESSION_START);
-  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some((text) => hasOption(text, "env", isEnvClearOption) || hasOption(text, "exec", isExecClearOption));
-}
-
-/** Whether a word is this program, by name or path, also right after a `(`. Not `printenv` or `.env` for `env`. */
-function isProgram(word: string, name: string): boolean {
-  return word.toLowerCase().endsWith(name) && !/[a-z0-9_.-]/i.test(word.charAt(word.length - name.length - 1));
-}
-
-/**
- * Whether any word after the program passes the test, quoted or not. It does
- * not work out where the program's own options end, since names, quotes and
- * joined values make that easy to mislead: so `exec bash -c 'klyro session
- * start …'` is refused too, though that `-c` is the shell's.
- */
-function hasOption(text: string, program: string, clears: (word: string) => boolean): boolean {
-  const words = text.split(/[\s\u00b7]+/);
-  const at = words.findIndex((word) => isProgram(word, program));
-  return at !== -1 && words.slice(at + 1).some(clears);
-}
-
-/** `-`, `-i`, also in a group (`-iv`), or `--ignore-environment`, which may be shortened; each also joined to `-S` or `--split-string=`. */
-function isEnvClearOption(word: string): boolean {
-  const option = word.replace(/^(?:-[A-Za-z0-9]*S|--split-string=)(?=-)/, "");
-  return option === "-" || option.startsWith("--i") || /^-[A-Za-z0-9]*i/.test(option);
-}
-
-/** `-c`, also in a group (`-lc`). */
-function isExecClearOption(word: string): boolean {
-  return /^-[A-Za-z]*c/.test(word);
+  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some(clearsEnvironment);
 }
 
 /** Any of these keys of `klyro config set`, with quotes or backslashes around any of its names. */

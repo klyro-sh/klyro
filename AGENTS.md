@@ -307,6 +307,7 @@ flowchart LR
   - `sandbox-seatbelt.ts`: Seatbelt's arguments.
   - `sandbox-server.ts`: runs inside the sandbox, alone in Node, starts the server, waits until it is ready and runs the program beside it.
 - `src/plugin/`: The code behind the plugin's hooks: the guard and activity records.
+  - `cleared-environment.ts`: whether a command clears the environment, for the guard.
   - `guard-hook.ts`: the guard, with `hooks.ts`.
   - `heredocs.ts`: finds the heredoc bodies the shell reads, for the guard.
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
