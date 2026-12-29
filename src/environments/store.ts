@@ -314,7 +314,7 @@ export class EnvironmentStore {
       if (kind === "repo") return { ...file, repos: without(file.repos, target) };
       if (Object.keys(file.repos).length > 0) {
         throw new Refusal(
-          `a repo has an environment, which workers on ${describeTarget(binding)} could then get, so this needs your passkey; the page of klyro-sh/klyro#950 will ask for it. To give the track none, run \`klyro env bind ${target} --none\``,
+          `a repo has an environment, which workers on ${describeTarget(binding)} could then get, so this needs your passkey: remove it under Environments on the localhost page. To give the track none instead, run \`klyro env bind ${target} --none\``,
         );
       }
       return { ...file, tracks: without(file.tracks, target) };
