@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { CHANGES_DIR, isEntryFile, parseChange, prNumber } from "./changelog.js";
+import { CHANGES_DIR, isEntryFile, prNumber, readEntry } from "./changelog.js";
 import { type Clock, DAY } from "./clock.js";
 import { repoAccessForRepo } from "./codehost/registry.js";
 import type { KlyroConfig } from "./config.js";
@@ -241,9 +241,10 @@ async function markedBlobs(deps: ReleaseDeps, blobs: readonly string[]): Promise
   return marked;
 }
 
+/** Whether an entry's header holds the marker; its text does not count, and a header that cannot be read holds none. */
 function isMarked(source: string): boolean {
   try {
-    return parseChange(source).security === true;
+    return readEntry(source).security === true;
   } catch {
     return false;
   }

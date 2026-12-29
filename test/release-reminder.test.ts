@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MAX_CHANGE_TEXT, parseChange } from "../src/changelog.js";
 import { buildProgram } from "../src/cli.js";
 import { DAY } from "../src/clock.js";
 import { configSchema } from "../src/config.js";
@@ -153,6 +154,16 @@ describe("a security fix", () => {
     await r.land("fix: a hole (#21)", { "changes/hole.md": entry(true) });
     expect(await r.step()).toBe("release reminder: a release is due, since a security fix is in no release; see the Inbox");
     expect(await r.text()).toContain("pull request #21.");
+  });
+
+  it("counts a marked entry whose text is longer than the changelog target takes", async () => {
+    const r = await rig();
+    await r.release("1.0.0");
+    const long = entry(true, "x".repeat(MAX_CHANGE_TEXT + 1));
+    expect(() => parseChange(long)).toThrow("keep the entry under");
+    await r.land("fix: long (#22)", { "changes/long.md": long });
+    await r.step();
+    expect(await r.text()).toContain("#22");
   });
 
   it("names a direct push by its short commit id, five of seven, and one removed or renamed again", async () => {
