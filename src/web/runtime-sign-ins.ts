@@ -58,6 +58,7 @@ export class RuntimeSignIns {
   /**
    * Ends what an earlier server left. Called once the port is bound, so a second server on the same port ends nobody's
    * sign-in. One on another port does end those of the first: every server of this user shares the one tmux server.
+   * The error their page gets names that as a possible cause.
    */
   begin(): void {
     this.clearing ??= this.deps.tmux.clear().then(this.setReady);

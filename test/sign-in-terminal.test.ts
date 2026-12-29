@@ -154,6 +154,18 @@ describe("the end of the program", () => {
     expect(told.slice(1)).toEqual(["bye", { ended: 0 }]);
   });
 
+  it.each(["client", "poll"] as const)("tells the page that another Klyro server may have ended it, when the whole tmux server went (%s)", async (heard) => {
+    const { tmux, timers, open } = rig();
+    const { told } = open();
+    await settle();
+    // As the `kill-server` of another `klyro inbox serve` leaves it.
+    tmux.sessions.clear();
+    if (heard === "client") tmux.clients[0]?.exit();
+    else await timers.fire(SIGN_IN_POLL_MS);
+    await settle();
+    expect(told.slice(1)).toEqual([{ error: expect.stringContaining("another Klyro server started") }]);
+  });
+
   it("does not wait for ever for a tmux that no longer answers", async () => {
     const { tmux, timers, open } = rig();
     const { told } = open();

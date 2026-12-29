@@ -23,13 +23,17 @@ export const SIGN_IN_LIMIT_MS = 10 * 60_000;
 export const LAST_OUTPUT_MS = 5_000;
 const TMUX_TIMEOUT_MS = 5_000;
 
-/** What the page is told; nothing tmux or the program says is ever a part of it. */
+/**
+ * What the page is told; nothing tmux or the program says is ever a part of it.
+ * `gone` and `question` are also what it hears when a Klyro server on another
+ * port started, since that ends the tmux server both use.
+ */
 export const SIGN_IN_ERRORS = {
   folder: "Klyro could not make the folder for this sign-in",
   start: "Klyro could not start the sign-in in tmux",
   attach: "Klyro could not open the terminal of the sign-in",
-  gone: "the terminal of the sign-in closed before the program ended",
-  question: "Klyro could not tell whether the sign-in still runs, so it was ended",
+  gone: "the terminal of the sign-in closed before the program ended, perhaps because another Klyro server started; start the sign-in again",
+  question: "Klyro could not tell whether the sign-in still runs, perhaps because another Klyro server started, so it was ended; start it again",
   behind: "the page does not keep up with the output of the sign-in, so it was ended",
   limit: "the sign-in was ended after 10 minutes",
 } as const;
