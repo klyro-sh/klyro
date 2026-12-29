@@ -13,11 +13,12 @@ import { DEFAULT_SCREEN_READER } from "../default-screen.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, ProbeRun, RuntimeProbe } from "../types.js";
 import { versionBelow } from "../verdict.js";
 import { OPENCODE_CREDENTIAL_PATHS } from "./credentials.js";
+import { OPENCODE_SOURCE_VERSION } from "./preview.js";
 import { openCodeManagedPaths, refuseManaged, runOpenCode } from "./run.js";
 import { OPENCODE_CAPABILITIES, OPENCODE_CATALOG, type OpenCodeProvider, type OpenCodeSettings } from "./settings.js";
 
 /** The release whose source the run is written from, and the first one that may work otherwise. */
-const MIN_VERSION = "2.6.7";
+const MIN_VERSION = OPENCODE_SOURCE_VERSION;
 const NEXT_MAJOR = 3;
 const REQUIREMENT = `${MIN_VERSION} or newer, below ${NEXT_MAJOR}.0.0`;
 const VERSION_TIMEOUT_MS = 15_000;
