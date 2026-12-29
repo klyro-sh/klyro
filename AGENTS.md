@@ -116,7 +116,7 @@ flowchart LR
   - `rules/KLYRO-RULES.md`: the rules.
   - `rules/claude-code.md`: Claude Code's appendix to the rules; each runtime has one.
   - `rules/codex.md`: the appendix for workers on Codex.
-  - `skills/`: the skills (`manager`, `worker`, `brief`, `decision-brief`, `gripe`, `triage`, `klyro`).
+  - `skills/`: the skills (`manager`, `worker`, `brief`, `decision-brief`, `gripe`, `triage`, `track-author`, `klyro`).
 - `src/activity-log.ts`: The activity log, `activity-log.jsonl`: who made each change in the web app or with a command in a terminal (client, device, signed or not).
   It has two writers: `dispatch` in `src/web/server.ts`, where `src/web/activity.ts` says which `POST` routes it records and what each line names, and `src/terminal-activity.ts`.
   Its one reader is the System page's Activity tab, through `src/web/activity-view.ts`; the words for its clients and actions are in `src/web/shared-activity.ts`, where a new recorded route needs a phrase.

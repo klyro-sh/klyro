@@ -2884,7 +2884,7 @@ describe("plugin files", () => {
 
   it("gives every skill a description, and ships an executable klyro shim", async () => {
     const skills = await readdir(join(root, "skills"));
-    expect(skills.sort()).toEqual(["brief", "decision-brief", "gripe", "klyro", "manager", "triage", "worker"]);
+    expect(skills.sort()).toEqual(["brief", "decision-brief", "gripe", "klyro", "manager", "track-author", "triage", "worker"]);
     for (const skill of skills) {
       const text = await readFile(join(root, "skills", skill, "SKILL.md"), "utf8");
       expect(text).toMatch(new RegExp(`^---\\nname: ${skill}\\ndescription: .+\\n`));
