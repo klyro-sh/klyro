@@ -17,7 +17,7 @@
  */
 
 /** The files that hold one sentence per line, relative to the repo's root. */
-export const SENTENCE_PER_LINE: readonly string[] = ["AGENTS.md"];
+export const SENTENCE_PER_LINE: readonly string[] = ["AGENTS.md", "SPEC.md"];
 
 /** Consecutive lines of one paragraph, or of the text of one list item. */
 interface Paragraph {
