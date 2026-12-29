@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, rolesSource, runtimeSignIns, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -276,7 +276,8 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const signIn = signInConfig(deps);
       // One for both pages and for streams and terminals alike, so one timer looks after all that is open.
       const open = openSessions(deps, { signInConfig: signIn, log: print });
-      const terminal = sessionTerminals(deps, { signInOn: () => signIn.signInOn(), openSessions: open, log: print });
+      const signIns = runtimeSignIns(deps, { log: print });
+      const terminal = sessionTerminals(deps, { signInOn: () => signIn.signInOn(), openSessions: open, signIns, log: print });
       const away = awayControl(deps);
       const priority = ticketPriority(deps, views);
       const admin = createAdminService(deps, views, passkeys, print);
@@ -289,7 +290,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
       // One for both listeners.
       const activity = activityLog(deps);
-      const running = await startInboxServer({ activity, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      const running = await startInboxServer({ activity, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
