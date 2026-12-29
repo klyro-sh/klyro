@@ -16,8 +16,8 @@ import { type EgressSecrets, endTls } from "./tls-end.js";
  * nothing else. proxy-chain speaks HTTP; which request goes on, and to which
  * address, is decided here, before anything dials. `klyro egress serve` runs
  * one instance per session (serve.ts). With secrets, the connections of a
- * secret's host go to tls-end.ts in place of a tunnel; nothing gives an
- * instance secrets yet.
+ * secret's host go to tls-end.ts in place of a tunnel; serve.ts gives an
+ * instance those of its session's file.
  */
 
 /** The user of the proxy's Basic credentials; the password is the token. */
@@ -84,7 +84,7 @@ export interface EgressProxyOptions {
 
 export interface EgressProxy {
   readonly port: number;
-  /** Stops listening and closes every connection, both sides of each tunnel included. */
+  /** Stops listening and closes every connection, both sides of each tunnel included. Every use of a secret was told once it settles. */
   close(): Promise<void>;
 }
 
@@ -334,8 +334,12 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
   // An accept that fails, such as for want of file descriptors, is emitted here and would end the process.
   http.on("error", report);
 
+  /** Every client whose connection has not ended yet. */
+  const clients = new Set<Socket>();
   const firstRequest = new WeakMap<Socket, () => void>();
   http.on("connection", (client: Socket) => {
+    clients.add(client);
+    client.once("close", () => clients.delete(client));
     const cancel = after(limits.firstRequestMs, () => client.destroy());
     firstRequest.set(client, cancel);
     client.once("close", cancel);
@@ -363,7 +367,12 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
       (closed ??= (async () => {
         closing.abort();
         for (const target of targets) target.destroy();
+        // The server's own close can settle before its clients' do, and a request under way tells the secrets it used only then.
+        const left = [...clients].map((client) => new Promise((ended) => client.once("close", ended)));
         await proxy.close(true);
+        // A destroyed socket always closes, so the wait below ends.
+        for (const client of clients) client.destroy();
+        await Promise.all(left);
       })()),
   };
 }

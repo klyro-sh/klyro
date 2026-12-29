@@ -1,5 +1,6 @@
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ASK_FIRST_GATES,
@@ -14,6 +15,7 @@ import {
   readUpdateChannel,
   saveConfig,
   setConfigValue,
+  triageMergeRulesReader,
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configFields } from "../src/web/admin.js";
@@ -86,6 +88,12 @@ describe("config", () => {
     await expect(loadConfig(paths.configFile)).rejects.toThrow(/config\.json: not valid JSON/);
     await writeFile(paths.configFile, "[1]");
     await expect(loadConfig(paths.configFile)).rejects.toThrow(/must hold a JSON object/);
+  });
+
+  it("keeps the release reminder off by default, and takes only an owner/repo and 1 to 365 days", () => {
+    expect(parseConfig({}).releaseReminder).toEqual({ repo: null, afterDays: 14 });
+    for (const good of [{ repo: "o/r" }, { repo: null }, { afterDays: 1 }, { afterDays: 365 }]) expect(parseConfig({ releaseReminder: good }).releaseReminder, JSON.stringify(good)).toMatchObject(good);
+    for (const bad of [{ repo: "klyro" }, { repo: "" }, { repo: "o/r/x" }, { repo: "https://github.com/o/r" }, { afterDays: 0 }, { afterDays: 366 }, { afterDays: 1.5 }, { days: 3 }]) expect(() => parseConfig({ releaseReminder: bad }), JSON.stringify(bad)).toThrow(ConfigError);
   });
 
   it("takes a positive whole App id or null for github.checksApp.id, and defaults it to null", () => {
@@ -419,6 +427,15 @@ describe("config", () => {
     for (const value of ["9", "1441", "12.5"]) {
       await expect(program.parseAsync(["node", "klyro", "config", "set", "updates.intervalMinutes", value]), value).rejects.toThrow();
     }
+    for (const [key, value] of [["releaseReminder.afterDays", "0"], ["releaseReminder.afterDays", "366"], ["releaseReminder.repo", "klyro"]] as const) {
+      await expect(program.parseAsync(["node", "klyro", "config", "set", key, value]), `${key} ${value}`).rejects.toThrow();
+    }
+    await program.parseAsync(["node", "klyro", "config", "set", "releaseReminder.repo", "o/r"]);
+    await program.parseAsync(["node", "klyro", "config", "set", "releaseReminder.afterDays", "3"]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ releaseReminder: { repo: "o/r", afterDays: 3 } });
+    await program.parseAsync(["node", "klyro", "config", "set", "releaseReminder.repo", "null"]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ releaseReminder: { repo: null, afterDays: 3 } });
+    await writeFile(paths.configFile, "{}");
     await program.parseAsync(["node", "klyro", "config", "set", "updates.intervalMinutes", "10"]);
     await program.parseAsync(["node", "klyro", "config", "set", "updates.auto", "true"]);
     expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ updates: { intervalMinutes: 10, auto: true } });
@@ -679,6 +696,29 @@ function configError(fn: () => unknown): ConfigError {
   }
   throw new Error("expected a ConfigError, but nothing was thrown");
 }
+
+describe("what decides whether a triage pull request merges without asking", () => {
+  it.each([
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}', true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}', true, false],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}', true, false],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":false}}', true, false],
+    ["{}", false, false],
+    ["{", false, true],
+  ])("is read afresh from %s, and strict when it cannot be read", async (text, autoMerge, updatesFromBranch) => {
+    const file = join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json");
+    const read = triageMergeRulesReader(file);
+    await writeFile(file, "{");
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: true });
+    await writeFile(file, text);
+    expect(await read()).toEqual({ autoMerge, updatesFromBranch });
+  });
+
+  it("is off and not from the branch with no config file, whose defaults hold", async () => {
+    const read = triageMergeRulesReader(join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json"));
+    expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: false });
+  });
+});
 
 describe("a codex runtime's localModel", () => {
   const LOCAL = { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen3.6:35b", contextTokens: 65_536 };

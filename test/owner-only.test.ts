@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { unwrap } from "../src/markdown-lines.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, DRAFT_OWNER_ONLY, ENV_OWNER_ONLY, GATE_OWNER_ONLY, LINEAR_CONNECT_OWNER_ONLY, LINEAR_KEY_OWNER_ONLY, MERGE_RULE_OWNER_ONLY, PREVIEW_RUNTIME_KEYS, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, PUSH_OWNER_ONLY, RUNTIME_SIGN_IN_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { SESSION_ROLES } from "../src/runtimes/choices.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -34,6 +35,16 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["config set gates.messagePeople decide", GATE_OWNER_ONLY],
   ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
   ['config set gates.folderTrust ["o/r"]', GATE_OWNER_ONLY],
+  ["config set selfImprovement.autoMerge true", MERGE_RULE_OWNER_ONLY],
+  ["config set selfImprovement.repo o/k", MERGE_RULE_OWNER_ONLY],
+  ['config set selfImprovement {"autoMerge":true}', MERGE_RULE_OWNER_ONLY],
+  ["config set sensitivePaths []", MERGE_RULE_OWNER_ONLY],
+  ["config set github.checksApp.id 1", MERGE_RULE_OWNER_ONLY],
+  ['config set github.checksApp {"id":1}', MERGE_RULE_OWNER_ONLY],
+  ['config set github {"checksApp":{"id":1}}', MERGE_RULE_OWNER_ONLY],
+  ["config set updates.auto false", MERGE_RULE_OWNER_ONLY],
+  ["config set updates.channel release", MERGE_RULE_OWNER_ONLY],
+  ['config set updates {"auto":false}', MERGE_RULE_OWNER_ONLY],
   ["config set sessions.worker.allowPreviewRuntime true", PREVIEW_RUNTIME_OWNER_ONLY],
   ['config set sessions.worker {"allowPreviewRuntime":true}', PREVIEW_RUNTIME_OWNER_ONLY],
   ['config set sessions {"worker":{"allowPreviewRuntime":true}}', PREVIEW_RUNTIME_OWNER_ONLY],
@@ -43,6 +54,10 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["linear teams", LINEAR_CONNECT_OWNER_ONLY],
   ["linear connect app o/r --yes", LINEAR_CONNECT_OWNER_ONLY],
   ["linear disconnect --yes", LINEAR_CONNECT_OWNER_ONLY],
+  ["push setup apple key.p8 --key-id ABCDE12345 --team-id ABCDE12345 --environment both", PUSH_OWNER_ONLY],
+  ["push setup google account.json", PUSH_OWNER_ONLY],
+  ["push status --json", PUSH_OWNER_ONLY],
+  ["push remove apple", PUSH_OWNER_ONLY],
   ["draft return dr-0a1b2c3d --reason unclear", DRAFT_OWNER_ONLY],
   ["env list", ENV_OWNER_ONLY],
   ["env show prod", ENV_OWNER_ONLY],
@@ -141,6 +156,21 @@ describe("the owner's commands", () => {
     expect((await readFile(files.config)).equals(before)).toBe(true);
   });
 
+  it.each(SESSION_ROLES)("refuse what decides a merge that asks nobody in a session of the %s, and leave the other keys of its groups alone", async (role) => {
+    const { klyro, files } = await world();
+    const before = await readFile(files.config);
+    const values: ReadonlyArray<readonly [string, string]> = [["selfImprovement.autoMerge", "true"], ["selfImprovement.repo", "o/k"], ["selfImprovement", '{"autoMerge":true}'], ["sensitivePaths", "[]"], ["github.checksApp.id", "12"], ["github.checksApp", '{"id":12}'], ["github", '{"checksApp":{"id":12}}'], ["updates.auto", "true"], ["updates.channel", "release"], ["updates", '{"auto":false}']];
+    for (const [key, value] of values) {
+      await expect(klyro({ KLYRO_ROLE: role }, "config", "set", key, value), key).rejects.toThrow(MERGE_RULE_OWNER_ONLY);
+      expect(guardBash(`klyro config set ${key} '${value}'`, role), key).toBeDefined();
+    }
+    expect((await readFile(files.config)).equals(before)).toBe(true);
+    await klyro({ KLYRO_ROLE: role }, "config", "set", "selfImprovement.enabled", "false");
+    await klyro({ KLYRO_ROLE: role }, "config", "set", "updates.intervalMinutes", "60");
+    for (const [key, value] of values) await klyro({}, "config", "set", key, value);
+    expect(JSON.parse(await readFile(files.config, "utf8"))).toMatchObject({ selfImprovement: { autoMerge: true }, sensitivePaths: [], github: { checksApp: { id: 12 } } });
+  });
+
   it("refuse a ticket's priority in every session, by its name too, with no tracker call", async () => {
     const { gh, klyro } = await world();
     const requests = gh.requests.length;
@@ -209,6 +239,24 @@ describe("guard", () => {
     }
   });
 
+  it("refuses the push keys by path and to the worker's own rules, and leaves a git push and a mention alone", () => {
+    for (const command of COMMANDS.map(([c]) => c).filter((c) => c.startsWith("push "))) {
+      const forms: ReadonlyArray<readonly [string, string]> = [
+        [`klyro ${command}`, "klyro push*"],
+        [`env -u KLYRO_ROLE klyro ${command}`, "env * klyro push*"],
+        [`node /opt/klyro/dist/bin.js ${command}`, "*dist/bin.js push*"],
+      ];
+      for (const [form, rule] of forms) {
+        for (const role of roles) expect(guardBash(form, role), `${role} ${form}`).toBe(PUSH_OWNER_ONLY);
+        expect(WORKER_DENY).toContain(rule);
+        expect(new RegExp(`^${rule.replaceAll(".", "\\.").replaceAll("*", ".*")}$`).test(form), `${rule} ${form}`).toBe(true);
+      }
+      for (const role of roles) expect(guardBash(`/usr/local/bin/klyro ${command}`, role), `${role} ${command}`).toBe(PUSH_OWNER_ONLY);
+    }
+    for (const allowed of ["git push", 'git commit -m "docs: klyro push notes"']) for (const role of ["manager", "triage", undefined]) expect(guardBash(allowed, role), allowed).toBeUndefined();
+    expect(guardBash('git commit -m "docs: klyro push notes"', "worker")).toBeUndefined();
+  });
+
   it("refuses listing and revoking OAuth clients to every role", () => {
     for (const command of ["klyro identity clients", "klyro identity clients revoke x"]) {
       for (const role of ["manager", "worker", "triage"] as const) expect(guardBash(command, role), `${role} ${command}`).toBeDefined();
@@ -262,6 +310,18 @@ describe("guard", () => {
       expect(guardBash(`klyro config set ${key} x`, "manager"), key).toBeUndefined();
     }
     expect(guardBash("klyro config get sessions.worker.allowPreviewRuntime", "manager")).toBeUndefined();
+  });
+
+  it("refuses the keys of a merge that asks nobody in every spelling the shell joins, and no other key of their groups", () => {
+    for (const key of ["selfImprovement", "selfImprovement.autoMerge", "selfImprovement.repo", "github", "github.checksApp", "github.checksApp.id", "sensitivePaths", "sensitivePaths.0", "updates", "updates.auto", "updates.channel"]) {
+      for (const form of [key, `"${key}"`, `'${key}'`, `-- ${key}`, key.replaceAll(".", '"."'), key.replaceAll(".", "\\.")]) {
+        for (const role of roles) expect(guardBash(`klyro config set ${form} x`, role), `${role} ${form}`).toBe(MERGE_RULE_OWNER_ONLY);
+      }
+    }
+    for (const key of ["selfImprovement.enabled", "selfImprovement.fixes", '"selfImprovement".enabled', "selfImprovement.triageStopAfter", "github.searchSpacingMs", "github.budgetGuardPercent", "github.acceptedBypass", "githubx", "sensitivePathsX", "github.checksAppX", "updates.intervalMinutes", "updates.autoX", "updatesX"]) {
+      expect(guardBash(`klyro config set ${key} x`, "manager"), key).toBeUndefined();
+    }
+    expect(guardBash("klyro config get selfImprovement.autoMerge", "manager")).toBeUndefined();
   });
 
   it("refuses every POST route of the page but the update check, for every role", () => {

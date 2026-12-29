@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel, triageMergeRulesReader } from "./config.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -51,6 +51,7 @@ import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
 import { parseRepoText, type TicketRef } from "./refs.js";
+import { dueRelease, releaseNotNow, type ReminderReadDeps } from "./release-reminder.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
@@ -316,8 +317,8 @@ export function environmentsService(deps: Pick<ContextDeps, "env" | "paths" | "r
   });
 }
 
-/** The drafts of tracks that do not exist yet: what the owner reads, checks, approves and sends back. */
-export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">): DraftsService {
+/** The drafts of tracks that do not exist yet: what the owner reads, checks, approves, sends back and publishes. */
+export function draftsService(deps: ContextDeps): DraftsService {
   const clock = deps.clock ?? systemClock;
   return new DraftsService({
     store: new DraftStore({ stateDir: deps.paths.stateDir, clock }),
@@ -326,6 +327,14 @@ export function draftsService(deps: Pick<ContextDeps, "paths" | "clock" | "run">
     run: deps.run,
     stateDir: deps.paths.stateDir,
     providers: async () => (await loadConfig(deps.paths.configFile)).config.providers,
+    publishing: {
+      trackers: async (providers) => {
+        const client = await signIn(deps);
+        const linear = linearSetup(deps.paths, providers, outgoingCheck(deps));
+        return { trackers: createTrackers(client, linear), tracks: trackServiceFor(deps, client, linear) };
+      },
+      events: () => eventBus(deps),
+    },
   });
 }
 
@@ -354,6 +363,17 @@ export function updatesService(deps: ContextDeps): UpdatesService {
     // A config that cannot be read shows auto update with the defaults; the Health page names the config error.
     auto: async () => autoUpdateView(await loadConfig(deps.paths.configFile).then((c) => c.config, () => configSchema.parse({})), deps.paths.stateDir),
   });
+}
+
+/** What the release reminder's item and its "Not now" read, with the settings as they are now. */
+async function reminderDeps(deps: ContextDeps): Promise<ReminderReadDeps> {
+  const { config } = await loadConfig(deps.paths.configFile);
+  return { stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock, settings: config.releaseReminder };
+}
+
+/** The owner's "Not now" on the release reminder, for both listeners of the web app. */
+export function releaseNotNowAction(deps: ContextDeps): (commit: string) => Promise<{ readonly until: string }> {
+  return async (commit) => releaseNotNow(await reminderDeps(deps), commit);
 }
 
 /**
@@ -437,6 +457,11 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
     triagePulls: async () => (await readTriageChanges(deps.paths.stateDir)).map((r) => r.change),
     triageStandings: () => readTriageStandings(deps.paths.stateDir),
+    dueRelease: async () => {
+      // A config that cannot be read has an item of its own, from the config check.
+      const reminder = await reminderDeps(deps).catch(() => undefined);
+      return reminder === undefined ? undefined : dueRelease(reminder);
+    },
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
@@ -790,6 +815,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
     triageRepo: config.selfImprovement.repo,
+    triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     pushAccess: (repo) => repoAccessForRepo(config.providers, repo).pushAccess(deps.run, repo),
     triageFixes: config.selfImprovement.fixes,
     startTriage: triageStarter({ config, sessions, friction: new FrictionLog({ stateDir: deps.paths.stateDir, clock }), stateDir: deps.paths.stateDir, clock, dryRun: options.dryRun }),

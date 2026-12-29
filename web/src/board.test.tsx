@@ -1027,6 +1027,7 @@ describe("the head", () => {
     expect([...JOBS, "Add a track"].map((name) => button(name).classList.contains("k-button-secondary"))).toEqual([true, true, true]);
     await press(button("Add a track"));
     const dialog = within(screen.getByRole("dialog", { name: "Add a track" }));
+    expect(dialog.getByText(/Once Linear is connected in Settings, it takes a Linear issue too, as linear:workspace:owner\/repo:APP-1\./)).toBeTruthy();
     const run = dialog.getByRole<HTMLButtonElement>("button", { name: "Add track" });
     const field = dialog.getByLabelText<HTMLInputElement>("Issue");
     expect([run.disabled, field.placeholder]).toEqual([true, "owner/repo#123 or the issue's URL"]);

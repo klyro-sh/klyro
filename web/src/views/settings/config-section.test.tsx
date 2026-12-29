@@ -23,6 +23,7 @@ const CHANNEL = "updates.channel";
 const AUTO = "updates.auto";
 const FIXES = "selfImprovement.fixes";
 const REPO = "selfImprovement.repo";
+const MERGES = "selfImprovement.autoMerge";
 
 const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
 
@@ -117,7 +118,7 @@ async function open(path = "/settings?section=housekeeping", view?: ConfigView) 
   return page;
 }
 
-const GROUPS = ["Janitor", "Memory digest", "Snapshots", "Updates", "Stalled sessions", "GitHub reads", "Daily triage"];
+const GROUPS = ["Janitor", "Memory digest", "Snapshots", "Updates", "Release reminder", "Stalled sessions", "GitHub reads", "Daily triage"];
 const notice = () => part().querySelector("p.notice")?.textContent;
 const sent = () => sentBodies().map(({ path, body }) => [path, body]);
 /** Opens the page with no passkey registered. */
@@ -196,7 +197,7 @@ describe("the passkey notice", () => {
   it("names exactly the rows that need one while none is registered", async () => {
     await openUnsigned();
     expect(part().querySelectorAll("p.notice")).toHaveLength(1);
-    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, REPO].map((key) => settingLabel(key)));
+    expect(named()).toEqual([DISPOSABLE, CHANNEL, AUTO, FIXES, MERGES, REPO].map((key) => settingLabel(key)));
     expect(named()?.slice(0, 3)).toEqual(["Disposable ignored files", "What updates follow", "Auto update"]);
     for (const text of ["passkey", "Access on the localhost page", "terminal"]) expect(notice()).toContain(text);
   });
@@ -245,8 +246,16 @@ describe("the controls", () => {
     expect(field(FOLDER).value).toBe("");
   });
 
+  it("turns the release reminder off when its repository is cleared", async () => {
+    await open(undefined, configView({ "releaseReminder.repo": '"o/r"' }));
+    type("releaseReminder.repo", "");
+    await press("releaseReminder.repo");
+    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "releaseReminder.repo", value: "null" }]);
+  });
+
   it.each([
     [REPO, "klyro", "Must be owner/repo."],
+    ["releaseReminder.repo", "klyro", "Must be owner/repo. Clear the field to turn the reminder off."],
     ["memoryDigest.at", "9:00", "Must be a 24-hour time such as 23:00."],
     [FOLDER, "backups", "Must be an absolute folder path, such as /Users/me/backups."],
     [FOLDER, `/${"x".repeat(4000)}`, "At most 4000 characters."],
@@ -283,6 +292,7 @@ describe("saving", () => {
   it.each([
     ["watchdog.autoFix", "false", () => flipKey("watchdog.autoFix"), () => expect(field("watchdog.autoFix").checked).toBe(false)],
     ["snapshots.keepDays", "30", () => (type("snapshots.keepDays", "30"), press("snapshots.keepDays")), () => expect(field("snapshots.keepDays").value).toBe("30")],
+    [MERGES, "true", () => flipKey(MERGES), () => expect(field(MERGES).checked).toBe(true)],
     [REPO, "o/r", () => (type(REPO, "o/r"), press(REPO)), () => expect(field(REPO).value).toBe("o/r")],
     [FIXES, "prs", () => (type(FIXES, "prs"), press(FIXES)), () => expect(chosen(field(FIXES))).toBe("prs")],
     [DISPOSABLE, '["dist","tmp"]', () => (add(DISPOSABLE, "tmp"), press(DISPOSABLE)), () => expect(rowOf(DISPOSABLE).querySelectorAll(".k-list-text")).toHaveLength(2)],
@@ -325,6 +335,7 @@ describe("saving", () => {
 describe("the question before a change", () => {
   it.each([
     ["turning auto update on", AUTO, {}, () => flipKey(AUTO)],
+    ["the triage's own merges on", MERGES, {}, () => flipKey(MERGES)],
     ["what the triage does", FIXES, {}, () => (type(FIXES, "prs"), press(FIXES))],
     ["the triage's repository", REPO, {}, () => (type(REPO, "o/r"), press(REPO))],
     ["a longer list of disposable files", DISPOSABLE, {}, () => (add(DISPOSABLE, "tmp"), press(DISPOSABLE))],
@@ -339,6 +350,7 @@ describe("the question before a change", () => {
 
   it.each([
     ["auto update off", AUTO, "true", "false"],
+    ["the triage's own merges off", MERGES, "true", "false"],
     ["the janitor off", "janitor.enabled", "true", "false"],
     ["the janitor on", "janitor.enabled", "false", "true"],
   ])("asks nothing before turning %s", async (_, key, saved, value) => {

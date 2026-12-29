@@ -10,10 +10,12 @@ import {
   type CreateEgressFileOptions,
   egressFile,
   type EgressFileHandle,
+  type EgressFileSecrets,
   type EgressFileSystem,
   readEgressFile,
   renewEgressFile,
 } from "../src/egress/session-file.js";
+import { part } from "./egress-serve-fakes.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 const TOKEN = "t".repeat(43);
@@ -206,6 +208,81 @@ describe("the hosts of a session's file", () => {
     await expect(renewEgressFile(options(stateDir, { session: "b", hosts }))).rejects.toThrow(message);
     expect(existsSync(egressFile(stateDir, "a"))).toBe(false);
     expect(await readFile(file, "utf8")).toBe(content());
+  });
+});
+
+/** Each breaks a rule of the part; `MARKER` stands where a text of it could be quoted. */
+const BAD_PARTS: [string, Record<string, unknown>][] = [
+  ["an unknown field", { MARKER: "MARKER" }],
+  ["no names", { names: [] }],
+  ["51 names", { names: Array.from({ length: 51 }, (_, i) => `n${i}`) }],
+  ["a name that is none", { names: ["MARKER"] }],
+  ["an environment that is none", { environment: "MARKER" }],
+  ["a track in another case", { track: "MARKER/App#1" }],
+  ["a track that is none", { track: "MARKER" }],
+  ["a repo in another case", { repo: "MARKER/App" }],
+  ["no hosts", { hosts: [] }],
+  ["1,001 hosts", { hosts: Array.from({ length: 1_001 }, () => "a.test") }],
+  ["an IP address", { hosts: ["127.0.0.1"] }],
+  ["a host with a port", { hosts: ["marker.test:443"] }],
+];
+
+describe("the environment in a session's file", () => {
+  it("is read back as it was written, and a file without one is as it was before there were any", async () => {
+    const stateDir = await tempDir();
+    const { port, token } = await createEgressFile(options(stateDir));
+    const plain = `{"version":1,"port":${port},"token":"${token}","hosts":["example.com"]}\n`;
+    expect(await readFile(egressFile(stateDir, "a"), "utf8")).toBe(plain);
+    expect(await readEgressFile(stateDir, "a")).not.toHaveProperty("secrets");
+
+    const secrets = part({ names: ["openai", "stripe"], hosts: ["*.example.com", "api.stripe.com"] });
+    await createEgressFile(options(stateDir, { session: "b", secrets }));
+    expect(await readEgressFile(stateDir, "b")).toMatchObject({ kind: "ok", hosts: ["example.com"], secrets });
+  });
+
+  it("changes with a renewal, which leaves the file alone for the same one and removes it when there is none", async () => {
+    const stateDir = await tempDir();
+    const access = await createEgressFile(options(stateDir));
+    const plain = await readFile(egressFile(stateDir, "a"), "utf8");
+    for (const secrets of [part(), part({ environment: "test" }), part({ track: "acme/app#2" }), part({ repo: "acme/b" }), part({ names: ["b"] }), part({ hosts: ["b.test"] })]) {
+      expect(await renewEgressFile(options(stateDir, { secrets }))).toEqual(access);
+      expect(await readEgressFile(stateDir, "a")).toMatchObject({ kind: "ok", ...access, secrets });
+      const { ino } = await stat(egressFile(stateDir, "a"));
+      const { environment, track, repo, names, hosts } = secrets;
+      await renewEgressFile(options(stateDir, { secrets: { hosts, names, repo, track, environment } }));
+      expect((await stat(egressFile(stateDir, "a"))).ino).toBe(ino);
+    }
+    expect(await renewEgressFile(options(stateDir))).toEqual(access);
+    expect(await readFile(egressFile(stateDir, "a"), "utf8")).toBe(plain);
+  });
+
+  it.each(BAD_PARTS)("makes the file bad with %s, and is refused at a start and a restore, all without a quote", async (_name, own) => {
+    const stateDir = await tempDir();
+    const secrets = { ...part(), ...own } as EgressFileSecrets;
+    await put(stateDir, "a", content({ secrets }));
+    const { stat: _stat, ...read } = (await readEgressFile(stateDir, "a")) as { stat?: unknown };
+    expect(read).toEqual({ kind: "bad", reason: "secrets", port: 26_100 });
+    const file = await put(stateDir, "b", content());
+    for (const write of [createEgressFile(options(stateDir, { session: "new", secrets })), renewEgressFile(options(stateDir, { session: "b", secrets }))]) {
+      const error: unknown = await write.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(`${(error as Error).stack} ${JSON.stringify(error)} ${String((error as Error).cause)}`).not.toMatch(/MARKER|marker\.test|127\.0\.0\.1/);
+    }
+    expect(existsSync(egressFile(stateDir, "new"))).toBe(false);
+    expect(await readFile(file, "utf8")).toBe(content());
+  });
+
+  it("is named in the error when it makes the file too long, and nothing is written", async () => {
+    const stateDir = await tempDir();
+    const secrets = part({ hosts: Array.from({ length: 1_000 }, (_, i) => `${"a".repeat(60)}.h${i}.test`) });
+    await expect(createEgressFile(options(stateDir, { secrets }))).rejects.toThrow("sessions.network.allow or the hosts of the environment's secrets");
+    expect(existsSync(egressFile(stateDir, "a"))).toBe(false);
+  });
+
+  it("may name a host the session may not reach", async () => {
+    const stateDir = await tempDir();
+    await createEgressFile(options(stateDir, { secrets: part({ hosts: ["elsewhere.test"] }) }));
+    expect(await readEgressFile(stateDir, "a")).toMatchObject({ kind: "ok", hosts: ["example.com"] });
   });
 });
 

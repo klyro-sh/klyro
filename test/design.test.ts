@@ -907,6 +907,7 @@ describe("the width tokens", () => {
     "health.css": [".health-row", ".health-group > summary", ".health-fix summary", ".health-needs .k-banner"],
     "improve.css": [".improve-row", ".improve-bar"],
     "memory.css": [".memory-item", ".memory-filters"],
+    "environments.css": [".environments-row", ".environments-head", ".environments-said"],
     "updates.css": [".updates-list"],
   };
   const ITEMS = [".inbox-decision", ".inbox-need"];

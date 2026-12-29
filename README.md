@@ -94,7 +94,7 @@ klyro linear connect APP owner/app
 
 `klyro linear teams` lists the teams the key can read. `connect` takes a team's prefix or id, tests it, and saves the mapping and the tracker together. It asks first when that replaces another mapping or stops a registered track. `klyro linear disconnect` turns the tracker back to `github`; the mapping and the key stay.
 
-You can also set the key under Settings > General > Providers on Klyro's Mac, signed with your passkey, and `klyro linear key set` asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
+On Klyro's Mac, the web app does the same under Settings > General > Providers, signed with your passkey: set the key in the row "Linear API key", then pick a team and a repo in the row "Linear connection", test them and save. In the terminal, `klyro linear key set` asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
 
 To write the mapping by hand instead, put one like the following in `config.json` in the Klyro config directory:
 
@@ -130,7 +130,7 @@ flowchart LR
 | Clerk | scheduled, every 10 minutes | Follows each change and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
-| Decision inbox and web app | kept running (`klyro inbox serve`) | The local web app, on `http://localhost:6767`: the Inbox, where decisions wait, and the Board, Sessions, Shipped, Memory, System and Settings. |
+| Decision inbox and web app | kept running (`klyro inbox serve`) | The local web app, on `http://localhost:6767`: the Inbox, where decisions wait, and the Board, Sessions, Shipped, Memory, Environments, System and Settings. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. Closes old findings that only one session saw. |
 | Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
@@ -253,6 +253,7 @@ Then watch the Board. What needs you waits in the Inbox, and each change merges 
 | **Sessions** | Every manager, worker and triage session by track, with what it does now. Open one to see its terminal, type into it, send it a message or stop it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Memory** | What sessions learned about each repository, and your own rulings. Search the facts, retire one that no longer holds, or add a ruling. |
+| **Environments** | Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo. You sign what gives workers more with your passkey. Only on the localhost page. No worker gets a secret from one yet. |
 | **System** | Four tabs. **Health** has the setup checks with their fixes, **Updates** what an update would bring and the button that installs it, **Improve** what slowed sessions down and the open findings, and **Activity** who made each change. |
 | **Settings** | Track switches, away hours, time zone, session limits, safety, access, and each role's model, effort and prompt additions. A change waits until you press Save, and shows the CLI command it runs. |
 
@@ -278,6 +279,21 @@ klyro remote status
 `klyro remote setup` reads your existing `tailscale serve` setup first and takes a free HTTPS port (443, else 8443). Run it again to move the route to a port you name (`--https-port <port>`), or after you change `remote.port`: the address then stays the same. It never removes or replaces a route it did not add, and never turns on funnel. Open the address it shows on your phone, then run `klyro remote enroll` on the Mac and enter the one-time code on the phone to register its passkey, which signs it in too. A phone whose passkey was registered before Klyro kept a record of sign-in devices signs in once with a code from `klyro identity code` instead. Requests are accepted only from your own Tailscale login, on an untagged device. Settings changes and updates from the phone need that passkey's signature; role prompts change only on the Mac.
 
 `klyro remote off` turns it off and removes only the route Klyro added.
+
+### Keys for push notifications
+
+Klyro will send push notifications to the mobile app straight through Apple and Google, with keys of your own. Nothing is sent yet; you can already give Klyro the keys.
+
+- **Apple:** in your Apple Developer account, under Certificates, Identifiers & Profiles > Keys, make a key with the Apple Push Notifications service (APNs) turned on, and download its `.p8` file. Apple offers that download only once. The key's id is on the same page, and your team id is under Membership details. A key for one environment only is set with `--environment production` or `--environment sandbox`.
+- **Google:** in the Firebase console, under Project settings > Service accounts, generate a new private key. The download is a JSON file.
+
+```bash
+klyro push setup apple AuthKey.p8 --key-id ABCDE12345 --team-id TEAM123456 --environment both
+klyro push setup google service-account.json
+klyro push status
+```
+
+Klyro keeps the keys in its secret store, which needs SOPS and age, and never shows them again. The files still hold the keys in the clear: move them to a safe place, such as a password manager, or delete them. Setting a key again replaces it, and `klyro push remove apple` or `klyro push remove google` removes it.
 
 ## Safety
 
@@ -384,6 +400,10 @@ What a check finds on `release`:
 | The installed version lists no key to trust | Your version is older than the list of signers. | Run `klyro update` in a terminal. It prints the fingerprints and asks: answer yes only if they match ones you got from the owner another way. |
 | The releases cannot be checked | A tool is missing or too old (git 2.34 and OpenSSH 8.2 or newer), or git cannot read the clone. | Follow the message. |
 
+### Be reminded to release
+
+If you sign Klyro's releases yourself, set `releaseReminder.repo` to the repository. The Inbox then says when a release is due: `releaseReminder.afterDays` days (14) after the last one, or as soon as a security fix has merged. It is off by default. [docs/releasing.md](docs/releasing.md#let-klyro-remind-you) has the details.
+
 ### Update by hand
 
 When `klyro update` itself cannot run, move the clone yourself. **This path checks no signature**, so check the release's tag first:
@@ -418,16 +438,17 @@ klyro verify
 - `dependencies`: every package in `node_modules/` holds the files of the tarball that `package-lock.json` names by its hash, and nothing else is there.
 - `signatures`: npm verifies the registry signatures of the installed packages.
 - `release`: the clone is at a release tag signed by a key that `main` on the remote lists, no file of it is changed or missing, none is added but what git's ignore rules match (yours too), and `dist/` says it was built from that commit.
+- `build`: every file in `dist/` is the one that release published. It downloads the release's list of file hashes from GitHub, and `gh` verifies that Klyro's release workflow made that list from the tag's commit.
 
 When `release` passes, its line shows the signer's name and the fingerprint of their key. **Compare that fingerprint with one you got another way**, not from this clone or its remote: a clone of another repository passes with that repository's key.
 
-`release` fails when the clone is past the newest release, as a fresh clone of `main` is; the line says so, and the next signed release brings it back to one. If you follow the branch (`updates.channel` is `branch`), the line is `skip release:`, and it does not change the exit code.
+`release` fails when the clone is past the newest release, as a fresh clone of `main` is; the line says so, and the next signed release brings it back to one. If you follow the branch (`updates.channel` is `branch`), the line is `skip release:`, and it does not change the exit code. Without a release that passed, there is nothing to compare the build with, and the next line is `skip build:`.
 
-It contacts the npm registry, and downloads the tarballs npm's cache does not hold (about 250 with an empty cache). It also fetches the release tag and `main` from the clone's remote, so git may ask for your credentials. It changes no file, branch, tag or index of the clone; in `.git` it leaves the objects it fetched, `FETCH_HEAD` and two refs under `refs/klyro-release/`. `--json` prints the result as JSON.
+`warn build:` means that files in `dist/` differ from the published ones; it names the first five and does not change the exit code. Your install builds `dist/` itself, and the same commit does not have to give the same bytes on another platform or Node version, so a difference is a reason to look and not proof of a change. [docs/releasing.md](docs/releasing.md#check-a-release) says how to compare a build by hand. `fail build:` means that the comparison could not be made, and says why.
 
-`klyro doctor` and System > Health (Installed packages) show the last result: whether it passed, when it ran, and whether the dependencies or Klyro's build changed since. A clone that is only past the newest release shows as a warning there, not as a failure. They never start a check, so run `klyro verify` again when you want a new one.
+It contacts the npm registry, and downloads the tarballs npm's cache does not hold (about 250 with an empty cache). It also fetches the release tag and `main` from the clone's remote, so git may ask for your credentials. The `build` check downloads from GitHub with `gh` and its sign-in. It changes no file, branch, tag or index of the clone; in `.git` it leaves the objects it fetched, `FETCH_HEAD` and two refs under `refs/klyro-release/`. `--json` prints the result as JSON.
 
-It does not check yet that the content of `dist/` is what the release published. That check comes later.
+`klyro doctor` and System > Health (Installed packages) show the last result: whether it passed, when it ran, and whether the dependencies or Klyro's build changed since, and whether the build differs from the published one. A clone that is only past the newest release shows as a warning there, not as a failure. They never start a check, so run `klyro verify` again when you want a new one.
 
 ## Build and contribute
 

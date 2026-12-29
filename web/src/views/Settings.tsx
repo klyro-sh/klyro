@@ -18,6 +18,7 @@ import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
 import { DraftBar, Drafts, useResult } from "./settings/drafts";
 import { History } from "./settings/History";
+import { LinearConnectionRow } from "./settings/LinearConnection";
 import { LinearKeyRow } from "./settings/LinearKey";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
@@ -215,7 +216,19 @@ function General({ settings, defaults, apply, config, shown }: { settings: WebSe
         <ConfigRow setting="timeZone" saved={settings.timeZone} defaults={defaults} field={{ kind: "text" }} apply={apply} />
         <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />
       </div>
-      <ConfigGroups groups={GENERAL_GROUPS} config={config} notices before={{ "providers.linear": <LinearKeyRow shown={shown} passkey={config.view?.passkey === true} /> }} />
+      <ConfigGroups
+        groups={GENERAL_GROUPS}
+        config={config}
+        notices
+        before={{
+          "providers.linear": (
+            <>
+              <LinearKeyRow shown={shown} passkey={config.view?.passkey === true} />
+              <LinearConnectionRow shown={shown} config={config} />
+            </>
+          ),
+        }}
+      />
       <ConfigFile config={config} />
     </section>
   );

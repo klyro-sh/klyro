@@ -24,7 +24,8 @@ import { type HighLoad, highLoad, type LoadWait, type ProveQueue, takeTurn, type
  * undo a run that was killed. Before its runs it waits for its turn on the
  * machine and for a calmer load (prove-queue.ts). A run that times out on a busy
  * machine says nothing: at the head it is started once more, and without the
- * change the proof ends with COULD_NOT_PROVE and no result.
+ * change the proof ends with COULD_NOT_PROVE and no result. Where the settings
+ * say that CI makes the proof (`ci`), it runs nothing and ends with PROVED_IN_CI.
  */
 
 export const PROOF_SETTINGS = ".klyro/proof.json";
@@ -37,18 +38,27 @@ const TAIL_LINES = 40;
 export const KILL_GRACE_MS = 5_000;
 /** The exit code of a proof that a busy machine kept from giving a result (EX_TEMPFAIL). */
 export const COULD_NOT_PROVE = 75;
+/** The exit code when the repo's proof is made in CI, so nothing ran here (EX_UNAVAILABLE). */
+export const PROVED_IN_CI = 69;
 const BASE_REF = /^origin\/[A-Za-z0-9._/-]+$/;
 
 // ---------------------------------------------------------------- settings
+
+/** An artifact's name in the settings. It goes into a printed line and from there into a command. */
+const ARTIFACT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 const settingsSchema = z.strictObject({
   version: z.literal(1),
   command: z.array(z.string().min(1, "must not be empty")).min(1).max(20),
   tests: z.array(z.string().min(1, "must not be empty")).min(1).max(50).optional(),
+  /** Files that `tests` matches and that are no tests all the same. A list, so that each entry can stand on a line of its own. */
+  notTests: z.array(z.string().min(1, "must not be empty")).min(1).max(200).optional(),
   timeoutMinutes: z.number().int().min(1).max(60).optional(),
   /** Runs only the test files whose paths `klyro prove` adds as its last arguments. It must pass when it finds no test in them. */
   changedTests: z.array(z.string().min(1, "must not be empty")).min(1).max(20).optional(),
-});
+  /** The proof is made by a CI job, which keeps the result file as this artifact: `klyro prove` runs no test here. */
+  ci: z.strictObject({ artifact: z.string().regex(ARTIFACT_NAME, "must be a letter or digit, then up to 99 letters, digits, '.', '_' or '-'") }).optional(),
+}).refine((s) => s.notTests === undefined || s.tests !== undefined, { path: ["notTests"], message: "needs tests, whose globs it takes files out of" });
 
 export type ProofSettings = z.infer<typeof settingsSchema>;
 
@@ -101,16 +111,17 @@ export function parseRawDiff(text: string): ChangedFile[] {
   return files;
 }
 
-/** Sorts changed files into tests and reverted: the `tests` globs when the settings have them, `isTestPath` otherwise; changelog entries (`isEntryFile`) are in neither list. */
-export function classify(files: readonly ChangedFile[], tests: readonly string[] | undefined): Classification {
-  const isTest = (path: string) => (tests === undefined ? isTestPath(path) : tests.some((glob) => matchesGlob(path, glob)));
+/** Sorts changed files into tests and reverted: the `tests` globs without what `notTests` matches when the settings have them, `isTestPath` otherwise; changelog entries (`isEntryFile`) are in neither list. */
+export function classify(files: readonly ChangedFile[], tests: readonly string[] | undefined, notTests: readonly string[] = []): Classification {
+  const matches = (path: string, globs: readonly string[]) => globs.some((glob) => matchesGlob(path, glob));
+  const isTest = (path: string) => (tests === undefined ? isTestPath(path) : matches(path, tests) && !matches(path, notTests));
   const sorted = files.filter((f) => !isEntryFile(f.path));
   return { tests: sorted.filter((f) => isTest(f.path)), reverted: sorted.filter((f) => !isTest(f.path)) };
 }
 
 /**
  * Why the proof is skipped, in this order, or undefined when it runs. First: every path to revert is a test by
- * `isTestPath` that the `tests` globs leave out, such as a suite the test command does not run. No product code
+ * `isTestPath` that `tests` and `notTests` leave out, such as a suite the test command does not run. No product code
  * changed then, so a run could show nothing. With any other file to revert, those suites are put back with it.
  */
 export function skipReason(c: Classification): string | undefined {
@@ -373,7 +384,7 @@ export async function proofPlan(git: PlanGit, mergeBase: string, head: string): 
   const settings = parsed.settings;
   const diff = await git(["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=dirty", mergeBase, head]);
   if (diff.code !== 0) throw new Error(`git diff failed: ${safeText(diff.stderr.trim())}`);
-  const classes = classify(parseRawDiff(diff.stdout), settings.tests);
+  const classes = classify(parseRawDiff(diff.stdout), settings.tests, settings.notTests);
   const skip = skipReason(classes);
   if (skip !== undefined) return { kind: "skipped", reason: skip, command: settings.command, tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
   return { kind: "run", settings, classes };
@@ -597,6 +608,8 @@ export interface ProveOptions {
   readonly base?: string;
   readonly out?: string;
   readonly restore?: boolean;
+  /** Runs the proof on this machine also where the settings say that CI makes it. */
+  readonly here?: boolean;
 }
 
 /** What `klyro prove` ends with: the exit code, and the result when one was written. */
@@ -620,11 +633,13 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
   const clock = deps.clock ?? systemClock;
   const say = (line: string) => deps.out(line);
-  // A proof that another proof's test command started runs inside that one's turn.
-  const queue = deps.env[TURN_ENV] === TURN_HELD ? undefined : deps.queue;
+  // Whoever started this set the variable: a proof whose test command runs `klyro prove`, or the CI job that makes the
+  // proof. It means two things: no queue and no load wait, and a run also where `ci` hands the proof to CI, as with --here.
+  const turnHeld = deps.env[TURN_ENV] === TURN_HELD;
+  const queue = turnHeld ? undefined : deps.queue;
 
   if (options.restore === true) {
-    if (options.base !== undefined || options.out !== undefined) throw new Error("--restore takes only --dir");
+    if (options.base !== undefined || options.out !== undefined || options.here === true) throw new Error("--restore takes only --dir");
   } else {
     if (options.base === undefined) throw new Error("--base is required: the PR's base branch as origin/<branch> (the `base:` line of `klyro change view <change>`), fetched with `klyro worker fetch`");
     if (!BASE_REF.test(options.base)) throw new Error(`--base must be origin/<branch>, such as origin/main, not "${safeText(options.base)}"`);
@@ -699,6 +714,10 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     return write({ ...partial, command, tests, reverted, outcome: "skipped", reason, runs: {} }, 0, `Skipped: ${reason}.`);
   }
   const { settings, classes } = plan;
+  if (settings.ci !== undefined && options.here !== true && !turnHeld) {
+    say(`This repo's proof is made in CI, so no test runs here. Take the result of the pull request's head from the artifact ${settings.ci.artifact} of its CI run; use --here only when your manager says so.`);
+    return { code: PROVED_IN_CI };
+  }
   const command = settings.command;
   const files = changedTestsRun(settings, classes);
   const record = { ...partial, command, ...(settings.changedTests !== undefined ? { changedTests: settings.changedTests } : {}), tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
