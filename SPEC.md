@@ -6409,6 +6409,9 @@ A fork's pull request is not reviewed on a push.
 One review of a pull request runs at a time: a push or a command cancels the one still running.
 Marking a pull request ready starts a run too, which skips the review and leaves the approval as it is when all of this holds: the App's newest decision approves exactly the current head, and its text names that head; the pull request's base branch was never changed or force-pushed; and no `@klyro-worker-bee review` or `accept` comment is newer than the approval.
 In every other case, and whenever one of these facts cannot be read, the review runs.
+The one exception is a pull request that conflicts with its base branch: a run started by the pull request itself, not by a comment, then skips the review and decides nothing, since GitHub keeps no merge of that head and the reviewers would read an older one.
+Two reads in a row must say that the current head conflicts, and no approval may stand on the pull request, since only a review withdraws one that GitHub stored after the push; the push that solves the conflict starts a new review.
+When the conflict goes away without a push, a `@klyro-worker-bee review` comment starts one.
 A diff can still try to talk the reviewer into a clean result; the owner accepts the AI review as the repository's required approval.
 The clerk counts it like any other approval, so on a track with `auto_merge` on a green pull request merges on it alone; with it off (the default) the clerk asks the owner first.
 
