@@ -185,7 +185,8 @@ export class PushPhoneStore {
   }
 
   private async write(phones: readonly PushPhone[]): Promise<void> {
-    await writeFileAtomic(this.file, `${JSON.stringify({ version: 1, phones }, null, 2)}\n`);
+    // Through the schema, whose order of fields a read gives too: a record nobody changed keeps its bytes.
+    await writeFileAtomic(this.file, `${JSON.stringify(fileSchema.parse({ version: 1, phones }), null, 2)}\n`);
   }
 
   private locked<T>(fn: () => Promise<T>): Promise<T> {

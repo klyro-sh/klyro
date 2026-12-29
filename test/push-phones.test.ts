@@ -116,13 +116,13 @@ describe("the store of the app's phones", () => {
   it("moves a push token to the client that registers it now, and leaves another client's own record alone", async () => {
     const w = await world();
     const [one, two] = [await w.app(), await w.app()];
-    await w.phones.register(one, android("one"));
+    await w.phones.register(one, ios());
+    const before = await w.text();
     await w.phones.register(two, android("two"));
-    const first = JSON.parse(await w.text()).phones[0];
     await w.phones.remove(two.client);
     await w.phones.remove(two.client);
-    expect(JSON.parse(await w.text()).phones).toEqual([first]);
-    await w.phones.register(two, android("one"));
+    expect(await w.text()).toBe(before);
+    await w.phones.register(two, ios());
     expect(await w.stored()).toEqual([two.client]);
   });
 
