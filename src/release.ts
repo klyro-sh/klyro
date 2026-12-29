@@ -74,7 +74,12 @@ export type ReleaseTagResult =
       readonly principal: string;
       readonly fingerprint: string;
     }
-  | { readonly kind: "refused"; readonly reason: string }
+  | {
+      readonly kind: "refused";
+      readonly reason: string;
+      /** The tag passed the checks of its signature and of `main`, but another commit is checked out. */
+      readonly notCheckedOut?: true;
+    }
   | { readonly kind: "unavailable"; readonly reason: string };
 
 /** What the tracked branch's commit is, for the channel `branch`. */
@@ -103,6 +108,9 @@ class Refused extends Error {
     super(message);
   }
 }
+
+/** The tag's commit is not the one checked out. */
+class NotCheckedOut extends Refused {}
 
 /**
  * What an update moves to on `channel`, as the clone holds it. It never
@@ -237,11 +245,11 @@ export async function checkReleaseTag(deps: ReleaseDeps, tag: string): Promise<R
     if (keys === undefined) throw new Unavailable(`main has no ${SIGNERS_FILE}`);
     const { signer, commit } = await signedCommit(deps, commands, { tag, object }, keys, "main's");
     if (!(await isAncestor(git, commit, main))) throw new Refused("its commit is not on main");
-    if (commit !== head) throw new Refused("its commit is not the one checked out");
+    if (commit !== head) throw new NotCheckedOut("its commit is not the one checked out");
     await requireVersion(commands, commit, tag.slice(1));
     return { kind: "valid", tag, object, commit, principal: signer.principal, fingerprint: signer.fingerprint };
   } catch (error) {
-    if (error instanceof Refused) return { kind: "refused", reason: error.message };
+    if (error instanceof Refused) return { kind: "refused", reason: error.message, ...(error instanceof NotCheckedOut ? { notCheckedOut: true as const } : {}) };
     if (error instanceof Unavailable) return { kind: "unavailable", reason: error.message };
     throw error;
   }

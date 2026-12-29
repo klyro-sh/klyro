@@ -294,6 +294,7 @@ function shunnedAddress(text: string): McpAddress | undefined {
 function isForbidden(rule: unknown): rule is DenyRule {
   if (!isRecord(rule)) return false;
   if (rule.kind === "command") return hasOnlyKeys(rule, ["kind", "pattern"]) && typeof rule.pattern === "string";
+  if (rule.kind === "reach") return hasOnlyKeys(rule, ["kind", "what"]) && (rule.what === "web" || rule.what === "connectors");
   return (rule.kind === "read" || rule.kind === "edit") && hasOnlyKeys(rule, ["kind", "path"]) && typeof rule.path === "string";
 }
 
@@ -314,6 +315,12 @@ export function readFakeSettings(text: string): FakeSettings {
   return { forbid, cage, shun };
 }
 
+/** A rule with its own keys alone. */
+function forbidden(rule: DenyRule): DenyRule {
+  if (rule.kind === "command") return { kind: rule.kind, pattern: rule.pattern };
+  return rule.kind === "reach" ? { kind: rule.kind, what: rule.what } : { kind: rule.kind, path: rule.path };
+}
+
 const SECURITY: RuntimeSecurity = {
   credentialPaths: [],
   render({ rules, sandbox, ownMcpAddresses }) {
@@ -321,7 +328,7 @@ const SECURITY: RuntimeSecurity = {
     if (sandbox?.egressPort !== undefined) throw new Error(`${COMMAND}: its cage has no way to a proxy`);
     const cage: FakeCage | null =
       sandbox === null ? null : { hosts: sandbox.allowedHosts, write: sandbox.writable, outside: sandbox.outsideCommands, must: sandbox.failIfUnavailable };
-    const forbid = (rules ?? []).map((rule) => (rule.kind === "command" ? { kind: rule.kind, pattern: rule.pattern } : { kind: rule.kind, path: rule.path }));
+    const forbid = (rules ?? []).map(forbidden);
     return { forbid, cage, shun: ownMcpAddresses.map(shunned) };
   },
   sandboxReadiness: async () => ({ ok: true, detail: `${COMMAND} brings its own sandbox` }),
@@ -486,8 +493,8 @@ export function fakeWorld(runtime: KnownRuntime): RuntimeWorld {
     },
     security: {
       denies(settings, rule) {
-        const text = rule.kind === "command" ? rule.pattern : rule.path;
-        return renderedSettings(settings)?.forbid.some((r) => r.kind === rule.kind && (r.kind === "command" ? r.pattern : r.path) === text) ?? false;
+        const text = JSON.stringify(forbidden(rule));
+        return renderedSettings(settings)?.forbid.some((r) => JSON.stringify(forbidden(r)) === text) ?? false;
       },
       sandbox(settings) {
         const cage = renderedSettings(settings)?.cage ?? null;
