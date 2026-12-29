@@ -15,8 +15,14 @@ export type PlacePath = (typeof PLACES)[number]["path"];
 /** The places a phone reaches through More: the bar has no room for them. */
 export const MORE_PATHS: ReadonlySet<PlacePath> = new Set(PLACES.filter((p) => p.on === "wide").map((p) => p.path));
 
-/** Whether only the localhost page has the place at `path`. */
-export const isLocalOnly = (path: string): boolean => PLACES.some((p) => p.path === path && "localOnly" in p);
+/** Where the owner signs in to an AI runtime, named by its query's `runtime`. No place of the navigation: a runtime's card in Settings links to it. */
+export const RUNTIME_SIGN_IN_PATH = "/runtime-sign-in";
+
+/** The address that signs in one runtime: the owner's own sign-in, or the one of Klyro's `sessions` on it. */
+export const runtimeSignInHref = (id: string, sessions: boolean): string => `${RUNTIME_SIGN_IN_PATH}?runtime=${encodeURIComponent(id)}${sessions ? "&sessions=1" : ""}`;
+
+/** Whether only the localhost page has the page at `path`. */
+export const isLocalOnly = (path: string): boolean => path === RUNTIME_SIGN_IN_PATH || PLACES.some((p) => p.path === path && "localOnly" in p);
 
 /** The places the Tailscale page has with `remote.full` on. */
 export const FULL_PLACES = PLACES.filter((p) => !isLocalOnly(p.path));
@@ -25,7 +31,7 @@ const REMOTE_PATHS: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more
 /** The places the Tailscale listener serves with `remote.full` off. */
 export const REMOTE_PLACES = PLACES.filter((p) => REMOTE_PATHS.has(p.path));
 
-/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, the design tokens reference, and the approval of a draft. */
+/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, the design tokens reference, the approval of a draft, and the sign-in to a runtime. */
 export const TITLES = {
   "/inbox": "Inbox",
   "/board": "Board",
@@ -41,6 +47,7 @@ export const TITLES = {
   "/more": "More",
   "/design": "Design",
   "/studio": "Studio",
+  "/runtime-sign-in": "Sign in to a runtime",
 } as const;
 export type ViewPath = keyof typeof TITLES;
 

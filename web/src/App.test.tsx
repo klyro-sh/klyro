@@ -80,6 +80,9 @@ describe("app", () => {
   });
 
   it("lists Memory after Shipped on the localhost page, and only there", async () => {
+    expect(viewFor("/runtime-sign-in?runtime=codex")).toBe("/runtime-sign-in");
+    for (const none of ["/runtime-sign-in", "/runtime-sign-in?runtime=", "/runtime-sign-in?sessions=1"]) expect(viewFor(none), none).toBe("/inbox");
+    for (const path of ["/runtime-sign-in?runtime=codex", "/runtime-sign-in"]) expect([viewFor(path, true, true), viewFor(path, true, false)], path).toEqual(["/inbox", "/inbox"]);
     expect(viewFor("/memory")).toBe("/memory");
     expect(viewFor("/memory", true, false)).toBe("/inbox");
     at("/memory");

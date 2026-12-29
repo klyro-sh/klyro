@@ -5,7 +5,7 @@ Claude Code is the AI runtime Klyro uses unless you configure another, and the o
 ## What it needs
 
 - Claude Code `2.1.314` or newer: [install Claude Code](https://docs.claude.com/en/docs/claude-code/setup).
-- A sign-in: run `klyro runtime sign-in claude-code` in your terminal. It runs `claude auth login` and checks again.
+- A sign-in: run `klyro runtime sign-in claude-code` in your terminal. It runs `claude auth login` and checks again. Or press Sign in on the runtime's card in Settings > Safety, on Klyro's Mac: that page runs the same in a terminal of its own.
 
 `klyro doctor` shows one `runtime <id>` check for each runtime in use, such as `runtime claude-code`. It says whether the CLI is installed, new enough and signed in. `klyro runtime list` says it for every configured runtime, also one nothing uses.
 

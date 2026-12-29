@@ -12,13 +12,17 @@ import { askIdentity, storedToken } from "../../session";
 import { onThemeChange } from "../../theme";
 import { MIN_COLS } from "./min-cols";
 import { keyBytes, type SessionKey, SessionKeys } from "./SessionKeys";
-import { backoff, chunks, forwardable, openLink, PHONE_QUERY, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
+import { backoff, chunks, forwardable, openLink, PHONE_QUERY, SCREEN_POLL_MS, screenPath, serverEnded, serverError, terminalUrl } from "./protocol";
 
 type Link =
   | { readonly kind: "live" }
   | { readonly kind: "connecting" }
   | { readonly kind: "retrying"; readonly inSeconds: number; readonly why?: string }
-  | { readonly kind: "stopped"; readonly why: string };
+  | { readonly kind: "stopped"; readonly why: string }
+  | { readonly kind: "closed" };
+
+/** How a terminal that opens once ended: the exit code of its program, null for one that was stopped, or why the server closed it. */
+export type TerminalEnd = { readonly ended: number | null } | { readonly error: string };
 
 /** A screen as the terminal draws it: from the top left, lines ended with CR LF. */
 function drawn(screen: string): string {
@@ -31,12 +35,17 @@ function drawn(screen: string): string {
  * it while it has focus; until the stream comes, and while it is away, it
  * shows the screen read every second. The Tailscale page with `remote.full`
  * off never shows it: it has ScreenView instead.
+ *
+ * With `once` it shows no session but the one program behind that socket: it
+ * reads no screen, takes the focus when the first output comes, and never
+ * connects again, since the server opens such a socket a single time.
  */
 export function LiveTerminal({
   name,
   label = name,
   findRequest = 0,
   keys = false,
+  once,
 }: {
   name: string;
   /** What its lines call the session. */
@@ -45,6 +54,8 @@ export function LiveTerminal({
   findRequest?: number;
   /** Shows the keys a phone's keyboard lacks under the status line; they type without the terminal's focus. */
   keys?: boolean;
+  /** The socket to open in place of the session's. `onEnd` is called once, when it closed, and not when the page goes away. */
+  once?: { readonly url: string; readonly onEnd: (end: TerminalEnd) => void } | undefined;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -53,6 +64,9 @@ export function LiveTerminal({
   const findInput = useRef<HTMLInputElement>(null);
   /** Types one key over the open stream, and nothing while there is none. */
   const pressKey = useRef<(key: SessionKey) => void>(() => {});
+  const onceUrl = once?.url;
+  const onEnd = useRef(once?.onEnd);
+  onEnd.current = once?.onEnd;
   const narrow = useNarrow();
   const [focused, setFocused] = useState(false);
   const [link, setLink] = useState<Link>({ kind: "connecting" });
@@ -181,7 +195,8 @@ export function LiveTerminal({
     const connect = () => {
       if (stopped) return;
       let why: string | undefined;
-      const ws = new WebSocket(terminalUrl(location, name));
+      let exit: { readonly ended: number | null } | undefined;
+      const ws = new WebSocket(onceUrl ?? terminalUrl(location, name));
       ws.binaryType = "arraybuffer";
       socket = ws;
       ws.onopen = () => {
@@ -192,6 +207,7 @@ export function LiveTerminal({
       ws.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
         if (typeof event.data === "string") {
           why = serverError(event.data) ?? why;
+          exit = serverEnded(event.data) ?? exit;
           return;
         }
         if (!streamed) {
@@ -202,6 +218,7 @@ export function LiveTerminal({
           term.reset();
           setLink({ kind: "live" });
           tellSize();
+          if (onceUrl !== undefined) term.focus();
         }
         term.write(new Uint8Array(event.data));
       };
@@ -210,6 +227,12 @@ export function LiveTerminal({
         streamed = false;
         // The server refused the token, or needs one: sign-in may have been turned on, or the session may have ended.
         if (event.code === TERMINAL_CLOSE.refused) askIdentity();
+        if (onceUrl !== undefined) {
+          stopped = true;
+          setLink({ kind: "closed" });
+          onEnd.current?.(exit ?? { error: why ?? `the server closed the terminal (${event.code})` });
+          return;
+        }
         if (FINAL_TERMINAL_CLOSE.has(event.code)) {
           // Trying again cannot help: say why and show nothing more.
           stopped = true;
@@ -224,7 +247,7 @@ export function LiveTerminal({
       };
     };
 
-    void readScreen();
+    if (onceUrl === undefined) void readScreen();
     connect();
 
     return () => {
@@ -245,7 +268,7 @@ export function LiveTerminal({
       terminal.current = undefined;
       search.current = undefined;
     };
-  }, [name]);
+  }, [name, onceUrl]);
 
   useEffect(() => {
     if (finding) findInput.current?.focus();
@@ -327,6 +350,7 @@ function terminalFont(element: HTMLElement): { fontFamily?: string; fontSize?: n
 export function statusText(label: string, link: Link, { focused, narrow }: { focused: boolean; narrow: boolean }): string {
   if (link.kind === "retrying") return `Not connected${link.why !== undefined ? ` (${link.why})` : ""}; showing the screen every second and trying again in ${link.inSeconds} s.`;
   if (link.kind === "stopped") return `Not connected: ${link.why}. Reload the page to try again.`;
+  if (link.kind === "closed") return "The terminal is closed.";
   if (link.kind === "connecting") return `Connecting to ${label}…`;
   if (focused) return `Typing into ${label}: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.`;
   return `Click the terminal to type into ${label}${narrow ? "" : "; Cmd/Ctrl+Escape stops"}. Cmd/Ctrl+F finds text.`;

@@ -550,8 +550,10 @@ describe("web terminal socket", () => {
     expect(plain.status).toBe(426);
     const page = await fetch(`${origin}/sessions`);
     expect(page.status).toBe(200);
-    // Only the localhost Sessions page allows the inline styles xterm.js writes; other pages and the API stay strict.
+    // Only the pages with a terminal allow the inline styles xterm.js writes; other pages and the API stay strict.
     expect(page.headers.get("content-security-policy")).toBe(LOCAL_PAGE_CSP);
+    const signIn = await fetch(`${origin}/runtime-sign-in?runtime=x`);
+    expect([signIn.status, signIn.headers.get("content-security-policy")]).toEqual([200, LOCAL_PAGE_CSP]);
     for (const other of ["/inbox", "/board", "/system", "/settings"]) {
       const strict = await fetch(`${origin}${other}`);
       expect(strict.status).toBe(200);

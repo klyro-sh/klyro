@@ -99,9 +99,9 @@ export { HttpError, SECURITY_HEADERS, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/oauth/authorize"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/runtime-sign-in", "/oauth/authorize"]);
 /** The pages of APP_ROUTES that only the localhost page serves, with `remote.full` on too: over Tailscale their API routes are not served. */
-export const LOCAL_ONLY_PAGES: ReadonlySet<string> = new Set(["/environments"]);
+export const LOCAL_ONLY_PAGES: ReadonlySet<string> = new Set(["/environments", "/runtime-sign-in"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -324,8 +324,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
     // Passkeys are bound to the name "localhost", never to an address.
     if (host !== localhost) return redirect(res, `http://${localhost}${moved ?? `${url.pathname}${url.search}`}`);
     if (moved !== undefined) return redirect(res, moved);
-    // Only the Sessions page runs the terminal; every other page keeps the strict policy.
-    return serveApp(res, url.pathname, deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
+    return serveApp(res, url.pathname, deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, pagePolicy(url.pathname));
   }
 
   // The API is for the page only: same origin, and a header a plain form or link cannot send.
@@ -1281,13 +1280,18 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 /**
- * The localhost Sessions page's own policy. The web terminal (xterm.js) sizes its cells
+ * The policy of the pages that show a terminal (`pagePolicy`). The web terminal (xterm.js) sizes its cells
  * with <style> elements and colours 24-bit text with style attributes it writes
  * itself, so inline styles are allowed there; scripts still come only from this
- * origin. Every other page and answer, and the Tailscale page, keep SECURITY_HEADERS.
+ * origin. Every other page and answer keeps SECURITY_HEADERS.
  */
 export const LOCAL_PAGE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const TERMINAL_PAGES: ReadonlySet<string> = new Set(["/sessions", "/runtime-sign-in"]);
+
+/** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-in to a runtime show a terminal. */
+export const pagePolicy = (path: string): string | undefined => (TERMINAL_PAGES.has(path) ? LOCAL_PAGE_CSP : undefined);
 
 export function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" });

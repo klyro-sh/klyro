@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { DRAFT_ID } from "../src/drafts/model.js";
 import { oauthRequestSchema } from "../src/web/schemas.js";
+import { runtimesViewSchema } from "../src/web/schemas-admin.js";
 import { draftChecksSchema, draftViewSchema } from "../src/web/schemas-drafts.js";
 import type { DecisionsResponse, NowView, SessionsResponse, TrackNamesView } from "../src/web/shared.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
@@ -116,13 +117,13 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks the System page's other tabs, /design, the sign-in screens, the approval page, the empty Inbox and the approval of a draft, which the navigation does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"]);
+  it("checks the System page's other tabs, /design, the sign-in screens, the approval page, the empty Inbox, the approval of a draft and the sign-in to a runtime, which the navigation does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"]);
   });
 
   it("adds each unlisted view after the navigation's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"]);
   });
 
   it("opens the approval page's address with a query for /authorize, on localhost", () => {
@@ -136,6 +137,16 @@ describe("webcheck's paths", () => {
     expect(check.viewAddress("/inbox-empty")).toBe("/inbox");
     expect(check.viewAddress("/phone")).toBe("/inbox");
     for (const view of ["/board", "/inbox", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
+  });
+});
+
+describe("webcheck's sign-in to a runtime", () => {
+  it("opens the page for a runtime of its own fixtures that is signed out, on localhost", () => {
+    const address = new URL(check.viewAddress("/runtime-sign-in"), check.viewOrigin("/runtime-sign-in"));
+    expect([address.origin, address.pathname]).toEqual(["http://localhost", "/runtime-sign-in"]);
+    const { runtimes } = runtimesViewSchema.parse(check.apiAnswer("/runtime-sign-in", "GET", "/api/admin/runtimes").body);
+    expect(runtimes.find((r) => r.id === address.searchParams.get("runtime"))).toMatchObject({ state: "signed-out", signIn: "no" });
+    expect(check.apiAnswer("/runtime-sign-in", "GET", "/api/admin/config").body).toMatchObject({ passkey: true });
   });
 });
 

@@ -57,6 +57,8 @@ import {
   PHONE_FIXTURES,
   SIGN_IN_FIXTURES,
   sessionScreen,
+  RUNTIME_SIGN_IN_FIXTURES,
+  SIGN_IN_RUNTIME,
   STUDIO_FIXTURES,
   TAILSCALE_FIXTURES,
   TAILSCALE_LAUNCHED_FIXTURES,
@@ -227,15 +229,15 @@ const SELF_TEST: Readonly<Record<string, string>> = {
  */
 interface ServerModule {
   readonly SECURITY_HEADERS: Record<string, string>;
-  readonly LOCAL_PAGE_CSP: string;
+  readonly pagePolicy: (path: string) => string | undefined;
   readonly APP_ROUTES: ReadonlySet<string>;
 }
 
 /** The compiled server, loaded as build.ts loads its helpers, for the headers it sends and the routes it serves. */
 async function loadServer(): Promise<ServerModule> {
   const mod = (await import("../../dist/web/server" + ".js")) as Partial<ServerModule>;
-  if (typeof mod.SECURITY_HEADERS !== "object" || typeof mod.LOCAL_PAGE_CSP !== "string" || !(mod.APP_ROUTES instanceof Set)) {
-    throw new Error("webcheck: dist/web/server.js no longer exports SECURITY_HEADERS, LOCAL_PAGE_CSP and APP_ROUTES; update web/e2e/check.ts");
+  if (typeof mod.SECURITY_HEADERS !== "object" || typeof mod.pagePolicy !== "function" || !(mod.APP_ROUTES instanceof Set)) {
+    throw new Error("webcheck: dist/web/server.js no longer exports SECURITY_HEADERS, pagePolicy and APP_ROUTES; update web/e2e/check.ts");
   }
   return mod as ServerModule;
 }
@@ -282,6 +284,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/inbox-empty": "/inbox",
   "/environments-open": "/environments",
   "/studio-approve": `/studio?draft=${DRAFT_ID}&step=approve`,
+  "/runtime-sign-in": `/runtime-sign-in?runtime=${SIGN_IN_RUNTIME}`,
   [PHONE_VIEW]: "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. `launched` is `full` with the longest lines its header can have. */
@@ -306,6 +309,7 @@ export function viewOrigin(view: string): string {
 const VIEW_READY: Readonly<Record<string, string>> = {
   "/authorize": ".authorize-buttons .k-button-primary:enabled",
   "/studio-approve": ".studio-actions .k-button-primary:enabled",
+  "/runtime-sign-in": ".runtime-sign-in .k-button-primary:enabled",
 };
 
 /** The views with a bar that sticks at every width, not only on a phone. */
@@ -321,6 +325,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
   "/environments-open": ENVIRONMENTS_FIXTURES,
   "/studio-approve": STUDIO_FIXTURES,
+  "/runtime-sign-in": RUNTIME_SIGN_IN_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
@@ -368,8 +373,9 @@ async function answer(route: Route, view: string, page: string): Promise<void> {
     return fulfilFile(route, `${E2E_DIR}${selfTest}`, TYPES[extname(selfTest) || ".html"] ?? "text/html; charset=utf-8", server.SECURITY_HEADERS);
   }
   if (request.method() === "GET" && server.APP_ROUTES.has(path)) {
-    // Only the Sessions page runs the terminal, so only it gets the looser style policy (server.ts), and not where it shows the read-only screen (remote.ts).
-    const headers = path === "/sessions" && view !== SESSION_VIEWS.read ? { ...server.SECURITY_HEADERS, "Content-Security-Policy": server.LOCAL_PAGE_CSP } : server.SECURITY_HEADERS;
+    // A page with a terminal gets the looser style policy (server.ts), but not where Sessions shows the read-only screen (remote.ts).
+    const policy = view === SESSION_VIEWS.read ? undefined : server.pagePolicy(path);
+    const headers = policy === undefined ? server.SECURITY_HEADERS : { ...server.SECURITY_HEADERS, "Content-Security-Policy": policy };
     return fulfilFile(route, `${UI_DIR}index.html`, "text/html; charset=utf-8", headers);
   }
   // serveApp's file pattern: a name in dist/ui or dist/ui/assets, never a path outside it.
@@ -2404,7 +2410,7 @@ async function baselineEntries(): Promise<string[] | undefined> {
 }
 
 /** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting and the approval of a draft. `viewAddress` has the address the last five open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve"] as const;
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
