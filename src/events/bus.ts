@@ -65,6 +65,8 @@ export const EVENT_TYPES = [
   "repo-trust-used",
   /** A gate the owner loosened (`autoMerge` on, `requireSignature` off, `gates.acceptResults` at `auto`, `gates.messagePeople` or `gates.breakingChanges` at `decide`, a repository in `gates.folderTrust`) let a merge, an answer, a `ships: none` result, a manager's own decision or a worker's folder-trust prompt go ahead without asking; nothing to do. */
   "gate-skipped",
+  /** The egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record. */
+  "secret-misuse",
   /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
   "stall",
   /** A draft was published as this track; once per draft. */

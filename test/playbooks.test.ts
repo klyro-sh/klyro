@@ -3117,6 +3117,7 @@ describe("quality gate reviewer agents", () => {
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("| `blocker-unbriefed` |");
     expect(manager).toContain("| `held-unblocked` |");
+    expect(manager).toContain("| `secret-misuse` |");
     const holds = manager.slice(manager.indexOf("## Holds"), manager.indexOf("## Never"));
     expect(holds).toContain('gets a "blocked by" dependency on that work');
     const commands = holds.split("\n").filter((line) => line.startsWith("klyro ticket block "));

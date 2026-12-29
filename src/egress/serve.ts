@@ -6,6 +6,7 @@ import { isNotFound } from "../fsutil.js";
 import { SAFE_NAME } from "../sessions/activity.js";
 import { createEgressAuthority, type EgressAuthority } from "./authority.js";
 import { AuthorityFiles, type ReadAuthorities } from "./authority-files.js";
+import { MisuseRecorder } from "./misuse.js";
 import { type EgressProxy, type EgressProxyOptions, startEgressProxy } from "./proxy.js";
 import { EgressLog, errorCode } from "./serve-log.js";
 import { type EgressSecretSources, sessionSecrets, SharedStoreReader } from "./serve-secrets.js";
@@ -18,7 +19,8 @@ import type { EgressSecrets } from "./tls-end.js";
  * closes and opens what differs. Only for a session whose file names an
  * environment it makes a certificate authority, writes its certificate for the
  * session's tools, and reads the owner's environments and the secret store,
- * once a request needs them.
+ * once a request needs them. A misused placeholder is logged and recorded
+ * (misuse.ts).
  */
 
 const SCAN_EVERY_MS = 1_000;
@@ -37,7 +39,7 @@ export interface EgressServerDeps {
   readonly files?: EgressFileSystem;
   /** The names in a folder. */
   readonly list?: (dir: string) => Promise<string[]>;
-  /** The time limit of the closes. Its timer must keep the process alive: a close that hangs may leave nothing else that does. */
+  /** The time limits of the closes and of the last writes of the record of misuses, and the pause between its writes. Its timer must keep the process alive: a close that hangs may leave nothing else that does. */
   readonly after?: After;
   /** The usual certificate authorities: those of Node, unless a test passes its own. */
   readonly readAuthorities?: ReadAuthorities;
@@ -93,6 +95,8 @@ export class EgressServer {
   private readonly sessions = new Map<string, Session>();
   private readonly reader: SharedStoreReader;
   private readonly certificates: AuthorityFiles;
+  /** For the whole process, so that its counts outlive an instance and its session's file. */
+  readonly misuses: MisuseRecorder;
   /** The certificate folders that could not be removed, each with the code last printed. */
   private readonly unremoved = new Map<string, string>();
   /** The code last printed for the folder of them all, while it cannot be listed. */
@@ -101,6 +105,7 @@ export class EgressServer {
 
   constructor(private readonly deps: EgressServerDeps) {
     this.log = new EgressLog(deps.clock, deps.write);
+    this.misuses = new MisuseRecorder({ stateDir: deps.stateDir, clock: deps.clock, after: deps.after ?? keepAliveAfter, log: (text) => this.log.event(text) });
     this.reader = new SharedStoreReader(deps.sources.store, deps.clock);
     this.certificates = new AuthorityFiles(
       deps.stateDir,
@@ -130,7 +135,9 @@ export class EgressServer {
 
   async shutdown(): Promise<void> {
     this.stopped = true;
+    this.misuses.stop();
     await this.closeAll([...this.sessions.keys()]);
+    await this.misuses.end();
     this.log.end();
   }
 
@@ -307,7 +314,9 @@ export class EgressServer {
         if (reporting.secrets) this.log.use(name, use);
       },
       onMisuse: (misuse) => {
-        if (reporting.secrets) this.log.misuse(name, misuse);
+        if (!reporting.secrets) return;
+        this.log.misuse(name, misuse);
+        this.misuses.record(name, part.track, misuse);
       },
     };
   }
