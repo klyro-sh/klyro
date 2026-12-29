@@ -285,6 +285,13 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/push/google.ts",
   "src/push/send.ts",
   "src/push/transport.ts",
+  "src/web/shared-environments.ts",
+  "web/src/views/Environments.tsx",
+  "web/src/views/environments/**",
+  // Lays out the hosts and the old values in the dialog the owner signs.
+  "web/src/views/environments.css",
+  // Decides which files of an install `klyro verify` compares with the release.
+  "src/dist-files.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];

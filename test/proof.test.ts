@@ -303,6 +303,57 @@ describe("klyro prove", () => {
     expect(parseProofSettings(JSON.stringify({ version: 1, command: ["./zuke", "test"], tests: ["test/**"], timeoutMinutes: 60 }))).toHaveProperty("settings");
   });
 
+  it("takes notTests beside tests, and names it in the problem of a wrong one", () => {
+    const parse = (over: object) => parseProofSettings(JSON.stringify({ version: 1, command: ["x"], tests: ["test/**"], ...over }));
+    const many = (count: number) => Array.from({ length: count }, (_, i) => `test/${i}.test.ts`);
+    expect(parse({ notTests: ["test/a.test.ts"] })).toEqual({ settings: { version: 1, command: ["x"], tests: ["test/**"], notTests: ["test/a.test.ts"] } });
+    expect(parse({ notTests: many(200) })).toHaveProperty("settings");
+    for (const wrong of [{ notTests: [] }, { notTests: [""] }, { notTests: many(201) }, { tests: undefined, notTests: ["test/a.test.ts"] }]) {
+      expect(parse(wrong), JSON.stringify(wrong).slice(0, 80)).toEqual({ problem: expect.stringContaining("notTests") });
+    }
+  });
+
+  it("takes the files of notTests out of the tests", () => {
+    const files = ["src/a.ts", "test/a.test.ts", "test/b.test.ts", "test/port/x.test.ts"].map((path) => ({ path, status: "M" as const }));
+    const c = classify(files, ["test/**"], ["test/a.test.ts", "test/port/**"]);
+    expect(c.tests.map((f) => f.path)).toEqual(["test/b.test.ts"]);
+    expect(c.reverted.map((f) => f.path)).toEqual(["src/a.ts", "test/a.test.ts", "test/port/x.test.ts"]);
+  });
+
+  it("puts a changed suite of notTests back for the reverted run, and skips a PR that changes only such suites", async () => {
+    const settings = JSON.stringify({ version: 1, command: ["node", "check.mjs"], tests: ["test/**"], notTests: ["test/port.test.txt"] });
+    const record = `import { readFileSync, writeFileSync } from "node:fs";
+const r = (p) => readFileSync(p, "utf8").trim();
+writeFileSync(process.env.SEEN, JSON.stringify({ a: r("src/a.txt"), test: r("test/a.test.txt"), port: r("test/port.test.txt") }) + "\\n", { flag: "a" });
+process.exit(r("src/a.txt") === "new" ? 0 : 1);
+`;
+    const files: Files = { ...baseFiles(settings), "check.mjs": record, "test/a.test.txt": "old\n", "test/port.test.txt": "old\n" };
+    const base = await pr(files, { "src/a.txt": "new\n", "test/a.test.txt": "new\n", "test/port.test.txt": "new\n" });
+    const seen = join(scratch, `seen-${n}`);
+    expect((await prove({ dir: repo, base, out: out() }, harness({ env: { ...gitEnv, SEEN: seen } }).deps)).code).toBe(0);
+    expect(await readResult()).toMatchObject({ outcome: "proved", tests: ["test/a.test.txt"], reverted: ["src/a.txt", "test/port.test.txt"] });
+    expect((await readFile(seen, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as unknown)).toEqual([
+      { a: "new", test: "new", port: "new" },
+      { a: "old", test: "new", port: "old" },
+    ]);
+    expect(await status()).toBe("");
+
+    const only = await pr(files, { "test/port.test.txt": "new\n" });
+    const h = harness({ spawn: (() => expect.unreachable("the command must not run")) as never });
+    expect((await prove({ dir: repo, base: only, out: out() }, h.deps)).code).toBe(0);
+    expect(h.lines).toEqual([`Skipped: ${LEFT_OUT}.`]);
+    expect(await readResult()).toMatchObject({ outcome: "skipped", reason: LEFT_OUT });
+  });
+
+  it("ignores the notTests that a PR itself adds or changes", async () => {
+    const settings = (notTests?: string[]) => JSON.stringify({ version: 1, command: ["node", "check.mjs"], tests: ["test/**"], notTests });
+    for (const before of [undefined, ["test/other.test.txt"]]) {
+      const base = await pr(baseFiles(settings(before)), { ...proving, ".klyro/proof.json": settings(["test/a.test.txt"]) });
+      expect((await prove({ dir: repo, base, out: out() }, harness().deps)).code).toBe(0);
+      expect(await readResult()).toMatchObject({ outcome: "proved", tests: ["test/a.test.txt"], reverted: [".klyro/proof.json", "src/a.txt"] });
+    }
+  });
+
   it("classifies by the tests globs, else isTestPath; a rename is a delete and an add; a submodule is in neither", () => {
     const raw = [
       ":100644 100644 a b M", "src/a.ts",
@@ -1336,15 +1387,26 @@ async function filesUnder(dir: string): Promise<string[]> {
     .sort();
 }
 
+/** The two files that hold the list of those suites. */
+const LISTS = [".klyro/proof.json", "test/local-port-suites.json"] as const;
+
+/** The paths that do not stand on exactly one line of `text`, alone. */
+function notOnOwnLine(text: string, paths: readonly string[]): string[] {
+  const lines = text.split("\n").map((line) => line.trim().replace(/,$/, ""));
+  return paths.filter((path) => lines.filter((line) => line === JSON.stringify(path)).length !== 1);
+}
+
 describe("Klyro's own proof settings", () => {
   let listed: string[] = [];
   let tests: string[] = [];
+  let notTests: string[] = [];
 
   beforeAll(async () => {
     listed = await readLocalPortSuites();
     const parsed = parseProofSettings(await readFile(join(REPO, ".klyro", "proof.json"), "utf8"));
     if (!("settings" in parsed)) throw new Error(parsed.problem);
     tests = parsed.settings.tests ?? [];
+    notTests = parsed.settings.notTests ?? [];
   });
 
   it("finds an unlisted suite that starts a server", () => {
@@ -1379,8 +1441,52 @@ describe("Klyro's own proof settings", () => {
       // Vitest must pass where it finds no test in the files: a run that fails for that would count as proof.
       changedTests: ["./node_modules/.bin/vitest", "run", "--bail=1", "--passWithNoTests"],
       timeoutMinutes: 20,
-      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|egress-tls.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|process-sandbox-live.test.ts|remote-full.test.ts|remote.test.ts|runtime-sign-in-socket.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
+      tests: ["test/**", "web/src/**/*.test.{ts,tsx}"],
+      // The next tests hold what is in it and how it is written.
+      notTests: expect.any(Array),
     });
+  });
+
+  it("leaves out exactly the suites that bind a local port, each on a line of its own in both files", async () => {
+    expect(notTests).toEqual(listed);
+    for (const file of LISTS) expect(notOnOwnLine(await readFile(join(REPO, file), "utf8"), listed), file).toEqual([]);
+  });
+
+  it("finds two paths on one line", () => {
+    expect(notOnOwnLine('[\n  "test/a.test.ts",\n  "test/b.test.ts"\n]\n', ["test/a.test.ts", "test/b.test.ts"])).toEqual([]);
+    expect(notOnOwnLine('[\n  "test/a.test.ts", "test/b.test.ts",\n  "test/c.test.ts"\n]\n', ["test/a.test.ts", "test/b.test.ts", "test/c.test.ts"])).toEqual(["test/a.test.ts", "test/b.test.ts"]);
+  });
+
+  it("merges two branches that each add a suite, with one entry between them, without a conflict", async () => {
+    const dir = await mkdtemp(join(root, "lists-"));
+    const real = await Promise.all(LISTS.map(async (file) => ({ file, text: await readFile(join(REPO, file), "utf8") })));
+    const [first = "", second = ""] = listed.slice(3, 5);
+    const write = async (before?: string, added?: string) => {
+      for (const { file, text } of real) {
+        const lines = text.split("\n");
+        const at = lines.findIndex((line) => line.trim() === `"${before}",`);
+        if (before !== undefined) expect(at, file).toBeGreaterThan(0);
+        if (before !== undefined && added !== undefined) lines.splice(at, 0, (lines[at] ?? "").replace(before, added));
+        await writeFile(join(dir, file), lines.join("\n"));
+      }
+    };
+    for (const file of LISTS) await mkdir(join(dir, file, ".."), { recursive: true });
+    await git(dir, "init", "-q", "-b", "main");
+    await write();
+    await git(dir, "add", "-A");
+    await git(dir, "commit", "-qm", "base");
+    // One suite before the fourth entry and one before the fifth: the fourth stands between them.
+    for (const [branch, before, added] of [["one", first, "test/new-one.test.ts"], ["two", second, "test/new-two.test.ts"]] as const) {
+      await git(dir, "checkout", "-q", "-b", branch, "main");
+      await write(before, added);
+      await git(dir, "commit", "-qam", branch);
+    }
+    await git(dir, "merge", "-q", "--no-edit", "one");
+
+    const want = [...listed.slice(0, 3), "test/new-one.test.ts", first, "test/new-two.test.ts", ...listed.slice(4)];
+    const merged = await Promise.all(LISTS.map((file) => readFile(join(dir, file), "utf8")));
+    expect(parseProofSettings(merged[0] ?? "")).toMatchObject({ settings: { notTests: want } });
+    expect(JSON.parse(merged[1] ?? "")).toEqual(want);
   });
 
   it("names the artifact that the CI job uploads", async () => {
@@ -1399,6 +1505,7 @@ describe("Klyro's own proof settings", () => {
     const item = agents.split("\n").find((line) => line.startsWith("- `.klyro/proof.json`: "));
     expect(item).toContain("`./zuke proof`");
     expect(item).toContain("`test/local-port-suites.json`");
+    expect(item).toContain("`notTests`");
     expect(item).toContain("`changedTests`");
     expect(item).toContain("`--bail=1`");
     expect(item).toContain("`ci`");
@@ -1411,6 +1518,7 @@ describe("Klyro's own proof settings", () => {
     const got = classify(
       files.map((path) => ({ path, status: "M" as const })),
       tests,
+      notTests,
     ).tests.map((f) => f.path);
     expect(got).toEqual(expected);
     expect(got).toContain("test/local-port-suites.json");
@@ -1419,15 +1527,15 @@ describe("Klyro's own proof settings", () => {
 
   it("skips a PR whose only changed tests are listed suites, and proves one that changes another", () => {
     const server = { path: "src/web/server.ts", status: "M" as const };
-    expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }], tests))).toBe("the PR adds or changes no test file");
-    expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }, { path: "test/pipeline.test.ts", status: "M" }], tests))).toBeUndefined();
+    expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }], tests, notTests))).toBe("the PR adds or changes no test file");
+    expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }, { path: "test/pipeline.test.ts", status: "M" }], tests, notTests))).toBeUndefined();
   });
 
   it("skips a PR that changes only tests, listed suites among them, and runs once any other file changed", () => {
     const file = (path: string, status: "A" | "D" | "M" = "M") => ({ path, status });
     const suite = file("test/remote-full.test.ts");
     const other = file("test/notices.test.ts");
-    const reasonOf = (...files: ReturnType<typeof file>[]) => skipReason(classify(files, tests));
+    const reasonOf = (...files: ReturnType<typeof file>[]) => skipReason(classify(files, tests, notTests));
 
     expect(reasonOf(suite)).toBe(LEFT_OUT);
     expect(reasonOf(suite, other, file("changes/x.md", "A"))).toBe(LEFT_OUT);
@@ -1437,7 +1545,7 @@ describe("Klyro's own proof settings", () => {
     const server = file("src/web/server.ts");
     expect(reasonOf(server, suite)).toBe("the PR adds or changes no test file");
     expect(reasonOf(server, suite, other)).toBeUndefined();
-    expect(classify([server, suite, other], tests).reverted).toEqual([server, suite]);
+    expect(classify([server, suite, other], tests, notTests).reverted).toEqual([server, suite]);
     expect(reasonOf(file("README.md"), suite, other)).toBeUndefined();
 
     expect(reasonOf(file("test/notices.test.ts", "D"))).toBe("the PR adds or changes no test file");
