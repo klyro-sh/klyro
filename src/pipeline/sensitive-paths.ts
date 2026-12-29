@@ -93,10 +93,12 @@ export const KLYRO_EXTRAS: readonly string[] = [
  * merges, so that a change to it never merges itself, code that guards the
  * owner's machine, secrets and devices, and what a session is told, what its
  * commands refuse, what the web API accepts, what makes a brief count as ready
- * and how the page has the owner sign. A file on neither this list nor the
- * sensitive one merges without asking. It counts only while
- * `selfImprovement.autoMerge` is on, since every pull request of the triage asks
- * while it is off, and never for a ticket's pull request.
+ * and how the page has the owner sign, and code that shows or records what was
+ * loosened, keeps Klyro's state and events whole or sets up what a machine
+ * runs. A file on neither this list nor the sensitive one merges without
+ * asking. It counts only while `selfImprovement.autoMerge` is on, since every
+ * pull request of the triage asks while it is off, and never for a ticket's
+ * pull request.
  */
 export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/pipeline/**",
@@ -257,6 +259,13 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/run-folder.ts",
   "src/web/runtime-checks.ts",
   "src/web/schemas-environments.ts",
+  "src/doctor.ts",
+  "src/activity-log.ts",
+  "src/terminal-activity.ts",
+  "src/web/activity.ts",
+  "src/lock.ts",
+  "src/events/bus.ts",
+  "src/setup/wizard.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];

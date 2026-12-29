@@ -17,7 +17,6 @@ const ROOT = join(import.meta.dirname, "..");
  * file on one of its own lists, whatever stands here.
  */
 const MAY_MERGE: readonly string[] = [
-  "src/activity-log.ts",
   "src/away.ts",
   "src/batch.ts",
   "src/changelog.ts",
@@ -30,13 +29,10 @@ const MAY_MERGE: readonly string[] = [
   "src/commands/verify.ts",
   "src/comments.ts",
   "src/confirm.ts",
-  "src/doctor.ts",
-  "src/events/bus.ts",
   "src/friction.ts",
   "src/helper-runs.ts",
   "src/job-failures.ts",
   "src/local-time.ts",
-  "src/lock.ts",
   "src/memory-digest-types.ts",
   "src/memory-digest.ts",
   "src/once.ts",
@@ -56,15 +52,12 @@ const MAY_MERGE: readonly string[] = [
   "src/settings-explain.ts",
   "src/setup/main.ts",
   "src/setup/terminal.ts",
-  "src/setup/wizard.ts",
   "src/stdin.ts",
-  "src/terminal-activity.ts",
   "src/token-cost.ts",
   "src/triage-cost.ts",
   "src/triage-held.ts",
   "src/triage-standing.ts",
   "src/version.ts",
-  "src/web/activity.ts",
   "src/web/feed.ts",
   "src/web/needs.ts",
   "src/web/open-sessions.ts",
@@ -323,6 +316,13 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/run-folder.ts",
       "src/web/runtime-checks.ts",
       "src/web/schemas-environments.ts",
+      "src/doctor.ts",
+      "src/activity-log.ts",
+      "src/terminal-activity.ts",
+      "src/web/activity.ts",
+      "src/lock.ts",
+      "src/events/bus.ts",
+      "src/setup/wizard.ts",
       "test/always-ask.test.ts",
     ]);
     const files = await tracked();
@@ -334,7 +334,7 @@ describe("the files that always ask in a pull request of the triage", () => {
     const unknown = (await tracked()).filter((path) => !asks(path) && !mayMerge(path));
     expect(
       unknown,
-      "With selfImprovement.autoMerge on, a triage pull request that changes only these files would merge without asking. If one guards the machine, a secret, a device or these merges, or decides what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready or how the page has the owner sign, add it to TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts and to the list pinned in this test. If not, add it to MAY_MERGE in this test.",
+      "With selfImprovement.autoMerge on, a triage pull request that changes only these files would merge without asking. If one guards the machine, a secret, a device or these merges, or decides what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready or how the page has the owner sign, or shows or records what was loosened, keeps Klyro's state and events whole or sets up what a machine runs, add it to TRIAGE_ALWAYS_ASK in src/pipeline/sensitive-paths.ts and to the list pinned in this test. If not, add it to MAY_MERGE in this test.",
     ).toEqual([]);
   });
 
