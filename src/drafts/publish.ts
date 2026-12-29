@@ -423,8 +423,11 @@ class PublishRun {
         throw this.wait(step, `the tracker did not say whether it opened the issue (${kindOf(error)}), so it may exist`, SETTLE_MS);
       }
       await this.keep(store.stepRefused(this.id, { step: step.name })).catch(() => {});
-      const elsewhere = step.kind === "parent" ? ", or name another repository of the draft for the parent issue" : "";
-      throw this.stop(step, `opening the issue in ${issue.repository} failed (${kindOf(error)}), and nothing was opened`, `Settle that${elsewhere}, then run publishing again`);
+      // After an earlier attempt the step stays on record, and with it the parent's repository.
+      const first = before === undefined;
+      const elsewhere = first && step.kind === "parent" ? ", or name another repository of the draft for the parent issue" : "";
+      const opened = first ? "nothing was opened" : "this attempt opened nothing, but an earlier one may have";
+      throw this.stop(step, `opening the issue in ${issue.repository} failed (${kindOf(error)}), and ${opened}`, `Settle that${elsewhere}, then run publishing again`);
     }
     return this.opened(step, made);
   }

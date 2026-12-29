@@ -475,6 +475,25 @@ describe("an issue that may have been opened", () => {
     await w.expectPublished(id);
   });
 
+  it("offers no other repository for the parent while an earlier attempt may have opened it", async () => {
+    const w = await world();
+    const id = await w.approved();
+    w.set.tracker.opening = (_open, title, body) => Promise.reject(lost(title, body));
+    await w.failure(w.publish(id));
+    w.clock.advance(2 * MINUTE);
+    w.set.tracker.opening = (_open, title, body) => Promise.reject(refused(title, body));
+    const { message } = await w.failure(w.publish(id));
+    expect(message).toContain("this attempt opened nothing, but an earlier one may have");
+    expect(message).not.toContain("another repository");
+    expect((await w.failure(w.publish(id, { parentRepo: "o/second" }))).message).toContain("was O/r and is now o/second");
+    w.set.tracker.opening = undefined;
+    // The refused attempt left no time to wait from, so the next run starts one.
+    expect(await w.failure(w.publish(id))).toMatchObject({ step: "parent", waitMs: 2 * MINUTE });
+    w.clock.advance(2 * MINUTE);
+    await w.publish(id);
+    await w.expectPublished(id);
+  });
+
   it("stops, opens nothing and names what it found when it cannot tell", async () => {
     const marker = (id: string) => `<!-- klyro:draft ${id} ticket store -->`;
     const cases: ReadonlyArray<readonly [string, (w: World, id: string) => void, readonly string[]]> = [
