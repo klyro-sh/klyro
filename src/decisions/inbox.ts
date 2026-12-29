@@ -188,10 +188,9 @@ export class Inbox {
       stored.blindPick?.state === "pending" && Date.parse(stored.postedAt) + BLIND_TIMEOUT_MS + 60_000 < this.deps.now()
         ? { ...stored, blindPick: { state: "failed", error: "the second pick was cut off before it finished" } }
         : stored;
-    const required = needsSignature(decision, signatureGate(decision, tracks, triageSigned).on);
+    const required = signatureRequired(decision, tracks, triageSigned);
     const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys, this.deps.appKeys);
-    const countsUnsigned = !required && (!isTriageQuestion(decision) || (signature.state === "unsigned" && decision.answer?.by !== "remote"));
-    const settled = decision.status === "answered" && (countsUnsigned || signature.state === "signed");
+    const settled = decision.status === "answered" && (signature.state === "signed" || (!required && countsWithoutSignature(decision, signature)));
     return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || (macPasskey && isMergeQuestion(decision)), signature, settled };
   }
 
@@ -222,8 +221,8 @@ export class Inbox {
   async answer(id: string, request: AnswerRequest, signer?: Signer, client?: string): Promise<{ view: DecisionView; told: boolean; gateSkipped: boolean }> {
     const decision = await this.deps.store.get(id);
     const note = request.note?.trim() ?? "";
-    const gate = signatureGate(decision, await this.deps.registry.list(), await this.triageSignedFor([decision]));
-    const required = needsSignature(decision, gate.on);
+    const tracks = await this.deps.registry.list();
+    const required = signatureRequired(decision, tracks, await this.triageSignedFor([decision]));
     const remoteTriage = !required && request.by === "remote" && isTriageQuestion(decision);
     const mergeOnPage = remoteTriage || (request.by !== "cli" && isMergeQuestion(decision) && (await this.macPasskeyFor([decision])));
     let signature;
@@ -260,7 +259,7 @@ export class Inbox {
                 ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
                 : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature === undefined ? "" : client === undefined ? "; signed with the owner's passkey" : "; signed with the key of the owner's Klyro app"}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
-        ...(gateSkipped ? [{ type: "gate-skipped" as const, ...about, detail: unsignedAnswerDetail(id, gate.source) }] : []),
+        ...(gateSkipped ? [{ type: "gate-skipped" as const, ...about, detail: unsignedAnswerDetail(id, trackSignatureGate(decision, tracks).source) }] : []),
       ]);
     } catch {
       // The answer is saved; the asker still finds it with `klyro decision wait` or `show`.
@@ -317,10 +316,23 @@ export class Inbox {
   }
 }
 
-/** `requireSignature` for the decision's track, and where its value comes from; for a pull request of the triage, on no track, `triageSigned`, whose source nothing shows. */
-function signatureGate(decision: Decision, tracks: readonly TrackEntry[], triageSigned: boolean): { on: boolean; source: GateSource } {
-  // Before any track, since one of the same ref may be registered.
-  if (isTriageQuestion(decision)) return { on: triageSigned, source: "default" };
+/**
+ * Whether an answer to a decision that needs no signature counts as it is. About a pull request of the triage,
+ * one from another device never does, and neither does one whose signature does not verify.
+ */
+function countsWithoutSignature(decision: Decision, signature: DecisionView["signature"]): boolean {
+  if (!isTriageQuestion(decision)) return true;
+  if (decision.answer?.by === "remote") return false;
+  return signature.state === "unsigned";
+}
+
+/** Whether the answer needs a signature: `triageSigned` decides for a pull request of the triage, also when a track of the same ref is registered, and the track's switch for the rest. */
+function signatureRequired(decision: Decision, tracks: readonly TrackEntry[], triageSigned: boolean): boolean {
+  return needsSignature(decision, isTriageQuestion(decision) ? triageSigned : trackSignatureGate(decision, tracks).on);
+}
+
+/** `requireSignature` for the decision's track, and where its value comes from. */
+function trackSignatureGate(decision: Decision, tracks: readonly TrackEntry[]): { on: boolean; source: GateSource } {
   const track = parseTicketRef(decision.posted.track);
   const entry = tracks.find((e) => sameTicket(e.ref, track));
   // Signing stays on unless the owner turned it off, and always on a track that is not registered.

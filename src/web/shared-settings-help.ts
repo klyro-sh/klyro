@@ -701,7 +701,7 @@ const CONFIG_HELP: SettingsHelp = {
     what:
       "Whether your answer to the question to merge a pull request of the daily triage counts only with your passkey signature. " +
       "Off, an unsigned answer counts when you give it with klyro decision answer in a terminal, or on the localhost page while no passkey is registered on the Mac. Once one is, an answer on the page is signed all the same, and one from the Tailscale page or the mobile app always is. A signature that does not verify never counts. " +
-      "An unsigned answer rests on the guard and on the command's own refusal alone, which keep Klyro's sessions from answering in your name. That goes also for the triage session that wrote the pull request, which has no OS sandbox. " +
+      "An unsigned answer rests on the guard and on the command's own refusal alone, which keep Klyro's sessions from answering in your name. That goes also for the triage session that wrote the pull request, which has no OS sandbox. A script that writes such an answer straight into Klyro's files passes both, and only the signature shows that it is not yours. " +
       "While updates.auto is on and updates.channel is branch, this machine installs what such an answer merges. " +
       "Each merge on an unsigned answer leaves a comment on the pull request. No track's switch and no gate changes this, and it changes no other decision.",
     when: "Leave it on. Turn it off only when you must answer in a terminal and accept that risk.",
@@ -710,7 +710,7 @@ const CONFIG_HELP: SettingsHelp = {
     risk: "high",
     confirm: {
       value: false,
-      text: "Klyro will merge the triage's changes to its own code on an answer without your passkey. Only the guard and the command's own refusal then keep a session from answering in your name, also the triage session that wrote the pull request, which has no OS sandbox. While updates.auto is on and updates.channel is branch, this machine installs what such an answer merges. Turn it off?",
+      text: "Klyro will merge the triage's changes to its own code on an answer without your passkey. Only the guard and the command's own refusal then keep a session from answering in your name, also the triage session that wrote the pull request, which has no OS sandbox. A script that writes such an answer straight into Klyro's files passes both. While updates.auto is on and updates.channel is branch, this machine installs what such an answer merges. Turn it off?",
     },
     takesEffect: "now",
     source: "src/decisions/inbox.ts",

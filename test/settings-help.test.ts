@@ -263,6 +263,7 @@ describe("settings help catalogue", () => {
     for (const text of [what, confirm?.text]) {
       expect(text).toMatch(/guard .*the command's own refusal/);
       expect(text).toContain("the triage session that wrote the pull request, which has no OS sandbox");
+      expect(text).toContain("A script that writes such an answer straight into Klyro's files passes both");
       expect(text).toContain("While updates.auto is on and updates.channel is branch, this machine installs what such an answer merges.");
     }
     expect(what).toContain("klyro decision answer in a terminal, or on the localhost page while no passkey is registered");
