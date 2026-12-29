@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -7,7 +7,7 @@ import { REFRESH_TOKEN_MS } from "../src/identity/oauth.js";
 import { IdentityRemovalError } from "../src/identity/removal.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { LockTimeoutError } from "../src/lock.js";
-import { type PhoneAddress, phoneAddress, PushPhonesUnreadableError } from "../src/push/phones.js";
+import { type PhoneAddress, phoneAddress, PushPhoneStore, PushPhonesUnreadableError } from "../src/push/phones.js";
 import { APP_ORIGIN, APP_RESOURCE, addKey, hold } from "./app-keys.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
@@ -291,18 +291,17 @@ describe("a phone whose app lost its access", () => {
     const content = how === "damaged" ? `{${android("gone").token}` : await w.text();
     if (how === "damaged") await writeFile(w.phones.file, content);
     if (how === "held") await hold(w.phones.file);
-    if (how === "not writable") {
-      // The clients' own step must still work, so only the write of this file fails: a folder stands in its place.
-      await rm(w.phones.file);
-      await mkdir(w.phones.file);
-    }
+    // The command builds its own store, and only this file's write may fail.
+    if (how === "not writable") vi.spyOn(PushPhoneStore.prototype as unknown as { write: () => Promise<void> }, "write").mockRejectedValue(new Error("no space left on device"));
     const { out, err, failed } = await w.klyro("identity", "clients", "revoke", w.gone.client);
     expect([out, failed]).toEqual([`Removed the client ${w.gone.client}  "Klyro"  ${APP_ORIGIN}, with its tokens.\n`, false]);
     expect(err.trim().split("\n")).toEqual([expect.stringContaining("push notifications")]);
     expect(err).not.toContain("fake-test-token");
-    if (how === "not writable") return;
+    if (how === "not writable") expect(err).toContain("no space left on device");
+    expect((await w.clients.list()).map((c) => c.id)).toEqual([w.kept.client]);
     expect(await w.text()).toBe(content);
-    if (how === "held") expect(await w.counting()).toEqual([w.kept.client]);
+    if (how === "damaged") expect(await w.phones.counting(on)).toHaveProperty("unreadable");
+    else expect(await w.counting()).toEqual([w.kept.client]);
   });
 
   it("is no step of a removal's error, which names the steps it always did", async () => {
