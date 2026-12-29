@@ -429,8 +429,8 @@ const VERIFY_FIX: CheckFix = { kind: "command", command: "klyro verify", why: "c
 /**
  * The last `klyro verify` (SPEC "Verifying an install"), as verify.json holds
  * it. It never starts a run. The detail goes over Tailscale with GET /now, so
- * it takes only the date, the names of the failed checks and whether the
- * release was checked from the file.
+ * it takes from the file only the date, the names of the failed checks,
+ * whether the release was checked and whether the build differs.
  */
 async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const last = await readLastVerify(deps.paths.stateDir);
@@ -447,7 +447,9 @@ async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
     const detail = `${outcome}, but ${why}; \`klyro verify\` checks again`;
     return failed.length > 0 ? { status: "warn", detail, fixes: [VERIFY_FIX] } : { status: "ok", detail };
   }
-  if (failed.length === 0) return { status: "ok", detail: outcome };
+  // Not a warning: the same commit may never give the same bytes on this platform, and a warning that never ends would hide others.
+  const differs = last.checks.some((check) => check.name === "build" && check.status === "warn");
+  if (failed.length === 0) return { status: "ok", detail: differs ? `${outcome}, but the build differs from the published one` : outcome };
   // Past the newest release is a normal state (README, "Follow signed releases").
   if (failed.length === 1 && release?.status === "fail" && release.reason === "not-at-release") {
     return { status: "warn", detail: `${outcome}; the checkout is not at a release, and the next signed one brings it back`, fixes: [VERIFY_FIX] };

@@ -25,6 +25,7 @@ const REGISTRY = "https://registry.npmjs.org/";
 const NOW = Date.UTC(2026, 11, 26, 9, 30);
 /** Every test but those of the release check follows the branch. */
 const SKIPPED = "skip release: this install follows its branch by choice (`updates.channel` is `branch`), where Klyro checks no signatures";
+const NO_BUILD = "skip build: there is no confirmed release to compare dist/ with";
 const VERIFIED = "249 packages have verified registry signatures";
 const OK: RunResult = { code: 0, stdout: "", stderr: "" };
 
@@ -118,6 +119,27 @@ interface Options {
   readonly env?: NodeJS.ProcessEnv;
   /** Answers in place of git; undefined runs it. */
   readonly git?: (args: readonly string[]) => RunResult | undefined;
+  /** Answers in place of gh's download or its check of the provenance; undefined lets it succeed. */
+  readonly gh?: (args: readonly string[]) => RunResult | undefined;
+  /** The bytes of the manifest that gh downloads: by default one that dist/ matches. */
+  readonly manifest?: string | Uint8Array;
+}
+
+const sha256 = (content: string | Uint8Array) => createHash("sha256").update(content).digest("hex");
+const manifestOf = (files: Files) => Object.entries(files).map(([path, content]) => `${sha256(content)}  ${path}\n`).join("");
+/** The files of the clone's dist/, whatever they are. */
+const distFiles = (): Files =>
+  Object.fromEntries(readdirSync(at("dist"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
+    const path = join(entry.parentPath, entry.name);
+    return [path.slice(at("dist/").length), readFileSync(path, "utf8")];
+  }));
+
+/** gh as a run that succeeds: a download puts the manifest into the folder it names. */
+function fakeGh(args: readonly string[], { gh, manifest }: Options): RunResult {
+  const answer = gh?.(args);
+  if (answer !== undefined) return answer;
+  if (args[0] === "release") writeFileSync(join(args[args.indexOf("--dir") + 1] ?? "", args[args.indexOf("--pattern") + 1] ?? ""), manifest ?? manifestOf(distFiles()));
+  return OK;
 }
 
 interface Call {
@@ -133,6 +155,7 @@ async function verify(options: Options = {}) {
     calls.push({ program, args, options: runOptions });
     if (program === "npm" && args[0] === "audit") return { ...OK, stdout: `audited 3 packages\n\n${VERIFIED}\n`, ...options.audit };
     if (program === "git" || program === "ssh-keygen") return (program === "git" ? options.git?.(args) : undefined) ?? runProcess(program, args, runOptions);
+    if (program === "gh") return fakeGh(args, options);
     if (program !== "tar") throw new Error(`unexpected program ${program}`);
     const result = await runProcess(program, args, runOptions);
     if (result.code !== 0) tarErrors.push(result.stderr);
@@ -158,7 +181,7 @@ async function verify(options: Options = {}) {
   );
   await program.parseAsync(["node", "klyro", "verify", ...(options.args ?? [])]);
   const lines = out.split("\n").slice(0, -1);
-  return { lines, out, fails: fail.mock.calls.length, calls, fetches, tarErrors, dependencies: lines[0] ?? "", signatures: lines[1] ?? "", release: lines[2] ?? "" };
+  return { lines, out, fails: fail.mock.calls.length, calls, fetches, tarErrors, dependencies: lines[0] ?? "", signatures: lines[1] ?? "", release: lines[2] ?? "", build: lines[3] ?? "" };
 }
 
 /** Serves the tarballs under names that say nothing about them. */
@@ -177,7 +200,7 @@ async function expectProblem(text: string): Promise<void> {
 describe("klyro verify: dependencies", () => {
   it("passes a clean install and counts the optional package that is not there", async () => {
     const result = await verify();
-    expect(result.lines).toEqual(["pass dependencies: 3 packages match package-lock.json (1 optional not installed)", `pass signatures: ${VERIFIED}`, SKIPPED]);
+    expect(result.lines).toEqual(["pass dependencies: 3 packages match package-lock.json (1 optional not installed)", `pass signatures: ${VERIFIED}`, SKIPPED, NO_BUILD]);
     expect(result.fails).toBe(0);
   });
 
@@ -448,6 +471,7 @@ describe("klyro verify: the result", () => {
         { name: "dependencies", status: "pass", detail: "3 packages match package-lock.json (1 optional not installed)" },
         { name: "signatures", status: "pass", detail: VERIFIED },
         { name: "release", status: "skip", detail: SKIPPED.slice("skip release: ".length) },
+        { name: "build", status: "skip", detail: NO_BUILD.slice("skip build: ".length) },
       ],
     });
     expect(fails).toBe(0);
@@ -461,7 +485,7 @@ describe("klyro verify: the result", () => {
     expect(fails).toBe(1);
     const kept = JSON.parse(readFileSync(join(stateDir, "verify.json"), "utf8")) as object;
     expect(kept).toEqual(JSON.parse(lines[0] ?? ""));
-    expect(kept).toMatchObject({ root, checks: [{ name: "dependencies", status: "fail" }, { name: "signatures", status: "pass" }, { name: "release", status: "skip" }] });
+    expect(kept).toMatchObject({ root, checks: [{ name: "dependencies", status: "fail" }, { name: "signatures", status: "pass" }, { name: "release", status: "skip" }, { name: "build", status: "skip" }] });
     expect(kept).not.toHaveProperty("lock");
   });
 
@@ -516,7 +540,7 @@ describe("klyro verify: the result", () => {
         throw new Error("boom");
       },
     });
-    expect(thrown.lines).toEqual(["fail dependencies: error: boom", `pass signatures: ${VERIFIED}`, SKIPPED]);
+    expect(thrown.lines).toEqual(["fail dependencies: error: boom", `pass signatures: ${VERIFIED}`, SKIPPED, NO_BUILD]);
     expect(thrown.fails).toBe(1);
     expect(left()).toEqual([]);
     expect(existsSync(join(stateDir, "verify.json"))).toBe(true);
@@ -545,6 +569,7 @@ describe("klyro verify: the result", () => {
       `fail dependencies: error: Klyro could not make a folder of its own in its state folder: ${join(stateDir, "run")} is not a folder`,
       `pass signatures: ${VERIFIED}`,
       SKIPPED,
+      NO_BUILD,
     ]);
     expect(fails).toBe(1);
     expect(fetches).toEqual([]);
@@ -626,9 +651,11 @@ describe("klyro verify: release", () => {
 
   /** The line of a failed check, which nothing else failed with. */
   async function failure(options: Options = {}, reason?: string): Promise<string> {
-    const { release, lines, fails } = await run(options);
+    const { release, build, calls, lines, fails } = await run(options);
     expect(lines.slice(0, 2)).toEqual(["pass dependencies: 1 packages match package-lock.json", `pass signatures: ${VERIFIED}`]);
     expect(release).toMatch(/^fail release: /);
+    expect(build).toBe(NO_BUILD);
+    expect(calls.filter((call) => call.program === "gh")).toEqual([]);
     expect(fails).toBe(1);
     const stored = kept().checks[2];
     expect(stored).toMatchObject({ name: "release", status: "fail" });
@@ -644,6 +671,7 @@ describe("klyro verify: release", () => {
       "pass dependencies: 1 packages match package-lock.json",
       `pass signatures: ${VERIFIED}`,
       `pass release: v0.2.0 at ${fixture.commit.slice(0, 7)}, signed by alice with the key ${fixture.fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`,
+      "pass build: 1 files match the build that v0.2.0 published",
     ]);
     expect(fails).toBe(0);
   });
@@ -800,8 +828,9 @@ describe("klyro verify: release", () => {
     putChannel("branch");
     const passed = await run();
     expect(passed.release).toBe(SKIPPED);
+    expect(passed.build).toBe(NO_BUILD);
     expect(passed.fails).toBe(0);
-    expect(passed.calls.filter((call) => call.program === "git" || call.program === "ssh-keygen")).toEqual([]);
+    expect(passed.calls.filter((call) => ["git", "ssh-keygen", "gh"].includes(call.program))).toEqual([]);
     expect((await run({ audit: { code: 1, stdout: "" } })).fails).toBe(1);
   });
 
@@ -849,7 +878,7 @@ describe("klyro verify: release", () => {
     expect(readdirSync(join(stateDir, "run"))).toEqual([]);
   });
 
-  it("prints and keeps the three checks and the build from before them", async () => {
+  it("prints and keeps the four checks and the build from before them", async () => {
     const build = { commit: fixture.commit, dirty: false };
     const { lines } = await run({
       args: ["--json"],
@@ -859,8 +888,199 @@ describe("klyro verify: release", () => {
       },
     });
     const printed = JSON.parse(lines[0] ?? "") as ReturnType<typeof kept>;
-    expect(printed.checks.map(({ name, status }) => [name, status])).toEqual([["dependencies", "pass"], ["signatures", "pass"], ["release", "pass"]]);
+    expect(printed.checks.map(({ name, status }) => [name, status])).toEqual([["dependencies", "pass"], ["signatures", "pass"], ["release", "pass"], ["build", "pass"]]);
     expect(printed.build).toEqual(build);
     expect(kept()).toEqual(printed);
   });
+
+  describe("build", () => {
+    /** dist/ as the release published it, beside its build.json. */
+    const PUBLISHED: Files = Object.fromEntries(["bin.js", "c1.js", "c2.js", "c3.js", "c4.js", "c5.js", "ui/index.html"].map((path) => [path, `${path}\n`]));
+    const NOTE = "Note: the release was built on another machine, so this is a reason to look and not proof of a change; docs/releasing.md says how to compare a build by hand";
+    let manifest: string;
+
+    beforeEach(() => {
+      for (const [path, content] of Object.entries(PUBLISHED)) put(at(`dist/${path}`), content);
+      manifest = manifestOf(distFiles());
+    });
+
+    /** The line of `build` in a run whose other checks pass. */
+    async function line(options: Options = {}, whileRunning: () => void = () => undefined) {
+      const result = await run({
+        manifest,
+        ...options,
+        // Runs after dist/build.json was read, so that `release` still passes.
+        fetchTarballs: async (urls, dir) => {
+          whileRunning();
+          return serveAll(urls, dir);
+        },
+      });
+      expect(result.lines.slice(0, 3).map((text) => text.split(" ")[0])).toEqual(["pass", "pass", "pass"]);
+      expect(readdirSync(join(stateDir, "run"))).toEqual([]);
+      return { ...result, ghs: result.calls.filter((call) => call.program === "gh") };
+    }
+
+    /** The reason of a failed build check. */
+    async function reason(options: Options = {}, whileRunning?: () => void): Promise<string> {
+      const { build, fails } = await line(options, whileRunning);
+      expect(build).toMatch(/^fail build: /);
+      expect(fails).toBe(1);
+      expect(kept().checks[3]).toMatchObject({ name: "build", status: "fail" });
+      return build.slice("fail build: ".length);
+    }
+
+    it("passes a dist/ that the manifest matches, and changes nothing in it", async () => {
+      const before = distFiles();
+      const { build, fails } = await line();
+      expect(build).toBe("pass build: 8 files match the build that v0.2.0 published");
+      expect(fails).toBe(0);
+      expect(distFiles()).toEqual(before);
+    });
+
+    it.each<[string, () => unknown, string]>([
+      ["a changed file", () => put(at("dist/bin.js"), "x\n"), "(1 changed): changed file bin.js"],
+      ["a missing file", () => rmSync(at("dist/ui/index.html")), "(1 missing): missing file ui/index.html"],
+      ["an added file", () => put(at("dist/ui/new.js")), "(1 added): added file ui/new.js"],
+      ["an added file with an escape character in its name", () => put(at("dist/new\u001b[31m.js")), "(1 added): added file new\\u001b[31m.js"],
+      ["an added file with a backslash in its name", () => put(at("dist/a\\b.js")), "(1 added): added file a\\b.js"],
+      ["a symlink in place of a file, though its target is the same", () => linkToCopy("dist/bin.js"), "(1 neither a file nor a folder): unexpected symlink bin.js"],
+      ["an added symlink to nothing", () => symlinkSync("nowhere", at("dist/link")), "(1 neither a file nor a folder): unexpected symlink link"],
+      ["a named pipe, which it does not open", () => execFileSync("mkfifo", [at("dist/pipe")]), "(1 neither a file nor a folder): unexpected other pipe"],
+      ["a file in a folder named release below the top", () => put(at("dist/ui/release/x")), "(1 added): added file ui/release/x"],
+    ])("warns of %s, and exits 0", async (_what, change, problem) => {
+      change();
+      const { build, fails } = await line();
+      expect(build).toBe(`warn build: 1 difference from the build that v0.2.0 published ${problem}. ${NOTE}`);
+      expect(fails).toBe(0);
+      expect(kept().checks[3]).toMatchObject({ name: "build", status: "warn" });
+    });
+
+    it("does not follow a symlink in place of a folder", async () => {
+      linkToCopy("dist/ui");
+      expect((await line()).build).toContain("2 differences from the build that v0.2.0 published (1 neither a file nor a folder, 1 missing): unexpected symlink ui; missing file ui/index.html. ");
+    });
+
+    it("counts seven differences by kind and names five, the added file first", async () => {
+      for (const path of ["bin.js", "c1.js", "c2.js", "c3.js", "c4.js", "c5.js"]) put(at(`dist/${path}`), "x\n");
+      put(at("dist/z.js"));
+      expect((await line()).build).toBe(
+        `warn build: 7 differences from the build that v0.2.0 published (1 added, 6 changed): added file z.js; changed file bin.js; changed file c1.js; changed file c2.js; changed file c3.js; and 2 more. ${NOTE}`,
+      );
+    });
+
+    it("leaves out what other targets write directly under dist/", async () => {
+      put(at("dist/release/x"));
+      put(at("dist/webshots/a.png"));
+      put(at("dist/cbom.cdx.json"));
+      expect((await line()).build).toMatch(/^pass build: 8 files /);
+    });
+
+    it("fails without dist/, or with a symlink in its place, and asks gh nothing", async () => {
+      // The build stamp was read before dist/ goes, so `release` passes.
+      const without = await line({}, () => rmSync(at("dist"), { recursive: true }));
+      expect(without.build).toBe("fail build: dist/: missing");
+      expect(without.fails).toBe(1);
+      expect(without.ghs).toEqual([]);
+      for (const [path, content] of Object.entries(PUBLISHED)) put(at(`dist/${path}`), content);
+      stamp(fixture.commit);
+      linkToCopy("dist");
+      // The rule `dist/` matches only a folder, and `release` fails for a link that git does not ignore.
+      put(at(".git/info/exclude"), "dist\n");
+      const linked = await line();
+      expect(linked.build).toBe("fail build: dist/: unexpected symlink");
+      expect(linked.ghs).toEqual([]);
+    });
+
+    const isDownload = (args: readonly string[]) => args[0] === "release";
+    const DOWNLOAD = "could not download klyro-v0.2.0-dist.sha256: ";
+    const PROVENANCE = "the provenance of klyro-v0.2.0-dist.sha256 is not verified: ";
+
+    it.each<[string, Partial<RunResult>, string]>([
+      ["no such release", { code: 1, stderr: "release not found\n" }, "release not found"],
+      ["no such file", { code: 1, stderr: "no assets match the file pattern\n" }, "no assets match the file pattern"],
+      ["no gh", { code: 127, stderr: "gh: not found" }, "gh not found"],
+      ["a gh that timed out", { code: 124, stderr: "gh: timed out after 120000 ms" }, "gh gave no answer within 2 minutes"],
+      ["several lines, with an escape character in the first", { code: 1, stderr: "\nbad \u001b[31mred\nsecond line\n" }, "bad \\u001b[31mred"],
+      ["no text", { code: 4 }, "gh exited with 4"],
+    ])("fails for %s, in the download and in the check of the provenance", async (_what, answer, text) => {
+      const answered = { ...OK, ...answer };
+      const download = await line({ gh: (args) => (isDownload(args) ? answered : undefined) });
+      expect(download.build).toBe(`fail build: ${DOWNLOAD}${text}`);
+      expect(download.fails).toBe(1);
+      expect(download.ghs).toHaveLength(1);
+      expect(await reason({ gh: (args) => (isDownload(args) ? undefined : answered) })).toBe(`${PROVENANCE}${text}`);
+    });
+
+    it("reads no manifest whose provenance is not verified", async () => {
+      const refused = { ...OK, code: 1, stderr: "no attestations found\n" };
+      // The reason would be another one, had the text been parsed.
+      expect(await reason({ manifest: "no manifest", gh: (args) => (isDownload(args) ? undefined : refused) })).toBe(`${PROVENANCE}no attestations found`);
+    });
+
+    it("fails when gh says that it downloaded the file and there is none", async () => {
+      expect(await reason({ gh: () => OK })).toMatch(/^error: ENOENT/);
+    });
+
+    const HASH = "a".repeat(64);
+    it.each<[string, string | Uint8Array, string]>([
+      ["an empty one", "", "it is empty"],
+      ["one that is not UTF-8", Buffer.concat([Buffer.from(`${HASH}  a`), Buffer.from([0xff, 0x0a])]), "it is not UTF-8 text"],
+      ["a path twice", `${HASH}  a.js\n${HASH}  b.js\n${HASH}  a.js\n`, "line 3 names a path a second time"],
+      ...[
+        "no manifest",
+        "",
+        `${HASH} a.js`,
+        `${HASH}   a.js`.replace("   ", " *"),
+        `${HASH.toUpperCase()}  a.js`,
+        `${HASH.slice(1)}  a.js`,
+        `\ufeff${HASH}  a.js`,
+        `${HASH}  `,
+        `${HASH}  /etc/hosts`,
+        `${HASH}  ../package.json`,
+        `${HASH}  ui/../../package.json`,
+        `${HASH}  ui/..`,
+        `${HASH}  ./a.js`,
+        `${HASH}  ui//a.js`,
+        `${HASH}  ui\\a.js`,
+        `${HASH}  a\r`,
+        `${HASH}  a\u001b[31m.js`,
+      ].map((text): [string, string, string] => [`the line ${JSON.stringify(text)}`, `${HASH}  ok.js\n${text}\n`, "line 2 is not a hash and the path of a file in dist/"]),
+    ])("refuses a manifest with %s", async (_what, text, why) => {
+      expect(await reason({ manifest: text })).toBe(`klyro-v0.2.0-dist.sha256 cannot be used: ${why}`);
+    });
+
+    it("refuses a manifest over 5 MiB, and takes one of just that size", async () => {
+      const limit = 5 * 1024 * 1024;
+      const filler = (size: number) => `${HASH}  ${"a".repeat(size - 67)}\n`;
+      expect(await reason({ manifest: filler(limit + 1) })).toBe("klyro-v0.2.0-dist.sha256 is larger than 5 MiB");
+      expect((await line({ manifest: filler(limit) })).build).toMatch(/^warn build: /);
+    });
+
+    it("asks gh for the one file and its provenance, whatever origin and GH_HOST say, in a folder of its own", async () => {
+      // `origin` is a folder on this machine, so no other repository than the fixed one can come from it.
+      const { ghs, out } = await line({ env: { ...env, HOME: work, GH_HOST: "ghe.example.com", GH_REPO: "other/repo", GH_TOKEN: "fake-test-token" } });
+      const dir = ghs[0]?.options?.cwd ?? "";
+      expect(dirname(dir)).toBe(join(stateDir, "run"));
+      const name = "klyro-v0.2.0-dist.sha256";
+      expect(ghs.map((call) => call.args)).toEqual([
+        ["release", "download", "v0.2.0", "--repo", "klyro-sh/klyro", "--pattern", name, "--dir", dir],
+        [
+          ...["attestation", "verify", join(dir, name), "--repo", "klyro-sh/klyro"],
+          ...["--signer-workflow", "klyro-sh/klyro/.github/workflows/release.yml"],
+          ...["--source-ref", "refs/tags/v0.2.0", "--source-digest", fixture.commit, "--deny-self-hosted-runners"],
+        ],
+      ]);
+      for (const { options } of ghs) {
+        expect(options).toMatchObject({ cwd: dir, timeoutMs: 120_000, env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1", GH_TOKEN: "fake-test-token" } });
+      }
+      expect(out).not.toContain("fake-test-token");
+      expect(readFileSync(join(stateDir, "verify.json"), "utf8")).not.toContain("fake-test-token");
+    });
+  });
+});
+
+it("src/dist-files.ts loads in Node alone, as build.ts loads it", () => {
+  const file = new URL("../src/dist-files.ts", import.meta.url).href;
+  const script = `const { distEntries } = await import(${JSON.stringify(file)}); console.log(typeof distEntries);`;
+  expect(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()).toBe("function");
 });
