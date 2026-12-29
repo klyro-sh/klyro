@@ -2680,7 +2680,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#975 | [Injection](#injection): the connections that carry such a request, in the proxy: its end of the client's TLS and its own TLS to the host, built and not used yet |
 | klyro-sh/klyro#1103 | [Injection](#injection): `klyro egress serve` gives a session's instance the secrets of the environment its egress file names, and writes the certificate of its authority, built; no session's file names one yet |
 | klyro-sh/klyro#1104 | [Injection](#injection): the record of misused placeholders and the `secret-misuse` event, built; no session has a placeholder yet |
-| klyro-sh/klyro#1118 | [Injection](#injection): the "Needs you" item about a misuse, and how the owner settles it |
+| klyro-sh/klyro#1118 | [Injection](#injection): the "Needs you" item about a misuse, and how the owner settles it, built; no session has a placeholder yet |
 | klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and the variables that make its tools trust the certificate authority |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
@@ -2708,6 +2708,8 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
 
 - **The commands.**
   `klyro secret set <name>` stores a value or replaces one, `klyro secret list` prints the names, `klyro secret rm <name>` removes one, and `klyro secret rotate-key` replaces the key that opens them.
+  `klyro secret misuse` lists the recorded misuses of placeholders, and `klyro secret misuse settle <session>` removes a session's ("Misuse" in [Injection](#injection)); neither reads the store.
+  What is typed after `klyro secret misuse` may be a value by mistake, so only the name of a worker's session is taken, and nothing else is repeated or logged.
   `set` asks at a prompt that shows nothing, or reads standard input when it is not a terminal.
   Only the owner runs them: the command itself, the guard and the workers' deny rules each refuse a Klyro session.
 - **Names and values.**
@@ -3139,12 +3141,12 @@ The part that makes it and its hosts' certificates is built (`src/egress/authori
 
 **Misuse.**
 In traffic the proxy reads, the placeholder of one of that session's secrets in the wrong header, a body, a query or a path, or on another secret's host, is refused and recorded, and the track's manager gets a `secret-misuse` event.
-A "Needs you" item for the owner comes with klyro-sh/klyro#1118.
+The owner gets a "Needs you" item, which stays until they settle it.
 A placeholder in a request with a wrong target or `Host` counts too, since that is how one is replayed to another host.
 A request refused for its framing, its method or an upgrade records none.
 
-The record and the event are built; no session has a placeholder until klyro-sh/klyro#327, so nothing is recorded yet.
-A worker decides how often it misuses a placeholder, so both have limits.
+The record, the event and the item are built; no session has a placeholder until klyro-sh/klyro#327, so nothing is recorded yet.
+A worker decides how often it misuses a placeholder, so all three have limits.
 
 - **The record** is `misuse.json` in the state folder (`src/egress/misuse.ts`): `{ "version": 1, "sessions": [{ "session", "track", "first", "last", "secrets": [{ "secret", "places": [{ "place", "host", "count" }] }] }] }`.
   It is owner-only, changed under `misuse.json.lock` and written atomically, and no session may read or edit it.
@@ -3157,7 +3159,7 @@ A worker decides how often it misuses a placeholder, so both have limits.
     A 51st secret of a session is left out in the same way.
   - It holds no value and, but for the host, no text of a request.
 - **Who writes it.**
-  Only `klyro egress serve`, for all sessions together and beside its scans, which never wait for it.
+  Only `klyro egress serve` adds to it, for all sessions together and beside its scans, which never wait for it; the owner's settling only removes an entry.
   It counts in memory, also what the log leaves out, and adds the counts to what the file holds then: at once for a secret and place of a session that it has not written yet, else at most once in 10 seconds.
   - It waits at most 5 seconds for the lock.
     When the lock is not free by then, or the file cannot be read, is no valid record or cannot be written, the file stays as it is, the counts stay in memory, the log says so once with a code until a write succeeds, and it tries again every 10 seconds.
@@ -3173,6 +3175,22 @@ A worker decides how often it misuses a placeholder, so both have limits.
   It does not name the host: under a `*.` host a worker chooses the name, and a manager acts on events.
   - What was told is in `sent` of `clerk.json` for as long as the entry is there.
     When the record cannot be read, the run's notes say so with a code, no event is sent and nothing told is forgotten.
+- **The item.**
+  `GET /now` reads the record each time and has one item per entry, also when the session is gone or the track is not registered (`src/web/needs.ts`).
+  It asks "Did … misuse a secret?", with the session's ticket while the session is listed and its name otherwise, and says how many requests the proxy stopped and when the last one was.
+  - It names every secret with the place `host`, then every one with `plain`, then five of the others, and counts the rest, so that no serious misuse hides among harmless ones.
+  - It gives the host of the first misuse, with control and direction characters escaped.
+    Where a count is above 1, it says that later requests may have gone to other hosts.
+  - It does not say that no value was sent, which the proxy cannot know.
+  - A record that cannot be read gives one item of its own, which quotes nothing of the file and says that the owner can move it away.
+    The other items stay.
+- **Settling** removes the entry of one session, under the record's lock, and changes nothing else: the secret, the session and its placeholder stay as they are.
+  The next misuse of that session makes a new entry, and so a new item and a new event.
+  - On the page, "Settle" (`settle-misuse`) sends what the item showed: the entry's `first` and its number of secrets with a place.
+    When the entry is another one or holds more by then, nothing is removed and the owner is asked to look again.
+    A count that grew does not matter, so a worker that goes on cannot keep the owner from settling.
+  - `klyro secret misuse` lists every entry in full, and `klyro secret misuse settle <session>` removes one as it is then and prints what it removed.
+  - It waits at most 5 seconds for the lock, and refuses while the record cannot be read.
 
 **What it cannot see.**
 In a tunnel, or in a compressed or encoded body, a placeholder goes unnoticed.
@@ -3607,7 +3625,7 @@ While sign-in is off it says so and asks for no request, and while `GET /identit
 The owner never needs a terminal for what the page can do.
 Every action runs through the same service or function as its `klyro` command, and the page shows that command before it runs (in a dialog with Run and Cancel) and after (`Ran: …`, with what it printed).
 Two actions have no command, so their dialogs show none: confirming a new device or client (`settle-notice`, see "Identity") and putting off the reminder that a release is due (`release-not-now`, see "The release reminder").
-Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, or the commit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
+Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, or the commit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
 Text that is also printed in a terminal, such as the clerk's events for the managers and its log, keeps its commands.
 Only what needs the operating system or another tool (installing a scanner, `gh auth login`, `loginctl enable-linger`) is shown as a command to copy, with why the page cannot run it.
 
@@ -3797,7 +3815,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
   Its heading counts it ("3 need you").
   Below it a list, each row with its kind (such as "Merge", "Folder trust" or "Decision"), its track and its age, stands beside the open one: the open decisions and the other items oldest first, then "Answered, not acted on yet", then, while "Past answers" is pressed, the past ones among the newest 100.
   Up to 720px wide the open one is a screen of its own with Back.
-  - **What needs the owner** is what `GET /now` lists as `needsYou`: every decision that waits for the owner, and right after them every new device and client the owner has not confirmed (see "Identity", New devices and clients).
+  - **What needs the owner** is what `GET /now` lists as `needsYou`: every decision that waits for the owner, and right after them every new device and client the owner has not confirmed (see "Identity", New devices and clients), and after those every misuse of a secret the owner has not settled ("Misuse" in [Injection](#injection)).
     A decision waits while it is not withdrawn, not acted on and not settled, so also an answer without the signature it needs, and one whose signature could not be checked.
     A session at its folder-trust prompt is one item, but not while a signed answer about this very run of it (its name and its start) waits for the clerk; once the clerk acted on that answer, or the question was withdrawn, a session still at its prompt is an item again.
     A manager's check adds no second one while its manager is at that prompt or on the sign-in item.
@@ -4660,7 +4678,7 @@ One route table lists every route with its method, path, zod body and answer sch
   Its `x-klyro-app-scope`, where there is one, is the scope with which the mobile app's token opens it.
 - The answer schemas are checked against the TypeScript types the page uses, at compile time.
 - **Live updates:** `GET /api/v1/events` is a server-sent event stream, so the app needs no polling.
-  Events: `decision` (a new open decision, or one answered, acted on or withdrawn), `session` (the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet`, `worker-stalled`), `merged`, `ticket-closed` (a ticket closed as already fixed), and `changed` with `what`: `tracks` (any other event of a track, `clerk.json`), `switches` (`tracks.json`: the tracks and their switches), `sessions` (`sessions.json`), `config` (`config.json`, `prompts/`, `passkey.json`, `remote-keys.json`, `remote-serve.json`), `away` (the away flag), `updates` (`update/status.json`, `requested.json`, the clone's `FETCH_HEAD`; not `update.log`, which grows throughout a run), `improve` (`friction.log`, `triage-runs.jsonl`, `triage.resumed`, `reports/`, `findings.json`) or `drafts` (the folder `drafts/`, where every write of a draft makes and removes the lock file; it names no draft, and a write refused under the lock sends it too).
+  Events: `decision` (a new open decision, or one answered, acted on or withdrawn), `session` (the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet`, `worker-stalled`), `merged`, `ticket-closed` (a ticket closed as already fixed), and `changed` with `what`: `tracks` (any other event of a track, `clerk.json`), `switches` (`tracks.json`: the tracks and their switches), `sessions` (`sessions.json`, `misuse.json`), `config` (`config.json`, `prompts/`, `passkey.json`, `remote-keys.json`, `remote-serve.json`), `away` (the away flag), `updates` (`update/status.json`, `requested.json`, the clone's `FETCH_HEAD`; not `update.log`, which grows throughout a run), `improve` (`friction.log`, `triage-runs.jsonl`, `triage.resumed`, `reports/`, `findings.json`) or `drafts` (the folder `drafts/`, where every write of a draft makes and removes the lock file; it names no draft, and a write refused under the lock sends it too).
   A `changed` event comes from one stat of each of those paths in the same look, and one per group per look; the first look only learns them.
   Each has an `id`; a client that reconnects with `Last-Event-ID` gets what it missed, from the last 200.
   The server reads the decision files and the tracks' event logs every 5 seconds only while a client listens, and nothing otherwise; no model runs for it.
@@ -4737,9 +4755,10 @@ One route table lists every route with its method, path, zod body and answer sch
 - **Track names:** `GET /api/v1/tracks/names` (remote rule `read`) answers `{ names: [{ ref, name, set }] }` for the registered tracks: the name to show, as `klyro track list` prints it, and whether the owner set it.
   It calls no GitHub.
   `POST /api/v1/tracks/name` (`local-only`, unsigned like adding or removing a track) takes `{ issue, name }`, sets the name as `klyro track name` does and answers as an owner action does; an unknown track or a refused name answers 400 with why.
-- **Owner actions:** `POST /tracks/add`, `/tracks/remove`, `/sessions/start`, `/sessions/stop`, `/sessions/send`, `/sessions/choose`, `/sessions/peek`, `/tickets/status`, `/tickets/claim`, `/tickets/approve-merge`, `/findings/promote`, `/findings/dismiss`, `/jobs/runner` and `/jobs/clerk` are local-only (served over Tailscale with `remote.full` on); `POST /decisions/{id}/withdraw` is allowed over Tailscale for a decision whose answer counts without a signature (403 otherwise); `GET /away` is read and `POST /away` is signed, as is `POST /tickets/priority` (`{ issue, on }`, `klyro ticket priority`), with `remote.full` on or off: over Tailscale its signature is checked before the tracker or the registry is read, and on the localhost page it is taken as the other ticket actions are.
+- **Owner actions:** `POST /tracks/add`, `/tracks/remove`, `/sessions/start`, `/sessions/stop`, `/sessions/send`, `/sessions/choose`, `/sessions/peek`, `/tickets/status`, `/tickets/claim`, `/tickets/approve-merge`, `/findings/promote`, `/findings/dismiss`, `/secrets/misuse/settle`, `/jobs/runner` and `/jobs/clerk` are local-only (served over Tailscale with `remote.full` on); `POST /decisions/{id}/withdraw` is allowed over Tailscale for a decision whose answer counts without a signature (403 otherwise); `GET /away` is read and `POST /away` is signed, as is `POST /tickets/priority` (`{ issue, on }`, `klyro ticket priority`), with `remote.full` on or off: over Tailscale its signature is checked before the tracker or the registry is read, and on the localhost page it is taken as the other ticket actions are.
   `POST /tickets/approve-merge` (`{ issue }`) carries an `assertion` once the Mac has a passkey, on either page (see "Step-up"): without a right one it answers 403 before the tracker is read or the clerk's lock is taken.
   `POST /findings/promote` (`{ id, others?, track }`) and `/findings/dismiss` (`{ id, others?, reason }`) take further finding ids in `others`, at most 19 for a promote and 499 for a dismiss, and an id given twice counts once.
+  `POST /secrets/misuse/settle` (`{ session, seen }`) takes `seen` from the item's button; it answers 200 when the entry is gone already, and 409 when it holds what the item did not show, when the record cannot be read or when its lock is not free within 5 seconds.
   Each answers with the `command` it stands for, its `text`, and any `lines` it printed (or the `screen` for a peek).
   An action the state refuses now (a merge approval a track wants signed, a brief not reviewed, a ticket not startable, a message to a session whose input box is not there and empty, tmux or git refusing) answers 409 with why, and so does any error of `POST /findings/promote` or `/findings/dismiss`, with the command's own text, such as a track of another repo or "run … again"; an input that can never work (a status that does not exist) answers 400.
 - **Shipped details:** `GET /api/v1/shipped/details?pr=<owner/repo#n>` (remote rule `read`) answers the details of one merge.
@@ -4873,6 +4892,7 @@ One route table lists every route with its method, path, zod body and answer sch
   | Away mode: `POST /away`; a ticket's priority: `POST /tickets/priority` | `signed` | session token or mobile token | `act` | per-action signature over Tailscale |
   | Sign challenges: `POST /sign/challenge` | `remote-only` | session token or mobile token | the scope of the action it signs | none: it makes the challenge, only for an action a phone may sign |
   | Owner actions: `POST /tracks/*`, `/sessions/start`, `stop`, `send`, `choose`, `peek`, `/tickets/*` but `/tickets/priority`, `/findings/*`, `/jobs/*` | `local-only` | session token or mobile token | `act` | none, but for `/tickets/approve-merge`: per-action signature once a passkey is registered on the Mac, with the local passkey there and the device's own over Tailscale |
+  | Settling a misuse of a secret: `POST /secrets/misuse/settle` | `local-only` | session token | `act` | none |
   | Roles and prompts: `GET` and `POST /roles`, `POST /roles/prompt` | `local-only` | session token | `admin` | per-action signature on a prompt change once a passkey is registered on the Mac: the local passkey there, the device's own over Tailscale |
   | Admin routes: `/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/admin/activity`, `/admin/settings-history`, `/admin/runtimes`, `/admin/code-host`, `/admin/config`, `/admin/remote`, `/admin/action`, `/admin/devices`, `/updates/check`, `/updates/run`, `/updates/release-not-now` | `local-only` (`/updates/run`: `signed`) | session token | `admin` | per-action signature as "Web UI" Signed changes says, over Tailscale with the device's own passkey and not for what stays on the Mac ("Remote signing"), and on an update over Tailscale; step-up (planned) to enroll or rename a device, approve an OAuth client, or turn `remote.full` on |
   | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge`, `GET` and `POST /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan`, `/admin/linear-connection`, `GET /environments`, `POST /environments/challenge`, `/environments/sign`, `/environments/change`, `POST /admin/runtime-sign-in`, `GET /admin/runtime-sign-in/{run}/terminal` (WebSocket) | `local-always` | session token of the local browser; the WebSocket's in its first message | `admin` | per-action signature (they make or carry one), but for `GET /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan` and `GET /environments`, which are unsigned and change nothing, and `/environments/change`, which only takes access away or gives none; the WebSocket needs the run a signed start answered |
