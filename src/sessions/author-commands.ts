@@ -54,6 +54,7 @@ export const AUTHOR_REFUSED: readonly string[] = [
   "egress",
   "local-ask",
   "linear",
+  "push",
   "decision",
   "inbox",
   "passkey",
