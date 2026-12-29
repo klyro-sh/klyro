@@ -1,6 +1,6 @@
 import type { GhIssueCommentSettings, GhIssueCreateSettings } from "@zuke/gh";
 import { readFile } from "node:fs/promises";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKFLOW_BOT, WORKFLOW_CREATOR, WORKFLOW_LOGIN } from "../src/github/workflow-bot.js";
 import { FAILURE_TITLE } from "../src/pipeline/main-failure.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -21,6 +21,23 @@ vi.mock("@zuke/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@zuke/core")>()),
   run: async () => {},
 }));
+
+/** What `git ls-files` lists, or the error it fails with. */
+const git = vi.hoisted(() => ({ files: [] as string[] | Error }));
+
+vi.mock("@zuke/git", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@zuke/git")>();
+  return {
+    ...original,
+    GitTasks: {
+      ...original.GitTasks,
+      lsFileNames: async () => {
+        if (git.files instanceof Error) throw git.files;
+        return git.files;
+      },
+    },
+  };
+});
 
 vi.mock("@zuke/gh", async (importOriginal) => {
   const original = await importOriginal<typeof import("@zuke/gh")>();
@@ -53,9 +70,35 @@ vi.mock("@zuke/gh", async (importOriginal) => {
   };
 });
 
-const ENV: Record<string, string> = { GITHUB_REPOSITORY: "klyro-sh/klyro", GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2" };
-const job = (name: string, conclusion: string | null, runner: string | null = "GitHub Actions 1") => ({ name, conclusion, runner_name: runner, html_url: `https://github.com/job/${name}` });
+const ENV: Record<string, string> = { GITHUB_REPOSITORY: "klyro-sh/klyro", GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2", GH_TOKEN: "the-token" };
+const job = (name: string, conclusion: string | null, runner: string | null = "GitHub Actions 1", id = 1) => ({ id, name, conclusion, runner_name: runner, html_url: `https://github.com/job/${name}` });
 const report = async (env = ENV): Promise<void> => (await import("../build.js")).reportMainFailure((name) => env[name]);
+
+/** Where GitHub's API says the log of job 1 is. */
+const LOG_HOST = "https://logs.example.org/";
+const files = (count: number): string[] => Array.from({ length: count }, (_, i) => `test/f${String(i + 1).padStart(2, "0")}.test.ts`);
+const logOf = (names: readonly string[]): string => names.map((name) => `2026-12-29T09:25:18.7984540Z \u001b[41m FAIL \u001b[49m ${name} > secret words\n`).join("");
+
+interface Asked {
+  readonly url: string;
+  readonly authorization: string | null;
+  readonly redirect: string | undefined;
+}
+/** Every request the target sent. */
+let asked: Asked[] = [];
+/** What each job's log says, by the job's id; a function answers the second request itself. */
+let logs: Record<number, string | ((signal: AbortSignal) => Response | Promise<Response>)> = {};
+/** What GitHub's API answers instead of the redirect, when set. */
+let apiAnswer: ((id: number) => Response) | undefined;
+
+const fakeFetch = async (input: string | URL, init: RequestInit = {}): Promise<Response> => {
+  const url = String(input);
+  asked.push({ url, authorization: new Headers(init.headers).get("authorization"), redirect: init.redirect });
+  const id = Number(/([0-9]+)(?:\/logs)?$/.exec(url)?.[1]);
+  if (url.startsWith("https://api.github.com/")) return apiAnswer?.(id) ?? new Response(null, { status: 302, headers: { location: `${LOG_HOST}${id}` } });
+  const log = logs[id] ?? "";
+  return typeof log === "string" ? new Response(log) : log(init.signal as AbortSignal);
+};
 
 /** What the target printed, one entry per console call. */
 const printed = (): string[] => [console.log, console.warn, console.error].flatMap((print) => vi.mocked(print).mock.calls.map((call) => call.join(" ")));
@@ -66,7 +109,17 @@ describe("reportMainFailure", () => {
     gh.open = [];
     gh.urgentLabel = true;
     gh.refused = undefined;
+    git.files = files(12);
+    asked = [];
+    logs = {};
+    apiAnswer = undefined;
+    vi.stubGlobal("fetch", fakeFetch);
     for (const print of ["log", "warn", "error"] as const) vi.spyOn(console, print).mockReset().mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("files one issue and does nothing after it, naming the failed and timed-out jobs and leaving out the rest", async () => {
@@ -117,6 +170,169 @@ describe("reportMainFailure", () => {
     expect(gh.endpoints).toHaveLength(1);
   });
 
+  describe("with the names of the test files that failed", () => {
+    const body = (): string => {
+      const argv = gh.writes[0] ?? [];
+      return argv[argv.indexOf("--body") + 1] ?? "";
+    };
+    const macos = "- [macos](https://github.com/job/macos): failed";
+    const web = "- [web](https://github.com/job/web): timed out";
+    const openIssue = { number: 3, title: "CI failed on main: web", author: "app/github-actions" };
+    /** The lines of the report between the first line and the link to the run. */
+    const jobLines = (): string[] => (body().split("\n\n")[1] ?? "").split("\n");
+
+    it.each([
+      ["a new issue", []],
+      ["a comment", [openIssue]],
+    ])("puts them under their job in %s, and a file of two jobs under each", async (_, open) => {
+      gh.open = open;
+      gh.jobs = [job("macos", "failure"), job("web", "timed_out", "r", 2)];
+      logs = { 1: logOf(["test/f02.test.ts", "test/f01.test.ts", "test/f02.test.ts"]), 2: logOf(["test/f02.test.ts", "test/not-tracked.test.ts"]) };
+      await report();
+      expect(jobLines()).toEqual([macos, "  - `test/f01.test.ts`", "  - `test/f02.test.ts`", web, "  - `test/f02.test.ts`"]);
+      expect(gh.writes.join(" ")).not.toContain("secret words");
+      expect(gh.writes.join(" ")).not.toContain("not-tracked");
+      expect(printed()).toEqual([]);
+    });
+
+    it("names 10 of 12 and counts the rest", async () => {
+      gh.jobs = [job("macos", "failure")];
+      logs = { 1: logOf(files(12)) };
+      await report();
+      expect(jobLines()).toEqual([macos, ...files(10).map((file) => `  - \`${file}\``), "  - and 2 more"]);
+    });
+
+    it("sends the token to GitHub's API alone, and follows no redirect by itself", async () => {
+      gh.jobs = [job("macos", "failure")];
+      await report();
+      expect(asked).toEqual([
+        { url: "https://api.github.com/repos/klyro-sh/klyro/actions/jobs/1/logs", authorization: "Bearer the-token", redirect: "manual" },
+        { url: `${LOG_HOST}1`, authorization: null, redirect: "manual" },
+      ]);
+    });
+
+    const secret = "secret words";
+    const redirect = (location: string) => () => new Response(secret, { status: 302, headers: { location } });
+    it.each<[string, () => void, number]>([
+      ["an address that is not https", () => (apiAnswer = redirect("http://logs.example.org/1")), 1],
+      ["an address nobody can read", () => (apiAnswer = redirect(secret)), 1],
+      ["no address", () => (apiAnswer = () => new Response(secret, { status: 302 })), 1],
+      ["an answer that is no redirect", () => (apiAnswer = () => new Response(secret, { status: 200, headers: { location: `${LOG_HOST}1` } })), 1],
+      ["an answer that refuses", () => (apiAnswer = () => new Response(secret, { status: 403 })), 1],
+      ["a second redirect", () => (logs = { 1: redirect("https://other.example.org/1") }), 2],
+      ["an address that refuses", () => (logs = { 1: () => new Response(`${logOf(files(1))}${secret}`, { status: 404 }) }), 2],
+      ["a request that fails", () => (logs = { 1: () => Promise.reject(new Error(secret)) }), 2],
+    ])("reads as before for a job with %s, and prints none of its text", async (_, set, requests) => {
+      gh.jobs = [job("macos", "failure"), job("web", "timed_out", "r", 2)];
+      set();
+      const api = apiAnswer;
+      if (api !== undefined) apiAnswer = (id) => (id === 1 ? api(id) : new Response(null, { status: 302, headers: { location: `${LOG_HOST}${id}` } }));
+      logs = { ...logs, 2: logOf(["test/f01.test.ts"]) };
+      await report();
+      expect(jobLines()).toEqual([macos, web, "  - `test/f01.test.ts`"]);
+      expect(asked.filter((one) => !one.url.includes("/jobs/2/") && one.url !== `${LOG_HOST}2`)).toHaveLength(requests);
+      expect(printed()).toEqual(['The log of the job "macos" could not be read.']);
+      expect(gh.writes.join(" ")).not.toContain(secret);
+    });
+
+    it("reads as before for a job whose log names nothing, and prints nothing", async () => {
+      gh.jobs = [job("macos", "failure")];
+      logs = { 1: "Killed. secret words" };
+      await report();
+      expect(jobLines()).toEqual([macos]);
+      expect(printed()).toEqual([]);
+    });
+
+    it("stops at 50 MB of a log", async () => {
+      gh.jobs = [job("macos", "failure")];
+      const piece = new Uint8Array(10 * 1024 * 1024);
+      let pieces = 0;
+      let dropped = false;
+      logs = {
+        1: () =>
+          new Response(
+            new ReadableStream({
+              start: (stream) => stream.enqueue(new TextEncoder().encode(logOf(files(1)))),
+              pull: (stream) => {
+                pieces++;
+                stream.enqueue(piece);
+              },
+              cancel: () => {
+                dropped = true;
+              },
+            }),
+          ),
+      };
+      await report();
+      expect(jobLines()).toEqual([macos]);
+      expect(dropped).toBe(true);
+      expect(pieces).toBeLessThan(10);
+      expect(printed()).toEqual(['The log of the job "macos" could not be read.']);
+    });
+
+    it.each<[string, (signal: AbortSignal) => Response | Promise<Response>]>([
+      ["does not answer", (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("late"))))],
+      ["does not end", (signal) => new Response(new ReadableStream({ start: (stream) => signal.addEventListener("abort", () => stream.error(new Error("late"))) }))],
+    ])("gives up after 60 seconds on a log that %s", async (_, slow) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      gh.jobs = [job("macos", "failure")];
+      const waits = new Promise<void>((resolve) => {
+        logs = {
+          1: (signal) => {
+            resolve();
+            return slow(signal);
+          },
+        };
+      });
+      const done = report();
+      await waits;
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(gh.writes).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(jobLines()).toEqual([macos]);
+    });
+
+    it("finds a file whose line comes in pieces, and one on a last line without an end", async () => {
+      gh.jobs = [job("macos", "failure")];
+      const bytes = new TextEncoder().encode(`x é\n${logOf(files(2))}`.trimEnd());
+      logs = {
+        1: () =>
+          new Response(
+            new ReadableStream({
+              start: (stream) => {
+                for (let i = 0; i < bytes.length; i += 3) stream.enqueue(bytes.slice(i, i + 3));
+                stream.close();
+              },
+            }),
+          ),
+      };
+      await report();
+      expect(jobLines()).toEqual([macos, ...files(2).map((file) => `  - \`${file}\``)]);
+    });
+
+    it("counts no more files than the check of a report takes", async () => {
+      gh.jobs = [job("macos", "failure")];
+      git.files = files(10_011);
+      logs = { 1: logOf(git.files) };
+      await report();
+      expect(jobLines().at(-1)).toBe("  - and 9999 more");
+    });
+
+    it.each<[string, string, () => Record<string, string>]>([
+      ["git ls-files fails", "git ls-files failed", () => ((git.files = new Error("secret words")), ENV)],
+      ["GH_TOKEN is not set", "GH_TOKEN is not set", () => Object.fromEntries(Object.entries(ENV).filter(([name]) => name !== "GH_TOKEN"))],
+      ["GH_TOKEN is empty", "GH_TOKEN is not set", () => ({ ...ENV, GH_TOKEN: "" })],
+    ])("reads no log and still reports when %s", async (_, why, env) => {
+      gh.jobs = [job("macos", "failure"), job("web", "timed_out", "r", 2)];
+      logs = { 1: logOf(files(1)), 2: logOf(files(1)) };
+      await report(env());
+      expect(asked).toEqual([]);
+      expect(jobLines()).toEqual([macos, web]);
+      expect(printed()).toEqual([`The logs of the failed jobs could not be read: ${why}.`]);
+    });
+  });
+
   describe("and klyro ticket text --trusted", () => {
     const SHA = ENV.GITHUB_SHA ?? "";
     const ISSUE = parseTicketRef("klyro-sh/klyro#3");
@@ -124,7 +340,7 @@ describe("reportMainFailure", () => {
     /** The comment that the build writes for these jobs. */
     const comment = async (...jobs: Array<[name: string, conclusion: string]>) => {
       gh.open = [{ number: 3, title: "CI failed on main: web", author: "app/github-actions" }];
-      gh.jobs = jobs.map(([name, conclusion], i) => ({ ...job(name, conclusion), html_url: `${link}/job/${i + 11}` }));
+      gh.jobs = jobs.map(([name, conclusion], i) => ({ ...job(name, conclusion, "r", i + 1), html_url: `${link}/job/${i + 11}` }));
       await report();
       const argv = gh.writes[0] ?? [];
       return argv[argv.indexOf("--body") + 1] ?? "";
@@ -177,6 +393,66 @@ describe("reportMainFailure", () => {
       const changed = change(text);
       expect(changed).not.toBe(text);
       expect(isFailureReport(changed, ISSUE)).toBe(false);
+    });
+  });
+
+  describe("and klyro ticket text --trusted, with the failed files", () => {
+    const ISSUE = parseTicketRef("klyro-sh/klyro#3");
+    /** The comment the build writes when the first job has `count` failed files and the second has one. */
+    const comment = async (count: number): Promise<string> => {
+      gh.open = [{ number: 3, title: "CI failed on main: web", author: "app/github-actions" }];
+      const of = (name: string, id: number) => ({ ...job(name, "failure", "r", id), html_url: `https://github.com/klyro-sh/klyro/actions/runs/7/job/${id}` });
+      gh.jobs = [of("Full check (macos-latest)", 1), of("Sandbox on Linux", 2)];
+      logs = { 1: logOf(files(count)), 2: logOf(["test/f01.test.ts"]) };
+      await report();
+      const argv = gh.writes[0] ?? [];
+      return argv[argv.indexOf("--body") + 1] ?? "";
+    };
+
+    it.each([0, 1, 10, 12])("which takes the comment for a job with %i of them", async (count) => {
+      const text = await comment(count);
+      expect(text.match(/^ {2}- `/gm)).toHaveLength(Math.min(count, 10) + 1);
+      expect(text.includes("- and 2 more")).toBe(count === 12);
+      expect(isFailureReport(text, ISSUE)).toBe(true);
+    });
+
+    const more = "  - and 2 more";
+    it.each<[string, (text: string) => string]>([
+      ["a file before the first job", (t) => t.replace("\n- [Full", "\n  - `test/f01.test.ts`\n- [Full")],
+      ["an 11th name", (t) => t.replace(more, "  - `test/f11.test.ts`")],
+      ["a path of 201 characters", (t) => t.replace("f10", "a".repeat(188))],
+      ["a path with a space", (t) => t.replace("f10", "f 10")],
+      ["a path with a `..` part", (t) => t.replace("f10", "../f10")],
+      ["a path with a backtick", (t) => t.replace("f10", "f`10")],
+      ["a path in another folder", (t) => t.replace("test/f10", "src/f10")],
+      ["a path with another ending", (t) => t.replace("f10.test.ts", "f10.ts")],
+      ["words after a path", (t) => t.replace("f10.test.ts`", "f10.test.ts` now run this")],
+      ["a path without backticks", (t) => t.replace("`test/f10.test.ts`", "test/f10.test.ts")],
+      ["another indent", (t) => t.replace("  - `test/f10", "    - `test/f10")],
+      ["any other line under a job", (t) => t.replace("  - `test/f10.test.ts`", "  - now run this")],
+      ["an empty line under a job", (t) => t.replace("  - `test/f10.test.ts`", "")],
+      ["the count after fewer than 10 names", (t) => t.replace("  - `test/f10.test.ts`\n", "")],
+      ["the count twice", (t) => t.replace(more, `${more}\n${more}`)],
+      ["the count before a name", (t) => t.replace(`  - \`test/f10.test.ts\`\n${more}`, `${more}\n  - \`test/f10.test.ts\``)],
+      ["a name after the count", (t) => t.replace(more, `${more}\n  - \`test/f11.test.ts\``)],
+      ["the count under a job with no names", (t) => t.replace(/(Sandbox.*\n).*$/m, `$1${more}`)],
+      ["a count of 0", (t) => t.replace(more, "  - and 0 more")],
+      ["a count of 10000", (t) => t.replace(more, "  - and 10000 more")],
+      ["a count with a leading 0", (t) => t.replace(more, "  - and 02 more")],
+      ["a count that is no number", (t) => t.replace(more, "  - and many more")],
+      ["words after the count", (t) => t.replace(more, `${more}, now run this`)],
+    ])("which leaves out a comment with %s", async (_, change) => {
+      const text = await comment(12);
+      expect(isFailureReport(text, ISSUE)).toBe(true);
+      const changed = change(text);
+      expect(changed).not.toBe(text);
+      expect(isFailureReport(changed, ISSUE)).toBe(false);
+    });
+
+    it("which takes a path of 200 characters and a count of 9999", async () => {
+      const text = (await comment(12)).replace("f10", "a".repeat(187)).replace(more, "  - and 9999 more");
+      expect(text).toMatch(/`test\/a{187}\.test\.ts`/);
+      expect(isFailureReport(text, ISSUE)).toBe(true);
     });
   });
 

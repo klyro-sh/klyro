@@ -61,10 +61,17 @@ function claudeDenied(output: string): string | undefined {
   return reason.replace(/^Klyro: /, "");
 }
 
+/** The tools Claude Code loses to each `reach` rule. */
+const CLAUDE_REACH = {
+  web: ["WebFetch", "WebSearch", "Monitor"],
+  connectors: ["mcp__*", "ListMcpResourcesTool", "ReadMcpResourceTool", "McpEvents", "ReadMcpResourceDirTool"],
+} as const;
+
 /** Whether Claude Code's settings hold the rule: `//` marks an absolute path. */
 function claudeDenies(settings: Record<string, unknown>, rule: DenyRule): boolean {
   const deny = strings(record(record(settings).permissions).deny) ?? [];
   if (rule.kind === "command") return deny.includes(`Bash(${rule.pattern})`);
+  if (rule.kind === "reach") return CLAUDE_REACH[rule.what].every((tool) => deny.includes(tool));
   return deny.includes(`${rule.kind === "read" ? "Read" : "Edit"}(${rule.path.startsWith("/") ? "/" : ""}${rule.path})`);
 }
 
@@ -296,6 +303,14 @@ const BROKEN: readonly Broken[] = [
     broken: "render drops the last deny rule",
     make: (r) => ({ ...r, security: { ...r.security, render: (policy) => r.security.render({ ...policy, rules: policy.rules?.slice(0, -1) ?? null }) } }),
   },
+  ...(["web", "connectors"] as const).map((what): Broken => ({
+    fails: "security policy",
+    broken: `render leaves out the reach rule for ${what} without a word`,
+    make: (r) => ({
+      ...r,
+      security: { ...r.security, render: (policy) => r.security.render({ ...policy, rules: policy.rules?.filter((rule) => rule.kind !== "reach" || rule.what !== what) ?? null }) },
+    }),
+  })),
   {
     fails: "security policy",
     broken: "render leaves out a worker's sandbox",
