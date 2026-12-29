@@ -38,6 +38,7 @@ import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import * as codex from "./fixtures/codex/screens-0.180.0.js";
+import { clerkScreens } from "../src/context.js";
 import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 /** Runs the doctor offline: a fake runner and a fake GitHub. */
@@ -2466,6 +2467,52 @@ describe("stall watchdog on Codex, which runs no hook for a failed turn", () => 
 
   it("leaves a quiet session on Claude Code unclassified, whatever its screen says", () => {
     expect(classifyStall({ ...base, activity: act("quiet"), screen: "usage limit reached" })?.cause).toBe("unclassified");
+  });
+});
+
+describe("stall watchdog on a session whose role moved to another runtime", () => {
+  /** The clerk's own readers, by the kind on each session's record. */
+  const run = (w: World) => new Clerk({ ...w.deps(), screens: clerkScreens() }).run();
+  const put = (w: World, kind: SessionRecord["kind"]) => {
+    const [session] = w.sessions;
+    if (session === undefined) throw new Error("no session");
+    w.sessions[0] = { ...session, record: { ...session.record, ...(kind !== undefined ? { kind } : {}) } };
+  };
+  const KINDS = [
+    ["codex", "Codex CLI", codex.USAGE_BANNER, codex.TYPED, codex.EMPTY],
+    [undefined, "Claude Code", "Claude usage limit reached", TYPED_SCREEN, EMPTY_SCREEN],
+  ] as const;
+
+  it.each(KINDS)("reads a record of kind %s as %s and names that to the owner", async (kind, name, limit) => {
+    const w = await world();
+    w.worker(kind === "codex" ? act("waiting-permission") : stalledOn(w.t0 - MIN, RUN_AT), limit);
+    put(w, kind);
+    await run(w);
+    w.at(M);
+    await run(w);
+    expect((await w.state()).escalated[`stall:usage-limit:${WORKER}`]?.text).toContain(`${WORKER} stopped at the ${name} usage limit`);
+  });
+
+  it.each(KINDS)("on a record of kind %s sends no message about a review finding over a line typed in %s", async (kind, _name, _limit, typed, empty) => {
+    for (const [recheck, sent] of [[typed, 0], [empty, 1]] as const) {
+      const w = await reviewWorld();
+      put(w, kind);
+      w.at(M);
+      w.nextScreens.push(empty, recheck);
+      await run(w);
+      expect(w.sent).toHaveLength(sent);
+    }
+  });
+
+  it.each(KINDS)("on a record of kind %s restarts nothing over a line typed in %s", async (kind, _name, _limit, typed, empty) => {
+    for (const [recheck, restarts] of [[typed, 0], [empty, 1]] as const) {
+      const w = await apiWorld();
+      put(w, kind);
+      w.nextScreens.push("API Error: 529", recheck);
+      w.at(M);
+      await run(w);
+      expect(w.restarts).toHaveLength(restarts);
+    }
   });
 });
 

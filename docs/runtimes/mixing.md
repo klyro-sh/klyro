@@ -70,7 +70,7 @@ Run `klyro doctor`. The rows `runtime claude-code`, `runtime cx` and `sandbox` m
 
 ### 2. The worker
 
-Change the worker's runtime only while no worker runs. From that change on Klyro treats every worker as one on the new runtime, also one that still runs on the old: it reads that worker's screen with the wrong reader and does not restore it. So pause the tracks with `klyro track set <owner/repo#number> paused true`, and wait until `klyro session list` shows no worker.
+Change the worker's runtime only while no worker runs. Klyro goes on reading a worker that still runs on the old runtime as what it is, but does not restore it after a restart of your machine: only the runtime workers use now may start one. So pause the tracks with `klyro track set <owner/repo#number> paused true`, and wait until `klyro session list` shows no worker.
 
 Follow [Let a worker run on your own model](codex.md#let-a-worker-run-on-your-own-model): it adds `desk`, puts the worker on it and turns on the preview switch, which only you can do. What the switch means is in step 5 of [Let a worker run on it](codex.md#let-a-worker-run-on-it). A worker on `desk` needs no OpenAI sign-in; one on `cx` would need [a second one](codex.md#let-a-worker-run-on-it).
 
@@ -99,7 +99,7 @@ Run `klyro doctor` again. Now the rows `runtime desk` and `sandbox` must be ok. 
 
 ## Go back
 
-First pause the tracks, so that no new worker starts, and wait until `klyro session list` shows no worker on `desk`. From the first command below on, Klyro treats every worker as one on Claude Code: it reads the screen of a worker that still runs on `desk` with the wrong reader and does not restore it.
+First pause the tracks, so that no new worker starts, and wait until `klyro session list` shows no worker on `desk`. From the first command below on, Klyro does not restore a worker that still runs on `desk`, since only the runtime workers use now may start one.
 
 Then put the worker back on Claude Code, turn the preview switch off, unbind the helpers and remove the two runtimes, in this order:
 
