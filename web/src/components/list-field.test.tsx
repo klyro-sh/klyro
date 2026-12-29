@@ -51,6 +51,15 @@ describe("adding", () => {
     expect(status()).toBe("Added example.com.");
   });
 
+  it("shows an item's hidden characters as codes, in its text and its Remove button, and gives them back as they came", () => {
+    const hidden = `a${String.fromCharCode(0x202e)}b${String.fromCharCode(0x200b)}.example`;
+    const { onChange } = renderList({ items: [hidden, "github.com"] });
+    expect(screen.getByText("a\\u202eb\\u200b.example")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove a\\u202eb\\u200b.example" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove github.com" }));
+    expect(onChange).toHaveBeenCalledWith([hidden]);
+  });
+
   it("adds on Enter without submitting an enclosing form", () => {
     const onChange = vi.fn();
     const submit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
