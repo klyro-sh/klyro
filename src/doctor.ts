@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, type RuntimeEntry } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, type RuntimeEntry, updatesFromBranch } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
@@ -959,10 +959,11 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
 const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Every gate looser than its default, how many decisions managers made without
- * asking lately, and each skipped-gate record whose comment still waits
- * (SPEC "Gates"). Always ok: the owner chose it, so it is named without a
- * warning. `config` is undefined when it cannot be read.
+ * Every gate looser than its default, `selfImprovement.autoMerge` while it is
+ * on, how many decisions managers made without asking lately, and each
+ * skipped-gate record whose comment still waits (SPEC "Gates"). Always ok: the
+ * owner chose it, so it is named without a warning. `config` is undefined when
+ * it cannot be read.
  */
 async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
   const onOff = (name: GateName, value: boolean) => `${name} is ${value ? "on" : "off"}`;
@@ -970,6 +971,7 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const looser = gates === undefined ? [] : GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${onOff(name, gates[name])}`);
   const is = (value: string | readonly string[]) => (typeof value === "string" ? `is ${value}` : `has ${value.length} ${value.length === 1 ? "entry" : "entries"}`);
   if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} ${is(gates[name])}`));
+  if (config?.selfImprovement.autoMerge === true) looser.push(`selfImprovement.autoMerge is on${updatesFromBranch(config) ? ", but does nothing while updates.auto is on and updates.channel is branch" : ""}`);
   const bus = eventBus(deps);
   const since = (deps.now ?? Date.now()) - DECIDED_WINDOW_MS;
   let decided = 0;

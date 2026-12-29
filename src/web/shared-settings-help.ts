@@ -674,7 +674,26 @@ const CONFIG_HELP: SettingsHelp = {
     confirm: { text: "With prs, the triage writes and pushes code changes to Klyro on its own; with issues, it only files an issue. Change what it does with fixes?" },
     takesEffect: "now",
     source: "src/commands/extras.ts",
-    related: ["selfImprovement.repo"],
+    related: ["selfImprovement.repo", "selfImprovement.autoMerge"],
+  },
+  "selfImprovement.autoMerge": {
+    title: "Merge the triage's pull requests by itself",
+    what:
+      "Whether the clerk merges a pull request of the daily triage without asking you, once a reviewer approved it, its checks and Klyro's security and code review passed, and it settled. " +
+      "It still asks about sensitive files, a fixed list of Klyro's own code (what decides these merges, what guards this machine, its secrets and your devices, what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready, how the page has you sign, what shows or records a loosened setting, what keeps Klyro's state and events whole and what sets up what a machine runs), new dependencies while gates.holdNewDependencies is on, and an ask-before-merge label on the pull request. A change to any other file merges. Each merge leaves a comment on the pull request. No track's switch and no gate changes this. " +
+      "It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself, so the clerk asks about each one. Once one of them changes, merges nobody was asked about reach this machine with the next update. " +
+      "In klyro-sh/klyro, Klyro's own repository, only pull requests that change nothing but changelog entries and SPEC.md merge without a question: any other change, a test too, can reach the machines of others, who install or work on Klyro from that branch.",
+    when: "Turn it on once you trust the triage's fixes and their reviews.",
+    default: "false: the clerk asks you before each merge, and your answer needs the passkey.",
+    options: onOff("A ready pull request of the triage merges without asking, unless something in it asks.", "The clerk asks you about each one."),
+    risk: "high",
+    confirm: {
+      value: true,
+      text: "Klyro will merge the triage's changes to its own code without asking you. It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself, so Klyro keeps asking you about each one. Once one of them changes, merges nobody was asked about reach this machine with the next update. In klyro-sh/klyro, Klyro's own repository, only pull requests that change nothing but changelog entries and SPEC.md merge without a question. Turn it on?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/triage-changes.ts",
+    related: ["selfImprovement.fixes", "selfImprovement.repo", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"],
   },
 
   // ---- Memory digest ----

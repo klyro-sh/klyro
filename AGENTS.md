@@ -75,7 +75,7 @@ flowchart LR
   A question for the owner becomes a decision in the inbox; the session keeps working on what does not depend on it.
 - **Only the clerk merges.**
   No session merges, enables auto-merge, approves its own work or sets a commit status by hand; the plugin's guard refuses each.
-  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's signed answer.
+  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's signed answer, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks.
 - **One CLI.**
   `src/bin.ts` is the `klyro` binary.
   The hook commands the plugin runs on every tool call (`klyro hook guard-*` and the activity hooks) load only what they need; everything else loads the commander program in `src/cli.ts`.
@@ -285,7 +285,7 @@ flowchart LR
   - `overlaps.ts`: the overlap check: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`.
   - `owner-merge.ts`: when a pull request waits only for the owner's own merge on GitHub, because the AI reviewer approves none with an accepted finding, and the texts of its Inbox item.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
-  - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names.
+  - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.

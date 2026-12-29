@@ -31,11 +31,13 @@ export function statusLabel(status: TicketStatus): string {
 export const URGENT_SPEC: LabelSpec = { name: URGENT_LABEL, color: "b60205", description: "Klyro: brief and claim it before other tickets" };
 /** The label of what the triage opened, for people to see: Klyro reads its own record (src/sessions/triage-change.ts). Created only where it is about to be set, so not in KLYRO_LABELS. */
 export const TRIAGE_SPEC: LabelSpec = { name: TRIAGE_LABEL, color: "c5def5", description: "Klyro: opened by the daily triage" };
+/** The label with which people keep a pull request for the owner's go-ahead. */
+export const ASK_BEFORE_MERGE_SPEC: LabelSpec = { name: ASK_BEFORE_MERGE_LABEL, color: "b60205", description: "Klyro: ask the owner before merging" };
 /** Every label a track's repo is given at once. */
 export const KLYRO_LABELS: readonly LabelSpec[] = [
   ...STATUSES.map((status) => ({ name: statusLabel(status), ...STATUS_SPECS[status] })),
   { name: TRACK_LABEL, color: "000000", description: "Klyro: a track; its sub-issues are the tickets" },
-  { name: ASK_BEFORE_MERGE_LABEL, color: "b60205", description: "Klyro: ask the owner before merging" },
+  ASK_BEFORE_MERGE_SPEC,
   URGENT_SPEC,
 ];
 /**
