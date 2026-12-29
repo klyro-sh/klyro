@@ -129,7 +129,8 @@ describe("the other formatting", () => {
 
   it.each(["<b>x</b>", "<img src=x onerror=alert(1)>", "![x](https://example.com/x.png)", "javascript:alert(1)", "https://github.com/login/oauth/authorize?client_id=x"])("shows %j as written, with no element", (text) => {
     const root = show(text);
-    expect(root.querySelector(".inbox-text")?.innerHTML).toBe(`<p>${text.replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</p>`);
+    const shown = root.querySelector(".inbox-text > p");
+    expect([shown?.textContent, root.querySelectorAll(".inbox-text *").length]).toEqual([text, 1]);
   });
 
   it("shows unseen characters", () => {
