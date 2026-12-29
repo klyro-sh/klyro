@@ -15,7 +15,7 @@ export interface EnvIo {
   readonly machine?: StoreMachine;
 }
 
-const BIND_NEEDS_PASSKEY = "Binding an environment gives workers access to its secrets, so it needs your passkey. A page for it comes with klyro-sh/klyro#950.";
+const BIND_NEEDS_PASSKEY = "Binding an environment gives workers access to its secrets, so it needs your passkey: do it under Environments on the localhost page.";
 
 /**
  * `klyro env`: the owner lists the environments, makes them and takes away
