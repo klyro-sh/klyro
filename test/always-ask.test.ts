@@ -34,6 +34,7 @@ const MAY_MERGE: readonly string[] = [
   "src/helper-runs.ts",
   "src/job-failures.ts",
   "src/local-time.ts",
+  "src/markdown-lines.ts",
   "src/memory-digest-types.ts",
   "src/memory-digest.ts",
   "src/once.ts",
@@ -53,6 +54,7 @@ const MAY_MERGE: readonly string[] = [
   "src/settings-explain.ts",
   "src/setup/main.ts",
   "src/setup/terminal.ts",
+  "src/stderr.ts",
   "src/stdin.ts",
   "src/token-cost.ts",
   "src/triage-cost.ts",
@@ -68,7 +70,6 @@ const MAY_MERGE: readonly string[] = [
   "src/web/shared-linear-connect.ts",
   "src/web/shared-role-help.ts",
   "src/web/shared-runtime-status.ts",
-  "src/web/stderr.ts",
   "web/src/App.tsx",
   "web/src/Navigation.tsx",
   "web/src/action-button.tsx",
@@ -324,6 +325,8 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/setup/wizard.ts",
       "src/web/views.ts",
       "src/web/shared-settings-help.ts",
+      "src/push/phones.ts",
+      "src/web/shared-push.ts",
       "test/always-ask.test.ts",
     ]);
     const files = await tracked();

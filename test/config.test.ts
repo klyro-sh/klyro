@@ -684,7 +684,8 @@ function configError(fn: () => unknown): ConfigError {
 
 describe("what decides whether a triage pull request merges without asking", () => {
   it.each([
-    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}', true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}', true, true],
+    ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true}}', true, false],
     ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}', true, false],
     ['{"selfImprovement":{"autoMerge":true},"updates":{"auto":false}}', true, false],
     ["{}", false, false],
