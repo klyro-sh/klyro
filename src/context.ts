@@ -627,9 +627,9 @@ export function remoteKeyStore(deps: Pick<ContextDeps, "paths" | "clock">): Remo
 /** What taking a sign-in code says when none is waiting. */
 export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity code` in a terminal on Klyro's machine";
 
-/** The sign-in devices and sessions in `<state>/identity/`. */
-export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): IdentityStore {
-  return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock);
+/** The sign-in devices and sessions in `<state>/identity/`. `report` takes what a removal could not tidy up; absent, standard error does. */
+export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">, report?: (line: string) => void): IdentityStore {
+  return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock, { report });
 }
 
 /** Who made each change in the web app or with a command in a terminal, in `<state>/activity-log.jsonl`. */

@@ -12,3 +12,8 @@ export interface CommandIo {
 export interface ErrIo extends CommandIo {
   readonly err: (text: string) => void;
 }
+
+/** Writes a line to the command's standard error. */
+export function errLine(io: Pick<ErrIo, "err">): (line: string) => void {
+  return (line) => io.err(`${line}\n`);
+}

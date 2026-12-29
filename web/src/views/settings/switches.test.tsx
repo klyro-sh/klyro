@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 // A switch, of a track or of the config, is a draft until the bar's Save, with its question and its signature then.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { SettingsView, SwitchKey } from "../../../../src/web/shared";
 import { switchChangeSigned } from "../../../../src/web/shared-admin";
@@ -57,6 +57,10 @@ const sent = () => server.calls.filter((c) => c.body !== undefined).map(({ path,
 const resetOf = (key: string, scope?: string) => within(rowOf(key)).getByRole("button", { name: `Reset ${settingLabel(key, scope)} to default`, hidden: true });
 const question = (key: string) => SETTINGS_HELP[key]!.confirm!.text;
 const ASSERTION = { id: "fake-assertion" };
+
+it("waits up to 10 seconds for a slow page, as useConfigServer sets for every suite that calls it", () => {
+  expect(getConfig().asyncUtilTimeout).toBe(10_000);
+});
 
 describe("a press on a switch", () => {
   it("of a track sends nothing and shows its change with its command; Save then sends it, and the row says so", async () => {

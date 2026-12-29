@@ -104,7 +104,7 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   unsigned("memoryDigest.minActivity", "integer", "3", { min: 1, max: 1000 }),
   unsigned("snapshots.dir", "string", "null", { nullable: true }),
   unsigned("snapshots.keepDays", "integer", "14", { min: 1, max: 365 }),
-  signed("updates.channel", "enum", '"branch"', { choices: ["branch", "release"] }),
+  signed("updates.channel", "enum", '"release"', { choices: ["branch", "release"] }),
   signed("updates.auto", "boolean", "false"),
   unsigned("updates.intervalMinutes", "integer", "30", { min: 10, max: 1440 }),
   unsigned("releaseReminder.repo", "string", "null", { nullable: true }),

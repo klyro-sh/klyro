@@ -31,7 +31,7 @@ import { AuthorizationServer } from "./oauth.js";
 import type { OpenSessions } from "./open-sessions.js";
 import { movedPage } from "./pages.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, type releaseNotNowBody, roleSetBody, settingsBody } from "./schemas.js";
-import { toStandardError } from "./stderr.js";
+import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
@@ -84,6 +84,7 @@ import type {
 import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
+import type { ShownPhone } from "./shared-push.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { checkRegistration, notRegistered, saveRegistration, signingKeyRows } from "./signing-keys.js";
 import { addBrowser, claimOf, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
@@ -854,9 +855,10 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
 }
 
 /** An approved client as the Access page shows it; none for one that waits. Field by field: the stored client holds hashes and a credential id. */
-function clientRow(client: OAuthClient): ClientRow[] {
+function clientRow(client: OAuthClient, phones: ReadonlyMap<string, ShownPhone>): ClientRow[] {
   const { id, name, redirectUris, approval, lastSeenAt } = client;
   if (approval === undefined) return [];
+  const phone = phones.get(id);
   return [
     {
       id,
@@ -867,6 +869,7 @@ function clientRow(client: OAuthClient): ClientRow[] {
       scopes: approval.scopes,
       approvedAt: approval.at,
       ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
+      ...(phone !== undefined ? { push: phone } : {}),
     },
   ];
 }
@@ -913,7 +916,9 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
   // Undefined when the file cannot be read or a stored client cannot be shown: the devices must stay in reach without it.
   const clientRows = async (): Promise<ClientRow[] | undefined> => {
     try {
-      return (await deps.identity.clients.list()).flatMap(clientRow);
+      const all = await deps.identity.clients.list();
+      const phones = await deps.identity.phones.shown(() => signInNeeded(deps), log);
+      return all.flatMap((client) => clientRow(client, phones));
     } catch (error) {
       log(`the OAuth clients could not be read, so the Access page does not list them: ${(error as Error).message}`);
       return undefined;

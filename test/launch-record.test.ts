@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
 import { pluginDir } from "../src/plugin/hooks.js";
+import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { additionsBlock, readAgents, routedHelpersBlock, sessionParams, writeAdditions } from "../src/roles.js";
 import { Workspaces } from "../src/sessions/git.js";
@@ -649,6 +650,39 @@ describe("checkLaunchRecord", () => {
     expect(withEnv({}), "without it").toEqual(refusal(LAUNCH_MISMATCH));
     expect(withEnv({ MADE_UP_HOME: "/tmp/other" }), "another value").toEqual(refusal(LAUNCH_MISMATCH));
     expect(withEnv({ MADE_UP_HOME: "/s/made-up", MADE_UP_MORE: "1" }), "one more").toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  describe("on a codex runtime with a local model", () => {
+    const LOCAL = { baseUrl: "http://127.0.0.1:11434/v1", model: "tiny", contextTokens: 65_536 };
+    type Local = typeof LOCAL;
+    /** A record written with `before`, checked against the config's `now`. */
+    const moved = (before: Local | undefined, now: Local | undefined) => {
+      const c = worker();
+      const desk = (localModel: Local | undefined) => codexRuntime("desk", { command: "codex", ...(localModel ? { localModel } : {}) });
+      const [then, current] = [desk(before), desk(now)];
+      c.record.runtime = "desk";
+      c.record.argv = then.launchArgs({ name: W, model: null, effort: "high", settingsFile: settingsFile(stateDir, W), pluginDir: null, appendSystemPrompt: null });
+      Object.assign(c.record.env, then.sessionEnv?.(stateDir));
+      Object.assign(c.current, {
+        runtime: "desk", parser: current, command: "codex", options: current.launchOptions(), sessionEnv: current.sessionEnv?.(stateDir) ?? {},
+        pluginDir: null, model: null, effort: "high", appendSystemPrompt: null,
+      });
+      return run(c);
+    };
+
+    it("accepts a record while localModel is the same, and one without it", () => {
+      expect(moved(LOCAL, { ...LOCAL })).toEqual({ ok: true });
+      expect(moved(undefined, undefined)).toEqual({ ok: true });
+    });
+
+    it.each([{ baseUrl: "http://127.0.0.1:8080/v1" }, { model: "other" }, { contextTokens: 32_768 }])("refuses one after a change to %j", (change) => {
+      expect(moved(LOCAL, { ...LOCAL, ...change })).toEqual(refusal(LOOSER));
+    });
+
+    it("refuses one after localModel was added or removed", () => {
+      expect(moved(undefined, LOCAL)).toEqual(refusal(LAUNCH_MISMATCH));
+      expect(moved(LOCAL, undefined)).toEqual(refusal(LAUNCH_MISMATCH));
+    });
   });
 
   it("refuses a manager moved to another folder", () => {

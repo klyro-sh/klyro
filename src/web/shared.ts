@@ -100,6 +100,8 @@ export interface TicketCard {
   readonly activity?: ActivityJson;
   /** For a held ticket: why it is held, when Klyro knows. */
   readonly heldReason?: string;
+  /** Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look during a hold. */
+  readonly readyPull?: true;
   /** What this ticket links to; the Now view always sets it. */
   readonly related?: readonly RelatedLink[];
 }

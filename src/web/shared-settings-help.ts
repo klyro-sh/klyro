@@ -1068,8 +1068,8 @@ const CONFIG_HELP: SettingsHelp = {
   "updates.channel": {
     title: "What updates follow",
     what: "What every update moves to: the newest commit of the branch the clone tracks, or the newest release that a key listed in the installed version signed. klyro update, auto update, klyro doctor and System > Updates all go by it.",
-    when: "Set it to release so that only signed releases are installed; set it to branch to get each change as soon as it is merged.",
-    default: "branch.",
+    when: "Keep release unless you work on Klyro or need each change as soon as it is merged; then set it to branch.",
+    default: "release.",
     options: [
       { value: "branch", text: "Each commit of the tracked branch, with no signature checked: that branch's own protection is the only control." },
       { value: "release", text: "Only the newest signed release. One whose check fails is refused, and Klyro names the next step." },

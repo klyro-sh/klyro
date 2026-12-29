@@ -130,7 +130,7 @@ describe("the OAuth flow on the localhost page", () => {
     const tokens = await exchangeAuthorization(w.origin, { metadata, clientInformation, authorizationCode, codeVerifier, redirectUri: CALLBACK, resource });
     expect(tokens).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "read records" });
     const next = await refreshAuthorization(w.origin, { metadata, clientInformation, refreshToken: tokens.refresh_token ?? "", resource });
-    expect(await w.check(next.access_token)).toEqual({ id: clientInformation.client_id, name: "SDK client", scopes: ["read", "records"] });
+    expect(await w.check(next.access_token)).toEqual({ id: clientInformation.client_id, name: "SDK client", scopes: ["read", "records"], family: expect.stringMatching(/^[0-9a-f]{64}$/) });
   });
 
   it("answers its metadata", async () => {

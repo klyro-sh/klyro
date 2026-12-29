@@ -50,6 +50,10 @@ import { SessionTerminals } from "../src/web/terminal.js";
 import { settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
+/** While `full`, the write of the phones' file fails. */
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock("../src/fsutil.js", async (importOriginal) => (await import("./disk-fault.js")).failingPhoneWrites(disk, importOriginal));
+
 const HOST = "mac.tail1234.ts.net";
 const ORIGIN = `https://${HOST}:8443`;
 const DEVICE = "100.64.0.9";
@@ -64,6 +68,7 @@ const LOCAL_ALWAYS = API_ROUTES.filter((r) => r.remote === "local-always");
 const servers: Array<RunningInboxServer | RunningRemoteServer> = [];
 const stores: IdentityStore[] = [];
 afterEach(async () => {
+  disk.full = false;
   for (const s of servers.splice(0)) await s.close();
   for (const s of stores.splice(0)) await s.clients.idle();
 });
@@ -2080,13 +2085,15 @@ describe("the OAuth flow over Tailscale", () => {
 
 const APP = "sh.klyro.app:/oauth/callback";
 const API = `${ORIGIN}/api/v1`;
-/** The routes the mobile app's token opens. A new route belongs to this list, to APP_ANSWERS, to CLOSED_TO_APP or to OPEN_ROUTES, and someone decides which. */
+/** The routes the mobile app's token opens. A new route belongs to this list, to APP_ANSWERS, to APP_PHONE, to CLOSED_TO_APP or to OPEN_ROUTES, and someone decides which. */
 const APP_READS: Readonly<Record<string, string>> = {
   getNow: "/now", getWaiting: "/now/waiting", getShipped: "/shipped", getShippedDetails: "/shipped/details?pr=o/r%239", getTrackNames: "/tracks/names", getSettings: "/settings", getSettingsHelp: "/settings/help",
   getUpdates: "/updates", getDecisions: "/decisions", getSessions: "/sessions", getSessionScreen: "/sessions/klyro-worker-x/screen", getAway: "/away", getOpenApi: "/openapi.json", getMeta: "/meta",
 };
 /** The routes it opens with the scope `answer` and the client's signing key. */
 const APP_ANSWERS = ["postDecisionChallenge", "postDecisionAnswer", "postDecisionBatchChallenge", "postDecisionBatchAnswer", "postDecisionWithdraw"];
+/** The two POST routes it opens with the scope `read`: its own phone for push notifications. */
+const APP_PHONE = ["postPushPhone", "postPushPhoneRemove"];
 const CLOSED_TO_APP = [
   "getEvents", "postSettings", "getRoles", "postRoleSet", "postPromptChallenge", "postPrompt",
   "postUpdatesCheck", "postUpdatesRun", "postReleaseNotNow", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
@@ -2313,7 +2320,7 @@ describe("the mobile app over Tailscale: signing in", () => {
 describe("the mobile app over Tailscale: its token at the API", () => {
   it.each([false, true])("answers 403 on every other route, before a body is read or a handler runs (remote.full %s)", async (full) => {
     const r = await appRig({ full });
-    expect(API_ROUTES.map((route) => route.id).sort()).toEqual([...Object.keys(APP_READS), ...APP_ANSWERS, ...CLOSED_TO_APP, ...OPEN_ROUTES].sort());
+    expect(API_ROUTES.map((route) => route.id).sort()).toEqual([...Object.keys(APP_READS), ...APP_ANSWERS, ...APP_PHONE, ...CLOSED_TO_APP, ...OPEN_ROUTES].sort());
     const { access } = await r.granted();
     const wider = await r.stored(ORIGIN, [APP], API, ["read", "answer"]);
     const everything = async () => [await r.state(), await readFile(r.file, "utf8"), await readFile(join(r.dir, "identity", "sessions.json"), "utf8"), [...r.seen], [...r.started], await r.inbox.store.list()];
@@ -2788,6 +2795,171 @@ describe("the mobile app over Tailscale: answering decisions", () => {
     await writeFile(r.identity.appKeys.file, kept);
     await r.identity.appKeys.remove(app.device.id);
     expect(await devices()).toEqual([{ id: app.id }]);
+  });
+});
+
+describe("the mobile app over Tailscale: its phone for push notifications", () => {
+  const ADD = "/api/v1/push/phone";
+  const REMOVE = `${ADD}/remove`;
+  const TOKEN = "fake-test-token";
+  const IOS = { platform: "ios", token: "ab".repeat(32), environment: "production" };
+  const ANDROID = { platform: "android", token: `${TOKEN}:android` };
+  /** Each route with a body it takes. */
+  const BOTH = [[ADD, IOS], [REMOVE, {}]] as const;
+
+  async function phoneRig(options: Parameters<typeof serve>[0] = {}) {
+    const r = await appRig(options);
+    const app = await r.granted();
+    const { file } = r.identity.phones;
+    const text = () => readFile(file, "utf8").catch(() => "none");
+    const phones = async () => (JSON.parse(await text()).phones as Array<Record<string, string>>).map(({ client, platform, token }) => [client, platform, token]);
+    /** As the app sends it: with no Origin. */
+    const send = (path: string, body: unknown, token: string | undefined = app.access, headers: Record<string, string | undefined> = {}) =>
+      r.call(path, { body, headers: { Origin: undefined, ...(token !== "" ? r.bearer(token) : {}), ...headers } });
+    return { ...r, app, file, text, phones, send };
+  }
+
+  it.each([false, true])("registers an address in place of the one before, and removes it, twice too, with read alone and no signing key (remote.full %s)", async (full) => {
+    const r = await phoneRig({ full });
+    const sent = [];
+    for (const body of [IOS, ANDROID]) {
+      sent.push(await r.send(ADD, body));
+      expect(await r.phones()).toEqual([[r.app.id, body.platform, body.token]]);
+    }
+    for (let i = 0; i < 2; i++) sent.push(await r.send(REMOVE, {}));
+    expect(sent.map((answer) => [answer.status, answer.json()])).toEqual([true, true, false, false].map((registered) => [200, { registered }]));
+    expect(await r.phones()).toEqual([]);
+  });
+
+  it("refuses whoever is not the app, and writes nothing", async () => {
+    const r = await phoneRig();
+    const mcp = await r.stored(ORIGIN, ["http://127.0.0.1:4567/callback"], r.resource);
+    const port = r.local.port as number;
+    // Signed in on the localhost page, so that the answer there is the route table's.
+    const [device] = await r.identity.devices();
+    const { token: onLocalhost } = await r.identity.startSession(device?.id ?? "", `http://localhost:${port}`);
+    for (const [path, body] of BOTH) {
+      expect((await r.send(path, body, "")).status).toBe(401);
+      expect((await r.send(path, body, mcp)).status).toBe(401);
+      // The page's own Origin, so the answer is the handler's.
+      const browser = await r.send(path, body, r.session, { Origin: ORIGIN });
+      expect([browser.status, browser.json().error]).toEqual([403, expect.stringContaining("only the Klyro app")]);
+      expect((await r.send(path, body, r.app.access, { Origin: "https://evil.example" })).status).toBe(403);
+      expect((await r.send(path, body, r.app.access, { "X-Klyro": undefined })).status).toBe(403);
+      const local = await r.call(path, { port, body, headers: r.bearer(onLocalhost) });
+      expect(local.status).toBe(404);
+    }
+    r.clock.advance(60 * 60_000);
+    for (const [path, body] of BOTH) expect((await r.send(path, body)).status).toBe(401);
+    expect(await r.text()).toBe("none");
+  });
+
+  it("refuses every request while sign-in is off, the app's too", async () => {
+    const r = await phoneRig();
+    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false } }));
+    r.clock.advance(5_000);
+    for (const [path, body] of BOTH) {
+      for (const token of [r.app.access, ""]) {
+        const answer = await r.send(path, body, token, { Origin: ORIGIN });
+        expect([answer.status, answer.json().error]).toEqual([403, expect.stringContaining("only the Klyro app")]);
+      }
+    }
+    expect(await r.text()).toBe("none");
+  });
+
+  it("answers a body that breaks a rule with one text that repeats nothing of it", async () => {
+    const r = await phoneRig();
+    const bodies: Array<[string, unknown]> = [
+      [ADD, { ...IOS, client: r.app.id }],
+      [ADD, { ...ANDROID, [`${TOKEN}-field`]: 1 }],
+      [ADD, { ...ANDROID, environment: "sandbox" }],
+      [ADD, { platform: "ios", token: IOS.token }],
+      [ADD, { ...IOS, token: IOS.token.toUpperCase() }],
+      [ADD, { ...IOS, token: `${IOS.token}a` }],
+      [ADD, { ...IOS, token: "ab".repeat(31) }],
+      [ADD, { ...IOS, token: "ab".repeat(101) }],
+      [ADD, { platform: "android", token: `${TOKEN}/` }],
+      [ADD, { platform: "android", token: "" }],
+      [ADD, { platform: "android", token: "a".repeat(4097) }],
+      [REMOVE, { [TOKEN]: 1 }],
+      [REMOVE, { client: r.app.id }],
+    ];
+    for (const [path, body] of bodies) {
+      const answer = await r.send(path, body);
+      expect([answer.status, answer.json()], JSON.stringify(body).slice(0, 80)).toEqual([400, { error: "the body is not what this address takes; nothing was changed" }]);
+    }
+    expect(await r.text()).toBe("none");
+  });
+
+  it("changes the caller's own record alone, and keeps the bytes for the same address", async () => {
+    const r = await phoneRig();
+    await r.send(ADD, IOS);
+    const before = await r.text();
+    r.clock.advance(1000);
+    expect((await r.send(ADD, IOS)).status).toBe(200);
+    expect(await r.text()).toBe(before);
+    const other = await r.granted();
+    await r.send(ADD, ANDROID, other.access);
+    expect(await r.phones()).toEqual([[r.app.id, "ios", IOS.token], [other.id, "android", ANDROID.token]]);
+    await r.send(REMOVE, {}, other.access);
+    expect(await r.text()).toBe(before);
+  });
+
+  it("registers nothing for an app revoked, or signed in anew, after its token was checked for the second time", async () => {
+    for (const what of ["revoked", "signed in anew"]) {
+      const r = await phoneRig();
+      r.clock.standStill();
+      const release = await hold(r.file);
+      const asked = r.clock.sleeps.length;
+      const answer = r.send(ADD, IOS);
+      // It waits for the store's lock, which comes after both checks.
+      await vi.waitFor(() => expect(r.clock.sleeps.length).toBeGreaterThan(asked));
+      if (what === "revoked") await r.identity.clients.removeExactly(r.app.id);
+      else await r.identity.clients.startFamily(r.app.id, ORIGIN, { family: "fake-test-family-new", resource: API, scopes: ["read"] });
+      await release();
+      expect((await answer).status, what).toBe(403);
+      expect(await r.text()).toBe("none");
+    }
+  });
+
+  it.each(["damaged", "held", "not writable"])("answers 500 with a fixed text while the file is %s, and changes nothing", async (how) => {
+    const r = await phoneRig();
+    await r.send(ADD, ANDROID);
+    if (how === "damaged") await writeFile(r.file, `{${TOKEN}`);
+    if (how === "held") await hold(r.file);
+    if (how === "not writable") disk.full = true;
+    const before = await r.text();
+    const logged = r.remoteLog.length;
+    for (const [path, body] of BOTH) {
+      const answer = await r.send(path, body);
+      expect([answer.status, answer.json()]).toEqual([500, { error: "the phone could not be saved or removed, so nothing was changed; Klyro's log has the reason" }]);
+    }
+    expect(await r.text()).toBe(before);
+    const lines = r.remoteLog.slice(logged);
+    expect(lines).toHaveLength(2);
+    if (how === "damaged") expect(lines[0]).toContain("move the file away");
+    expect(lines.join()).not.toMatch(new RegExp(`${TOKEN}|identity reset`));
+  });
+
+  it("shows the owner the platform and the time while it counts, and the push token nowhere", async () => {
+    const r = await phoneRig({ full: true });
+    await r.send(ADD, ANDROID);
+    const devices = async () => r.read("/api/v1/admin/devices", r.session);
+    const pushOf = async () => ((await devices()).json().clients as Array<{ id: string; push?: unknown }>).find((c) => c.id === r.app.id)?.push;
+    expect(await pushOf()).toEqual({ platform: "android", registeredAt: expect.any(String) });
+    const shown = [await devices(), await r.read("/api/v1/now", r.session), await r.read("/api/v1/settings", r.session), await r.read("/api/v1/admin/activity", r.session)];
+    for (const answer of shown) expect([answer.status, answer.body.includes(TOKEN)]).toEqual([200, false]);
+    const log = await readFile(join(r.dir, "activity-log.jsonl"), "utf8");
+    const line = log.trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.action === "postPushPhone");
+    expect(line).toMatchObject({ actor: { client: "mobile", device: r.app.id }, ok: true });
+    expect(line).not.toHaveProperty("subject");
+    expect([log, ...r.remoteLog].join()).not.toContain(TOKEN);
+    await writeFile(r.file, "{");
+    expect([(await devices()).status, await pushOf()]).toEqual([200, undefined]);
+    await r.identity.phones.clear();
+    await r.send(ADD, ANDROID);
+    await r.identity.clients.revoke(r.app.id, ORIGIN, r.app.refresh);
+    expect(await pushOf()).toBeUndefined();
   });
 });
 

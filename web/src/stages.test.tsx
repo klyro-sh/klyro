@@ -33,6 +33,8 @@ describe("the stage of a card", () => {
     ["in review, needs the owner", "review", {}, true, "review"],
     ["held", "held", {}, false, "next count"],
     ["held, needs the owner", "held", {}, true, "review"],
+    ["held with a ready pull request", "held", { readyPull: true }, false, "review"],
+    ["held with a ready pull request, needs the owner", "held", { readyPull: true }, true, "review"],
     ["done", "done", {}, false, "shipped count"],
     ["done, needs the owner", "done", {}, true, "shipped"],
   ];
@@ -71,6 +73,19 @@ describe("the order", () => {
     expect(numbers(stage("building", { working: cards }, [8]).cards)).toEqual([8, 7, 6, 5, 4, 3, 2]);
     expect(numbers(stage("review", { review: cards, held: [card(9, { problem: "p" })] }, [8, 9]).cards)).toEqual([9, 8, 7, 6, 5, 4, 3, 2]);
     expect(numbers(stage("next", { ready: [card(2), card(6, { problem: "p" })] }).cards)).toEqual([2, 6]);
+  });
+
+  it("has the held ones with a ready pull request last in In review, and leaves them out of the count", () => {
+    const ready = Array.from({ length: 7 }, (_, i) => card(i + 10, { readyPull: true }));
+    const review = [card(2), card(3)];
+    expect(numbers(stage("review", { review, held: ready }).cards)).toEqual([2, 3, 10, 11, 12, 13, 14, 15, 16]);
+    expect(stage("next", { review, held: ready }).count).toBeUndefined();
+    expect(stage("next", { review, held: [...ready, card(20)] }).count).toBe("1 on hold");
+  });
+
+  it("puts the prioritized first among those, and no problem before the others", () => {
+    const held = [card(4, { readyPull: true }), card(5, { readyPull: true, problem: "p" }), card(6, { readyPull: true, urgent: true }), card(7, { readyPull: true }), card(8)];
+    expect(numbers(stage("review", { review: [card(2), card(3)], held }, [7, 8]).cards)).toEqual([7, 8, 2, 3, 6, 4, 5]);
   });
 
   it("has the newest done first, and the blocked before those on hold", () => {
@@ -136,6 +151,7 @@ describe("a phone's stages", () => {
     ["in review, blocked", "review", blocked, "review"],
     ["held", "held", {}, "held"],
     ["held, blocked", "held", blocked, "held"],
+    ["held with a ready pull request", "held", { readyPull: true }, "review"],
     ["done", "done", {}, "shipped count"],
     ["done, blocked", "done", blocked, "shipped count"],
   ])("%s: stands once, and in the first stage alone when it needs the owner", (_name, status, extra, wanted) => {
@@ -149,6 +165,13 @@ describe("a phone's stages", () => {
     expect(phone([all], [need(2)]).map((s) => s.name)).toEqual(["Needs you", "Building", "In review", "Up next", "On hold", "Shipped"]);
     expect(phone([board({ ready: [card(3, blocked)] })]).map((s) => [s.id, s.cards.length, s.count])).toEqual([["next", 0, "1 blocked"]]);
     expect(phone([board({})])).toEqual([]);
+  });
+
+  it("have the held ones with a ready pull request last in In review, over all tracks", () => {
+    const one = board({ review: [card(2)], held: [card(3, { readyPull: true }), card(4, { readyPull: true }), card(5, { readyPull: true, problem: "p" })] });
+    const two = board({ review: [card(12)], held: [card(13, { readyPull: true, urgent: true })] }, { ref: "o/r#5" });
+    const stages = phone([one, two], [need(4)]);
+    expect(stages.map((s) => [s.id, numbers(s.cards)])).toEqual([["needs", [4]], ["review", [2, 12, 13, 3, 5]]]);
   });
 
   it("have the longest waiting first, from any column, and those without a time last", () => {

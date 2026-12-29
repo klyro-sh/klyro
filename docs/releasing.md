@@ -2,7 +2,7 @@
 
 For the owner. A release is a tag `vX.Y.Z` on `main`, signed with an SSH key that [`.github/allowed_signers`](../.github/allowed_signers) lists. Nobody else can make one, and no session or job does it for you. Pushing the tag starts the workflow that checks it and publishes the release ([after the push](#after-the-push)).
 
-An install that set `updates.channel` to `release` moves only to these releases: a tag you push reaches it at its next check. Every other install still follows the branch its clone tracks, where a release tag changes nothing. Following releases becomes the default in a later change.
+An install moves only to these releases unless it set `updates.channel` to `branch`: a tag you push reaches it at its next check. So a fix on `main` reaches installs only with a release, and one that matters needs a release soon. An install on `branch` follows the branch its clone tracks, where a release tag changes nothing.
 
 ## Let Klyro remind you
 
