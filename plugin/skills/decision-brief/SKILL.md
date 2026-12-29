@@ -63,7 +63,7 @@ The page offers Copy for a command only when it is marked. This holds for every 
 - A command that is only named, not asked for, stands in backticks inside its sentence.
 - A ticket or pull request is written `owner/repo#123`, which the page makes a link.
 - Nothing else is formatted: no headings, bold text, tables, Markdown links or blocks of several lines. A command with a character outside printable ASCII gets no Copy button.
-- When `klyro decision post` warns that a command seems to be unmarked, it has posted all the same. When the text does hold a command for the owner, withdraw the decision (`klyro decision withdraw <id> --reason "<why>"`), mark the command and post it again, and go on with the new id that is printed. Else go on.
+- When `klyro decision post` warns that a command seems to be unmarked, it has posted all the same. When the text does hold a command for the owner, withdraw the decision (`klyro decision withdraw <id> --reason "<why>"`), mark the command and post it again. The JSON keeps its `id`: Klyro gives the new decision a number after it, such as `restart-manager-2`. Go on with the new id that is printed. Else go on.
 
 ## A command only the owner can run
 

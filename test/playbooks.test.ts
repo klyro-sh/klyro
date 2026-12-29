@@ -478,7 +478,7 @@ describe("brief lines", () => {
       "`owner/repo#123`, which the page makes a link",
       "no headings, bold text, tables, Markdown links or blocks of several lines",
       "outside printable ASCII gets no Copy button",
-      "withdraw the decision (`klyro decision withdraw <id> --reason \"<why>\"`), mark the command and post it again, and go on with the new id that is printed. Else go on.",
+      "withdraw the decision (`klyro decision withdraw <id> --reason \"<why>\"`), mark the command and post it again. The JSON keeps its `id`: Klyro gives the new decision a number after it, such as `restart-manager-2`. Go on with the new id that is printed. Else go on.",
     ]) expect(json).toContain(text);
     const commandsSkill = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
     expect(commandsSkill.split("\n").find((line) => line.startsWith("| Ask the owner |"))).toContain("warns when a command for the owner seems to be unmarked");

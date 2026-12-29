@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { trackRegistry } from "../src/context.js";
+import { decisionStore, trackRegistry } from "../src/context.js";
 import { digestOf, postSchema } from "../src/decisions/model.js";
 import { unmarkedCommandFields, unmarkedCommandWarning } from "../src/decisions/unmarked-commands.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -166,7 +166,7 @@ async function world() {
   const folder = join(paths.stateDir, "decisions");
   const files = async () => (await readdir(folder).catch(() => [] as string[])).filter((name) => name.endsWith(".json"));
   const stored = async () => JSON.parse(await readFile(join(folder, "d1.json"), "utf8")) as { digest: string; posted: unknown };
-  return { paths, clock, env, secretStore, post, files, stored };
+  return { paths, clock, env, secretStore, post, files, stored, store: decisionStore({ paths, clock }) };
 }
 
 const WAIT = "Wait for the answer in the background with `klyro decision wait d1`.\n";
@@ -185,6 +185,15 @@ describe("klyro decision post", () => {
     expect(stored.digest).toBe(digestOf(postSchema.parse(posted)));
     expect(stored.posted).toEqual(postSchema.parse(posted));
     expect(await w.post(posted)).toEqual({ out: ALREADY, err: warning(field), failed: false, error: undefined });
+  });
+
+  it("takes the corrected decision under the same id once the first is withdrawn, and prints the new id", async () => {
+    const w = await world();
+    expect((await w.post(decision({ why: "Run klyro doctor now." }))).err).toBe(warning("why"));
+    await w.store.withdraw("d1", "a command was not marked");
+    const again = await w.post(decision({ why: "Run this now:\n`klyro doctor`" }));
+    expect(again).toMatchObject({ err: "", error: undefined });
+    expect(again.out).toMatch(/^d1-2\nPosted\. /);
   });
 
   it("names several fields in one line", async () => {
