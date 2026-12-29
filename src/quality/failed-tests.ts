@@ -10,6 +10,9 @@
 /** The most names a report holds for one job; src/tracks/failure-report.ts takes no more. */
 export const MAX_FAILED_FILES = 10;
 
+/** The highest number a report's `and <n> more` holds, for the build that writes it and the check that reads it. */
+export const MAX_MORE_FILES = 9999;
+
 const MAX_PATH = 200;
 
 /** The colour codes Vitest prints around its words. */

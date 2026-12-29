@@ -293,17 +293,43 @@ describe("reportMainFailure", () => {
       expect(jobLines()).toEqual([macos]);
     });
 
-    it.each<[string, () => Record<string, string>]>([
-      ["git ls-files fails", () => ((git.files = new Error("secret words")), ENV)],
-      ["GH_TOKEN is not set", () => Object.fromEntries(Object.entries(ENV).filter(([name]) => name !== "GH_TOKEN"))],
-      ["GH_TOKEN is empty", () => ({ ...ENV, GH_TOKEN: "" })],
-    ])("reads no log and still reports when %s", async (_, env) => {
+    it("finds a file whose line comes in pieces, and one on a last line without an end", async () => {
+      gh.jobs = [job("macos", "failure")];
+      const bytes = new TextEncoder().encode(`x é\n${logOf(files(2))}`.trimEnd());
+      logs = {
+        1: () =>
+          new Response(
+            new ReadableStream({
+              start: (stream) => {
+                for (let i = 0; i < bytes.length; i += 3) stream.enqueue(bytes.slice(i, i + 3));
+                stream.close();
+              },
+            }),
+          ),
+      };
+      await report();
+      expect(jobLines()).toEqual([macos, ...files(2).map((file) => `  - \`${file}\``)]);
+    });
+
+    it("counts no more files than the check of a report takes", async () => {
+      gh.jobs = [job("macos", "failure")];
+      git.files = files(10_011);
+      logs = { 1: logOf(git.files) };
+      await report();
+      expect(jobLines().at(-1)).toBe("  - and 9999 more");
+    });
+
+    it.each<[string, string, () => Record<string, string>]>([
+      ["git ls-files fails", "git ls-files failed", () => ((git.files = new Error("secret words")), ENV)],
+      ["GH_TOKEN is not set", "GH_TOKEN is not set", () => Object.fromEntries(Object.entries(ENV).filter(([name]) => name !== "GH_TOKEN"))],
+      ["GH_TOKEN is empty", "GH_TOKEN is not set", () => ({ ...ENV, GH_TOKEN: "" })],
+    ])("reads no log and still reports when %s", async (_, why, env) => {
       gh.jobs = [job("macos", "failure"), job("web", "timed_out", "r", 2)];
       logs = { 1: logOf(files(1)), 2: logOf(files(1)) };
       await report(env());
       expect(asked).toEqual([]);
       expect(jobLines()).toEqual([macos, web]);
-      expect(printed().join(" ")).not.toContain("secret words");
+      expect(printed()).toEqual([`The logs of the failed jobs could not be read: ${why}.`]);
     });
   });
 

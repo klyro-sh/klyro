@@ -9,7 +9,7 @@
  * not that they exist, which an installed Klyro cannot know.
  * test/main-failure.test.ts holds this and the text of build.ts together.
  */
-import { isTestFilePath, MAX_FAILED_FILES } from "../quality/failed-tests.js";
+import { isTestFilePath, MAX_FAILED_FILES, MAX_MORE_FILES } from "../quality/failed-tests.js";
 import { type TicketRef, ticketUrl } from "../refs.js";
 
 /** The jobs of .github/workflows/ci.yml, which test/main-failure.test.ts holds equal: free text here would let a stranger's words through. */
@@ -27,7 +27,7 @@ const MAX_JOBS = 20;
 const FIRST = /^CI failed on `main` at [0-9a-f]{40}\.$/;
 const JOB = /^- \[([^\]]+)\]\(([^()\s]+)\): (?:failed|timed out|cancelled while it ran, most likely a timeout)$/;
 const FILE = /^ {2}- `([^`]+)`$/;
-const MORE_FILES = /^ {2}- and [1-9][0-9]{0,3} more$/;
+const MORE_FILES = /^ {2}- and ([1-9][0-9]*) more$/;
 const JOB_PATH = /^([0-9]+)\/job\/[0-9]+$/;
 const RUN = /^Run: (\S+)$/;
 const RUN_PATH = /^([0-9]+)\/attempts\/[0-9]+$/;
@@ -55,7 +55,7 @@ export function isFailureReport(text: string, issue: TicketRef): boolean {
       continue;
     }
     if (jobs === 0 || ended) return false;
-    if (files === MAX_FAILED_FILES && MORE_FILES.test(line)) {
+    if (files === MAX_FAILED_FILES && Number(MORE_FILES.exec(line)?.[1]) <= MAX_MORE_FILES) {
       ended = true;
       continue;
     }

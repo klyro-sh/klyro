@@ -668,12 +668,14 @@ const FAILURE_WORDS: Record<string, string> = { failure: "failed", timed_out: "t
 const JOB_LOG_LIMITS = { bytes: 50 * 1024 * 1024, ms: 60_000 };
 
 /**
- * A job's log, as text. GitHub answers with a redirect to another host, which
- * `fetch` does not follow by itself: the second request goes without the token,
- * as src/github/actions.ts does it. `gh api` refuses a text with colour codes,
- * and `gh run view` has no log of a run that goes on.
+ * Reads a job's log and gives `take` its whole lines, piece by piece, so that
+ * the logs of several jobs are not all in memory whole. GitHub answers with a
+ * redirect to another host, which `fetch` does not follow by itself: the second
+ * request goes without the token, as src/github/actions.ts does it. `gh api`
+ * refuses a text with colour codes, and `gh run view` has no log of a run that
+ * goes on.
  */
-async function readJobLog(repo: string, id: number, token: string): Promise<string> {
+async function readJobLog(repo: string, id: number, token: string, take: (lines: string) => void): Promise<void> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), JOB_LOG_LIMITS.ms);
   const unfollowed = { redirect: "manual" as const, signal: limit.signal };
@@ -690,14 +692,21 @@ async function readJobLog(repo: string, id: number, token: string): Promise<stri
       await download.body?.cancel();
       throw new Error("no log at the address");
     }
-    const chunks: Uint8Array[] = [];
+    const decoder = new TextDecoder();
+    let rest = "";
     let bytes = 0;
     for await (const chunk of download.body) {
       bytes += chunk.byteLength;
       if (bytes > JOB_LOG_LIMITS.bytes) throw new Error("the log is too large");
-      chunks.push(chunk);
+      const text = decoder.decode(chunk, { stream: true });
+      const end = text.lastIndexOf("\n") + 1;
+      if (end > 0) {
+        take(rest + text.slice(0, end));
+        rest = "";
+      }
+      rest += text.slice(end);
     }
-    return Buffer.concat(chunks).toString("utf8");
+    take(rest + decoder.decode());
   } finally {
     clearTimeout(timer);
   }
@@ -710,14 +719,23 @@ async function readJobLog(repo: string, id: number, token: string): Promise<stri
  * error says is never printed.
  */
 async function failedFileLines(repo: string, token: string | undefined, jobs: ReadonlyArray<{ id: number; name: string }>): Promise<string[][]> {
-  const { failedTestFiles, MAX_FAILED_FILES } = (await import("./src/quality/failed-tests" + ".ts")) as typeof import("./src/quality/failed-tests.js");
-  const known = token === undefined || token === "" ? undefined : await GitTasks.lsFileNames((s) => s.paths("test", "web/src").quiet()).catch(() => undefined);
+  const { failedTestFiles, MAX_FAILED_FILES, MAX_MORE_FILES } = (await import("./src/quality/failed-tests" + ".ts")) as typeof import("./src/quality/failed-tests.js");
+  const none = (why: string): string[][] => {
+    console.warn(`The logs of the failed jobs could not be read: ${why}.`);
+    return jobs.map(() => []);
+  };
+  if (token === undefined || token === "") return none("GH_TOKEN is not set");
+  const known = await GitTasks.lsFileNames((s) => s.paths("test", "web/src").quiet()).catch(() => undefined);
+  if (known === undefined) return none("git ls-files failed");
   return Promise.all(
     jobs.map(async ({ id, name }) => {
       try {
-        if (token === undefined || known === undefined) throw new Error("no token or no list of files");
-        const files = failedTestFiles(await readJobLog(repo, id, token), known);
-        const more = files.length - MAX_FAILED_FILES;
+        const found = new Set<string>();
+        await readJobLog(repo, id, token, (lines) => {
+          for (const file of failedTestFiles(lines, known)) found.add(file);
+        });
+        const files = [...found].sort();
+        const more = Math.min(files.length - MAX_FAILED_FILES, MAX_MORE_FILES);
         return [...files.slice(0, MAX_FAILED_FILES).map((file) => `  - \`${file}\``), ...(more > 0 ? [`  - and ${more} more`] : [])];
       } catch {
         console.warn(`The log of the job "${name}" could not be read.`);
