@@ -67,6 +67,8 @@ export const EVENT_TYPES = [
   "gate-skipped",
   /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
   "stall",
+  /** A draft was published as this track; once per draft. */
+  "track-published",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

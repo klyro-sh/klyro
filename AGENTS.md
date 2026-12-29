@@ -179,6 +179,7 @@ flowchart LR
   - `model.ts`: the schemas, limits, revision hash and table of state moves.
   - `problems.ts`: the shape of what `check.ts` and `secret-check.ts` report.
   - `publish-steps.ts`: the ordered steps of publishing a draft.
+  - `publish.ts`: the run that publishes an approved draft and goes on where it stopped, with the plan of it; nothing starts it yet.
   - `review.ts`: the move to `in-review` that depends on the check.
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
@@ -452,6 +453,7 @@ flowchart LR
   - `views.ts`: the views' data.
 - `test/`: Vitest suites, with a soft WebAuthn authenticator and shared helpers.
   - `fake-github.ts`: the fake GitHub.
+  - `fake-linear.ts`: the fake Linear workspace.
   - `fake-runtime.ts`: the fake runtime.
   - `fake-secret-store.ts`: the in-memory secret store.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
