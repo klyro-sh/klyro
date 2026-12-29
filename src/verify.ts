@@ -520,7 +520,7 @@ async function checkRelease(deps: VerifyDeps, build: BuildStamp | undefined): Pr
   if (build === undefined) return fail(`dist/ has no build stamp, so nothing says what it was built from; ${rebuild}`);
   if (build.commit !== commit) return fail(`dist/ was built from ${short(build.commit)}, not from ${tag} (${short(commit)}); ${rebuild}`);
   if (build.dirty) return fail(`dist/ was built with local changes; ${rebuild}`);
-  return pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, and dist/ was built from that commit`);
+  return pass(`${tag} at ${short(commit)}, signed by ${principal} with the key ${fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`);
 }
 
 /** How many files are looked at together. One `git hash-object` gets them, so its command line stays within every system's limit. */

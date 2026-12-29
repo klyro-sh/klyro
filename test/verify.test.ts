@@ -638,7 +638,7 @@ describe("klyro verify: release", () => {
     expect(lines).toEqual([
       "pass dependencies: 1 packages match package-lock.json",
       `pass signatures: ${VERIFIED}`,
-      `pass release: v0.2.0 at ${fixture.commit.slice(0, 7)}, signed by alice with the key ${fixture.fingerprint}; its files are unchanged, and dist/ was built from that commit`,
+      `pass release: v0.2.0 at ${fixture.commit.slice(0, 7)}, signed by alice with the key ${fixture.fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`,
     ]);
     expect(fails).toBe(0);
   });
@@ -770,10 +770,14 @@ describe("klyro verify: release", () => {
     expect(await failure()).toBe(`7 files differ from v0.2.0: ${[0, 1, 2, 3, 4].map((i) => `changed file src/f${i}.js`).join("; ")}; and 2 more`);
   });
 
-  it("does not compare the executable bit, and lists no ignored file", async () => {
+  it("does not compare the executable bit, and lists no ignored file, which the pass line says", async () => {
     chmodSync(at("src/f1.js"), 0o755);
     put(at("dist/extra.js"));
-    expect((await run()).fails).toBe(0);
+    put(at(".git/info/exclude"), "mine.js\n");
+    put(at("mine.js"));
+    const { release, fails } = await run();
+    expect(fails).toBe(0);
+    expect(release).toContain("no file is added but what git's ignore rules match (yours too)");
   });
 
   it.each<[string, () => void, string]>([

@@ -417,7 +417,7 @@ klyro verify
 
 - `dependencies`: every package in `node_modules/` holds the files of the tarball that `package-lock.json` names by its hash, and nothing else is there.
 - `signatures`: npm verifies the registry signatures of the installed packages.
-- `release`: the clone is at a release tag signed by a key that `main` on the remote lists, no file of it is changed, missing or added, and `dist/` says it was built from that commit.
+- `release`: the clone is at a release tag signed by a key that `main` on the remote lists, no file of it is changed or missing, none is added but what git's ignore rules match (yours too), and `dist/` says it was built from that commit.
 
 When `release` passes, its line shows the signer's name and the fingerprint of their key. **Compare that fingerprint with one you got another way**, not from this clone or its remote: a clone of another repository passes with that repository's key.
 
