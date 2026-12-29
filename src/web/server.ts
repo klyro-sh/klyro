@@ -75,7 +75,9 @@ import type {
   configSetBody,
   devicesBody,
   healthActionBody,
+  linearConnectionBody,
   linearKeyBody,
+  linearPlanBody,
   memoryForgetBody,
   memoryForgetChallengeBody,
   memoryRulingBody,
@@ -915,6 +917,10 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     await needPasskey(what);
     return signed(action, assertion, what);
   };
+  /** The same, refused too when the passkey went after the first look, so that nothing was checked. */
+  const signedStrictly = async (action: SignedAction, assertion: Assertion | undefined, what: string): Promise<void> => {
+    if (!(await signedAdmin(action, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+  };
   const log = deps.log ?? toStandardError;
   // Undefined when the file cannot be read or a stored client cannot be shown: the devices must stay in reach without it.
   const clientRows = async (): Promise<ClientRow[] | undefined> => {
@@ -1200,11 +1206,20 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       }
       // The digest is worked out here, from the value that is stored: a signature for one key stores no other.
       const action = key === undefined ? ({ id: "linear-key-remove" } as const) : ({ id: "linear-key-set", digest: linearKeyDigest(key) } as const);
-      const what = "changing the Linear API key";
-      // False means that the passkey went after the first look, and nothing was checked.
-      if (!(await signedAdmin({ kind: "admin", action }, input.assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+      await signedStrictly({ kind: "admin", action }, input.assertion, "changing the Linear API key");
       const { warning } = await admin.changeLinearKey(key, mode.by);
       return { command: adminCommand(action), status: (await admin.linearKey()).status, ...(warning !== undefined ? { warning } : {}) };
+    },
+    getLinearTeams: async () => admin.linearTeams(),
+    postLinearPlan: async ({ body }) => {
+      const input = body as z.infer<typeof linearPlanBody>;
+      return input.action === "linear-connect" ? admin.planLinearConnect(input.team, input.repo) : admin.planLinearDisconnect();
+    },
+    postLinearConnection: async ({ body }) => {
+      const { action, assertion } = body as z.infer<typeof linearConnectionBody>;
+      await signedStrictly({ kind: "admin", action }, assertion, action.id === "linear-connect" ? "connecting Linear" : "disconnecting Linear");
+      const { warning } = await admin.saveLinearConnection(action, mode.by);
+      return { command: adminCommand(action), ...(warning !== undefined ? { warning } : {}) };
     },
     postRuntimeSignIn: async ({ body }) => {
       const { signIns } = deps;
