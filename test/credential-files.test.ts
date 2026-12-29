@@ -196,6 +196,14 @@ describe("a session", () => {
     expect(await sessionSettingsJson(deps({}, { sessions: { sandbox: { enabled: false } } }), "s", "worker")).not.toHaveProperty("permissions");
   });
 
+  it("is denied session-env by the real path of a ~/.claude that is a link", async () => {
+    const home = join(stateDir, "..", "home");
+    await mkdir(home);
+    await symlink(real, join(home, ".claude"), "dir");
+    const settings = await sessionSettingsJson({ ...deps({}), home }, "s", "manager");
+    expect(denied(settings).filter((rule) => rule.includes("session-env"))).toEqual(["Read(~/.claude/session-env/**)", `Read(/${real}/session-env/**)`]);
+  });
+
   it("knows the config folder CLAUDE_CONFIG_DIR named at an earlier start, without the variable", async () => {
     await new SessionService(deps({ CLAUDE_CONFIG_DIR: "/klyro-test/x" })).startWorker(parseTicketRef("o/r#2"));
     expect(credentialFiles(stateDir)).toEqual(["/klyro-test/x/.credentials.json"]);
