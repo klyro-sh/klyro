@@ -135,7 +135,7 @@ function titleText(title: string): string {
   return visible(title).replaceAll("@", "＠").replaceAll("#", "＃");
 }
 
-/** The characters `web/src/client-name.ts` counts as unseen, and lone surrogates; a test holds the two sets together. */
+/** The characters `web/src/visible-text.ts` counts as unseen, and lone surrogates; a test holds the two sets together. */
 const UNSEEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Zl}\p{Zp}\p{Zs}\p{Cs}\u2800\u{16FE4}\u{1D159}\u{13441}\u{13442}]/gu;
 
 /** `line` with each unseen character as its escape, as the approval page shows it; a plain space stays. */

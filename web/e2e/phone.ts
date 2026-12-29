@@ -271,6 +271,7 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
   "finding-promote": { place: IMPROVE.place, steps: [...IMPROVE.steps, { tap: "Make a ticket: F1" }], title: "Make a ticket from F1" },
   "finding-dismiss": { place: IMPROVE.place, steps: [...IMPROVE.steps, { tap: "Dismiss: F1" }], title: "Dismiss F1" },
   "memory-forget": { place: "/memory", steps: [{ tap: "Retire M-0a1b2c" }], title: "Retire M-0a1b2c" },
+  "draft-return": { none: "no link leads to the approval of a draft until klyro-sh/klyro#712; studio-revision in check.ts opens its dialog" },
   "session-attach": { none: "a command to copy, which the page never runs" },
 };
 
