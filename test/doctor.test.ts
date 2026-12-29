@@ -439,6 +439,7 @@ describe("runDoctor", () => {
       expect(await gates({ config: '{"selfImprovement":{"requireSignature":true}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":false}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
+      for (const value of ["fix", "ask"]) expect(await gates({ config: JSON.stringify({ gates: { upheldFindings: value } }) }), value).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"sensitiveExcept":["build.ts"]}}' })).toEqual(ok("looser than the default: gates.sensitiveExcept has 1 entry"));
       expect(await gates({ config: '{"gates":{"folderTrust":["o/r","o/s"]}}' })).toEqual(ok("looser than the default: gates.folderTrust has 2 entries"));
     });

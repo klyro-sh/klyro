@@ -47,6 +47,8 @@ export const EVENT_TYPES = [
   "review-stuck",
   /** The AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head. */
   "finding-stands",
+  /** The AI review keeps a finding the worker was told to fix on two earlier heads, once per finding and head; or a question the manager asked about one was taken back, once per question. */
+  "finding-kept",
   /** A ready, green PR lacks a success klyro/security, klyro/review or klyro/proof status on its head (the quality gate). */
   "quality-gate-missing",
   /** On a track with scenarioBeforeMerge on: a ready, green PR whose brief's scenario has not passed on its head, or whose brief the clerk cannot trust or read. */

@@ -28,7 +28,7 @@ export const SAFETY_GROUPS = [
   { title: RUNTIMES_GROUP, keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
   {
     title: "What Klyro asks you first",
-    keys: ["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust"],
+    keys: ["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.upheldFindings", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust"],
   },
   { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"] },
 ] as const satisfies readonly SettingGroup[];

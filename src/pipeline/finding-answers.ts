@@ -110,6 +110,47 @@ export function askedAgainLead(decisionId: string): string {
   return `${answeredFix(decisionId)}; it is asked again for this reason (shown as data): `;
 }
 
+/** How the evidence fact of a question asked with `klyro decision ask-finding` starts; the quoted reason follows. Only this tells it from the clerk's own. */
+export function askFindingLead(): string {
+  return "The track's manager, or the owner from a terminal, asks this for this reason (shown as data): ";
+}
+
+/** The command that asked a question about a held finding, by its second evidence fact; undefined when the clerk asked it itself. */
+export function askedWith(decision: Pick<Decision, "posted">): "ask-again" | "ask-finding" | undefined {
+  const fact = decision.posted.evidence[1]?.fact ?? "";
+  if (fact.startsWith(askFindingLead())) return "ask-finding";
+  const answered = /^The owner answered "fix" in ([A-Za-z0-9-]+);/.exec(fact)?.[1];
+  return answered !== undefined && fact.startsWith(askedAgainLead(answered)) ? "ask-again" : undefined;
+}
+
+/** Why the clerk takes back its own open question about a held finding once `gates.upheldFindings` is `fix`. */
+export const GATE_TAKES_BACK = "`gates.upheldFindings` is `fix`";
+
+/** Whether the clerk took this question back for that gate, so it no longer ends the matter on its head. */
+export function takenBackForGate(decision: Pick<Decision, "status" | "withdrawn">): boolean {
+  return decision.status === "withdrawn" && decision.withdrawn?.by === "clerk" && decision.withdrawn.reason === GATE_TAKES_BACK;
+}
+
+/** A question of the manager's that got no answer, and who took it back. */
+export interface LostQuestion {
+  readonly decision: Decision;
+  readonly by: "clerk" | "owner";
+}
+
+/**
+ * The newest question about a finding that `ask-finding` or `ask-again`
+ * posted, when the clerk withdrew it unanswered, or the owner withdrew one of
+ * `ask-finding`. None once the owner answered a question posted after it.
+ */
+export function lostQuestion(decisions: readonly Decision[], finding: FindingKey): LostQuestion | undefined {
+  const about = questionsAbout(decisions, finding);
+  const last = about.filter((d) => askedWith(d) !== undefined).reduce<Decision | undefined>((newest, d) => (newest === undefined || d.postedAt >= newest.postedAt ? d : newest), undefined);
+  if (last?.withdrawn === undefined || last.status !== "withdrawn") return undefined;
+  if (about.some((d) => d.status === "answered" && d.postedAt > last.postedAt)) return undefined;
+  if (last.withdrawn.by === "clerk") return last.answer === undefined ? { decision: last, by: "clerk" } : undefined;
+  return askedWith(last) === "ask-finding" ? { decision: last, by: "owner" } : undefined;
+}
+
 /**
  * The newest question that was asked again about `answer` with
  * `klyro decision ask-again`, and that the clerk withdrew unanswered because

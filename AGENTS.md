@@ -278,7 +278,7 @@ flowchart LR
 - `src/pipeline/`: The runner, the clerk, `clerk.json` state, and dependency checks on PR heads.
   - `acceptance.ts`: the clerk's acceptance of a `ships: none` ticket's result.
   - `actions.ts`: the runner and clerk runs, merge approval and status moves that the CLI and the page share.
-  - `ask-again.ts`: what `klyro decision ask-again` does.
+  - `ask-again.ts`: what `klyro decision ask-again` and `ask-finding` do.
   - `blocker-events.ts`: the clerk's two events about waits no one works on (a `new` ticket that blocks others, a held ticket whose blockers all closed).
   - `canary-watch.ts`: when the clerk ends a worker whose check of the hooks did not pass.
   - `ci-runs.ts`: `ci-runs.json`: each ticket's failed CI run URL, recorded by the clerk with its `ci-failed`, for the Related links in the Inbox and on the Board.
@@ -609,6 +609,8 @@ In short:
 - Every finding of an AI review keeps the PR at "changes requested", whatever its severity: a "Passed with findings" verdict and a low finding block the merge as much as a high one.
   The review's summary comment lists every open finding with its id, and that table is the list to settle, not the open threads: a finding can stand with its thread resolved.
   Settle each one by fixing it, or by contesting it in its thread or in a comment that quotes its id, until a review comes back with no findings.
+  That a finding is outside the ticket's scope is no reason alone to contest it when the fix is small.
+  When the next review keeps a contested finding, fix it, also when the fix is large, unless it would break something or go against the brief or an owner decision: then tell the manager with `klyro worker ask`.
 - Every push to a PR starts an AI review that approves the PR or requests changes, so batch the fixes for a review's findings into one push.
   **Never comment `@klyro-worker-bee review` in a round where you push a commit**, before or after the push.
   The push already starts the review, and the comment would run it a second time: it cancels the review already running and pays for another.
