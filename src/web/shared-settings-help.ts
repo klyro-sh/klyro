@@ -1104,6 +1104,28 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/autoupdate.ts",
     related: ["updates.auto"],
   },
+  "releaseReminder.repo": {
+    title: "Release reminder",
+    what: "The repository, as owner/repo, whose signed releases you cut. The daily job then looks in Klyro's own clone, which must track that repository, and the Inbox shows one item while a release is due. Code only, no model.",
+    when: "Set it only when you hold a key that signs releases of that repository.",
+    default: "null: no reminder.",
+    risk: "low",
+    takesEffect: "now",
+    source: "src/release-reminder.ts",
+    related: ["releaseReminder.afterDays"],
+  },
+  "releaseReminder.afterDays": {
+    title: "Release due after",
+    what: "How many days after the last release the next one is due, once something has merged. A merged security fix makes it due at once.",
+    when: "Lower it to be reminded sooner; raise it to release less often.",
+    default: "14 days.",
+    units: "days",
+    range: { min: 1, max: 365 },
+    risk: "low",
+    takesEffect: "now",
+    source: "src/release-reminder.ts",
+    related: ["releaseReminder.repo"],
+  },
 
 };
 

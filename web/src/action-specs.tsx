@@ -110,6 +110,12 @@ export const specs = {
     build: () => ({ kind: "settle-notice", notice }),
     runLabel: "It was me",
   }),
+  releaseNotNow: (commit: string): ActionSpec => ({
+    title: "Put off the release?",
+    text: "The Inbox hides this for 7 days. A security fix that is merged brings it back earlier.",
+    build: () => ({ kind: "release-not-now", commit }),
+    runLabel: "Not now",
+  }),
   priority: (issue: string, on: boolean, blockers: { readonly open: readonly string[]; readonly unread: number } = { open: [], unread: 0 }): ActionSpec => {
     const waits = blockersText(blockers.open, blockers.unread);
     return {

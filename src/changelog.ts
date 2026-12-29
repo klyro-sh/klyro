@@ -12,6 +12,8 @@ export const MAX_CHANGE_TEXT = 600;
 export interface ParsedChange {
   readonly type: ChangeType;
   readonly text: string;
+  /** The pull request fixes a security problem that users should get without waiting for the next planned release. */
+  readonly security?: true;
 }
 
 export type Change = ChangeEntry;
@@ -32,6 +34,8 @@ export class ChangeEntryError extends Error {
  * ---
  * What changed, for the owner, in a sentence or two.
  * ```
+ *
+ * The header may also hold `security: true`.
  */
 export function parseChange(source: string): ParsedChange {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(source);
@@ -44,14 +48,16 @@ export function parseChange(source: string): ParsedChange {
     if (field === null) throw new ChangeEntryError(`cannot read the line "${line}"; write "type: ${CHANGE_TYPES.join(" | ")}"`);
     fields.set(field[1] ?? "", (field[2] ?? "").trim());
   }
-  const unknown = [...fields.keys()].filter((key) => key !== "type");
-  if (unknown.length > 0) throw new ChangeEntryError(`unknown field ${unknown.join(", ")}; only "type" is read`);
+  const unknown = [...fields.keys()].filter((key) => key !== "type" && key !== "security");
+  if (unknown.length > 0) throw new ChangeEntryError(`unknown field ${unknown.join(", ")}; only "type" and "security" are read`);
+  const security = fields.get("security");
+  if (security !== undefined && security !== "true") throw new ChangeEntryError('security takes only "true"; leave the field out of an entry that is no security fix');
   const type = fields.get("type");
   if (!CHANGE_TYPES.includes(type as ChangeType)) throw new ChangeEntryError(`type must be one of ${CHANGE_TYPES.join(", ")}`);
   const text = (match[2] ?? "").trim().replace(/\s*\n\s*/g, " ");
   if (text === "") throw new ChangeEntryError("the entry says nothing; write a sentence or two for the owner");
   if (text.length > MAX_CHANGE_TEXT) throw new ChangeEntryError(`keep the entry under ${MAX_CHANGE_TEXT} characters; it is a line or two, not release notes`);
-  return { type: type as ChangeType, text };
+  return { type: type as ChangeType, text, ...(security !== undefined ? { security: true } : {}) };
 }
 
 /** Whether a path in the repo is a changelog entry: any Markdown file in changes/ except its README. */

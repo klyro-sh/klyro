@@ -380,6 +380,10 @@ What a check finds on `release`:
 | The installed version lists no key to trust | Your version is older than the list of signers. | Run `klyro update` in a terminal. It prints the fingerprints and asks: answer yes only if they match ones you got from the owner another way. |
 | The releases cannot be checked | A tool is missing or too old (git 2.34 and OpenSSH 8.2 or newer), or git cannot read the clone. | Follow the message. |
 
+### Be reminded to release
+
+If you sign Klyro's releases yourself, set `releaseReminder.repo` to the repository. The Inbox then says when a release is due: `releaseReminder.afterDays` days (14) after the last one, or as soon as a security fix has merged. It is off by default. [docs/releasing.md](docs/releasing.md#let-klyro-remind-you) has the details.
+
 ### Update by hand
 
 When `klyro update` itself cannot run, move the clone yourself. **This path checks no signature**, so check the release's tag first:

@@ -4,12 +4,13 @@ import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import type { Notice } from "../identity/notices.js";
+import type { DueRelease } from "../release-reminder.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isAnyClerkMergeQuestion, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
-import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, shortRef, uniqueIds } from "./needs.js";
+import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, releaseNeed, shortRef, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
@@ -116,6 +117,8 @@ export interface WebViewDeps {
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** The new devices and OAuth clients the owner has not confirmed; none while sign-in is off. */
   readonly notices?: () => Promise<readonly Notice[]>;
+  /** What the release reminder shows, while a release is due and it is not put off. */
+  readonly dueRelease?: () => Promise<DueRelease | undefined>;
   /** The pull requests on the triage's record (triage-changes.json), oldest first. */
   readonly triagePulls?: () => Promise<readonly ChangeRef[]>;
   /** What the clerk last saw of each of them (triage-standing.json). */
@@ -330,6 +333,9 @@ export class WebViews {
       const waiting = stuck === 0 ? "" : `; ${stuck} stuck worker${stuck === 1 ? " waits" : "s wait"} on it`;
       needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...names.manager(entry.ref, since), ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
+
+    const release = await (this.deps.dueRelease?.() ?? Promise.resolve(undefined)).catch(() => undefined);
+    if (release !== undefined) needsYou.push(releaseNeed(release));
 
     // The count shows none of it.
     const triage = mode.count === true ? undefined : await this.triage(waitingDecisions, raised);

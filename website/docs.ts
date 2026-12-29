@@ -274,7 +274,7 @@ function changelog(root: string, log: string): object[] {
     .filter((name) => name.endsWith(".md") && name !== "README.md")
     .map((name) => {
       const file = `changes/${name}`;
-      const entry = /^---\r?\ntype: (\w+)\r?\n---\r?\n([\s\S]+)$/.exec(readFileSync(join(root, file), "utf8"));
+      const entry = /^---\r?\n(?:security:[ \t]*true[ \t]*\r?\n)?type: (\w+)\r?\n(?:security:[ \t]*true[ \t]*\r?\n)?---\r?\n([\s\S]+)$/.exec(readFileSync(join(root, file), "utf8"));
       if (entry === null) throw new Error(`${file} is not in the form changes/README.md gives`);
       return { file, type: entry[1] ?? "", text: (entry[2] ?? "").trim(), ...(added.get(file) ?? { date: "" }) };
     })

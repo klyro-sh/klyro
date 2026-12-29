@@ -51,6 +51,7 @@ import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
 import type { TicketRef } from "./refs.js";
+import { dueRelease, releaseNotNow, type ReminderReadDeps } from "./release-reminder.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
@@ -344,6 +345,17 @@ export function updatesService(deps: ContextDeps): UpdatesService {
   });
 }
 
+/** What the release reminder's item and its "Not now" read, with the settings as they are now. */
+async function reminderDeps(deps: ContextDeps): Promise<ReminderReadDeps> {
+  const { config } = await loadConfig(deps.paths.configFile);
+  return { stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock, settings: config.releaseReminder };
+}
+
+/** The owner's "Not now" on the release reminder, for both listeners of the web app. */
+export function releaseNotNowAction(deps: ContextDeps): (commit: string) => Promise<{ readonly until: string }> {
+  return async (commit) => releaseNotNow(await reminderDeps(deps), commit);
+}
+
 /**
  * The files the live feed watches for the views whose data has no event of
  * its own (SPEC "Live updates"). One stat per path while a client listens.
@@ -425,6 +437,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
     triagePulls: async () => (await readTriageChanges(deps.paths.stateDir)).map((r) => r.change),
     triageStandings: () => readTriageStandings(deps.paths.stateDir),
+    dueRelease: async () => dueRelease(await reminderDeps(deps)),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });

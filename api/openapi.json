@@ -907,6 +907,46 @@
         }
       }
     },
+    "/updates/release-not-now": {
+      "post": {
+        "operationId": "postReleaseNotNow",
+        "summary": "Hide the Inbox item that a release is due for 7 days; 409 when nothing is due or the reminder has changed since the page showed it",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseNotNowRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseNotNowResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sign/challenge": {
       "post": {
         "operationId": "postSignChallenge",
@@ -4543,6 +4583,11 @@
             "items": {
               "$ref": "#/components/schemas/RelatedLink"
             }
+          },
+          "security": {
+            "description": "The entry says that it fixes a security problem",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
@@ -8370,7 +8415,8 @@
               "session",
               "ticket",
               "health",
-              "access"
+              "access",
+              "release"
             ]
           },
           "text": {
@@ -8703,7 +8749,8 @@
               "start-manager",
               "approve-merge",
               "set-status",
-              "settle-notice"
+              "settle-notice",
+              "release-not-now"
             ]
           },
           "label": {
@@ -8725,6 +8772,9 @@
             "type": "string"
           },
           "notice": {
+            "type": "string"
+          },
+          "commit": {
             "type": "string"
           }
         },
@@ -8924,6 +8974,32 @@
         "required": [
           "kind",
           "label"
+        ],
+        "additionalProperties": false
+      },
+      "ReleaseNotNowRequest": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+          }
+        },
+        "required": [
+          "commit"
+        ],
+        "additionalProperties": false
+      },
+      "ReleaseNotNowResult": {
+        "type": "object",
+        "properties": {
+          "until": {
+            "type": "string",
+            "description": "When the item shows again, unless a security fix brings it back earlier"
+          }
+        },
+        "required": [
+          "until"
         ],
         "additionalProperties": false
       },

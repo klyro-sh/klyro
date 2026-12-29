@@ -69,6 +69,9 @@ export async function runAction(request: ActionRequest, remote = false, passkey 
       await signedAction({ kind: "admin", action }, (assertion) => api("/api/admin/devices", { action, ...assertion }), NOT_CONFIRMED, remote, passkey);
       return { text: "Confirmed." };
     }
+    case "release-not-now":
+      await api("/api/updates/release-not-now", { commit: request.commit });
+      return { text: "Hidden for 7 days, or until a security fix is merged." };
     case "ticket-priority": {
       // Over Tailscale, as away mode: signed by a remote passkey over exactly this ticket and value.
       const change = { issue: request.issue, on: request.on };

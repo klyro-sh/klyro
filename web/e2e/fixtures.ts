@@ -969,6 +969,8 @@ export const config = {
     { key: "snapshots.keepDays", group: "snapshots", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
     { key: "updates.auto", group: "updates", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     { key: "updates.intervalMinutes", group: "updates", type: "integer", nullable: false, min: 10, max: 1440, value: "30", default: "30", set: false, signed: false },
+    { key: "releaseReminder.repo", group: "releaseReminder", type: "string", nullable: true, value: JSON.stringify(LONG_REPO), default: "null", set: true, signed: false },
+    { key: "releaseReminder.afterDays", group: "releaseReminder", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
     { key: "watchdog.autoFix", group: "watchdog", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
     { key: "watchdog.thresholdMinutes", group: "watchdog", type: "integer", nullable: false, min: 5, max: 240, value: "15", default: "15", set: false, signed: false },
     { key: "watchdog.capPerHour", group: "watchdog", type: "integer", nullable: false, min: 1, max: 6, value: "1", default: "1", set: false, signed: false },
@@ -1221,6 +1223,8 @@ const unsignedOpen = {
 
 /** The item about a browser that was added, which offers "It was me". */
 export const NEW_DEVICE = "Did you sign in on a new browser?";
+/** The item that a release is due, which offers "Not now". */
+export const RELEASE_DUE = "Time to cut a release?";
 const phoneNow = {
   ...now,
   needsYou: [
@@ -1234,6 +1238,17 @@ const phoneNow = {
       since: AT,
       link: "/settings?section=access",
       actions: [{ id: "settle-notice", label: "It was me", notice: "device:d2" }],
+      related: [],
+    },
+    {
+      id: "release:klyro-sh/klyro",
+      kind: "release",
+      label: "Release",
+      title: RELEASE_DUE,
+      text: "A security fix is in no release yet: pull request #1071, pull request #1068, commit 0a1b2c3, pull request #1060, pull request #1052 and 2 more. 41 changes wait for a release. The steps are in docs/releasing.md.",
+      since: AT,
+      link: "/system?tab=updates",
+      actions: [{ id: "release-not-now", label: "Not now", commit: "0a1b2c3".padEnd(40, "0") }],
       related: [],
     },
   ],

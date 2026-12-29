@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +43,23 @@ describe("the website's docs, from this repository", () => {
     expect(names).not.toContain("klyro outside-commands"); // hidden from --help
     expect((json("settings.json") as { key: string }[]).map((setting) => setting.key)).toEqual(Object.keys(SETTINGS_HELP));
     expect(json("openapi.json")).toEqual(JSON.parse(readFileSync(join(ROOT, "api/openapi.json"), "utf8")));
+  });
+
+  it("gives an entry marked as a security fix the output of one without the marker", () => {
+    const changes = (header: string) => {
+      const root = mkdtempSync(join(tmpdir(), "klyro-website-"));
+      try {
+        for (const name of readdirSync(ROOT)) if (name !== "changes") symlinkSync(join(ROOT, name), join(root, name));
+        cpSync(join(ROOT, "changes"), join(root, "changes"), { recursive: true });
+        writeFileSync(join(root, "changes", "branding.md"), `---\n${header}\n---\nA text.\n`);
+        return render(root).get("changes.json");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    const plain = changes("type: fix");
+    expect(plain).toContain("A text.");
+    for (const marked of ["type: fix\nsecurity: true", "security: true\ntype: fix"]) expect(changes(marked)).toBe(plain);
   });
 
   it("dates each changelog entry by the newest commit that added it", () => {

@@ -90,7 +90,7 @@ const health = z
 const needParts = z.strictObject({ before: z.string(), ref: z.string(), after: z.string(), reason: z.array(z.string()) }).meta({ id: "NeedParts" });
 const need = z
   .strictObject({
-    kind: z.enum(["decision", "held", "session", "ticket", "health", "access"]),
+    kind: z.enum(["decision", "held", "session", "ticket", "health", "access", "release"]),
     text: z.string(),
     link: z.string().optional(),
     command: z.string().optional(),
@@ -301,6 +301,7 @@ const changeEntry = z
     pr: z.number().int().optional(),
     prUrl: z.string().startsWith("https://").optional(),
     related: z.array(related).optional(),
+    security: z.literal(true).optional().describe("The entry says that it fixes a security problem"),
   })
   .meta({ id: "ChangeEntry" });
 const updateStatus = z
@@ -486,6 +487,9 @@ export const settingsResult = z.strictObject({ command: z.string(), settings: se
 export const emptyBody = z.strictObject({}).meta({ id: "Empty" });
 /** Starting an update; over Tailscale it carries an assertion signing `{ "kind": "update" }`. */
 export const updateRunBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "UpdateRunRequest" });
+/** "Not now" on the release reminder: the commit the page showed it for. */
+export const releaseNotNowBody = z.strictObject({ commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "must be a full commit id") }).meta({ id: "ReleaseNotNowRequest" });
+export const releaseNotNowSchema = z.strictObject({ until: iso.describe("When the item shows again, unless a security fix brings it back earlier") }).meta({ id: "ReleaseNotNowResult" });
 /** A role's prompt additions to sign ("" clears them). */
 const promptFields = { role: z.string().max(80), text: z.string().max(16_000) };
 /** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third, `POST /admin/devices` the last four, and one more that only the localhost page signs. */

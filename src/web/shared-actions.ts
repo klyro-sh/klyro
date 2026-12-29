@@ -5,7 +5,7 @@
  */
 
 /** What a Needs-you item or health check offers as a button. */
-export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice"] as const;
+export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice", "release-not-now"] as const;
 export type NeedActionId = (typeof NEED_ACTIONS)[number];
 
 /**
@@ -28,6 +28,8 @@ export interface OwnerAction {
   readonly status?: string;
   /** The new device or client, `device:<id>` or `client:<id>`, for settle-notice. */
   readonly notice?: string;
+  /** The commit the item was shown for, for release-not-now. */
+  readonly commit?: string;
 }
 
 /** Every action the page runs, as the request it sends, so its command can be shown before and after. */
@@ -48,6 +50,8 @@ export type ActionRequest =
   | { readonly kind: "ticket-priority"; readonly issue: string; readonly on: boolean }
   /** The owner says that a new device or client is theirs. No command does it. */
   | { readonly kind: "settle-notice"; readonly notice: string }
+  /** Hides the release reminder for 7 days. No command does it. */
+  | { readonly kind: "release-not-now"; readonly commit: string }
   | { readonly kind: "decision-withdraw"; readonly id: string; readonly reason: string }
   | { readonly kind: "runner"; readonly peek: boolean }
   | { readonly kind: "clerk"; readonly dryRun: boolean }
@@ -59,7 +63,7 @@ export type ActionRequest =
   | { readonly kind: "session-attach"; readonly session: string };
 
 /** The actions a klyro command does too. */
-export type CommandRequest = Exclude<ActionRequest, { readonly kind: "settle-notice" }>;
+export type CommandRequest = Exclude<ActionRequest, { readonly kind: "settle-notice" | "release-not-now" }>;
 
 /** The most findings one ticket is made from: with 20, the body stays under GitHub's 65,536 characters. */
 export const MAX_TICKET_FINDINGS = 20;
@@ -117,7 +121,7 @@ function quote(word: string): string {
 export function actionCommand(request: CommandRequest): string;
 export function actionCommand(request: ActionRequest): string | undefined;
 export function actionCommand(request: ActionRequest): string | undefined {
-  if (request.kind === "settle-notice") return undefined;
+  if (request.kind === "settle-notice" || request.kind === "release-not-now") return undefined;
   const words = ((): string[] => {
     switch (request.kind) {
       case "track-add":

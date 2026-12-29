@@ -127,6 +127,7 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postClerk: { changes: (body) => !(body as z.infer<typeof clerkBody>).dryRun },
   postAway: {},
   postUpdatesRun: {},
+  postReleaseNotNow: {},
   postPasskeyReplace: {},
   postRemoteEnroll: {},
   postEnvironmentSign: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentSignBody>).content) },
