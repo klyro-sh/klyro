@@ -513,6 +513,26 @@ describe("the key's text", () => {
   });
 });
 
+describe("help", () => {
+  it.each<[string, string[], number]>([
+    ["the group alone", [], 1],
+    ["--help", ["--help"], 0],
+  ])("of %s ends as for every other command, with the list of commands", async (_, argv, code) => {
+    const w = await world();
+    const exit = vi.spyOn(process, "exit").mockImplementation((given) => {
+      throw new Error(`exit ${given}`);
+    });
+    try {
+      const help = await w.klyro(argv);
+      expect(help.error?.message).toBe(`exit ${code}`);
+      for (const command of ["setup", "status", "remove"]) expect(help.err).toContain(command);
+      expect(help.err).not.toContain(PUSH_USAGE);
+    } finally {
+      exit.mockRestore();
+    }
+  });
+});
+
 describe("the activity log", () => {
   it("has a line without a subject for each change, and none for a read", async () => {
     const w = await world();

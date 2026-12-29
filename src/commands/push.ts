@@ -65,8 +65,9 @@ export function registerPushCommands(program: Command, deps: ContextDeps, io: Pu
         async (environment) => {
           const { replaced } = await store.write(PUSH_SECRETS[environment], value);
           print(`The Apple ${environment} key is ${replaced ? "replaced" : "set"}: ${appleText(credential)}.`);
+          return replaced;
         },
-        "the new Apple key is stored for production, and was not stored for sandbox; a sandbox key set before is still there",
+        () => "the new Apple key is stored for production, and was not stored for sandbox; a sandbox key set before is still there",
       );
       print(`${FILE_LEFT} ${APPLE_ONCE}`);
     });
@@ -114,14 +115,14 @@ export function registerPushCommands(program: Command, deps: ContextDeps, io: Pu
       refuseInSession(deps.env, PUSH_OWNER_ONLY);
       const environments = chosenEnvironments(options.environment);
       const store = secretStore(deps);
-      let removed = false;
       await eachEnvironment(
         environments,
         async (environment) => {
-          removed = await store.delete(PUSH_SECRETS[environment]);
+          const removed = await store.delete(PUSH_SECRETS[environment]);
           print(removed ? `The Apple ${environment} key is removed.` : `No Apple ${environment} key is set.`);
+          return removed;
         },
-        () => `${removed ? "the Apple production key is removed" : "no Apple production key was set"}, and the sandbox key was not removed`,
+        (removed) => `${removed ? "the Apple production key is removed" : "no Apple production key was set"}, and the sandbox key was not removed`,
       );
     });
 
@@ -142,15 +143,21 @@ function chosenEnvironments(given: string | undefined): readonly AppleEnvironmen
   return [one];
 }
 
-/** Runs `change` for each environment, production first. A failure after the first one says with `half` what was done, then the store's own text. */
-async function eachEnvironment(environments: readonly AppleEnvironment[], change: (environment: AppleEnvironment) => Promise<void>, half: string | (() => string)): Promise<void> {
-  for (const [done, environment] of environments.entries()) {
+/**
+ * Runs `change` for each environment, production first. When the second one
+ * fails, the error says with `half`, which gets the first one's result, what
+ * was done, then the store's own text.
+ */
+async function eachEnvironment(environments: readonly AppleEnvironment[], change: (environment: AppleEnvironment) => Promise<boolean>, half: (first: boolean) => string): Promise<void> {
+  let first: boolean | undefined;
+  for (const environment of environments) {
     try {
-      await change(environment);
+      const result = await change(environment);
+      first ??= result;
     } catch (error) {
-      if (done === 0) throw error;
+      if (first === undefined) throw error;
       // Not a refusal: production was changed, so the activity log has a line for it.
-      throw new Error(`${typeof half === "string" ? half : half()}. Run the command again. The secret store says: ${(error as Error).message}`);
+      throw new Error(`${half(first)}. Run the command again. The secret store says: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 }
