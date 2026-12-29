@@ -178,6 +178,20 @@ describe("a security fix", () => {
     expect(await r.text()).toContain("pull request #40.");
   });
 
+  it("reads an entry that holds text like the separator between entries as one entry", async () => {
+    const r = await rig();
+    await r.release("1.0.0");
+    const plain = entry(false, "Another entry.");
+    await r.land("fix: other (#51)", { "changes/other.md": plain });
+    const blob = await git(r.remote, "rev-parse", "HEAD:changes/other.md");
+    // As the output of git starts an entry, with a separator of the right length, then one with the marker.
+    await r.land("fix: poses (#52)", { "changes/poses.md": entry(false, `Text.\n${"0".repeat(32)} ${blob}\n${entry(true)}`) });
+    expect(await r.step()).toBe("release reminder: no release is due");
+    await r.land("fix: real (#53)", { "changes/real.md": entry(true, `Text.\n${"0".repeat(32)} ${blob}\nMore.`) });
+    await r.step();
+    expect(await r.text()).toContain("in no release yet: pull request #53.");
+  });
+
   it("starts as many processes for 200 entries as for 2", async () => {
     const counts: number[] = [];
     for (const size of [2, 200]) {
