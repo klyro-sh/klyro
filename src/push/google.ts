@@ -51,7 +51,7 @@ export class GoogleSender {
     if (!(await counts())) return { state: "gone" };
     const reply = await postHttps(this.network, {
       host: PUSH_HOSTS.google,
-      path: `/v1/projects/${credential.projectId}/messages:send`,
+      path: `/v1/projects/${encodeURIComponent(credential.projectId)}/messages:send`,
       headers: { authorization: `Bearer ${token.text}`, "content-type": "application/json" },
       body: JSON.stringify({ message: { token: phone.token, notification: { title: push.title }, data: { id: push.id }, android: { ttl: "86400s" } } }),
     });
