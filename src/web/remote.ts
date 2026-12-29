@@ -16,12 +16,13 @@ import type { SettingsService } from "../settings.js";
 import type { UpdatesService } from "../updates.js";
 import { apiPath, type AppCaller, appScopeOf, assertHandlers, type Handlers, META, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
-import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
+import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type pushPhoneBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
+import { toStandardError } from "../stderr.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, ticketPriorityBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl, TicketPriority } from "./actions.js";
@@ -322,7 +323,7 @@ async function admitApp(req: IncomingMessage, scope: AppScope | undefined, h: Pi
   if (app === undefined) throw new HttpError(401, "sign in first");
   if (scope === undefined || !app.scopes.includes(scope)) throw new HttpError(403, "the app's access token does not open this address");
   if (scope === "answer" && (await answerKey(h.deps.identity, app.id, h.page.origin)) === undefined) throw new HttpError(403, NO_ANSWER_KEY);
-  return { id: app.id, scopes: app.scopes, ...(app.lastSeenAt !== undefined ? { lastSeenAt: app.lastSeenAt } : {}) };
+  return { id: app.id, scopes: app.scopes, family: app.family, ...(app.lastSeenAt !== undefined ? { lastSeenAt: app.lastSeenAt } : {}) };
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): Promise<void> {
@@ -363,6 +364,34 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
   }
 }
 
+/**
+ * The two routes of the app's phone for push notifications. The client and its
+ * token family come from the access token alone; a request no app's token let
+ * in is refused. Every answer is a fixed text, and no log line holds the push token.
+ */
+function phoneHandlers({ identity, log = toStandardError }: Pick<RemoteServerDeps, "identity" | "log">): Handlers {
+  const caller = (app: AppCaller | undefined): AppCaller => {
+    if (app === undefined) throw new HttpError(403, "only the Klyro app registers or removes its phone, with its own access token");
+    return app;
+  };
+  const failed = (error: unknown): never => {
+    log(`a phone for push notifications was not registered or removed: ${(error as Error).message}`);
+    throw new HttpError(500, "the phone could not be saved or removed, so nothing was changed; Klyro's log has the reason");
+  };
+  return {
+    postPushPhone: async ({ app, body }) => {
+      const { id, family } = caller(app);
+      if (!(await identity.phones.register({ client: id, family }, body as z.infer<typeof pushPhoneBody>).catch(failed))) {
+        throw new HttpError(403, "the app's access ended, so its phone was not registered; sign in again");
+      }
+      return { registered: true };
+    },
+    postPushPhoneRemove: async ({ app }) => {
+      await identity.phones.remove(caller(app).id).catch(failed);
+      return { registered: false };
+    },
+  };
+}
 
 /** `opened`: the handlers `remote.full` adds, while it is on. */
 function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers | undefined, page: SignInPage): Handlers {
@@ -470,6 +499,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       if (view.needsSignature) throw new HttpError(403, `${id} needs a signed answer; withdraw it on the localhost page on Klyro's machine`);
       return withdraw(deps.inbox, id, (body as z.infer<typeof withdrawBody>).reason);
     },
+    ...phoneHandlers(deps),
     getAway: async () => {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       return deps.away.view();

@@ -9,7 +9,7 @@ import type { OpenSessions } from "./open-sessions.js";
 import type { signInBody } from "./schemas.js";
 import type { InboxServerDeps } from "./server.js";
 import { NEEDS_CODE } from "./shared-admin.js";
-import { toStandardError } from "./stderr.js";
+import { toStandardError } from "../stderr.js";
 
 /** What the server asks the config on each request (`signInConfig` in src/context.ts). */
 export interface SignInConfig {
