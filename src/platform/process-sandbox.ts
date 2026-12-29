@@ -4,13 +4,15 @@ import { run, runWithServer } from "./sandbox-run.js";
 /**
  * A sandbox Klyro supplies: runs one program, or a server and the program
  * that asks it, inside the system's own, with Seatbelt on macOS and bubblewrap
- * on Linux (SPEC.md "A sandbox Klyro supplies"). Nothing uses it yet. This is
- * the one file callers import; the `sandbox-*.ts` files beside it are its
- * parts.
+ * on Linux (SPEC.md "A sandbox Klyro supplies"). One OpenCode run
+ * (src/runtimes/opencode/run.ts) uses it, and nothing starts such a run yet
+ * (klyro-sh/klyro#982). This is the one file callers import; the
+ * `sandbox-*.ts` files beside it are its parts.
  */
 
 export type { SandboxDeps, SandboxedCall, SandboxedRun, SandboxedServer, SandboxListener, SandboxPolicy } from "./sandbox-policy.js";
 export { listenForCheck, sandboxHolds } from "./sandbox-holds.js";
+export { SERVER_RUN_FAILURES } from "./sandbox-server.js";
 
 /**
  * Runs one program in the sandbox. Throws, and starts nothing, when the
@@ -34,7 +36,7 @@ export async function runSandboxed(policy: SandboxPolicy, call: SandboxedCall, d
  *
  * The code is 126 when the server did not start, was not ready in time or
  * ended before the program, and 127 when the program did not start; one fixed
- * line in `stderr` says which. A program can end with 126 or 127 by itself,
+ * line at the end of `stderr` says which (`SERVER_RUN_FAILURES`). A program can end with 126 or 127 by itself,
  * so the code alone does not tell the two apart.
  */
 export async function runSandboxedWithServer(policy: SandboxPolicy, call: SandboxedCall, server: SandboxedServer, deps: SandboxDeps = {}): Promise<SandboxedRun> {

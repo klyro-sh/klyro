@@ -13,3 +13,5 @@ Each `<name>-2.6.7.jsonl` is the whole output of one `opencode run --format json
 - `empty-first`: a first message that ended without text, then the answer.
 - `broken`: a connection that broke in the middle of a text, then a second message with only the rest.
 - `failed`: a run that ended with an error of the provider.
+
+`scripted.mjs` is a program that stands for OpenCode in `test/process-sandbox-live.test.ts`: it serves, asks the model through the key relay and prints an answer in the form of the samples. It is no copy of OpenCode's code.
