@@ -24,9 +24,12 @@ const CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = {
  */
 export const RUNTIME_CREDENTIAL_PATHS: readonly string[] = [...new Set([...Object.values(CREDENTIALS_BY_KIND).flat(), ...OPENCODE_CREDENTIAL_PATHS])];
 
+/** A variable that names the folder of a runtime's credential file. */
+export type CredentialVariable = (typeof CLAUDE_CODE_ENV_CREDENTIALS | typeof CODEX_ENV_CREDENTIALS)[number]["variable"];
+
 /** A credential file in a folder that a variable names. */
 export interface EnvCredential {
-  readonly variable: string;
+  readonly variable: CredentialVariable;
   /** The file, relative to that folder. */
   readonly file: string;
 }

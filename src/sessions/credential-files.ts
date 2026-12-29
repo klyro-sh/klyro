@@ -6,7 +6,7 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { credentialFilesFile, type Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
-import { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv, RUNTIME_ENV_CREDENTIALS } from "../runtimes/credentials.js";
+import { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv, type CredentialVariable, RUNTIME_ENV_CREDENTIALS } from "../runtimes/credentials.js";
 
 /** Control characters, and those a deny rule reads as a pattern. */
 export const PATTERN_CHARACTERS = /[\x00-\x1f*?[\]\\]/;
@@ -56,7 +56,7 @@ function recorded(stateDir: string): string[] {
 }
 
 /** The credential files `env` names that are not recorded yet; with `variable`, only the ones that variable names. */
-export function unrecordedCredentialFiles(stateDir: string, env: Env, variable?: string): string[] {
+export function unrecordedCredentialFiles(stateDir: string, env: Env, variable?: CredentialVariable): string[] {
   const known = recorded(stateDir);
   return namedBy(variable === undefined ? env : { [variable]: env[variable] }).filter((path) => !known.includes(path));
 }

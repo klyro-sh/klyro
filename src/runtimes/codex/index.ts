@@ -9,7 +9,7 @@ import { exitError, startError } from "../ask-error.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, AskSpend, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexLaunchOptions, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
-import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
+import { CODEX_CREDENTIAL_PATHS, CODEX_ENV_CREDENTIALS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
 import { LOCAL_MODEL_OFF_FEATURES, type LocalModelDeps, localModelProbe, localModelSettings, type LocalModelSettings, runOnLocalModel } from "./local-model.js";
 import { TOOL_CHECK_TIMEOUT_MS, toolCallProblem } from "./local-tool-check.js";
@@ -150,7 +150,7 @@ async function codexIsolation(command: string, run: Runner, env: Env, paths: Kly
   }
   const { ok, detail } = await probeSandbox(command, run, env, paths);
   if (!ok) return { status: "fail", detail };
-  if (unrecordedCredentialFiles(paths.stateDir, env, "CODEX_HOME").length === 0) return { status: "ok", detail };
+  if (unrecordedCredentialFiles(paths.stateDir, env, CODEX_ENV_CREDENTIALS[0].variable).length === 0) return { status: "ok", detail };
   return { status: "warn", detail: `${detail}, but Klyro does not know the folder CODEX_HOME names yet. Run \`klyro install\` in this shell, so its jobs get the variable and its sessions are denied the Codex sign-in file there` };
 }
 
