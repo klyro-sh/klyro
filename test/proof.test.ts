@@ -1373,13 +1373,13 @@ describe("Klyro's own proof settings", () => {
     expect("settings" in parsed && parsed.settings.command).toEqual(["./zuke", "proof"]);
     expect(JSON.parse(text)).toEqual({
       version: 1,
+      // CI's job `proof` makes the proof and keeps it as this artifact. Away from `tests`, which other changes edit.
+      ci: { artifact: "klyro-proof" },
       command: ["./zuke", "proof"],
       // Vitest must pass where it finds no test in the files: a run that fails for that would count as proof.
       changedTests: ["./node_modules/.bin/vitest", "run", "--bail=1", "--passWithNoTests"],
       timeoutMinutes: 20,
-      // CI's job `proof` makes the proof and keeps it as this artifact.
-      ci: { artifact: "klyro-proof" },
-      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|egress-tls.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|runtime-sign-in-socket.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
+      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|egress-tls.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|process-sandbox-live.test.ts|remote-full.test.ts|remote.test.ts|runtime-sign-in-socket.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
     });
   });
 

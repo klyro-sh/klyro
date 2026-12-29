@@ -5,7 +5,8 @@ import type { AskResult } from "../types.js";
 /**
  * What the output of `opencode run --format json` means: one answer, or a
  * failure with a reason. Written from the source of OpenCode v2.6.7; no real
- * OpenCode has run it, and nothing in Klyro uses it yet (klyro-sh/klyro#982).
+ * OpenCode has run it. ./run.ts uses it, and nothing in Klyro starts such a
+ * run yet (klyro-sh/klyro#982).
  */
 
 const base = { timestamp: z.number(), sessionID: z.string() };

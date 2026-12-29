@@ -4,7 +4,8 @@ import { isInside } from "../../paths-inside.js";
 /**
  * What OpenCode is started with: its config file, its environment and its two
  * command lines. Written from the source of OpenCode v2.6.7; no real OpenCode
- * has run it, and nothing in Klyro uses it yet (klyro-sh/klyro#982).
+ * has run it. ./run.ts uses it, and nothing in Klyro starts such a run yet
+ * (klyro-sh/klyro#982).
  */
 
 export interface OpenCodeLaunchInput {
