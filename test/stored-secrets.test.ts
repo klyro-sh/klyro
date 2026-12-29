@@ -10,7 +10,7 @@ import { LEFT_OUT, StoredValues } from "../src/secret-store/forms.js";
 import type { WorktreeGit } from "../src/sessions/safe-git.js";
 import { safeGitEnv } from "../src/sessions/safe-git.js";
 import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
-import { tempDir } from "./helpers.js";
+import { FakeClock, tempDir } from "./helpers.js";
 
 /** Made up. Its JSON, URL and form-encoded forms all differ from it, and `???` makes its two base64 alphabets differ at every offset. */
 const V = 'made-up "one" \\ & a+b/???1';
@@ -145,7 +145,7 @@ describe("the scan for stored secrets on real commits", () => {
       checked,
       semgrepConfig: "p/default",
       secretStore: store,
-      now: 0,
+      clock: new FakeClock(0),
     });
   }
   const storedRun = async (head: string, options: Parameters<typeof record>[1] = {}): Promise<ToolRun> => (await record(head, options)).tools.find((t) => t.tool === "secret-store")!;

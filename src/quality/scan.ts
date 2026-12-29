@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { type Clock, systemClock } from "../clock.js";
+import type { Clock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
 import type { Runner, RunResult } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
@@ -130,9 +130,8 @@ interface ScanSettings {
   readonly semgrepConfig: string;
   /** Its values are looked for in what the PR adds, and in every text of the record. */
   readonly secretStore: SecretStore;
-  readonly now: number;
-  /** Times the runs of cve-lite, which share one limit; the system's when omitted. */
-  readonly clock?: Clock;
+  /** Dates the record, and times the runs of cve-lite, which share one limit. */
+  readonly clock: Clock;
 }
 
 /** What a worktree has checked out. */
@@ -216,21 +215,22 @@ async function scanTarget(options: ScanOptions, { owner, name, head, baseIn }: S
   }
   const diff = stdoutOf(diffArgs, diffed);
   const clean: Clean = (text) => stored.values?.clean(text) ?? text;
+  const at = new Date(options.clock.now()).toISOString();
   const tools: ToolRun[] = [suppressions(diff, changed)];
   const advisories: Advisories = new Map();
   await checked.withFiles(head, async (dir) => {
-    const at: ScanPlace = { dir, historyEnv: checked.historyEnv };
+    const place: ScanPlace = { dir, historyEnv: checked.historyEnv };
     for (const tool of SCANNERS) {
-      const probe = tool === "cve-lite" ? await probeCveLite(cveLitePlace(options, at)) : await runScanner(options, at, tool, VERSION_ARGS[tool], 15_000);
+      const probe = tool === "cve-lite" ? await probeCveLite(cveLitePlace(options, place)) : await runScanner(options, place, tool, VERSION_ARGS[tool], 15_000);
       if (probe.code === 127) {
         tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
         continue;
       }
-      tools.push(await runTool(tool, { ...options, ...at, head, mergeBase, changed, diff, clean, probe, advisories }));
+      tools.push(await runTool(tool, { ...options, ...place, head, mergeBase, changed, diff, clean, probe, advisories }));
     }
   });
   tools.push(await scanForStoredSecrets(checked.git, stored, mergeBase, head));
-  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at: new Date(options.now).toISOString(), tools: joinWithOsv(tools, advisories).map((run) => cleanRun(run, stored.values)) };
+  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at, tools: joinWithOsv(tools, advisories).map((run) => cleanRun(run, stored.values)) };
 }
 
 /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
@@ -448,7 +448,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       });
     }
     case "cve-lite":
-      return runCveLite({ ...cveLitePlace(ctx, ctx), clock: ctx.clock ?? systemClock, probe: ctx.probe, changed: ctx.changed, clean: ctx.clean, advisories: ctx.advisories });
+      return runCveLite({ ...cveLitePlace(ctx, ctx), clock: ctx.clock, probe: ctx.probe, changed: ctx.changed, clean: ctx.clean, advisories: ctx.advisories });
   }
 }
 

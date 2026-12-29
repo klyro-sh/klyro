@@ -171,7 +171,6 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         checked: (owner, repo) => checkedRepo(owner, repo, change !== undefined ? HEAD_GONE : undefined),
         semgrepConfig: config.qualityGate.semgrepConfig,
         secretStore: secretStore(deps),
-        now: (deps.clock ?? systemClock).now(),
         clock: deps.clock ?? systemClock,
       });
       const file = await saveScan(deps.paths.stateDir, record);
