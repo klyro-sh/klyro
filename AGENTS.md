@@ -467,10 +467,11 @@ flowchart LR
   - `runtime-sign-ins.ts`: the sign-ins to AI runtimes the localhost page started, from the signed route to their terminal.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
-  - `server.ts`: the localhost page's server, and the app's pages, with those only the localhost page has (`LOCAL_ONLY_PAGES`).
+  - `server.ts`: the localhost page's server, and the app's pages.
   - `shared-actions.ts`: the types and texts of the owner's actions that the server and the React app share.
   - `shared-admin.ts`: the types and texts of the admin pages that the server and the React app share.
   - `shared-environments.ts`: the types of the environment routes, and the few values and rules of an entry and a broker command, that the server and the React app share.
+  - `shared-local-pages.ts`: the pages only the localhost page has, which the Tailscale listener does not serve and the React app does not show there.
   - `shared-role-help.ts`: what each role and helper agent does, for the owner; a new role or a new file in `plugin/agents/` needs an entry.
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
   - `shared-terminal-pages.ts`: the pages that show a terminal, which the server gives the looser style policy and the React app loads as pages.

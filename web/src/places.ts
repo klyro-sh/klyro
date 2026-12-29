@@ -1,13 +1,14 @@
+import { LOCAL_ONLY_PAGES } from "../../src/web/shared-local-pages.js";
 import { TERMINAL_PAGES } from "../../src/web/shared-terminal-pages.js";
 
-/** The places the navigation links to, in its order. `on` is where the link shows: on a wide screen, on a phone, or both. `foot` marks those at the foot of the sidebar, and `localOnly` those that only the localhost page has: over Tailscale nothing links to one, with `remote.full` on too. */
+/** The places the navigation links to, in its order. `on` is where the link shows: on a wide screen, on a phone, or both. `foot` marks those at the foot of the sidebar. Over Tailscale nothing links to one that `isLocalOnly`, with `remote.full` on too. */
 export const PLACES = [
   { path: "/inbox", label: "Inbox", on: "both" },
   { path: "/board", label: "Board", on: "both" },
   { path: "/sessions", label: "Sessions", on: "both" },
   { path: "/shipped", label: "Shipped", on: "wide" },
   { path: "/memory", label: "Memory", on: "wide" },
-  { path: "/environments", label: "Environments", on: "wide", localOnly: true },
+  { path: "/environments", label: "Environments", on: "wide" },
   { path: "/system?tab=health", label: "System", on: "wide", foot: true },
   { path: "/settings", label: "Settings", on: "wide", foot: true },
   { path: "/more", label: "More", on: "phone" },
@@ -27,7 +28,7 @@ export const runtimeSignInHref = (id: string, sessions: boolean): string => `${R
 export const hasTerminalPolicy = (path: string): boolean => TERMINAL_PAGES.has(path);
 
 /** Whether only the localhost page has the page at `path`. */
-export const isLocalOnly = (path: string): boolean => path === RUNTIME_SIGN_IN_PATH || PLACES.some((p) => p.path === path && "localOnly" in p);
+export const isLocalOnly = (path: string): boolean => LOCAL_ONLY_PAGES.has(path);
 
 /** The places the Tailscale page has with `remote.full` on. */
 export const FULL_PLACES = PLACES.filter((p) => !isLocalOnly(p.path));

@@ -20,7 +20,8 @@ import { type answerBody, type batchAnswerBody, type batchChallengeBody, type ch
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
-import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, listen, LOCAL_ONLY_PAGES, needListedKey, pagePolicy, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, listen, needListedKey, pagePolicy, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { LOCAL_ONLY_PAGES } from "./shared-local-pages.js";
 import { movedPage } from "./pages.js";
 import { toStandardError } from "../stderr.js";
 import type { SessionTerminals } from "./terminal.js";
