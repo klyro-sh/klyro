@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach } from "vitest";
+import { afterEach, expect } from "vitest";
 import type { Clock } from "../src/clock.js";
 import type { Runner, RunResult } from "../src/exec.js";
 import { resolvePaths, type KlyroPaths } from "../src/paths.js";
@@ -24,17 +24,17 @@ export async function tempPaths(): Promise<KlyroPaths> {
 }
 
 /**
- * How many milliseconds `run` takes on this machine: the first of up to three tries that stays under `limit`, else the
- * fastest. One slow moment of a busy machine so fails no test, while code that is slow every time still does.
+ * Fails when `run` takes `limit` milliseconds or longer in each of three tries, and stops at the first one under it. One
+ * slow moment of a busy machine so fails no test, while code that is slow every time still does. `what` names the input.
  */
-export function fastest(run: () => void, limit = 1_000): number {
+export function expectFast(run: () => void, what?: string, limit = 1_000): void {
   let best = Number.POSITIVE_INFINITY;
   for (let tries = 0; tries < 3 && best >= limit; tries += 1) {
     const started = performance.now();
     run();
     best = Math.min(best, performance.now() - started);
   }
-  return best;
+  expect(best, what).toBeLessThan(limit);
 }
 
 /**

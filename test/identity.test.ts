@@ -12,7 +12,7 @@ import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";
 import { guardBash, guardFile } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { FakeClock, fastest, tempDir, tempPaths } from "./helpers.js";
+import { expectFast, FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { addKey, appClient, appWithKey, commandsIn, DAMAGED, HELD, hold } from "./app-keys.js";
 
 const ORIGIN = "http://localhost:6767";
@@ -962,7 +962,7 @@ describe("guard", () => {
     // CodeQL: "·-" repeated made the option pattern backtrack exponentially.
     // Each ' '- reads as "·-" once the quotes are gone; 32 of them took the old pattern seconds.
     const command = `klyro config set ${"' '-".repeat(32)}x`;
-    expect(fastest(() => expect(guardBash(command, "manager", context)).toBeUndefined())).toBeLessThan(1000);
+    expectFast(() => expect(guardBash(command, "manager", context)).toBeUndefined());
   });
 
   it("still lets the manager set other keys", () => {

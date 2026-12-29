@@ -9,7 +9,7 @@ import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, fakeRunner, fastest, tempPaths } from "./helpers.js";
+import { expectFast, FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { type LimitsFlag, withoutLimits } from "./lifted-limits.js";
 
 const limits: LimitsFlag = vi.hoisted(() => ({ lifted: false }));
@@ -315,7 +315,7 @@ describe("guard", () => {
   it("reads a long command for an OAuth address in linear time", () => {
     for (const piece of ["localhost:", "Host: ", "0.", "0x0", "0x0.", "1", "0:", "--resolve a:", "-a=\"http://", "x@ ", "a.ts.net."]) {
       const call = `curl ${piece.repeat(Math.floor(8000 / piece.length))} /oauth/`;
-      expect(fastest(() => guardBash(call, "worker")), piece).toBeLessThan(1000);
+      expectFast(() => guardBash(call, "worker"), piece);
     }
   });
 
@@ -387,7 +387,7 @@ describe("guard", () => {
     ...["curl", "wget", "http", "xh"].map((client): [string, string] => [`repeats of ${client}`, `${client} `.repeat(20_000)]),
   ])("reads a long run in linear time: %s", (_, command) => {
     for (const role of ["manager", "worker"]) {
-      expect(fastest(() => withoutLimits(limits, () => guardBash(command, role))), role).toBeLessThan(1000);
+      expectFast(() => withoutLimits(limits, () => guardBash(command, role)), role);
     }
   });
 });
