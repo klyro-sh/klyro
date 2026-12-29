@@ -1,7 +1,7 @@
 import { MAX_REASON } from "../../src/drafts/shared-rules";
 import { TICKET_STATUSES } from "../../src/web/shared";
 import { blockersText } from "../../src/tickets/priority-text";
-import { actionCommand, terminalLink } from "../../src/web/shared-actions";
+import { actionCommand, NOT_NOW_DAYS, terminalLink } from "../../src/web/shared-actions";
 import type { ActionSpec } from "./action-dialog";
 import { CopyButton } from "./copy-button";
 import { NOT_APPROVED, NOT_CONFIRMED } from "./run-action";
@@ -95,6 +95,12 @@ export const specs = {
     signed: { note: "Your passkey signs this.", failed: NOT_CONFIRMED },
     build: () => ({ kind: "settle-notice", notice }),
     runLabel: "It was me",
+  }),
+  releaseNotNow: (commit: string): ActionSpec => ({
+    title: "Put off the release?",
+    text: `The Inbox hides this for ${NOT_NOW_DAYS} days. A security fix that is merged brings it back earlier.`,
+    build: () => ({ kind: "release-not-now", commit }),
+    runLabel: "Not now",
   }),
   priority: (issue: string, on: boolean, blockers: { readonly open: readonly string[]; readonly unread: number } = { open: [], unread: 0 }): ActionSpec => {
     const waits = blockersText(blockers.open, blockers.unread);

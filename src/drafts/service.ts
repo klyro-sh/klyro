@@ -5,7 +5,8 @@ import type { DraftApprovalContent, PasskeyStore, Signer } from "../decisions/pa
 import type { Runner } from "../exec.js";
 import { approvalOptions, approvalStanding, approveDraft, changesSinceApproval } from "./approval.js";
 import { type CheckResult, checkRevision } from "./check.js";
-import type { Draft, DraftAuthor, DraftContent, DraftState } from "./model.js";
+import type { Draft, DraftAuthor, DraftContent, DraftPublishing, DraftState } from "./model.js";
+import { publishDraft, type PublishOptions, type PublishPlan, publishPlan, type PublishServices } from "./publish.js";
 import { DraftError, type DraftStore, newestOf } from "./store.js";
 
 export interface DraftsServiceDeps {
@@ -18,6 +19,7 @@ export interface DraftsServiceDeps {
   readonly stateDir: string;
   /** `providers` of the config, read at each check. */
   readonly providers: () => Promise<KlyroConfig["providers"]>;
+  readonly publishing: PublishServices;
 }
 
 /** The last approval of a draft, as it stands now. */
@@ -55,9 +57,10 @@ const OWNER: DraftAuthor = { kind: "owner" };
 const VIEW_READS = 3;
 
 /**
- * What the owner does with a draft (SPEC "Approving a draft"), for the web
- * app's routes and `klyro draft` alike. The rules are the library's, in
- * `approval.ts`, `check.ts` and `store.ts`; no model is called.
+ * What the owner does with a draft (SPEC "Approving a draft" and "Publishing a
+ * draft"), for the web app's routes and `klyro draft` alike. The rules are the
+ * library's, in `approval.ts`, `check.ts`, `publish.ts` and `store.ts`; no
+ * model is called.
  */
 export class DraftsService {
   /** The checks that run now, by draft and revision hash. */
@@ -113,6 +116,20 @@ export class DraftsService {
     const { number: revision, hash } = newestOf(draft);
     await this.writeReturn(draft, { revision, hash, reason });
     return revision;
+  }
+
+  /**
+   * Publishes the approved revision as a track, or goes on where an earlier run
+   * stopped, and gives the finished record. The caller makes sure that the
+   * owner asks. A run that stops throws a `PublishStoppedError`.
+   */
+  publish(id: string, options: PublishOptions = {}): Promise<DraftPublishing> {
+    return publishDraft(id, options, this.deps);
+  }
+
+  /** What publishing opens and links, and which steps are done. It reads only, and calls no tracker. */
+  publishPlan(id: string, options: Pick<PublishOptions, "parentRepo"> = {}): Promise<PublishPlan> {
+    return publishPlan(id, options, this.deps);
   }
 
   private async writeReturn(draft: Draft, { revision, hash, reason }: { readonly revision: number; readonly hash: string; readonly reason: string }): Promise<void> {

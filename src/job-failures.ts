@@ -23,6 +23,7 @@ export const JOB_STEPS = [
   "daily/triage",
   "daily/scorecard",
   "daily/updates",
+  "daily/release-reminder",
   "daily/memory-digest",
   "runner/run",
   "clerk/run",

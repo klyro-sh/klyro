@@ -119,6 +119,9 @@ const withoutWildcard = (host: string): string => host.replace(/^\*\./, "");
 /** The names of every code host and tracker Klyro knows, whichever is configured: a worker writes there only through Klyro's own commands. */
 const KLYRO_HOSTS: readonly string[] = [...Object.values(repoAccess).flatMap((access) => access.sandboxHosts), ...Object.values(TRACKER_HOSTS).flat()].map(withoutWildcard);
 
+/** The rule for an environment's name, the same as for a secret's. */
+export const ENVIRONMENT_NAME = SECRET_NAME;
+
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A DNS name with a dot. Its last label starts with a letter: one that ends in a number, also as `0x7f`, is an address. */
 export const DNS_NAME = new RegExp(`^(?=.{1,253}$)(?:${LABEL}\\.)+(?=[a-z])${LABEL}$`);

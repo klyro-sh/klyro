@@ -1,15 +1,16 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parseChange, readEntry } from "../src/changelog.js";
 import { buildProgram } from "../src/cli.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { renderWebsite } from "../website/docs.js";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const LOG = [">2026-12-02 feat: later (#12)", "", "changes/branding.md", ">2026-12-01 feat: first (#3)", "", "changes/branding.md", "changes/ai-review.md"].join("\n");
-const render = (root: string): Map<string, string> => renderWebsite({ root, program: buildProgram(), settings: SETTINGS_HELP, changelogLog: LOG });
+const render = (root: string): Map<string, string> => renderWebsite({ root, program: buildProgram(), settings: SETTINGS_HELP, readEntry, changelogLog: LOG });
 
 describe("the website's docs, from this repository", () => {
   const files = render(ROOT);
@@ -43,6 +44,47 @@ describe("the website's docs, from this repository", () => {
     expect(names).not.toContain("klyro outside-commands"); // hidden from --help
     expect((json("settings.json") as { key: string }[]).map((setting) => setting.key)).toEqual(Object.keys(SETTINGS_HELP));
     expect(json("openapi.json")).toEqual(JSON.parse(readFileSync(join(ROOT, "api/openapi.json"), "utf8")));
+  });
+
+  /** changes.json with `source` as the entry changes/branding.md. */
+  const withEntry = (source: string) => {
+    const root = mkdtempSync(join(tmpdir(), "klyro-website-"));
+    try {
+      for (const name of readdirSync(ROOT)) if (name !== "changes") symlinkSync(join(ROOT, name), join(root, name));
+      cpSync(join(ROOT, "changes"), join(root, "changes"), { recursive: true });
+      writeFileSync(join(root, "changes", "branding.md"), source);
+      return render(root).get("changes.json");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("gives an entry marked as a security fix the output of one without the marker", () => {
+    const plain = withEntry("---\ntype: fix\n---\nA text.\n");
+    expect(plain).toContain("A text.");
+    for (const marked of ["type: fix\nsecurity: true", "security: true\ntype: fix"]) expect(withEntry(`---\n${marked}\n---\nA text.\n`)).toBe(plain);
+  });
+
+  it("gives every entry the type and the text of its file, line breaks included", () => {
+    const changes = json("changes.json") as { file: string; type: string; text: string }[];
+    expect(changes.length).toBeGreaterThan(100);
+    for (const { file, type, text } of changes) {
+      const [, header = "", ...rest] = readFileSync(join(ROOT, file), "utf8").split(/^---\r?\n/m);
+      expect({ file, type, text }).toEqual({ file, type: /^type:(.*)$/m.exec(header)?.[1]?.trim(), text: rest.join("---\n").trim() });
+    }
+    expect(JSON.parse(withEntry("---\ntype: fix\n---\nOne line,\nand a second.\n") ?? "")).toContainEqual(expect.objectContaining({ file: "changes/branding.md", text: "One line,\nand a second." }));
+  });
+
+  it.each(["type: other", "type: fix\nsecurity: yes", "type: fix\nurgent: true", "security: true"])("refuses the header parseChange refuses, for the same reason: %j", (header) => {
+    const source = `---\n${header}\n---\nA text.\n`;
+    let reason = "";
+    try {
+      parseChange(source);
+    } catch (error) {
+      reason = (error as Error).message;
+    }
+    expect(reason).not.toBe("");
+    expect(() => withEntry(source)).toThrow(`changes/branding.md is not in the form changes/README.md gives: ${reason}`);
   });
 
   it("dates each changelog entry by the newest commit that added it", () => {
