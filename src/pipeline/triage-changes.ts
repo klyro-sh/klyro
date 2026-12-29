@@ -395,6 +395,8 @@ class TriageChanges {
   private async mergeByItself(pull: LinkedPull, excepted: number, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const { headSha } = pull;
+    // First, so that the label and the questions are still the last thing read of GitHub and the inbox.
+    if (!(await this.stillReady(pull, seen))) return this.run.note(`${pr}: its approval, checks, merge state or gate results changed right before the merge; read again next run`);
     const origin = await this.deps.origin(pull.ref, { closes: true });
     if (origin === undefined) return this.run.note(`${pr}: GitHub shows no pull request with this number; read again next run`);
     const standing = await this.standing(pull.ref, origin, seen);
@@ -409,6 +411,14 @@ class TriageChanges {
     if (rules.updatesFromBranch) return this.run.note(`${pr}: this machine installs what is merged by itself by now (updates.auto is on and updates.channel is branch); not merged this run`);
     if (!(await this.recordMerge(pull, excepted))) return;
     await this.squash(pull);
+  }
+
+  /** Whether a fresh full read shows the same head, approved, green, mergeable and past the gate. */
+  private async stillReady({ ref, headSha }: LinkedPull, seen: TriageSeen): Promise<boolean> {
+    const pull = await this.deps.inFull(ref);
+    const { ready } = this.readinessOf(pull);
+    seen.full = { pull, changesAsked: asksForChanges(pull), ready };
+    return pull.headSha === headSha && ready.unmet.length === 0 && ready.mergeable;
   }
 
   /** Leaves the comment that this head merges without asking, once for each text. False when it or its mark could not be written. */

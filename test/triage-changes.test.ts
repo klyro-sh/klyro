@@ -932,6 +932,22 @@ describe("with selfImprovement.autoMerge on", () => {
     untouched(w);
   });
 
+  it.each<[string, (w: Open) => unknown]>([
+    ["an approval that is gone", (w) => Object.assign(w.pull, { reviews: [], reviewDecision: "REVIEW_REQUIRED" })],
+    ["a check that failed", (w) => (w.pull.checks = "FAILURE")],
+    ["a conflict", (w) => Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })],
+    ["a gate result that is gone", (w) => (w.pull.gate = "none")],
+  ])("%s, once its files were read, stops the merge before the comment", async (_, change) => {
+    const w = await due();
+    let files = 0;
+    w.hook.before = async (op) => {
+      if (op.endsWith("/files") && ++files === 1) await change(w);
+    };
+    expect((await w.run()).notes).toContain("its approval, checks, merge state or gate results changed right before the merge");
+    expect(files).toBe(1);
+    untouched(w);
+  });
+
   it("a comment that fails stops the merge in that run, and the next one merges", async () => {
     const w = await due();
     w.hook.before = (op) => (op.endsWith("/comments") ? Response.json({ message: "no" }, { status: 403 }) : undefined);
