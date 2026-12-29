@@ -25,7 +25,7 @@ import {
 } from "./activity.js";
 import { dropCanary, failCanary, holdPrompt, readCanary, type UndoCanary, unproven } from "./canary.js";
 import type { Workspaces } from "./git.js";
-import type { StartedRole } from "../runtimes/choices.js";
+import type { SessionRole, StartedRole } from "../runtimes/choices.js";
 import { failsClosed } from "../runtimes/hook-adapters.js";
 import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type SecurityPolicy, type TranscriptRole } from "../runtimes/index.js";
 import { roleRefusal } from "../runtimes/capabilities.js";
@@ -1452,14 +1452,18 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
  * MCP addresses, which every session gets. A worker where the sandbox cannot
  * run is refused, unless `sessions.sandbox.whenUnavailable` is "guard-only"
  * and the runtime's deny rules hold without the sandbox (`sandboxRequired`).
+ * A track author is refused wherever it would have no sandbox, whatever the
+ * settings say.
  *
  * @param runtime The runtime the session is launched on. One that may not run
  *   the role (`roleRefusal`) is refused before any other work.
  */
-export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: StartedRole, runtime: KnownRuntime): Promise<SecurityPolicy> {
+export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: SessionRole, runtime: KnownRuntime): Promise<SecurityPolicy> {
   const { sandbox: host, config, stateDir } = deps;
   const refusal = roleRefusal(role, runtime, config);
   if (refusal !== undefined) throw new SessionError(refusal);
+  const author = role === "track-author";
+  if (author && host === undefined) throw new SessionError("no track-author starts without its sandbox: this Klyro was started without a sandbox host, which says whether the machine can run one");
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = capabilitySettings(config.sessions[role], runtime.capabilities);
   const base = { autoCompactPercent, remoteControl, ownMcpAddresses: ownMcpAddresses(config.inbox.port) };
@@ -1467,11 +1471,13 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Star
   let sandbox = false;
   let failIfUnavailable = false;
   // Without `os-sandbox` (let through by "guard-only") the machine's support says nothing: this runtime has no sandbox.
-  if (role === "worker" && runtime.capabilities.has("os-sandbox")) {
+  if ((role === "worker" || author) && runtime.capabilities.has("os-sandbox")) {
     const support = await host.support();
     if (support.ok) {
       sandbox = true;
       failIfUnavailable = true;
+    } else if (author) {
+      throw new SessionError(`no track-author starts without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
     } else if (runtime.security.sandboxRequired === true) {
       throw new SessionError(`no worker starts on runtime ${runtime.id} without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
     } else if (options.whenUnavailable === "refuse") {
@@ -1503,7 +1509,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Star
 export async function sessionSettingsJson(
   deps: SessionServiceDeps,
   _name: string,
-  role: StartedRole,
+  role: SessionRole,
   runtime: KnownRuntime = runtimeFrom(deps, roleRuntime(deps.config, role)),
 ): Promise<Record<string, unknown>> {
   return runtime.security.render(await sessionSecurityPolicy(deps, role, runtime));

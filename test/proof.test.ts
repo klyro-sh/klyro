@@ -1379,7 +1379,7 @@ describe("Klyro's own proof settings", () => {
       timeoutMinutes: 20,
       // CI's job `proof` makes the proof and keeps it as this artifact.
       ci: { artifact: "klyro-proof" },
-      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|runtime-sign-in-socket.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
+      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|egress-tls.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|runtime-sign-in-socket.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
     });
   });
 

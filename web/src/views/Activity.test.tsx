@@ -51,7 +51,7 @@ async function show(answer: unknown): Promise<void> {
   render(<Activity />);
   await settle();
 }
-const items = () => [...document.querySelectorAll("li")].map((li) => li.textContent);
+const items = () => [...document.querySelectorAll(".activity-list > li")].map((li) => li.textContent);
 const select = (name: string) => screen.getByRole("combobox", { name });
 const options = (name: string) => optionsOf(select(name)).map((o) => o.label);
 const picked = (name: string) => optionsOf(select(name)).find((o) => o.value === chosen(select(name)))?.label;
@@ -78,7 +78,7 @@ describe("the Activity tab's lines", () => {
       `Changed a config key${time} · The page on Klyro's Mac · Office Mac Failed or incomplete`,
     ]);
     expect([...document.querySelectorAll("li code")].map((c) => c.textContent)).toEqual(["klyro track set", "o/r#1 autoMerge", "klyro-worker-x"]);
-    expect([...document.querySelectorAll("section a, section button")].map((el) => el.getAttribute("href"))).toEqual(["/settings?section=history"]);
+    expect([...document.querySelectorAll("section a, section button:not(.k-select)")].map((el) => el.getAttribute("href"))).toEqual(["/settings?section=history"]);
   });
 
   it("shows an action it does not know by its name", async () => {

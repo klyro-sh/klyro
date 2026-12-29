@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingsHistoryEntry, SettingsHistoryView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
+import { fill, optionsOf } from "../../test-select";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 const PATH = "/api/admin/settings-history";
@@ -173,9 +174,9 @@ const ago = (minutes: number) => new Date(Date.parse(TODAY) - minutes * 60_000).
 const workers = (minutes: number, before: unknown, after: unknown, more: Partial<SettingsHistoryEntry> = {}) =>
   line({ at: ago(minutes), command: `klyro config set maxWorkingSessions ${String(after)}`, change: { setting: "maxWorkingSessions", before, after }, ...more });
 const merge = (track: string, more: Partial<SettingsHistoryEntry> = {}) => line({ command: `klyro track set ${track} autoMerge true`, change: { setting: "track.autoMerge", track, before: false, after: true }, ...more });
-const field = (label: string) => screen.getByLabelText<HTMLSelectElement>(label);
-const pick = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
-const options = (label: string) => [...field(label).options].map((option) => option.textContent);
+const field = (label: string) => screen.getByLabelText<HTMLButtonElement | HTMLInputElement>(label);
+const pick = (label: string, value: string) => fill(field(label), value);
+const options = (label: string) => optionsOf(field(label)).map((option) => option.label);
 const status = () => document.querySelector('section[aria-labelledby="changes"] [role="status"]')?.textContent;
 const names = () => rows().map((row) => row.querySelector(".setting-text > p")?.textContent);
 const read = () => act(async () => vi.advanceTimersByTimeAsync(60_000));

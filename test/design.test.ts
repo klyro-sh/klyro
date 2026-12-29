@@ -353,14 +353,28 @@ describe("the literal rule", () => {
 });
 
 describe("a dropdown", () => {
-  /** The component, its own test and the two helpers: what klyro-sh/klyro#883 changes with the tag. */
-  const MAY_NAME_IT = ["web/src/components/fields.tsx", "web/src/components/fields.test.tsx", "web/src/test-select.ts", "web/e2e/select.ts"];
-
-  it("is found by its class k-select, and by its tag only in the component, its test and the two helpers", async () => {
+  it("is found by its class k-select, and never by the browser's tag, in the web app and its checks", async () => {
     const files = (await Promise.all([WEB_SRC, join(ROOT, "web", "e2e")].flatMap((dir) => [filesUnder(dir, ".ts"), filesUnder(dir, ".tsx")]))).flat().map((f) => relative(ROOT, f));
-    for (const file of MAY_NAME_IT) expect(files).toContain(file);
-    const found = await Promise.all(files.filter((f) => !MAY_NAME_IT.includes(f)).map(async (f) => dropdownTags(await readFile(join(ROOT, f), "utf8"), f)));
+    for (const file of ["web/src/components/select.tsx", "web/src/test-select.ts", "web/e2e/select.ts"]) expect(files).toContain(file);
+    const found = await Promise.all(files.map(async (f) => dropdownTags(await readFile(join(ROOT, f), "utf8"), f)));
     expect(found.flat()).toEqual([]);
+  });
+
+  /** Each line of a text with the browser's own dropdown in it, whatever the file is: a comment or a stylesheet too. */
+  const nativeDropdowns = (text: string) => text.split("\n").flatMap((line, i) => (/<select\b/.test(line) ? [i + 1] : []));
+
+  it("is never the browser's own, in any file under web/src", async () => {
+    const entries = await readdir(WEB_SRC, { withFileTypes: true, recursive: true });
+    const files = entries.filter((e) => e.isFile() && !e.name.endsWith(".woff2")).map((e) => join(e.parentPath, e.name));
+    expect(files.length).toBeGreaterThan(100);
+    const found = await Promise.all(files.map(async (f) => nativeDropdowns(await readFile(f, "utf8")).map((line) => `${relative(ROOT, f)}:${line}`)));
+    expect(found.flat()).toEqual([]);
+    expect(nativeDropdowns("<Select />\n<select>\n// a <select value={x} />\n<selection>")).toEqual([2, 3]);
+  });
+
+  it("has no rule for the tag in styles.css", async () => {
+    const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
+    expect(rules(styles).flatMap((r) => r.selectors).filter((s) => /(^|[\s>+~(])select\b/.test(s))).toEqual([]);
   });
 
   it.each([
@@ -614,10 +628,11 @@ function componentSafetyViolations(source: string, file: string): string[] {
   if (file !== "tabs.tsx") {
     for (const m of source.matchAll(/\btabIndex=\{(?!\s*-)[^}]*-\s*\d/g)) found.push(`${file}:${line(m.index)} a negative tabIndex`);
   }
-  // Only menu.tsx writes a style, and only the top and left placePopover computes. Tests render nothing, so they may read a style.
+  // Only menu.tsx and select.tsx write a style, and only the top and left placePopover computes, and in select.tsx the min-width, in px. Tests render nothing, so they may read a style.
   for (const m of file.endsWith(".test.tsx") ? [] : source.matchAll(/\.style\./g)) {
     const rest = source.slice(m.index);
     if (file === "menu.tsx" && /^\.style\.setProperty\("(top|left)", /.test(rest)) continue;
+    if (file === "select.tsx" && /^\.style\.setProperty\("(top|left|min-width)", `\$\{[^`]*\}px`\);/.test(rest)) continue;
     found.push(`${file}:${line(m.index)} a style write other than top or left`);
   }
   return found;
@@ -670,10 +685,10 @@ describe("what a thumb hits and what iOS does not zoom into, up to 720px", () =>
     ["components/components.css", ".k-label:has(> .k-checkbox)", HIGH, ".k-label {"],
     ["components/components.css", ".k-label:has(> .k-toggle)", HIGH, ".k-label {"],
     ["components/components.css", ".k-input", LEAD, ".k-input {"],
+    ["components/components.css", ".k-select-option", { ...HIGH, ...LEAD }, ".k-select-option {"],
     ["styles.css", ".toggle", HIGH, ".toggle {"],
-    ["styles.css", "input", LEAD, "input, select, textarea {"],
-    ["styles.css", "select", LEAD, "input, select, textarea {"],
-    ["styles.css", "textarea", LEAD, "input, select, textarea {"],
+    ["styles.css", "input", LEAD, "input, textarea {"],
+    ["styles.css", "textarea", LEAD, "input, textarea {"],
     ["styles.css", ".view .k-card > details > summary", HIGH, ".view .k-card > details > summary {"],
     ["related.css", ".related-bar a", HIGH, ".related-bar {"],
     ["views/memory.css", ".memory-details > summary", HIGH, ".memory-details"],
@@ -990,6 +1005,16 @@ describe("the components", async () => {
     expect(focus, "the focus rule stands after the forced-colours block").toBeGreaterThan(css.indexOf(`@media (${query}) {`) + body.length);
   });
 
+  it("mark a dropdown's active option by an outline too, its chosen one by its weight, and keep the list on one side of its field", () => {
+    expect(declsFor(css, ".k-select-option-active")).toEqual({ background: "var(--bg)", outline: "2px solid var(--accent)", "outline-offset": "-2px" });
+    expect(declsFor(css, '.k-select-option[aria-selected="true"]')).toEqual({ "font-weight": "var(--weight-strong)" });
+    expect(declsFor(css, '.k-select-option[aria-disabled="true"]').opacity).toBe("0.5");
+    const list = declsFor(css, ".k-select-list");
+    expect(list).toMatchObject({ "max-height": "min(20rem, calc(50dvh - 36px))", "overflow-y": "auto", "overscroll-behavior": "contain", background: "var(--panel)", border: "1px solid var(--line)", "border-radius": "var(--radius-sm)", "box-shadow": "var(--shadow-1)" });
+    // A display of its own would show the list while it is closed.
+    for (const selector of [".k-select-list", ".k-select-list[popover]"]) expect(declsFor(css, selector).display, selector).toBeUndefined();
+  });
+
   it("name each hover and focus rule's .k-demo-* twin in the same rule", () => {
     expect(missingDemoTwins(css)).toEqual([]);
     const sample = [
@@ -1122,6 +1147,11 @@ describe("the components", async () => {
     expect(menu).toContain("menu.tsx:13 a style write other than top or left");
     expect(menu).toContain("menu.tsx:15 a negative tabIndex");
     expect(menu).not.toContain("menu.tsx:16 a style write other than top or left");
+    const writes = ['e.style.setProperty("top", `${p.top}px`);', 'e.style.setProperty("min-width", `${Math.min(a, b)}px`);', 'e.style.setProperty("width", `${w}px`);', 'e.style.setProperty("min-width", `${w}rem`);', 'e.style.setProperty("left", x);', 'e.style.minWidth = "1px";'].join("\n");
+    const refused = (file: string) => componentSafetyViolations(writes, file).map((f) => Number(/:(\d+) a style write/.exec(f)?.[1]));
+    expect(refused("select.tsx")).toEqual([3, 4, 5, 6]);
+    expect(refused("menu.tsx")).toEqual([2, 3, 4, 6]);
+    expect(refused("fields.tsx")).toEqual([1, 2, 3, 4, 5, 6]);
     const tabs = componentSafetyViolations(sample, "tabs.tsx");
     expect(tabs).toContain("tabs.tsx:3 a negative tabIndex");
     expect(tabs).toContain("tabs.tsx:16 a style write other than top or left");
