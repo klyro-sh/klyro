@@ -1152,6 +1152,16 @@ describe("doctor: the AI runtime check", () => {
     expect(calls.some((c) => c.program === "claude")).toBe(false);
   });
 
+  it("passes an odd command as one program, and names only the runtime's id in the fix", async () => {
+    const odd = "/opt/my cc/cl'aude;x";
+    const { run, calls } = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":false}' }, odd);
+    const d = await deps({ run });
+    await withConfig(d, { runtimes: { "claude-code": { kind: "claude-code", command: odd } } });
+    const { result } = await check(d);
+    expect(calls).toContainEqual({ program: odd, args: ["auth", "status", "--json"] });
+    expect(result?.fixes).toEqual([expect.objectContaining({ kind: "page", setting: "runtimes.claude-code.command", command: "klyro runtime sign-in claude-code" })]);
+  });
+
   it("checks the default runtime when the config cannot be read", async () => {
     const d = await deps();
     await mkdir(dirname(d.paths.configFile), { recursive: true });
