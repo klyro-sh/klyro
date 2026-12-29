@@ -5,7 +5,7 @@ import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import type { SessionRole } from "../choices.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
-import { codexLaunchArgs, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
+import { codexLaunchArgs, codexLaunchOptions, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
@@ -69,8 +69,9 @@ export interface CodexDeps extends LocalModelDeps {
  * renders the security policy, tries it with `codex sandbox`, and gives a
  * session its command line, its variable and its settings file. Of the session
  * roles only the worker may run on it (`CODEX_SESSION_ROLES`), as a preview
- * that no real Codex has run. With `localModel` it runs no session at all and
- * has no sign-in: it answers asks and runs helpers on that server.
+ * that no real Codex has run. With `localModel` it has no sign-in, and answers
+ * asks and runs helpers on that server. A session's command line, variables and
+ * preparation know that server too, but no session role may run on it yet.
  */
 export function codexRuntime(id: string, { command, localModel }: CodexSettings, { stateDir, env, clock, request }: CodexDeps = {}): CodexRuntime {
   const local = localModel === undefined ? undefined : { settings: localModel, deps: { clock, request, stateDir } };
@@ -88,13 +89,13 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).
     delivery: { rulesAppendix: CODEX_RULES_APPENDIX, playbookInText: true, plan: async () => ({ pluginDir: null, generated: false }), prepare: async () => ({ pluginDir: null }) },
-    launchArgs: (input) => codexLaunchArgs(command, input),
-    launchOptions: () => ({}),
+    launchArgs: (input) => codexLaunchArgs(command, input, { local: localModel }),
+    launchOptions: () => codexLaunchOptions(localModel),
     promptArgs: codexPromptArgs,
     parseLaunchArgs: codexParseLaunchArgs,
     resumeArgs: codexResumeArgs,
-    sessionEnv: codexSessionEnv,
-    prepareSession: (input) => prepareCodexSession(command, input),
+    sessionEnv: (state) => codexSessionEnv(state, localModel),
+    prepareSession: (input) => prepareCodexSession(command, input, localModel),
     transcripts: (env, home) => codexTranscripts(env, home),
     security: {
       credentialPaths: CODEX_CREDENTIAL_PATHS,
