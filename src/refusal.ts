@@ -6,4 +6,10 @@
  */
 export class Refusal extends Error {}
 
+/**
+ * The change was made, but what goes with it was not, so it is no refusal to
+ * the web server (500, with this message) and the activity log gets its line.
+ */
+export class IncompleteChange extends Refusal {}
+
 export class InvalidRequest extends Error {}

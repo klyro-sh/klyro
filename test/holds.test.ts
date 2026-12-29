@@ -9,6 +9,7 @@ import { holdsFile } from "../src/pipeline/holds.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { Refusal } from "../src/refusal.js";
 import { portalActions } from "../src/web/actions.js";
+import { errorAnswer } from "../src/web/server.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
@@ -33,7 +34,7 @@ async function world(tickets: Record<string, string[]> = { [T]: ["klyro:review"]
   const deps = { env: { GITHUB_TOKEN: "t" }, paths, clock, run, github: { fetch: gh.fetch, throttle: false } };
   const klyro = async (...argv: string[]): Promise<{ out: string; error?: string }> => {
     let out = "";
-    const program = buildProgram({ ...deps, out: (text) => void (out += text), err: () => {}, fail: () => {}, interactive: async () => 0 });
+    const program = buildProgram({ ...deps, out: (text) => void (out += text), err: () => {}, fail: () => {}, interactive: async () => 0, atTerminal: () => true });
     program.exitOverride();
     try {
       await program.parseAsync(["node", "klyro", ...argv]);
@@ -156,6 +157,18 @@ describe("a holds.json that does not parse", () => {
     expect((error as Error).message).toMatch(/^o\/r#2 is now held, but the reason of an earlier hold could not be removed: /);
     expect(w.gh.issue(T).labels).toEqual(["klyro:held"]);
     expect(await w.text()).toBe(BROKEN);
+  });
+
+  it("leaves the change in the activity log, and is no refusal to the page", async () => {
+    const w = await world();
+    const lines = async () => (await readFile(join(w.paths.stateDir, "activity-log.jsonl"), "utf8").catch(() => "")).split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as unknown);
+    await w.klyro("ticket", "status", T, "ready", "--reason", REASON);
+    expect(await lines()).toEqual([]);
+    await writeFile(w.file, BROKEN);
+    await w.klyro("ticket", "status", T, "held", "--reason", REASON);
+    expect(await lines()).toMatchObject([{ actor: { client: "cli" }, action: "ticket status", subject: T, ok: false }]);
+    const error: unknown = await portalActions(w.deps).setTicketStatus(T, "held").then(() => undefined, (e: unknown) => e);
+    expect(errorAnswer(error)).toEqual({ status: 500, message: (error as Error).message });
   });
 
   it("is one note of the clerk's run, which goes on", async () => {

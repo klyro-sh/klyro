@@ -10,7 +10,7 @@ import { errorReason } from "./errors.js";
 import { holdKey, type HoldNote, parseHoldNote } from "./holds.js";
 import type { RunnerOutcome } from "./runner.js";
 import { resetTime } from "../github/budget-guard.js";
-import { InvalidRequest, Refusal } from "../refusal.js";
+import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
 import { ConfigError } from "../config.js";
 import { RoleError } from "../role-error.js";
 import { safeText } from "../text.js";
@@ -258,7 +258,7 @@ export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status:
     } catch (error) {
       const given = [...(note?.reason !== undefined ? ["reason"] : []), ...(note?.until !== undefined ? ["time"] : [])];
       const failed = given.length === 0 ? "the reason of an earlier hold could not be removed" : `its ${given.join(" and ")} ${given.length === 1 ? "was" : "were"} not recorded`;
-      throw new Refusal(`${formatTicketRef(ref)} is now ${status}, but ${failed}: ${errorReason(error)}`);
+      throw new IncompleteChange(`${formatTicketRef(ref)} is now ${status}, but ${failed}: ${errorReason(error)}`);
     }
   };
   if (status === "held") {
