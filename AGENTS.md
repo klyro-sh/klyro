@@ -126,6 +126,7 @@ flowchart LR
   - `codehost.ts`: the interface, its types (`LinkedPull`, `CommitStatus`, `ReviewSnapshot` and the rest) and the ids it lets through (`SAFE_ID`).
     Its `reviewThreads`, `replyToThreadOnce` and `resolveThreadOnce` are behind `klyro change threads`, `reply` and `resolve`, its `openChanges` behind `klyro change repo`, its `changeVerdicts` behind `klyro change reviews`, and its `changeComments` behind `klyro change comments`.
   - `registry.ts`: the registry keyed by provider id (`codeHostFor` picks the host of a ref, `codeHostForRepo` the one the config gives a repo, `repoAccessFor` the `RepoAccess` of a ref).
+  - `sign-in-row.ts`: the type and words of the answer about the sign-in, which the browser can load.
   - `verdicts.ts`: the one rule for which reviews count and approve a head, which the GitHub code host, the clerk and `klyro change reviews` share.
 - `src/commands/`: One file per command group.
   Six exceptions register no command: `admin.ts`, `comment-lines.ts`, `io.ts`, `issue-text.ts`, `job-log.ts` and `session-texts.ts`.
@@ -174,10 +175,11 @@ flowchart LR
   - `issue-text.ts`: the titles and bodies of the issues a published draft becomes, with every text of the draft as data, their length limits, and the approved section of a ticket, found and hashed.
   - `model.ts`: the schemas, limits, revision hash and table of state moves.
   - `problems.ts`: the shape of what `check.ts` and `secret-check.ts` report.
+  - `publish-steps.ts`: the ordered steps of publishing a draft.
   - `review.ts`: the move to `in-review` that depends on the check.
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
-  - `store.ts`: the store under `<state>/drafts/`.
+  - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token are in `src/runtimes/claude-code/shell.ts`.
@@ -211,6 +213,7 @@ flowchart LR
   - `repo-access.ts`: the only place outside `src/github/token.ts` that starts `gh`, and no file outside `src/github` starts it (test/gh-boundary.test.ts checks the latter).
   - `repo-labels.ts`: finds and creates a label in a repo.
   - `shipped-details.ts`: one display-only read for the web app, outside both interfaces, the code host's and the tracker's (SPEC.md "Providers").
+  - `sign-in.ts`: judges the sign-in to GitHub for `GET /admin/code-host` (where Klyro's token comes from, whether GitHub takes it, whether sessions have one) and holds the two sign-in commands doctor names too.
   - `tracker.ts`: the GitHub Issues tracker, the only module that imports `src/github/issues.ts`, and the only importer of `src/github/search-cache.ts`.
 - `src/helper-runs.ts`: The runs of `klyro helper` and their report (`helper-runs.jsonl`).
 - `src/helper.ts`: `klyro helper`'s checks and run: which helper, session, folders, runtime and environment (SPEC.md "Helper agents on another runtime").
