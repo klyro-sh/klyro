@@ -324,6 +324,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
     // Passkeys are bound to the name "localhost", never to an address.
     if (host !== localhost) return redirect(res, `http://${localhost}${moved ?? `${url.pathname}${url.search}`}`);
     if (moved !== undefined) return redirect(res, moved);
+    // Without a runtime it is the Inbox (`viewFor` in web/src/App.tsx), which needs no terminal's policy.
+    if (url.pathname === "/runtime-sign-in" && !url.searchParams.get("runtime")) return redirect(res, "/inbox");
     return serveApp(res, url.pathname, deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, pagePolicy(url.pathname));
   }
 

@@ -253,7 +253,7 @@ function Page({ remote }: { remote: boolean }) {
   const go = (event: MouseEvent<HTMLAnchorElement>, to: ViewPath) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     // Only the pages with a terminal are served with the policy it needs, on a page load: load one, and leave it, as a page.
-    // The address counts, not the view: /runtime-sign-in with no runtime shows the Inbox, under that policy too.
+    // The address counts, not the view, since the policy came with the address. The server sends /runtime-sign-in with no runtime to /inbox.
     // Over Tailscale that holds with remote.full on; with it off, /sessions shows no terminal.
     if (all && (hasTerminalPolicy(to) || hasTerminalPolicy(splitQuery(address)[0]))) return;
     event.preventDefault();
