@@ -75,7 +75,7 @@ flowchart LR
   A question for the owner becomes a decision in the inbox; the session keeps working on what does not depend on it.
 - **Only the clerk merges.**
   No session merges, enables auto-merge, approves its own work or sets a commit status by hand; the plugin's guard refuses each.
-  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's signed answer, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks.
+  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's answer, signed while `selfImprovement.requireSignature` is on, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks.
 - **One CLI.**
   `src/bin.ts` is the `klyro` binary.
   The hook commands the plugin runs on every tool call (`klyro hook guard-*` and the activity hooks) load only what they need; everything else loads the commander program in `src/cli.ts`.
@@ -211,7 +211,7 @@ flowchart LR
 - `src/events/`: The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack.
 - `src/findings.ts`: The findings store.
 - `src/friction.ts`: The friction log.
-- `src/gates.ts`: The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`; `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges`, `gates.folderTrust`) lets a merge, an answer, a result, a manager's own decision or a worker's folder-trust prompt go ahead, and what `klyro decision post` prints for the last.
+- `src/gates.ts`: The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`; `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges`, `gates.folderTrust`; `selfImprovement.autoMerge` on, `selfImprovement.requireSignature` off) lets a merge, an answer, a result, a manager's own decision or a worker's folder-trust prompt go ahead, and what `klyro decision post` prints for the last.
 - `src/github/`: Octokit client: issues and sub-issues (GraphQL), pulls, and the request modules behind the code host and tracker.
   - `actions.ts`: the CI runs and jobs reads and the re-run behind the clerk's macOS re-run (`src/pipeline/macos-rerun.ts`) and `klyro change rerun` (`src/sessions/own-change.ts`), and the artifact download behind `klyro worker artifact` (`src/sessions/own-artifact.ts`).
   - `codehost.ts`: the GitHub code host, the only module that imports `src/github/pulls.ts` and `src/github/actions.ts` (test/codehost-boundary.test.ts checks both).

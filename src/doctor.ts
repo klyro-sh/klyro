@@ -962,7 +962,7 @@ const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Every gate looser than its default, `selfImprovement.autoMerge` while it is
- * on, how many decisions managers made without asking lately, and each
+ * on, `selfImprovement.requireSignature` while it is off, how many decisions managers made without asking lately, and each
  * skipped-gate record whose comment still waits (SPEC "Gates"). Always ok: the
  * owner chose it, so it is named without a warning. `config` is undefined when
  * it cannot be read.
@@ -974,6 +974,7 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const is = (value: string | readonly string[]) => (typeof value === "string" ? `is ${value}` : `has ${value.length} ${value.length === 1 ? "entry" : "entries"}`);
   if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} ${is(gates[name])}`));
   if (config?.selfImprovement.autoMerge === true) looser.push(`selfImprovement.autoMerge is on${updatesFromBranch(config) ? ", but does nothing while updates.auto is on and updates.channel is branch" : ""}`);
+  if (config?.selfImprovement.requireSignature === false) looser.push("selfImprovement.requireSignature is off");
   const bus = eventBus(deps);
   const since = (deps.now ?? Date.now()) - DECIDED_WINDOW_MS;
   let decided = 0;

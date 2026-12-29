@@ -285,7 +285,7 @@ export function defaultId(question: string, now: Date): string {
   return `${stamp}-${slug || "decision"}`;
 }
 
-/** Whether an answer to this decision needs the owner's passkey. */
+/** Whether an answer to this decision needs the owner's passkey. `requireSignature` is what holds for it: its track's switch, or `selfImprovement.requireSignature` for a pull request of the triage. */
 export function needsSignature(decision: Pick<Decision, "posted">, requireSignature: boolean): boolean {
   // Trusting a folder weakens a safety check, so it is signed whatever the track's switch says (SPEC "Signed changes").
   if (decision.posted.askFirst === "trust-folder") return true;
@@ -293,8 +293,6 @@ export function needsSignature(decision: Pick<Decision, "posted">, requireSignat
   if (isRepoTrustDecision(decision)) return true;
   // The clerk's held-finding question posts an accept on GitHub from the owner's login: always signed too.
   if (isClerkFindingQuestion(decision)) return true;
-  // A pull request of the triage is on no track, so no track's switch can loosen its merge question: always signed too.
-  if (isTriageQuestion(decision)) return true;
   return decision.posted.askFirst !== undefined && requireSignature;
 }
 

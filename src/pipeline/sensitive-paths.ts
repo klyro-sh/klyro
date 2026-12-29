@@ -192,6 +192,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "web/src/signed-config.ts",
   "src/sessions/brief-checkout.ts",
   "src/commands/briefs.ts",
+  "web/src/client-name.ts",
   "web/src/passkey.ts",
   "web/src/run-action.ts",
   "web/src/action-dialog.tsx",

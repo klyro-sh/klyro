@@ -417,7 +417,8 @@ function formatState(view: DecisionView): string {
   if (d.status === "withdrawn") return `WITHDRAWN: ${d.withdrawn?.reason ?? ""}`;
   if (d.status === "open" || d.answer === undefined) return "OPEN: no answer yet";
   const answer = `"${d.answer.chosen}" (${optionLabel(d, d.answer.chosen)})${d.answer.note !== "" ? `, note: ${d.answer.note}` : ""}`;
-  if (!view.needsSignature) return `ANSWERED ${answer}${d.acted ? "; acted on" : ""}`;
+  // An answer about a pull request of the triage can fail to count also where none needs a signature.
+  if (!view.needsSignature && view.settled) return `ANSWERED ${answer}${d.acted ? "; acted on" : ""}`;
   if (view.signature.state === "signed") return `SIGNED ${answer}${d.acted ? "; acted on" : ""}`;
   return `NOT SIGNED ${answer}: ${view.signature.state === "invalid" ? view.signature.why : "it needs the owner's passkey"}; do not act on it`;
 }

@@ -391,7 +391,7 @@ export const decisionViewSchema = z
   .strictObject({
     decision,
     needsSignature: z.boolean().meta({ description: "Whether an answer counts only with the owner's passkey signature." }),
-    signOnPage: z.boolean().meta({ description: "Whether an answer from a page must be signed now: wherever needsSignature is true, and for a merge question once the Mac has a passkey." }),
+    signOnPage: z.boolean().meta({ description: "Whether an answer from a page must be signed now: wherever needsSignature is true, for a merge question once the Mac has a passkey, and over Tailscale and in the app always for a merge question about a pull request of the triage." }),
     signature: z.strictObject({ state: z.enum(["signed", "unsigned", "invalid"]), why: z.string().optional() }),
     settled: z.boolean(),
     related: z
@@ -407,7 +407,7 @@ export const decisionViewSchema = z
 export const answeredSchema = decisionViewSchema
   .extend({
     told: z.boolean(),
-    gateSkipped: z.boolean().meta({ description: "The answer counts without a passkey signature only because requireSignature is off, on the track or in the config's gates." }),
+    gateSkipped: z.boolean().meta({ description: "The answer counts without a passkey signature only because requireSignature is off: on the track, in the config's gates, or in selfImprovement for a pull request of the triage." }),
   })
   .meta({ id: "AnsweredDecision" });
 export const batchAnsweredSchema = z.strictObject({ decisions: z.array(decisionViewSchema), told: z.boolean() }).meta({ id: "BatchAnsweredDecisions" });
