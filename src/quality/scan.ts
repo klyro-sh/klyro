@@ -11,7 +11,7 @@ import { remoteDefaultBranch } from "../sessions/git.js";
 import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { safeText } from "../text.js";
 import type { CheckedRepo } from "./checked.js";
-import { type Advisories, advisoryOf, CVE_LITE_INSTALL, CVE_LITE_TIMEOUT_MS, CVE_LITE_VERSION_ARGS, joinWithOsv, probeCveLite, runCveLite } from "./cve-lite.js";
+import { type AdvisedRun, type Advisory, advisoryOf, CVE_LITE_INSTALL, CVE_LITE_TIMEOUT_MS, CVE_LITE_VERSION_ARGS, joinWithOsv, probeCveLite, runCveLite } from "./cve-lite.js";
 import { DIFF_MAX_BYTES, DIFF_MAX_MB, diffPath, firstLine, overDiffLimit, PLAIN_DIFF, ScanError } from "./diff.js";
 import { SEVERITIES, type Severity, severityOfScore } from "./severity.js";
 import { cleanRun, openStoredSecrets, scanForStoredSecrets, type StoredSecrets } from "./stored-secrets.js";
@@ -216,8 +216,7 @@ async function scanTarget(options: ScanOptions, { owner, name, head, baseIn }: S
   const diff = stdoutOf(diffArgs, diffed);
   const clean: Clean = (text) => stored.values?.clean(text) ?? text;
   const at = new Date(options.clock.now()).toISOString();
-  const tools: ToolRun[] = [suppressions(diff, changed)];
-  const advisories: Advisories = new Map();
+  const tools: AdvisedRun[] = [suppressions(diff, changed)];
   await checked.withFiles(head, async (dir) => {
     const place: ScanPlace = { dir, historyEnv: checked.historyEnv };
     for (const tool of SCANNERS) {
@@ -226,13 +225,11 @@ async function scanTarget(options: ScanOptions, { owner, name, head, baseIn }: S
         tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
         continue;
       }
-      tools.push(await runTool(tool, { ...options, ...place, head, mergeBase, changed, diff, clean, probe, advisories }));
+      tools.push(await runTool(tool, { ...options, ...place, head, mergeBase, changed, diff, clean, probe }));
     }
   });
   tools.push(await scanForStoredSecrets(checked.git, stored, mergeBase, head));
-  // Joined before cleaned: `advisories` is keyed by the finding objects, and cleanRun makes new ones.
-  const joined = joinWithOsv(tools, advisories);
-  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at, tools: joined.map((run) => cleanRun(run, stored.values)) };
+  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at, tools: joinWithOsv(tools).map((run) => cleanRun(run, stored.values)) };
 }
 
 /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
@@ -340,8 +337,6 @@ interface ToolContext extends ScanSettings, ScanPlace {
   readonly clean: Clean;
   /** What the tool's version call gave. */
   readonly probe: RunResult;
-  /** Gets the advisory of each finding of osv-scanner and cve-lite. */
-  readonly advisories: Advisories;
 }
 
 /**
@@ -399,7 +394,7 @@ export function suppressions(diff: string, changed: readonly string[]): ToolRun 
   return { tool: "klyro", status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}`, findings };
 }
 
-async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
+async function runTool(tool: ScannerName, ctx: ToolContext): Promise<AdvisedRun> {
   const run = (args: readonly string[]) => runScanner(ctx, ctx, tool, args, TIMEOUT_MS[tool]);
   const failed = (code: number, stderr: string): ToolRun => ({
     tool,
@@ -422,12 +417,14 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       const result = await run(args);
       // 0: nothing known; 1: vulnerabilities found. Anything else did not scan.
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
-      return parsed(ctx, tool, result.stdout, (stdout) => {
+      let advisories: Advisory[] = [];
+      const osv = parsed(ctx, tool, result.stdout, (stdout) => {
         const found = parseOsvPackages(stdout, ctx.dir);
         if (result.code === 1 && found.length === 0) throw new Error("it reported vulnerabilities but listed none");
-        for (const { finding, ...pkg } of found) ctx.advisories.set(finding, advisoryOf(finding, pkg));
+        advisories = found.map(({ finding, ...pkg }) => advisoryOf(finding, pkg));
         return found.map(({ finding }) => finding);
       });
+      return { ...osv, advisories };
     }
     case "semgrep": {
       if (ctx.changed.length === 0) return { tool, status: "skipped", detail: "the diff changes no file", findings: [] };
@@ -450,7 +447,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       });
     }
     case "cve-lite":
-      return runCveLite({ ...cveLitePlace(ctx, ctx), clock: ctx.clock, probe: ctx.probe, changed: ctx.changed, clean: ctx.clean, advisories: ctx.advisories });
+      return runCveLite({ ...cveLitePlace(ctx, ctx), clock: ctx.clock, probe: ctx.probe, changed: ctx.changed, clean: ctx.clean });
   }
 }
 
