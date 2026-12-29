@@ -56,8 +56,10 @@ beforeEach(async () => {
 
 const runFolders = () => readdir(join(state, "run")).catch(() => []);
 
-/** Runs it, and checks what holds for every run: the relay is closed once, no folder is left and no error holds a secret or a prompt. */
+/** Runs it, and checks what holds for every run: a relay that started is closed once, no folder is left and no error holds a secret or a prompt. */
 async function go(input: Partial<OpenCodeRunInput> = {}, deps: OpenCodeRunDeps = {}) {
+  let started = 0;
+  const closed = closes.length;
   const result = await runOpenCode(
     { command, api: "anthropic", key: KEY, model: "model-5.1", system: SYSTEM, prompt: PROMPT, read: null, stateDir: state, timeoutMs: LIMIT, ...input },
     {
@@ -68,6 +70,7 @@ async function go(input: Partial<OpenCodeRunInput> = {}, deps: OpenCodeRunDeps =
       startRelay: (options) => {
         relayOptions.push(options);
         onRelay();
+        started += 1;
         const relay: KeyRelay = {
           basePath: `/${TOKEN}/v1`,
           ...("port" in options.listen ? { port: RELAY_PORT } : {}),
@@ -85,6 +88,7 @@ async function go(input: Partial<OpenCodeRunInput> = {}, deps: OpenCodeRunDeps =
       ...deps,
     },
   );
+  expect(closes.slice(closed)).toEqual(started === 0 ? [] : [true]);
   await expectOnlyEmptyRun(state);
   if (!result.ok) {
     for (const secret of [KEY, TOKEN, PROMPT, SYSTEM, ...given.map(({ call }) => call.env.OPENCODE_PASSWORD!)]) expect(result.error).not.toContain(secret);
