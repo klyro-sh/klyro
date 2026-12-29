@@ -81,12 +81,13 @@ describe("the rows of /more", () => {
     expect([...document.querySelectorAll("[aria-current]")].map((a) => [a.textContent, a.getAttribute("aria-current")])).toEqual([["More", "page"]]);
   });
 
-  it("lists the four places with their addresses and what was read", async () => {
+  it("lists the five places with their addresses and what was read", async () => {
     routes["GET /api/health"] = health("fail", "warn", "fail", "ok");
     await show();
     expect(rows()).toEqual([
       ["Shipped", "/shipped", "7 in the last 7 days"],
       ["Memory", "/memory", "Facts sessions saved, and your rulings"],
+      ["Environments", "/environments", "Secrets workers may use, and where"],
       ["System", "/system?tab=health", "2 to fix"],
       ["Settings", "/settings", "Workers, roles, tracks and access"],
     ]);
@@ -154,10 +155,10 @@ describe("the rows of /more", () => {
     expect([loads("/api/health"), loads("/api/shipped")]).toEqual([0, 0]);
   });
 
-  it("has the rows over Tailscale with remote.full on", async () => {
+  it("has the rows but Environments over Tailscale with remote.full on", async () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: true, remote: true, full: true };
     await show(true);
-    expect(rows()).toHaveLength(4);
+    expect(rows().map((row) => row[0])).toEqual(["Shipped", "Memory", "System", "Settings"]);
   });
 });
 

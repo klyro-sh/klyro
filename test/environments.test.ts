@@ -1,7 +1,7 @@
 /** Environments: named sets of secrets, bound to a track or a repo, each entry and binding signed by the owner (klyro-sh/klyro#324). */
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { buildProgram, type ProgramDeps } from "../src/cli.js";
 import {
   checkSignedApproval,
@@ -23,13 +23,14 @@ import {
   rulingKeys,
   SignatureError,
 } from "../src/decisions/passkey.js";
-import { commandProblem, DEFAULT_HEADER, DEFAULT_PREFIX, entryProblem, normalHosts, PLACE_KINDS, placeProblem } from "../src/environments/model.js";
-import { EnvironmentStore } from "../src/environments/store.js";
+import { type BindingTarget, commandProblem, entryProblem, normalHosts, PLACE_KINDS, placeProblem } from "../src/environments/model.js";
+import { type EnvironmentCommand, type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
 import { ENV_OWNER_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { buildSecurityPolicy, ownMcpAddresses, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
+import { type BindingRow, type CommandFields, DEFAULT_HEADER, DEFAULT_PREFIX, type SecretFields } from "../src/web/shared-environments.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -885,7 +886,7 @@ describe("klyro env", () => {
   it("refuses to bind an environment, and what is no track, repo or name", async () => {
     const w = await bound();
     const before = await w.text();
-    const needs = "Binding an environment gives workers access to its secrets, so it needs your passkey. A page for it comes with klyro-sh/klyro#950.";
+    const needs = "Binding an environment gives workers access to its secrets, so it needs your passkey: do it under Environments on the localhost page.";
     for (const argv of [["bind"], ["bind", "acme/app#1"], ["bind", "acme/app#1", "prod"]]) expect((await w.klyro(argv)).error).toBe(needs);
     for (const argv of [["bind", "--none"], ["bind", "acme/app", "--none"], ["bind", "acme/app#1", "prod", "--none"]]) expect((await w.klyro(argv)).error).toContain("use `klyro env bind <track> --none`");
     for (const argv of [["list", "x"], ["show", "prod", "x"], ["create", "one", "two"], ["rm", "prod", "openai", "other"], ["unbind", "acme/app#1", "acme/app"]]) {
@@ -931,5 +932,14 @@ describe("klyro env", () => {
     await writeFile(w.paths.configFile, "{ }\n");
     await w.klyro(["create", "prod"]);
     expect(await readFile(w.paths.configFile, "utf8")).toBe("{ }\n");
+  });
+});
+
+describe("the types the web app shares", () => {
+  // The type check is what fails here: the web app cannot import the model's own types.
+  it("say of an entry, a broker command and a binding what the model says", () => {
+    expectTypeOf<SecretFields>().toEqualTypeOf<EnvironmentSecret>();
+    expectTypeOf<CommandFields>().toEqualTypeOf<EnvironmentCommand>();
+    expectTypeOf<Pick<BindingRow, "kind" | "target">>().toEqualTypeOf<BindingTarget>();
   });
 });

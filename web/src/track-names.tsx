@@ -7,6 +7,8 @@ type TrackName = TrackNamesView["names"][number];
 
 /** The registered tracks' short names. A ref is matched ignoring case; one with no name here shows as the ref. */
 export interface TrackNames {
+  /** The ref of every registered track, as the server gives them; empty before the first answer. */
+  readonly refs: readonly string[];
   /** What the server says of the track; undefined before the first answer, after a failed first read and for a ref it does not hold. */
   readonly get: (ref: string) => TrackName | undefined;
   /** The track's short name, else the ref. */
@@ -22,6 +24,7 @@ function trackNames(view: TrackNamesView | undefined): TrackNames {
   const get = (ref: string) => known.get(ref.toLowerCase());
   const nameOf = (ref: string) => get(ref)?.name ?? ref;
   return {
+    refs: list.map((n) => n.ref),
     get,
     nameOf,
     withRef: (ref) => {
