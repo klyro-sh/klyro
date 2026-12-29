@@ -479,7 +479,7 @@ describe("klyro check scan", () => {
 
   it("prints a finding's text with its control characters escaped", async () => {
     const paths = await tempPaths();
-    const finding = { package: "minimist", version: "1.2.0", runnableFixCommand: "npm install \u001b[2Jx", vulnerabilities: [{ id: "GHSA-1", aliases: [], summary: "a\u001b[31mb", severity: "low" }] };
+    const finding = { package: "minimist", version: "1.2.0", runnableFixCommand: "npm install \u001bx", vulnerabilities: [{ id: "GHSA-1", aliases: [], summary: "a\u001b[31mb", severity: "low" }] };
     const git = scanRunner(["package-lock.json"], {
       gitleaks: (args) => (args[0] === "version" ? {} : { stdout: "[]" }),
       "cve-lite": (args) => ({ stdout: args[0] === "--version" ? "1.51.0" : JSON.stringify({ packageCount: 1, diagnostics: [], findings: [finding] }) }),
@@ -497,7 +497,7 @@ describe("klyro check scan", () => {
     const program = buildProgram({ env: {}, paths, run, out, fail: () => undefined, interactive: async () => 0, clock: new FakeClock() });
     program.exitOverride();
     await program.parseAsync(["node", "klyro", "check", "scan", "--dir", await worktreeFiles(paths.stateDir)]);
-    expect(output).toContain("LOW package-lock.json cve-lite GHSA-1: minimist@1.2.0: GHSA-1 (a\\u001b[31mb); fix: npm install \\u001b[2Jx");
+    expect(output).toContain("LOW package-lock.json cve-lite GHSA-1: minimist@1.2.0: GHSA-1 (a\\u001b[31mb); fix: npm install \\u001bx");
     expect(output).not.toContain("\u001b");
   });
 });
