@@ -1,4 +1,4 @@
-import { readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
@@ -219,6 +219,20 @@ describe("a record that cannot be written", () => {
     expect(w.lines).toHaveLength(2);
   });
 
+  it.skipIf(process.getuid?.() === 0)("stays as it is while it cannot be opened, and gets the misuse once it can", async () => {
+    const w = await setup();
+    const text = recordOf([entryOf("b")]);
+    await writeFile(w.file, text);
+    await chmod(w.file, 0o000);
+    await w.record();
+    await w.advance(25_000);
+    expect(w.lines).toEqual(["misused placeholders cannot be written to misuse.json, and are kept in memory until they can: EACCES"]);
+    await chmod(w.file, 0o600);
+    expect(await readFile(w.file, "utf8")).toBe(text);
+    await w.advance(10_000);
+    expect((await w.read()).map(({ session }) => session)).toEqual(["b", "a"]);
+  });
+
   it("is tried at most twice for 500 misuses in 10 seconds, also when they are new", async () => {
     const w = await setup();
     await writeFile(w.file, "{");
@@ -308,17 +322,22 @@ describe("klyro egress serve", () => {
     expect(await w.counts()).toEqual([[TRACK, "openai", "header", 1]]);
   });
 
-  it("prints a broken record once over many scans", async () => {
+  it("prints a broken record once over many scans, and writes to it once it is good, though the session's file is gone", async () => {
     const w = await serving();
     await writeFile(w.file, "MARKER");
     w.report(misuse());
     await w.settle();
+    await rm(egressFile(w.stateDir, "a"));
     for (let i = 0; i < 30; i++) {
       await w.server.scan();
       await w.timers.advance(1_000, w.settle);
     }
     expect(w.lines.filter((line) => line.includes("misuse.json"))).toHaveLength(1);
     expect(w.lines.join("")).not.toContain("MARKER");
+    expect(w.ports.ports()).toEqual([]);
+    await unlink(w.file);
+    await w.timers.advance(10_000, w.settle);
+    expect(await w.counts()).toEqual([[TRACK, "openai", "header", 1]]);
   });
 
   it("writes what it counted before the end although a close hangs", async () => {
