@@ -1,9 +1,10 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { Runner, RunResult } from "../../exec.js";
 import { resolvePaths } from "../../paths.js";
+import { withRunFolder } from "../../run-folder.js";
 import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import { isProtectedPath } from "../../sessions/protected-paths.js";
 import { CLONE_PROTECTED } from "../../sessions/sandbox.js";
@@ -69,8 +70,7 @@ export async function sessionSandboxReadiness(command: string, platform: NodeJS.
     if (parent === undefined) return { ok: false, detail: NO_PLACE_TO_CHECK };
     const listener = await listen();
     try {
-      const root = await mkdtemp(join(parent, "klyro-codex-session-"));
-      try {
+      return await withRunFolder(parent, "codex-session", async (root) => {
         const held = await sessionIsHeld(command, platform, start, path, root, listener);
         if (!held) return { ok: false, detail: SESSIONS_NOT_HELD };
         if (platform !== "darwin") return { ok: true, detail: SESSIONS_HELD };
@@ -81,10 +81,7 @@ export async function sessionSandboxReadiness(command: string, platform: NodeJS.
           settings: renderCodexSessionSettings(checkPolicy(disposable, [])),
         });
         return keychain.ok ? { ok: true, detail: `${SESSIONS_HELD}. ${keychain.detail}` } : keychain;
-      } finally {
-        // The answer is known by now, so tidying up never changes it.
-        await rm(root, { recursive: true, force: true }).catch(() => undefined);
-      }
+      });
     } finally {
       await listener.close().catch(() => undefined);
     }

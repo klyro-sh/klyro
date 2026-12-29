@@ -4,14 +4,13 @@
  * get with it. Written from Codex's source at 0.180.0; no real Codex and no
  * real server has run it.
  */
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir } from "node:fs/promises";
 import { z } from "zod";
 import { type Clock, systemClock } from "../../clock.js";
 import type { RunResult } from "../../exec.js";
-import { PRIVATE_DIR_MODE } from "../../fsutil.js";
 import { resolvePaths } from "../../paths.js";
 import { isLocalAddress, LOCAL_MODEL } from "../../patterns.js";
+import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { modelListProblem, READINESS_TIMEOUT_MS } from "../local-server.js";
 import type { ProbeRun, RuntimeProbe } from "../types.js";
 import { codexVersion, MIN_CODEX_LOCAL_MODEL_VERSION } from "./cli.js";
@@ -41,9 +40,9 @@ export interface LocalModelDeps {
   readonly stateDir?: string | undefined;
 }
 
-/** What a run takes beside that: how to make a new folder whose name starts with `prefix`, for the owner alone. `mkdtemp` when left out; only a test sets it. */
+/** What a run takes beside that: what makes and removes its home folder. `withRunFolder` when left out; only a test sets it, to put a file into the new home. */
 interface RunDeps extends LocalModelDeps {
-  readonly makeHome?: (prefix: string) => Promise<string>;
+  readonly runFolder?: typeof withRunFolder;
 }
 
 /** Klyro's own provider id: `ollama` and `lmstudio` belong to Codex. */
@@ -91,13 +90,13 @@ export interface LocalModelRun {
  * Starts Codex once the server lists the model, with a new, empty Codex home
  * that is gone afterwards: Codex loads `.env` from its home over the variables
  * it was started with, so the owner's could bring a proxy or a key back. It is
- * in Klyro's state folder, its own place for such files.
+ * in `<state>/run`, Klyro's own place for such folders.
  * An error holds only Klyro's own words, since Codex's stderr can hold the
  * server's text.
  */
 export async function runOnLocalModel(
   local: LocalModelSettings,
-  { clock = systemClock, request = fetch, stateDir: given, makeHome = mkdtemp }: RunDeps,
+  { clock = systemClock, request = fetch, stateDir = resolvePaths().stateDir, runFolder = withRunFolder }: RunDeps,
   { command, model, env, timeoutMs, signal }: LocalModelRun,
   start: (env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<RunResult>,
 ): Promise<RunResult | { readonly error: string }> {
@@ -111,19 +110,19 @@ export async function runOnLocalModel(
   const problem = await modelListProblem(local, request, signal === undefined ? limit : AbortSignal.any([limit, signal]));
   if (signal?.aborted) return stopped;
   if (problem !== undefined) return notStarted(problem);
-  const stateDir = given ?? resolvePaths().stateDir;
-  await mkdir(stateDir, { recursive: true, mode: PRIVATE_DIR_MODE });
-  const home = await makeHome(join(stateDir, "klyro-codex-local-"));
-  try {
+  const runIn = async (home: string) => {
     if (signal?.aborted) return stopped;
     const remaining = deadline - clock.now();
     if (remaining <= 0) return notStarted(`the time limit of ${timeoutMs / 1000} s passed while Klyro read the model list at ${local.baseUrl}`);
     if ((await readdir(home)).length > 0) return notStarted("something else put a file into its new, empty home folder");
     const result = await start(localModelEnvironment(env, home), remaining);
     return result.code === 0 ? result : { error: `${command} exited ${result.code} while it used the model server at ${local.baseUrl}` };
-  } finally {
-    // A Codex that was just stopped may still write there.
-    await rm(home, { force: true, recursive: true, maxRetries: 3 });
+  };
+  try {
+    return await runFolder(stateDir, "codex-local", runIn);
+  } catch (error) {
+    if (error instanceof RunFolderError) return notStarted(error.message);
+    throw error;
   }
 }
 
