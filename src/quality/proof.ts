@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { lstat, readdir, readFile, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, matchesGlob, posix, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { isEntryFile } from "../changelog.js";
 import { type After, type Clock, realAfter, systemClock } from "../clock.js";
@@ -15,7 +15,10 @@ import { type HighLoad, highLoad, type LoadWait, type ProveQueue, takeTurn, type
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
  * test command at the PR's head, where it must pass, then with the PR's
  * non-test files other than changelog entries put back to the merge base and
- * its test files kept, where it must fail. Plain code, no model. It runs in
+ * its test files kept, where it must fail. With `changedTests` in the settings
+ * the PR's own test files run first, at the head and then without the change,
+ * and the whole command runs without the change only when they do not fail
+ * there. Plain code, no model. It runs in
  * the worker's own worktree, inside its sandbox, and puts every file back
  * however it ends: a journal in the worktree's git folder lets the next run
  * undo a run that was killed. Before its runs it waits for its turn on the
@@ -43,6 +46,8 @@ const settingsSchema = z.strictObject({
   command: z.array(z.string().min(1, "must not be empty")).min(1).max(20),
   tests: z.array(z.string().min(1, "must not be empty")).min(1).max(50).optional(),
   timeoutMinutes: z.number().int().min(1).max(60).optional(),
+  /** Runs only the test files whose paths `klyro prove` adds as its last arguments. It must pass when it finds no test in them. */
+  changedTests: z.array(z.string().min(1, "must not be empty")).min(1).max(20).optional(),
 });
 
 export type ProofSettings = z.infer<typeof settingsSchema>;
@@ -113,6 +118,35 @@ export function skipReason(c: Classification): string | undefined {
   if (!c.tests.some((f) => f.status !== "D")) return "the PR adds or changes no test file";
   if (c.reverted.length === 0) return "the PR changes only test files, so there is nothing to revert";
   return undefined;
+}
+
+/** With more changed test files than this, there is no run of them by themselves. */
+const MAX_CHANGED_TESTS = 100;
+/** Files that decide which dependencies are installed. */
+const DEPENDENCY_FILES = new Set(["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"]);
+
+export interface ChangedTestsRun {
+  /** The setting `changedTests`: what every text names. */
+  readonly command: readonly string[];
+  /** The test files that exist at the head, in git's order. */
+  readonly files: readonly string[];
+  /** The program and its arguments: the setting, then the files. */
+  readonly argv: readonly string[];
+}
+
+/**
+ * The run of the PR's own test files, or undefined when there is none. A path that starts with `-` could be read as
+ * an option. With a manifest or lockfile among the files to revert, the old code would run on the head's
+ * dependencies, since this command installs nothing, and could fail for that alone.
+ */
+export function changedTestsRun(settings: ProofSettings, classes: Classification): ChangedTestsRun | undefined {
+  const command = settings.changedTests;
+  if (command === undefined) return undefined;
+  const files = classes.tests.filter((f) => f.status !== "D").map((f) => f.path);
+  if (files.length === 0 || files.length > MAX_CHANGED_TESTS) return undefined;
+  if (files.some((path) => path.startsWith("-"))) return undefined;
+  if (classes.reverted.some((f) => DEPENDENCY_FILES.has(posix.basename(f.path)))) return undefined;
+  return { command, files, argv: [...command, ...files] };
 }
 
 // ------------------------------------------------------------------ runner
@@ -281,6 +315,18 @@ export interface RunRecord {
   readonly seconds: number;
 }
 
+/** The runs of a proof, in the order they happen. */
+export interface ProofRuns {
+  /** The whole test command at the head. */
+  head?: RunRecord;
+  /** The changed test files by themselves, at the head. */
+  filesAtHead?: RunRecord;
+  /** The changed test files by themselves, without the change. */
+  filesReverted?: RunRecord;
+  /** The whole test command without the change. */
+  reverted?: RunRecord;
+}
+
 export interface ProofResult {
   readonly version: 1;
   readonly head: string;
@@ -291,7 +337,9 @@ export interface ProofResult {
   readonly reverted: readonly string[];
   readonly outcome: Outcome;
   readonly reason?: string;
-  readonly runs: { head?: RunRecord; reverted?: RunRecord };
+  /** The setting `changedTests`, on a result with runs, when the settings have it. */
+  readonly changedTests?: readonly string[];
+  readonly runs: Readonly<ProofRuns>;
 }
 
 // ------------------------------------------------------- shared decisions
@@ -335,15 +383,27 @@ export type RunOutcome = Extract<Outcome, "head-failed" | "proved" | "not-proved
 
 /**
  * The outcome the runs give, or undefined when no run of `prove` ends with
- * them: no head run, or a reverted run after a head run that failed.
+ * them, such as no head run, or a reverted run after a head run that failed.
+ * SPEC "Quality gate" has the table.
  */
-export function outcomeOfRuns(runs: { readonly head?: RunRecord; readonly reverted?: RunRecord }): RunOutcome | undefined {
-  const { head, reverted } = runs;
+export function outcomeOfRuns(runs: Readonly<ProofRuns>): RunOutcome | undefined {
+  const { head, filesAtHead, filesReverted, reverted } = runs;
+  const failed = (run: RunRecord) => run.code !== 0 || run.timedOut;
   if (head === undefined) return undefined;
-  if (head.timedOut || head.code !== 0) return reverted === undefined ? "head-failed" : undefined;
-  // A head run that passed ends without a reverted run only when it changed tracked files.
-  if (reverted === undefined) return "head-failed";
-  return reverted.code !== 0 || reverted.timedOut ? "proved" : "not-proved";
+  if (failed(head)) return filesAtHead === undefined && filesReverted === undefined && reverted === undefined ? "head-failed" : undefined;
+  // A proof whose changed tests time out at the head ends with no result.
+  if (filesAtHead?.timedOut === true) return undefined;
+  const filesPassed = filesAtHead !== undefined && !failed(filesAtHead);
+  if (filesReverted !== undefined) {
+    if (!filesPassed) return undefined;
+    if (failed(filesReverted)) return reverted === undefined ? "proved" : undefined;
+    if (reverted === undefined) return undefined;
+  } else {
+    // Runs that end at the head after it passed: a tracked file changed.
+    if (reverted === undefined) return "head-failed";
+    if (filesPassed) return undefined;
+  }
+  return failed(reverted) ? "proved" : "not-proved";
 }
 
 const runRecordSchema = z.strictObject({ code: z.number().int(), timedOut: z.boolean(), seconds: z.number().int().min(0) });
@@ -357,7 +417,8 @@ const proofResultSchema = z.strictObject({
   reverted: z.array(z.string()).max(100_000),
   outcome: z.enum(["skipped", "invalid", "head-failed", "proved", "not-proved"]),
   reason: z.string().max(2000).optional(),
-  runs: z.strictObject({ head: runRecordSchema.optional(), reverted: runRecordSchema.optional() }),
+  changedTests: z.array(z.string()).max(20).optional(),
+  runs: z.strictObject({ head: runRecordSchema.optional(), filesAtHead: runRecordSchema.optional(), filesReverted: runRecordSchema.optional(), reverted: runRecordSchema.optional() }),
 });
 
 /** Parses a result file `klyro prove` wrote, listing every problem at once. */
@@ -370,17 +431,26 @@ export function parseProofResult(text: string): { result: ProofResult } | { prob
   }
   const parsed = proofResultSchema.safeParse(raw);
   if (!parsed.success) return { problems: [schemaProblems(parsed.error)] };
-  const { reason, runs, ...rest } = parsed.data;
+  const { reason, changedTests, runs, ...rest } = parsed.data;
   return {
     result: {
       ...rest,
       ...(reason !== undefined ? { reason } : {}),
-      runs: { ...(runs.head !== undefined ? { head: runs.head } : {}), ...(runs.reverted !== undefined ? { reverted: runs.reverted } : {}) },
+      ...(changedTests !== undefined ? { changedTests } : {}),
+      runs: {
+        ...(runs.head !== undefined ? { head: runs.head } : {}),
+        ...(runs.filesAtHead !== undefined ? { filesAtHead: runs.filesAtHead } : {}),
+        ...(runs.filesReverted !== undefined ? { filesReverted: runs.filesReverted } : {}),
+        ...(runs.reverted !== undefined ? { reverted: runs.reverted } : {}),
+      },
     },
   };
 }
 
 const AGAIN = "; run klyro prove again on this head and report its file";
+
+const sameWords = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
+  a === undefined || b === undefined ? a === b : a.length === b.length && a.every((word, i) => word === b[i]);
 
 /** Every path in one list and not the other. */
 function pathsThatDiffer(a: readonly string[], b: readonly string[]): string[] {
@@ -405,9 +475,11 @@ export function proofRefusal(result: ProofResult, plan: ProofPlan): string | und
   if (result.outcome === "skipped" || result.outcome === "invalid") {
     return `git finds test and non-test changes and valid ${PROOF_SETTINGS} settings at the merge base, so the proof is not ${result.outcome}${AGAIN}`;
   }
-  const command = plan.settings.command;
-  if (result.command.length !== command.length || result.command.some((word, i) => word !== command[i])) {
+  if (!sameWords(result.command, plan.settings.command)) {
     return `the result's command is not the test command in ${PROOF_SETTINGS} at the merge base${AGAIN}`;
+  }
+  if (!sameWords(result.changedTests, plan.settings.changedTests)) {
+    return `the result's changedTests is not the one in ${PROOF_SETTINGS} at the merge base${AGAIN}`;
   }
   const differ = [
     ...pathsThatDiffer(result.tests, plan.classes.tests.map((f) => f.path)),
@@ -417,6 +489,9 @@ export function proofRefusal(result: ProofResult, plan: ProofPlan): string | und
     const named = safeText(differ.slice(0, 5).join(", ")) + (differ.length > 5 ? ` and ${differ.length - 5} more` : "");
     return `the result's test and reverted files differ from git's (${named})${AGAIN}`;
   }
+  const files = changedTestsRun(plan.settings, plan.classes);
+  if (files === undefined && result.runs.filesAtHead !== undefined) return `the result has a run of the changed tests by themselves, which git's files and the settings do not allow${AGAIN}`;
+  if (files !== undefined && result.runs.reverted !== undefined && result.runs.filesAtHead === undefined) return `the result has no run of the changed tests by themselves, which must come before every test runs without the change${AGAIN}`;
   if (outcomeOfRuns(result.runs) !== result.outcome) return `the outcome ${result.outcome} does not follow from its runs${AGAIN}`;
   return undefined;
 }
@@ -439,18 +514,21 @@ export function settleProof(result: ProofResult, plan: ProofPlan): ProofSettleme
   if (plan.kind === "skipped") return done("success", `Skipped: ${plan.reason}`);
   if (plan.kind === "invalid") return done("failure", `Invalid: ${PROOF_SETTINGS} at the merge base is invalid`);
   const cmd = commandText(plan.settings.command);
-  const { head, reverted } = result.runs;
+  const filesCmd = commandText(plan.settings.changedTests ?? []);
+  const { head, filesAtHead, filesReverted, reverted } = result.runs;
   switch (result.outcome) {
     case "proved": {
       const n = plan.classes.reverted.length;
-      return done("success", `Proved: \`${cmd}\` fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${reverted?.timedOut === true ? " (timed out without the change)" : ""}`);
+      // Every test runs without the change only when the changed ones gave no answer.
+      const [by, run] = reverted === undefined ? [filesCmd, filesReverted] : [cmd, reverted];
+      return done("success", `Proved: \`${by}\` fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${run?.timedOut === true ? " (timed out without the change)" : ""}`);
     }
     case "not-proved":
       return done("failure", `Not proved: \`${cmd}\` passes without the change, so no test depends on it`);
     default:
       if (head?.timedOut === true) return done("failure", `Head failed: \`${cmd}\` timed out at the head`);
       if (head !== undefined && head.code !== 0) return done("failure", `Head failed: \`${cmd}\` fails at the head`);
-      return done("failure", `Head failed: \`${cmd}\` changes tracked files at the head`);
+      return done("failure", `Head failed: \`${filesAtHead === undefined ? cmd : filesCmd}\` changes tracked files at the head`);
   }
 }
 
@@ -470,10 +548,16 @@ export function renderProofBlock(result: ProofResult, plan: ProofPlan, head: str
   const command = plan.kind === "run" ? plan.settings.command : plan.kind === "skipped" ? plan.command : [];
   if (command.length > 0) lines.push(`- Test command: \`${commandText(command)}\``);
   if (plan.kind === "run") {
+    const files = changedTestsRun(plan.settings, plan.classes);
+    if (files !== undefined && result.runs.filesAtHead !== undefined) {
+      lines.push(`- Changed tests first: \`${commandText(files.command)}\` with ${files.files.length} file${files.files.length === 1 ? "" : "s"}`);
+    }
     lines.push(`- Tests kept at the head: ${pathList(plan.classes.tests.map((f) => f.path))}`);
     lines.push(`- Files reverted to ${result.mergeBase.slice(0, 7)}: ${pathList(plan.classes.reverted.map((f) => f.path))}`);
     const runs = [
       ...(result.runs.head !== undefined ? [`head ${runText(result.runs.head)}`] : []),
+      ...(result.runs.filesAtHead !== undefined ? [`changed tests at the head ${runText(result.runs.filesAtHead)}`] : []),
+      ...(result.runs.filesReverted !== undefined ? [`changed tests without the change ${runText(result.runs.filesReverted)}`] : []),
       ...(result.runs.reverted !== undefined ? [`without the change ${runText(result.runs.reverted)}`] : []),
     ];
     if (runs.length > 0) lines.push(`- Runs: ${runs.join("; ")}`);
@@ -616,9 +700,10 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   }
   const { settings, classes } = plan;
   const command = settings.command;
-  const record = { ...partial, command, tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
+  const files = changedTestsRun(settings, classes);
+  const record = { ...partial, command, ...(settings.changedTests !== undefined ? { changedTests: settings.changedTests } : {}), tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
   /** The outcome the runs so far give: `prove` never ends with runs `outcomeOfRuns` refuses. */
-  const outcomeOf = (runs: { head?: RunRecord; reverted?: RunRecord }): RunOutcome => {
+  const outcomeOf = (runs: Readonly<ProofRuns>): RunOutcome => {
     const outcome = outcomeOfRuns(runs);
     if (outcome === undefined) throw new Error("klyro prove ended with runs that give no outcome; this is a bug in Klyro");
     return outcome;
@@ -649,10 +734,10 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       say(`Interrupted by ${signal} while waiting; nothing was reverted.`);
       return { code: EXIT_ON[signal] ?? 1 };
     };
-    /** Runs the test command. `busy` is there when it timed out on a busy machine: the load at its end, or the one the wait before it gave up at. */
-    const runOnce = async (waited: LoadWait): Promise<{ run: GroupRun; rec: RunRecord; busy?: HighLoad }> => {
+    /** Runs one command. `busy` is there when it timed out on a busy machine: the load at its end, or the one the wait before it gave up at. */
+    const runOnce = async (argv: readonly string[], waited: LoadWait): Promise<{ run: GroupRun; rec: RunRecord; busy?: HighLoad }> => {
       const started = clock.now();
-      const handle = runGroup({ spawn: deps.spawn ?? nodeSpawn, after: deps.after ?? realAfter, kill, command, cwd: top, env: { ...deps.env, [TURN_ENV]: TURN_HELD }, timeoutMs });
+      const handle = runGroup({ spawn: deps.spawn ?? nodeSpawn, after: deps.after ?? realAfter, kill, command: argv, cwd: top, env: { ...deps.env, [TURN_ENV]: TURN_HELD }, timeoutMs });
       active = handle;
       if (handle.pgid !== undefined) await writeJournal(journalFile, { ...state, pgid: handle.pgid });
       if (interrupted !== undefined) handle.stop();
@@ -675,11 +760,14 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       return { code: EXIT_ON[signal] ?? 1 };
     };
 
-    /** Ends a proof whose run timed out on a busy machine: no result, and none an earlier proof left. The worktree is the head's by now. */
-    const couldNotProve = async (where: string, high: HighLoad, output: string): Promise<ProveEnd> => {
+    /** Why a run that timed out on a busy machine says nothing. */
+    const whileBusy = (ran: readonly string[], where: string, high: HighLoad) =>
+      `${shown(ran)} timed out ${where} while the machine was busy (load average ${high.load.toFixed(2)} on ${high.cores} cores). This says nothing about the change; run klyro prove again later.`;
+    /** Ends a proof whose run timed out and says nothing: no result, and none an earlier proof left. The worktree is the head's by now. */
+    const couldNotProve = async (why: string, output: string): Promise<ProveEnd> => {
       await unlink(journalFile).catch(() => undefined);
       const kept = await rm(outFile, { force: true }).then(() => undefined, (error: unknown) => (error as Error).message);
-      say(`Could not prove now: ${shown(command)} timed out ${where} while the machine was busy (load average ${high.load.toFixed(2)} on ${high.cores} cores). This says nothing about the change; run klyro prove again later.`);
+      say(`Could not prove now: ${why}`);
       if (kept !== undefined) say(`What is at --out ${safeText(outFile)} is not from this proof and could not be removed (${safeText(kept)}); do not report it.`);
       printTail(say, output);
       return { code: COULD_NOT_PROVE };
@@ -700,7 +788,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     }
 
     // The head run.
-    let first = await runOnce(waited);
+    let first = await runOnce(command, waited);
     if (interrupted !== undefined) return await finishInterrupted(interrupted);
     if (first.busy !== undefined && queue !== undefined) {
       const { busy } = first;
@@ -713,12 +801,12 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
         await unlink(journalFile).catch(() => undefined);
         throw new Error(`${moved} since the head run that timed out, so it was not run again; check the worktree with \`git status\`, then run klyro prove again`);
       }
-      first = await runOnce(waited);
+      first = await runOnce(command, waited);
       if (interrupted !== undefined) return await finishInterrupted(interrupted);
       // Only the wait counts here: a change that hangs may load the machine itself, and must not hide behind that.
-      if (first.run.timedOut && waited.ended !== "calm") return await couldNotProve("at the head", first.busy ?? waited.high ?? busy, first.run.output);
+      if (first.run.timedOut && waited.ended !== "calm") return await couldNotProve(whileBusy(command, "at the head", first.busy ?? waited.high ?? busy), first.run.output);
     }
-    const runs: { head?: RunRecord; reverted?: RunRecord } = { head: first.rec };
+    const runs: ProofRuns = { head: first.rec };
     const headFailed = async (reason: string, output: string | undefined): Promise<ProveEnd> => {
       await unlink(journalFile).catch(() => undefined);
       const end = await write({ ...record, outcome: outcomeOf(runs), reason, runs }, 1, `Head failed: ${reason}`);
@@ -732,14 +820,33 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       waited = await waitForLoad(queue, io);
       if (interrupted !== undefined) return await finishWait(interrupted);
     }
-    const changed = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
-    if (changed.code !== 0) {
-      await unlink(journalFile).catch(() => undefined);
-      throw new Error(`git status failed after the head run, so nothing was reverted: ${safeText(changed.stderr.trim())}`);
-    }
-    if (changed.stdout !== "") return await headFailed(`\`${shown(command)}\` changes tracked files (${list(statusPaths(changed.stdout))})`, undefined);
+    /** Ends the proof when a run at the head changed a tracked file; undefined when none did. */
+    const headChanged = async (ran: readonly string[], after: string): Promise<ProveEnd | undefined> => {
+      const changed = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
+      if (changed.code !== 0) {
+        await unlink(journalFile).catch(() => undefined);
+        throw new Error(`git status failed after ${after}, so nothing was reverted: ${safeText(changed.stderr.trim())}`);
+      }
+      return changed.stdout === "" ? undefined : headFailed(`\`${shown(ran)}\` changes tracked files (${list(statusPaths(changed.stdout))})`, undefined);
+    };
+    const changedByHead = await headChanged(command, "the head run");
+    if (changedByHead !== undefined) return changedByHead;
 
-    // The head run may have made ignored files where the revert writes: check again, as nothing is changed yet.
+    // The changed tests by themselves: a command that is not installed or wrong fails here, so its failure without the change is no proof.
+    if (files !== undefined) {
+      const own = await runOnce(files.argv, waited);
+      if (interrupted !== undefined) return await finishInterrupted(interrupted);
+      if (own.run.timedOut) {
+        const calm = `${shown(files.command)} timed out at the head after ${timeoutMs / 60_000} min, though every test passed there. Nothing was reverted; see whether a changed test hangs when it runs without the others.`;
+        return await couldNotProve(own.busy !== undefined ? whileBusy(files.command, "at the head", own.busy) : calm, own.run.output);
+      }
+      runs.filesAtHead = own.rec;
+      const changedByFiles = await headChanged(files.command, "the changed tests ran at the head");
+      if (changedByFiles !== undefined) return changedByFiles;
+      if (own.run.code !== 0) say("The changed tests do not pass by themselves at the head; running every test without the change.");
+    }
+
+    // The runs at the head may have made ignored files where the revert writes: check again, as nothing is changed yet.
     const leftByHead = await precheck(top, classes.reverted, headFiles, headDirs);
     if (leftByHead !== undefined) {
       await unlink(journalFile).catch(() => undefined);
@@ -759,10 +866,21 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     }
     if (interrupted !== undefined) return await finishInterrupted(interrupted);
 
-    // The reverted run.
-    const second = await runOnce(waited);
-    if (interrupted !== undefined) return await finishInterrupted(interrupted);
-    runs.reverted = second.rec;
+    // The runs without the change: the changed tests, then every test unless those gave the answer.
+    let ran: readonly string[] = command;
+    let second: Awaited<ReturnType<typeof runOnce>> | undefined;
+    if (files !== undefined && runs.filesAtHead?.code === 0) {
+      ran = files.command;
+      second = await runOnce(files.argv, waited);
+      if (interrupted !== undefined) return await finishInterrupted(interrupted);
+      runs.filesReverted = second.rec;
+    }
+    if (second === undefined || (second.run.code === 0 && !second.run.timedOut)) {
+      ran = command;
+      second = await runOnce(command, waited);
+      if (interrupted !== undefined) return await finishInterrupted(interrupted);
+      runs.reverted = second.rec;
+    }
 
     const restored = await restoreFiles(git, top, head, record.reverted);
     if (restored.problem !== undefined) {
@@ -782,11 +900,11 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     if (made.length > 0) say(`The test command left untracked files, kept in place: ${list(made)}.`);
 
     // Never run again: the stopped run can have left files half written.
-    if (second.busy !== undefined) return await couldNotProve("without the change", second.busy, second.run.output);
+    if (second.busy !== undefined) return await couldNotProve(whileBusy(ran, "without the change", second.busy), second.run.output);
     const outcome = outcomeOf(runs);
     if (outcome === "proved") {
       const n = record.reverted.length;
-      const reason = `\`${shown(command)}\` passes at the head and fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${second.run.timedOut ? " (timed out without the change)" : ""}`;
+      const reason = `\`${shown(ran)}\` passes at the head and fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${second.run.timedOut ? " (timed out without the change)" : ""}`;
       return await write({ ...record, outcome, reason, runs }, 0, `Proved: ${reason}`);
     }
     const reason = `\`${shown(command)}\` passes without the change: no test fails when the PR's non-test files are reverted`;

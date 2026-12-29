@@ -41,12 +41,15 @@ const fact: RecordedRoute = {
   },
 };
 
-/** The names alone, a track or a repo as the store names it: never a host, header, prefix or variable. */
+/** The names alone, a track or a repo as the store names it: never a host, header, prefix, variable, program or argument. */
 function environmentSubject(change: z.infer<typeof environmentSignBody>["content"] | z.infer<typeof environmentChangeBody>["change"]): string {
   switch (change.kind) {
     case "secret":
     case "remove-secret":
       return `${change.kind} ${change.environment} ${change.secret}`;
+    case "command":
+    case "remove-command":
+      return `${change.kind} ${change.environment} ${change.command}`;
     case "bind":
       return `bind ${change.target} ${targetOf(change.target, change.name).target} ${change.environment}`;
     case "unbind":
