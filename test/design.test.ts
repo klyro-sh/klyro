@@ -923,6 +923,12 @@ describe("the width tokens", () => {
     expect(declsFor(css, ".settings-body input")).toEqual({ "text-overflow": "ellipsis" });
   });
 
+  it("outline a row in Settings that a link led to, and never one for the focus in it", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
+    expect(declsFor(css, ".setting-row[data-found]").outline).toBe("var(--space-1) solid var(--accent)");
+    expect(css).not.toMatch(/\.setting-row[^{},]*:focus/);
+  });
+
   it("hold an open item in the Inbox to --read-width, but not on a phone", async () => {
     const css = await readFile(join(WEB_SRC, "views", "inbox.css"), "utf8");
     const wide = mediaBody(css, "min-width: 721px");

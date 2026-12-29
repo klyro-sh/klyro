@@ -10,6 +10,7 @@ import type { Item } from "./items";
 
 const HEALTH = "/system?tab=health";
 const ACCESS = "/settings?section=access";
+const UPDATES = "/system?tab=updates";
 
 export interface NeedDetailProps {
   readonly item: Item;
@@ -97,12 +98,13 @@ function Command({ command }: { command: string }) {
   );
 }
 
-/** Where to deal with the item. `full` is whether this listener serves the Health and Settings pages. */
+/** Where to deal with the item. `full` is whether this listener serves the System and Settings pages. */
 function ItemLink({ link, full }: { link: string | undefined; full: boolean }) {
   const target = needHref(link);
   if (target === undefined) return null;
   // Its button says already that this is done on Klyro's Mac.
   if (target.href === ACCESS) return full ? <LinkRow label="Open Access" to={ACCESS} /> : null;
+  if (target.href === UPDATES) return full ? <LinkRow label="Open Updates" to={UPDATES} /> : null;
   if (target.href !== HEALTH) return <LinkRow label="Open its page" to={target.href} />;
   return full ? <LinkRow label="Open Health" to={HEALTH} /> : <p className="muted">Health is on Klyro's Mac.</p>;
 }

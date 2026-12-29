@@ -134,11 +134,11 @@ const versionSchema = z.looseObject({ version: z.number() });
  *
  * The move to `published` is `publish`, once every step of publishing is on
  * record as done. The record is written by `beginPublishing`, `startStep`,
- * `finishStep`, `stepUnconfirmed` and `stepRefused`, for the run of
- * klyro-sh/klyro#1015; only tests call them so far. The store takes the
- * caller's word for what the tracker answered, and reads the steps themselves
- * from the approved revision, so none is skipped. It does not verify the
- * approval's signature: the caller asks `approvalStanding` before each step.
+ * `finishStep`, `stepUnconfirmed` and `stepRefused`, which only the run in
+ * `publish.ts` calls. The store takes the caller's word for what the tracker
+ * answered, and reads the steps themselves from the approved revision, so none
+ * is skipped. It does not verify the approval's signature: the caller asks
+ * `approvalStanding` before each step.
  *
  * Every write takes the lock file in `<state>/drafts/`: the live feed watches
  * that folder alone (`feedWatch` in `src/context.ts`), so a new write keeps to

@@ -280,6 +280,21 @@ klyro remote status
 
 `klyro remote off` turns it off and removes only the route Klyro added.
 
+### Keys for push notifications
+
+Klyro will send push notifications to the mobile app straight through Apple and Google, with keys of your own. Nothing is sent yet; you can already give Klyro the keys.
+
+- **Apple:** in your Apple Developer account, under Certificates, Identifiers & Profiles > Keys, make a key with the Apple Push Notifications service (APNs) turned on, and download its `.p8` file. Apple offers that download only once. The key's id is on the same page, and your team id is under Membership details. A key for one environment only is set with `--environment production` or `--environment sandbox`.
+- **Google:** in the Firebase console, under Project settings > Service accounts, generate a new private key. The download is a JSON file.
+
+```bash
+klyro push setup apple AuthKey.p8 --key-id ABCDE12345 --team-id TEAM123456 --environment both
+klyro push setup google service-account.json
+klyro push status
+```
+
+Klyro keeps the keys in its secret store, which needs SOPS and age, and never shows them again. The files still hold the keys in the clear: move them to a safe place, such as a password manager, or delete them. Setting a key again replaces it, and `klyro push remove apple` or `klyro push remove google` removes it.
+
 ## Safety
 
 Klyro assumes your machine and every session on it are yours. What it guards against is a session that follows instructions injected through content from your tracker or code host, such as a ticket, a review comment or a dependency's code.
@@ -384,6 +399,10 @@ What a check finds on `release`:
 | A tag differs from the remote's | The tag was changed on GitHub after your clone fetched it, or in your clone. | Compare it with the releases on GitHub, then follow the message. |
 | The installed version lists no key to trust | Your version is older than the list of signers. | Run `klyro update` in a terminal. It prints the fingerprints and asks: answer yes only if they match ones you got from the owner another way. |
 | The releases cannot be checked | A tool is missing or too old (git 2.34 and OpenSSH 8.2 or newer), or git cannot read the clone. | Follow the message. |
+
+### Be reminded to release
+
+If you sign Klyro's releases yourself, set `releaseReminder.repo` to the repository. The Inbox then says when a release is due: `releaseReminder.afterDays` days (14) after the last one, or as soon as a security fix has merged. It is off by default. [docs/releasing.md](docs/releasing.md#let-klyro-remind-you) has the details.
 
 ### Update by hand
 

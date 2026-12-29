@@ -4,6 +4,25 @@ For the owner. A release is a tag `vX.Y.Z` on `main`, signed with an SSH key tha
 
 An install moves only to these releases unless it set `updates.channel` to `branch`: a tag you push reaches it at its next check. So a fix on `main` reaches installs only with a release, and one that matters needs a release soon. An install on `branch` follows the branch its clone tracks, where a release tag changes nothing.
 
+## Let Klyro remind you
+
+Klyro can tell you when a release is due. It is off until you name the repository, on the machine whose Klyro runs from a clone of it:
+
+```bash
+klyro config set releaseReminder.repo klyro-sh/klyro
+klyro config set releaseReminder.afterDays 14     # the default
+```
+
+Both are also in Settings > Housekeeping. The hourly `daily` job then fetches the branch and the tags, and the Inbox shows one item while a release is due:
+
+- no release signed by a key that `.github/allowed_signers` lists now was found;
+- a merged changelog entry says `security: true` ([changes/README.md](../changes/README.md)) and is in no release;
+- `afterDays` days have passed since the last release, and something has merged.
+
+The item goes once the tag you pushed is found. "Not now" hides it for 7 days, or until another security fix merges. Klyro only reminds: it signs, creates and pushes no tag. When the check fails, for example because the clone tracks another repository, the item stays as it was, and System > Health names a step that keeps failing.
+
+To turn it off: `klyro config set releaseReminder.repo null`.
+
 ## Before the first tag: limit who may create one
 
 Do this once. The signature decides what is a release; this rule keeps anyone else with write access from starting the workflow or taking a version number.

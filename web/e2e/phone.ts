@@ -9,7 +9,7 @@
 
 import type { BrowserContext, Locator, Page, Request, Route } from "playwright-core";
 import type { ActionRequest } from "../../src/web/shared-actions.ts";
-import { LONG_REF, LONG_TITLE, NEW_DEVICE, OPEN_SESSION, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
+import { LONG_REF, LONG_TITLE, NEW_DEVICE, OPEN_SESSION, RELEASE_DUE, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
 import { dialogProblems, escapes, hiddenFieldText, lowTargets, navigationProblems, pageScroll, type Problem, smallFieldText } from "./page-checks.ts";
 import type { Theme } from "./screenshots.ts";
 import { chooseOption } from "./select.ts";
@@ -259,6 +259,11 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
     steps: [{ item: { name: "the item about a new device", row: `.inbox .k-row:has-text("${NEW_DEVICE}")`, shows: [".inbox-need"] } }, { tap: "It was me" }],
     title: "Confirm this device?",
     shows: 'p:text-is("Your passkey signs this.")',
+  },
+  "release-not-now": {
+    place: "/inbox",
+    steps: [{ item: { name: "the item that a release is due", row: `.inbox .k-row:has-text("${RELEASE_DUE}")`, shows: [".inbox-need"] } }, { tap: "Not now" }],
+    title: "Put off the release?",
   },
   "decision-withdraw": {
     place: "/inbox",

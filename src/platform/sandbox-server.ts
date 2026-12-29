@@ -24,7 +24,15 @@ export interface ServerTask {
 
 /** Its exit code when the server did not start, was not ready in time or ended first. */
 export const SERVER_FAILED = 126;
-const NOT_STARTED = 127;
+/** Its exit code when the program did not start. */
+export const PROGRAM_NOT_STARTED = 127;
+/** Why the run ended when the code is this program's own: `Klyro: `, one of these and a line break is the last of its standard error. */
+export const SERVER_RUN_FAILURES = {
+  serverNotStarted: "the server did not start",
+  serverNotReady: "the server was not ready in time",
+  serverEnded: "the server ended before the program",
+  programNotStarted: "the program did not start",
+} as const;
 /** Most of a line that is kept. A longer one cannot be the ready line. */
 const LINE_BYTES = 64 * 1024;
 const NEWLINE = 10;
@@ -92,19 +100,19 @@ function runBesideServer({ server, program, readyLine, readyMs }: ServerTask): P
       return child;
     };
 
-    const limit = setTimeout(() => decide({ code: SERVER_FAILED, why: "the server was not ready in time" }), readyMs);
+    const limit = setTimeout(() => decide({ code: SERVER_FAILED, why: SERVER_RUN_FAILURES.serverNotReady }), readyMs);
     let ready = false;
     const startProgram = () => {
       if (ready || ending !== undefined) return;
       ready = true;
       clearTimeout(limit);
-      start(program, "inherit", { code: NOT_STARTED, why: "the program did not start" }, (code) => ({ code }));
+      start(program, "inherit", { code: PROGRAM_NOT_STARTED, why: SERVER_RUN_FAILURES.programNotStarted }, (code) => ({ code }));
     };
     const started = start(
       server,
       ["ignore", "pipe", "ignore"],
-      { code: SERVER_FAILED, why: "the server did not start" },
-      () => ({ code: SERVER_FAILED, why: "the server ended before the program" }),
+      { code: SERVER_FAILED, why: SERVER_RUN_FAILURES.serverNotStarted },
+      () => ({ code: SERVER_FAILED, why: SERVER_RUN_FAILURES.serverEnded }),
     );
     const watch = watchLines(Buffer.from(readyLine), startProgram);
     // Read to the end, also after the ready line: a server whose pipe is full would wait for ever.

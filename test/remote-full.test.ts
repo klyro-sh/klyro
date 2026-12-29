@@ -231,7 +231,14 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   // One for both listeners, as in `klyro inbox serve`.
   const activity = new ActivityLog({ stateDir: dir, clock });
   const recording = options.activity === false ? {} : { activity };
-  const startLocal = () => startInboxServer({ ...recording, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
+  /** The commits "Not now" was given for; the fake reminder is about `aaaa…`. */
+  const putOff: string[] = [];
+  const releaseNotNow = async (commit: string) => {
+    if (commit !== "a".repeat(40)) throw new Refusal("the reminder changed since the page showed it; look at it again");
+    putOff.push(commit);
+    return { until: "2026-12-17T12:00:00.000Z" };
+  };
+  const startLocal = () => startInboxServer({ ...recording, releaseNotNow, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
   const local = await startLocal();
   servers.push(local);
   const updatesView = { channel: "branch" as const, behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
@@ -337,7 +344,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const logged = async () => (await settings.recent()).reverse().map(({ by, command }) => ({ by, command }));
   const config = async () => JSON.parse(await readFile(configFile, "utf8")) as Record<string, any>;
   const log = async () => (await settings.recent())[0];
-  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment, identity, codes, open, activity };
+  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment, identity, codes, open, activity, putOff };
 }
 
 /** A request each route accepts far enough to show whether the listener served it. */
@@ -586,11 +593,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 45 local-only routes' handlers", async () => {
+  it("hands over exactly the 46 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(45);
+    expect(Object.keys(handlers)).toHaveLength(46);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
@@ -2102,7 +2109,7 @@ const APP_ANSWERS = ["postDecisionChallenge", "postDecisionAnswer", "postDecisio
 const APP_PHONE = ["postPushPhone", "postPushPhoneRemove"];
 const CLOSED_TO_APP = [
   "getEvents", "postSettings", "getRoles", "postRoleSet", "postPromptChallenge", "postPrompt",
-  "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
+  "postUpdatesCheck", "postUpdatesRun", "postReleaseNotNow", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
   "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
@@ -3450,6 +3457,29 @@ describe("the activity log", () => {
     expect(await r.lines()).toEqual([r.macLine("postDevices", `settle-notice device:${r.phoneDevice}`, false)]);
     expect((await r.phone("/admin/devices", notice(r.macDevice))).status).toBe(200);
     expect(await r.lines()).toEqual([r.phoneLine("postDevices", `settle-notice device:${r.macDevice}`, false)]);
+  });
+
+  it("puts off the release reminder unsigned on both pages, once per item, with one line for each that worked", async () => {
+    const r = await activityRig();
+    const commit = "a".repeat(40);
+    const path = "/updates/release-not-now";
+    for (const body of [{ commit: "main" }, { commit: "a".repeat(39) }, {}, { commit, more: 1 }]) expect((await r.phone(path, body)).status).toBe(400);
+    expect((await r.phone(path, { commit: "b".repeat(40) })).status).toBe(409);
+    for (const port of [r.local.port, undefined]) expect((await r.call(`/api/v1${path}`, { ...(port !== undefined ? { port } : {}), body: { commit } })).status).toBe(401);
+    expect([r.putOff, await r.lines()]).toEqual([[], []]);
+    expect((await r.phone(path, { commit })).json()).toEqual({ until: "2026-12-17T12:00:00.000Z" });
+    expect(await r.lines()).toEqual([r.phoneLine("postReleaseNotNow", undefined, false)]);
+    expect((await r.mac(path, { commit })).status).toBe(200);
+    expect(await r.lines()).toEqual([r.macLine("postReleaseNotNow", undefined, false)]);
+    expect(r.putOff).toEqual([commit, commit]);
+  });
+
+  it("refuses to put off the release reminder over Tailscale with remote.full off", async () => {
+    const r = await signInRig({ full: false });
+    const { answer } = await r.register();
+    const headers = r.bearer(answer.json().token);
+    expect((await r.call("/api/v1/updates/release-not-now", { headers, body: { commit: "a".repeat(40) } })).status).toBe(403);
+    expect(r.putOff).toEqual([]);
   });
 
   it("names no device while sign-in is off, whatever token the request carries", async () => {

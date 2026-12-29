@@ -47,6 +47,7 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postPushPhoneRemove: "Removed its phone from push notifications",
   postAway: "Changed away mode",
   postUpdatesRun: "Started an update",
+  postReleaseNotNow: "Put off the release reminder",
   postPasskeyReplace: "Started to replace the passkey",
   postRemoteEnroll: "Made a code to enroll a device",
   postEnvironmentSign: "Gave workers more in an environment",
