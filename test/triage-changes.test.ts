@@ -15,8 +15,12 @@ import { EventBus } from "../src/events/bus.js";
 import { MAX_PULL_FILES, TRIAGE_ALWAYS_ASK } from "../src/pipeline/sensitive-paths.js";
 import { SETTLE_MS } from "../src/pipeline/merge-rules.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
+import { followTriageChanges, type TriageChangesDeps } from "../src/pipeline/triage-changes.js";
 import { appendBudget } from "../src/github/budget.js";
+import { createGitHubClient } from "../src/github/client.js";
+import { GitHubCodeHost } from "../src/github/codehost.js";
 import { parseTicketRef } from "../src/refs.js";
+import { TriageTrouble } from "../src/triage-trouble.js";
 import { sampleTriageDecision } from "./decision-fixtures.js";
 import { isDependencyFact, packageJsonPatch } from "./dependency-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
@@ -103,7 +107,7 @@ async function world(options: Options = {}) {
   };
   const push = (sha: string) => Object.assign(pull, { headRefOid: sha, reviews: [{ state: "APPROVED", oid: sha }] });
   return {
-    gh, pull, paths, clock, file, record, hook, store, registry, questions, last, answer, run, settle, push,
+    gh, pull, paths, clock, file, record, hook, fetch, store, inbox, registry, questions, last, answer, run, settle, push,
     recorded: async () => (JSON.parse(await readFile(file, "utf8")) as { changes: Array<{ change: string }> }).changes.map((c) => c.change),
     writes: () => gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql").map((r) => `${r.method} ${r.path}`),
   };
@@ -957,6 +961,33 @@ describe("with selfImprovement.autoMerge on", () => {
     await w.run();
     expect(w.gh.merges).toHaveLength(1);
     expect(w.comments()).toEqual([RECORD]);
+  });
+
+  // The clerk the CLI builds always has a way to comment, so this one gets its host by hand.
+  it.each([[false, 0], [true, 1]])("a code host that can comment (%s) gives %i merges", async (comments, merges) => {
+    const w = await open();
+    const host = new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: "t", fetch: w.fetch, throttle: false, onWarn: () => {} }));
+    const pulls: TriageChangesDeps["pulls"] = {
+      linked: (ticket) => host.changesClosing(ticket),
+      body: async () => "",
+      merge: (pull, sha) => host.merge(pull, sha),
+      closeIssue: async () => {},
+      files: (pull) => host.changeFiles(pull),
+      origin: (pull, read) => host.changeOrigin(pull, read),
+      inFull: (pull) => host.changeInFull(pull),
+      viewer: () => host.owner(),
+      ...(comments ? { comment: (pull, body) => host.commentOnChange(pull, body) } : {}),
+    };
+    const deps: TriageChangesDeps = { pulls, registry: w.registry, inbox: w.inbox, stateDir: w.paths.stateDir, clock: w.clock, triageRepo: "o/k", triageMergeRules: async () => ({ autoMerge: true, updatesFromBranch: false }) };
+    const state = emptyState();
+    const notes: string[] = [];
+    for (const wait of [0, SETTLE_MS]) {
+      w.clock.advance(wait);
+      await followTriageChanges(deps, { state, trouble: await TriageTrouble.open(deps), viewer: await host.owner(), fresh: new Set(), act: () => {}, note: (line) => notes.push(line), save: async () => {} });
+    }
+    expect(w.gh.merges).toHaveLength(merges);
+    expect(w.comments()).toHaveLength(merges);
+    expect(notes.join("\n").includes("this code host cannot post comments")).toBe(!comments);
   });
 
   it("a clerk.json that cannot be saved stops the merge in that run", async () => {
