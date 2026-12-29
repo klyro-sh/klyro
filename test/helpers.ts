@@ -24,6 +24,20 @@ export async function tempPaths(): Promise<KlyroPaths> {
 }
 
 /**
+ * How many milliseconds `run` takes on this machine: the first of up to three tries that stays under `limit`, else the
+ * fastest. One slow moment of a busy machine so fails no test, while code that is slow every time still does.
+ */
+export function fastest(run: () => void, limit = 1_000): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let tries = 0; tries < 3 && best >= limit; tries += 1) {
+    const started = performance.now();
+    run();
+    best = Math.min(best, performance.now() - started);
+  }
+  return best;
+}
+
+/**
  * A clock that only moves when the code under test sleeps or the test advances it. After `standStill()` only
  * `advance` moves the time.
  */

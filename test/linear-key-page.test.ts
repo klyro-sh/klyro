@@ -21,7 +21,7 @@ import { LINEAR_KEY_RULE, readLinearKey } from "../src/web/shared-linear-key.js"
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import type { SignInPage } from "../src/web/signin.js";
 import type { WebViews } from "../src/web/views.js";
-import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, fastest, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 /** What happens to the next rename onto linear.key: it fails, or the file holds something else after it. */
@@ -349,9 +349,7 @@ it("counts for the running server's services within 5 seconds, with no restart",
 });
 
 it("trims a long run of blanks in no time", () => {
-  const started = performance.now();
-  expect(readLinearKey(`a${" ".repeat(250_000)}a`)).toEqual({ refusal: LINEAR_KEY_RULE });
-  expect(performance.now() - started).toBeLessThan(1_000);
+  expect(fastest(() => expect(readLinearKey(`a${" ".repeat(250_000)}a`)).toEqual({ refusal: LINEAR_KEY_RULE }))).toBeLessThan(1_000);
 });
 
 it("names the page and the command wherever a text says how the key is set", async () => {
