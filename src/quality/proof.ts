@@ -51,12 +51,14 @@ const settingsSchema = z.strictObject({
   version: z.literal(1),
   command: z.array(z.string().min(1, "must not be empty")).min(1).max(20),
   tests: z.array(z.string().min(1, "must not be empty")).min(1).max(50).optional(),
+  /** Files that `tests` matches and that are no tests all the same. A list, so that each entry can stand on a line of its own. */
+  notTests: z.array(z.string().min(1, "must not be empty")).min(1).max(200).optional(),
   timeoutMinutes: z.number().int().min(1).max(60).optional(),
   /** Runs only the test files whose paths `klyro prove` adds as its last arguments. It must pass when it finds no test in them. */
   changedTests: z.array(z.string().min(1, "must not be empty")).min(1).max(20).optional(),
   /** The proof is made by a CI job, which keeps the result file as this artifact: `klyro prove` runs no test here. */
   ci: z.strictObject({ artifact: z.string().regex(ARTIFACT_NAME, "must be a letter or digit, then up to 99 letters, digits, '.', '_' or '-'") }).optional(),
-});
+}).refine((s) => s.notTests === undefined || s.tests !== undefined, { path: ["notTests"], message: "needs tests, whose globs it takes files out of" });
 
 export type ProofSettings = z.infer<typeof settingsSchema>;
 
@@ -109,16 +111,17 @@ export function parseRawDiff(text: string): ChangedFile[] {
   return files;
 }
 
-/** Sorts changed files into tests and reverted: the `tests` globs when the settings have them, `isTestPath` otherwise; changelog entries (`isEntryFile`) are in neither list. */
-export function classify(files: readonly ChangedFile[], tests: readonly string[] | undefined): Classification {
-  const isTest = (path: string) => (tests === undefined ? isTestPath(path) : tests.some((glob) => matchesGlob(path, glob)));
+/** Sorts changed files into tests and reverted: the `tests` globs without what `notTests` matches when the settings have them, `isTestPath` otherwise; changelog entries (`isEntryFile`) are in neither list. */
+export function classify(files: readonly ChangedFile[], tests: readonly string[] | undefined, notTests: readonly string[] = []): Classification {
+  const matches = (path: string, globs: readonly string[]) => globs.some((glob) => matchesGlob(path, glob));
+  const isTest = (path: string) => (tests === undefined ? isTestPath(path) : matches(path, tests) && !matches(path, notTests));
   const sorted = files.filter((f) => !isEntryFile(f.path));
   return { tests: sorted.filter((f) => isTest(f.path)), reverted: sorted.filter((f) => !isTest(f.path)) };
 }
 
 /**
  * Why the proof is skipped, in this order, or undefined when it runs. First: every path to revert is a test by
- * `isTestPath` that the `tests` globs leave out, such as a suite the test command does not run. No product code
+ * `isTestPath` that `tests` and `notTests` leave out, such as a suite the test command does not run. No product code
  * changed then, so a run could show nothing. With any other file to revert, those suites are put back with it.
  */
 export function skipReason(c: Classification): string | undefined {
@@ -381,7 +384,7 @@ export async function proofPlan(git: PlanGit, mergeBase: string, head: string): 
   const settings = parsed.settings;
   const diff = await git(["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=dirty", mergeBase, head]);
   if (diff.code !== 0) throw new Error(`git diff failed: ${safeText(diff.stderr.trim())}`);
-  const classes = classify(parseRawDiff(diff.stdout), settings.tests);
+  const classes = classify(parseRawDiff(diff.stdout), settings.tests, settings.notTests);
   const skip = skipReason(classes);
   if (skip !== undefined) return { kind: "skipped", reason: skip, command: settings.command, tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
   return { kind: "run", settings, classes };

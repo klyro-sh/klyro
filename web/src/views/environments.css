@@ -1,0 +1,25 @@
+/* The Environments page: each environment with its secrets, the bindings, the forms and the dialogs. Classes start environments-. */
+.environments-intro { max-width: 66ch; }
+
+.environments-said { max-width: var(--row-width); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-6); overflow-wrap: anywhere; }
+.environments-said > .status { min-width: 0; }
+
+.environments-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); max-width: 40rem; margin: 0 0 var(--space-6); padding: var(--space-6); background: var(--panel); border-radius: var(--radius); overflow-wrap: anywhere; }
+.environments-form > :is(h2, p) { margin: 0; }
+.environments-form-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+
+.environments-head { max-width: var(--row-width); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); margin-top: var(--space-7); }
+.environments-head > h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.environments-bound { max-width: 72ch; margin: var(--space-2) 0 var(--space-4); overflow-wrap: anywhere; }
+
+.environments-list, .environments-hosts { list-style: none; margin: 0; padding: 0; }
+.environments-row { max-width: var(--row-width); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-8); padding: var(--space-5) 0; border-top: 1px solid var(--line); }
+.environments-body { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); overflow-wrap: anywhere; }
+.environments-body > :is(h3, p) { max-width: 72ch; margin: 0; }
+.environments-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 0 var(--space-6); }
+.environments-was { display: block; }
+
+@media (max-width: 720px) {
+  .environments-row { grid-template-columns: minmax(0, 1fr); }
+  .environments-head > h2 { flex-basis: 100%; }
+}

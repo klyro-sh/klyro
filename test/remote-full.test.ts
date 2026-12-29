@@ -361,7 +361,7 @@ describe("remote.full off", () => {
       const answer = await r.call(c.path, { method: c.method, body: c.body });
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
-    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design", "/studio", "/studio?draft=dr-0a1b2c3d&step=approve"]) {
+    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/environments", "/settings", "/design", "/studio", "/studio?draft=dr-0a1b2c3d&step=approve"]) {
       const page = await r.call(path);
       expect([page.status, page.location], path).toEqual([404, undefined]);
     }
@@ -577,6 +577,11 @@ describe("remote.full on", () => {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
     }
+  });
+
+  it("does not serve the Environments page, which only the localhost page has", async () => {
+    const r = await serve({ full: true });
+    expect((await r.call("/environments")).status).toBe(404);
   });
 
   it("answers a shipped item's details as it does with remote.full off", async () => {

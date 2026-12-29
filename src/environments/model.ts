@@ -7,6 +7,7 @@ import { LINEAR_HOSTS } from "../linear/refs.js";
 import { InvalidRequest } from "../refusal.js";
 import { parseTicketRef, type ProviderId, type TicketRef, ticketIdentity, type TrackerId } from "../refs.js";
 import { SECRET_NAME } from "../secret-store/store.js";
+import { isWildcard } from "../web/shared-environments.js";
 
 /**
  * What an environment may hold (SPEC "Environments"): the shape of
@@ -23,10 +24,6 @@ export const MAX_SECRETS = 50;
 const MAX_HOSTS = 20;
 /** Broker commands in one environment. */
 export const MAX_COMMANDS = 20;
-
-/** What an entry says when the owner names no other header or prefix. */
-export const DEFAULT_HEADER = "Authorization";
-export const DEFAULT_PREFIX = "Bearer";
 
 const name = z.string().regex(SECRET_NAME);
 /** Any shape: whether it is a signature, and of what, is checked for each entry, so a broken one costs only its own. */
@@ -119,6 +116,9 @@ const withoutWildcard = (host: string): string => host.replace(/^\*\./, "");
 /** The names of every code host and tracker Klyro knows, whichever is configured: a worker writes there only through Klyro's own commands. */
 const KLYRO_HOSTS: readonly string[] = [...Object.values(repoAccess).flatMap((access) => access.sandboxHosts), ...Object.values(TRACKER_HOSTS).flat()].map(withoutWildcard);
 
+/** The rule for an environment's name, the same as for a secret's. */
+export const ENVIRONMENT_NAME = SECRET_NAME;
+
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A DNS name with a dot. Its last label starts with a letter: one that ends in a number, also as `0x7f`, is an address. */
 export const DNS_NAME = new RegExp(`^(?=.{1,253}$)(?:${LABEL}\\.)+(?=[a-z])${LABEL}$`);
@@ -147,7 +147,7 @@ function hostsProblem(hosts: readonly string[], wildcard: boolean): string | und
     const problem = hostProblem(host);
     if (problem !== undefined) return problem;
   }
-  const named = hosts.some((host) => host.startsWith("*."));
+  const named = hosts.some(isWildcard);
   if (named && !wildcard) return "a wildcard host needs `wildcard: true` in what is signed";
   if (!named && wildcard) return "`wildcard: true` goes only with a wildcard host";
   return undefined;

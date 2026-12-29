@@ -97,16 +97,18 @@ const marks = () => links().flatMap((a) => (a.hasAttribute("aria-current") ? [[a
 const loads = (path: string) => calls.filter((c) => c.path === path).length;
 const connection = () => within(screen.getByRole("banner")).getAllByRole("status").map((s) => s.textContent);
 
-const LABELS = ["Inbox", "Board", "Sessions", "Shipped", "Memory", "System", "Settings", "More"];
+const LABELS = ["Inbox", "Board", "Sessions", "Shipped", "Memory", "Environments", "System", "Settings", "More"];
+/** Over Tailscale with remote.full on: nothing links to the page only the localhost has. */
+const FULL_LABELS = LABELS.filter((label) => label !== "Environments");
 
 describe("the places", () => {
-  it("lists the eight links in order on localhost and with remote.full on, and three with it off", async () => {
+  it("lists the nine links in order on localhost, all but Environments with remote.full on, and three with it off", async () => {
     await show("/shipped");
     expect(texts()).toEqual(LABELS);
     cleanup();
     routes["GET /api/decisions"] = { decisions: [], passkey: true, remote: true, full: true };
     await show("/shipped", true);
-    expect(texts()).toEqual(LABELS);
+    expect(texts()).toEqual(FULL_LABELS);
     cleanup();
     routes["GET /api/decisions"] = { decisions: [], passkey: true, remote: true, full: false };
     await show("/inbox", true);
@@ -150,7 +152,7 @@ describe("the counts", () => {
   it("counts what needs the owner, running workers and failed checks, with words for a screen reader", async () => {
     all();
     await show("/shipped");
-    expect([texts()[0], texts()[2], texts()[5]]).toEqual(["Inbox 2 need you", "Sessions 3 workers running", "System 2 to fix"]);
+    expect([texts()[0], texts()[2], texts()[6]]).toEqual(["Inbox 2 need you", "Sessions 3 workers running", "System 2 to fix"]);
     expect([...document.querySelectorAll("nav .side-count .sr-only")].map((s) => s.textContent)).toEqual([" need you", " workers running"]);
     expect(document.title).toBe("(2) Shipped · Klyro");
   });
@@ -185,9 +187,9 @@ describe("the counts", () => {
     routes["GET /api/sessions"] = { sessions: THREE_RUNNING.sessions.slice(1) };
     routes["GET /api/health"] = health("fail");
     await tick(60_000);
-    expect([texts()[2], texts()[5]]).toEqual(["Sessions 2 workers running", "System"]);
+    expect([texts()[2], texts()[6]]).toEqual(["Sessions 2 workers running", "System"]);
     await tick(9 * 60_000);
-    expect(texts()[5]).toBe("System 1 to fix");
+    expect(texts()[6]).toBe("System 1 to fix");
     // A ticket or a setup check that needs the owner sends no event either.
     expect([loads("/api/now/waiting"), loads("/api/health")]).toEqual([3, 2]);
   });

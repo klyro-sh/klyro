@@ -30,13 +30,13 @@ const TITLE = "Pull o/k#7";
 const READ_ERROR = "Klyro could not read which pull requests the triage opened.";
 const STANDING_ERROR = "Klyro could not read where these pull requests stand.";
 
-async function world(options: { readonly pull?: Partial<FakePull>; readonly track?: boolean } = {}) {
+async function world(options: { readonly pull?: Partial<FakePull>; readonly track?: boolean; readonly autoMerge?: boolean } = {}) {
   const gh = new FakeGitHub();
   const paths = await tempPaths();
   const clock = new FakeClock();
   await mkdir(dirname(paths.configFile), { recursive: true });
   await mkdir(paths.stateDir, { recursive: true });
-  await writeFile(paths.configFile, JSON.stringify({ selfImprovement: { repo: "o/k" } }));
+  await writeFile(paths.configFile, JSON.stringify({ selfImprovement: { repo: "o/k", autoMerge: options.autoMerge === true } }));
   const pull = gh.addPull(PR, { headRefName: "fix/cause", ...options.pull });
   const registry = trackRegistry(paths);
   if (options.track === true) {
@@ -275,11 +275,26 @@ describe("the entry goes", () => {
     expect(await w.entries()).toEqual([]);
   });
 
-  it.each<[string, Partial<FakePull>, Record<string, unknown>]>([
+  const CHANGED: ReadonlyArray<[string, Partial<FakePull>, Record<string, unknown>]> = [
     ["a draft", { isDraft: true }, { head: A, title: TITLE, standing: "draft" }],
     ["one that is not followed", { baseRefName: "dev" }, { head: A, standing: "not-followed" }],
     ["one with another head", { headRefOid: B }, { head: B, title: TITLE }],
-  ])("not when the read right before the merge shows %s, which decides", async (_, change, facts) => {
+  ];
+
+  it.each(CHANGED)("not when the read right before a merge without asking shows %s, which decides", async (_, change, facts) => {
+    const w = await world({ autoMerge: true });
+    await w.run();
+    w.clock.advance(SETTLE_MS);
+    let reads = 0;
+    w.hook.before = (op) => {
+      if (op === "GET /repos/o/k/pulls/7" && ++reads === 2) Object.assign(w.pull, change);
+    };
+    expect((await w.run()).actions).not.toContain("squash-merge");
+    expect(reads).toBe(2);
+    expect(await w.entries()).toEqual([{ change: PR, ...facts }]);
+  });
+
+  it.each(CHANGED)("not when the read right before the merge shows %s, which decides", async (_, change, facts) => {
     const w = await world();
     await w.ask();
     await w.answer("merge");

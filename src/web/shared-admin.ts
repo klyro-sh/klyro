@@ -389,7 +389,7 @@ export interface ConfigField {
   readonly set: boolean;
   /** A change weakens a safety check, so it needs the passkey once one is registered. */
   readonly signed: boolean;
-  /** A `gates.<name>` key whose value in use is looser than its default. */
+  /** A `gates.<name>` key or `selfImprovement.autoMerge` whose value in use is looser than its default. */
   readonly looser?: true;
   /** Edited elsewhere (such as the Roles section), shown read-only here. */
   readonly readOnly?: string;
@@ -458,6 +458,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "janitor.disposableIgnored",
   "selfImprovement.repo",
   "selfImprovement.fixes",
+  "selfImprovement.autoMerge",
   "github.acceptedBypass",
   "github.checksApp",
   "updates.auto",
