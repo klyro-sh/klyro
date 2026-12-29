@@ -37,8 +37,8 @@ export type GitHubClient = Octokit;
 export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   const maxWait = options.maxRetryAfterSeconds ?? 60;
   const warn = options.onWarn ?? ((message: string) => process.stderr.write(`${message}\n`));
-  const shouldRetry = (kind: string) => (retryAfter: number, request: { method: string; url: string; request: { retryCount: number } }) => {
-    const retry = request.request.retryCount === 0 && retryAfter <= maxWait;
+  const shouldRetry = (kind: string) => (retryAfter: number, request: { method: string; url: string; request: { retryCount: number; noRateLimitRetry?: unknown } }) => {
+    const retry = request.request.noRateLimitRetry !== true && request.request.retryCount === 0 && retryAfter <= maxWait;
     warn(`GitHub ${kind} on ${request.method} ${request.url}; ${retry ? `retrying in ${retryAfter}s` : "not retrying"}`);
     return retry;
   };
@@ -89,9 +89,18 @@ export interface ViewerInfo {
   readonly rateLimit: { readonly remaining: number; readonly limit: number; readonly resetAt: string };
 }
 
-export async function fetchViewer(client: GitHubClient): Promise<ViewerInfo> {
+/** How the viewer is read: `once` never sends the request again, not after a rate limit either; `signal` ends it. */
+export interface ViewerOptions {
+  readonly once?: boolean;
+  readonly signal?: AbortSignal;
+}
+
+export async function fetchViewer(client: GitHubClient, { once = false, signal }: ViewerOptions = {}): Promise<ViewerInfo> {
+  // A limit that is already over asks for a wait of 0 seconds, which every `maxRetryAfterSeconds` allows: `retries` does not stop that one.
+  const request = { ...(once ? { retries: 0, noRateLimitRetry: true } : {}), ...(signal !== undefined ? { signal } : {}) };
   const data = await client.graphql<{ viewer: { login: string }; rateLimit: ViewerInfo["rateLimit"] }>(
     "query { viewer { login } rateLimit { remaining limit resetAt } }",
+    ...(Object.keys(request).length > 0 ? [{ request }] : []),
   );
   return { login: data.viewer.login, rateLimit: data.rateLimit };
 }

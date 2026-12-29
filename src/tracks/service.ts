@@ -9,7 +9,9 @@ import type { Track } from "../tickets/model.js";
 import { formatTicketRef, ticketRepo, ticketIdentity, type TicketRef } from "../refs.js";
 import { ticketTitlesFromJson, trackFromJson, type TrackJson, trackToJson } from "../github/ref-json.js";
 import { parseRepo } from "../github/refs.js";
+import { WORKFLOW_BOT } from "../github/workflow-bot.js";
 import type { TicketStatus } from "../tickets/status.js";
+import { isFailureReport } from "./failure-report.js";
 import type { RemoveOptions, TrackEntry, TrackRegistry } from "./registry.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { isUrgent } from "../tracker/marks.js";
@@ -148,6 +150,29 @@ export class TrackService {
   /** A ticket's title, body and all its comments, for `klyro worker issue` and `klyro ticket text`. */
   readConversation(ref: TicketRef): Promise<TicketConversation> {
     return this.tracker(ref).readConversation(ref);
+  }
+
+  /**
+   * The same with only the failure reports of CI and the owner's comments, and how
+   * many others were left out, for `klyro ticket text --trusted`, which takes GitHub
+   * issues only, and refuses another before it reads anything: a name on Linear is
+   * one its user picked. Throws when the owner's login cannot be read.
+   *
+   * Every workflow of the repo comments as the bot that writes the reports, so
+   * the whole text of a comment is checked (failure-report.ts). Beside that, only
+   * `reportFailure` of ci.yml holds `issues: write` (test/workflows.test.ts).
+   * ai-review.yml's `pull-requests: write` is used on the pull request its jobs
+   * run for, and the triage reads the failure issue.
+   */
+  async readTrustedConversation(ref: TicketRef): Promise<{ readonly conversation: TicketConversation; readonly leftOut: number }> {
+    if (ref.provider !== "github") throw new Refusal("--trusted reads GitHub issues only: a name on another tracker does not prove who wrote a comment");
+    const tracker = this.tracker(ref);
+    const owner = (await tracker.owner()).toLowerCase();
+    if (owner === "") throw new Error("GitHub did not name your login, so your comments cannot be told from others'");
+    const all = await tracker.readConversation(ref);
+    // The bot flag counts too, not the name alone; and every workflow is this bot, so the whole text has to be a report.
+    const comments = all.comments.filter(({ author, bot, body }) => (bot ? author === WORKFLOW_BOT && isFailureReport(body, ref) : author.toLowerCase() === owner));
+    return { conversation: { ...all, comments }, leftOut: all.comments.length - comments.length };
   }
 
   /** The open tickets of the repo that the owner's login opened, for `klyro worker follow-up` and `klyro ticket issue`. The tracker may list older ones than `since` too. */
