@@ -158,13 +158,15 @@ describe("the rest", () => {
     ["spaces", `a${" ".repeat(1998)}b`],
     ["addresses that each fail", "(https://github.com/o/r/blob/x".repeat(66) + "/../"],
   ])("reads 2,000 characters of %s in under 100 ms", (_, text) => {
-    // The fastest of five reads: a busy machine or a cold start slows some of them, a slow reader all.
+    // The processor time of this thread alone, in microseconds, not the time on the clock: a busy machine that makes the
+    // test wait adds nothing to it. The fastest of five reads leaves out a cold start and a collection of garbage.
     const times = Array.from({ length: 5 }, () => {
-      const start = performance.now();
+      const start = process.threadCpuUsage();
       readBlocks(text);
       readInline(text);
-      return performance.now() - start;
+      const spent = process.threadCpuUsage(start);
+      return spent.user + spent.system;
     });
-    expect(Math.min(...times)).toBeLessThan(100);
+    expect(Math.min(...times)).toBeLessThan(100_000);
   });
 });
