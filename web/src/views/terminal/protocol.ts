@@ -24,6 +24,11 @@ export function terminalUrl(page: { protocol: string; host: string }, name: stri
   return `${page.protocol === "https:" ? "wss:" : "ws:"}//${page.host}/api/v1/sessions/${encodeURIComponent(name)}/terminal`;
 }
 
+/** The socket of one started sign-in to a runtime, on the page's own origin. The run opens it once. */
+export function signInTerminalUrl(page: { protocol: string; host: string }, run: string): string {
+  return `${page.protocol === "https:" ? "wss:" : "ws:"}//${page.host}/api/v1/admin/runtime-sign-in/${encodeURIComponent(run)}/terminal`;
+}
+
 export const SCREEN_POLL_MS = 1_000;
 
 export function screenPath(name: string, ansi: boolean): string {
@@ -162,6 +167,16 @@ export function serverError(text: string): string | undefined {
   try {
     const parsed = JSON.parse(text) as { error?: unknown };
     return typeof parsed.error === "string" ? parsed.error : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A text message from the server: `{"ended": …}` before it closes a sign-in's terminal, with the program's exit code, or null for one that was stopped. */
+export function serverEnded(text: string): { readonly ended: number | null } | undefined {
+  try {
+    const { ended } = JSON.parse(text) as { ended?: unknown };
+    return typeof ended === "number" || ended === null ? { ended } : undefined;
   } catch {
     return undefined;
   }

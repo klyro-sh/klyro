@@ -49,7 +49,7 @@ import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
 import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
-import { redactUrl, safeText, shellQuote } from "./text.js";
+import { redactUrl, safeText } from "./text.js";
 import { countingPhones, eventBus, secretStore, sessionRegistry } from "./context.js";
 import { inSession } from "./owner-only.js";
 import { PUSH_SECRETS, PUSH_SETUP } from "./push/credentials.js";
@@ -71,7 +71,7 @@ import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/k
 import { PasskeyStore } from "./decisions/passkey.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
 import { IdentityStore } from "./identity/store.js";
-import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
+import { actionFix, adminCommand, type CheckFix, configCommand } from "./web/shared-admin.js";
 import { settingHelp } from "./web/shared-settings-help.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -1195,8 +1195,7 @@ async function sessionResults(runtime: KnownRuntime, probe: RuntimeProbe, stateD
   if (signIn.signedIn === null) results.push({ status: "warn", detail: sessionsUnknownText(runtime, signIn.code) });
   else if (signIn.signedIn) results.push({ status: "ok", detail: "Klyro's sessions are signed in" });
   else {
-    const why = `signs Klyro's own ${runtime.displayName} sessions in, apart from your own sign-in; only you can do that`;
-    results.push({ status: "fail", detail: sessionsSignedOutText(runtime), fixes: [{ kind: "command", command: signIn.command, why }] });
+    results.push({ status: "fail", detail: sessionsSignedOutText(runtime), fixes: [signInLink(runtime, true)] });
   }
   return results;
 }
@@ -1213,11 +1212,7 @@ function runtimeResult(runtime: KnownRuntime, read: RuntimeProbe, needs: Session
     case "missing":
       return { status: "fail", detail: missingTextWithHint(runtime), ...commandLink(runtime) };
     case "signed-out":
-      return {
-        status: "fail",
-        detail,
-        fixes: [{ kind: "command", command: verdict.signIn.map(shellQuote).join(" "), why: `signs you in to ${runtime.displayName} in a browser; only you can do that` }],
-      };
+      return { status: "fail", detail, fixes: [signInLink(runtime, false)] };
     case "not-ready":
       return { status: "fail", detail };
     case "too-old":
@@ -1227,6 +1222,12 @@ function runtimeResult(runtime: KnownRuntime, read: RuntimeProbe, needs: Session
     case "ok":
       return { status: "ok", detail };
   }
+}
+
+/** The link to a runtime's card in Settings, which leads to the page that signs it in, or Klyro's own sessions on it, with the command that does the same in a terminal. */
+function signInLink({ id, displayName }: KnownRuntime, sessions: boolean): CheckFix {
+  const label = `Sign in ${sessions ? `Klyro's ${displayName} sessions` : `to ${displayName}`} in Settings`;
+  return { kind: "page", page: "/settings", setting: `runtimes.${id}.command`, label, command: adminCommand({ id: "runtime-sign-in", runtime: id, sessions }) };
 }
 
 /** The link to the setting that names a runtime's program; none for a kind that has no such setting. */

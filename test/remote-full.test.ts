@@ -570,6 +570,13 @@ describe("old addresses over Tailscale", () => {
   });
 });
 
+describe("the sign-in to a runtime", () => {
+  it.each([false, true])("is not served over Tailscale (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=codex&sessions=1"]) expect((await r.call(path)).status, path).toBe(404);
+  });
+});
+
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
