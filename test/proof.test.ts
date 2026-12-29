@@ -24,13 +24,14 @@ import {
   proofRefusal,
   type ProofResult,
   prove,
+  PROVED_IN_CI,
   type ProveDeps,
   renderProofBlock,
   runGroup,
   settleProof,
   skipReason,
 } from "../src/quality/proof.js";
-import { type ProveQueue, TURN_ENV } from "../src/quality/prove-queue.js";
+import { type ProveQueue, TURN_ENV, TURN_HELD } from "../src/quality/prove-queue.js";
 import { isTestPath } from "../src/quality/report.js";
 import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -875,6 +876,166 @@ if (does === "hang") {
   });
 });
 
+describe("klyro prove where the proof is made in CI", () => {
+  const IN_CI = JSON.stringify({ version: 1, command: ["node", "check.mjs"], ci: { artifact: "my-proof.v1" } });
+  const LINE = "This repo's proof is made in CI, so no test runs here. Take the result of the pull request's head from the artifact my-proof.v1 of its CI run; use --here only when your manager says so.";
+  // The suite itself may run inside a proof, which sets this for its test command.
+  const { [TURN_ENV]: _held, ...env } = gitEnv as NodeJS.ProcessEnv;
+
+  /** Deps that record every program started and whether the queue was asked for anything. */
+  function watched(over: Partial<ProveDeps> = {}) {
+    const programs: string[] = [];
+    const spawned: string[] = [];
+    let asked = 0;
+    const folder = join(scratch, `ci-queue-${n}`);
+    const queue: ProveQueue = {
+      get folder() {
+        asked += 1;
+        return folder;
+      },
+      load: () => {
+        asked += 1;
+        return 0;
+      },
+      cores: () => 1,
+      clock: new FakeClock(),
+      every: () => () => undefined,
+    };
+    const h = harness({
+      env,
+      queue,
+      run: (program, args, options) => {
+        programs.push(program);
+        return runProcess(program, args, options);
+      },
+      spawn: ((program: string, args: string[], o: object) => {
+        spawned.push([program, ...args].join(" "));
+        return spawn(program, args, o);
+      }) as unknown as NonNullable<ProveDeps["spawn"]>,
+      ...over,
+    });
+    return { ...h, programs, spawned, asked: () => asked };
+  }
+
+  it("runs nothing, writes nothing, names the artifact and ends with 69", async () => {
+    const base = await pr(baseFiles(IN_CI), proving);
+    const w = watched();
+    expect(await prove({ dir: repo, base, out: out() }, w.deps)).toEqual({ code: 69 });
+    expect(PROVED_IN_CI).toBe(69);
+    expect(w.lines).toEqual([LINE]);
+    expect(new Set(w.programs)).toEqual(new Set(["git"]));
+    expect(w.spawned).toEqual([]);
+    expect(w.asked()).toBe(0);
+    expect(await present(out())).toBe(false);
+    expect(await present(await journalPath())).toBe(false);
+    expect(await status()).toBe("");
+
+    await writeFile(out(), "an earlier result");
+    expect((await prove({ dir: repo, base, out: out() }, watched().deps)).code).toBe(69);
+    expect(await readFile(out(), "utf8")).toBe("an earlier result");
+  });
+
+  it("runs as without ci with --here, and with the turn held as in the CI job", async () => {
+    const held = { ...env, [TURN_ENV]: TURN_HELD };
+    for (const [options, over] of [[{ here: true }, {}], [{}, { env: held }]] as const) {
+      const base = await pr(baseFiles(IN_CI), proving);
+      const w = watched(over);
+      expect((await prove({ dir: repo, base, out: out(), ...options }, w.deps)).code).toBe(0);
+      expect(w.spawned).toEqual(["node check.mjs", "node check.mjs"]);
+      expect(w.lines.at(-1)).toBe("Proved: `node check.mjs` passes at the head and fails without the change (1 file reverted)");
+      const result = await readResult();
+      expect(result).toMatchObject({ outcome: "proved", base, runs: { head: { code: 0 }, reverted: { code: 1 } } });
+      expect(result).not.toHaveProperty("ci");
+      expect(await status()).toBe("");
+    }
+  });
+
+  it("still ends a skipped and an invalid proof with their result files", async () => {
+    let base = await pr(baseFiles(IN_CI), { "src/a.txt": "new\n" });
+    let w = watched();
+    expect((await prove({ dir: repo, base, out: out() }, w.deps)).code).toBe(0);
+    expect(w.lines).toEqual(["Skipped: the PR adds or changes no test file."]);
+    expect((await readResult()).outcome).toBe("skipped");
+
+    base = await pr(baseFiles(JSON.stringify({ version: 1, command: ["x"], ci: {} })), proving);
+    w = watched();
+    expect((await prove({ dir: repo, base, out: out() }, w.deps)).code).toBe(1);
+    expect(w.lines.join("\n")).toMatch(/^Invalid: /);
+    expect((await readResult()).outcome).toBe("invalid");
+  });
+
+  it("proves here when only the head has ci", async () => {
+    const base = await pr(baseFiles(), { ...proving, ".klyro/proof.json": IN_CI });
+    const w = watched();
+    expect((await prove({ dir: repo, base, out: out() }, w.deps)).code).toBe(0);
+    expect(w.spawned).toHaveLength(2);
+    expect((await readResult()).outcome).toBe("proved");
+  });
+
+  it("refuses --restore with --here, and restores an interrupted proof before it says so", async () => {
+    const base = await pr(baseFiles(IN_CI), proving);
+    await expect(prove({ dir: repo, restore: true, here: true }, watched().deps)).rejects.toThrow("--restore takes only --dir");
+
+    const head = (await git(repo, "rev-parse", "HEAD")).trim();
+    await writeFile(join(repo, "src/a.txt"), "old\n");
+    await writeFile(await journalPath(), JSON.stringify({ version: 1, pid: 999_999, pgid: null, head, paths: ["src/a.txt"] }));
+    const kill = () => {
+      throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+    };
+    const w = watched({ kill });
+    expect((await prove({ dir: repo, base, out: out() }, w.deps)).code).toBe(69);
+    expect(w.lines).toEqual([`Restored 1 file to ${head.slice(0, 7)} from an interrupted klyro prove.`, LINE]);
+    expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("new\n");
+    expect(await present(await journalPath())).toBe(false);
+  });
+
+  it("exits 69 through the CLI, and takes --here there", async () => {
+    const base = await pr(baseFiles(IN_CI), proving);
+    const before = process.exitCode;
+    const cli = async (...more: string[]) => {
+      let output = "";
+      let failed = false;
+      const program = buildProgram({
+        env,
+        paths: await tempPaths(),
+        run: runProcess,
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {
+          failed = true;
+        },
+        interactive: async () => 0,
+        clock: new FakeClock(),
+        proveQueue: { folder: join(scratch, "cli-ci-queue"), load: () => 0, cores: () => 1, clock: new FakeClock(), every: () => () => undefined },
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "prove", "--dir", repo, "--base", base, "--out", out(), ...more]);
+      return { output, failed };
+    };
+    try {
+      expect(await cli()).toEqual({ output: `${LINE}\n`, failed: false });
+      expect(process.exitCode).toBe(69);
+      process.exitCode = before;
+      expect((await cli("--here")).output).toContain("Proved:");
+      expect(process.exitCode).toBe(before);
+    } finally {
+      process.exitCode = before;
+    }
+  });
+
+  it("refuses a ci without a usable artifact name, or with another key", () => {
+    const parse = (ci: unknown) => parseProofSettings(JSON.stringify({ version: 1, command: ["x"], ci }));
+    for (const artifact of ["a", "7", "klyro-proof", "A.b_c-1", "a".repeat(100)]) expect(parse({ artifact }), artifact).toMatchObject({ settings: { ci: { artifact } } });
+    for (const artifact of ["", "a".repeat(101), "-a", ".a", "_a", "a b", "a/b", "a\nb", "a\n", "a;b", "$(a)", 1, null]) {
+      expect(parse({ artifact }), JSON.stringify(artifact)).toEqual({ problem: expect.stringContaining("artifact") });
+    }
+    expect(parse({})).toEqual({ problem: expect.stringContaining("artifact") });
+    expect(parse({ artifact: "a", workflow: "ci" })).toEqual({ problem: expect.stringContaining("1 extra key the schema does not allow") });
+    expect(parse("klyro-proof")).toHaveProperty("problem");
+  });
+});
+
 describe("the proof's shared rules", () => {
   const repoGit = (args: readonly string[]) => runProcess("git", ["-C", repo, ...args], { env: gitEnv });
   const planOf = async (base: string) => proofPlan(repoGit, (await git(repo, "merge-base", base, "HEAD")).trim(), "HEAD");
@@ -1215,8 +1376,19 @@ describe("Klyro's own proof settings", () => {
       // Vitest must pass where it finds no test in the files: a run that fails for that would count as proof.
       changedTests: ["./node_modules/.bin/vitest", "run", "--bail=1", "--passWithNoTests"],
       timeoutMinutes: 20,
+      // CI's job `proof` makes the proof and keeps it as this artifact.
+      ci: { artifact: "klyro-proof" },
       tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|egress-port.test.ts|egress-proxy.test.ts|egress-ready-port.test.ts|egress-serve-port.test.ts|inbox-server.test.ts|key-relay-port.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|sandbox-inner-port.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.{ts,tsx}"],
     });
+  });
+
+  it("names the artifact that the CI job uploads", async () => {
+    const parsed = parseProofSettings(await readFile(join(REPO, ".klyro", "proof.json"), "utf8"));
+    const workflow = await readFile(join(REPO, ".github", "workflows", "ci.yml"), "utf8");
+    const job = workflow.split(/^ {2}(?=[A-Za-z]\w*:$)/m).find((text) => text.startsWith("proof:")) ?? "";
+    const names = [...job.matchAll(/uses: actions\/upload-artifact@[^\n]*\n\s+with:\n\s+name: (\S+)\n/g)].map((m) => m[1]);
+    expect(names).toHaveLength(1);
+    expect("settings" in parsed && parsed.settings.ci?.artifact).toBe(names[0]);
   });
 
   it("names the proof target and its list in build.ts and AGENTS.md", async () => {

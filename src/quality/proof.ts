@@ -24,7 +24,8 @@ import { type HighLoad, highLoad, type LoadWait, type ProveQueue, takeTurn, type
  * undo a run that was killed. Before its runs it waits for its turn on the
  * machine and for a calmer load (prove-queue.ts). A run that times out on a busy
  * machine says nothing: at the head it is started once more, and without the
- * change the proof ends with COULD_NOT_PROVE and no result.
+ * change the proof ends with COULD_NOT_PROVE and no result. Where the settings
+ * say that CI makes the proof (`ci`), it runs nothing and ends with PROVED_IN_CI.
  */
 
 export const PROOF_SETTINGS = ".klyro/proof.json";
@@ -37,9 +38,14 @@ const TAIL_LINES = 40;
 export const KILL_GRACE_MS = 5_000;
 /** The exit code of a proof that a busy machine kept from giving a result (EX_TEMPFAIL). */
 export const COULD_NOT_PROVE = 75;
+/** The exit code when the repo's proof is made in CI, so nothing ran here (EX_UNAVAILABLE). */
+export const PROVED_IN_CI = 69;
 const BASE_REF = /^origin\/[A-Za-z0-9._/-]+$/;
 
 // ---------------------------------------------------------------- settings
+
+/** An artifact's name in the settings. It goes into a printed line and from there into a command. */
+const ARTIFACT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 const settingsSchema = z.strictObject({
   version: z.literal(1),
@@ -48,6 +54,8 @@ const settingsSchema = z.strictObject({
   timeoutMinutes: z.number().int().min(1).max(60).optional(),
   /** Runs only the test files whose paths `klyro prove` adds as its last arguments. It must pass when it finds no test in them. */
   changedTests: z.array(z.string().min(1, "must not be empty")).min(1).max(20).optional(),
+  /** The proof is made by a CI job, which keeps the result file as this artifact: `klyro prove` runs no test here. */
+  ci: z.strictObject({ artifact: z.string().regex(ARTIFACT_NAME, "must be a letter or digit, then up to 99 letters, digits, '.', '_' or '-'") }).optional(),
 });
 
 export type ProofSettings = z.infer<typeof settingsSchema>;
@@ -597,6 +605,8 @@ export interface ProveOptions {
   readonly base?: string;
   readonly out?: string;
   readonly restore?: boolean;
+  /** Runs the proof on this machine also where the settings say that CI makes it. */
+  readonly here?: boolean;
 }
 
 /** What `klyro prove` ends with: the exit code, and the result when one was written. */
@@ -624,7 +634,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const queue = deps.env[TURN_ENV] === TURN_HELD ? undefined : deps.queue;
 
   if (options.restore === true) {
-    if (options.base !== undefined || options.out !== undefined) throw new Error("--restore takes only --dir");
+    if (options.base !== undefined || options.out !== undefined || options.here === true) throw new Error("--restore takes only --dir");
   } else {
     if (options.base === undefined) throw new Error("--base is required: the PR's base branch as origin/<branch> (the `base:` line of `klyro change view <change>`), fetched with `klyro worker fetch`");
     if (!BASE_REF.test(options.base)) throw new Error(`--base must be origin/<branch>, such as origin/main, not "${safeText(options.base)}"`);
@@ -699,6 +709,11 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     return write({ ...partial, command, tests, reverted, outcome: "skipped", reason, runs: {} }, 0, `Skipped: ${reason}.`);
   }
   const { settings, classes } = plan;
+  // The CI job itself runs with the turn held.
+  if (settings.ci !== undefined && options.here !== true && deps.env[TURN_ENV] !== TURN_HELD) {
+    say(`This repo's proof is made in CI, so no test runs here. Take the result of the pull request's head from the artifact ${settings.ci.artifact} of its CI run; use --here only when your manager says so.`);
+    return { code: PROVED_IN_CI };
+  }
   const command = settings.command;
   const files = changedTestsRun(settings, classes);
   const record = { ...partial, command, ...(settings.changedTests !== undefined ? { changedTests: settings.changedTests } : {}), tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
