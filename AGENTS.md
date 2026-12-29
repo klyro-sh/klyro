@@ -190,13 +190,14 @@ flowchart LR
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
-  - `authority.ts`: the certificate authority limited to a list of hosts, which nothing uses yet; the only importer of `@peculiar/x509` and the packages it needs.
-  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body, which nothing calls yet.
+  - `authority.ts`: the certificate authority limited to a list of hosts, which no session has yet; the only importer of `@peculiar/x509` and the packages it needs.
+  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
   - `session-file.ts`: the file per session that holds its port, token and hosts, with the choice of the port.
+  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; no session gives an instance secrets yet.
 - `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); no worker gets one yet.
   - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.

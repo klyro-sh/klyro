@@ -866,7 +866,7 @@ The commands that are only the owner's are refused in every Klyro session, whate
 
 ## Secrets
 
-**Planned, not built,** but for [the secret store](#the-secret-store) and the [environments](#environments), which nothing reads for a session yet, and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default. No worker can use a secret yet; klyro-sh/klyro#339 builds the rest. Each ticket that builds a part removes this mark for that part. The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
+**Planned, not built,** but for [the secret store](#the-secret-store) and the [environments](#environments), which nothing reads for a session yet, and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built, which no session uses yet. No worker can use a secret yet; klyro-sh/klyro#339 builds the rest. Each ticket that builds a part removes this mark for that part. The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
 
 A worker sometimes needs an API key to do its job. Secrets lets the owner give a worker a key that it can use and never see: the worker holds a placeholder, and Klyro puts the value in outside the sandbox, on the way to the hosts the owner signed for.
 
@@ -930,8 +930,8 @@ These rules hold across the whole section.
 | klyro-sh/klyro#920 | [The egress proxy](#the-egress-proxy): the wait for its port, the port in Claude Code's sandbox settings, and the lines that give a session's commands the token |
 | klyro-sh/klyro#838 | [The egress proxy](#the-egress-proxy): the setting that sends a worker's network through it, the job that runs it, and the file at a worker's start, restore and stop |
 | klyro-sh/klyro#972 | [Injection](#injection): the certificate authority limited to a list of hosts, and its hosts' certificates |
-| klyro-sh/klyro#976 | [Injection](#injection): the rules that decide what happens to a request that holds a placeholder, built and not used yet |
-| klyro-sh/klyro#975 | [Injection](#injection): the connections that carry such a request, in the proxy |
+| klyro-sh/klyro#976 | [Injection](#injection): the rules that decide what happens to a request that holds a placeholder, built |
+| klyro-sh/klyro#975 | [Injection](#injection): the connections that carry such a request, in the proxy: its end of the client's TLS and its own TLS to the host, built and not used yet |
 | klyro-sh/klyro#327 | [Injection](#injection), with its certificate authority in the sessions and the `secret-misuse` event |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
@@ -1008,7 +1008,7 @@ A placeholder stands in the worker's environment where the value would be, and n
 
 ### The egress proxy
 
-The egress proxy runs outside the sandbox, and the network of a session that has secrets goes through it. It is built (`src/egress/`), and with `sessions.network.egressProxy` on the network of every sandboxed worker on Claude Code goes through it. The setting is off by default, and the proxy puts no secret in yet ([Injection](#injection) is planned).
+The egress proxy runs outside the sandbox, and the network of a session that has secrets goes through it. It is built (`src/egress/`), and with `sessions.network.egressProxy` on the network of every sandboxed worker on Claude Code goes through it. The setting is off by default. The proxy can also put a secret into a request ([Injection](#injection)), but no session gives it one yet: klyro-sh/klyro#327 does.
 
 - **One connection, one session.** The proxy ties each connection to one running session by a proof made at each session start, which no other worker can read and which ends with the session: a local port of the session's own together with a token. On macOS a sandboxed command may connect to its own session's proxy port and to no other local port. A connection it cannot tie to a session is refused.
 - **The same allowlist.** It enforces exactly the allowlist of "[Session sandbox](#session-sandbox)" (the default hosts and `sessions.network.allow`), so turning it on widens nothing. A secret's host must be on that allowlist.
@@ -1019,7 +1019,7 @@ What an instance does, given a port, a token and a list of hosts:
 
 - **It listens on 127.0.0.1 only,** and its hosts never change: a new list means a new instance.
 - **The token.** A request carries `Proxy-Authorization: Basic` with the user `klyro` and the token. Without them it gets 407, with nothing looked up or dialed. The token never goes to a target, into an answer or to a callback. An instance does not start with a token under 32 characters, and the error does not repeat it. The length is all it can check: `createEgressFile` makes the token, 256 random bits as 43 base64url characters.
-- **Requests.** `CONNECT host:port` and plain `http://` requests. It ends no TLS and reads nothing inside a tunnel. Anything else, a plain request for an `https://` address included, gets 400.
+- **Requests.** `CONNECT host:port` and plain `http://` requests. It reads nothing inside a tunnel, and ends TLS only for the hosts of a secret ([Injection](#injection)), so without secrets for none. Anything else, a plain request for an `https://` address included, gets 400.
 - **Hosts.** An entry has the form of `sessions.network.allow`: an exact name, an IPv4 address, or `*.example.com`, which matches subdomains at any depth, never `example.com` and never an address. With `:port` it allows that port only. Every IPv6 literal is refused. A CONNECT to an unusual spelling of an IPv4 address, such as `0x7f.1`, is refused; on a plain request it is checked as the address it means.
 - **Plain requests.** The target gets the checked host as its `Host`, whatever the client sent. The headers `Connection` names are dropped, but for those that frame the body, so that a body cannot reach the target as a second request. A request that asks for an upgrade is refused.
 - **Addresses.** Klyro looks a name up once per request, checks the answer and dials only a checked address, so DNS rebinding gains nothing. A name may not lead to this machine (loopback, the unspecified addresses, any address of its own interfaces, Tailscale's `100.100.100.100`), to link-local, multicast or broadcast addresses, or to a cloud's metadata address, also when one is written inside an IPv6 address. The exception is an address an entry names itself, on a port that entry allows, and loopback for a listed `localhost` or name under it. Private networks stay allowed.
@@ -1074,7 +1074,7 @@ The key relay (`src/key-relay/`) stands between a program in a sandbox of Klyro'
 
 ### Injection
 
-The rules on a request are built (`src/egress/injection.ts`), but nothing uses them yet: klyro-sh/klyro#975 puts them into the proxy.
+The rules on a request (`src/egress/injection.ts`) and the connections around them (`src/egress/tls-end.ts`) are built, and an instance of the proxy that is given secrets uses both. No session uses them yet: klyro-sh/klyro#327 gives a session's instance its secrets.
 
 The proxy swaps a placeholder for its value only when all of this holds:
 
@@ -1099,9 +1099,19 @@ The proxy swaps a placeholder for its value only when all of this holds:
 
 **The body** is searched as it streams, also for a placeholder cut between two chunks, and the last byte of a placeholder is never sent.
 
+**The connections.** What an instance does for a host that its certificate authority covers:
+
+- **The client's side.** A `CONNECT` passes the checks of every other one: the token, the list, the addresses. The instance then answers 200 without dialing and ends TLS itself, 1.2 or newer, for HTTP/1.1 alone. A client that names another server in TLS, or none, or that sends no TLS, is closed without an HTTP answer. What Node's strict parser refuses gets 400.
+- **Each request.** The instance asks which secrets count now, applies the rules, looks the host up again and checks its addresses, and only then asks for the values. So a removed secret stops working on the next request, also on an open connection.
+- **The host's side.** One new TLS connection per request, 1.2 or newer, to a checked address, with no session kept. The host's certificate must be valid for the host by Node's own list of authorities, and nothing turns that check off, `NODE_TLS_REJECT_UNAUTHORIZED` included. No byte of a request is written before.
+- **The host's answer** goes back as it comes, with its repeated headers and without those that are only about the connection to the host. A 1xx answer is not passed on; the instance answers `Expect: 100-continue` itself. An answer that breaks off ends the client's connection with a reset, never cleanly.
+- **Its own answers.** One line, after which the connection closes: 403 or 400 by the rules, 502 when the secrets, the values, the host or its certificate fail, 504 past a limit. No answer, callback or error holds a value.
+- **Limits.** 10 seconds to make the host's certificate, 10 for the client's TLS handshake, 60 for the next whole request head, 10 for the secrets and 10 for the values, and 30 for the connection and the TLS handshake to the host together. These connections count toward the 256.
+- **What it tells whoever started it.** Each use of a secret, once, when its request ends: the secret's name, the host, the method, the path without its query, and the status the host answered or `failed`. And each misuse: the name, the host and the place.
+
 **Without TLS** a request is checked in its head alone. A placeholder in its target or any header, the right one too, is refused, and no value is ever put in.
 
-**The certificate authority** that lets it end TLS is limited to such hosts by X.509 name constraints. It is made in memory by the process that uses it, not per install. The part that makes it and its hosts' certificates is built (`src/egress/authority.ts`); nothing uses it yet.
+**The certificate authority** that lets it end TLS is limited to such hosts by X.509 name constraints. It is made in memory by the process that uses it, not per install. The part that makes it and its hosts' certificates is built (`src/egress/authority.ts`); no session has one yet.
 
 - It is trusted only inside sessions that have secrets, through their environment, never in the system's or a browser's trust store.
 - Its private key cannot be exported and exists only in the memory of that process, where no session can read it. Nothing stores or rotates it: a new authority replaces the old one.
@@ -1194,6 +1204,10 @@ The owner accepts these. klyro-sh/klyro#336 adds what its tests with a hostile w
 - **A host that echoes.** A host that echoes request headers in its answer can show the value to the worker, so such a host must not be given a secret.
 - **Processes outside the sandbox.** A process that runs outside the sandbox as the owner's OS user, a manager's Bash included, can reach the store, the keychain, the proxy and the file of registered passkeys. Only the deny rules and the guard stand in its way.
 - **Placeholders that go unnoticed.** A request without TLS is checked in its head alone, so a placeholder in its body goes on. So does one in a body that is compressed, percent-encoded or in base64, one in HTTP Basic sign-in built from it, and one percent-encoded twice in a target. What leaves is a name, never a value.
+- **Hosts that cannot have a secret.** One that needs HTTP/2, such as most gRPC services, or a WebSocket, and one whose certificate comes from a private authority.
+- **Programs that bring their own trust.** A program that pins its certificates or brings its own list of authorities refuses the proxy's certificate. It then gets no connection to a secret's host, never an unprotected one.
+- **A body refused halfway.** A placeholder late in a body stops the request there, so the host may have got the part before it, with the value in its header. That use is recorded.
+- **Connections that stall.** A body or an answer that stops moving has no limit, as in an open tunnel, and takes one of the session's 256 connections.
 - **Redaction.** It misses a value that is split or encoded another way. It does not cover the web terminal, which passes on a session's screen as it is drawn, a session's own transcript, which its runtime writes, what a runtime's hooks record of a session, or what the owner's own MCP client writes through `klyro mcp`.
 - **The environments file.** A process that can edit it outside the sandbox can delete an entry, so that a track falls back to its repo's environment, or put back an older signed one.
 - **Broker programs.** A broker program that treats an allowed argument as a command or a file can run it outside the sandbox. A place's pattern limits the text alone: a `number` can be read as an address, and a `word` as a host name without a dot or a file in the working folder, so the owner judges at signing whether a place can choose a host or a file. The list of refused programs is not complete, and a renamed interpreter passes it.
