@@ -155,6 +155,7 @@ flowchart LR
   - `outside-commands.ts`: a worker's listed commands, for its runtime.
   - `overlaps.ts`: the overlap check and accepting a pair.
   - `pipeline.ts`: runner, clerk, events.
+  - `push.ts`: the owner's Apple and Google push keys: `setup`, `status` and `remove`.
   - `remote.ts`: `klyro remote`.
   - `roles.ts`: `klyro role`.
   - `runtimes.ts`: `klyro runtime list` and `sign-in`.
@@ -305,6 +306,7 @@ flowchart LR
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
   - `hooks.ts`: the guard, with `guard-hook.ts`.
   - `substitutions.ts`: finds the command substitutions the guard checks as their own commands.
+- `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`); nothing is sent yet: the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
 - `src/push/phones.ts`: Where the mobile app's phones take push notifications (SPEC.md "Push notifications"), in `identity/push-phones.json`; nothing is sent yet: the rules of a push token (`PUSH_TOKENS`), the store, and `counting`, the one reader that says which records count, for all that sends or shows.
   The platforms and what the page shows of a phone are in `src/web/shared-push.ts`.
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
@@ -371,7 +373,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); of the rest only four read values from it, to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only four read values from it, to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
