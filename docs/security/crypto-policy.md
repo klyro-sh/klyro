@@ -179,6 +179,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/key-relay/relay.ts`: the key relay's token.
 - `src/mcp/server.ts`: the MCP withdraw dialog's one-time codes.
 - `src/memory.ts`: the record ids of facts in the repo memory.
+- `src/quality/ci-proof.ts`: the token that lets the CI runner read commands again after a proof's output.
 - `src/quality/prove-queue.ts`: the tokens in the proof queue's lock file and waiters' files, the names of the latter, and the name a stale file is moved aside to.
 - `src/runtimes/claude-code/plugin.ts`: the temporary folder names of a plugin copy.
 - `src/runtimes/codex/sandbox.ts`: Codex permission profile names.

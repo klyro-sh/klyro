@@ -56,6 +56,16 @@ Added by [klyro-sh/klyro#987](https://github.com/klyro-sh/klyro/issues/987).
 - **Ref checked out:** the event's own commit, no `ref`.
 - **Code that runs:** first a step with `sudo` that installs `bubblewrap` from Ubuntu's own packages, unpinned on purpose, since the point is to try what Ubuntu ships. No setting of the runner is loosened: the first run, on Ubuntu 26.04, passed with `kernel.apparmor_restrict_unprivileged_userns` as the image sets it. Should a later image refuse namespaces, the job fails. Then the pull request's own `./zuke sandboxLive` (`test/process-sandbox-live.test.ts`), with `KLYRO_SANDBOX_LIVE=required`, which makes a refused sandbox a failure instead of a skip. What `sudo` changes stays on that runner: every job gets a machine of its own, which GitHub throws away after the job. A pull request's code could use `sudo` in any job on GitHub's runners, so this job gives it nothing new. Safe for the same reason as `check`: no secret and a read-only token.
 
+## `ci.yml`: `proof`
+
+Added by [klyro-sh/klyro#1036](https://github.com/klyro-sh/klyro/issues/1036).
+
+- **Triggers:** `pull_request` into any branch only: the job's `if` skips it on a push.
+- **Secrets:** none. The job names no `secrets.` value.
+- **Job token:** `contents: read`, at the top and on the job itself. The checkout keeps no credentials (`persist-credentials: "false"`).
+- **Ref checked out:** the event's own commit, no `ref`. Its target then fetches the base branch and the pull request's head without a sign-in, since the repository is public, and adds a worktree of the head commit the event names. The number, commit and branch come from the event file, are checked before they reach git, and are passed as arguments, never through a shell.
+- **Code that runs:** the pull request's own `./zuke proveInCi` (`src/quality/ci-proof.ts`), which runs the repo's test command twice through `klyro prove`. What that prints reaches the log only while the runner's log commands are stopped, and the result's reason reaches the job summary only inside a code block. The last step uploads the result file as the `klyro-proof` artifact with the same pinned `actions/upload-artifact`, kept 7 days. The pull request's code can write that file, so it is only as good as that code's word. The job sets no status, and no workflow downloads the artifact. Safe for the same reason as `check`: no secret and a read-only token.
+
 ## `ci.yml`: `reportFailure`
 
 - **Triggers:** `push` to `main` only: the job's `if` skips it on every pull request, and it runs only when another job of the run failed or was cancelled.
@@ -142,7 +152,7 @@ The three jobs of `release.yml` came with [klyro-sh/klyro#864](https://github.co
 ## What the audit leaves as it is
 
 - The App token's scopes live in `build.ts`, not in a workflow file, so `test/workflows.test.ts` cannot see them. They are recorded here. Narrowing them would change what the reviewer can do, so it is not part of this audit.
-- The audit trusts `zuke-build/zuke` and `@zuke/ai` at the pinned versions above, and `actions/upload-artifact` at `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2) in `ci.yml`'s `web` job and `release.yml`'s `build` job. In `release.yml`'s `publish` job it trusts `actions/download-artifact` at `9000827ccba6bdab643e8b6fd33ac0654aef8333` (v8.0.2) and `actions/attest` at `1e69f48acb82d1966a394da916b4c1698aa569d6` (v4.2.2). A new version is a dependency change the owner approves.
+- The audit trusts `zuke-build/zuke` and `@zuke/ai` at the pinned versions above, and `actions/upload-artifact` at `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2) in `ci.yml`'s `web` and `proof` jobs and `release.yml`'s `build` job. In `release.yml`'s `publish` job it trusts `actions/download-artifact` at `9000827ccba6bdab643e8b6fd33ac0654aef8333` (v8.0.2) and `actions/attest` at `1e69f48acb82d1966a394da916b4c1698aa569d6` (v4.2.2). A new version is a dependency change the owner approves.
 - The OpenAI fallback reviewer gets the diff as text in a model request and runs no code.
 - A diff can still try to talk the AI reviewer into a clean result. SPEC.md accepts that risk ("Klyro's own repository"). It is not a way to run code in CI.
 - The workflow linter and the OpenSSF Scorecard came in [klyro-sh/klyro#185](https://github.com/klyro-sh/klyro/issues/185): `ci.yml`'s `workflowLint` job and `scorecard.yml`'s `analysis` job, above. The lint job runs zizmor with every action required to be pinned to a commit, which is the SHA-pin check as its own CI step. Its ignores are in [`.github/zizmor.yml`](../../.github/zizmor.yml), each by file and line, and [`test/workflow-lint.test.ts`](../../test/workflow-lint.test.ts) pins the list: a new ignore or a new zizmor pin in `build.ts` is a reviewer's sign-off. A pull request can change both, so the lint catches mistakes, not a hostile pull request.

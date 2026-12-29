@@ -3308,7 +3308,9 @@ describe("the proof in the worker playbook", () => {
       "for hours while others are ahead",
       "how many are ahead: that is not a hang, so neither stop it nor start a second one",
       "a run at the head that times out on a busy machine is started once more, so there are up to three runs",
-      "`Could not prove now:` (exit 75) means a run timed out on a busy machine, which is no fault of the change: change nothing for it, start `klyro prove` once more, and when that ends the same way, ask the manager with `klyro worker ask`",
+      "Where the repo's `.klyro/proof.json` sets `changedTests`, there can be two more, short runs, of the changed test files by themselves",
+      "It may show only the first failure, when the command stops there",
+      "`Could not prove now:` (exit 75) has two causes, and its line says which. A run timed out on a busy machine, which is no fault of the change: change nothing for it, start `klyro prove` once more, and when that ends the same way, ask the manager with `klyro worker ask`. Or the changed tests timed out when they ran by themselves at the head, though every test passed there: look at the changed tests first, for one that hangs without the others, then fix it, push and prove again",
     ]) {
       expect(worker, phrase).toContain(phrase);
     }

@@ -121,6 +121,7 @@ export const CRYPTO_INVENTORY = [
       "src/key-relay/relay.ts",
       "src/mcp/server.ts",
       "src/memory.ts",
+      "src/quality/ci-proof.ts",
       "src/quality/prove-queue.ts",
       "src/runtimes/claude-code/plugin.ts",
       "src/runtimes/codex/sandbox.ts",
