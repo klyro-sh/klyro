@@ -39,6 +39,14 @@ describe("changelog entries", () => {
     expect(() => parseChange(source)).toThrow(ChangeEntryError);
   });
 
+  it("reads the marker of a security fix, in either place", () => {
+    for (const header of ["type: fix\nsecurity: true", "security: true\ntype: fix"]) expect(parseChange(`---\n${header}\n---\nx\n`)).toEqual({ type: "fix", text: "x", security: true });
+  });
+
+  it.each([["security: yes", /security takes only "true"/], ["security:", /security takes only "true"/], ["security: false", /security takes only "true"/], ["urgent: true", /unknown field urgent/]])("refuses the field %s and names it", (field, message) => {
+    expect(() => parseChange(`---\ntype: fix\n${field}\n---\nx\n`)).toThrow(message);
+  });
+
   it("refuses a crafted header line at once, however many spaces it holds", () => {
     // A lone \r is no line break, so a pattern that skips spaces around the value tries every split of them: about half a minute at this length, against under a millisecond. The limit is far from both, so a busy machine does not trip it.
     const crafted = `---\na:${" ".repeat(6000)}x\rx\n---\ntext\n`;

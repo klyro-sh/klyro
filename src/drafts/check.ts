@@ -271,11 +271,11 @@ function uncovered(content: DraftContent, names: DraftNames): CheckProblem[] {
 
 /** What the tracker takes, but for the limit of 100 tickets, which is the schema's. */
 function trackerLimit(revision: DraftRevision, names: DraftNames, deps: CheckDeps): CheckProblem[] {
-  return [...oneRepository(revision.content, deps), ...tooLong(revision, names)];
+  return [...oneRepository(revision.content, deps.providers), ...tooLong(revision, names)];
 }
 
 /** Each title and body that would be too long for its issue, so that publishing never stops halfway on one. */
-function tooLong(revision: DraftRevision, names: DraftNames): CheckProblem[] {
+export function tooLong(revision: DraftRevision, names: DraftNames): CheckProblem[] {
   const over = (text: string, max: number, where: string, what: string): CheckProblem[] =>
     text.length <= max ? [] : [{ rule: "tracker-limit", where, message: `${what} would be ${text.length} characters long, and may be ${max}; hidden characters count as their escapes; shorten it` }];
   const { parent, tickets } = issueTexts(revision);
@@ -290,7 +290,7 @@ function tooLong(revision: DraftRevision, names: DraftNames): CheckProblem[] {
 }
 
 /** On a tracker with one repository, the draft changes that one. References do not count. */
-function oneRepository({ repositories }: DraftContent, { providers }: CheckDeps): CheckProblem[] {
+export function oneRepository({ repositories }: DraftContent, providers: CheckDeps["providers"]): CheckProblem[] {
   const only = mappedRepo(providers);
   if (only === undefined || repositories.length === 0) return [];
   if (repositories.length === 1 && repositories.every((repo) => same(repo, only))) return [];

@@ -29,6 +29,8 @@ import {
   promptChallengeBody,
   promptResult,
   registerBody,
+  releaseNotNowBody,
+  releaseNotNowSchema,
   registeredSchema,
   roleSetBody,
   roleSetResult,
@@ -118,6 +120,7 @@ import {
 import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftViewSchema } from "./schemas-drafts.js";
 import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
+import { NOT_NOW_DAYS } from "./shared-actions.js";
 
 /**
  * Klyro's JSON API, version 1 (SPEC "API"). This table is the one list of
@@ -219,6 +222,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch what updates follow now: the tracked branch, and with `updates.channel` on `release` also the release tags", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
+  { id: "postReleaseNotNow", method: "POST", path: "/updates/release-not-now", summary: `Hide the Inbox item that a release is due for ${NOT_NOW_DAYS} days; 409 when nothing is due or the reminder has changed since the page showed it`, body: releaseNotNowBody, response: releaseNotNowSchema, remote: "local-only" },
   { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode, a ticket's priority or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign, or approving a ticket's merge", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
   { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page or `klyro remote enroll`, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postPasskeyRegister", method: "POST", path: "/passkey/register", summary: "Register the passkey the options were made for; while sign-in is on, one registered with a code is signed in at once", body: registerBody, response: registeredSchema, remote: "allowed", remoteNote: "Served over Tailscale without a token, only for options issued for a code. It records the device for sign-in, and while `identity.signIn` is on answers a session token too." },

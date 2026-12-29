@@ -501,7 +501,7 @@ describe("the record on disk", () => {
     const w = await world();
     const { id } = await w.approved();
     expect(await w.store.get(id)).not.toHaveProperty("publishing");
-    const service = new DraftsService({ stateDir: w.stateDir, store: w.store, passkeys: new PasskeyStore(join(w.stateDir, "passkey.json")), clock: w.clock, run: async () => ({ code: 127, stdout: "", stderr: "" }), providers: async () => ({}) as never });
+    const service = new DraftsService({ stateDir: w.stateDir, store: w.store, passkeys: new PasskeyStore(join(w.stateDir, "passkey.json")), clock: w.clock, run: async () => ({ code: 127, stdout: "", stderr: "" }), providers: async () => ({}) as never, publishing: { trackers: () => Promise.reject(new Error("no tracker here")), events: () => { throw new Error("no events here"); } } });
     const before = await service.view(id);
     await w.store.beginPublishing(id, { hash: before.revision.hash, target: TARGET });
     await w.until(id, "ticket a");

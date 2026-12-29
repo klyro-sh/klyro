@@ -90,6 +90,12 @@ describe("config", () => {
     await expect(loadConfig(paths.configFile)).rejects.toThrow(/must hold a JSON object/);
   });
 
+  it("keeps the release reminder off by default, and takes only an owner/repo and 1 to 365 days", () => {
+    expect(parseConfig({}).releaseReminder).toEqual({ repo: null, afterDays: 14 });
+    for (const good of [{ repo: "o/r" }, { repo: null }, { afterDays: 1 }, { afterDays: 365 }]) expect(parseConfig({ releaseReminder: good }).releaseReminder, JSON.stringify(good)).toMatchObject(good);
+    for (const bad of [{ repo: "klyro" }, { repo: "" }, { repo: "o/r/x" }, { repo: "https://github.com/o/r" }, { afterDays: 0 }, { afterDays: 366 }, { afterDays: 1.5 }, { days: 3 }]) expect(() => parseConfig({ releaseReminder: bad }), JSON.stringify(bad)).toThrow(ConfigError);
+  });
+
   it("takes a positive whole App id or null for github.checksApp.id, and defaults it to null", () => {
     expect(parseConfig({}).github.checksApp.id).toBeNull();
     expect(parseConfig({ github: {} }).github.checksApp.id).toBeNull();
@@ -421,6 +427,15 @@ describe("config", () => {
     for (const value of ["9", "1441", "12.5"]) {
       await expect(program.parseAsync(["node", "klyro", "config", "set", "updates.intervalMinutes", value]), value).rejects.toThrow();
     }
+    for (const [key, value] of [["releaseReminder.afterDays", "0"], ["releaseReminder.afterDays", "366"], ["releaseReminder.repo", "klyro"]] as const) {
+      await expect(program.parseAsync(["node", "klyro", "config", "set", key, value]), `${key} ${value}`).rejects.toThrow();
+    }
+    await program.parseAsync(["node", "klyro", "config", "set", "releaseReminder.repo", "o/r"]);
+    await program.parseAsync(["node", "klyro", "config", "set", "releaseReminder.afterDays", "3"]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ releaseReminder: { repo: "o/r", afterDays: 3 } });
+    await program.parseAsync(["node", "klyro", "config", "set", "releaseReminder.repo", "null"]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ releaseReminder: { repo: null, afterDays: 3 } });
+    await writeFile(paths.configFile, "{}");
     await program.parseAsync(["node", "klyro", "config", "set", "updates.intervalMinutes", "10"]);
     await program.parseAsync(["node", "klyro", "config", "set", "updates.auto", "true"]);
     expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ updates: { intervalMinutes: 10, auto: true } });

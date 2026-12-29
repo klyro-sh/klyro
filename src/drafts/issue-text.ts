@@ -41,21 +41,22 @@ export interface IssueTexts {
 /** The texts of the issues that publishing this revision opens. It throws for no content the schema accepts, repeated and unknown ids included. */
 export function issueTexts({ draft, number, hash, content }: Pick<DraftRevision, "draft" | "number" | "hash" | "content">): IssueTexts {
   const origin = `Klyro published this from the draft ${draft}, revision ${number}, sha256 ${hash}.`;
-  const parent = [`<!-- klyro:draft ${draft} -->`, "", ...parentParts(content), origin];
+  const parent = [issueMarker(draft), "", ...parentParts(content), origin];
   const requirements = new Map<string, string>();
   for (const { id, text } of content.requirements) if (!requirements.has(id)) requirements.set(id, text);
   return {
     parent: { title: titleText(content.title), body: parent.join("\n") },
     tickets: content.tickets.map((ticket) => {
       const section = ["", ...ticketParts(ticket, requirements)];
-      const body = [ticketMarker(draft, ticket.id), "", APPROVED_START, ...section, APPROVED_END, "", origin];
+      const body = [issueMarker(draft, ticket.id), "", APPROVED_START, ...section, APPROVED_END, "", origin];
       return { id: ticket.id, title: titleText(ticket.title), body: body.join("\n"), sectionHash: hashOf(section) };
     }),
   };
 }
 
-/** The one place where a text of the draft stands as it is, so an id that could end the comment is refused here too, whatever the schema lets through. */
-function ticketMarker(draft: string, id: string): string {
+/** The first line of an issue's body: the parent's, or a ticket's. The one place where a text of the draft stands as it is, so an id that could end the comment is refused here too, whatever the schema lets through. */
+export function issueMarker(draft: string, id?: string): string {
+  if (id === undefined) return `<!-- klyro:draft ${draft} -->`;
   if (!LOCAL_ID.test(id)) throw new Error("a ticket's id is not one a draft may hold, so it cannot go into the marker of its issue");
   return `<!-- klyro:draft ${draft} ticket ${id} -->`;
 }
@@ -146,8 +147,11 @@ function visible(line: string): string {
   });
 }
 
-function hashOf(section: readonly string[]): string {
-  return createHash("sha256").update(section.join("\n")).digest("hex");
+const hashOf = (section: readonly string[]): string => bodyHash(section.join("\n"));
+
+/** The hash the record of publishing keeps of an issue's body, as it was sent. */
+export function bodyHash(body: string): string {
+  return createHash("sha256").update(body).digest("hex");
 }
 
 export type ApprovedSection =

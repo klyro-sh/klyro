@@ -40,7 +40,9 @@ Three exceptions. Enrollment codes (`src/decisions/remote-keys.ts`, `CODE_ALPHAB
 
 The egress proxy's token of a session (`src/egress/session-file.ts`) is 256 random bits, but it is stored as it is, in the owner-only file `sessions/<session>/egress.json`, since the proxy and the session's start both need its value. The `session-start` hook also copies it into the file Claude Code runs before each command of that session, which gets mode 0600 first (`src/runtimes/claude-code/shell.ts`). No sandboxed worker can read `egress.json`, and a deny rule keeps one that uses the proxy from other sessions' files of the second kind; the sandbox of any other worker opens no local port unless `sessions.network.allow` names one, and a worker that runs without a sandbox (`guard-only`) has neither protection. A manager and the triage have no sandbox: the deny rules keep their file tools from it, and Klyro trusts them as it does for its other files in `sessions/`. The token is good for one local port and ends with the session. Nothing makes one yet.
 
-The key relay's token (`src/key-relay/relay.ts`) is 256 random bits, made at each start and held only in the memory of the relay and in the base address its one program gets. It is stored nowhere, so it has no hash; it is compared as it is, in constant time, and ends with the relay. Nothing uses the relay yet.
+The key relay's token (`src/key-relay/relay.ts`) is 256 random bits, made at each start and held only in the memory of the relay and in the base address its one program gets. It is stored nowhere, so it has no hash; it is compared as it is, in constant time, and ends with the relay. One OpenCode run puts that address into its config file (mode 0600, in the run's own folder, removed with it), and nothing starts such a run yet.
+
+The password of OpenCode's own server (`src/runtimes/opencode/run.ts`) is 256 random bits, made for each run and held only in the memory of Klyro and in the environment of the run's two programs. It is stored nowhere, so it has no hash, and ends with the run. On macOS other programs of the same user can read it there; the server reaches only what the sandbox lets it.
 
 ### Signatures Klyro makes
 
@@ -182,8 +184,10 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/memory.ts`: the record ids of facts in the repo memory.
 - `src/quality/ci-proof.ts`: the token that lets the CI runner read commands again after a proof's output.
 - `src/quality/prove-queue.ts`: the tokens in the proof queue's lock file and waiters' files, the names of the latter, and the name a stale file is moved aside to.
+- `src/release-reminder.ts`: the release reminder's separator between changelog entries, one that no entry's text can match; no key, no secret.
 - `src/runtimes/claude-code/plugin.ts`: the temporary folder names of a plugin copy.
 - `src/runtimes/codex/sandbox.ts`: Codex permission profile names.
+- `src/runtimes/opencode/run.ts`: the password of OpenCode's server.
 - `src/sessions/canary.ts`: the file name in the check of a Codex worker's hooks.
 - `src/sessions/tmux.ts`: the name of the tmux buffer that holds a message.
 - `src/snapshot.ts`: the temporary file and folder names of a snapshot.

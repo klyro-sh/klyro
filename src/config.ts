@@ -482,6 +482,14 @@ export const configSchema = z.strictObject({
       intervalMinutes: z.number().int().min(10).max(24 * 60).default(30),
     })
     .prefault({}),
+  releaseReminder: z
+    .strictObject({
+      /** The repository whose releases the owner cuts, as owner/repo: the daily job reminds them in the Inbox when one is due. Null: no reminder. */
+      repo: z.string().regex(REPO_NAME, "must be owner/repo").nullable().default(null),
+      /** How many days after the last release the next one is due, once something has merged. */
+      afterDays: z.number().int().min(1).max(365).default(14),
+    })
+    .prefault({}),
 });
 
 export type KlyroConfig = z.infer<typeof configSchema>;
