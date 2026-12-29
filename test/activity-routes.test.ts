@@ -161,8 +161,8 @@ describe("the recorded actions", () => {
       if (!Object.hasOwn(RECORDED_ROUTES, r.id) || typeof r.response === "string") return false;
       return topLevelFields(z.toJSONSchema(r.response, { io: "output", unrepresentable: "any" })).includes("ok");
     });
-    // A route added here must mean "the action failed" by `ok: false`: `recorded` logs it so. The two of the phone only ever answer true.
-    expect(withOk.map((r) => r.id)).toEqual(["postPushPhone", "postPushPhoneRemove", "postHealthAction"]);
+    // A route added here must mean "the action failed" by `ok: false`: `recorded` logs it so.
+    expect(withOk.map((r) => r.id)).toEqual(["postHealthAction"]);
   });
 
   it("writes no line for an unrecorded route, or a request that changes nothing", async () => {

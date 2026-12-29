@@ -564,8 +564,8 @@ export const signedInSchema = z
   .meta({ id: "SignedIn" });
 /** The rules of a push token are in src/push/phones.ts. */
 export const pushPhoneBody = phoneAddress.meta({ id: "PushPhoneRequest" });
-/** Never `ok: false`: a phone that was not registered is an error. */
-export const pushPhoneResult = z.strictObject({ ok: z.literal(true) }).meta({ id: "PushPhoneResult" });
+/** What is so after the request: whether the calling app has a phone registered. */
+export const pushPhoneResult = z.strictObject({ registered: z.boolean() }).meta({ id: "PushPhoneResult" });
 
 export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
 

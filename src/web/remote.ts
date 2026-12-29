@@ -384,11 +384,11 @@ function phoneHandlers({ identity, log = toStandardError }: Pick<RemoteServerDep
       if (!(await identity.phones.register({ client: id, family }, body as z.infer<typeof pushPhoneBody>).catch(failed))) {
         throw new HttpError(403, "the app's access ended, so its phone was not registered; sign in again");
       }
-      return { ok: true };
+      return { registered: true };
     },
     postPushPhoneRemove: async ({ app }) => {
       await identity.phones.remove(caller(app).id).catch(failed);
-      return { ok: true };
+      return { registered: false };
     },
   };
 }

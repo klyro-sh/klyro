@@ -7,16 +7,27 @@ import { REFRESH_TOKEN_MS } from "../src/identity/oauth.js";
 import { IdentityRemovalError } from "../src/identity/removal.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { LockTimeoutError } from "../src/lock.js";
-import { type PhoneAddress, phoneAddress, PushPhoneStore, PushPhonesUnreadableError } from "../src/push/phones.js";
+import { type PhoneAddress, phoneAddress, PushPhonesUnreadableError } from "../src/push/phones.js";
 import { APP_ORIGIN, APP_RESOURCE, addKey, hold } from "./app-keys.js";
 import { FakeClock, tempPaths } from "./helpers.js";
+
+/** While `full`, the write of the phones' file fails, as on a full disk; every other file is written. */
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock("../src/fsutil.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/fsutil.js")>();
+  const writeFileAtomic: typeof actual.writeFileAtomic = async (file, ...rest) => {
+    if (disk.full && file.endsWith("push-phones.json")) throw new Error("no space left on device");
+    return actual.writeFileAtomic(file, ...rest);
+  };
+  return { ...actual, writeFileAtomic };
+});
 
 /** A push token of the form each platform has, easy to find in a text. */
 const ios = (pair = "ab"): PhoneAddress => ({ platform: "ios", token: pair.repeat(32), environment: "sandbox" });
 const android = (name = "one"): PhoneAddress => ({ platform: "android", token: `fake-test-token:${name}` });
 const on = async () => true;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => void (disk.full = false));
 
 async function world() {
   const paths = await tempPaths();
@@ -291,8 +302,7 @@ describe("a phone whose app lost its access", () => {
     const content = how === "damaged" ? `{${android("gone").token}` : await w.text();
     if (how === "damaged") await writeFile(w.phones.file, content);
     if (how === "held") await hold(w.phones.file);
-    // The command builds its own store, and only this file's write may fail.
-    if (how === "not writable") vi.spyOn(PushPhoneStore.prototype as unknown as { write: () => Promise<void> }, "write").mockRejectedValue(new Error("no space left on device"));
+    if (how === "not writable") disk.full = true;
     const { out, err, failed } = await w.klyro("identity", "clients", "revoke", w.gone.client);
     expect([out, failed]).toEqual([`Removed the client ${w.gone.client}  "Klyro"  ${APP_ORIGIN}, with its tokens.\n`, false]);
     expect(err.trim().split("\n")).toEqual([expect.stringContaining("push notifications")]);

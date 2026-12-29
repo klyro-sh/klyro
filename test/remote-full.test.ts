@@ -50,6 +50,17 @@ import { SessionTerminals } from "../src/web/terminal.js";
 import { settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
+/** While `full`, the write of the phones' file fails, as on a full disk; every other file is written. */
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock("../src/fsutil.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/fsutil.js")>();
+  const writeFileAtomic: typeof actual.writeFileAtomic = async (file, ...rest) => {
+    if (disk.full && file.endsWith("push-phones.json")) throw new Error("no space left on device");
+    return actual.writeFileAtomic(file, ...rest);
+  };
+  return { ...actual, writeFileAtomic };
+});
+
 const HOST = "mac.tail1234.ts.net";
 const ORIGIN = `https://${HOST}:8443`;
 const DEVICE = "100.64.0.9";
@@ -64,6 +75,7 @@ const LOCAL_ALWAYS = API_ROUTES.filter((r) => r.remote === "local-always");
 const servers: Array<RunningInboxServer | RunningRemoteServer> = [];
 const stores: IdentityStore[] = [];
 afterEach(async () => {
+  disk.full = false;
   for (const s of servers.splice(0)) await s.close();
   for (const s of stores.splice(0)) await s.clients.idle();
 });
@@ -2813,7 +2825,7 @@ describe("the mobile app over Tailscale: its phone for push notifications", () =
       expect(await r.phones()).toEqual([[r.app.id, body.platform, body.token]]);
     }
     for (let i = 0; i < 2; i++) sent.push(await r.send(REMOVE, {}));
-    for (const answer of sent) expect([answer.status, answer.json()], answer.body).toEqual([200, { ok: true }]);
+    expect(sent.map((answer) => [answer.status, answer.json()])).toEqual([true, true, false, false].map((registered) => [200, { registered }]));
     expect(await r.phones()).toEqual([]);
   });
 
@@ -2913,7 +2925,7 @@ describe("the mobile app over Tailscale: its phone for push notifications", () =
     await r.send(ADD, ANDROID);
     if (how === "damaged") await writeFile(r.file, `{${TOKEN}`);
     if (how === "held") await hold(r.file);
-    if (how === "not writable") vi.spyOn(r.identity.phones as unknown as { write: () => Promise<void> }, "write").mockRejectedValue(new Error("no space left on device"));
+    if (how === "not writable") disk.full = true;
     const before = await r.text();
     const logged = r.remoteLog.length;
     for (const [path, body] of [[ADD, IOS], [REMOVE, {}]] as const) {

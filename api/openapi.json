@@ -9049,13 +9049,12 @@
       "PushPhoneResult": {
         "type": "object",
         "properties": {
-          "ok": {
-            "type": "boolean",
-            "const": true
+          "registered": {
+            "type": "boolean"
           }
         },
         "required": [
-          "ok"
+          "registered"
         ],
         "additionalProperties": false
       },
