@@ -10,6 +10,7 @@ import { type KlyroEvent, trackKey } from "../src/events/bus.js";
 import { helperRunsFile } from "../src/helper-runs.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { claudeTranscripts } from "../src/runtimes/claude-code/transcripts.js";
+import { codexHomeDir } from "../src/paths.js";
 import { resolveRuntime, transcriptSources } from "../src/runtimes/index.js";
 import type { AgentRuntime } from "../src/runtimes/types.js";
 import { SESSION_RUNTIMES_READ_BYTES, sessionRuntimesFile } from "../src/session-runtimes.js";
@@ -119,6 +120,14 @@ function event(type: KlyroEvent["type"], ticket: string, at: number): KlyroEvent
 const type = (agentType: unknown) => JSON.stringify({ agentType });
 const row = (cost: TokenCost, label: string) => cost.rows.find((r) => r.label === label);
 const labels = (cost: TokenCost) => cost.rows.map((r) => r.label);
+const CONTEXT_TITLE = "Context and compaction (in brackets: the period before):";
+const CONTEXT_HEADER = "| Role | Requests | Context per request | Over 200k | Compactions | Requests per compaction | Before | After |";
+const SUMMARY_CALL = "The call that writes a compaction's summary is not in any spend here: Claude Code records no usage for it. More compactions mean more of it.";
+/** A role's cells in the table "Context and compaction". */
+function contextCells(lines: readonly string[], role: string): string[] {
+  const table = lines.slice(lines.indexOf(CONTEXT_HEADER));
+  return table.find((l) => l.startsWith(`| ${role} |`))?.split(" | ").slice(1).map((c) => c.replace(/ \|$/, "")) ?? [];
+}
 const printed = (cost: TokenCost, start: string) => tokenCostLines(cost).find((l) => l.startsWith(start));
 
 describe("token cost per role and helper", () => {
@@ -495,7 +504,7 @@ describe("the report's places", () => {
     const s = await setup();
     await s.transcript(s.worker, "w");
     for (const args of [["scorecard"], ["stats", "--cost"]]) {
-      expect(await s.cli(...args)).toMatch(/\n\| All \|[\s\S]*\n\nBy runtime and model:\n\n\| Role \| Runtime \| Model \| Requests \| New input \| Cached input \| Output \| Total \| Total before \|\n/);
+      expect(await s.cli(...args)).toMatch(/\n\| All \|[\s\S]*\n\nBy runtime and model:\n\n\| Role \| Runtime \| Model \| Requests \| New input \| Cached input \| Output \| Total \| Weighted \| Cached share \| Weighted per merged ticket \| Total before \|\n/);
     }
   });
 
@@ -504,7 +513,7 @@ describe("the report's places", () => {
     await s.transcript(s.worker, "w");
     await mkdir(s.paths.stateDir, { recursive: true });
     expect((await runProcess("mkfifo", [sessionRuntimesFile(s.paths.stateDir)])).code).toBe(0);
-    expect(await s.cli("stats", "--cost")).toContain("\n| Worker | claude-code | unknown | 1 | 1 | 2 | 3 | 6 | 0 |\n");
+    expect(await s.cli("stats", "--cost")).toContain("\n| Worker | claude-code | unknown | 1 | 1 | 2 | 3 | 6 | unknown | unknown | unknown | 0 |\n");
   });
 
   it("refuses no report, both reports and a bad period", async () => {
@@ -557,7 +566,7 @@ describe("a runtime that reports no token usage", () => {
     expect(worker).not.toContain("| 0 |");
     expect(printed(cost, "| All |")).toBe("| All | 1 | 1 | 2 | 3 | 6 | n/a | 0 |");
     const lines = tokenCostLines(cost);
-    expect(lines[lines.indexOf("By runtime and model:") - 2]).toBe("Spend unknown, runtime fake reports no token usage.");
+    expect(lines[lines.indexOf(CONTEXT_TITLE) - 2]).toBe("Spend unknown, runtime fake reports no token usage.");
   });
 
   it("leaves out the helpers an unknown role's sessions started", async () => {
@@ -599,7 +608,8 @@ describe("a runtime that reports no token usage", () => {
     const cost = await w.read();
     const lines = tokenCostLines(cost);
     expect(lines.join("\n")).not.toContain("reports no token usage");
-    expect(tokenCostLines({ ...cost, noUsage: ["fake"] })).toEqual([...lines, "", "Spend unknown, runtime fake reports no token usage."]);
+    const at = lines.indexOf(CONTEXT_TITLE) - 1;
+    expect(tokenCostLines({ ...cost, noUsage: ["fake"] })).toEqual([...lines.slice(0, at), "", "Spend unknown, runtime fake reports no token usage.", ...lines.slice(at)]);
   });
 });
 
@@ -649,7 +659,7 @@ describe("helpers run through klyro helper", () => {
 });
 
 describe("by runtime and model", () => {
-  const HEADER = "| Role | Runtime | Model | Requests | New input | Cached input | Output | Total | Total before |";
+  const HEADER = "| Role | Runtime | Model | Requests | New input | Cached input | Output | Total | Weighted | Cached share | Weighted per merged ticket | Total before |";
   /** `claude-code` for the manager and triage, `second` for the worker, both on Claude Code's own folder. */
   const TWO = { runtimes: { second: { kind: "claude-code", command: "claude-second" } }, sessions: { worker: { runtime: "second" } } };
   const AT = FROM + DAY;
@@ -675,7 +685,7 @@ describe("by runtime and model", () => {
     return { ...line, message: { ...(line.message as object), ...(model !== undefined ? { model } : {}) } };
   };
   /** The second table's rows. */
-  const table = (lines: readonly string[]) => (lines.includes(HEADER) ? lines.slice(lines.indexOf(HEADER) + 2) : []);
+  const table = (lines: readonly string[]) => (lines.includes(HEADER) ? lines.slice(lines.indexOf(HEADER) + 2, lines.indexOf("", lines.indexOf(HEADER))) : []);
   /** Runtime and model of each row. */
   const named = (lines: readonly string[]) => table(lines).map((l) => l.split(" | ").slice(1, 3).join(" "));
 
@@ -687,7 +697,7 @@ describe("by runtime and model", () => {
     await w.helper(cwd, "w", "a", type("Explore"), [by("claude-haiku-5-5", [4, 5, 6])]);
     await w.starts({ at: BEFORE, cwd: w.manager, runtime: "claude-code" }, { at: BEFORE, cwd, runtime: "second" });
     const lines = await w.lines();
-    expect(lines.slice(0, lines.indexOf("By runtime and model:"))).toEqual([
+    expect(lines.slice(0, lines.indexOf(CONTEXT_TITLE))).toEqual([
       "| Role | Requests | New input | Cached input | Output | Total | Per merged ticket | Total before |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
       "| Manager | 2 | 13 | 60 | 600 | 673 | n/a | 0 |",
@@ -703,11 +713,15 @@ describe("by runtime and model", () => {
       "By runtime and model:",
       "",
       HEADER,
-      "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-      "| Manager | claude-code | claude-opus-5-5 | 2 | 13 | 60 | 600 | 673 | 0 |",
-      "| Worker | second | claude-sonnet-5-5 | 1 | 10 | 20 | 30 | 60 | 0 |",
-      "| Worker | second | claude-haiku-5-5 | 1 | 1 | 2 | 3 | 6 | 7 |",
-      "| helper: Explore | second | claude-haiku-5-5 | 1 | 4 | 5 | 6 | 15 | 0 |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| Manager | claude-code | claude-opus-5-5 | 2 | 13 | 60 | 600 | 673 | 3016 (0) | 0% (n/a) | n/a (n/a) | 0 |",
+      "| Worker | second | claude-sonnet-5-5 | 1 | 10 | 20 | 30 | 60 | 161 (0) | 1% (n/a) | n/a (n/a) | 0 |",
+      "| Worker | second | claude-haiku-5-5 | 1 | 1 | 2 | 3 | 6 | 16 (35) | 1% (0%) | n/a (n/a) | 7 |",
+      "| helper: Explore | second | claude-haiku-5-5 | 1 | 4 | 5 | 6 | 15 | 35 (0) | 1% (n/a) | n/a (n/a) | 0 |",
+      "",
+      "Weighted: in uncached input tokens of the same model, by the ratios of Anthropic's price list of 28 December 2026. Not a price.",
+      "",
+      "Merged tickets: 0 (before: 0).",
     ]);
   });
 
@@ -723,7 +737,7 @@ describe("by runtime and model", () => {
     await w.session(w.manager, "m", models.map((m, i) => by(m, [0, 0, 100 - i])));
     const lines = await w.lines();
     // unknown, no model, an empty one, and two that are no text share a row.
-    expect(table(lines)[0]).toBe("| Manager | claude-code | unknown | 5 | 0 | 0 | 467 | 467 | 0 |");
+    expect(table(lines)[0]).toBe("| Manager | claude-code | unknown | 5 | 0 | 0 | 467 | 467 | unknown | unknown | unknown | 0 |");
     expect(named(lines).slice(1)).toEqual(["a?b", "?x??https://e.com?", "?synthetic?", "x".repeat(60), "??"].map((m) => `claude-code ${m}`));
   });
 
@@ -818,8 +832,8 @@ describe("by runtime and model", () => {
     const w = await twoWorld(TWO, (id, real) => (id === "second" ? without(id, real) : real));
     await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
     await w.session(w.worker("o/r/2"), "w", [by("m", [1, 1, 1])]);
-    expect(table(await w.lines()).filter((l) => l.startsWith("| Worker |"))).toEqual(["| Worker | second | unknown | unknown | unknown | unknown | unknown | unknown | unknown |"]);
-    // Every role unknown: only the role table.
+    expect(table(await w.lines()).filter((l) => l.startsWith("| Worker |"))).toEqual([`| Worker | second | ${Array(10).fill("unknown").join(" | ")} |`]);
+    // Every role unknown: no second table.
     const none = await twoWorld(TWO, without);
     await none.session(none.manager, "m", [by("m", [1, 1, 1])]);
     expect((await none.lines()).join("\n")).not.toContain("By runtime and model:");
@@ -830,6 +844,281 @@ describe("by runtime and model", () => {
     await w.session(w.manager, "m", [by("m", [1, 1, 1], BEFORE - 1)]);
     const lines = await w.lines();
     expect(lines).not.toContain("By runtime and model:");
-    expect(lines.at(-1)).toMatch(/^Spent by workers/);
+    expect(lines.at(-1)).toBe(SUMMARY_CALL);
+  });
+});
+
+/** A request with `context` cached tokens. */
+const sized = (context: number, at = NOW - DAY) => request(at, [0, context, 1]);
+
+let nextCompaction = 0;
+/** The line Claude Code writes for a compaction. */
+function compaction(preTokens: unknown, at = NOW - DAY, over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    type: "system",
+    subtype: "compact_boundary",
+    uuid: `c${++nextCompaction}`,
+    timestamp: new Date(at).toISOString(),
+    content: "Conversation compacted",
+    compactMetadata: { trigger: "auto", preTokens, postTokens: 38_000 },
+    ...over,
+  };
+}
+
+describe("context and compaction", () => {
+  const cells = async (w: Awaited<ReturnType<typeof world>>, role = "Manager") => contextCells(tokenCostLines(await w.read()), role);
+
+  it("averages the requests' whole context, and gives the share above 200,000", async () => {
+    const w = await world();
+    const mixed = { message: { id: "x", usage: { input_tokens: 50_000, cache_creation_input_tokens: 100_000, cache_read_input_tokens: 150_000, output_tokens: 9 } } };
+    const three = [sized(100_000), sized(200_000), request(NOW - DAY, [0, 0, 0], mixed)];
+    await w.session(w.manager, "m", three);
+    const expected = ["3 (0)", "200k (n/a)", "33% (n/a)", "0 (0)", "n/a (n/a)", "n/a (n/a)", "n/a (n/a)"];
+    expect(await cells(w)).toEqual(expected);
+    await w.session(w.manager, "m", [...three, sized(0)]);
+    expect(await cells(w)).toEqual(expected);
+    // The role table still counts it.
+    expect(row(await w.read(), "Manager")?.now.requests).toBe(4);
+  });
+
+  it("gives the median context before a compaction and at the first request after it, each compaction once", async () => {
+    const w = await world();
+    const lines = [compaction(490_000), sized(0), sized(85_000), sized(300_000), compaction(510_000), sized(91_000)];
+    await w.session(w.manager, "m", lines);
+    expect((await cells(w)).slice(3)).toEqual(["2 (0)", "2 (n/a)", "500k (n/a)", "88k (n/a)"]);
+    // A second transcript that repeats them started later.
+    await w.session(w.manager, "copy", lines, { startedAt: FROM + 2 * HOUR });
+    expect((await cells(w)).slice(3)).toEqual(["2 (0)", "2 (n/a)", "500k (n/a)", "88k (n/a)"]);
+    await w.session(w.manager, "m", [...lines, compaction(500_000)]);
+    expect((await cells(w)).slice(3)).toEqual(["3 (0)", "1 (n/a)", "500k (n/a)", "88k (n/a)"]);
+  });
+
+  it("does not take a request from before the compaction, written again after it, as the one that follows", async () => {
+    const w = await world();
+    const old = sized(400_000);
+    await w.session(w.manager, "m", [old, compaction(410_000), old, sized(90_000)]);
+    expect((await cells(w)).at(-1)).toBe("90k (n/a)");
+  });
+
+  it("divides the requests by the compactions", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", Array.from({ length: 30 }, (_, i) => (i % 10 === 0 ? [compaction(400_000), sized(1000)] : [sized(1000)])).flat());
+    expect((await cells(w)).slice(3, 5)).toEqual(["3 (0)", "10 (n/a)"]);
+  });
+
+  it("puts a compaction and the request after it in the period of the compaction", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [compaction(400_000, FROM - 1), sized(90_000, FROM + 1)]);
+    expect(await cells(w)).toEqual(["1 (0)", "90k (n/a)", "0% (n/a)", "0 (1)", "n/a (0)", "n/a (400k)", "n/a (90k)"]);
+  });
+
+  it("counts a compaction without a usable size, and leaves the median to the others", async () => {
+    const w = await world();
+    const odd = [compaction(undefined), compaction("490000"), compaction(-5), compaction(0), compaction(1.5), compaction(1, NOW - DAY, { compactMetadata: null })];
+    await w.session(w.manager, "m", [...odd, compaction(300_000)]);
+    expect((await cells(w)).slice(3)).toEqual(["7 (0)", "0 (n/a)", "300k (n/a)", "n/a (n/a)"]);
+    await w.session(w.manager, "m", odd);
+    expect((await cells(w))[5]).toBe("n/a (n/a)");
+  });
+
+  it("does not count a compaction without an id or a time", async () => {
+    const w = await world();
+    const at = NOW - DAY;
+    await w.session(w.manager, "m", [
+      ...[undefined, "", 7].map((uuid) => compaction(300_000, at, { uuid })),
+      ...[undefined, "soon"].map((timestamp) => compaction(300_000, at, { timestamp })),
+      compaction(300_000, at, { type: "user" }),
+      compaction(300_000, at, { subtype: "local_command" }),
+      sized(5),
+    ]);
+    expect((await cells(w))[3]).toBe("0 (0)");
+  });
+
+  it("leaves out what a helper did", async () => {
+    const w = await world();
+    const cwd = w.worker("o/r/2");
+    await w.session(cwd, "w", []);
+    await w.helper(cwd, "w", "a", type("Explore"), [sized(300_000), compaction(400_000), sized(90_000)]);
+    const none = ["0 (0)", "n/a (n/a)", "n/a (n/a)", "0 (0)", "n/a (n/a)", "n/a (n/a)", "n/a (n/a)"];
+    for (const role of ["Manager", "Worker", "Triage"]) expect(await cells(w, role)).toEqual(none);
+  });
+
+  it("prints one unknown per cell for a role whose spend is unknown, and has its place and its line", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [sized(5)]);
+    const transcripts = { ...claudeOnly(w.projectsDir), noUsage: ["fake"], unknownRoles: ["worker" as const], roleIds: { ...ROLE_IDS, worker: "fake" } };
+    const lines = tokenCostLines((await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost);
+    expect(contextCells(lines, "Worker")).toEqual(Array(7).fill("unknown"));
+    const at = lines.indexOf(CONTEXT_TITLE);
+    expect(at).toBeGreaterThan(lines.findIndex((l) => l.startsWith("Spend unknown, runtime fake")));
+    expect(lines.slice(at + 7, at + 11)).toEqual(["", SUMMARY_CALL, "", "By runtime and model:"]);
+  });
+
+  it("shows the compactions of a role on Codex as unknown, only in the period it ran there", async () => {
+    const w = await world();
+    const config = parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } });
+    const transcripts = transcriptSources(config, { KLYRO_STATE_DIR: w.stateDir, CLAUDE_CONFIG_DIR: dirname(w.projectsDir) }, "/home/owner");
+    const cwd = w.worker("o/r/2");
+    const id = "00000000-0000-4000-8000-000000000001";
+    const codex = (kind: string, payload: object) => ({ type: kind, timestamp: new Date(NOW - DAY).toISOString(), payload });
+    await put(
+      join(codexHomeDir(w.stateDir), "sessions", "2026", "12", "09", `rollout-2026-12-09T12-00-00-${id}.jsonl`),
+      [
+        codex("session_meta", { id, session_id: id, cwd }),
+        codex("token_usage_record", { thread_id: id, response_id: "x1", model: "claude-opus-5-6", usage: { input_tokens: 250_000, cached_input_tokens: 240_000, cache_write_input_tokens: 0, output_tokens: 5 } }),
+      ],
+      NOW,
+    );
+    const lines = async () => tokenCostLines((await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost);
+    const unknown = Array(4).fill("unknown");
+    expect(contextCells(await lines(), "Worker")).toEqual(["1 (0)", "250k (n/a)", "100% (n/a)", "unknown (0)", ...Array(3).fill("unknown (n/a)")]);
+    // Another source's model has no weights, whatever its name.
+    expect((await lines()).find((l) => l.startsWith("| Worker | cx | claude-opus-5-6 |"))).toMatch(/ \| unknown \| unknown \| unknown \| 0 \|$/);
+    await w.session(cwd, "w", [compaction(400_000), sized(150_000), compaction(300_000, FROM - 2), sized(80_000, FROM - 1)]);
+    expect(contextCells(await lines(), "Worker")).toEqual(["2 (1)", "200k (80k)", "50% (0%)", ...["1", "1", "300k", "80k"].map((v, i) => `${unknown[i]} (${v})`)]);
+  });
+
+  it("prints what each source that reports compactions says about their spend, once", async () => {
+    const w = await world();
+    const only = claudeOnly(w.projectsDir);
+    const empty = join(await tempDir(), "projects");
+    await mkdir(empty);
+    const [claude] = only.sources;
+    const [other] = claudeOnly(empty).sources;
+    if (claude === undefined || other === undefined) return expect.fail("no source");
+    const notes = async (...sources: (typeof claude)[]) => {
+      const lines = tokenCostLines((await readTokenCost({ transcripts: { ...only, sources }, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost);
+      return lines.slice(lines.indexOf(CONTEXT_TITLE) + 7).filter((l) => l !== "");
+    };
+    const { reportsCompactions: _flag, ...without } = other;
+    expect(await notes(claude, other)).toEqual([SUMMARY_CALL]);
+    expect(await notes(claude, { ...other, compactionNote: "Another note." })).toEqual([SUMMARY_CALL, "Another note."]);
+    expect(await notes(without)).toEqual([]);
+  });
+
+  it("repeats no text of a compaction's line", async () => {
+    const w = await world();
+    const marker = "MARKER-TEXT";
+    await w.session(w.manager, "m", [
+      compaction(300_000, NOW - DAY, { uuid: marker, content: marker, requestId: marker, compactMetadata: { trigger: marker, preTokens: 300_000, userContext: marker, [marker]: marker } }),
+      sized(5),
+    ]);
+    const text = tokenCostLines(await w.read()).join("\n");
+    expect(text).toContain("300k");
+    expect(text).not.toContain(marker);
+  });
+
+  it("is the same in the scorecard and in klyro stats --cost", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [sized(300_000), compaction(400_000), sized(90_000)]);
+    const table = (text: string) => text.slice(text.indexOf(CONTEXT_TITLE), text.indexOf(SUMMARY_CALL));
+    const files = async () => (await readdir(w.stateDir, { recursive: true })).sort();
+    const paths = { ...(await tempPaths()), stateDir: w.stateDir };
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
+    const cli = async (...args: string[]) => {
+      let out = "";
+      await buildProgram({
+        env: { CLAUDE_CONFIG_DIR: dirname(w.projectsDir) },
+        paths,
+        clock: new FakeClock(),
+        run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run,
+        out: (t) => void (out += t),
+        fail: () => {},
+        interactive: async () => 0,
+      })
+        .exitOverride()
+        .parseAsync(["node", "klyro", ...args]);
+      return out;
+    };
+    const before = await files();
+    const stats = table(await cli("stats", "--cost", "--days", "7"));
+    expect(await files()).toEqual(before);
+    expect(stats).toContain("| Manager | 2 (0) | 195k (n/a) | 50% (n/a) | 1 (0) | 2 (n/a) | 400k (n/a) | 90k (n/a) |");
+    expect(table(await cli("scorecard"))).toBe(stats);
+  });
+});
+
+describe("weighted spend", () => {
+  /** 1,000 uncached, 1,000 written for 5 minutes, 1,000 for 1 hour, 100,000 cached and 1,000 output. */
+  const spend = (model: string, at = NOW - DAY) =>
+    request(at, [0, 0, 0], {
+      message: {
+        model,
+        usage: { input_tokens: 1000, cache_creation_input_tokens: 2000, cache_creation: { ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 1000 }, cache_read_input_tokens: 100_000, output_tokens: 1000 },
+      },
+    });
+  /** The three cells of the manager's row for `model`. */
+  const cells = (cost: TokenCost, model: string) =>
+    tokenCostLines(cost)
+      .find((l) => l.startsWith("| Manager | ") && l.split(" | ")[2] === model)
+      ?.split(" | ")
+      .slice(8, 11);
+
+  it("weighs a model's tokens by its own ratios", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", ["claude-opus-5-6", "claude-opus-5", "claude-opus-5-6-20261101"].map((model) => spend(model)));
+    const cost = await w.read();
+    expect(cost.byRuntime.map((r) => [r.model, r.weighted?.now.total])).toEqual([["claude-opus-5", 19_250], ["claude-opus-5-6", 14_250], ["claude-opus-5-6-20261101", 14_250]]);
+    expect(cells(cost, "claude-opus-5-6")).toEqual(["14k (0)", "35% (n/a)", "n/a (n/a)"]);
+    expect(cells(cost, "claude-opus-5")).toEqual(["19k (0)", "52% (n/a)", "n/a (n/a)"]);
+    // Cache writes for 1 hour are still part of the new input.
+    expect(row(cost, "Manager")?.now).toEqual({ requests: 3, newInput: 9000, cachedInput: 300_000, output: 3000 });
+  });
+
+  it("divides by the tickets merged in the same period, and names both numbers", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [spend("claude-opus-5-6"), spend("claude-opus-5-6", FROM - DAY)]);
+    const merged = [event("merged", "o/r#2", NOW - 1), event("merged", "o/r#3", NOW - 1), event("merged", "o/r#4", FROM - 1)];
+    const cost = await w.read(merged);
+    expect(cells(cost, "claude-opus-5-6")).toEqual(["14k (14k)", "35% (35%)", "7125 (14k)"]);
+    expect(tokenCostLines(cost)).toContain("Merged tickets: 2 (before: 1).");
+    expect(cells(await w.read(merged.slice(2)), "claude-opus-5-6")?.[2]).toBe("n/a (14k)");
+  });
+
+  it("shows 0 and n/a for a period without spend", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [spend("claude-opus-5-6", FROM - DAY), compaction(300_000, FROM - DAY)]);
+    const cost = await w.read([event("merged", "o/r#2", FROM - 1)]);
+    expect(cells(cost, "claude-opus-5-6")).toEqual(["0 (14k)", "n/a (35%)", "n/a (14k)"]);
+    expect(tokenCostLines(cost).join("\n")).not.toMatch(/NaN|Infinity/);
+  });
+
+  it("weighs a listed model whose session's runtime is unknown", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [spend("claude-opus-5-6")]);
+    const only = claudeOnly(w.projectsDir);
+    const transcripts = { ...only, runtimeIds: { [only.sources[0]?.location ?? ""]: ["claude-code", "second"] } };
+    const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
+    expect(cost.byRuntime[0]?.runtime).toBe("unknown");
+    expect(cells(cost, "claude-opus-5-6")?.[0]).toBe("14k (0)");
+  });
+
+  it("names the price list of each source that has weights, once", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [spend("claude-opus-5-6")]);
+    const only = claudeOnly(w.projectsDir);
+    const empty = join(await tempDir(), "projects");
+    await mkdir(empty);
+    const [claude] = only.sources;
+    const [other] = claudeOnly(empty).sources;
+    if (claude === undefined || other === undefined) return expect.fail("no source");
+    const { tokenWeights: _none, ...bare } = other;
+    const lists = async (...more: (typeof claude)[]) => {
+      const transcripts = { ...only, sources: [claude, ...more] };
+      const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
+      return tokenCostLines(cost).filter((l) => l.startsWith("Weighted: ")).map((l) => /ratios of (.*)\. Not a price\.$/.exec(l)?.[1]);
+    };
+    const anthropic = "Anthropic's price list of 28 December 2026";
+    expect(await lists(other, bare)).toEqual([anthropic]);
+    expect(await lists({ ...other, tokenWeights: { priceList: "another list", of: () => undefined } })).toEqual([anthropic, "another list"]);
+  });
+
+  it("guesses no ratio from a similar name", async () => {
+    const w = await world();
+    const others = ["claude-opus-5-7", "claude-opus-5-60", "claude-opus-5-6-2026", "gpt-x"];
+    await w.session(w.manager, "m", others.map((model) => spend(model)));
+    const cost = await w.read();
+    for (const model of others) expect(cells(cost, model), model).toEqual(["unknown", "unknown", "unknown"]);
   });
 });

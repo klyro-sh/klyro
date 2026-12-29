@@ -7,7 +7,7 @@ import { type Runner, runProcess } from "../src/exec.js";
 import { resolvePaths } from "../src/paths.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { HELPER_CHECK, HELPER_ISOLATED, helperProfile, helperProfileHolds } from "../src/runtimes/codex/sandbox.js";
-import { fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { expectOnlyEmptyRun, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** A read-only helper on Codex (klyro-sh/klyro#578): its isolation check, its reply and doctor. test/helper.test.ts has `klyro helper` itself. */
 
@@ -34,7 +34,8 @@ describe("the isolation check", () => {
     const [, args, options] = run.mock.calls[0]!;
     expect(args.slice(-6, -1)).toEqual(["--", "/bin/sh", "-c", HELPER_CHECK, "sh"]);
     expect(options?.timeoutMs).toBe(15_000);
-    expect([await readdir(stateDir), await readdir(tempRoot)]).toEqual([[], []]);
+    await expectOnlyEmptyRun(stateDir);
+    expect(await readdir(tempRoot)).toEqual([]);
   });
 });
 
@@ -81,7 +82,7 @@ it("escapes a DEL in the instructions, which TOML refuses bare", async () => {
     return { code: args[0] === "sandbox" ? 0 : 1, stdout: HELPER_ISOLATED, stderr: "" };
   };
   const env = { HOME: await tempDir(), KLYRO_STATE_DIR: await tempDir() };
-  await codexRuntime("cx", { command: "codex" }).runHelper!(run, { command: "/c/codex", system, prompt: "p", model: null, tools: [], settingsFile: "", pluginDir: "", cwd: "/w", env, timeoutMs: 5, signal: new AbortController().signal });
+  await codexRuntime("cx", { command: "codex" }, { stateDir: env.KLYRO_STATE_DIR }).runHelper!(run, { command: "/c/codex", system, prompt: "p", model: null, tools: [], settingsFile: "", pluginDir: "", cwd: "/w", env, timeoutMs: 5, signal: new AbortController().signal });
   expect(sent).not.toContain("\u007f");
   expect(JSON.parse(sent)).toMatch(/^a "quote", a \\ and a \u007f\n\nYou read files/);
 });
@@ -98,7 +99,7 @@ describe("a helper's reply", () => {
     const stdout = events.map((event) => `${JSON.stringify(event)}\n`).join("");
     const run: Runner = async (_program, args) => (args[0] === "sandbox" ? { code: 0, stdout: HELPER_ISOLATED, stderr: "" } : { code, stdout, stderr: "first\nit broke\n" });
     const env = { HOME: await tempDir(), KLYRO_STATE_DIR: await tempDir() };
-    return codexRuntime("cx", { command: "codex" }).runHelper!(run, { command: "/c/codex", system: "s", prompt: "p", model: null, tools: [], settingsFile: "", pluginDir: "", cwd: "/w", env, timeoutMs: 5, signal: new AbortController().signal });
+    return codexRuntime("cx", { command: "codex" }, { stateDir: env.KLYRO_STATE_DIR }).runHelper!(run, { command: "/c/codex", system: "s", prompt: "p", model: null, tools: [], settingsFile: "", pluginDir: "", cwd: "/w", env, timeoutMs: 5, signal: new AbortController().signal });
   }
   const turn = (...events: readonly object[]) => reply([...started, ...events, completed]);
 

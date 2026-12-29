@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect } from "vitest";
@@ -16,6 +16,16 @@ export async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "klyro-test-"));
   dirs.push(dir);
   return dir;
+}
+
+/** Fails when a state folder holds anything but an empty `run` for the owner alone, which `withRunFolder` leaves. */
+export async function expectOnlyEmptyRun(stateDir: string): Promise<void> {
+  const names = await readdir(stateDir);
+  if (names.length === 0) return;
+  expect(names, "the state folder afterwards").toEqual(["run"]);
+  const run = join(stateDir, "run");
+  expect(await readdir(run), "the run folder afterwards").toEqual([]);
+  expect((await stat(run)).mode & 0o777).toBe(0o700);
 }
 
 export async function tempPaths(): Promise<KlyroPaths> {

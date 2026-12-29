@@ -311,7 +311,7 @@ flowchart LR
   - `admin.ts`: remote setup, off and enroll, shared by the CLI and the page.
   - `keys.ts`: `klyro remote keys` and its `remove`, over the devices' passkeys and the app's signing keys.
 - `src/roles.ts`: Per-role settings and prompt additions.
-- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, the secret check of a draft, the release check and `klyro verify`.
+- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, the Codex runtime, the secret check of a draft, the release check and `klyro verify`.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
   [docs/runtimes.md](docs/runtimes.md) says how to add one.
@@ -389,7 +389,7 @@ flowchart LR
   A new command goes in one of the two lists, except under `worker` and `hook`; `test/terminal-activity.test.ts` checks it.
 - `src/tickets/`: Ticket refs, statuses, briefs and their review hash.
 - `src/token-cost.ts`: Token cost per role and helper.
-  It and the triage cost read transcripts through the role's runtime's `TranscriptSource`; Claude Code's is `src/runtimes/claude-code/transcripts.ts`, Codex's `src/runtimes/codex/transcripts.ts`.
+  It and the triage cost read transcripts through the role's runtime's `TranscriptSource`; Claude Code's is `src/runtimes/claude-code/transcripts.ts`, with the ratios of its models' tokens in `src/runtimes/claude-code/token-weights.ts`, Codex's `src/runtimes/codex/transcripts.ts`.
 - `src/tracker/`: The `Tracker` interface every ticket read and write goes through.
   - `blockers.ts`: what every tracker refuses in `addBlocker`.
   - `closings.ts`: which tickets a PR closes, per tracker (`trackerClosings`).
