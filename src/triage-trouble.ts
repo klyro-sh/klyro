@@ -50,7 +50,7 @@ const CAUSES = Object.keys(CAUSE_WORDS) as Cause[];
 export type TroubleRead = Readonly<Record<Cause, boolean | undefined>>;
 
 /** Why no session could be started, in the item's words. */
-const NO_START_WORDS = {
+export const NO_START_WORDS = {
   off: "the triage is off (selfImprovement.enabled)",
   paused: "the triage is paused by its stop rule",
 } as const;
