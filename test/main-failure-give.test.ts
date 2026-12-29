@@ -15,6 +15,7 @@ import { ClerkStateStore } from "../src/pipeline/state.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { tracksFile } from "../src/tracks/registry.js";
 import { recordTriageStart, recordTriageStartForFailures, TRIAGE_SESSION } from "../src/triage-cost.js";
+import { GATE_OFF_PROMPT } from "../src/triage-start.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub, type FakeIssue, type FakePull } from "./fake-github.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
@@ -143,6 +144,13 @@ const spend = async (w: World) => {
 };
 
 describe("an open failure is given", () => {
+  it.each([[true, false], [false, true]])("with the quality gate %s, to a session whose prompt says that it is off: %s", async (qualityGate, told) => {
+    const w = await world({ self: { qualityGate } });
+    await w.go(0);
+    expect(w.prompts).toHaveLength(1);
+    expect(w.prompts[0]?.includes(GATE_OFF_PROMPT)).toBe(told);
+  });
+
   it("to one new session, and to none while it works", async () => {
     const w = await world();
     expect((await w.go(0)).actions).toContain(`start ${TRIAGE_SESSION} for the failure on main in ${ISSUE}`);

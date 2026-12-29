@@ -1009,8 +1009,26 @@ No event is written, since no manager listens.
   It may close several issues that are on no track.
   A draft waits.
 - **When one is ready.**
-  By the same functions as a ticket's pull request (`src/pipeline/merge-rules.ts`): approved, green, mergeable, with `klyro/security` and `klyro/review` passed on the head, and settled.
+  By the same functions as a ticket's pull request (`src/pipeline/merge-rules.ts`): approved, green, mergeable, with `klyro/security` and `klyro/review` passed on the head while `selfImprovement.qualityGate` is on, its default, and settled.
   `klyro/proof` and `klyro/scenario` are not asked for.
+- **Without the quality gate.**
+  With `selfImprovement.qualityGate` off, a result of the two that is missing or does not count no longer keeps one from being ready.
+  One that failed or is pending on the head still does, through GitHub's checks.
+  Nothing of Klyro then scans the pull request for a secret or reviews it before it merges.
+  The clerk reads the key at the start of each pull request and again at the last read before a merge; a config that cannot be read counts as on.
+  - **The question.**
+    While the two have not both passed, it says "Klyro's security gate and code review have not both passed on this head, and `selfImprovement.qualityGate` is off" in place of the line that they passed, and its recommendation names no gate.
+    With the key off, a question whose line is not the one the clerk would write now is withdrawn, answered or not, and the run goes on as for a head without a question: it asks again, or merges where nothing asks.
+    With the key on, one that says both passed stays while a result does not count, and one that says they have not both passed is withdrawn.
+    A config that cannot be read withdraws none.
+  - **Right before the merge.**
+    The results of the last full read count, and with the key off a merge on an answer makes a fresh one too.
+    When a result has not passed there, the merge stops if the key is on by then or the config cannot be read, or if the question said that both passed.
+    With both passed it goes ahead.
+  - **The record.**
+    A merge without a passed result leaves a comment first that names each such result and no other, "Klyro: merged without a passed `klyro/review`: `selfImprovement.qualityGate` is off.", by the rules of the record below.
+    When the merge skipped the owner's answer or its signature too, one comment holds both sentences, that one first.
+    Its mark in `sent` has `+security` and `+review` after the word for each such result, and the word is `gate` for a merge on a signed answer: `triage-record:<pr>:<head>:gate+security+review:0`.
 - **The question.**
   While `selfImprovement.autoMerge` is off, its default, the clerk always asks, whatever a track's `auto_merge` or `gates.autoMerge` says, with a `merge-triage-` decision (see "Decision inbox").
   Its evidence names the head's full sha and the base branch, the checks, the approval, the merge state, the gate results, the sensitive files (without those `gates.sensitiveExcept` names) and every dependency, whatever `gates.holdNewDependencies` says.
@@ -1040,7 +1058,7 @@ No event is written, since no manager listens.
     The question's `why` names which of these made it ask.
     A file list that cannot be read stops it for that run.
   - **Right before the merge** the clerk reads the pull request, its label, its questions, the setting and the update settings once more.
-    An approval that is gone, a check that is not green, a merge state that is not clean, a missing gate result, the setting off, auto update on with the channel `branch`, the label, any question about this head, another head or base branch, a draft or a closing line for a track's ticket stops it.
+    An approval that is gone, a check that is not green, a merge state that is not clean, a missing gate result while `selfImprovement.qualityGate` is on, the setting off, auto update on with the channel `branch`, the label, any question about this head, another head or base branch, a draft or a closing line for a track's ticket stops it.
     The label does not stop a merge on an answer of the owner that counts.
   - **The record.**
     The clerk then posts one comment, "Klyro: merged without owner approval: `selfImprovement.autoMerge` is on.", with how many files `gates.sensitiveExcept` let through, notes it in `sent` of `clerk.json` (`triage-record:<pr>:<head>:automerge:<excepted files>`), saves that, and only then merges.
@@ -1059,13 +1077,14 @@ No event is written, since no manager listens.
     The key's help and the page's question before it is turned off say both.
   - **The record.**
     Before a merge on an unsigned answer the clerk posts one comment, "Klyro: merged on an owner answer without a passkey signature: `selfImprovement.requireSignature` is off.", by the rules of the record above; its mark is `triage-record:<pr>:<head>:requiresignature:0`.
-    A merge on a signed answer leaves none.
+    A merge on a signed answer leaves none, unless a gate result had not passed.
 - **What an answer does.**
   A `merge` that counts merges by squash, at the head's sha, and only while the full sha and the base branch in the question are those read now; the clerk reads the answer and the pull request, with the issues it closes, once more right before.
   When GitHub refuses, the answer stays and the next run tries again.
   A `hold` that counts is marked acted on and stands for that head for good, also when the pull request leaves it and comes back: the clerk asks again only about another head.
 - **What withdraws a question,** open or answered `merge`: another head or base branch, a conflict, a change request, a pull request that is merged, closed, no longer followed or not on record.
   An old `merge` so never counts again; the clerk asks anew once the pull request is ready.
+  So does a line about the quality gate that no longer holds (see "Without the quality gate").
   A lost approval or checks no longer green withdraw nothing: the answer counts once the pull request is ready again on that head.
   A question the owner withdrew is not asked again for that head.
 - **One that stands still.**
@@ -1139,6 +1158,7 @@ No event is written, since no manager listens.
   - **What it says.**
     Klyro's own words, with one line for each pull request: its ref, the short sha, the causes and the number of the notice.
     No title, branch, review or check name crosses into it.
+    While `selfImprovement.qualityGate` is off, the prompt of a session it starts also says so and what that changes (`GATE_OFF_PROMPT` in `src/triage-start.ts`), read right before the start; a config that cannot be read adds nothing, and a message to a session that is there never holds it.
     It points to the playbook's `pull-request.md`, which has the session read the check, the review or the conflict itself, as data, fix it on the same branch or answer the finding, and never merge.
 
 **A failure on `main`.**
@@ -1163,6 +1183,7 @@ After it followed the triage's pull requests, and before it tells the triage of 
   A comment on the issue sends and starts nothing.
   The text is Klyro's own words with one line per issue: its ref and the number of the notice.
   No title, text or comment crosses into it.
+  The prompt of a session it starts holds the text about the quality gate too, while `selfImprovement.qualityGate` is off (see "What the triage is told").
   It points to the playbook's `main-failure.md`, which has the session read the issue (`klyro ticket text --trusted`) and the logs itself, as data, and never merge.
 - **The limits,** all constants.
   One issue gets at most 3 notices, and at most 3 sessions start for failures in 24 hours over all issues, counted from `triage-runs.jsonl`; when that file cannot be read, none starts.
@@ -2151,13 +2172,17 @@ The config's `gates` section sets them for every track at once, along with five 
   In `klyro-sh/klyro` it holds only for changelog entries and `SPEC.md`, which the help and that question say too.
   `selfImprovement.requireSignature`, on by default, says in the same way whether an answer about one counts only signed: no track's switch and no gate changes that, and the key changes no other decision.
   It is signed as a gate is, and the Settings page and `klyro doctor` name it as looser while it is off.
+  `selfImprovement.qualityGate`, on by default, says whether one needs a passed `klyro/security` and `klyro/review` on its head: no track's switch and no gate changes that, and the key changes no ticket's pull request.
+  It is signed and named as looser in the same way.
+  With `selfImprovement.autoMerge` on too, one in which nothing asks merges on GitHub's approval and checks alone; with `selfImprovement.requireSignature` off as well, only these are left between the triage session and the branch.
+  The key's help and the page's question before it is turned off say both, and that nothing of Klyro then scans the pull request for a secret or reviews it.
 - **Records.**
   A record of a skipped gate names what loosened it: `gates.<name>`, or the track's switch.
   A clerk run uses the gates as it read them at its start.
   When `requireSignature` turns off during a run, that run does not merge on an unsigned answer; the next run reads the gate again and records its source.
 - **Only the owner changes a gate.**
   `klyro config set gates` and `gates.<name>` refuse in a Klyro session, and the guard refuses the call in every role (see "Owner-only commands" in "Session sandbox").
-  Both refuse in the same way what decides a merge that asks nobody: `selfImprovement.autoMerge`, `selfImprovement.repo` and `selfImprovement` as a whole, `selfImprovement.requireSignature`, which lets an unsigned answer merge, `sensitivePaths`, `github.checksApp` and all under these two, `github` as a whole, and `updates.auto`, `updates.channel` and `updates` as a whole.
+  Both refuse in the same way what decides a merge that asks nobody: `selfImprovement.autoMerge`, `selfImprovement.repo` and `selfImprovement` as a whole, `selfImprovement.requireSignature`, which lets an unsigned answer merge, `selfImprovement.qualityGate`, which lets one merge without a passed gate, `sensitivePaths`, `github.checksApp` and all under these two, `github` as a whole, and `updates.auto`, `updates.channel` and `updates` as a whole.
   The other keys of `selfImprovement`, `github` and `updates` stay allowed.
   On the page the gates are rows under Safety in Settings, `gates.sensitiveExcept` under Before a merge and the others under "What Klyro asks you first".
   A change needs a registered passkey and its signature over the exact change (see "Signed changes").
@@ -2171,7 +2196,7 @@ The config's `gates` section sets them for every track at once, along with five 
   The page refuses (409) to remove a track that stores a gate of its own that is not looser than its default: removing the track and adding it again would drop that value.
   `klyro track remove` in the owner's terminal does it, and so does a "close" answer to the clerk's question about a finished track, which names the gate.
 
-An older build refuses a config that holds `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `gates`, or a gate it does not know such as `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges` or `gates.folderTrust`, so remove the key, the section or that gate before going back to one.
+An older build refuses a config that holds `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `selfImprovement.qualityGate`, `gates`, or a gate it does not know such as `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges` or `gates.folderTrust`, so remove the key, the section or that gate before going back to one.
 A build from before `gates.messagePeople` and `gates.breakingChanges` does not restore a manager whose launch record holds the two folder variables: stop and start each manager after going back.
 A build from before `repoTrust.runtimes` cannot read a standing approval that holds it (see "Decision inbox"): it answers no folder-trust prompt of that repository, and asks about none, until the decision's file is moved away or Klyro is updated again.
 An older build also refuses a config that holds `sessions.track-author`: remove that section before going back to one.
@@ -3907,7 +3932,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
     - A press on Copy or a link answers nothing and sends nothing to Klyro.
   - **Settings behind a decision.**
     An open decision, also one answered or past, links just before "What Klyro checked" to the settings that can change when Klyro asks it, each by its title and to its own row.
-    The server picks them by what the decision is, never by its text (`decisionSettings` in `src/web/views.ts`): the track's `autoMerge` and `gates.sensitiveExcept` for the clerk's merge question of a ticket, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `gates.sensitiveExcept`, `gates.holdNewDependencies`, `updates.auto` and `updates.channel` for that of a pull request of the triage, whatever their values are, `gates.acceptResults` for its question to accept a result, `gates.messagePeople` and `gates.breakingChanges` for those two "ask first" items, with a line that the gate covers a track's managers only, and `gates.folderTrust` for a worker's folder.
+    The server picks them by what the decision is, never by its text (`decisionSettings` in `src/web/views.ts`): the track's `autoMerge` and `gates.sensitiveExcept` for the clerk's merge question of a ticket, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `selfImprovement.qualityGate`, `gates.sensitiveExcept`, `gates.holdNewDependencies`, `updates.auto` and `updates.channel` for that of a pull request of the triage, whatever their values are, `gates.acceptResults` for its question to accept a result, `gates.messagePeople` and `gates.breakingChanges` for those two "ask first" items, with a line that the gate covers a track's managers only, and `gates.folderTrust` for a worker's folder.
     Every other decision has none, and so has a row of the list.
     A link answers nothing.
     Over Tailscale with `remote.full` off, where Settings is not served, `GET /decisions` sends none.
@@ -4085,7 +4110,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
     The answer to that change may never arrive, since its route is gone: when the request was sent and the network failed, or what came back is not Klyro's JSON, the page says why, that remote access is probably off now, and that it is still on if the page still loads.
     A failed challenge, a cancelled prompt or a refusal says it was not done.
   - **Signed changes.**
-    Once a passkey is registered, a change that weakens a safety check needs a passkey signature over exactly that change, through the same challenge as the Roles prompts (single-use, two minutes): replacing the passkey, setting up or turning off remote access, removing a device's passkey, turning a track's `requireSignature`, `scenarioBeforeMerge`, `requireBriefReview`, `qualityGate` or `holdNewDependencies` off or its `autoMerge` on (the value is read as the track registry reads it, so `" false"` is `false`), resetting one of those switches to `default`, and a config key under `gates.*`, `remote.*`, `identity.*`, `sessions.sandbox.*`, `sessions.network.*`, `qualityGate.*`, `providers.*` or `runtimes.*`, or `defaultRuntime`, `sessions.manager.runtime`, `sessions.worker.runtime`, `sessions.worker.allowPreviewRuntime`, `sessions.triage.runtime`, `sessions.track-author.runtime`, `sessions.agentRuntimes.*`, `inbox.blindPickRuntime`, `sessions.permissionMode`, `sessions.plugin`, `sessions.claude`, `janitor.disposableIgnored`, `selfImprovement.repo`, `selfImprovement.fixes`, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `github.acceptedBypass`, `github.checksApp`, `updates.channel`, `updates.auto` or `sensitivePaths`.
+    Once a passkey is registered, a change that weakens a safety check needs a passkey signature over exactly that change, through the same challenge as the Roles prompts (single-use, two minutes): replacing the passkey, setting up or turning off remote access, removing a device's passkey, turning a track's `requireSignature`, `scenarioBeforeMerge`, `requireBriefReview`, `qualityGate` or `holdNewDependencies` off or its `autoMerge` on (the value is read as the track registry reads it, so `" false"` is `false`), resetting one of those switches to `default`, and a config key under `gates.*`, `remote.*`, `identity.*`, `sessions.sandbox.*`, `sessions.network.*`, `qualityGate.*`, `providers.*` or `runtimes.*`, or `defaultRuntime`, `sessions.manager.runtime`, `sessions.worker.runtime`, `sessions.worker.allowPreviewRuntime`, `sessions.triage.runtime`, `sessions.track-author.runtime`, `sessions.agentRuntimes.*`, `inbox.blindPickRuntime`, `sessions.permissionMode`, `sessions.plugin`, `sessions.claude`, `janitor.disposableIgnored`, `selfImprovement.repo`, `selfImprovement.fixes`, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `selfImprovement.qualityGate`, `github.acceptedBypass`, `github.checksApp`, `updates.channel`, `updates.auto` or `sensitivePaths`.
     Before a passkey exists the page refuses those config keys and setting up remote access (409, register a passkey first; `klyro config set` and `klyro remote setup` in a terminal still work), so a local process cannot change them with nothing asked; the track switches and the actions that only close a way in still go through after one more question.
     An enrollment code always needs the passkey: a code lets a device sign as the owner, so a session that can reach the local page must not make one.
     Approving a merge, with the Approve merge button or as an answer to a merge question, is signed each time too, on every track (see "Step-up"); the button's dialog says so.
@@ -5248,6 +5273,7 @@ A window may cross midnight.
     A run the clerk started for pull requests is recorded with their number in `pulls`, and its line says `for <n> pull requests` in place of the entries that waited.
     One for failures on `main` is recorded with the number of issues in `failures`, and its line says `for <n> failures on main`.
   - **Review helpers:** the two helpers of the quality gate run only for a head of a triage pull request whose change no helper has read, never on a timer.
+    With `selfImprovement.qualityGate` off the triage starts them only for a result that failed on a head.
     Their cost is part of the triage's run, and the stop rule below ends them with it.
   - **Stop rule:** a run that fixed nothing and opened no PR or issue is idle.
     After `selfImprovement.triageStopAfter` idle runs in a row (default 3; 0 never stops), the triage starts no more sessions.
@@ -6439,7 +6465,7 @@ What is left: a path in a report that names no file, which another workflow of t
 A text that the session obeys could have its shell run any command with the owner's rights: read files, send them to any host, and act on GitHub with the owner's sign-in.
 The guard refuses a merge there, but it is a seatbelt that a script gets past; the branch protection of `main` still asks for an approval and green checks.
 What limits this: only an issue the workflow's own token filed starts a session, and a comment never does; it happens only on a machine whose owner may push to the repository, with `selfImprovement.fixes` at `prs`; no text of the issue is in the prompt; and at most 3 sessions start for failures in 24 hours.
-The clerk merges a pull request on no track only with the owner's answer, signed unless the owner turned `selfImprovement.requireSignature` off, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks (see "Triage pull requests"): one that such a session opened then merges with no question too, by the same rules as every other fix of the triage, once a reviewer other than its author approved it, which the owner accepted; one that closes a ticket of a registered track follows that track's switches.
+The clerk merges a pull request on no track only with the owner's answer, signed unless the owner turned `selfImprovement.requireSignature` off, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks (see "Triage pull requests"): one that such a session opened then merges with no question too, by the same rules as every other fix of the triage, once a reviewer other than its author approved it, which the owner accepted, and with `selfImprovement.qualityGate` off without Klyro's scan and review too; one that closes a ticket of a registered track follows that track's switches.
 
 ### Session sandbox
 

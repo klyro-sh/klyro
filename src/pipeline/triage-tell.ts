@@ -4,15 +4,18 @@
  * session when none is. The record of ../triage-trouble.ts is written first,
  * so a notice that cannot be counted is never sent. It calls no model itself.
  */
+import type { TriageMergeRules } from "../config.js";
 import type { SessionService } from "../sessions/service.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
-import { type StartTriage, triageIsLive, TRIAGE_PROMPT, type TriageRunFor } from "../triage-start.js";
+import { GATE_OFF_PROMPT, type StartTriage, triageIsLive, TRIAGE_PROMPT, type TriageRunFor } from "../triage-start.js";
 import type { NoStart, TriageTrouble, TroubleNotice } from "../triage-trouble.js";
 
 export interface TriageTellDeps {
   readonly sessions: Pick<SessionService, "list" | "send">;
   /** Without it, no session is started and only one that is there is told. */
   readonly startTriage?: StartTriage;
+  /** Reads `selfImprovement.qualityGate` afresh, for the prompt of a session it starts. Without it, the prompt says nothing of the gate. */
+  readonly triageMergeRules?: () => Promise<TriageMergeRules>;
   readonly dryRun?: boolean;
 }
 
@@ -34,7 +37,7 @@ export interface TriageNotice {
 
 /** Tells the session that is there, or starts one when none is `live`. Throws when the message or the start fails. */
 export async function tellOrStart(
-  deps: Pick<TriageTellDeps, "startTriage" | "dryRun"> & { readonly sessions: Pick<SessionService, "send"> },
+  deps: Pick<TriageTellDeps, "startTriage" | "triageMergeRules" | "dryRun"> & { readonly sessions: Pick<SessionService, "send"> },
   live: boolean,
   { news, only, playbook, lines, what, told, started }: TriageNotice,
   { act, note }: { readonly act: (line: string) => void; readonly note: (line: string) => void },
@@ -46,7 +49,8 @@ export async function tellOrStart(
     return "told";
   }
   if (deps.startTriage === undefined) return { why: "this clerk cannot start a triage session" };
-  const answer = await deps.startTriage(`${TRIAGE_PROMPT} This run is for ${only} only and not for the friction log. ${work}`, what, note);
+  const gate = (await deps.triageMergeRules?.())?.qualityGate === false ? ` ${GATE_OFF_PROMPT}` : "";
+  const answer = await deps.startTriage(`${TRIAGE_PROMPT} This run is for ${only} only and not for the friction log.${gate} ${work}`, what, note);
   if (answer !== "started") return { why: NO_START[answer], noStart: answer };
   act(`start ${TRIAGE_SESSION} ${started}`);
   return "started";
