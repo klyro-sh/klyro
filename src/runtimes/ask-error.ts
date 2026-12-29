@@ -3,7 +3,13 @@ import { LINE_END, safeText } from "../text.js";
 // The error of an ask or a helper run that failed (`AgentRuntime.ask`, `runHelper`): one cleaned line, never an environment value.
 
 const MAX_ERROR = 500;
-/** A shorter value stays: replacing it would garble ordinary words. */
+/**
+ * A shorter value stays: replacing it would garble ordinary words. Every value
+ * from this length on is replaced, whatever its variable is called, so an error
+ * loses some useful paths and words too (`PATH`, `HOME`). That is on purpose:
+ * the error is stored with the decision, and a list of names that are "not
+ * secret" would let through the value of one that is.
+ */
 const MIN_VALUE = 8;
 
 type AskEnv = Readonly<Record<string, string | undefined>>;

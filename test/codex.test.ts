@@ -198,6 +198,7 @@ describe("the one-shot answer", () => {
 it("gives an error, and does not start Codex, when CODEX_HOME cannot be denied", async () => {
   let started = false;
   const run = async () => { started = true; return { code: 0, stdout: "", stderr: "" }; };
+  // Not "relative": a value of 8 characters is replaced in the error, where Klyro's own words hold that one.
   const answer = await codex().ask(run, { prompt: "question", model: null, env: { CODEX_HOME: "codex/home" }, timeoutMs: 2000 });
   expect(answer).toEqual({ ok: false, error: "codex was not started: CODEX_HOME is a relative path" });
   expect(started).toBe(false);
