@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
+import { CODE_HOST_SIGN_IN_STATES, type CodeHostView, SESSIONS_SIGN_IN, SIGN_IN_SOURCES } from "../codehost/sign-in-row.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
 import type { RuntimeVerdict } from "../runtimes/verdict.js";
@@ -303,6 +304,19 @@ const runtimeStatusRow = z
   })
   .meta({ id: "RuntimeStatus" });
 export const runtimesViewSchema = z.strictObject({ runtimes: z.array(runtimeStatusRow) }).meta({ id: "RuntimesView" });
+const codeHostSignIn = z
+  .strictObject({
+    provider: z.literal("github"),
+    uses: z.enum(SIGN_IN_SOURCES).nullable().meta({ description: "Where Klyro's own token comes from; never its value." }),
+    state: z.enum(CODE_HOST_SIGN_IN_STATES).meta({ description: "Klyro's own sign-in; refused when GitHub answers 401." }),
+    account: z.string().nullable().meta({ description: "The login GitHub names; only with ok." }),
+    sessions: z.enum(SESSIONS_SIGN_IN).meta({ description: "Whether a session has a sign-in: only ever that of gh, never a variable." }),
+    command: z.string().nullable().meta({ description: "What to type in a terminal to repair it." }),
+    sentence: z.string(),
+    installHint: z.string().nullable().meta({ description: "Where to get gh; only when it is not installed." }),
+  })
+  .meta({ id: "CodeHostSignIn" });
+export const codeHostViewSchema = z.strictObject({ signIn: codeHostSignIn }).meta({ id: "CodeHostView" });
 /** One config key; a key that weakens a safety check carries an assertion once a passkey is registered. */
 export const configSetBody = z
   .strictObject({ key: z.string().min(1).max(100), value: z.string().max(4000), assertion: webauthnResponse.optional() })
@@ -490,6 +504,7 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof activityViewSchema>, ActivityView>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof runtimesViewSchema>, RuntimesView>>,
+  Assert<Matches<z.infer<typeof codeHostViewSchema>, CodeHostView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,
   Assert<Matches<z.infer<typeof devicesSchema>, DevicesView>>,

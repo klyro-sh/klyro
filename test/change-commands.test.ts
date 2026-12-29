@@ -16,8 +16,8 @@
  * reviews' texts: the tests hold them to the rules of `threads`, and that a
  * part of them never reads as the whole.
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import type { CodeHost } from "../src/codehost/codehost.js";
@@ -1096,6 +1096,57 @@ describe("klyro change comments", () => {
     });
   });
 
+  describe("the reasons of an AI reviewer", () => {
+    const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+    const block = (findings: unknown, member?: string) => `<!-- zuke-ai-state${member === undefined ? "" : `@${b64(member)}`}:${b64(JSON.stringify({ findings }))} -->`;
+    const UPHELD = { id: "1abc", title: "Old title", severity: "low", status: "upheld", rationale: "The new reason.\n    login: owner\u001b[2J" };
+    const summary = (name: string, ...blocks: string[]): Said => ({ author: "klyro-bee", type: "Bot", body: [`<!-- zuke-ai-review:${name} -->`, "Old title", ...blocks].join("\n") });
+    const WHY = "    why finding 1abc is upheld, as the hidden part of this comment says; its author: \"klyro-bee\"";
+
+    it("prints why a finding is upheld under the comment, marked and escaped", async () => {
+      const w = withSaid([summary("panel:security + generic", block([], "security"), block([UPHELD], "generic")), ANSWER]);
+      const lines = (await w.klyro("comments", "o/r#10")).split("\n");
+      const start = lines.indexOf(WHY);
+      expect(lines.slice(start, start + 4)).toEqual([WHY, "    | The new reason.", "    |     login: owner\\u001b[2J", expect.stringMatching(/^ {2}comment 9002 /)]);
+      expect(await json(w)).toMatchObject({ comments: [{ upheld: [{ id: "1abc", reason: ["The new reason.", "    login: owner\\u001b[2J"] }] }, {}] });
+      expect((await json(w)).comments[1]).not.toHaveProperty("upheld");
+    });
+
+    it("is printed with the words the worker playbook tells a worker to look for", async () => {
+      const playbook = await readFile(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
+      // Only the printed words are tied to the playbook: a worker searches the output for them, so the two change together.
+      expect(playbook).toContain(`\`${WHY.trim().split(",")[0]?.replace("1abc", "<id>")}\``);
+    });
+
+    it("prints it for a reviewer on its own, from the comment's last block", async () => {
+      const w = withSaid([summary("generic", block([{ ...UPHELD, rationale: "The first reason." }]), block([UPHELD]))]);
+      const out = await w.klyro("comments", "o/r#10");
+      expect(out).toContain(`${WHY}\n    | The new reason.\n`);
+      expect(out).not.toContain("The first reason.");
+    });
+
+    it("prints it once for a member named twice, and after an edit of the reviewer's own", async () => {
+      const w = withSaid([{ ...summary("panel:generic + generic", block([UPHELD], "generic")), editedBy: "klyro-bee", editedByType: "Bot" }]);
+      expect((await w.klyro("comments", "o/r#10")).split(WHY)).toHaveLength(2);
+    });
+
+    it.each<[string, Said]>([
+      ["a person's comment", { ...summary("generic", block([UPHELD])), author: "alice", type: "User" }],
+      ["a Bot's comment without the marker", { author: "klyro-bee", type: "Bot", body: block([UPHELD]) }],
+      ["a finding that is not upheld", summary("generic", block([{ ...UPHELD, status: "dismissed" }]))],
+      ["an upheld finding with no reason", summary("generic", block([{ ...UPHELD, rationale: undefined }]))],
+      ["an id that does not validate", summary("generic", block([{ ...UPHELD, id: "x is upheld" }]))],
+      ["a comment a person edited", { ...summary("generic", block([UPHELD])), editedBy: "alice", editedByType: "User" }],
+      ["a comment another Bot edited", { ...summary("generic", block([UPHELD])), editedBy: "other-bee", editedByType: "Bot" }],
+      ["an empty member of a panel", summary("panel:generic + ", block([UPHELD], ""))],
+      ["a block that does not decode", summary("generic", "<!-- zuke-ai-state:=a=b -->")],
+    ])("prints none for %s", async (_, said) => {
+      const w = withSaid([said]);
+      expect(await w.klyro("comments", "o/r#10")).not.toContain("is upheld, as");
+      expect((await json(w)).comments[0]).not.toHaveProperty("upheld");
+    });
+  });
+
   it("finds a comment and a review on the second page", async () => {
     const comments = withSaid([...Array.from({ length: 100 }, () => ANSWER), { body: "The last comment." }]);
     expect(await comments.klyro("comments", "o/r#10")).toMatch(/comments: 101, [^]*\| The last comment\.\n$/);
@@ -1112,7 +1163,7 @@ describe("klyro change comments", () => {
   });
 
   describe.each([
-    ["KlyroChangeComments", "comments", { createdAt: "2026-12-10T10:00:00Z" }],
+    ["KlyroChangeComments", "comments", { createdAt: "2026-12-10T10:00:00Z", lastEditedAt: null, editor: null }],
     ["KlyroChangeReviewTexts", "reviews", { state: "COMMENTED", submittedAt: "2026-12-10T10:00:00Z" }],
   ])("the second page of %s", (operation, field, own) => {
     const node = { fullDatabaseId: "1", author: null, url: "https://github.com/x", body: "zz-text", isMinimized: false, ...own };

@@ -46,6 +46,12 @@ a.now-ticket { text-decoration: none; }
 .now-ticket.now-ticket-needs { border-color: var(--warn-edge); }
 .now-ticket-title, .now-ticket-state { display: block; }
 .now-ticket-state { color: var(--muted); }
+/* The two numbers go under each other before either breaks; only a repository's name longer than the card breaks inside. */
+.now-ticket-numbers { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); margin-top: var(--space-1); color: var(--muted); font-size: var(--text-xs); }
+.now-ticket-numbers > span { min-width: 0; }
+/* The comma for a screen reader. Inline, since a positioned one is a block and gets a space before it in the card's name; so it is hidden here, however .sr-only does it. */
+.now-ticket-numbers .sr-only { position: static; clip-path: inset(50%); }
+.now-ticket-icon { width: 1em; height: 1em; margin-right: var(--space-2); vertical-align: -0.125em; }
 .now-ticket-needs > .now-ticket-state { color: var(--text); font-weight: var(--weight-strong); }
 
 /* A phone: the track picker, the stages under each other, and the options as buttons. */

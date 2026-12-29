@@ -10,7 +10,7 @@ import { NO_SIGN_IN_TO_TRY } from "../src/runtimes/codex/session-keychain.js";
 import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
 import { CHECK_NOT_SET_UP, type CheckListener, NO_PLACE_TO_CHECK, SESSIONS_HELD, SESSIONS_NOT_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 import { CLONE_PROTECTED } from "../src/sessions/sandbox.js";
-import { tempDir } from "./helpers.js";
+import { expectOnlyEmptyRun, tempDir } from "./helpers.js";
 
 vi.mock("../src/runtimes/codex/session-profile.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../src/runtimes/codex/session-profile.js")>();
@@ -83,7 +83,7 @@ async function check(scene: Scene = {}) {
     return scene.result ?? HELD;
   };
   const support = await sessionSandboxReadiness("cx-cli", scene.platform ?? "darwin", run, { stateDir, tempFolders: [temp], listen: async () => listener });
-  expect(await readdir(stateDir)).toEqual([]);
+  await expectOnlyEmptyRun(stateDir);
   expect(await readdir(temp)).toEqual([]);
   expect(state.closed).toBe(true);
   expect(support.detail).not.toMatch(/\//);
@@ -117,7 +117,7 @@ describe("the call", () => {
 
     const { program, args, options, p, profile, codexHome } = seen!;
     const name = args[2]!;
-    expect(dirname(p.root)).toBe(await realpath(stateDir));
+    expect(dirname(p.root)).toBe(join(await realpath(stateDir), "run"));
     expect(program).toBe("cx-cli");
     expect(name).toMatch(/^klyro-[0-9a-f]{16}$/);
     expect(args).toEqual(["sandbox", "--profile", name, "--", process.execPath, join(import.meta.dirname, "../src/runtimes/codex/session-check.js"), String(PORT)]);
