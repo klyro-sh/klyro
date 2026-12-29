@@ -109,6 +109,10 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
     { body: { action: "linear-key-set", value: M, assertion: ASSERTION }, subject: "linear-key-set" },
     { body: { action: "linear-key-remove", assertion: ASSERTION }, subject: "linear-key-remove" },
   ],
+  postRuntimeSignIn: [
+    { body: { runtime: "codex", sessions: false, assertion: ASSERTION }, subject: "codex" },
+    { body: { runtime: "codex", sessions: true, assertion: ASSERTION }, subject: "codex sessions" },
+  ],
 };
 
 /** The names of an answer's own fields, in each of its shapes. */

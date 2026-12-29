@@ -9,7 +9,7 @@ import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { draftApproveBody, draftReturnBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
-import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody } from "./schemas-admin.js";
+import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearKeyBody, memoryForgetBody, runtimeSignInBody } from "./schemas-admin.js";
 import type { environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { findingIds } from "./shared-actions.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
@@ -138,6 +138,12 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postEnvironmentSign: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentSignBody>).content) },
   postEnvironmentChange: { subject: ({ body }) => environmentSubject((body as z.infer<typeof environmentChangeBody>).change) },
   postLinearKey: { subject: ({ body }) => (body as z.infer<typeof linearKeyBody>).action },
+  postRuntimeSignIn: {
+    subject: ({ body }) => {
+      const { runtime, sessions } = body as z.infer<typeof runtimeSignInBody>;
+      return `${runtime}${sessions ? " sessions" : ""}`;
+    },
+  },
   postDraftApprove: draft,
   postDraftReturn: draft,
 };

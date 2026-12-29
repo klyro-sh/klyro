@@ -578,6 +578,105 @@ export interface WorkerCount {
 export const FEED_CHANGES = ["tracks", "switches", "sessions", "config", "away", "updates", "improve", "drafts"] as const;
 export type FeedChange = (typeof FEED_CHANGES)[number];
 
+/** What one revision of a draft holds (SPEC "The draft"). Its texts are as stored, and untrusted. */
+export interface DraftContentView {
+  readonly title: string;
+  readonly objective: string;
+  readonly background: string;
+  readonly approach: string;
+  readonly requirements: ReadonlyArray<{ readonly id: string; readonly text: string }>;
+  readonly nonGoals: readonly string[];
+  readonly assumptions: readonly string[];
+  readonly repositories: readonly string[];
+  /** The repositories the track only reads. */
+  readonly references: readonly string[];
+  readonly decisions: ReadonlyArray<{ readonly decision: string; readonly reason: string; readonly alternatives: ReadonlyArray<{ readonly option: string; readonly whyNot: string }> }>;
+  readonly risks: ReadonlyArray<{ readonly risk: string; readonly mitigation: string }>;
+  readonly openQuestions: ReadonlyArray<{ readonly question: string; readonly blocking: boolean }>;
+  readonly evidence: ReadonlyArray<{ readonly repository: string; readonly commit: string; readonly path: string; readonly line?: number; readonly note: string }>;
+  readonly tickets: readonly DraftTicketView[];
+}
+
+export interface DraftTicketView {
+  readonly id: string;
+  readonly repository: string;
+  readonly title: string;
+  readonly problem: string;
+  readonly outcome: string;
+  readonly acceptance: readonly string[];
+  readonly outOfScope: readonly string[];
+  readonly covers: readonly string[];
+  readonly dependsOn: readonly string[];
+}
+
+/**
+ * Every field of a revision's content, with one item in each list: what the page holds an answer against
+ * before it shows it. A test holds it to the server's schema. An evidence item may have no `line`.
+ */
+export const DRAFT_CONTENT_SHAPE: DraftContentView = {
+  title: "",
+  objective: "",
+  background: "",
+  approach: "",
+  requirements: [{ id: "", text: "" }],
+  nonGoals: [""],
+  assumptions: [""],
+  repositories: [""],
+  references: [""],
+  decisions: [{ decision: "", reason: "", alternatives: [{ option: "", whyNot: "" }] }],
+  risks: [{ risk: "", mitigation: "" }],
+  openQuestions: [{ question: "", blocking: false }],
+  evidence: [{ repository: "", commit: "", path: "", note: "" }],
+  tickets: [{ id: "", repository: "", title: "", problem: "", outcome: "", acceptance: [""], outOfScope: [""], covers: [""], dependsOn: [""] }],
+};
+
+/** GET /drafts/{id}: a draft with its newest revision, and its last approval as it stands now. */
+export interface DraftAnswer {
+  readonly id: string;
+  readonly state: "draft" | "in-review" | "approved" | "published" | "abandoned";
+  readonly stateAt: string;
+  readonly revision: {
+    readonly number: number;
+    readonly hash: string;
+    readonly at: string;
+    readonly author: { readonly kind: "owner" } | { readonly kind: "session"; readonly session: string };
+    readonly summary: string;
+    readonly content: DraftContentView;
+  };
+  /** Absent when nothing was ever approved. */
+  readonly approval?: {
+    readonly revision: number;
+    readonly hash: string;
+    readonly at: string;
+    readonly counts: boolean;
+    /** Why it does not count. */
+    readonly why?: string;
+    /** The lines that changed since; absent when Klyro could not work them out. */
+    readonly changes?: readonly string[];
+  };
+}
+
+export interface DraftProblemView {
+  readonly rule: string;
+  readonly where: string;
+  readonly message: string;
+}
+
+/** GET /drafts/{id}/checks: what the checks say of the revision with this hash. */
+export interface DraftChecksAnswer {
+  readonly draft: string;
+  readonly number: number;
+  readonly hash: string;
+  readonly errors: readonly DraftProblemView[];
+  readonly warnings: readonly DraftProblemView[];
+  /** The checks that could not run. */
+  readonly notRun: readonly DraftProblemView[];
+}
+
+const PROBLEM: DraftProblemView = { rule: "", where: "", message: "" };
+/** The checks' answer with one item in each list: what the page holds an answer against before it shows it. */
+export const DRAFT_CHECKS_SHAPE: DraftChecksAnswer = { draft: "", number: 0, hash: "", errors: [PROBLEM], warnings: [PROBLEM], notRun: [PROBLEM] };
+
 /** What a changelog entry says a PR did. */
 export const CHANGE_TYPES = ["feature", "fix", "change"] as const;
 export type ChangeType = (typeof CHANGE_TYPES)[number];

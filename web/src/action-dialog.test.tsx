@@ -56,6 +56,18 @@ async function open(spec: ActionSpec) {
   };
 }
 
+describe("after an error", () => {
+  it.each([[true, 1], [undefined, 0]])("keeps the fields only for an action that says so (%s)", async (keepsFields, fields) => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "no" }), { status: 409 }));
+    const d = await open({ ...TEXT, ...(keepsFields === true ? { keepsFields } : {}) });
+    await d.type("Issue", "o/r#1");
+    await d.press(TEXT.runLabel);
+    expect(d.dialog.getByText(/^Result: /).textContent).toContain("no");
+    expect(d.dialog.queryAllByLabelText("Issue")).toHaveLength(fields);
+    expect(d.dialog.queryAllByRole("button", { name: TEXT.runLabel })).toHaveLength(fields);
+  });
+});
+
 const TEXT: ActionSpec = {
   title: "Add a track",
   fields: [{ name: "issue", label: "Issue", type: "text", placeholder: "owner/repo#1" }],
