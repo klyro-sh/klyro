@@ -158,9 +158,13 @@ describe("the rest", () => {
     ["spaces", `a${" ".repeat(1998)}b`],
     ["addresses that each fail", "(https://github.com/o/r/blob/x".repeat(66) + "/../"],
   ])("reads 2,000 characters of %s in under 100 ms", (_, text) => {
-    const start = performance.now();
-    readBlocks(text);
-    readInline(text);
-    expect(performance.now() - start).toBeLessThan(100);
+    // The fastest of five reads: a busy machine or a cold start slows some of them, a slow reader all.
+    const times = Array.from({ length: 5 }, () => {
+      const start = performance.now();
+      readBlocks(text);
+      readInline(text);
+      return performance.now() - start;
+    });
+    expect(Math.min(...times)).toBeLessThan(100);
   });
 });
