@@ -1,6 +1,6 @@
 # The Codex CLI runtime (preview)
 
-Codex CLI can give the second opinion on an important inbox decision, the blind pick. It can also run a read-only helper agent, such as the code reviewer, so a second vendor reviews what Claude Code wrote. And it can run workers once you set it so. That part is a preview: it is written from Codex's source at version 0.180.0, and no real Codex has run a worker. Klyro refuses to start a manager or the triage on it. Claude Code stays the default for everything.
+Codex CLI can give the second opinion on an important inbox decision, the blind pick. It can also run a read-only helper agent, such as the code reviewer, so a second vendor reviews what Claude Code wrote. And it can run workers once you set it so. That part is a preview: it is written from Codex's source at version 0.180.0, and no real Codex has run a worker. Klyro refuses to start a manager or the triage on it. Claude Code stays the default for everything. [Mix AI runtimes](mixing.md) shows one setup that uses both.
 
 ## What it needs
 
