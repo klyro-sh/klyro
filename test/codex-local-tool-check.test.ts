@@ -12,7 +12,7 @@ const AT = LOCAL.baseUrl;
 const MARKER = "servermarker";
 
 const NOT_CALLED = "the model tiny did not call Klyro's tool the way Codex offers it, and a worker needs that tool. The server may not know tools of the type namespace, or the model may be too weak for tools";
-const UNREADABLE = `Klyro could not read the answer of the model server at ${AT} to a request with its tool: it was too long, was no event stream, or ended early`;
+const UNREADABLE = `Klyro could not read the answer of the model server at ${AT} to a request with its tool: it was too long, was no event stream, ended early, or reported an error, as a server may that does not take such a tool`;
 const NO_ANSWER = `the model server at ${AT} gave no answer to a request with Klyro's tool, or sent the request elsewhere`;
 const REFUSED = `the model server at ${AT} refused a request with Klyro's tool (HTTP 400)`;
 const LATE = `the model server at ${AT} did not finish Klyro's check in time. Load the model tiny first, then try again`;

@@ -57,7 +57,7 @@ function isToolCall(item: unknown): boolean {
   return call.success && Arguments.safeParse(parseJson(call.data.arguments)).success;
 }
 
-/** The answer is too long, is no event stream, or ended before it was complete. */
+/** The answer is too long, is no event stream, ended before it was complete, or reports an error of the server's. */
 class UnreadableAnswer extends Error {}
 
 /** The text of each event of a stream, as it comes. An event the stream breaks off is not one. */
@@ -122,7 +122,7 @@ async function tryOnce({ baseUrl, model }: LocalModelSettings, request: typeof f
     if (await holdsToolCall(response.body)) return undefined;
   } catch {
     // Also a connection that broke. The error may quote the server.
-    return `Klyro could not read the answer of the model server at ${baseUrl} to a request with its tool: it was too long, was no event stream, or ended early`;
+    return `Klyro could not read the answer of the model server at ${baseUrl} to a request with its tool: it was too long, was no event stream, ended early, or reported an error, as a server may that does not take such a tool`;
   }
   return `the model ${model} did not call Klyro's tool the way Codex offers it, and a worker needs that tool. The server may not know tools of the type namespace, or the model may be too weak for tools`;
 }
