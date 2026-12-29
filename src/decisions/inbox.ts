@@ -42,7 +42,7 @@ export interface DecisionView {
   readonly decision: PublicDecision;
   /** Whether an answer must be signed with the owner's passkey to count. */
   readonly needsSignature: boolean;
-  /** Whether an answer from a page must be signed now: wherever `needsSignature` is true, and for a merge question once the Mac has a passkey. */
+  /** Whether an answer from a page must be signed now: wherever `needsSignature` is true, for a merge question once the Mac has a passkey, and in the view another device gets always for a question about a pull request of the triage. */
   readonly signOnPage: boolean;
   readonly signature: SignatureCheck;
   /** Answered, and signed when it must be: the asker may act on it. For a question about a pull request of the triage a signature that does not verify never counts, nor does an unsigned answer from another device, also where `needsSignature` is false. */
@@ -150,17 +150,18 @@ export class Inbox {
     return this.viewOf(await this.deps.store.get(id));
   }
 
-  async viewOf(stored: Decision): Promise<DecisionView> {
-    return this.viewWith(stored, await this.deps.registry.list(), await this.macPasskeyFor([stored]), await this.triageSignedFor([stored]));
+  /** `by`: who gets the view, when it is another device (`"remote"`), whose answers are signed more often. */
+  async viewOf(stored: Decision, by?: AnswerRequest["by"]): Promise<DecisionView> {
+    return this.viewWith(stored, await this.deps.registry.list(), await this.macPasskeyFor([stored]), await this.triageSignedFor([stored]), by);
   }
 
-  /** The views of several decisions, from one read of the tracks and the config's gates. */
-  async viewsOf(stored: readonly Decision[]): Promise<DecisionView[]> {
+  /** The views of several decisions, from one read of the tracks and the config's gates; `by` as in `viewOf`. */
+  async viewsOf(stored: readonly Decision[], by?: AnswerRequest["by"]): Promise<DecisionView[]> {
     if (stored.length === 0) return [];
     const tracks = await this.deps.registry.list();
     const macPasskey = await this.macPasskeyFor(stored);
     const triageSigned = await this.triageSignedFor(stored);
-    return Promise.all(stored.map((d) => this.viewWith(d, tracks, macPasskey, triageSigned)));
+    return Promise.all(stored.map((d) => this.viewWith(d, tracks, macPasskey, triageSigned, by)));
   }
 
   /**
@@ -182,7 +183,7 @@ export class Inbox {
     return ((await this.deps.triageMergeRules?.()) ?? STRICT_TRIAGE_MERGE_RULES).requireSignature;
   }
 
-  private async viewWith(stored: Decision, tracks: readonly TrackEntry[], macPasskey: boolean, triageSigned: boolean): Promise<DecisionView> {
+  private async viewWith(stored: Decision, tracks: readonly TrackEntry[], macPasskey: boolean, triageSigned: boolean, by: AnswerRequest["by"] | undefined): Promise<DecisionView> {
     // A pick still pending long after posting was cut off (its poster stopped); show it as failed.
     const decision: Decision =
       stored.blindPick?.state === "pending" && Date.parse(stored.postedAt) + BLIND_TIMEOUT_MS + 60_000 < this.deps.now()
@@ -191,7 +192,7 @@ export class Inbox {
     const required = signatureRequired(decision, tracks, triageSigned);
     const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys, this.deps.appKeys);
     const settled = decision.status === "answered" && (signature.state === "signed" || (!required && countsWithoutSignature(decision, signature)));
-    return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || (macPasskey && isMergeQuestion(decision)), signature, settled };
+    return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || signedFromAfar(decision, by) || (macPasskey && isMergeQuestion(decision)), signature, settled };
   }
 
   /** What an answer that must be signed and is not is told: why it must be, and where to sign it. */
@@ -223,7 +224,7 @@ export class Inbox {
     const note = request.note?.trim() ?? "";
     const tracks = await this.deps.registry.list();
     const required = signatureRequired(decision, tracks, await this.triageSignedFor([decision]));
-    const remoteTriage = !required && request.by === "remote" && isTriageQuestion(decision);
+    const remoteTriage = !required && signedFromAfar(decision, request.by);
     const mergeOnPage = remoteTriage || (request.by !== "cli" && isMergeQuestion(decision) && (await this.macPasskeyFor([decision])));
     let signature;
     if (required || mergeOnPage) {
@@ -240,7 +241,7 @@ export class Inbox {
       ...(signature !== undefined ? { signature } : {}),
     });
     // No track, so no log and no manager to tell: `told` stays true, since nobody was missed.
-    if (isTriageQuestion(answered)) return { view: await this.viewOf(answered), told: true, gateSkipped };
+    if (isTriageQuestion(answered)) return { view: await this.viewOf(answered, request.by), told: true, gateSkipped };
     const about = {
       ...(answered.posted.ticket !== undefined ? { ticket: answered.posted.ticket } : {}),
       ...(answered.posted.pr !== undefined ? { pr: answered.posted.pr } : {}),
@@ -265,7 +266,7 @@ export class Inbox {
       // The answer is saved; the asker still finds it with `klyro decision wait` or `show`.
       told = false;
     }
-    return { view: await this.viewOf(answered), told, gateSkipped };
+    return { view: await this.viewOf(answered, request.by), told, gateSkipped };
   }
 
   /**
@@ -316,13 +317,18 @@ export class Inbox {
   }
 }
 
+/** Whether an answer is signed because another device gives it: about a pull request of the triage always, whatever `selfImprovement.requireSignature` says. */
+function signedFromAfar(decision: Decision, by: AnswerRequest["by"] | undefined): boolean {
+  return by === "remote" && isTriageQuestion(decision);
+}
+
 /**
  * Whether an answer to a decision that needs no signature counts as it is. About a pull request of the triage,
  * one from another device never does, and neither does one whose signature does not verify.
  */
 function countsWithoutSignature(decision: Decision, signature: DecisionView["signature"]): boolean {
   if (!isTriageQuestion(decision)) return true;
-  if (decision.answer?.by === "remote") return false;
+  if (signedFromAfar(decision, decision.answer?.by)) return false;
   return signature.state === "unsigned";
 }
 

@@ -212,6 +212,8 @@ describe("its answer with selfImprovement.requireSignature off", () => {
   it("counts unsigned from the page while the Mac has no passkey, but not from another device", async () => {
     const w = await asked({ passkey: false });
     expect(await w.inbox.view(ID)).toMatchObject({ needsSignature: false, signOnPage: false });
+    expect(await w.inbox.viewOf(w.decision, "remote")).toMatchObject({ needsSignature: false, signOnPage: true });
+    expect(await w.inbox.viewsOf([w.decision], "remote")).toMatchObject([{ needsSignature: false, signOnPage: true }]);
     await expect(w.inbox.answer(ID, { chosen: "merge", by: "remote" })).rejects.toThrow(/sign the answer with a passkey registered for this page/);
     await expect(w.inbox.answer(ID, { chosen: "merge", by: "remote" }, w.signer, "client-1")).rejects.toThrow(/sign the answer in the app/);
     expect((await w.store.get(ID)).status).toBe("open");

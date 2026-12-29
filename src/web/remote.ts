@@ -3,8 +3,8 @@ import type { Duplex } from "node:stream";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { appKeyOf, appMaySign } from "../decisions/device-answers.js";
-import type { DecisionView, Inbox } from "../decisions/inbox.js";
-import { isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import type { Inbox } from "../decisions/inbox.js";
+import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { DeviceKey } from "../identity/device-keys.js";
@@ -395,11 +395,6 @@ function phoneHandlers({ identity, log = toStandardError }: Pick<RemoteServerDep
   };
 }
 
-/** A decision as another device gets it: its answer about a pull request of the triage is always signed, whatever `selfImprovement.requireSignature` says. */
-function seenRemotely(view: DecisionView): DecisionView {
-  return isTriageQuestion(view.decision) ? { ...view, signOnPage: true } : view;
-}
-
 /** `opened`: the handlers `remote.full` adds, while it is on. */
 function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers | undefined, page: SignInPage): Handlers {
   const updates = deps.updates;
@@ -432,8 +427,8 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       const all = query.get("all") === "1";
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
-      const views = await deps.inbox.viewsOf(shown);
-      const related = withDecisionRelated(views.reverse().map(seenRemotely));
+      const views = await deps.inbox.viewsOf(shown, "remote");
+      const related = withDecisionRelated(views.reverse());
       // Without the full portal this page is served no Settings view to link to.
       return { decisions: deps.full === undefined ? related : withDecisionSettings(related), passkey: app === undefined ? await signer.registered() : await canAnswer(app), remote: true, full: deps.full !== undefined };
     },
@@ -470,7 +465,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
         app?.id,
       );
       deps.onAnswered?.(result.view.decision);
-      return { ...seenRemotely(result.view), told: result.told, gateSkipped: result.gateSkipped };
+      return { ...result.view, told: result.told, gateSkipped: result.gateSkipped };
     },
     postDecisionBatchChallenge: async ({ body, app }) => {
       const input = body as z.infer<typeof batchChallengeBody>;

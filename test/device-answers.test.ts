@@ -148,7 +148,7 @@ describe("an answer signed with the app's key", () => {
     await expect(w.send(p.client, id, undefined, { chosen: "merge" })).rejects.toThrow("sign the answer in the app");
     expect((await w.store.get(id)).status).toBe("open");
     const { view, gateSkipped } = await w.send(p.client, id, w.form(p.device, await w.signer.answerOptions(decision, "merge", "", p.client)), { chosen: "merge" });
-    expect([view.settled, view.signature, gateSkipped]).toEqual([true, { state: "signed" }, false]);
+    expect([view.settled, view.signature, view.signOnPage, gateSkipped]).toEqual([true, { state: "signed" }, true, false]);
   });
 
   it("answers a trust batch, and each decision counts", async () => {
