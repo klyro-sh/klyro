@@ -25,7 +25,8 @@ export async function runSandboxed(policy: SandboxPolicy, call: SandboxedCall, d
  * Starts a server in the sandbox, waits for its ready line and runs the
  * program beside it, both in that one sandbox. Ends both when either ends, at
  * the time limit, which counts from the start of the server, and on an abort.
- * Throws as `runSandboxed` does, and for a server it cannot hold.
+ * Throws as `runSandboxed` does, for a server it cannot hold, and when
+ * `execute` does not name Klyro's Node (`process.execPath`), which runs both.
  *
  * The code is 126 when the server did not start, was not ready in time or
  * ended before the program, and 127 when the program did not start; one fixed

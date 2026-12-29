@@ -400,7 +400,7 @@ describe("a program beside a server", () => {
   let policy: SandboxPolicy;
   let server: SandboxedServer;
   beforeEach(() => {
-    policy = { ...w.policy, execute: [w.at("tools/tool"), w.at("plain")] };
+    policy = { ...w.policy, execute: [w.at("tools/tool"), w.at("plain"), process.execPath] };
     server = { program: w.at("plain"), args: ["serve"], readyLine: "it's ready" };
   });
 
@@ -424,7 +424,7 @@ describe("a program beside a server", () => {
     return fake.calls[0]!;
   }
 
-  it.each([["without a service", {}], ["with one", { service: { port: 4100, socket: "/missing" } }]])("starts Klyro's Node in the macOS sandbox %s, which may start it", async (_name, more) => {
+  it.each([["without a service", {}], ["with one", { service: { port: 4100, socket: "/missing" } }]])("starts Klyro's Node in the macOS sandbox %s, and lets nothing start that the caller did not name", async (_name, more) => {
     const { program, args } = await started("darwin", more);
     expect(program).toBe("/usr/bin/sandbox-exec");
     await inside(args.slice(args.lastIndexOf("-D") + 2));
@@ -448,9 +448,11 @@ describe("a program beside a server", () => {
     for (const mounts of [plain, args]) for (const path of [node, file]) expect(mounts.join("\n")).toContain(`--ro-bind\n${path}\n${path}\n`);
   });
 
-  it.each<[string, () => { call?: Partial<SandboxedCall>; server?: Partial<SandboxedServer> }, RegExp]>([
-    ["a program that is Klyro's Node, which execute does not name", () => ({ call: { program: process.execPath } }), /program .* is not in execute/],
-    ["a server that is Klyro's Node, which execute does not name", () => ({ server: { program: process.execPath } }), /server program .* is not in execute/],
+  const withoutNode = () => ({ execute: [w.at("tools/tool"), w.at("plain")] });
+  it.each<[string, () => { policy?: Partial<SandboxPolicy>; call?: Partial<SandboxedCall>; server?: Partial<SandboxedServer> }, RegExp]>([
+    ["a policy that does not name Klyro's Node", () => ({ policy: withoutNode() }), /execute does not name Klyro's Node.*Add process\.execPath/],
+    ["a program that is Klyro's Node, which execute does not name", () => ({ policy: withoutNode(), call: { program: process.execPath } }), /program .* is not in execute/],
+    ["a server that is Klyro's Node, which execute does not name", () => ({ policy: withoutNode(), server: { program: process.execPath } }), /server program .* is not in execute/],
     ["another program that is not in execute", () => ({ call: { program: w.at("bin/bwrap") } }), /program .* is not in execute/],
     ["another server that is not in execute", () => ({ server: { program: w.at("bin/bwrap") } }), /server program .* is not in execute/],
     ["a server that does not exist", () => ({ server: { program: w.at("missing") } }), /server program .* is not in execute/],
@@ -467,8 +469,8 @@ describe("a program beside a server", () => {
   ])("throws and starts nothing for %s", async (_name, change, message) => {
     for (const platform of ["darwin", "linux"] as const) {
       const fake = scripted();
-      const { call = {}, server: other = {} } = change();
-      await expect(runSandboxedWithServer(policy, { ...w.call, ...call }, { ...server, ...other }, { ...w.deps, ...fake, platform })).rejects.toThrow(message);
+      const { policy: less = {}, call = {}, server: other = {} } = change();
+      await expect(runSandboxedWithServer({ ...policy, ...less }, { ...w.call, ...call }, { ...server, ...other }, { ...w.deps, ...fake, platform })).rejects.toThrow(message);
       expect(fake.calls).toEqual([]);
     }
   });
@@ -494,7 +496,7 @@ describe("a program beside a server", () => {
       };
       const call = { program: sh, args: stays(programPid, ""), cwd: w.at("home/project"), env: { PATH: "/usr/bin:/bin" }, timeoutMs: LIMIT, ...(signal === undefined ? {} : { signal }) };
       const beside = { program: sh, args: stays(serverPid, ready ? "echo ready;" : ""), readyLine: "ready" };
-      const run = runSandboxedWithServer({ ...w.policy, execute: [sh] }, call, beside, { ...w.deps, spawn: bare, after, platform: "darwin" });
+      const run = runSandboxedWithServer({ ...w.policy, execute: [sh, process.execPath] }, call, beside, { ...w.deps, spawn: bare, after, platform: "darwin" });
       const pids = await vi.waitFor(() => (ready ? [serverPid, programPid] : [serverPid]).map(pidIn), { timeout: 10_000 });
       act(atLimit);
       const result = await run;

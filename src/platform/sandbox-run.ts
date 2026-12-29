@@ -26,10 +26,10 @@ export async function runWithServer(policy: SandboxPolicy, call: SandboxedCall, 
   const real = await checked(policy, call, deps);
   const { readyLine, readyMs, program } = await checkedServer(server, call, real);
   const own = await ownProgram("sandbox-server");
+  // It starts inside the sandbox, so the two programs can start it too on macOS. The caller chooses that; Klyro never adds it.
+  if (!real.execute.includes(own.node)) throw new Error("The sandbox's execute does not name Klyro's Node, which a run with a server needs. Add process.execPath to it");
   const task: ServerTask = { server: { program, args: server.args }, program: { program: real.program, args: call.args }, readyLine, readyMs };
-  // Only now, after every check: the caller's own programs may not be Klyro's Node unless the caller names it.
-  const withNode = { ...real, execute: [...new Set([...real.execute, own.node])] };
-  return startIn(withNode, nodeCommand(own, [JSON.stringify(task)]), own, call, deps);
+  return startIn(real, nodeCommand(own, [JSON.stringify(task)]), own, call, deps);
 }
 
 /** Starts a command in the system's sandbox. `own`: Klyro's own program that the command starts. */
