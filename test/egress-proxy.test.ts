@@ -5,7 +5,6 @@ import { networkInterfaces } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Address, SESSION_PORTS } from "../src/egress/addresses.js";
 import { type EgressProxy, type EgressProxyOptions, type EgressRefusal, startEgressProxy } from "../src/egress/proxy.js";
-import { portFree } from "../src/egress/session-file.js";
 
 // These bind a local port, which a worker's sandbox refuses (test/local-port-suites.json).
 
@@ -275,15 +274,21 @@ describe("a refused request gets 403 and dials nothing", () => {
 });
 
 describe("a session's port on this machine", () => {
-  /** A free port of the range, from its end, since the search for a session's port starts anywhere. */
-  async function freeSessionPort(): Promise<number> {
-    for (let port: number = SESSION_PORTS.last; port >= SESSION_PORTS.first; port--) if (await portFree(port)) return port;
+  /** Listens on a port of the range, the last one that nothing holds. The listen is the check, so nothing can take the port in between. */
+  async function listenInRange(server: Server): Promise<number> {
+    for (let port: number = SESSION_PORTS.last; port >= SESSION_PORTS.first; port--) {
+      try {
+        return await listen(server, port);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+      }
+    }
     throw new Error("no port of the range is free");
   }
 
   it("is reached by no request, though the list names the machine, while another port is", async () => {
     let inside = 0;
-    const port = await listen(createServer(() => inside++), await freeSessionPort());
+    const port = await listenInRange(createServer(() => inside++));
     const target = await web();
     const refusals: EgressRefusal[] = [];
     const proxy = await start(["localhost", "127.0.0.1"], { onRefusal: (refusal) => refusals.push(refusal) });

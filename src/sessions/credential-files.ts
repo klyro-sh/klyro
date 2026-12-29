@@ -6,7 +6,7 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { credentialFilesFile, type Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
-import { RUNTIME_ENV_CREDENTIALS, SESSION_ENV_FOLDER, sessionEnvBeside } from "../runtimes/credentials.js";
+import { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv, RUNTIME_ENV_CREDENTIALS } from "../runtimes/credentials.js";
 
 /** Control characters, and those a deny rule reads as a pattern. */
 export const PATTERN_CHARACTERS = /[\x00-\x1f*?[\]\\]/;
@@ -83,8 +83,8 @@ export function credentialFiles(stateDir: string, env: Env = {}): string[] {
  * itself, since the credentials file beside it may be a link to elsewhere.
  */
 export function sessionEnvFolders(stateDir: string, home: string, env: Env = {}): string[] {
-  const own = join(home, SESSION_ENV_FOLDER.slice(2));
-  const others = [...recorded(stateDir), ...namedBy(env)].flatMap((path) => sessionEnvBeside(path) ?? []);
+  const own = join(home, CLAUDE_CODE_SESSION_ENV.slice(2));
+  const others = [...recorded(stateDir), ...namedBy(env)].flatMap((path) => claudeCodeSessionEnv(path) ?? []);
   return namesOf([own, ...others]).filter((path) => path !== own);
 }
 

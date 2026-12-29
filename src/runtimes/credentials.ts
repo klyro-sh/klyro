@@ -38,8 +38,8 @@ const ENV_CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly EnvCredenti
   "local-pi": [],
 };
 
-/** The folder of Claude Code, the one runtime that keeps proxy tokens in files of its own: src/sessions/ takes it from here. */
-export { CLAUDE_CODE_SESSION_ENV as SESSION_ENV_FOLDER, claudeCodeSessionEnv as sessionEnvBeside } from "./claude-code/credentials.js";
-
 /** Every known runtime's `EnvCredential`s. */
 export const RUNTIME_ENV_CREDENTIALS: readonly EnvCredential[] = Object.values(ENV_CREDENTIALS_BY_KIND).flat();
+
+/** Claude Code's folder of proxy tokens, for src/sessions/, which imports no runtime's own files. It covers no other runtime: one that keeps tokens in files needs its own. */
+export { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv } from "./claude-code/credentials.js";

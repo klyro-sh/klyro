@@ -3,18 +3,18 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { codexHomeDir, remoteKeysFile } from "../paths.js";
 import { Refusal } from "../refusal.js";
-import { RUNTIME_CREDENTIAL_PATHS, SESSION_ENV_FOLDER } from "../runtimes/credentials.js";
+import { CLAUDE_CODE_SESSION_ENV, RUNTIME_CREDENTIAL_PATHS } from "../runtimes/credentials.js";
 import { safeText } from "../text.js";
 import { codeOf, nodeSafeFileSystem, readVerified, type SafeFileHandle, type SafeFileSystem } from "./safe-read.js";
 
 /**
  * The one list of paths no session may read: the credentials under the home
  * folder, the files with the sessions' proxy tokens and Klyro's own secrets.
- * `buildSecurityPolicy` turns it into the sessions' read deny rules, and `klyro check report`, which runs
- * outside a worker's sandbox as the owner, refuses a `--file` under it, so a
- * worker cannot make Klyro read for it what its own sandbox keeps from it.
- * Edit-only protections (files a worker may read but not change) are not in
- * it.
+ * `buildSecurityPolicy` turns it into the sessions' read deny rules, and
+ * `klyro check report`, which runs outside a worker's sandbox as the owner,
+ * refuses a `--file` under it, so a worker cannot make Klyro read for it what
+ * its own sandbox keeps from it. Edit-only protections (files a worker may read
+ * but not change) are not in it.
  */
 
 /**
@@ -125,7 +125,7 @@ export async function protectedReadPaths(input: ProtectedPathsInput): Promise<st
   const homes = unique([home, trimEnd((await real(home)) ?? home)]);
   const credentials: string[] = [];
   for (const h of homes) {
-    for (const p of [...CREDENTIAL_PATHS, SESSION_ENV_FOLDER]) {
+    for (const p of [...CREDENTIAL_PATHS, CLAUDE_CODE_SESSION_ENV]) {
       const path = join(h, p.slice(2));
       credentials.push(path);
       const resolved = await real(path);

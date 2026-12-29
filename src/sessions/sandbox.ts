@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
 import { codexHomeDir } from "../paths.js";
 import type { SessionRole } from "../runtimes/choices.js";
-import { SESSION_ENV_FOLDER } from "../runtimes/credentials.js";
+import { CLAUDE_CODE_SESSION_ENV } from "../runtimes/credentials.js";
 import type { DenyRule, McpAddress, SandboxPolicy, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { AUTHOR_REFUSED } from "./author-commands.js";
@@ -365,7 +365,7 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...klyroSecrets.map(read),
     ...klyroSecrets.map(edit),
     // The files with the tokens of the sessions' egress proxies, whatever this session's role, runtime and proxy.
-    ...[SESSION_ENV_FOLDER, ...(input.sessionEnvFolders ?? []).map(absolute)].map((folder) => read(`${folder}/**`)),
+    ...[CLAUDE_CODE_SESSION_ENV, ...(input.sessionEnvFolders ?? []).map(absolute)].map((folder) => read(`${folder}/**`)),
     ...PROTECTED_WRITES.map(edit),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => edit(`${d}/overlaps.json`)),
