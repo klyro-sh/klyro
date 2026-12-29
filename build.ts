@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { access, appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
 import { assertFileExists, Build, CiFile, cicd, type CiUses, EnvTasks, FileTasks, parameter, ProcessTasks, run, target, ZUKE_ACTION } from "@zuke/core";
 import { GhTasks } from "@zuke/gh";
@@ -55,8 +56,8 @@ const CommitSha = z.string().regex(/^[0-9a-f]{40}$/);
 /** The part of GitHub's event payload that says what started the run. */
 const EventAction = z.object({ action: z.string() });
 
-/** The part of a `ready_for_review` payload that names the pull request and its head. */
-const ReadyEvent = z.object({ pull_request: z.object({ number: z.number().int().positive(), head: z.object({ sha: CommitSha }) }) });
+/** The part of a `pull_request_target` payload that names the pull request and its head. */
+const PullTargetEvent = z.object({ pull_request: z.object({ number: z.number().int().positive(), head: z.object({ sha: CommitSha }) }) });
 
 const RepositoryName = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
 
@@ -139,6 +140,72 @@ function approvalStands(pull: ReviewedPull, head: string): boolean {
   );
 }
 
+/** One GraphQL read of the pull request, with the run's own token. Throws on anything but a 200 answer. */
+async function readPull(query: string, pull: number, env: (name: string) => string | undefined, request: typeof fetch): Promise<unknown> {
+  const [owner, name] = RepositoryName.parse(env("GITHUB_REPOSITORY")).split("/");
+  const response = await request("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env("GITHUB_TOKEN") ?? ""}`, "content-type": "application/json", "user-agent": "klyro-build" },
+    body: JSON.stringify({ query, variables: { owner, name, number: pull } }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status !== 200) throw new Error("unexpected status");
+  return response.json();
+}
+
+const MERGEABLE_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid mergeable } }
+}`;
+
+const MergeableState = z.object({
+  errors: z.undefined().optional(),
+  data: z.object({
+    repository: z.object({ pullRequest: z.object({ headRefOid: CommitSha, mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]) }) }),
+  }),
+});
+
+/** How often, and how far apart, a run reads whether the pull request conflicts: GitHub works it out after each push. */
+const MERGEABLE_READS = 5;
+const MERGEABLE_WAIT_MS = 3_000;
+
+/**
+ * Whether the pull request a `pull_request_target` run is for conflicts with
+ * its base branch, at the head that started the run. The reviewers read
+ * `refs/pull/<n>/merge` (@zuke/ai, src/diff.js), which GitHub does not move
+ * while there is a conflict: they would read the code of an older head, spend
+ * a whole review on it and decide nothing. The push that solves the conflict
+ * starts a run of its own. Two reads in a row have to say so, in case the
+ * first still tells of the head before; every doubt means no, so the review
+ * runs. It never throws and prints only fixed text and the head's short SHA.
+ * Exported for test/review-skip.test.ts.
+ */
+export async function conflictsWithBase(
+  env: (name: string) => string | undefined,
+  request: typeof fetch,
+  wait: (ms: number) => Promise<unknown> = (ms) => sleep(ms),
+): Promise<boolean> {
+  if (env("GITHUB_EVENT_NAME") !== "pull_request_target" || (env("GITHUB_TOKEN") ?? "") === "") return false;
+  try {
+    const { number, head } = PullTargetEvent.parse(JSON.parse(await readFile(env("GITHUB_EVENT_PATH") ?? "", "utf8"))).pull_request;
+    if (env("ZUKE_REVIEW_PR") !== String(number)) return false;
+    let conflicts = 0;
+    for (let read = 1; read <= MERGEABLE_READS; read++) {
+      if (read > 1) await wait(MERGEABLE_WAIT_MS);
+      const pull = MergeableState.parse(await readPull(MERGEABLE_QUERY, number, env, request)).data.repository.pullRequest;
+      if (pull.headRefOid !== head.sha || pull.mergeable === "MERGEABLE") return false;
+      conflicts = pull.mergeable === "CONFLICTING" ? conflicts + 1 : 0;
+      if (conflicts === 2) {
+        console.log(`review: ${head.sha.slice(0, 7)} conflicts with its base branch, so GitHub has no merge of it to review and this run skips the review. The push that solves the conflict starts one.`);
+        return true;
+      }
+    }
+  } catch {
+    console.log("review: cannot read whether the pull request conflicts with its base branch, so that does not hold the review back.");
+  }
+  return false;
+}
+
 /**
  * Whether the `review` target runs its reviewers: false only for the run that
  * marking a pull request ready starts, when the App already approved exactly
@@ -151,11 +218,11 @@ function approvalStands(pull: ReviewedPull, head: string): boolean {
  */
 export async function needsReview(env: (name: string) => string | undefined, request: typeof fetch): Promise<boolean> {
   if (env("GITHUB_EVENT_NAME") !== "pull_request_target") return true;
-  let ready: z.infer<typeof ReadyEvent>["pull_request"];
+  let ready: z.infer<typeof PullTargetEvent>["pull_request"];
   try {
     const payload: unknown = JSON.parse(await readFile(env("GITHUB_EVENT_PATH") ?? "", "utf8"));
     if (EventAction.parse(payload).action !== "ready_for_review") return true;
-    ready = ReadyEvent.parse(payload).pull_request;
+    ready = PullTargetEvent.parse(payload).pull_request;
   } catch {
     console.log("review: cannot read the event payload (GITHUB_EVENT_PATH), so the review runs.");
     return true;
@@ -164,23 +231,13 @@ export async function needsReview(env: (name: string) => string | undefined, req
     console.log("review: the event payload names another pull request than ZUKE_REVIEW_PR, so the review runs.");
     return true;
   }
-  const token = env("GITHUB_TOKEN") ?? "";
-  if (token === "") {
+  if ((env("GITHUB_TOKEN") ?? "") === "") {
     console.log("review: GITHUB_TOKEN is not set, so the pull request's reviews cannot be read and the review runs.");
     return true;
   }
   const head = ready.head.sha;
   try {
-    const [owner, name] = RepositoryName.parse(env("GITHUB_REPOSITORY")).split("/");
-    const response = await request("https://api.github.com/graphql", {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "user-agent": "klyro-build" },
-      body: JSON.stringify({ query: REVIEW_STATE_QUERY, variables: { owner, name, number: ready.number } }),
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (response.status !== 200) throw new Error("unexpected status");
-    if (!approvalStands(ReviewState.parse(await response.json()).data.repository.pullRequest, head)) {
+    if (!approvalStands(ReviewState.parse(await readPull(REVIEW_STATE_QUERY, ready.number, env, request)).data.repository.pullRequest, head)) {
       console.log(`review: ${REVIEW_APP} has no approval of ${head.slice(0, 7)} that still stands, so the review runs.`);
       return true;
     }
@@ -1460,12 +1517,17 @@ class KlyroBuild extends Build {
    * approval's body is compared too, because GitHub moves an older approval to
    * the new head after a clean merge of the base branch, and only the body
    * still names the commit that was reviewed. Any other run, and any fact that
-   * cannot be read, means a review (`needsReview`).
+   * cannot be read, means a review (`needsReview`), except that a run a push
+   * or a change of the pull request starts skips the reviewers while the pull
+   * request conflicts with its base branch (`conflictsWithBase`).
    */
   review = target()
     .description("AI review of the diff against the PR's base branch, main locally (security and code quality); needs a model key")
     .dependsOn(this.reviewBase)
-    .onlyWhen(() => needsReview((name) => EnvTasks.get(name), fetch))
+    .onlyWhen(async () => {
+      const env = (name: string) => EnvTasks.get(name);
+      return (await needsReview(env, fetch)) && !(await conflictsWithBase(env, fetch));
+    })
     .validateBefore(this.securityReview, this.generalReview)
     .executes(() => {});
 
