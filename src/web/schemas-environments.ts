@@ -6,11 +6,13 @@ import { webauthnOptionsSchema } from "./schemas.js";
 /**
  * Bodies and answers of the environment routes, which only the localhost page
  * serves. The bodies check the shape alone: the rules on names, hosts, headers,
- * prefixes and variables run in the service, whose refusals repeat no field.
+ * prefixes, variables, programs and arguments run in the service, whose refusals repeat no field.
  */
 
 /** Longer than any field a rule allows, so that a rule and not this says what is wrong. */
 const text = z.string().max(300);
+/** The same for a program and a fixed argument. */
+const longText = z.string().max(1200);
 const target = z.enum(["track", "repo"]);
 const at = z.string().max(40);
 
@@ -24,16 +26,26 @@ const secretFields = {
   prefix: text,
   variable: text,
 };
+const place = "A text, or a place the worker fills in, with the fixed text right before it";
+const commandFields = {
+  kind: z.literal("command"),
+  environment: text,
+  command: text,
+  program: longText,
+  args: z.array(z.union([longText, z.strictObject({ prefix: text, kind: text })]).describe(place)).max(100),
+  variables: z.array(z.strictObject({ variable: text, secret: text })).max(100),
+};
 const bindFields = { kind: z.literal("bind"), target, name: text, environment: text };
 const unbindFields = { kind: z.literal("unbind"), target: z.literal("track"), name: text };
 
 const signedChange = z
-  .discriminatedUnion("kind", [z.strictObject(secretFields), z.strictObject(bindFields), z.strictObject(unbindFields)])
-  .meta({ id: "EnvironmentSignedChange", description: "A change that needs the passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment" });
+  .discriminatedUnion("kind", [z.strictObject(secretFields), z.strictObject(commandFields), z.strictObject(bindFields), z.strictObject(unbindFields)])
+  .meta({ id: "EnvironmentSignedChange", description: "A change that needs the passkey: a secret's entry, a broker command, a binding, or the removal of a track's binding while a repo has an environment" });
 
 const signedContent = z
   .discriminatedUnion("kind", [
     z.strictObject({ ...secretFields, at }),
+    z.strictObject({ ...commandFields, at }),
     z.strictObject({ ...bindFields, at }),
     z.strictObject({ ...unbindFields, environment: text.nullable().describe("What the track is bound to now; null for none on purpose"), at }),
   ])
@@ -43,6 +55,7 @@ const unsignedChange = z
   .discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("create"), environment: text }),
     z.strictObject({ kind: z.literal("remove-secret"), environment: text, secret: text }),
+    z.strictObject({ kind: z.literal("remove-command"), environment: text, command: text }),
     z.strictObject({ kind: z.literal("remove-environment"), environment: text }),
     z.strictObject({ kind: z.literal("bind-none"), track: text }),
     z.strictObject({ kind: z.literal("unbind"), target, name: text }),
@@ -64,6 +77,16 @@ const standing = {
 const entryRow = z
   .strictObject({ secret: z.string(), hosts: z.array(z.string()), wildcard: z.boolean(), header: z.string(), prefix: z.string(), variable: z.string(), at: z.string().describe("When it was signed"), ...standing })
   .meta({ id: "EnvironmentSecret" });
+const commandRow = z
+  .strictObject({
+    command: z.string(),
+    program: z.string(),
+    args: z.array(z.union([z.string(), z.strictObject({ prefix: z.string(), kind: z.string() })]).describe(place)),
+    variables: z.array(z.strictObject({ variable: z.string(), secret: z.string() })),
+    at: z.string().describe("When it was signed"),
+    ...standing,
+  })
+  .meta({ id: "EnvironmentCommand", description: "A broker command. Nothing runs one yet" });
 const bindingRow = z
   .strictObject({ kind: target, target: z.string(), environment: z.string().nullable().describe("null for none on purpose"), ...standing })
   .meta({ id: "EnvironmentBinding" });
@@ -72,7 +95,7 @@ export const environmentsSchema = z
   .strictObject({
     version: z.string().describe("The SHA-256 of the environments file, or of nothing when there is none"),
     passkey: z.enum(["registered", "missing", "unreadable"]).describe("The Mac's passkey"),
-    environments: z.array(z.strictObject({ name: z.string(), secrets: z.array(entryRow) })),
+    environments: z.array(z.strictObject({ name: z.string(), secrets: z.array(entryRow), commands: z.array(commandRow) })),
     bindings: z.array(bindingRow),
     stored: z.array(z.string()).optional().describe("The names the secret store has a value for; absent when it cannot be listed"),
   })
@@ -82,7 +105,7 @@ export const environmentChallengeSchema = z
   .strictObject({
     options: webauthnOptionsSchema,
     content: signedContent,
-    before: z.union([entryRow, bindingRow]).optional().describe("The entry or the binding that stands now"),
+    before: z.union([entryRow, commandRow, bindingRow]).optional().describe("The entry, the broker command or the binding that stands now"),
     repos: z.array(z.strictObject({ repo: z.string(), environment: z.string() })).optional().describe("For the removal of a track's binding: each bound repo with its environment"),
   })
   .meta({ id: "EnvironmentChallenge" });

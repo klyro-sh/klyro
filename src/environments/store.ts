@@ -4,9 +4,11 @@ import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import {
   checkSignedEnvironmentBinding,
+  checkSignedEnvironmentCommand,
   checkSignedEnvironmentSecret,
   checkSignedEnvironmentUnbinding,
   type EnvironmentBindingContent,
+  type EnvironmentCommandContent,
   ENVIRONMENTS_CHANGED,
   type EnvironmentSecretContent,
   type EnvironmentUnbindingContent,
@@ -21,11 +23,11 @@ import { withLock } from "../lock.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { type TicketRef, ticketIdentity } from "../refs.js";
 import { SECRET_NAME } from "../secret-store/store.js";
-import { type BindingTarget, entryProblem, type EnvironmentsFile, fileSchema, isRepoKey, isTrackKey, MAX_ENVIRONMENTS, MAX_SECRETS } from "./model.js";
+import { type BindingTarget, commandProblem, entryProblem, type EnvironmentsFile, fileSchema, isRepoKey, isTrackKey, MAX_COMMANDS, MAX_ENVIRONMENTS, MAX_SECRETS } from "./model.js";
 
 /**
  * The owner's environments (SPEC "Environments"), in `environments.json` in
- * Klyro's config folder. An entry or a binding counts only while the signature
+ * Klyro's config folder. An entry, a broker command or a binding counts only while the signature
  * of the Mac's passkey over exactly its content verifies, which is checked at
  * every read. No value of a secret is here.
  */
@@ -43,6 +45,9 @@ export interface EnvironmentStoreDeps {
 /** What an entry says of its secret. */
 export type EnvironmentSecret = Pick<EnvironmentSecretContent, "secret" | "hosts" | "wildcard" | "header" | "prefix" | "variable">;
 
+/** What a broker command says. */
+export type EnvironmentCommand = Pick<EnvironmentCommandContent, "command" | "program" | "args" | "variables">;
+
 /** What a worker gets. */
 export type TicketEnvironment =
   | { readonly kind: "none" }
@@ -53,11 +58,17 @@ export type TicketEnvironment =
       readonly secrets: readonly EnvironmentSecret[];
       /** The names of the others, each with why it does not count. */
       readonly refused: readonly { readonly secret: string; readonly why: string }[];
+      /** The broker commands that count, whether or not the environment has an entry for their secrets. */
+      readonly commands: readonly EnvironmentCommand[];
+      readonly refusedCommands: readonly { readonly command: string; readonly why: string }[];
     }
   | { readonly kind: "refused"; readonly why: string };
 
 /** An entry as it is stored, with the time it was signed at; `why` says why it does not count, and is absent when it does. */
 export type EntryView = EnvironmentSecret & { readonly at: string; readonly why?: string };
+
+/** A broker command as it is stored; `at` and `why` as in `EntryView`. */
+export type CommandView = EnvironmentCommand & { readonly at: string; readonly why?: string };
 
 /** A binding as it is stored, to no environment on purpose when that is null; `why` as in `EntryView`. */
 export type BindingView = BindingTarget & { readonly environment: string | null; readonly why?: string };
@@ -66,7 +77,7 @@ export type BindingView = BindingTarget & { readonly environment: string | null;
 export interface EnvironmentsSnapshot {
   /** The SHA-256 of the file's bytes, or of nothing when there is no file. */
   readonly version: string;
-  readonly environments: readonly { readonly name: string; readonly entries: readonly EntryView[] }[];
+  readonly environments: readonly { readonly name: string; readonly entries: readonly EntryView[]; readonly commands: readonly CommandView[] }[];
   readonly bindings: readonly BindingView[];
 }
 
@@ -93,7 +104,7 @@ export const noEnvironment = (name: string): Refusal => new Refusal(`no environm
 export const notBound = (binding: BindingTarget): Refusal => new Refusal(`${describeTarget(binding)} is not bound to an environment; nothing was changed`);
 
 /** Refuses a name that breaks the pattern, without repeating it: the owner may have typed a value in its place. */
-export function checkName(name: string, whose: "an environment" | "a secret"): void {
+export function checkName(name: string, whose: "an environment" | "a secret" | "a command"): void {
   if (!SECRET_NAME.test(name)) {
     throw new InvalidRequest(`${whose}'s name is 1 to 63 lowercase letters, digits and hyphens, and starts with a letter; the name given is not, and is not repeated here`);
   }
@@ -114,6 +125,20 @@ export function checkPlace({ environment, secret, variable }: EnvironmentSecretC
   const taken = others.find((entry) => entry.variable === variable);
   if (taken !== undefined) throw new Refusal(`the secret ${taken.secret} of ${environment} has the variable ${variable} already; nothing was changed`);
   if (others.length >= MAX_SECRETS) throw new Refusal(`${environment} has ${MAX_SECRETS} secrets, the most an environment holds; remove one first`);
+}
+
+/** Refuses a broker command that breaks a rule of the model, repeating nothing of it. */
+export function checkCommand(command: EnvironmentCommandContent): void {
+  checkName(command.environment, "an environment");
+  checkName(command.command, "a command");
+  const problem = commandProblem(command);
+  if (problem !== undefined) throw new InvalidRequest(`${problem}; nothing was changed`);
+}
+
+/** Refuses a broker command that its environment has no place for. `there` is the names it holds, undefined when it does not exist. */
+export function checkCommandPlace({ environment, command }: EnvironmentCommandContent, there: readonly string[] | undefined): void {
+  if (there === undefined) throw noEnvironment(environment);
+  if (there.filter((name) => name !== command).length >= MAX_COMMANDS) throw new Refusal(`${environment} has ${MAX_COMMANDS} commands, the most an environment holds; remove one first`);
 }
 
 function checkTarget({ kind, target }: BindingTarget): void {
@@ -152,12 +177,14 @@ export class EnvironmentStore {
     const { environment } = binding;
     const why = await this.bindingProblem(file, binding);
     if (why !== undefined) return { kind: "refused", why: `the binding of ${describeTarget(binding)} does not count: ${why}` };
-    const entries = await this.entriesOf(file, environment);
+    const [entries, commands] = await Promise.all([this.entriesOf(file, environment), this.commandsOf(file, environment)]);
     return {
       kind: "environment",
       name: environment,
       secrets: entries.filter((entry) => entry.why === undefined).map(({ at: _at, ...entry }) => entry),
       refused: entries.flatMap(({ secret, why: problem }) => (problem === undefined ? [] : [{ secret, why: problem }])),
+      commands: commands.filter((command) => command.why === undefined).map(({ at: _at, ...command }) => command),
+      refusedCommands: commands.flatMap(({ command, why: problem }) => (problem === undefined ? [] : [{ command, why: problem }])),
     };
   }
 
@@ -168,18 +195,18 @@ export class EnvironmentStore {
     return { environments, bindings: await this.bindingViews(file) };
   }
 
-  /** One environment's entries, and what is bound to it. */
-  async show(name: string): Promise<{ readonly entries: readonly EntryView[]; readonly bindings: readonly BindingView[] }> {
+  /** One environment's entries and broker commands, and what is bound to it. */
+  async show(name: string): Promise<{ readonly entries: readonly EntryView[]; readonly commands: readonly CommandView[]; readonly bindings: readonly BindingView[] }> {
     checkName(name, "an environment");
     const { file } = await this.read();
     if (own(file.environments, name) === undefined) throw noEnvironment(name);
-    return { entries: await this.entriesOf(file, name), bindings: (await this.bindingViews(file)).filter((binding) => binding.environment === name) };
+    return { entries: await this.entriesOf(file, name), commands: await this.commandsOf(file, name), bindings: (await this.bindingViews(file)).filter((binding) => binding.environment === name) };
   }
 
   /** Everything in the file, with its version, from one read. */
   async snapshot(): Promise<EnvironmentsSnapshot> {
     const { file, version } = await this.read();
-    const environments = await Promise.all(Object.keys(file.environments).map(async (name) => ({ name, entries: await this.entriesOf(file, name) })));
+    const environments = await Promise.all(Object.keys(file.environments).map(async (name) => ({ name, entries: await this.entriesOf(file, name), commands: await this.commandsOf(file, name) })));
     return { version, environments, bindings: await this.bindingViews(file) };
   }
 
@@ -210,11 +237,31 @@ export class EnvironmentStore {
     const { environment, secret, hosts, wildcard, header, prefix, variable, at } = entry;
     checkEntry(entry);
     await this.change(async (file) => {
-      const secrets = own(file.environments, environment)?.secrets;
+      const there = own(file.environments, environment);
+      const secrets = there?.secrets;
       checkPlace(entry, secrets && Object.entries(secrets).map(([name, stored]) => ({ secret: name, variable: stored.variable })));
       this.mustVerify(await checkSignedEnvironmentSecret({ ...entry, signature }, this.deps.passkeys));
       const stored = { hosts: [...hosts], wildcard, header, prefix, variable, at, signature };
-      return { ...file, environments: { ...file.environments, [environment]: { secrets: { ...secrets, [secret]: stored } } } };
+      return { ...file, environments: { ...file.environments, [environment]: { ...there, secrets: { ...secrets, [secret]: stored } } } };
+    }, seen);
+  }
+
+  /**
+   * Stores a broker command in an environment, in the place of the one that
+   * was there, once it keeps the rules and the signature verifies over exactly
+   * it. `seen`, and what `Signer.verifyEnvironment` checks before, are as for
+   * `putSecret`. Whether its secrets have a value is not checked.
+   */
+  async putCommand(entry: EnvironmentCommandContent, signature: OwnerSignature, seen: string): Promise<void> {
+    const { environment, command, program, args, variables, at } = entry;
+    checkCommand(entry);
+    await this.change(async (file) => {
+      const there = own(file.environments, environment);
+      if (there === undefined) throw noEnvironment(environment);
+      checkCommandPlace(entry, Object.keys(there.commands ?? {}));
+      this.mustVerify(await checkSignedEnvironmentCommand({ ...entry, signature }, this.deps.passkeys));
+      const stored = { program, args: [...args], variables: [...variables], at, signature };
+      return { ...file, environments: { ...file.environments, [environment]: { ...there, commands: { ...there.commands, [command]: stored } } } };
     }, seen);
   }
 
@@ -274,14 +321,32 @@ export class EnvironmentStore {
     });
   }
 
-  async removeSecret(environment: string, secret: string): Promise<void> {
+  /** Removes a secret's entry. Gives the names of the environment's broker commands that use the secret: they keep it, since they are signed apart. */
+  async removeSecret(environment: string, secret: string): Promise<readonly string[]> {
     checkName(environment, "an environment");
     checkName(secret, "a secret");
+    let using: string[] = [];
     await this.change((file) => {
-      const secrets = own(file.environments, environment)?.secrets;
-      if (secrets === undefined) throw noEnvironment(environment);
-      if (own(secrets, secret) === undefined) throw new Refusal(`${environment} has no secret named ${secret}; nothing was changed`);
-      return { ...file, environments: { ...file.environments, [environment]: { secrets: without(secrets, secret) } } };
+      const there = own(file.environments, environment);
+      if (there === undefined) throw noEnvironment(environment);
+      if (own(there.secrets, secret) === undefined) throw new Refusal(`${environment} has no secret named ${secret}; nothing was changed`);
+      using = Object.entries(there.commands ?? {}).flatMap(([name, { variables }]) => (variables.some((used) => used.secret === secret) ? [name] : []));
+      return { ...file, environments: { ...file.environments, [environment]: { ...there, secrets: without(there.secrets, secret) } } };
+    });
+    return using;
+  }
+
+  /** Removes a broker command. It only takes access away, so it needs no signature. */
+  async removeCommand(environment: string, command: string): Promise<void> {
+    checkName(environment, "an environment");
+    checkName(command, "a command");
+    await this.change((file) => {
+      const there = own(file.environments, environment);
+      if (there === undefined) throw noEnvironment(environment);
+      const { commands = {}, ...rest } = there;
+      if (own(commands, command) === undefined) throw new Refusal(`${environment} has no command named ${command}; nothing was changed`);
+      const left = without(commands, command);
+      return { ...file, environments: { ...file.environments, [environment]: { ...rest, ...(Object.keys(left).length > 0 ? { commands: left } : {}) } } };
     });
   }
 
@@ -346,6 +411,16 @@ export class EnvironmentStore {
       const problem = twin === undefined ? why : `the secret ${twin.secret} has the same variable`;
       return { ...entry, ...(problem !== undefined ? { why: problem } : {}) };
     });
+  }
+
+  /** The broker commands of an environment, each with why it does not count. One that does not count affects no other and no secret. */
+  private async commandsOf(file: EnvironmentsFile, environment: string): Promise<CommandView[]> {
+    return Promise.all(
+      Object.entries(own(file.environments, environment)?.commands ?? {}).map(async ([command, { at, signature, ...said }]) => {
+        const why = commandProblem(said) ?? whyNot(await checkSignedEnvironmentCommand({ environment, command, ...said, at, signature }, this.deps.passkeys));
+        return { command, ...said, at, ...(why !== undefined ? { why } : {}) };
+      }),
+    );
   }
 
   /** The file, or an empty one when there is none, and its version. */
