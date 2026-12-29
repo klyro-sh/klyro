@@ -6,7 +6,9 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { commandStart, CREDENTIAL_TOOL_REASON, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { isListedCommand } from "../src/plugin/listed-commands.js";
+import { readBlocks } from "../src/decisions/decision-text.js";
 import { postSchema } from "../src/decisions/model.js";
+import { unmarkedCommandFields } from "../src/decisions/unmarked-commands.js";
 import { type BudgetLoader, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../src/sessions/sandbox.js";
@@ -437,10 +439,12 @@ describe("brief lines", () => {
     const posted = postSchema.parse(JSON.parse(/\n`{3}json\n([\s\S]*?)\n`{3}\n/.exec(section)?.[1] ?? ""));
     expect(posted.options.map((option) => option.id)).toEqual(["ran-it", "not-now"]);
     expect(posted).not.toHaveProperty("askFirst");
-    const pieces = (posted.options[0]?.effect ?? "").split("`");
-    expect(pieces).toHaveLength(5);
-    const commands = pieces.filter((_, i) => i % 2 === 1);
+    const steps = readBlocks(posted.options[0]?.effect ?? "").flatMap((block) => (block.kind === "list" && block.numbered ? block.items : []));
+    expect(steps.map((step) => step.number)).toEqual([1, 2]);
+    const commands = steps.flatMap((step) => step.blocks.map((block) => (block.kind === "command" ? block.command : "")));
     expect(commands).toHaveLength(2);
+    const names = new Set(["session", "decision"]);
+    expect(unmarkedCommandFields(posted, names)).toEqual([]);
     for (const command of commands) {
       expect(command).toMatch(/^klyro /);
       expect(command).not.toMatch(/['"`$;|&<>\r\n]/);
@@ -463,6 +467,22 @@ describe("brief lines", () => {
       "After `not-now`",
     ]) expect(section).toContain(text);
 
+    const marking = "alone on its line, in backticks, with `\\n` before and after it in the JSON; with several, ";
+    expect(section.split("\n").find((line) => line.startsWith("- `effect` of `ran-it`"))).toContain(marking);
+    const json = between(skill, "\n## The JSON\n", "\n## A command only the owner can run\n");
+    for (const text of [
+      `A command the owner is to run stands ${marking}each line starts with \`1. \`, \`2. \` and so on.`,
+      "An empty line (`\\n\\n`) stands between paragraphs, and after the last command before any further text",
+      "goes into `effect`, or into `why`, `example`, `recommendedBecause`, `fact` or `meanwhile`. It never goes into `question`, `label` or `source`, which get no Copy button.",
+      "only named, not asked for, stands in backticks inside its sentence",
+      "`owner/repo#123`, which the page makes a link",
+      "no headings, bold text, tables, Markdown links or blocks of several lines",
+      "outside printable ASCII gets no Copy button",
+      "withdraw the decision (`klyro decision withdraw <id> --reason \"<why>\"`), mark the command and post it again. The JSON keeps its `id`: Klyro gives the new decision a number after it, such as `restart-manager-2`. Go on with the new id that is printed. Else go on.",
+    ]) expect(json).toContain(text);
+    const commandsSkill = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
+    expect(commandsSkill.split("\n").find((line) => line.startsWith("| Ask the owner |"))).toContain("warns when a command for the owner seems to be unmarked");
+
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
     expect(between(rules, "\n## How the owner is asked\n", "\n## ")).toContain("A question for the owner, or a command only they may run, goes to the decision inbox, never into chat (the runtime refuses its question tool).");
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
@@ -474,8 +494,10 @@ describe("brief lines", () => {
     );
     const spec = unwrap(await readFile(new URL("../SPEC.md", import.meta.url), "utf8"));
     expect(between(spec, "\n### Decision inbox\n", "\n### ")).toContain(
-      "picks up the answer when it arrives. A command that only the owner may run is asked the same way: the option that says they ran it holds the command, and the session checks its effect itself.",
+      "picks up the answer when it arrives. A command that only the owner may run is asked the same way: the option that says they ran it holds the command, and the session checks its effect itself. Each such command stands alone on its line, in backticks, so that the page offers Copy for it.",
     );
+    const posts = between(spec, "\n- A session posts with `klyro decision post`", "\n- ");
+    for (const text of ["warns on standard error when a text of the decision seems to hold a command that is not marked so", "It posts all the same, and the line names the fields only, never their text."]) expect(posts).toContain(text);
   });
 
   it("has the manager send a recorded unsigned-commit answer to each new worker when it is claimed", async () => {

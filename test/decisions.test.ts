@@ -48,7 +48,11 @@ describe("DecisionStore", () => {
   it("records the digest of a text with commands and links as it was posted", async () => {
     const { store } = await world();
     const why = "Run:\n1. `a  b`\n- `c`\n\nsee o/r#1 and https://github.com/o/r/issues/1 \u202e";
-    const { decision } = await store.post(sampleDecision({ id: "formatted", why }));
+    const options = [
+      { id: "disk", label: "Cache on disk", effect: "Works offline", example: "klyro track show works on a plane" },
+      { id: "none", label: "No cache", effect: "Always fresh", example: "Every command calls GitHub" },
+    ];
+    const { decision } = await store.post(sampleDecision({ id: "formatted", why, options }));
     expect(decision.posted.why).toBe(why);
     // Pinned: another value would end every signature over such a text.
     expect(decision.digest).toBe("f11dfd86cc76682c7b0ef74f77654de0d113c028dca6fc5e02bca82a51e1a799");
