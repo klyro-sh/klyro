@@ -1,6 +1,7 @@
+import { basename, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { repoAccess } from "../codehost/access.js";
-import type { EnvironmentBindingContent, EnvironmentSecretContent } from "../decisions/passkey.js";
+import type { EnvironmentBindingContent, EnvironmentCommandArgument, EnvironmentCommandContent, EnvironmentSecretContent } from "../decisions/passkey.js";
 import { parseRepoName } from "../github/refs.js";
 import { LINEAR_HOSTS } from "../linear/refs.js";
 import { InvalidRequest } from "../refusal.js";
@@ -10,7 +11,7 @@ import { SECRET_NAME } from "../secret-store/store.js";
 /**
  * What an environment may hold (SPEC "Environments"): the shape of
  * `environments.json`, and the rules on a secret's hosts, header, prefix and
- * variable. The rules hold when an entry is stored and again when it is used,
+ * variable, and on a broker command's program, arguments and variables. The rules hold when an entry is stored and again when it is used,
  * so the schema only checks types: an entry that breaks a rule gives nothing
  * and leaves the others alone.
  */
@@ -20,6 +21,8 @@ export const MAX_ENVIRONMENTS = 50;
 export const MAX_SECRETS = 50;
 /** For one secret. */
 const MAX_HOSTS = 20;
+/** Broker commands in one environment. */
+export const MAX_COMMANDS = 20;
 
 /** What an entry says when the owner names no other header or prefix. */
 export const DEFAULT_HEADER = "Authorization";
@@ -35,6 +38,17 @@ const entrySchema = z.strictObject({
   header: z.string(),
   prefix: z.string(),
   variable: z.string(),
+  at: z.string(),
+  signature,
+});
+/** The parts of a broker command, in one place for the file and for the routes' bodies and answers. `long` is a program or a fixed argument, `text` anything else; a body limits both. */
+export const commandParts = (text = z.string(), long = z.string()) => ({
+  program: long,
+  args: z.array(z.union([long, z.strictObject({ prefix: text, kind: text })]).describe("A text, or a place the worker fills in, with the fixed text right before it")),
+  variables: z.array(z.strictObject({ variable: text, secret: text })),
+});
+const commandSchema = z.strictObject({
+  ...commandParts(),
   at: z.string(),
   signature,
 });
@@ -83,9 +97,15 @@ export function targetOf(kind: BindingTarget["kind"], text: string): BindingTarg
 
 const atMost = (max: number) => (record: object) => Object.keys(record).length <= max;
 
+const environmentSchema = z.strictObject({
+  secrets: z.record(name, entrySchema).refine(atMost(MAX_SECRETS)),
+  /** Left out when there are none, so that a file without broker commands keeps its form. */
+  commands: z.record(name, commandSchema).refine(atMost(MAX_COMMANDS)).optional(),
+});
+
 export const fileSchema = z.strictObject({
   version: z.literal(1),
-  environments: z.record(name, z.strictObject({ secrets: z.record(name, entrySchema).refine(atMost(MAX_SECRETS)) })).refine(atMost(MAX_ENVIRONMENTS)),
+  environments: z.record(name, environmentSchema).refine(atMost(MAX_ENVIRONMENTS)),
   tracks: z.record(z.string().refine(isTrackKey), z.union([noneSchema, bindingSchema])),
   repos: z.record(z.string().refine(isRepoKey), bindingSchema),
 });
@@ -217,7 +237,7 @@ const REFUSED_VARIABLE_STARTS: readonly string[] = [
 function variableProblem(variable: string): string | undefined {
   if (!VARIABLE.test(variable)) return "a variable is 1 to 64 capital letters, digits and underscores, and starts with a letter";
   if (REFUSED_VARIABLES.has(variable) || REFUSED_VARIABLE_STARTS.some((start) => variable.startsWith(start))) {
-    return "that variable changes how programs run or sign in, so it cannot hold a placeholder";
+    return "that variable changes how programs run or sign in, so no secret can use it";
   }
   return undefined;
 }
@@ -225,4 +245,114 @@ function variableProblem(variable: string): string | undefined {
 /** The first rule an entry breaks, or undefined. It repeats nothing of the entry. */
 export function entryProblem(entry: Pick<EnvironmentSecretContent, "hosts" | "wildcard" | "header" | "prefix" | "variable">): string | undefined {
   return hostsProblem(entry.hosts, entry.wildcard) ?? headerProblem(entry.header) ?? prefixProblem(entry.prefix) ?? variableProblem(entry.variable);
+}
+
+/** Shells, refused as a broker command's program also with any other text after a digit, `-` or `.`. */
+const SHELLS = "sh bash rbash dash zsh ksh mksh yash fish csh tcsh ash busybox nu elvish xonsh pwsh powershell".split(" ");
+/** Interpreters refused in the same way. */
+const VERSIONED_INTERPRETERS = "node python pypy ruby perl php lua".split(" ");
+const REFUSED_AS_START: readonly string[] = [...SHELLS, ...VERSIONED_INTERPRETERS];
+/** The other programs refused by name, also with a version at the end. */
+const REFUSED_PROGRAMS: readonly string[] = [
+  // Interpreters.
+  "nodejs deno bun tsx ts-node pythonw ipython irb jruby luajit osascript tclsh wish expect r rscript java jshell groovy scala julia ghci elixir iex erl escript awk gawk mawk nawk swift dotnet guile racket sbcl",
+  // Programs that start others.
+  "env command xargs find parallel nohup setsid nice ionice taskset flock time timeout stdbuf script watch caffeinate arch sudo doas su runuser pkexec chroot nsenter unshare systemd-run sandbox-exec launchctl open screen tmux strace gdb lldb vi vim nvim emacs docker podman nerdctl kubectl make gmake cmake ninja just rake mvn gradle brew nix npm npx pnpm pnpx yarn corepack bunx pip pipx uv uvx poetry gem bundle cargo go git gh",
+  // Programs that send to any host.
+  "curl wget ssh scp sftp rsync nc ncat netcat socat telnet openssl",
+  // Klyro and the AI runtimes.
+  "klyro claude codex opencode",
+].flatMap((names) => names.split(" "));
+const VERSION = /^[-.]?[0-9][0-9.]*$/;
+
+/** Whether a program is one Klyro never runs with a secret, by the last part of its path alone. */
+function refusedProgram(program: string): boolean {
+  const last = basename(program).toLowerCase();
+  const after = (name: string) => (last.startsWith(name) ? last.slice(name.length) : undefined);
+  return (
+    REFUSED_AS_START.some((name) => /^(?:$|[-.0-9])/.test(after(name) ?? "x")) ||
+    REFUSED_PROGRAMS.some((name) => {
+      const rest = after(name);
+      return rest === "" || (rest !== undefined && VERSION.test(rest));
+    })
+  );
+}
+
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const MAX_TEXT = 1000;
+const MAX_ARGS = 32;
+const MAX_PLACES = 8;
+const MAX_PLACE_PREFIX = 200;
+const MAX_COMMAND_VARIABLES = 10;
+
+function programProblem(program: string): string | undefined {
+  if (program.length > MAX_TEXT || CONTROL.test(program) || !isAbsolute(program) || resolve(program) !== program || basename(program) === "") {
+    return `a program is its full path, of at most ${MAX_TEXT} characters, with no \`.\`, \`..\`, repeated slash, slash at the end or control character`;
+  }
+  if (refusedProgram(program)) return "that program is a shell or an interpreter, or it starts other programs or sends to any host, so it cannot be a broker command";
+  return undefined;
+}
+
+/** A day that exists: `Date` moves one that does not to another day, or refuses it. */
+function isDay(text: string): boolean {
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(text)) return false;
+  const day = new Date(`${text}T00:00:00.000Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text);
+}
+
+/** What a worker may give for each kind of place, over the whole text. None allows a dot, a slash, a colon, `=`, `@`, a space or a hyphen at the start. */
+const PLACES = {
+  number: { fits: (text: string) => /^(?:0|[1-9][0-9]{0,17})$/.test(text), rule: "a number is 1 to 18 digits, with no 0 before others" },
+  word: { fits: (text: string) => /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(text), rule: "a word is 1 to 64 letters, digits and underscores, and starts with a letter" },
+  date: { fits: isDay, rule: "a date is a day that exists, such as 2028-02-29" },
+  uuid: { fits: (text: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text), rule: "a uuid is 32 hexadecimal digits with hyphens after the 8th, 12th, 16th and 20th" },
+} as const;
+export type PlaceKind = keyof typeof PLACES;
+export const PLACE_KINDS = Object.keys(PLACES) as readonly PlaceKind[];
+
+const isPlaceKind = (kind: string): kind is PlaceKind => Object.hasOwn(PLACES, kind);
+const NO_KIND = `a place is one of the kinds ${PLACE_KINDS.join(", ")}`;
+
+/** Why a worker's text does not fit a place of this kind, or undefined. It repeats nothing of either. */
+export function placeProblem(kind: string, text: string): string | undefined {
+  if (!isPlaceKind(kind)) return NO_KIND;
+  return PLACES[kind].fits(text) ? undefined : PLACES[kind].rule;
+}
+
+function argsProblem(args: readonly EnvironmentCommandArgument[]): string | undefined {
+  if (args.length > MAX_ARGS) return `a command has at most ${MAX_ARGS} arguments`;
+  if (args.filter((arg) => typeof arg !== "string").length > MAX_PLACES) return `a command has at most ${MAX_PLACES} places the worker fills in`;
+  for (const arg of args) {
+    if (typeof arg === "string") {
+      if (arg.length > MAX_TEXT || CONTROL.test(arg)) return `a fixed argument is at most ${MAX_TEXT} characters, with no control character`;
+    } else {
+      if (arg.prefix.length > MAX_PLACE_PREFIX || CONTROL.test(arg.prefix)) return `the text before a place is at most ${MAX_PLACE_PREFIX} characters, with no control character`;
+      if (!isPlaceKind(arg.kind)) return NO_KIND;
+    }
+  }
+  return undefined;
+}
+
+type CommandVariables = EnvironmentCommandContent["variables"];
+
+/** Variables as a command holds them: sorted by variable, in code unit order. */
+export function normalVariables(variables: CommandVariables): CommandVariables[number][] {
+  return [...variables].sort((a, b) => (a.variable < b.variable ? -1 : a.variable > b.variable ? 1 : 0));
+}
+
+function variablesProblem(variables: CommandVariables): string | undefined {
+  if (variables.length === 0 || variables.length > MAX_COMMAND_VARIABLES) return `a command has 1 to ${MAX_COMMAND_VARIABLES} variables with a secret`;
+  for (const { variable, secret } of variables) {
+    const problem = variableProblem(variable);
+    if (problem !== undefined) return problem;
+    if (!SECRET_NAME.test(secret)) return "a secret's name is 1 to 63 lowercase letters, digits and hyphens, and starts with a letter";
+  }
+  if (new Set(variables.map(({ variable }) => variable)).size < variables.length) return "a command names each variable once";
+  if (normalVariables(variables).some(({ variable }, i) => variable !== variables[i]?.variable)) return "a command's variables are sorted";
+  return undefined;
+}
+
+/** The first rule a broker command breaks, or undefined. It repeats nothing of the command. */
+export function commandProblem(command: Pick<EnvironmentCommandContent, "program" | "args" | "variables">): string | undefined {
+  return programProblem(command.program) ?? argsProblem(command.args) ?? variablesProblem(command.variables);
 }
