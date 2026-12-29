@@ -1152,8 +1152,9 @@ class KlyroBuild extends Build {
     const docs = (await import("./website/docs" + ".ts")) as typeof import("./website/docs.js");
     const { buildProgram } = (await import("./dist/cli" + ".js")) as typeof import("./src/cli.js");
     const { SETTINGS_HELP } = (await import("./dist/web/shared-settings-help" + ".js")) as typeof import("./src/web/shared-settings-help.js");
+    const { readEntry } = (await import("./dist/changelog" + ".js")) as typeof import("./src/changelog.js");
     const log = await GitTasks.log((s) => s.args(...docs.CHANGELOG_LOG).quiet());
-    return docs.renderWebsite({ root: process.cwd(), program: buildProgram(), settings: SETTINGS_HELP, changelogLog: log.stdout });
+    return docs.renderWebsite({ root: process.cwd(), program: buildProgram(), settings: SETTINGS_HELP, readEntry, changelogLog: log.stdout });
   }
 
   websiteDocs = target()

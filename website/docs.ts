@@ -7,10 +7,12 @@
  * move without that list following.
  *
  * Node runs this file with type stripping (build.ts loads it), so it imports
- * nothing of Klyro's own: build.ts passes the commands and the settings in.
+ * nothing of Klyro's own but types: build.ts passes the commands, the settings
+ * and the reader of changelog entries in.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import type { RawChange, readEntry } from "../src/changelog.js";
 
 const BLOB = "https://github.com/klyro-sh/klyro/blob/main/";
 /** Where the files go in the website's repository. The whole folder is ours. */
@@ -75,6 +77,8 @@ export interface WebsiteInput {
   program: CommandLike;
   /** `SETTINGS_HELP` of src/web/shared-settings-help.ts. */
   settings: Readonly<Record<string, object>>;
+  /** `readEntry` of src/changelog.ts, which holds the rules of a changelog entry. */
+  readEntry: typeof readEntry;
   /** What `git log` prints with CHANGELOG_LOG, on the full history. */
   changelogLog: string;
 }
@@ -261,7 +265,7 @@ function commands(parent: CommandLike, path: string): CommandHelp[] {
 }
 
 /** The changelog, newest first, dated by the commit that added each entry. */
-function changelog(root: string, log: string): object[] {
+function changelog({ root, readEntry: read, changelogLog: log }: WebsiteInput): object[] {
   const added = new Map<string, { date: string; pull?: number }>();
   let commit: { date: string; pull?: number } = { date: "" };
   for (const line of log.split("\n")) {
@@ -274,11 +278,19 @@ function changelog(root: string, log: string): object[] {
     .filter((name) => name.endsWith(".md") && name !== "README.md")
     .map((name) => {
       const file = `changes/${name}`;
-      const entry = /^---\r?\n(?:security:[ \t]*true[ \t]*\r?\n)?type: (\w+)\r?\n(?:security:[ \t]*true[ \t]*\r?\n)?---\r?\n([\s\S]+)$/.exec(readFileSync(join(root, file), "utf8"));
-      if (entry === null) throw new Error(`${file} is not in the form changes/README.md gives`);
-      return { file, type: entry[1] ?? "", text: (entry[2] ?? "").trim(), ...(added.get(file) ?? { date: "" }) };
+      const { type, body } = entryOf(read, file, readFileSync(join(root, file), "utf8"));
+      return { file, type, text: body, ...(added.get(file) ?? { date: "" }) };
     })
     .sort((a, b) => b.date.localeCompare(a.date) || (b.pull ?? 0) - (a.pull ?? 0) || a.file.localeCompare(b.file));
+}
+
+/** An entry as `read` gives it; one it refuses fails with the file's name. */
+function entryOf(read: typeof readEntry, file: string, source: string): RawChange {
+  try {
+    return read(source);
+  } catch (error) {
+    throw new Error(`${file} is not in the form changes/README.md gives: ${(error as Error).message}`, { cause: error });
+  }
 }
 
 /** Every file of the website's src/generated/, by its path in that folder. */
@@ -292,6 +304,6 @@ export function renderWebsite(input: WebsiteInput): Map<string, string> {
   files.set("cli.json", json(commands(input.program, "klyro")));
   files.set("settings.json", json(Object.entries(input.settings).map(([key, help]) => ({ key, ...help }))));
   files.set("openapi.json", json(JSON.parse(readFileSync(join(input.root, "api/openapi.json"), "utf8"))));
-  files.set("changes.json", json(changelog(input.root, input.changelogLog)));
+  files.set("changes.json", json(changelog(input)));
   return files;
 }
