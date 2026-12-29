@@ -47,6 +47,7 @@ import {
   DRAFT_ID,
   FIXTURES,
   BOARD_FIXTURES,
+  ENVIRONMENTS_COMMAND_FIXTURES,
   ENVIRONMENTS_FIXTURES,
   INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
@@ -281,6 +282,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
   "/environments-open": "/environments",
+  "/environments-command-open": "/environments",
   "/studio-approve": `/studio?draft=${DRAFT_ID}&step=approve`,
   [PHONE_VIEW]: "/inbox",
 };
@@ -320,6 +322,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/authorize": AUTHORIZE_FIXTURES,
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
   "/environments-open": ENVIRONMENTS_FIXTURES,
+  "/environments-command-open": ENVIRONMENTS_COMMAND_FIXTURES,
   "/studio-approve": STUDIO_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
@@ -966,25 +969,43 @@ async function memoryOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The views of `environments-open`, each with what fills its form: an edit of a secret, and one of a broker command. */
+const ENVIRONMENTS_FORMS: Readonly<Record<string, (page: Page) => Promise<void>>> = {
+  "/environments-open": async (page) => {
+    await page.getByRole("button", { name: "Edit: openai in prod", exact: true }).click();
+    await page.getByLabel("Add to Hosts").fill(`*.${"h".repeat(60)}.example.com`);
+    await page.getByLabel("Allow any subdomain").check();
+  },
+  "/environments-command-open": async (page) => {
+    await page.getByRole("button", { name: "Edit: send-mail in prod", exact: true }).click();
+    // The stored command has fixed texts and a place, so the form has both kinds of row; this adds one more of each list.
+    await page.getByRole("button", { name: "Add an argument", exact: true }).click();
+    await page.getByLabel("Argument 5: text", { exact: true }).fill("y".repeat(200));
+    await page.getByRole("button", { name: "Add a variable", exact: true }).click();
+    await page.getByLabel("Variable 2: secret", { exact: true }).fill("s".repeat(60));
+  },
+};
+
 /**
  * `environments-open`: /environments at 360px, with the form of a secret open and then with the dialog that shows what
- * the passkey signs, must not scroll sideways, let nothing past its edge, and break no axe rule. The view's own check
- * sees both closed. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * the passkey signs, and the same for a broker command, must not scroll sideways, let nothing past its edge, and break
+ * no axe rule. The view's own check sees all of them closed. With `shoot` a picture of each goes to OUT_DIR, with no
+ * baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
-async function environmentsOpenProblems(browser: Browser): Promise<string[]> {
+async function environmentsOpenProblems(browser: Browser, shoot: boolean): Promise<string[]> {
   const lines: string[] = [];
-  for (const theme of THEMES) {
-    const problems = await readPage(browser, "/environments-open", theme, 360, async (page) => {
+  for (const [view, fill, theme] of Object.entries(ENVIRONMENTS_FORMS).flatMap(([view, fill]) => THEMES.map((theme) => [view, fill, theme] as const))) {
+    const problems = await readPage(browser, view, theme, 360, async (page) => {
       const found: Array<[string, Problem[]]> = [];
       const look = async (part: string) => {
         await settle(page);
         found.push([`${part} page-scroll`, await page.evaluate(pageScroll)], [`${part} escapes`, await page.evaluate(escapes)]);
         await page.evaluate(axeCore.source);
         found.push([`${part} axe`, await page.evaluate(axeCheck)]);
+        const target = page.locator(part === "form" ? ".environments-form" : "dialog[open]");
+        if (shoot) await target.screenshot({ path: join(OUT_DIR, `${view.slice(1)}-${part}-${theme}-360.png`), animations: "disabled", caret: "hide", scale: "css" });
       };
-      await page.getByRole("button", { name: "Edit: openai in prod", exact: true }).click();
-      await page.getByLabel("Add to Hosts").fill(`*.${"h".repeat(60)}.example.com`);
-      await page.getByLabel("Allow any subdomain").check();
+      await fill(page);
       await look("form");
       await page.getByRole("button", { name: "Next", exact: true }).click();
       await page.locator("dialog[open]").waitFor();
@@ -992,8 +1013,8 @@ async function environmentsOpenProblems(browser: Browser): Promise<string[]> {
       found.push(["dialog", await page.evaluate(dialogProblems)]);
       return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
     });
-    for (const p of problems) lines.push(`/environments ${theme} 360 environments-open ${p.selector} ${p.detail}`);
-    console.log(`environments-open /environments ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    for (const p of problems) lines.push(`${view} ${theme} 360 environments-open ${p.selector} ${p.detail}`);
+    console.log(`environments-open ${view} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -2498,7 +2519,7 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
-    for (const l of await environmentsOpenProblems(browser)) {
+    for (const l of await environmentsOpenProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }

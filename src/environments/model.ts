@@ -7,7 +7,7 @@ import { LINEAR_HOSTS } from "../linear/refs.js";
 import { InvalidRequest } from "../refusal.js";
 import { parseTicketRef, type ProviderId, type TicketRef, ticketIdentity, type TrackerId } from "../refs.js";
 import { SECRET_NAME } from "../secret-store/store.js";
-import { isWildcard } from "../web/shared-environments.js";
+import { isWildcard, PLACE_KINDS, type PlaceKind } from "../web/shared-environments.js";
 
 /**
  * What an environment may hold (SPEC "Environments"): the shape of
@@ -301,14 +301,13 @@ function isDay(text: string): boolean {
 }
 
 /** What a worker may give for each kind of place, over the whole text. None allows a dot, a slash, a colon, `=`, `@`, a space or a hyphen at the start. */
-const PLACES = {
+const PLACES: Readonly<Record<PlaceKind, { readonly fits: (text: string) => boolean; readonly rule: string }>> = {
   number: { fits: (text: string) => /^(?:0|[1-9][0-9]{0,17})$/.test(text), rule: "a number is 1 to 18 digits, with no 0 before others" },
   word: { fits: (text: string) => /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(text), rule: "a word is 1 to 64 letters, digits and underscores, and starts with a letter" },
   date: { fits: isDay, rule: "a date is a day that exists, such as 2028-02-29" },
   uuid: { fits: (text: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text), rule: "a uuid is 32 hexadecimal digits with hyphens after the 8th, 12th, 16th and 20th" },
-} as const;
-export type PlaceKind = keyof typeof PLACES;
-export const PLACE_KINDS = Object.keys(PLACES) as readonly PlaceKind[];
+};
+export { PLACE_KINDS };
 
 const isPlaceKind = (kind: string): kind is PlaceKind => Object.hasOwn(PLACES, kind);
 const NO_KIND = `a place is one of the kinds ${PLACE_KINDS.join(", ")}`;

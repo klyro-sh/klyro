@@ -1,10 +1,12 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { EnvironmentsView } from "../../../../src/web/shared-environments";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import type { EnvironmentsView, UnsignedChange } from "../../../../src/web/shared-environments";
 import { Badge, Button, Dialog, FactList, TextField } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
 import { safeText } from "../../../../src/text";
+import { visibleLine } from "../../visible-text";
+import { Arguments, Exact, Variable } from "./Exact";
 import { Refused } from "./Refused";
-import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, type PageChange, PLAIN, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
+import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, type Marked, messageOf, PLAIN, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
 
 interface DialogEnds {
   readonly readAgain: () => Promise<EnvironmentsView>;
@@ -34,16 +36,45 @@ const readOnce = (readAgain: () => Promise<EnvironmentsView>): Promise<boolean> 
     () => false,
   );
 
+/** A list in which each item that is new or goes away says so. */
+function MarkedList<T>({ items, show }: { items: readonly Marked<T>[]; show: (item: T) => ReactNode }) {
+  return (
+    <ul className="environments-hosts">
+      {items.map(({ item, change }, i) => (
+        <li key={i}>
+          {change === "removed" ? <del>{show(item)}</del> : show(item)} {change !== undefined && <Badge tone={change === "added" ? "warn" : "neutral"}>{change}</Badge>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function FieldValue({ field }: { field: SignedField }) {
-  if ("hosts" in field) {
+  if ("hosts" in field) return <MarkedList items={field.hosts} show={safeText} />;
+  if ("variables" in field) return <MarkedList items={field.variables} show={(variable) => <Variable {...variable} />} />;
+  if ("program" in field) {
     return (
-      <ul className="environments-hosts">
-        {field.hosts.map(({ host, change }) => (
-          <li key={`${change ?? ""} ${host}`}>
-            {change === "removed" ? <del>{host}</del> : host} {change !== undefined && <Badge tone={change === "added" ? "warn" : "neutral"}>{change}</Badge>}
-          </li>
-        ))}
-      </ul>
+      <>
+        <Exact text={field.program} />
+        {field.was !== undefined && (
+          <span className="environments-was">
+            {" "}
+            <span className="muted">was:</span> <Exact text={field.was} />
+          </span>
+        )}
+      </>
+    );
+  }
+  if ("args" in field) {
+    return (
+      <>
+        <Arguments args={field.args} />
+        {field.was !== undefined && (
+          <div className="environments-was">
+            <span className="muted">was:</span> <Arguments args={field.was} />
+          </div>
+        )}
+      </>
     );
   }
   if (field.was === undefined) return field.now;
@@ -134,6 +165,16 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
         </>
       }
     >
+      {content.kind === "command" && (
+        <p className="notice">
+          Klyro runs this program outside the sandbox, with the secrets below in its environment, whenever a worker with this environment asks. Klyro refuses the shells and interpreters it knows by name; it cannot tell whether this program starts others or runs what it is given. Sign only for a program you know.
+        </p>
+      )}
+      {content.kind === "command" && content.args.some((arg) => typeof arg !== "string") && (
+        <p className="notice">
+          The worker chooses what goes into each place. Check that none of them, with the text before it, can choose a host or a file: a number can be read as an address, and a word as a host’s name or a file’s.
+        </p>
+      )}
       <p>Your passkey signs exactly this:</p>
       {since !== undefined && <p className="notice">{since}</p>}
       <FactList facts={facts} />
@@ -155,14 +196,14 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
   );
 }
 
-/** Asks once for a change that needs no signature, with what workers lose and the command that does the same. A new environment also asks for its name. */
-export function ChangeDialog({ change: given, readAgain, onClose, onDone, onLate }: DialogEnds & { change: PageChange }) {
+/** Asks once for a change that needs no signature, with what workers lose and the command that does the same. A new environment also asks for its name. `usedBy`: the broker commands that use the secret it removes. */
+export function ChangeDialog({ change: given, usedBy = [], readAgain, onClose, onDone, onLate }: DialogEnds & { change: UnsignedChange; usedBy?: readonly string[] | undefined }) {
   const open = useOpen();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [asks, setAsks] = useState(true);
   const [error, setError] = useState<string>();
-  const change: PageChange = given.kind === "create" ? { kind: "create", environment: name.trim() } : given;
+  const change: UnsignedChange = given.kind === "create" ? { kind: "create", environment: name.trim() } : given;
   const complete = change.kind !== "create" || change.environment !== "";
   const { title, text, runLabel } = changeText(change);
 
@@ -205,6 +246,11 @@ export function ChangeDialog({ change: given, readAgain, onClose, onDone, onLate
       }
     >
       <p>{text}</p>
+      {change.kind === "remove-secret" && usedBy.length > 0 && (
+        <p>
+          These broker commands of {safeText(change.environment)} use it and keep it until you remove them too: {usedBy.map(visibleLine).join(", ")}
+        </p>
+      )}
       {change.kind === "create" && (
         <form onSubmit={submit}>
           <TextField {...PLAIN} label="Name" value={name} hint="Lowercase letters, digits and hyphens, such as prod" onChange={(e) => setName(e.target.value)} />

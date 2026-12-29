@@ -7,6 +7,10 @@ export const DEFAULT_PREFIX = "Bearer";
 /** Whether a host of an entry stands for any subdomain, which its `wildcard` must allow. */
 export const isWildcard = (host: string): boolean => host.startsWith("*.");
 
+/** What a worker may give for a place of a broker command. src/environments/model.ts has the pattern of each. */
+export const PLACE_KINDS = ["number", "word", "date", "uuid"] as const;
+export type PlaceKind = (typeof PLACE_KINDS)[number];
+
 /** Whether something stands: one of the two is there. */
 export interface Standing {
   readonly counts?: true;
@@ -34,6 +38,12 @@ export interface CommandFields {
 
 /** Everything an entry says of its secret, as one text: two entries for a secret say the same when these are equal. */
 export const saysOf = ({ hosts, wildcard, header, prefix, variable }: SecretFields): string => JSON.stringify([hosts, wildcard, header, prefix, variable]);
+
+/** A command's arguments in order, as one text: two lists are the same when these are equal. */
+export const argsSay = (args: CommandFields["args"]): string => JSON.stringify(args.map((arg) => (typeof arg === "string" ? arg : [arg.prefix, arg.kind])));
+
+/** Everything a broker command says but its name, as one text: two commands say the same when these are equal. */
+export const commandSays = ({ program, args, variables }: Omit<CommandFields, "command">): string => JSON.stringify([program, argsSay(args), variables.map(({ variable, secret }) => [variable, secret])]);
 
 /** An entry with the time it was signed at. */
 export type EntryRow = SecretFields & { readonly at: string } & Standing;
