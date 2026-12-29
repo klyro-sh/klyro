@@ -1,13 +1,11 @@
-import type { ActionRequest, ActionResult, AwayResult } from "../../src/web/shared-actions";
-import { api, ApiError } from "./api";
+import type { DraftAnswer } from "../../src/web/shared";
+import { actionCommand, type ActionRequest, type ActionResult, type AwayResult } from "../../src/web/shared-actions";
+import { api, ApiError, apiOrNoAnswer } from "./api";
+import type { Failed } from "./failed";
 import { signWithPasskey } from "./passkey";
 import { type SignRequest, signChange } from "./signed-config";
+import { DRAFT_NOT_SENT_BACK, draftFailure, isDraft } from "./draft-api";
 
-/** What a signed action says when it did not go through: that nothing happened, or that the page cannot tell. */
-export interface Failed {
-  readonly nothing: string;
-  readonly unclear: string;
-}
 export const NOT_APPROVED: Failed = { nothing: "Nothing was approved", unclear: "It is not clear whether the merge was approved" };
 export const NOT_CONFIRMED: Failed = { nothing: "Nothing was confirmed", unclear: "It is not clear whether it was confirmed" };
 
@@ -92,6 +90,15 @@ export async function runAction(request: ActionRequest, remote = false, passkey 
       const assertion = remote ? await signWithPasskey(await api("/api/sign/challenge", { action: { kind: "settings", change } })) : undefined;
       const result = await api<{ command: string }>("/api/settings", { ...change, ...(assertion !== undefined ? { assertion } : {}) });
       return { command: result.command, text: request.paused ? `${request.issue} is paused: the runner claims none of its tickets.` : `${request.issue} runs again.` };
+    }
+    case "draft-return": {
+      const { id, revision, hash, reason } = request;
+      try {
+        await apiOrNoAnswer<DraftAnswer>(`/api/drafts/${encodeURIComponent(id)}/return`, { revision, hash, reason }, (data) => isDraft(data, id));
+      } catch (e) {
+        throw new Error(draftFailure(DRAFT_NOT_SENT_BACK, e), { cause: e });
+      }
+      return { command: actionCommand(request), text: `Revision ${revision} was sent back.` };
     }
     case "session-attach":
       throw new Error("attaching runs in a terminal; use Open terminal on this page");

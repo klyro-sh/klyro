@@ -68,7 +68,9 @@ import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
 import { OpenSessions } from "./web/open-sessions.js";
+import { RuntimeSignIns } from "./web/runtime-sign-ins.js";
 import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
+import { SignInTmux, type SignInTmuxDeps } from "./sessions/sign-in-terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
@@ -137,7 +139,7 @@ export function sessionRegistry(paths: KlyroPaths): SessionRegistry {
 }
 
 /** The web terminal: sessions' screens and their WebSocket, for the registry's sessions only. */
-export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTerminalsDeps, "signInOn" | "openSessions" | "log" | "spawn" | "after">): SessionTerminals {
+export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTerminalsDeps, "signInOn" | "openSessions" | "signIns" | "log" | "spawn" | "after">): SessionTerminals {
   const identity = identityStore(deps);
   return new SessionTerminals({
     ...options,
@@ -147,6 +149,16 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
     clock: deps.clock ?? systemClock,
     // Passkeys, and so sign-in sessions, belong to localhost: a page on 127.0.0.1 has none.
     authorize: async (token, host) => /^localhost:\d+$/.test(host) && (await identity.check(token, `http://${host}`)) !== undefined,
+  });
+}
+
+/** The sign-ins to AI runtimes that the localhost page starts: one object for the server and its terminals. */
+export function runtimeSignIns(deps: ContextDeps, options: Pick<SignInTmuxDeps, "log" | "spawn" | "after">): RuntimeSignIns {
+  const { run, env, paths } = deps;
+  return new RuntimeSignIns({
+    signIn: { run, env, paths },
+    config: async () => (await loadConfig(paths.configFile)).config,
+    tmux: new SignInTmux({ ...options, run, env, home: deps.home ?? homedir() }),
   });
 }
 
