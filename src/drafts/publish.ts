@@ -91,7 +91,9 @@ function issuePlans(revision: DraftRevision, steps: readonly PublishStep[], pare
     if (step.kind !== "ticket") return [];
     const at = revision.content.tickets.findIndex(({ id }) => id === step.ticket);
     const [ticket, text] = [revision.content.tickets[at], texts.tickets[at]];
-    return ticket === undefined || text === undefined ? [] : [{ step, repository: ticket.repository, title: text.title, body: text.body }];
+    // Never for steps of this revision. A step left out here would go missing without a word.
+    if (ticket === undefined || text === undefined) throw unchecked(revision.draft, revision.number, "a step names a ticket that it does not have");
+    return [{ step, repository: ticket.repository, title: text.title, body: text.body }];
   });
 }
 
@@ -308,7 +310,10 @@ function kindOf(error: unknown): string {
   return code === undefined ? kind : `${kind}, HTTP ${String(code)}`;
 }
 
-const seconds = (ms: number): string => `${Math.ceil(ms / 1_000)} seconds`;
+function seconds(ms: number): string {
+  const count = Math.ceil(ms / 1_000);
+  return `${count} ${count === 1 ? "second" : "seconds"}`;
+}
 
 /** The steps of one run, each recorded before and after its call. */
 class PublishRun {
@@ -349,6 +354,7 @@ class PublishRun {
   private async checkStill(step: PublishStep): Promise<void> {
     const draft = await this.deps.store.get(this.id);
     if (draft.state === "abandoned") {
+      // An abandon is refused once `register` is done, but one that came during its call gets here after the track was registered.
       const registered = this.recorded("register") === undefined ? "" : " Its track may be registered: `klyro track remove` takes it away";
       throw this.stop(step, "the draft was abandoned", `Klyro closes none of these issues; close them yourself.${registered}`);
     }
@@ -406,7 +412,8 @@ class PublishRun {
   /** Opens the step's issue, or finds the one an earlier attempt opened. */
   private async open(step: PublishStep): Promise<void> {
     const { tracker, issues } = this.reached();
-    const issue = issues.find((plan) => plan.step.name === step.name) as IssuePlan;
+    const issue = issues.find((plan) => plan.step.name === step.name);
+    if (issue === undefined) throw this.stop(step, "Klyro has no text for its issue, so nothing was sent", "Report this as a fault in Klyro");
     const before = this.recorded(step.name);
     const found = before === undefined ? undefined : await this.find(issue, before);
     if (found !== undefined) return this.opened(step, found);

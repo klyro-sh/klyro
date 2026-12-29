@@ -380,7 +380,7 @@ describe("an issue that may have been opened", () => {
       w.clock.advance(MINUTE + 59_000);
       const second = await w.failure(w.publish(id));
       expect(second).toMatchObject({ step: "parent", waitMs: 1_000 });
-      expect(second.message).toContain("in 1 seconds");
+      expect(second.message).toContain("in 1 second;");
       expect(openCalls(w)).toBe(1);
       w.clock.advance(1_000);
       await w.publish(id);
@@ -711,6 +711,19 @@ describe("a run that ends another way", () => {
       expect(await w.registry.list()).toEqual([]);
       expect((await w.failure(w.publish(id))).message).toBe(`draft ${id} is abandoned and cannot be published`);
     }
+  });
+
+  it("says that the track may be registered when the abandon came during the registration", async () => {
+    const w = await world();
+    const id = await w.approved();
+    gate.through = async (name, write) => {
+      if (name === "tracks.json") await w.store.abandon(id, { by: OWNER });
+      return write();
+    };
+    const error = await w.failure(w.publish(id));
+    expect(error).toMatchObject({ step: "event" });
+    expect(error.message).toContain("`klyro track remove` takes it away");
+    expect(await w.registry.list()).toHaveLength(1);
   });
 
   it("names the issue that may exist when an abandoned draft has a step without an end", async () => {
