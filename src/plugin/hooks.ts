@@ -804,27 +804,11 @@ export const SESSION_START_IDENTITY_REASON =
  * `git -c core.editor=x commit`, which could name a program to run.
  */
 const GIT_COMMIT = /^\s*git(?:\s+-C\s+\S+)?\s+commit(?=\s|$)/;
-/** `env` as a word. Matches `env -i`, `/usr/bin/env -i` and the one in `sh -c 'env -i x'`. Not `printenv X` or `.env`. */
-const ENV_WORD = new RegExp(String.raw`${NAME_START}env(?=[\s\u00b7])`, "i");
-/** The ways `env` is told to clear the environment, each a whole word of the text after ENV_WORD, or the first one of the text joined to `-S` or `--split-string=`. */
-const ENV_CLEARED = new RegExp(
-  String.raw`[\s\u00b7](?:-[a-z]{0,20}S|--split-string=)?(?:${[ // One of:
-    "-", // `env - x`
-    "-[a-z0-9]{0,20}i[a-z0-9]{0,20}", // `-i`, `-iv`; not `-u` or `FOO=-i`
-    "--i[a-z-]{0,20}", // `--ignore-environment`, which may be shortened; not `--unset`
-  ].join("|")})(?=[\s\u00b7]|$)`,
-  "i",
-);
 /**
  * `KLYRO_` completed by the shell. Matches `KLYRO_{ROLE,SESSION}`, `${!KLYRO_*}`
  * and `KLYRO_$x`. Not `$KLYRO_REF` or `${KLYRO_REF}`.
  */
 const EXPANDED_VARIABLE = /KLYRO_[A-Za-z0-9_]{0,20}[{[*?@$]/;
-/**
- * `exec -c`. Matches `exec -c x`, `exec -lc x` and `exec -a 'any name' -c x`, also with
- * an empty name. Not `exec bash -c x` or `exec -a name bash -c x`: that `-c` is the shell's.
- */
-const EXEC_CLEARED = new RegExp(String.raw`${NAME_START}exec(?:[\s\u00b7]+-(?:l|l?a(?:\s+[^\s-]\S*|\u00b7+[^\s\u00b7-][^\s\u00b7]*)?)){0,4}[\s\u00b7]+-[al]{0,4}c`);
 
 /**
  * Whether a call runs `klyro session start` and names SESSION_VARIABLE or
@@ -844,10 +828,45 @@ function startsSessionAsAnother(command: string, stripped: string): boolean {
 function clearsEnvironment(part: string): boolean {
   // SESSION_START has no capture group, which split would add to the pieces, and no `g`, with which test() keeps a position.
   const pieces = part.split(SESSION_START);
-  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some((text) => {
-    const env = ENV_WORD.exec(text);
-    return (env !== null && ENV_CLEARED.test(text.slice(env.index + env[0].length))) || EXEC_CLEARED.test(text);
-  });
+  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some((text) => envClears(text) || execClears(text));
+}
+
+/** Whether a word is this program, by name or path, also right after a `(`. Not `printenv` or `.env` for `env`. */
+function isProgram(word: string, name: string): boolean {
+  return word.toLowerCase().endsWith(name) && !/[a-z0-9_.-]/i.test(word.charAt(word.length - name.length - 1));
+}
+
+/** Whether `env` clears the environment, by any word after it: its options may stand behind others, or in the quoted text of `-S`. */
+function envClears(text: string): boolean {
+  const words = text.split(/[\s\u00b7]+/);
+  const env = words.findIndex((word) => isProgram(word, "env"));
+  return env !== -1 && words.slice(env + 1).some(isEnvClearOption);
+}
+
+/** `-`, `-i`, also in a group (`-iv`), or `--ignore-environment`, which may be shortened; each also joined to `-S` or `--split-string=`. */
+function isEnvClearOption(word: string): boolean {
+  const option = word.replace(/^(?:-[A-Za-z0-9]*S|--split-string=)(?=-)/, "");
+  return option === "-" || option.startsWith("--i") || /^-[A-Za-z0-9]*i/.test(option);
+}
+
+/** Whether `exec -c` clears the environment, in the part's own words or in a quoted text (`sh -c 'exec -c x'`), whose words "\u00b7" parts. */
+function execClears(text: string): boolean {
+  const words = text.split(/\s+/);
+  const quoted = words.filter((word) => word.includes("\u00b7")).map((word) => word.split(/\u00b7+/));
+  return [words, ...quoted].some((list) => list.some((word, i) => isProgram(word, "exec") && hasExecClearOption(list, i + 1)));
+}
+
+/** Whether exec's own options, from `at` on, hold `-c`. They end at the program it starts, so the `-c` in `exec bash -c x` is not one. */
+function hasExecClearOption(words: readonly string[], at: number): boolean {
+  for (let i = at; i < words.length; i += 1) {
+    const word = words[i] ?? "";
+    if (/^-[al]*c/.test(word)) return true;
+    if (word === "-a" || word === "-la") {
+      // The next word is the name; an empty one ('') leaves no word.
+      if (words[i + 1]?.startsWith("-") !== true) i += 1;
+    } else if (word !== "-l") return false;
+  }
+  return false;
 }
 
 /** Any of these keys of `klyro config set`, with quotes or backslashes around any of its names. */
