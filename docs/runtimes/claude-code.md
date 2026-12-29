@@ -61,7 +61,7 @@ A `track-author` session, which Klyro cannot start yet, reads repositories nobod
 - `gh`, the programs that print a stored sign-in, and every `klyro` command but `klyro recall` are denied, by patterns that another spelling, such as a path or `sh -c`, gets past; the sandbox still holds such a call. On macOS these patterns are all that keeps the Keychain from a command, since the sandbox does not cover it.
 - `~/.claude/session-env/**`, which holds the proxy tokens of workers, cannot be read.
 
-[SPEC.md "The author role"](../../SPEC.md#the-author-role) has the whole policy. Not tried on a real Claude Code yet: that an empty `allowedDomains` reaches no host, that `mcp__*` takes the connectors away, and that the command patterns refuse the calls they name, bare and with arguments: the tests match them by the documented syntax. klyro-sh/klyro#811 tries all three before the first author starts.
+[SPEC.md "The author role"](../../SPEC.md#the-author-role) has the whole policy. Not tried on a real Claude Code yet: that an empty `allowedDomains` reaches no host, that `mcp__*` takes the connectors away, and that the command patterns refuse the calls they name, bare and with arguments: the tests match them by the documented syntax. klyro-sh/klyro#811 tries all three before the first author starts. The [threat model](../security/threat-model.md) has the whole list of what it closes or tries first, such as an author's reads of other sessions' files.
 
 ## How it is built
 
