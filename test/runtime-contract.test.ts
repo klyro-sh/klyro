@@ -27,8 +27,8 @@ const record = (value: unknown): Record<string, unknown> => (typeof value === "o
 const strings = (value: unknown): string[] | undefined => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : undefined);
 
 /** Claude Code's options that take the next argument, whatever it starts with; the rest take none. */
-const VALUE_FLAGS: ReadonlySet<string> = new Set(["--name", "--model", "--effort", "--permission-mode", "--plugin-dir", "--settings", "--append-system-prompt", "--resume", "--tools"]);
-const BARE_FLAGS: ReadonlySet<string> = new Set(["-p", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
+const VALUE_FLAGS: ReadonlySet<string> = new Set(["--name", "--model", "--effort", "--permission-mode", "--plugin-dir", "--settings", "--append-system-prompt", "--resume", "--tools", "--output-format"]);
+const BARE_FLAGS: ReadonlySet<string> = new Set(["-p", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
 
 /** The one positional argument of a `claude` command line; undefined when there is none, more than one, or an unknown option. */
 function claudePromptOf(argv: readonly string[]): string | undefined {
@@ -151,7 +151,7 @@ function claudeWorld(runtime: AgentRuntime, id: string = runtime.id): RuntimeWor
       hidden: { screen: DIM_SCREEN, text: SUGGESTION },
       trust: { screen: TRUST_SCREEN, folder: "/tmp/klyro-trust-fixture", home: "/home/owner" },
     },
-    answer: (reply) => ({ code: 0, stdout: reply, stderr: "" }),
+    answer: (reply) => ({ code: 0, stdout: JSON.stringify({ type: "result", subtype: "success", is_error: false, result: reply }), stderr: "" }),
     probe: {
       ready: claudeCli(true),
       signedOut: claudeCli(false),
@@ -264,8 +264,8 @@ const BROKEN: readonly Broken[] = [
   },
   {
     fails: "ask",
-    broken: "ask passes the prompt as an option",
-    make: (r) => ({ ...r, ask: (run, input) => r.ask((program, args, options) => run(program, args.filter((arg) => arg !== "--"), options), input) }),
+    broken: "ask moves the prompt from standard input to the argv, where it can be an option",
+    make: (r) => ({ ...r, ask: (run, input) => r.ask((program, args, { input: prompt = "", ...options } = {}) => run(program, [...args, prompt], options), input) }),
   },
   {
     fails: "hook events",

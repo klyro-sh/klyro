@@ -10,7 +10,7 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
@@ -44,12 +44,14 @@ import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
   CLOCK,
+  COMMANDS_QUESTION,
   DRAFT_ID,
   FIXTURES,
   BOARD_FIXTURES,
   ENVIRONMENTS_FIXTURES,
   INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
+  WIDE_COMMAND,
   LONG_REPO,
   NO_PASSKEY_FIXTURES,
   SIGNED_IN_FIXTURES,
@@ -1227,6 +1229,66 @@ async function inboxOpenProblems(browser: Browser): Promise<string[]> {
     });
     for (const p of problems) lines.push(`/inbox ${theme} 360 inbox-open ${p.selector} ${p.detail}`);
     console.log(`inbox-open /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
+/** What only a browser can tell of the commands of the open decision: the lines the long one takes, and the width of its two spaces beside that of one. */
+function commandLayout(long: string): { commands: number; copies: number; lines: number; spaces: number; space: number } | undefined {
+  const codes = [...document.querySelectorAll(".inbox-command > code")];
+  const text = codes.find((c) => c.textContent === long)?.firstChild;
+  if (!text) return undefined;
+  const boxes = (from: number, to: number) => {
+    const range = document.createRange();
+    range.setStart(text, from);
+    range.setEnd(text, to);
+    return [...range.getClientRects()];
+  };
+  const width = (from: number, to: number) => boxes(from, to).reduce((n, b) => n + b.width, 0);
+  const at = long.indexOf("  ");
+  return {
+    commands: codes.length,
+    copies: document.querySelectorAll(".inbox-command button").length,
+    lines: new Set(boxes(0, long.length).map((b) => Math.round(b.top))).size,
+    spaces: width(at, at + 2),
+    // The font is monospaced, so a letter is as wide as one space, and never at a line's end here.
+    space: width(0, 1),
+  };
+}
+
+/**
+ * `inbox-commands`: /inbox with the decision open that has steps, commands and links. At each width it must not scroll
+ * sideways, let nothing past its edge, cut nothing off and break no axe rule; each command has its Copy button, and two
+ * spaces in a row take the width of two. At 360px the long command takes more than one line, and Copy is THUMB high.
+ * Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function inboxCommandsProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/inbox", theme, width, async (page) => {
+        const found: Problem[] = [];
+        try {
+          await page.locator(".inbox .k-row", { hasText: COMMANDS_QUESTION }).click({ timeout: STEP_MS });
+          await page.locator(".inbox-question", { hasText: COMMANDS_QUESTION }).waitFor({ timeout: STEP_MS });
+        } catch {
+          return [{ selector: ".inbox-decision", detail: "the decision with commands does not open" }];
+        }
+        await settle(page);
+        const seen = await page.evaluate(commandLayout, WIDE_COMMAND);
+        if (seen === undefined) return [{ selector: ".inbox-command", detail: "the long command does not show" }];
+        if (seen.commands !== 2 || seen.copies !== 2) found.push({ selector: ".inbox-command", detail: `${seen.commands} commands with ${seen.copies} Copy buttons, not 2 with 2` });
+        if (Math.abs(seen.spaces - 2 * seen.space) > 0.5) found.push({ selector: ".inbox-command > code", detail: `two spaces: ${seen.spaces}px wide, not ${2 * seen.space}px` });
+        if (width <= 720) {
+          if (seen.lines < 2) found.push({ selector: ".inbox-command > code", detail: "the long command takes one line" });
+          found.push(...(await lowControls(page, ".inbox-command button")));
+        }
+        found.push(...(await page.evaluate(clipped)).map((p) => ({ selector: p.selector, detail: `clipped: ${p.detail}` })), ...(await layoutProblems(page, width)));
+        return found;
+      });
+      for (const p of problems) lines.push(`/inbox ${theme} ${width} inbox-commands ${p.selector} ${p.detail}`);
+      console.log(`inbox-commands /inbox ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
   }
   return lines;
 }
@@ -2519,6 +2581,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await inboxOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await inboxCommandsProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

@@ -156,7 +156,9 @@ describe("settingHelp", () => {
   it("says of a local model, in its help and before a change, that prompts and code go to its address", () => {
     const help = settingHelp("runtimes.own.localModel");
     expect(help?.what).toContain("The blind pick and helpers on this runtime then send prompts and code to that address");
+    expect(help?.what).toContain("A worker can run on it too, as a preview");
     expect(help?.confirm?.text).toContain("The blind pick and helpers on the runtime own will send prompts and code to this address");
+    expect(help?.confirm?.text).toContain("A worker on it sends the ticket and the code there too");
   });
 
   it("says for each setting which kinds have it, as the config view lists them", () => {
@@ -369,7 +371,7 @@ describe("settings help catalogue", () => {
       expect(text).toContain("no real Codex has run a worker");
       expect(text).toContain("preview");
     }
-    expect(worker?.confirm?.text).toContain("goes to your Codex provider");
+    for (const text of [worker?.confirm?.text, fallback?.confirm?.text]) expect(text).toContain("goes to your Codex provider, or to the server of the runtime's localModel.");
     for (const text of [fallback?.what, fallback?.confirm?.text]) expect(text).toContain("runs only the worker's sessions");
     const sandbox = SETTINGS_HELP["sessions.sandbox.whenUnavailable"];
     expect(sandbox?.what).toContain("A worker on Codex CLI never starts without its sandbox");

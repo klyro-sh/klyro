@@ -267,8 +267,8 @@ export const WORKER_DENY: readonly string[] = [
  * stored sign-in, and every command of the CLI but those in AUTHOR_COMMANDS,
  * by name, as `dist/bin.js` and behind `env`, with or without a variable. They
  * are a seatbelt: another spelling, such as the path of `klyro`, `npx` or
- * `sh -c`, gets past them. The sandbox still holds such a call, and
- * klyro-sh/klyro#1020 has the guard and the commands themselves refuse it. The
+ * `sh -c`, gets past them. The guard (src/plugin/hooks.ts) and the CLI refuse
+ * those spellings too, and the sandbox holds what gets past all three. The
  * sandbox does not cover the macOS Keychain, so there the patterns on
  * `git credential` and `security` are all that is in the way.
  */

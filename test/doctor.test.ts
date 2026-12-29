@@ -7,7 +7,7 @@ import { SIGN_IN_NOT_PROVED, SIGN_IN_OPEN } from "../src/runtimes/codex/session-
 import { buildProgram } from "../src/cli.js";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
-import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, LOCAL_MODEL_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { settingHelp } from "../src/web/shared-settings-help.js";
 import { FakeGitHub } from "./fake-github.js";
 import { SearchCache } from "../src/github/search-cache.js";
@@ -365,8 +365,8 @@ describe("runDoctor", () => {
       expect((await row())?.status).toBe("fail");
       const file = join(d.paths.cacheDir, "sandbox.json");
       const { check, ...older } = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-      expect(check).toBe(5);
-      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }, { ...older, check: 3 }, { ...older, check: 4 }]) {
+      expect(check).toBe(6);
+      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }, { ...older, check: 3 }, { ...older, check: 4 }, { ...older, check: 5 }]) {
         readiness.mockClear();
         await writeFile(file, JSON.stringify({ ...kept, support: { ok: true, detail: "kept by the older check" } }));
         expect((await row())?.detail).toContain("it did not hold");
@@ -1270,6 +1270,86 @@ describe("doctor: the AI runtime check", () => {
         expect(detail).toContain("http://127.0.0.1:11434/v1 lists tiny; Klyro does not see how much context the server really gives it");
         expect(detail).not.toMatch(/sign|log ?in|CODEX_HOME/i);
       }
+    });
+
+    it("asks for no sign-in for a worker on it either", async () => {
+      vi.mocked(sessionSandboxReadiness).mockResolvedValue({ ok: false, detail: "it did not hold" });
+      const { status, detail, fixes } = await row({ uses: { sessions: { worker: { runtime: "desk", allowPreviewRuntime: true } } } });
+      expect(status, detail).toBe("ok");
+      expect(detail).not.toMatch(/sign|log ?in/i);
+      expect(fixes ?? []).toEqual([]);
+    });
+
+    describe("the kept answer of the sandbox check with a worker on it", () => {
+      const NOW = Date.UTC(2026, 11, 10, 12);
+      /** Doctor's sandbox row for a worker on `local`, or on plain Codex for null, and how often the check ran. */
+      async function setUp(held = true) {
+        const readiness = vi.mocked(sessionSandboxReadiness);
+        readiness.mockReset();
+        readiness.mockImplementation(async () => ({ ok: held, detail: held ? "it held" : "it did not hold" }));
+        const server = { up: true };
+        const called = `data: ${JSON.stringify({ type: "response.output_item.done", item: { type: "function_call", namespace: "mcp__klyro", name: "run", arguments: '{"command":"x"}' } })}\n\ndata: {"type":"response.completed"}\n\n`;
+        const localFetch: typeof fetch = async (_url, init) => {
+          if (!server.up) throw new Error("off");
+          return init?.method === "POST" ? new Response(called) : Response.json({ data: [{ id: "tiny" }, { id: "big" }] });
+        };
+        const base = await deps({ localFetch, home: await tempDir() });
+        const sandbox = async (local: object | null = localModel, at = 0) => {
+          const d = { ...base, now: NOW + at, paths: { ...base.paths, configFile: join(await tempDir(), "config.json") } };
+          await withConfig(d, { runtimes: { desk: { kind: "codex", ...(local === null ? {} : { localModel: local }) } }, sessions: { worker: { runtime: "desk", allowPreviewRuntime: true } } });
+          return (await runDoctor(d)).find((r) => r.name === "sandbox");
+        };
+        return { readiness, server, sandbox };
+      }
+      const OK = { name: "sandbox", status: "ok", detail: "it held. The model server called Klyro's tool" };
+
+      it("is not used for another address, model or context, nor without localModel", async () => {
+        const { readiness, sandbox } = await setUp();
+        expect(await sandbox()).toEqual(OK);
+        expect(await sandbox()).toEqual(OK);
+        expect(readiness).toHaveBeenCalledTimes(1);
+        let ran = 1;
+        for (const other of [{ ...localModel, baseUrl: "http://127.0.0.1:1234/v1" }, { ...localModel, model: "big" }, { ...localModel, contextTokens: 131_072 }, null, localModel]) {
+          expect(await sandbox(other)).toEqual(other === null ? { ...OK, detail: "it held" } : OK);
+          expect(readiness).toHaveBeenCalledTimes((ran += 1));
+        }
+      });
+
+      it("is asked again after 5 minutes when it failed, and after an hour when it did not", async () => {
+        const { readiness, server, sandbox } = await setUp();
+        server.up = false;
+        const down = await sandbox();
+        expect(down).toEqual({ name: "sandbox", status: "fail", detail: "no worker starts on runtime desk: no model server answers at http://127.0.0.1:11434/v1; start it" });
+        expect(down?.detail).not.toMatch(/sandbox/i);
+        server.up = true;
+        expect(await sandbox(localModel, LOCAL_MODEL_RETRY_MS)).toEqual(down);
+        const good = LOCAL_MODEL_RETRY_MS + 1;
+        expect(await sandbox(localModel, good)).toEqual(OK);
+        expect(await sandbox(localModel, good + SANDBOX_CACHE_MS)).toEqual(OK);
+        expect(readiness).toHaveBeenCalledTimes(2);
+        await sandbox(localModel, good + SANDBOX_CACHE_MS + 1);
+        expect(readiness).toHaveBeenCalledTimes(3);
+        expect(LOCAL_MODEL_RETRY_MS).toBe(300_000);
+      });
+
+      it("keeps the text of a sandbox that did not hold", async () => {
+        const { sandbox } = await setUp(false);
+        expect(await sandbox()).toEqual({ name: "sandbox", status: "fail", detail: "it did not hold; no worker starts without it, whatever sessions.sandbox.whenUnavailable says" });
+      });
+
+      it("is shared by two checks at once, but not by two with different settings", async () => {
+        for (const [second, times] of [[localModel, 1], [{ ...localModel, model: "big" }, 2]] as const) {
+          const { readiness, sandbox } = await setUp();
+          let release = () => {};
+          const gate = new Promise<void>((resolve) => (release = resolve));
+          readiness.mockImplementation(async () => { await gate; return { ok: true, detail: "it held" }; });
+          const both = Promise.all([sandbox(), sandbox(second)]);
+          await vi.waitFor(() => expect(readiness).toHaveBeenCalledTimes(times));
+          release();
+          expect(await both).toEqual([OK, OK]);
+          expect(readiness).toHaveBeenCalledTimes(times);
+        }
+      });
     });
   });
 

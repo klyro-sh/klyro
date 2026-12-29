@@ -3,13 +3,16 @@ import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { RunFolderError, withRunFolder } from "../../run-folder.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
+import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import type { SessionRole } from "../choices.js";
-import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
+import { exitError, startError } from "../ask-error.js";
+import type { AgentRuntime, AskInput, AskIsolation, AskResult, AskSpend, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexLaunchOptions, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
 import { LOCAL_MODEL_OFF_FEATURES, type LocalModelDeps, localModelProbe, localModelSettings, type LocalModelSettings, runOnLocalModel } from "./local-model.js";
+import { TOOL_CHECK_TIMEOUT_MS, toolCallProblem } from "./local-tool-check.js";
 import { NO_REAL_CODEX } from "./preview.js";
 import { CODEX_RULES_APPENDIX } from "./rules.js";
 import { CODEX_NAME, CODEX_SCREEN } from "./screen.js";
@@ -69,9 +72,9 @@ export interface CodexDeps extends LocalModelDeps {
  * renders the security policy, tries it with `codex sandbox`, and gives a
  * session its command line, its variable and its settings file. Of the session
  * roles only the worker may run on it (`CODEX_SESSION_ROLES`), as a preview
- * that no real Codex has run. With `localModel` it has no sign-in, and answers
- * asks and runs helpers on that server. A session's command line, variables and
- * preparation know that server too, but no session role may run on it yet.
+ * that no real Codex has run. With `localModel` it has no sign-in, answers asks
+ * and runs helpers and workers on that server, and `sandboxReadiness` also
+ * tries whether the model there calls Klyro's tool.
  */
 export function codexRuntime(id: string, { command, localModel }: CodexSettings, { stateDir, env, clock, request }: CodexDeps = {}): CodexRuntime {
   const local = localModel === undefined ? undefined : { settings: localModel, deps: { clock, request, stateDir } };
@@ -84,7 +87,9 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
-    ...(localModel === undefined ? sessionMembers(command) : { sessionRoles: [], runsLocalModel: true as const }),
+    sessionRoles: CODEX_SESSION_ROLES,
+    workerPreview: `${NO_REAL_CODEX} or Klyro's hooks`,
+    ...(localModel === undefined ? signInMembers(command) : { runsLocalModel: { model: localModel.model, contextTokens: localModel.contextTokens } }),
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).
@@ -102,7 +107,10 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
       render: renderCodexSessionSettings,
       sandboxRequired: true,
       closedFolders,
-      sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH, home: env?.HOME }),
+      sandboxReadiness: async (platform, run) => {
+        const support = await sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH, home: env?.HOME });
+        return localModel === undefined || !support.ok ? support : withToolCheck(support, localModel, request);
+      },
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
     signInArgs: localModel === undefined ? ["login"] : null,
@@ -115,10 +123,14 @@ export function codexRuntime(id: string, { command, localModel }: CodexSettings,
   };
 }
 
-/** What only a runtime that may run a worker has. */
-const sessionMembers = (command: string): Pick<CodexRuntime, "sessionRoles" | "workerPreview" | "sessionSignIn" | "sessionSignInPlace" | "refuseOrNoteOwnSignIn"> => ({
-  sessionRoles: CODEX_SESSION_ROLES,
-  workerPreview: `${NO_REAL_CODEX} or Klyro's hooks`,
+/** The answer of a sandbox check that passed, once the model on this machine was asked to call Klyro's tool. */
+async function withToolCheck({ detail }: SandboxSupport, local: LocalModelSettings, request: typeof fetch = fetch): Promise<SandboxSupport> {
+  const problem = await toolCallProblem(local, request, AbortSignal.timeout(TOOL_CHECK_TIMEOUT_MS));
+  return problem === undefined ? { ok: true, detail: `${detail}. The model server called Klyro's tool` } : { ok: false, detail: problem, cause: "model-server" };
+}
+
+/** What only a runtime with a sign-in has. */
+const signInMembers = (command: string): Pick<CodexRuntime, "sessionSignIn" | "sessionSignInPlace" | "refuseOrNoteOwnSignIn"> => ({
   sessionSignIn: (state) => codexSessionSignIn(command, state),
   sessionSignInPlace: codexSessionSignInPlace,
   refuseOrNoteOwnSignIn: refuseOrNoteCodexOwnSignIn,
@@ -201,11 +213,6 @@ function execArgs(local: LocalModel | undefined, options: { readonly flags?: rea
   ];
 }
 
-const exitError = (command: string, result: { readonly code: number; readonly stderr: string }) =>
-  `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500);
-
-const notStarted = (command: string, error: unknown) => `${command} was not started: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
-
 /** One fresh Codex run with nothing to read or run and no saved session, in an empty folder, answering one prompt. */
 async function codexAsk(command: string, run: Runner, input: AskInput, stateDir: string, local: LocalModel | undefined): Promise<AskResult> {
   let profile: string[];
@@ -213,21 +220,25 @@ async function codexAsk(command: string, run: Runner, input: AskInput, stateDir:
     profile = readOnlyArgs(askProfile(input.env));
   } catch (error) {
     // Without the profile that denies the credentials, Codex is not started.
-    return { ok: false, error: notStarted(command, error) };
+    return { ok: false, error: startError(command, error, input.env) };
   }
   const ask = async (cwd: string): Promise<AskResult> => {
     const args = execArgs(local, { profile, off: OFF_FEATURES, settings: OFF_SETTINGS, model: input.model });
     const start = (env: NodeJS.ProcessEnv, timeoutMs: number) => run(command, args, { cwd, env: { ...env, ...NO_ENVIRONMENT }, timeoutMs, input: input.prompt });
     const result = local === undefined ? await start(input.env, input.timeoutMs) : await runOnLocalModel(local.settings, local.deps, { ...input, command }, start);
     if ("error" in result) return { ok: false, error: result.error };
-    if (result.code !== 0) return { ok: false, error: exitError(command, result) };
+    if (result.code !== 0) return { ok: false, error: exitError(command, result.code, result.stderr, input.env) };
     const reply = finalReply(result.stdout);
-    return reply === undefined ? { ok: false, error: "Incomplete Codex reply or unexpected tool activity" } : { ok: true, reply };
+    const spent = turnSpend(result.stdout);
+    return {
+      ...(reply === undefined ? { ok: false, error: "Incomplete Codex reply or unexpected tool activity" } : { ok: true, reply }),
+      ...(spent === undefined ? {} : { spent }),
+    };
   };
   try {
     return await withRunFolder(stateDir, "codex-ask", ask);
   } catch (error) {
-    if (error instanceof RunFolderError) return { ok: false, error: notStarted(command, error) };
+    if (error instanceof RunFolderError) return { ok: false, error: startError(command, error, input.env) };
     throw error;
   }
 }
@@ -249,7 +260,7 @@ type TurnEvent = z.infer<typeof turnEvent>;
  * `error` event. A fatal error ends the run with another exit code or without
  * `turn.completed`.
  */
-const isNotice = (event: TurnEvent) => event.type === "error" || (event.type === "item.completed" && event.item?.type === "error");
+const isNotice = (event: { readonly type: string; readonly item?: { readonly type: string } | undefined }) => event.type === "error" || (event.type === "item.completed" && event.item?.type === "error");
 
 /**
  * The answer of one completed turn, or undefined when the turn is incomplete,
@@ -272,6 +283,25 @@ function finalReply(stdout: string): string | undefined {
   return answers.length === 1 && answers[0] === items.at(-1) ? answers[0]?.item?.text : undefined;
 }
 
+const tokens = z.number().int().nonnegative();
+/** An event as `turnSpend` reads it: also one of a turn whose reply is refused. */
+const spendEvent = z.object({ type: z.string(), item: z.object({ type: z.string() }).optional(), usage: z.unknown().optional() });
+/** Its input tokens hold the cached ones. */
+const turnUsage = z.object({ input_tokens: tokens, cached_input_tokens: tokens, output_tokens: tokens });
+
+/** What a run that ends in a completed turn used; undefined when it does not, or when its counts are missing or make no sense. */
+function turnSpend(stdout: string): AskSpend | undefined {
+  try {
+    const end = stdout.trim().split("\n").map((line) => spendEvent.parse(JSON.parse(line))).findLast((event) => !isNotice(event));
+    if (end?.type !== "turn.completed") return undefined;
+    const usage = turnUsage.parse(end.usage);
+    if (usage.cached_input_tokens > usage.input_tokens) return undefined;
+    return { newInput: usage.input_tokens - usage.cached_input_tokens, cachedInput: usage.cached_input_tokens, output: usage.output_tokens };
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a helper's own text does not say: its file names Claude Code's tools. */
 const HELPER_TOOLS_NOTE =
   "You read files with shell commands such as `cat`, `sed -n`, `grep`, `find` and `ls`. There is no Read, Grep or Glob tool, whatever the text above says. Nothing can be written.";
@@ -290,7 +320,7 @@ async function codexRunHelper(run: Runner, input: HelperInput, stateDir: string,
   try {
     profile = helperProfile(env);
   } catch (error) {
-    return { ok: false, error: notStarted(command, error) };
+    return { ok: false, error: startError(command, error, input.env) };
   }
   const holds = await helperProfileHolds(command, run, profile, { path: env.PATH, stateDir, signal });
   if (signal.aborted) return { ok: false, error: `${command} was stopped` };
@@ -311,7 +341,7 @@ async function codexRunHelper(run: Runner, input: HelperInput, stateDir: string,
   const result = local === undefined ? await start(env, input.timeoutMs) : await runOnLocalModel(local.settings, local.deps, { ...input, env }, start);
   if (signal.aborted) return { ok: false, error: `${command} was stopped` };
   if ("error" in result) return { ok: false, error: result.error };
-  if (result.code !== 0) return { ok: false, error: exitError(command, result) };
+  if (result.code !== 0) return { ok: false, error: exitError(command, result.code, result.stderr, input.env) };
   return helperReply(result.stdout);
 }
 
