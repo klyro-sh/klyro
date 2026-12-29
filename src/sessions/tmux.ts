@@ -14,6 +14,8 @@ const TRACKER_KEYS: ReadonlySet<string> = new Set(["LINEAR_API_KEY"]);
 const GITHUB_TOKENS: ReadonlySet<string> = new Set(GITHUB_TOKEN_VARIABLES);
 /** What tmux says when Klyro's server does not run. */
 const NO_SERVER = /no server running|error connecting|no such file/i;
+/** Whether tmux says that what it was asked to end is not there. */
+export const alreadyGone = (stderr: string): boolean => NO_SERVER.test(stderr) || /can't find session/i.test(stderr);
 
 /**
  * Variables a Klyro session must not inherit: each runtime's own (for Claude
@@ -27,6 +29,16 @@ const NO_SERVER = /no server running|error connecting|no such file/i;
  */
 function inherited(name: string): boolean {
   return TRACKER_KEYS.has(name) || GITHUB_TOKENS.has(name) || TMUX_POINTERS.has(name) || INHERITED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+/**
+ * The environment of the tmux server that runs an AI runtime's own sign-in
+ * (sign-in-terminal.ts): the owner's, less the tmux pointers, the trackers'
+ * API keys and the GitHub tokens. The runtimes' own variables stay, as in
+ * `klyro runtime sign-in`: they can say where the owner's sign-in is kept.
+ */
+export function signInEnv(env: Env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && !TRACKER_KEYS.has(key) && !GITHUB_TOKENS.has(key) && !TMUX_POINTERS.has(key)));
 }
 
 export function sessionEnv(env: Env): NodeJS.ProcessEnv {
@@ -221,7 +233,7 @@ export class Tmux {
   async kill(name: string): Promise<boolean> {
     const result = await this.tmux(["kill-session", "-t", target(name)]);
     if (result.code === 0) return true;
-    if (/can't find session|no server running|error connecting|no such file/i.test(result.stderr)) return false;
+    if (alreadyGone(result.stderr)) return false;
     throw new TmuxError(`stop ${name}`, result.stderr);
   }
 
