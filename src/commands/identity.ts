@@ -1,13 +1,13 @@
 import type { Command } from "commander";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, identityCodes, identityStore } from "../context.js";
+import { type ContextDeps, identityCodes, identityStore, signInConfig } from "../context.js";
 import { MIN_ID_PREFIX, type OAuthClient } from "../identity/oauth.js";
 import { IdentityRemovalError, keysRemain, type Removed } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
 import { refuseUnlessOwnerTypes } from "../owner-only.js";
 import { safeText } from "../text.js";
 import { clientKind } from "../web/shared.js";
-import type { CommandIo } from "./io.js";
+import { type ErrIo, errLine } from "./io.js";
 
 const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
 
@@ -24,8 +24,10 @@ const kindOf = (client: OAuthClient): string => (clientKind(client) === "app" ? 
  * Only the owner, typing in a terminal outside every Klyro session, makes a
  * code, resets sign-in, or lists and revokes OAuth clients.
  */
-export function registerIdentityCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
+export function registerIdentityCommands(program: Command, deps: ContextDeps, io: ErrIo): void {
   const print = (text: string) => io.out(`${text}\n`);
+  const warn = errLine(io);
+  const store = () => identityStore(deps, warn);
   const ownerOnly = () => refuseUnlessOwnerTypes(deps, OWNER_ONLY);
   const printCode = async () => {
     const { code } = await identityCodes(deps).issue();
@@ -55,7 +57,7 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
     .description("Forget every sign-in device and session and every OAuth client, then print a new code; passkeys and the app's signing keys stay as they are")
     .action(async () => {
       ownerOnly();
-      await identityStore(deps).reset();
+      await store().reset();
       print("Forgot every sign-in device and session, and every OAuth client with its tokens.");
       await printCode();
     });
@@ -65,11 +67,17 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
     .description("List the OAuth clients you approved and the ones that wait")
     .action(async () => {
       ownerOnly();
-      const all = await identityStore(deps).clients.list();
+      const { clients: stored, phones } = store();
+      const all = await stored.list();
+      const shown = await phones.shown(() => signInConfig(deps).signInOn(), warn);
+      const pushOf = (id: string): string => {
+        const phone = shown.get(id);
+        return phone === undefined ? "" : `  registered for push notifications: ${phone.platform} since ${phone.registeredAt}`;
+      };
       const approved = all.filter((c) => c.approval !== undefined);
       const waiting = all.filter((c) => c.approval === undefined);
       print(approved.length === 0 ? "No approved clients." : "Approved clients:");
-      for (const c of approved) print(`  ${c.id}  ${nameOf(c)}  ${kindOf(c)}  ${safeText(c.origin)}  ${c.approval?.scopes.join(" ")}  approved ${c.approval?.at}  ${c.lastSeenAt === undefined ? "never seen" : `last seen ${c.lastSeenAt}`}`);
+      for (const c of approved) print(`  ${c.id}  ${nameOf(c)}  ${kindOf(c)}  ${safeText(c.origin)}  ${c.approval?.scopes.join(" ")}  approved ${c.approval?.at}  ${c.lastSeenAt === undefined ? "never seen" : `last seen ${c.lastSeenAt}`}${pushOf(c.id)}`);
       if (waiting.length > 0) print("Waiting for your approval:");
       for (const c of waiting) print(`  ${c.id}  ${nameOf(c)}  ${kindOf(c)}  ${safeText(c.origin)}  registered ${c.registeredAt}`);
       if (!(await loadConfig(deps.paths.configFile)).config.identity.signIn) print(SIGN_IN_OFF);
@@ -81,12 +89,12 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
     .action(async (id: string) => {
       ownerOnly();
       if (id.length < MIN_ID_PREFIX) throw new Refusal(`give the client's id, or at least its first ${MIN_ID_PREFIX} characters; \`klyro identity clients\` lists them`);
-      const store = identityStore(deps);
+      const identities = store();
       const say = ({ clients: gone, keys }: Removed) => {
         for (const c of gone) print(`Removed ${c.approval === undefined ? "the waiting client" : "the client"} ${c.id}  ${nameOf(c)}  ${safeText(c.origin)}, with its tokens${keys.length > 0 ? " and its app signing key" : ""}.`);
       };
       try {
-        const removed = await store.removeClient(id);
+        const removed = await identities.removeClient(id);
         if ("matches" in removed) {
           throw new Refusal(`${removed.matches === 0 ? "no client has" : `${removed.matches} clients have`} an id that starts with ${safeText(id)}, so nothing changed; \`klyro identity clients\` lists them`);
         }
@@ -95,7 +103,7 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
         // Only the key's step is told of here: the client is gone, so this is no refusal and no plain failure.
         if (!(error instanceof IdentityRemovalError)) throw error;
         say(error.removed);
-        print(await keysRemain(error.failed.keys?.error, store, error.removed.clients.map((c) => c.id)));
+        print(await keysRemain(error.failed.keys?.error, identities, error.removed.clients.map((c) => c.id)));
         io.fail();
       }
       if (!(await loadConfig(deps.paths.configFile)).config.identity.signIn) print(SIGN_IN_OFF);

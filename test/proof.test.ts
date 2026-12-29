@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
+import { unwrap } from "../src/markdown-lines.js";
 import {
   type ChangedFile,
   changedTestsRun,
@@ -1394,13 +1395,13 @@ describe("Klyro's own proof settings", () => {
   it("names the proof target and its list in build.ts and AGENTS.md", async () => {
     const build = await readFile(join(REPO, "build.ts"), "utf8");
     expect(build).toMatch(/^ {2}proof = target\(\)$/m);
-    const agents = await readFile(join(REPO, "AGENTS.md"), "utf8");
-    const row = agents.split("\n").find((line) => line.startsWith("| `.klyro/proof.json` |"));
-    expect(row).toContain("`./zuke proof`");
-    expect(row).toContain("`test/local-port-suites.json`");
-    expect(row).toContain("`changedTests`");
-    expect(row).toContain("`--bail=1`");
-    expect(row).toContain("`ci`");
+    const agents = unwrap(await readFile(join(REPO, "AGENTS.md"), "utf8"));
+    const item = agents.split("\n").find((line) => line.startsWith("- `.klyro/proof.json`: "));
+    expect(item).toContain("`./zuke proof`");
+    expect(item).toContain("`test/local-port-suites.json`");
+    expect(item).toContain("`changedTests`");
+    expect(item).toContain("`--bail=1`");
+    expect(item).toContain("`ci`");
     expect(agents).not.toContain("until the proof moves");
   });
 
