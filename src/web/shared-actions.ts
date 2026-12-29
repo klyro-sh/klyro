@@ -8,7 +8,7 @@
 export const NOT_NOW_DAYS = 7;
 
 /** What a Needs-you item or health check offers as a button. */
-export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice", "release-not-now"] as const;
+export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice", "release-not-now", "settle-misuse"] as const;
 export type NeedActionId = (typeof NEED_ACTIONS)[number];
 
 /**
@@ -33,6 +33,8 @@ export interface OwnerAction {
   readonly notice?: string;
   /** The commit the item was shown for, for release-not-now. */
   readonly commit?: string;
+  /** What the item showed of a session's misused secrets, for settle-misuse: a text the server made, sent back as it is. */
+  readonly seen?: string;
 }
 
 /** Every action the page runs, as the request it sends, so its command can be shown before and after. */
@@ -55,6 +57,8 @@ export type ActionRequest =
   | { readonly kind: "settle-notice"; readonly notice: string }
   /** Hides the release reminder for `NOT_NOW_DAYS`. No command does it. */
   | { readonly kind: "release-not-now"; readonly commit: string }
+  /** Removes the misuses recorded of a session, unless there are some the item did not show. */
+  | { readonly kind: "settle-misuse"; readonly session: string; readonly seen: string }
   | { readonly kind: "decision-withdraw"; readonly id: string; readonly reason: string }
   | { readonly kind: "runner"; readonly peek: boolean }
   | { readonly kind: "clerk"; readonly dryRun: boolean }
@@ -155,6 +159,8 @@ export function actionCommand(request: ActionRequest): string | undefined {
         return ["ticket", "approve-merge", request.issue];
       case "ticket-priority":
         return ["ticket", "priority", request.issue, request.on ? "on" : "off"];
+      case "settle-misuse":
+        return ["secret", "misuse", "settle", request.session];
       case "decision-withdraw":
         return ["decision", "withdraw", request.id, "--reason", request.reason];
       case "runner":

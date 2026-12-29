@@ -151,6 +151,7 @@ const SAMPLES: readonly Sample[] = [
   onId("secret set", "openai"),
   onId("secret rm", "openai"),
   bare("secret rotate-key"),
+  onId("secret misuse settle", "klyro-worker-o-r-2-0a1b2c"),
   onId("draft return", "dr-0a1b2c3d", "--reason", M),
   onId("env create", "prod"),
   onId("env rm", "prod"),
