@@ -83,6 +83,7 @@ describe("settings areas", () => {
       "selfImprovement.fixes",
       "selfImprovement.autoMerge",
       "selfImprovement.requireSignature",
+      "selfImprovement.qualityGate",
       "selfImprovement.repo",
     ]);
     expect(keysOf("housekeeping").filter(configChangeSigned)).toEqual([
@@ -92,6 +93,7 @@ describe("settings areas", () => {
       "selfImprovement.fixes",
       "selfImprovement.autoMerge",
       "selfImprovement.requireSignature",
+      "selfImprovement.qualityGate",
       "selfImprovement.repo",
     ]);
   });

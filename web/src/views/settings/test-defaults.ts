@@ -121,6 +121,7 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   signed("selfImprovement.fixes", "enum", '"issues"', { choices: ["issues", "prs"] }),
   signed("selfImprovement.autoMerge", "boolean", "false"),
   signed("selfImprovement.requireSignature", "boolean", "true"),
+  signed("selfImprovement.qualityGate", "boolean", "true"),
   signed("selfImprovement.repo", "string", '"klyro-sh/klyro"'),
 ];
 

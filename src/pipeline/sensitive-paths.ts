@@ -201,6 +201,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "web/src/api.ts",
   "web/src/views/SignIn.tsx",
   "web/src/views/Authorize.tsx",
+  "web/src/views/RuntimeSignIn.tsx",
   "web/src/views/PasskeyNotice.tsx",
   "web/src/views/Inbox.tsx",
   "web/src/views/inbox/**",
@@ -288,6 +289,8 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/push/send.ts",
   "src/push/transport.ts",
   "src/web/shared-environments.ts",
+  "src/web/shared-local-pages.ts",
+  "src/web/shared-terminal-pages.ts",
   "web/src/views/Environments.tsx",
   "web/src/views/environments/**",
   // Lays out the hosts and the old values in the dialog the owner signs.

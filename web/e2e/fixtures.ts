@@ -1299,6 +1299,15 @@ export const STUDIO_FIXTURES: Readonly<Record<string, unknown>> = {
   [`/api/drafts/${DRAFT_ID}/checks`]: draftChecks,
 };
 
+/** The runtime whose sign-in `/runtime-sign-in` in check.ts opens: the longest id and the longest name, signed out. */
+export const SIGN_IN_RUNTIME = "codex-with-the-longest-id-there-";
+export const RUNTIME_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/admin/runtimes": {
+    runtimes: [{ id: SIGN_IN_RUNTIME, kind: "codex", displayName: "Codex CLI", program: LONG_COMMAND, version: "0.180.0", used: true, state: "signed-out", sentence: `Codex CLI (${LONG_COMMAND}) 0.180.0 is not signed in`, signIn: "no", sessions: { signIn: "no", used: true } }],
+  } satisfies RuntimesView,
+};
+
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */
 const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY } satisfies IdentityView;
 

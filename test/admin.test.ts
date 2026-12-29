@@ -738,6 +738,8 @@ describe("the config keys", () => {
     expect(looser({ selfImprovement: { autoMerge: true } })).toEqual([["selfImprovement.autoMerge", true]]);
     expect(looser({ selfImprovement: { requireSignature: false } })).toEqual([["selfImprovement.requireSignature", true]]);
     expect(looser({ selfImprovement: { requireSignature: true } })).toEqual([]);
+    expect(looser({ selfImprovement: { qualityGate: false } })).toEqual([["selfImprovement.qualityGate", true]]);
+    expect(looser({ selfImprovement: { qualityGate: true } })).toEqual([]);
     expect(looser({})).toEqual([]);
     expect(looser({ gates: { autoMerge: false, requireSignature: true } })).toEqual([]);
   });
@@ -1036,6 +1038,7 @@ describe("the config keys", () => {
       "selfImprovement.fixes",
       "selfImprovement.autoMerge",
       "selfImprovement.requireSignature",
+      "selfImprovement.qualityGate",
       "github.acceptedBypass",
       "github.checksApp",
       "github.checksApp.id",
@@ -1231,6 +1234,7 @@ describe("the config keys", () => {
     expect((await s.api("/api/admin/config", { key: "selfImprovement.repo", value: '"o/other"' })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "selfImprovement.autoMerge", value: "true" })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "selfImprovement.requireSignature", value: "false" })).status).toBe(403);
+    expect((await s.api("/api/admin/config", { key: "selfImprovement.qualityGate", value: "false" })).status).toBe(403);
     for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["sessions.track-author.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
       expect((await s.api("/api/admin/config", { key, value })).status, key).toBe(403);
     }
