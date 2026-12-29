@@ -7,6 +7,11 @@
  *
  * Where a rule is in doubt, a line stays as it is: a long line does no harm.
  *
+ * The end of a sentence is found by a heuristic: a mark such as a full stop, and
+ * the text after it. ABBREVIATION lists the exceptions, such as "e.g.". A wrong
+ * break changes only the source, never the page; when a document holds another
+ * abbreviation that is split, add it to that list.
+ *
  * No imports, so build.ts can load this file directly with Node's type
  * stripping.
  */
