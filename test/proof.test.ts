@@ -1400,6 +1400,8 @@ describe("Klyro's own proof settings", () => {
     expect(row).toContain("`test/local-port-suites.json`");
     expect(row).toContain("`changedTests`");
     expect(row).toContain("`--bail=1`");
+    expect(row).toContain("`ci`");
+    expect(agents).not.toContain("until the proof moves");
   });
 
   it("calls a file a test exactly when isTestPath does and it is not a listed suite", async () => {
