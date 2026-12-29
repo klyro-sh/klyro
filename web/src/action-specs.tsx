@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MAX_REASON } from "../../src/drafts/shared-rules";
 import { TICKET_STATUSES } from "../../src/web/shared";
 import { blockersText } from "../../src/tickets/priority-text";
 import { actionCommand, terminalLink } from "../../src/web/shared-actions";
@@ -126,6 +127,15 @@ export const specs = {
     text: "The runner does not claim it until its status is ready again.",
     build: () => ({ kind: "ticket-status", issue, status: "held" }),
     runLabel: "Put on hold",
+  }),
+  draftReturn: (id: string, revision: number, hash: string): ActionSpec => ({
+    title: `Send revision ${revision} back?`,
+    text: "The draft goes back to its author with your reason, and is not in review any more. The command below, in a terminal, sends back the revision that is the newest when it runs.",
+    fields: [{ name: "reason", label: `Reason, at most ${MAX_REASON.toLocaleString("en-US")} characters`, type: "textarea" }],
+    // Sent as typed: only whether it is blank is asked of the trimmed text.
+    build: (v) => (typeof v.reason === "string" && text(v.reason) !== "" && v.reason.length <= MAX_REASON ? { kind: "draft-return", id, revision, hash, reason: v.reason } : undefined),
+    runLabel: "Send back",
+    keepsFields: true,
   }),
   setStatus: (issue: string, current?: string): ActionSpec => ({
     title: `Set the status of ${issue}`,
