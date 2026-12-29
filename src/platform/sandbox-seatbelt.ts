@@ -9,9 +9,11 @@ import { type Checked, DATA_VOLUME } from "./sandbox-policy.js";
  * folders, `/private/etc/passwd` and a few files like it, the system's log,
  * and lookups of a few of its services, such as preferences, notifications
  * and user names. The profile adds no rule for name lookup, the Keychain or
- * Apple events, and the check does not try the Keychain. It starts with
- * version 1, since Node did not start under `(version 3)` with
- * `(deny default)` on macOS 27.
+ * Apple events, and the check does not try the Keychain. The names and
+ * numbers of other programs may show; their environment and arguments do not,
+ * which the check does not try either. The profile starts with version 1,
+ * since Node did not start under `(version 3)` with `(deny default)` on
+ * macOS 27.
  */
 export function seatbeltArgs(policy: Checked, command: readonly string[], own: OwnProgram | undefined): string[] {
   const values: string[] = [];
@@ -32,6 +34,11 @@ export function seatbeltArgs(policy: Checked, command: readonly string[], own: O
     '(deny mach-lookup (xpc-service-name-prefix ""))',
     '(deny mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))',
     `(deny file-read* file-write* (subpath "${DATA_VOLUME}"))`,
+    // The environment and arguments of other programs, which `kern.procargs2` gives to any program of the same user. All three rules are needed: on macOS 27
+    // the first alone changed nothing, and neither did the other two alone. What runs in the same sandbox can still read each other's.
+    '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
+    "(deny process-info*)",
+    "(allow process-info* (target same-sandbox))",
     "(allow process-fork)",
     "(allow signal (target same-sandbox))",
     "(allow file-read-metadata)",

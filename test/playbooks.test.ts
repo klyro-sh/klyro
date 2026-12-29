@@ -17,7 +17,7 @@ import { checklistProblem } from "../src/tickets/result-checklist.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { expectFast, FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { type LimitsFlag, withoutLimits } from "./lifted-limits.js";
 import { appendBudget, BUDGET_DIR, budgetFileName, GUARD_LOG } from "../src/github/budget.js";
 
@@ -2286,17 +2286,11 @@ describe("the guard on polling GitHub by hand", () => {
 
   it("runs both checks in linear time on long commands", () => {
     const loops = "do ;".repeat(25_000);
-    let start = performance.now();
-    expect(() => ghInLoopReason(loops, "worker")).not.toThrow();
-    expect(performance.now() - start).toBeLessThan(1000);
+    expectFast(() => ghInLoopReason(loops, "worker"));
     const flags = `gh pr checks 1 --watch ${"--interval ".repeat(10_000)}`;
-    start = performance.now();
-    expect(() => ghWatchReason(flags, "worker")).not.toThrow();
-    expect(performance.now() - start).toBeLessThan(1000);
+    expectFast(() => ghWatchReason(flags, "worker"));
     const keywords = `${"do ".repeat(30_000)}gh pr checks 1 --watch`;
-    start = performance.now();
-    expect(ghWatchReason(keywords, "worker")).toBe(ghPollReason("worker"));
-    expect(performance.now() - start).toBeLessThan(1000);
+    expectFast(() => expect(ghWatchReason(keywords, "worker")).toBe(ghPollReason("worker")));
   });
 
   it("is named in the playbooks and rules", async () => {
@@ -2702,9 +2696,7 @@ describe("the guard's length limits", () => {
     const largest = write(64_000 - write(0).length);
     expect(largest).toHaveLength(64_000);
     for (const role of ROLES) {
-      const started = performance.now();
-      expect(guardBash(largest, role), role).toBeUndefined();
-      expect(performance.now() - started, role).toBeLessThan(1000);
+      expectFast(() => expect(guardBash(largest, role), role).toBeUndefined(), role);
     }
     everyRole(write(64_001 - write(0).length), LENGTH_REASON);
   });

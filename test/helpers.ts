@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach } from "vitest";
+import { afterEach, expect } from "vitest";
 import type { Clock } from "../src/clock.js";
 import type { Runner, RunResult } from "../src/exec.js";
 import { resolvePaths, type KlyroPaths } from "../src/paths.js";
@@ -18,9 +18,33 @@ export async function tempDir(): Promise<string> {
   return dir;
 }
 
+/** Fails when a state folder holds anything but an empty `run` for the owner alone, which `withRunFolder` leaves. */
+export async function expectOnlyEmptyRun(stateDir: string): Promise<void> {
+  const names = await readdir(stateDir);
+  if (names.length === 0) return;
+  expect(names, "the state folder afterwards").toEqual(["run"]);
+  const run = join(stateDir, "run");
+  expect(await readdir(run), "the run folder afterwards").toEqual([]);
+  expect((await stat(run)).mode & 0o777).toBe(0o700);
+}
+
 export async function tempPaths(): Promise<KlyroPaths> {
   const root = await tempDir();
   return resolvePaths({ KLYRO_CONFIG_DIR: join(root, "config"), KLYRO_STATE_DIR: join(root, "state") }, root);
+}
+
+/**
+ * Fails when `run` takes `limit` milliseconds or longer in each of three tries, and stops at the first one under it. One
+ * slow moment of a busy machine so fails no test, while code that is slow every time still does. `what` names the input.
+ */
+export function expectFast(run: () => void, what?: string, limit = 1_000): void {
+  let best = Number.POSITIVE_INFINITY;
+  for (let tries = 0; tries < 3 && best >= limit; tries += 1) {
+    const started = performance.now();
+    run();
+    best = Math.min(best, performance.now() - started);
+  }
+  expect(best, what).toBeLessThan(limit);
 }
 
 /**
