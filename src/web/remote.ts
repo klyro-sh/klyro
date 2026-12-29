@@ -14,13 +14,14 @@ import { checkAdditions } from "../roles.js";
 import { isTailnetAddress, type Peer } from "../remote/tailscale.js";
 import type { SettingsService } from "../settings.js";
 import type { UpdatesService } from "../updates.js";
+import type { PushQueueStore } from "../push/queue.js";
 import { apiPath, type AppCaller, appScopeOf, assertHandlers, type Handlers, META, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type pushPhoneBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
-import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, listen, needListedKey, pagePolicy, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, listen, needListedKey, pagePolicy, parse, phoneMaySign, pushItems, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { LOCAL_ONLY_PAGES } from "./shared-local-pages.js";
 import { movedPage } from "./pages.js";
 import { toStandardError } from "../stderr.js";
@@ -70,6 +71,8 @@ export interface RemoteServerDeps {
   readonly settings: Pick<SettingsService, "setConfig" | "setSwitch">;
   /** The Updates view; absent, its routes answer 404. */
   readonly updates?: Pick<UpdatesService, "view" | "start">;
+  /** What the ids of push notifications stand for; absent, their route answers 404. */
+  readonly pushes?: Pick<PushQueueStore, "items">;
   readonly remoteKeys: RemoteKeyStore;
   /** Takes the codes `klyro remote enroll` makes: they register a passkey here, and sign none in. */
   readonly enrollment: Pick<EnrollmentStore, "take">;
@@ -503,6 +506,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       return withdraw(deps.inbox, id, (body as z.infer<typeof withdrawBody>).reason);
     },
     ...phoneHandlers(deps),
+    getPushItems: async ({ params }) => pushItems(deps, params.id),
     getAway: async () => {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       return deps.away.view();

@@ -57,7 +57,7 @@ export function groupTitle(counts: KindCounts): string {
 }
 
 function ownTitle(source: TitleSource): string | undefined {
-  if (source.kind === "decision" || source.kind === "merge") {
+  if ("question" in source) {
     // Its question names a folder of this machine.
     return source.trustFolder ? undefined : source.question;
   }

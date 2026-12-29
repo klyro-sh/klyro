@@ -24,6 +24,7 @@ import {
   oauthRequestSchema,
   passkeyOptionsBody,
   pushPhoneBody,
+  pushItemsSchema,
   pushPhoneResult,
   promptBody,
   promptChallengeBody,
@@ -259,6 +260,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   // Where the mobile app's phone takes pushes (src/push/phones.ts).
   { id: "postPushPhone", method: "POST", path: "/push/phone", summary: "Register the address at which the calling app's phone takes push notifications, in place of the one it registered before", body: pushPhoneBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
   { id: "postPushPhoneRemove", method: "POST", path: "/push/phone/remove", summary: "Forget the calling app's phone; it succeeds too when there is none", body: emptyBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
+  { id: "getPushItems", method: "GET", path: "/push/items/{id}", summary: "What the id of a push notification stands for: its items, and how many more it only counted; 404 for an id that is unknown or older than 7 days", response: pushItemsSchema, remote: "read", appScope: "read" },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },

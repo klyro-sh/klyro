@@ -122,6 +122,7 @@ export const CRYPTO_INVENTORY = [
       "src/key-relay/relay.ts",
       "src/mcp/server.ts",
       "src/memory.ts",
+      "src/push/queue.ts",
       "src/quality/ci-proof.ts",
       "src/quality/prove-queue.ts",
       "src/release-reminder.ts", // A separator between changelog entries that no entry's text can match: no key, no secret.
