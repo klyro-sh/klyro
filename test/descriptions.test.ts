@@ -22,7 +22,7 @@ const WHAT = "Klyro coordinates AI coding agents, engineering workflows and deve
 const OWNER = "Your repositories. Your AI providers. Your infrastructure. Your decisions.";
 const INTRO = `Klyro is ${TAGLINE.replace(/^The/, "the")} ${WHAT.replace(/^Klyro/, "It")} The AI, the tracker and the code host are pluggable providers. Today it runs Claude Code sessions and takes GitHub or Linear issues from a brief to a merged pull request.`;
 const DESCRIPTION = `${TAGLINE} ${WHAT}`;
-const PLANNED = "Gemini CLI, and sessions on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
+const PLANNED = "Sessions on local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 const readme = read("README.md");
@@ -187,9 +187,9 @@ describe('the README\'s "Providers"', () => {
   });
 
   it("fails on a runtime it does not name, or names only as planned", () => {
-    expect(unnamedRuntimes(readme, [...DISPLAY_NAMES, "Made Up", "Gemini CLI"])).toEqual(["Made Up", "Gemini CLI"]);
+    expect(unnamedRuntimes(readme, [...DISPLAY_NAMES, "Made Up", "local models"])).toEqual(["Made Up", "local models"]);
     expect(unnamedRuntimes(change(readme, "Claude Code", "It"), DISPLAY_NAMES)).toContain("Claude Code");
-    expect(plannedButShipped([...DISPLAY_NAMES, "Gemini CLI"])).toEqual(["Gemini CLI"]);
+    expect(plannedButShipped([...DISPLAY_NAMES, "local models"])).toEqual(["local models"]);
   });
 });
 
