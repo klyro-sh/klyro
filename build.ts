@@ -137,17 +137,34 @@ function approvalStands(pull: ReviewedPull, head: string): boolean {
   );
 }
 
-/** What started a `pull_request_target` run, or why that or GitHub cannot be read, as fixed text. */
-async function readTrigger(env: (name: string) => string | undefined): Promise<{ action: string; number: number; head: string } | { problem: string }> {
+/** What started a `pull_request_target` run: the action, and the pull request with its head. */
+interface ReviewTrigger {
+  readonly action: string;
+  readonly number: number;
+  readonly head: string;
+}
+
+/**
+ * What started this run, read once for `needsReview` and `conflictsWithBase`.
+ * Undefined, which means a review, for a run no pull request started, and, with
+ * one line of fixed text, when the payload or the token is not usable.
+ * Exported for test/review-skip.test.ts.
+ */
+export async function readTrigger(env: (name: string) => string | undefined): Promise<ReviewTrigger | undefined> {
+  if (env("GITHUB_EVENT_NAME") !== "pull_request_target") return undefined;
+  const unusable = (problem: string) => {
+    console.log(`review: ${problem}, so the review runs.`);
+    return undefined;
+  };
   let event: z.infer<typeof PullTargetEvent>;
   try {
     event = PullTargetEvent.parse(JSON.parse(await readFile(env("GITHUB_EVENT_PATH") ?? "", "utf8")));
   } catch {
-    return { problem: "cannot read the event payload (GITHUB_EVENT_PATH)" };
+    return unusable("cannot read the event payload (GITHUB_EVENT_PATH)");
   }
   const { number, head } = event.pull_request;
-  if (env("ZUKE_REVIEW_PR") !== String(number)) return { problem: "the event payload names another pull request than ZUKE_REVIEW_PR" };
-  if ((env("GITHUB_TOKEN") ?? "") === "") return { problem: "GITHUB_TOKEN is not set, so the pull request cannot be read from GitHub" };
+  if (env("ZUKE_REVIEW_PR") !== String(number)) return unusable("the event payload names another pull request than ZUKE_REVIEW_PR");
+  if ((env("GITHUB_TOKEN") ?? "") === "") return unusable("GITHUB_TOKEN is not set");
   return { action: event.action, number, head: head.sha };
 }
 
@@ -202,14 +219,12 @@ const MERGEABLE_WAIT_MS = 3_000;
  * Exported for test/review-skip.test.ts.
  */
 export async function conflictsWithBase(
+  trigger: ReviewTrigger | undefined,
   env: (name: string) => string | undefined,
   request: typeof fetch,
   wait: (ms: number) => Promise<unknown> = (ms) => sleep(ms),
 ): Promise<boolean> {
-  if (env("GITHUB_EVENT_NAME") !== "pull_request_target") return false;
-  const trigger = await readTrigger(env);
-  // needsReview, which runs first, has printed the problem.
-  if ("problem" in trigger) return false;
+  if (trigger === undefined) return false;
   const { number, head } = trigger;
   try {
     let conflicts = 0;
@@ -239,14 +254,8 @@ export async function conflictsWithBase(
  * log must not. `env` reads the run's environment and `request` makes the one
  * call to GitHub. Exported for test/review-skip.test.ts.
  */
-export async function needsReview(env: (name: string) => string | undefined, request: typeof fetch): Promise<boolean> {
-  if (env("GITHUB_EVENT_NAME") !== "pull_request_target") return true;
-  const trigger = await readTrigger(env);
-  if ("problem" in trigger) {
-    console.log(`review: ${trigger.problem}, so the review runs.`);
-    return true;
-  }
-  if (trigger.action !== "ready_for_review") return true;
+export async function needsReview(trigger: ReviewTrigger | undefined, env: (name: string) => string | undefined, request: typeof fetch): Promise<boolean> {
+  if (trigger?.action !== "ready_for_review") return true;
   const { number, head } = trigger;
   try {
     if (!approvalStands(ReviewState.parse(await readPull(REVIEW_STATE_QUERY, number, env, request)).data.repository.pullRequest, head)) {
@@ -1538,7 +1547,8 @@ class KlyroBuild extends Build {
     .dependsOn(this.reviewBase)
     .onlyWhen(async () => {
       const env = (name: string) => EnvTasks.get(name);
-      return (await needsReview(env, fetch)) && !(await conflictsWithBase(env, fetch));
+      const trigger = await readTrigger(env);
+      return (await needsReview(trigger, env, fetch)) && !(await conflictsWithBase(trigger, env, fetch));
     })
     .validateBefore(this.securityReview, this.generalReview)
     .executes(() => {});

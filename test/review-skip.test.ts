@@ -38,7 +38,7 @@ vi.mock("@zuke/git", async (importOriginal) => {
   return { ...original, GitTasks: { ...original.GitTasks, fetch: async () => ({ code: 0 }) } };
 });
 
-const { conflictsWithBase, needsReview } = await import("../build.js");
+const { conflictsWithBase, needsReview, readTrigger } = await import("../build.js");
 const { execute } = await import("@zuke/core");
 
 const HEAD = "a".repeat(40);
@@ -121,7 +121,10 @@ async function environment(over: Record<string, string | undefined> = {}, event:
 
 const answering = (body: unknown, status = 200) => vi.fn<typeof fetch>(async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status }));
 
-const decide = (env: Record<string, string | undefined>, request: typeof fetch): Promise<boolean> => needsReview((name) => env[name], request);
+const decide = async (values: Record<string, string | undefined>, request: typeof fetch): Promise<boolean> => {
+  const env = (name: string) => values[name];
+  return needsReview(await readTrigger(env), env, request);
+};
 
 describe("needsReview", () => {
   it("skips a ready-for-review run on a head the App already approved, and says so in one line", async () => {
@@ -299,7 +302,8 @@ describe("conflictsWithBase", () => {
   };
   const conflicts = async (request: typeof fetch, env: Record<string, string | undefined> = {}, action = "synchronize", wait = async (_ms: number) => {}) => {
     const values = await environment(env, JSON.stringify(payload(action)));
-    return conflictsWithBase((name) => values[name], request, wait);
+    const read = (name: string) => values[name];
+    return conflictsWithBase(await readTrigger(read), read, request, wait);
   };
 
   it.each(["opened", "synchronize", "reopened", "ready_for_review"])("holds back the review of a head that conflicts, on %s, and says so in one line", async (action) => {
