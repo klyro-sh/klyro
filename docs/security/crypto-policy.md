@@ -186,6 +186,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/sessions/canary.ts`: the file name in the check of a Codex worker's hooks.
 - `src/sessions/tmux.ts`: the name of the tmux buffer that holds a message.
 - `src/snapshot.ts`: the temporary file and folder names of a snapshot.
+- `src/web/runtime-sign-ins.ts`: the name that opens a runtime sign-in's terminal once.
 
 #### timingSafeEqual
 

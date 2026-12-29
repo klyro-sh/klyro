@@ -4,6 +4,7 @@ import { authorSchema, contentSchema, DRAFT_STATES, MAX_REVISIONS, reasonSchema 
 import type { DraftView } from "../drafts/service.js";
 import type { Assert, Matches } from "./schema-checks.js";
 import { webauthnOptionsSchema } from "./schemas.js";
+import type { DraftAnswer, DraftChecksAnswer } from "./shared.js";
 
 /** Bodies and answers of the routes under `/drafts` (SPEC "Track Authoring"). A refusal of a body names the field and the rule, never a value. */
 
@@ -35,4 +36,10 @@ const problems = z.array(z.strictObject({ rule: z.string(), where: z.string(), m
 export const draftChecksSchema = z.strictObject({ draft: z.string(), number: revision, hash, errors: problems, warnings: problems, notRun: problems }).meta({ id: "DraftChecks" });
 
 // Compile-time checks: a schema that no longer matches its type fails `tsc`.
-export type DraftSchemaChecks = [Assert<Matches<z.infer<typeof draftViewSchema>, DraftView>>, Assert<Matches<z.infer<typeof draftChecksSchema>, CheckResult>>];
+export type DraftSchemaChecks = [
+  Assert<Matches<z.infer<typeof draftViewSchema>, DraftView>>,
+  Assert<Matches<z.infer<typeof draftChecksSchema>, CheckResult>>,
+  // The page's own types, since web/ cannot import src/drafts/.
+  Assert<Matches<z.infer<typeof draftViewSchema>, DraftAnswer>>,
+  Assert<Matches<z.infer<typeof draftChecksSchema>, DraftChecksAnswer>>,
+];

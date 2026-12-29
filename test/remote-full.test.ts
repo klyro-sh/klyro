@@ -351,7 +351,7 @@ describe("remote.full off", () => {
       const answer = await r.call(c.path, { method: c.method, body: c.body });
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
-    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design"]) {
+    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design", "/studio", "/studio?draft=dr-0a1b2c3d&step=approve"]) {
       const page = await r.call(path);
       expect([page.status, page.location], path).toEqual([404, undefined]);
     }
@@ -563,7 +563,7 @@ describe("old addresses over Tailscale", () => {
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
-    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more", "/oauth/authorize?client_id=c1"]) {
+    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more", "/studio?draft=dr-0a1b2c3d&step=approve", "/oauth/authorize?client_id=c1"]) {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
     }
@@ -583,7 +583,7 @@ describe("remote.full on", () => {
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(handlers)).toHaveLength(45);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -2094,6 +2094,7 @@ const CLOSED_TO_APP = [
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
   "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
+  "postRuntimeSignIn", "getRuntimeSignInTerminal",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };

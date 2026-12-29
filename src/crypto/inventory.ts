@@ -128,6 +128,7 @@ export const CRYPTO_INVENTORY = [
       "src/sessions/canary.ts",
       "src/sessions/tmux.ts",
       "src/snapshot.ts",
+      "src/web/runtime-sign-ins.ts",
     ],
   },
   {
