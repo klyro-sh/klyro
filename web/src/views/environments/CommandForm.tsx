@@ -53,7 +53,10 @@ function useRows<T extends object>(first: readonly T[]): Rows<T> {
     wanted.current = [];
     for (const selector of selectors) {
       const target = list.current?.querySelector<HTMLElement>(selector);
-      if (target != null) return target.focus();
+      if (target != null) {
+        target.focus();
+        break;
+      }
     }
   }, [rows]);
   const firstField = (id: number) => `[data-row="${id}"] :is(input, .k-select)`;

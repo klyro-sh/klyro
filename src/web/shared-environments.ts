@@ -10,6 +10,13 @@ export const isWildcard = (host: string): boolean => host.startsWith("*.");
 /** What a worker may give for a place of a broker command. src/environments/model.ts has the pattern of each. */
 export const PLACE_KINDS = ["number", "word", "date", "uuid"] as const;
 export type PlaceKind = (typeof PLACE_KINDS)[number];
+/** What a worker gives for a place of each kind: the owner signs with these words in view, and the server's rules (`PLACES` in src/environments/model.ts) say them too. */
+export const PLACE_WORDS: Readonly<Record<PlaceKind, string>> = {
+  number: "a number of 1 to 18 digits",
+  word: "a word of 1 to 64 letters, digits and underscores that starts with a letter",
+  date: "a date such as 2028-02-29",
+  uuid: "a UUID",
+};
 
 /** Whether something stands: one of the two is there. */
 export interface Standing {

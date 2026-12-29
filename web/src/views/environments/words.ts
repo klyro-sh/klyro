@@ -1,6 +1,6 @@
 // What the Environments page says of a change, and the calls it makes. Every text of the server's goes through safeText, and those of a broker command through `visibleLine` or `Exact`. Without React.
 import { commandText, safeText } from "../../../../src/text";
-import { argsSay, type BindingRow, type ChallengeAnswer, type CommandFields, type CommandRow, commandSays, type EntryRow, type EnvironmentsView, PLACE_KINDS, type PlaceKind, saysOf, type SecretFields, type SignedChange, type SignedContent, type UnsignedChange } from "../../../../src/web/shared-environments";
+import { argsSay, type BindingRow, type ChallengeAnswer, type CommandFields, type CommandRow, commandSays, type EntryRow, type EnvironmentsView, PLACE_KINDS, PLACE_WORDS, type PlaceKind, saysOf, type SecretFields, type SignedChange, type SignedContent, type UnsignedChange } from "../../../../src/web/shared-environments";
 import { api, ApiError } from "../../api";
 import { dayOf } from "../../day";
 import { visibleLine } from "../../visible-text";
@@ -59,12 +59,6 @@ export const sentAs = ({ header, prefix }: Pick<SecretFields, "header" | "prefix
 export const signedOn = (at: string, now: Date): string => (Number.isNaN(Date.parse(at)) ? `Signed at “${safeText(at)}”, which is no time` : `Signed ${dayOf(at, now)}`);
 
 export const isPlaceKind = (kind: string): kind is PlaceKind => (PLACE_KINDS as readonly string[]).includes(kind);
-const PLACE_WORDS: Readonly<Record<PlaceKind, string>> = {
-  number: "a number of 1 to 18 digits",
-  word: "a word of 1 to 64 letters, digits and underscores that starts with a letter",
-  date: "a date such as 2028-02-29",
-  uuid: "a UUID",
-};
 /** What a worker gives for a place of this kind. The file may hold any kind. */
 export const placeWords = (kind: string): string => (isPlaceKind(kind) ? PLACE_WORDS[kind] : safeText(kind));
 
