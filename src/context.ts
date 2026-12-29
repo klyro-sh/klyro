@@ -249,7 +249,7 @@ export function settingsService(deps: Pick<ContextDeps, "paths" | "clock" | "plu
 }
 
 /** The registered tracks, read without the config's gates, so a broken config does not hide them. */
-const registeredTracks = (paths: Pick<KlyroPaths, "configDir">) => async (): Promise<TicketRef[]> =>
+export const registeredTracks = (paths: Pick<KlyroPaths, "configDir">) => async (): Promise<TicketRef[]> =>
   (await new TrackRegistry(tracksFile(paths.configDir)).list()).map((entry) => entry.ref);
 
 /** The owner's Linear API key. */

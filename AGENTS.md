@@ -127,6 +127,7 @@ flowchart LR
   - `access.ts`: `RepoAccess` (clone, the checkout behind `klyro brief checkout`, git credentials and URLs, push and read access, CLI sign-in, origin's repo, change links, sandbox hosts), keyed by provider.
   - `codehost.ts`: the interface, its types (`LinkedPull`, `CommitStatus`, `ReviewSnapshot` and the rest) and the ids it lets through (`SAFE_ID`).
     Its `reviewThreads`, `replyToThreadOnce` and `resolveThreadOnce` are behind `klyro change threads`, `reply` and `resolve`, its `openChanges` behind `klyro change repo`, its `changeVerdicts` behind `klyro change reviews`, and its `changeComments` behind `klyro change comments`.
+  - `download.ts`: the rules of a download the host answers with a redirect (no token to the second host, `https` only, the limits), for `src/github/actions.ts` and for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `registry.ts`: the registry keyed by provider id (`codeHostFor` picks the host of a ref, `codeHostForRepo` the one the config gives a repo, `repoAccessFor` the `RepoAccess` of a ref).
   - `sign-in-row.ts`: the type and words of the answer about the sign-in, which the browser can load.
   - `verdicts.ts`: the one rule for which reviews count and approve a head, which the GitHub code host, the clerk and `klyro change reviews` share.
@@ -189,13 +190,14 @@ flowchart LR
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
-  - `authority.ts`: the certificate authority limited to a list of hosts, which nothing uses yet; the only importer of `@peculiar/x509` and the packages it needs.
-  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body, which nothing calls yet.
+  - `authority.ts`: the certificate authority limited to a list of hosts, which no session has yet; the only importer of `@peculiar/x509` and the packages it needs.
+  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
   - `session-file.ts`: the file per session that holds its port, token and hosts, with the choice of the port.
+  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; no session gives an instance secrets yet.
 - `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); no worker gets one yet.
   - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
@@ -241,7 +243,7 @@ flowchart LR
   - `client.ts`: the only place that calls Linear.
   - `closing.ts`: the issues a PR's title or body closes.
   - `config.ts`: the mapping and reading `linear.key`.
-  - `connect.ts`: lists the teams, tests a mapping, and saves it with the tracker, for `klyro linear teams`, `connect` and `disconnect`; which registered tracks a save stops is in `src/web/shared-linear-connect.ts`.
+  - `connect.ts`: lists the teams, tests a mapping, and saves it with the tracker, for `klyro linear teams`, `connect` and `disconnect` and the localhost page's routes `/admin/linear-teams`, `/admin/linear-plan` and `/admin/linear-connection`; which registered tracks a save stops is in `src/web/shared-linear-connect.ts`.
   - `doctor.ts`: doctor's Linear check.
   - `key.ts`: the key's status, setting and removing it, for the `klyro linear key` command and the Settings page; the key's rule and the question before a removal are in `src/web/shared-linear-key.ts`, the row in `web/src/views/settings/LinearKey.tsx`.
   - `operations.ts`: the GraphQL it sends and the shapes of the answers.
@@ -308,6 +310,7 @@ flowchart LR
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
 - `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
+  - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
@@ -376,6 +379,7 @@ flowchart LR
   - `store.ts`: the `SecretStore` interface with the rules for names and values.
 - `src/session-runtimes.ts`: The runtime each session started on (`session-runtimes.jsonl`).
 - `src/sessions/`: Starting, messaging and stopping sessions under tmux; worktrees; the session registry and activity watch.
+  - `author-commands.ts`: the commands a track author may and may not run; a new top-level command goes in one of its two lists.
   - `brief-checkout.ts`: the fresh checkout a manager checks a brief against.
   - `canary.ts`: the check of Klyro's hooks before a worker on Codex gets its task, with its record `canary.json`.
   - `credential-files.ts`: the record of credential files in a folder a variable names.
@@ -425,7 +429,8 @@ flowchart LR
 - `src/update-survey.ts`: `surveyClone`, the one order of the reasons that stop an update, which every reader but doctor on `branch` takes, and the record of a rejected tag.
 - `src/update.ts`: The self-update.
 - `src/updates.ts`: The data of System > Updates.
-- `src/verify.ts`: The checks of `klyro verify` (the installed dependencies and their registry signatures).
+- `src/verify.ts`: The checks of `klyro verify`: the installed dependencies, their registry signatures, and that the clone is a signed release with unchanged files whose commit `dist/build.json` names.
+  It writes in the clone only the objects it fetches, `FETCH_HEAD` and two refs under `refs/klyro-release/`.
 - `src/version.ts`: Klyro's version for `klyro --version` and `GET /meta`.
 - `src/web/`: The HTTP server, and what the server and the React app share.
   - `actions.ts`: the owner's actions on the page.
@@ -459,6 +464,7 @@ flowchart LR
   - `src/action-dialog.tsx`: the dialog of an owner's action.
   - `src/action-specs.tsx`: what the dialog asks per action.
   - `src/components/`: Klyro's own components (buttons, fields, badges, cards, tables, states, dialog, menu, tabs, toasts).
+    - `select.tsx`: the dropdown, with a list of its own.
   - `src/counts.tsx`: the navigation's counts.
   - `src/fonts.css`: declares the font.
   - `src/fonts/`: the Archivo font and its licence.
@@ -503,7 +509,8 @@ In short:
 - The owner's machine and every session on it are trusted.
   A finding that needs a hostile local process or a hand-forged state file is out of scope.
 - In scope: secrets in the repo or logs, file and network permissions, anything reachable from outside the machine (the Tailscale listener, input from GitHub), and a session that follows instructions injected through GitHub text.
-- Workers run in their runtime's OS sandbox (on Claude Code the Bash sandbox; on Codex, a preview, a permission profile, with Klyro's hooks and `klyro outside-commands`), writing only their worktree, the temp folder and named package caches, and reaching only GitHub and the package registries.
+- Workers and the track author, which nothing starts yet, run in their runtime's OS sandbox; the author's opens no folder, no host and no command outside it, and it gets no web tool and no connector.
+  A worker's (on Claude Code the Bash sandbox; on Codex, a preview, a permission profile, with Klyro's hooks and `klyro outside-commands`) writes only its worktree, the temp folder and named package caches, and reaches only GitHub and the package registries.
   Deny rules keep credentials and Klyro's own state out of every session's reach.
 - A command that runs outside a worker's sandbox is named by its subcommand in `EXCLUDED_COMMANDS` (`src/sessions/sandbox.ts`), never as a whole program.
   Git never runs unsandboxed on the model's command line: Klyro's own git calls name the git folder and work tree, turn off hooks, fsmonitor and filters, and check the clone before every call (`src/sessions/safe-git.ts`).

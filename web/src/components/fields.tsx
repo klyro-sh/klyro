@@ -9,7 +9,7 @@ export interface FieldContext {
   describedBy?: string | undefined;
 }
 
-interface FieldText extends FieldContext {
+export interface FieldText extends FieldContext {
   label: string;
   hint?: string | undefined;
   error?: string | undefined;
@@ -69,50 +69,6 @@ export function TextField(props: TextFieldProps) {
         {label}
       </label>
       {control}
-      <FieldNotes id={id} hint={hint} error={error} />
-    </div>
-  );
-}
-
-export interface SelectOption {
-  value: string;
-  label: string;
-  disabled?: boolean | undefined;
-}
-
-export interface SelectProps extends FieldText {
-  options: readonly SelectOption[];
-  value: string;
-  onChange: (value: string) => void;
-  disabled?: boolean | undefined;
-  name?: string | undefined;
-  className?: string | undefined;
-}
-
-/** A labelled native select over a fixed list of options. Code and tests outside this file find it by its class `k-select`, which has no style. */
-export function Select({ label, labelHidden, describedBy, hint, error, options, value, onChange, disabled, name, className }: SelectProps) {
-  const id = useId();
-  return (
-    <div className={classes("k-field", className)}>
-      <label className={labelClass(labelHidden)} htmlFor={id}>
-        {label}
-      </label>
-      <select
-        id={id}
-        className="k-input k-select"
-        value={value}
-        disabled={disabled}
-        name={name}
-        aria-describedby={describedByIds(id, { describedBy, hint, error })}
-        aria-invalid={error !== undefined ? "true" : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value} disabled={o.disabled}>
-            {o.label}
-          </option>
-        ))}
-      </select>
       <FieldNotes id={id} hint={hint} error={error} />
     </div>
   );

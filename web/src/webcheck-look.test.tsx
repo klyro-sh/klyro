@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, FILLED, findingButtons, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
+import { boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, closedFieldProblems, controlHeights, controlHeightToken, dialogProblems, FILLED, findingButtons, fontMissing, HELD, listDetailState, lowTargets, navigationProblems, openListProblems, openRow, overlap, rowUnderHeading, saveBarProblems, sessionHeadings, sessionHeadLine, smallFieldText, stuckHeading, stuckSideways, tabBoxes, tabProblems, textLinkUnderline, trackBlocks, trackToolsLine, viewWidth, type ViewWidth } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -33,6 +33,65 @@ function allVisible(): void {
     return this.closest("details:not([open]) > :not(summary)") === null;
   };
 }
+
+describe("openListProblems", () => {
+  const page = ({ list = "20,54,200,80", height = 44, open = true, mark = 0 } = {}) =>
+    layOut(
+      `<button class="k-select" aria-expanded="${open}" data-box="20,10,200,40"></button><ul class="k-select-list" data-box="${list}">${["a", "b"].map((v, i) => `<li aria-selected="${i === 0}" data-box="0,0,190,${height}"><span class="k-select-check">${i === mark ? '<svg data-box="0,0,12,10"></svg>' : ""}</span>${v}</li>`).join("")}</ul>`,
+    );
+  const details = (above = false) => openListProblems({ field: ".k-select", above, least: 44 }).map((p) => p.detail);
+
+  it("finds nothing wrong with a list under its field, or above it where it must be", () => {
+    page();
+    expect(details()).toEqual([]);
+    page({ list: "20,-0,200,8" });
+    expect(details(true)).toEqual([]);
+  });
+
+  it.each([
+    ["outside the window", { list: "20,54,200,8000" }],
+    ["less than its field", { list: "20,54,150,80" }],
+    ["covers its field", { list: "20,40,200,80" }],
+    ["has no mark", { mark: 1 }],
+    ["has no mark", { mark: 9 }],
+    ["under 44px", { height: 30 }],
+    ["not open", { open: false }],
+  ])("says that it is %s", (what, wrong) => {
+    page(wrong);
+    expect(details().join()).toContain(what);
+  });
+
+  it("says that it is not above its field, and that the field is missing", () => {
+    page();
+    expect(details(true).join()).toContain("not above its field");
+    layOut("<main></main>");
+    expect(details()).toEqual(["missing"]);
+  });
+});
+
+describe("closedFieldProblems", () => {
+  const page = (text = "8,0,176,20", arrow = "192,0,20,8") =>
+    layOut(`<button class="k-select" data-box="0,0,220,40"><span class="k-select-text" data-box="${text}">All</span><svg class="k-select-arrow" data-box="${arrow}"></svg></button>`);
+  const details = (cut = false) => closedFieldProblems(cut).map((p) => p.detail);
+
+  it("wants the same space at both edges, and the text's end before the arrow", () => {
+    page();
+    expect(details()).toEqual([]);
+    page("8,0,176,20", "198,0,20,8");
+    expect(details().join()).toContain("its arrow 2px from the right one");
+    page("8,0,184,20");
+    expect(details().join()).toContain("ends 0px before the arrow");
+  });
+
+  it("wants a dropdown, one with a long label where asked, and that label cut", () => {
+    page();
+    expect(details(true)).toEqual(["no label is too long for its field"]);
+    Object.defineProperty(document.querySelector(".k-select-text"), "scrollWidth", { value: 400 });
+    expect(details(true)).toEqual(["its long text is not cut with an ellipsis"]);
+    layOut("<main></main>");
+    expect(details()).toEqual(["none shows"]);
+  });
+});
 
 describe("lowTargets", () => {
   const LOW = 'data-box="0,0,50,20"';

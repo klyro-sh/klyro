@@ -72,7 +72,7 @@ const UNCHANGED = "Nothing was changed.";
 
 /**
  * Connects a Linear team and disconnects it, for the `klyro linear` commands
- * and the Settings page to come (klyro-sh/klyro#944): a plan first, which
+ * and the localhost page's routes under `/admin/linear-`: a plan first, which
  * changes nothing, then one save of both settings. No error repeats the team
  * as typed, or a repo that is no owner/repo, since either may be the API key.
  * The repo is named, in lower case, once the key and the team were found good.
