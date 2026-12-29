@@ -7,7 +7,7 @@ import { type PrepareRequestFunctionOpts, type PrepareRequestFunctionResult, Req
 import { type After, realAfter } from "../clock.js";
 import { type Address, allowedAddresses, fixedLookup } from "./addresses.js";
 import { hostKey, parseAllowlist } from "./allowlist.js";
-import { judgeHead } from "./injection.js";
+import { headersOf, judgeHead, namedByConnection } from "./injection.js";
 import { type EgressSecrets, endTls } from "./tls-end.js";
 
 /**
@@ -121,14 +121,11 @@ function turns(most: number) {
  * client's word, the body would reach the target as a second request.
  */
 function cleanHeaders(request: IncomingMessage, host: string): void {
-  const pairs: [string, string][] = [];
-  for (let i = 0; i + 1 < request.rawHeaders.length; i += 2) pairs.push([request.rawHeaders[i]!, request.rawHeaders[i + 1]!]);
-  const dropped = new Set(
-    pairs.filter(([name]) => name.toLowerCase() === "connection").flatMap(([, value]) => value.split(",").map((n) => n.trim().toLowerCase())),
-  );
+  const headers = headersOf(request.rawHeaders);
+  const dropped = new Set(namedByConnection(headers));
   for (const framing of ["content-length", "transfer-encoding"]) dropped.delete(framing);
   dropped.add("host");
-  request.rawHeaders = ["Host", host, ...pairs.filter(([name]) => !dropped.has(name.toLowerCase())).flat()];
+  request.rawHeaders = ["Host", host, ...headers.filter(({ key }) => !dropped.has(key)).flatMap(({ name, raw }) => [name, raw])];
 }
 
 /** Once one side of a tunnel closed, lets the other take what was sent in full, or cuts it as the first was cut. */
@@ -164,14 +161,14 @@ export function startEgressProxyTrusting(options: EgressProxyOptions, hostAuthor
  * The secrets as an instance keeps them: with its own copy of the names, which never changes. The rest is asked of the
  * owner's object itself, which may be of a class, whose methods a spread would lose.
  */
-function keptSecrets(given: EgressSecrets): EgressSecrets {
+function keptSecrets(owner: EgressSecrets): EgressSecrets {
   return {
-    authority: given.authority,
-    names: Object.freeze([...given.names]),
-    current: () => given.current(),
-    value: (name) => given.value(name),
-    onUse: (use) => given.onUse?.(use),
-    onMisuse: (misuse) => given.onMisuse?.(misuse),
+    authority: owner.authority,
+    names: Object.freeze([...owner.names]),
+    current: () => owner.current(),
+    value: (name) => owner.value(name),
+    onUse: (use) => owner.onUse?.(use),
+    onMisuse: (misuse) => owner.onMisuse?.(misuse),
   };
 }
 
@@ -272,17 +269,17 @@ async function startInstance(options: EgressProxyOptions, hostAuthorities: reado
   };
 
   /** The server proxy-chain hands this one CONNECT to when the host has a secret. */
-  const tlsEndFor = async (client: Socket, host: string, port: number, given: EgressSecrets): Promise<HttpServer> => {
+  const tlsEndFor = async (client: Socket, host: string, port: number, kept: EgressSecrets): Promise<HttpServer> => {
     const hostCredentials = await step(client, limits.handshakeMs, `Klyro's egress proxy did not make a certificate for ${host} in time.\n`, async () => {
       try {
-        return await given.authority.credentialsFor(host);
+        return await kept.authority.credentialsFor(host);
       } catch (error) {
         report(error);
         throw new RequestError(`Klyro's egress proxy could not make a certificate for ${host}.\n`, 502);
       }
     });
     const instance = {
-      secrets: given,
+      secrets: kept,
       hostAuthorities,
       limits,
       after,

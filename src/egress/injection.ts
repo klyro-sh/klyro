@@ -120,7 +120,7 @@ function withoutSpaceAround(text: string): string {
   return text.slice(start, stop);
 }
 
-function headersOf(rawHeaders: readonly string[]): Header[] {
+export function headersOf(rawHeaders: readonly string[]): Header[] {
   const headers: Header[] = [];
   for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
     const [name, raw] = [rawHeaders[i]!, rawHeaders[i + 1]!];
@@ -130,6 +130,11 @@ function headersOf(rawHeaders: readonly string[]): Header[] {
 }
 
 const valuesOf = (headers: readonly Header[], key: string): string[] => headers.filter((h) => h.key === key).map((h) => h.value);
+
+/** The headers that `Connection` names, in lower case: they are only for the next hop. */
+export function namedByConnection(headers: readonly Header[]): string[] {
+  return valuesOf(headers, "connection").flatMap((value) => value.split(",").map((name) => name.trim().toLowerCase()));
+}
 
 /** Undefined when two servers could read the end of the body in two places. */
 function framingOf(headers: readonly Header[]): Framing | undefined {
@@ -212,7 +217,7 @@ export function judgeHead(head: Head): Pass | Refusal {
   if (headers.some((h) => h.key === "upgrade")) return refuse(403, "upgrade");
   if (!namesHost(headers, host, head.port)) return refuse(400, "host", allAt("host"));
 
-  const dropped = new Set([...NOT_PASSED_ON, ...valuesOf(headers, "connection").flatMap((value) => value.split(",").map((n) => n.trim().toLowerCase()))]);
+  const dropped = new Set([...NOT_PASSED_ON, ...namedByConnection(headers)]);
   const here = new Map(head.secrets.filter((s) => parseAllowlist(s.hosts).allows(host, head.port)).map((s) => [s.secret, s]));
 
   const swaps: Pass["swaps"][number][] = [];

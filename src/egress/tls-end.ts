@@ -5,7 +5,7 @@ import type { After } from "../clock.js";
 import { type Address, fixedLookup } from "./addresses.js";
 import { hostKey } from "./allowlist.js";
 import type { EgressAuthority, HostCredentials } from "./authority.js";
-import { BodyScanner, type Framing, type Head, judgeHead, type Pass, type Place, withValues } from "./injection.js";
+import { BodyScanner, type Framing, type Head, headersOf, judgeHead, namedByConnection, type Pass, type Place, withValues } from "./injection.js";
 
 /**
  * The connections of a host that has a secret (SPEC.md "Injection"): the proxy
@@ -107,13 +107,11 @@ function framingHeaders(framed: Framing): string[] {
 
 /** The end-to-end headers of a host's answer, as they came. */
 function answerHeaders(rawHeaders: readonly string[]): string[] {
-  const pairs: [string, string][] = [];
-  for (let i = 0; i + 1 < rawHeaders.length; i += 2) pairs.push([rawHeaders[i]!, rawHeaders[i + 1]!]);
-  const named = pairs.filter(([name]) => name.toLowerCase() === "connection").flatMap(([, value]) => value.split(",").map((n) => n.trim().toLowerCase()));
-  const dropped = new Set([...HOP_BY_HOP, ...named, "content-length"]);
-  const length = pairs.filter(([name]) => name.toLowerCase() === "content-length");
+  const headers = headersOf(rawHeaders);
+  const dropped = new Set([...HOP_BY_HOP, ...namedByConnection(headers), "content-length"]);
+  const length = headers.filter(({ key }) => key === "content-length");
   // The length goes last: Node encodes a Content-Disposition that follows it a second time.
-  return [...pairs.filter(([name]) => !dropped.has(name.toLowerCase())), ...length].flat();
+  return [...headers.filter(({ key }) => !dropped.has(key)), ...length].flatMap(({ name, raw }) => [name, raw]);
 }
 
 /** An error's code, for the line a client gets. It holds no address and nothing of the request. */
@@ -130,7 +128,7 @@ interface Connection {
   readonly port: number;
   /** The request in progress, if there is one. */
   current: Exchange | undefined;
-  /** Set once the instance answered by itself or cut the connection: nothing that still arrives counts. */
+  /** Set once the instance answered by itself or cut the connection, or the client left: nothing that still arrives counts. */
   over: boolean;
   cancelWait: () => void;
 }
@@ -154,6 +152,11 @@ interface Exchange {
   /** Set once the request is over, whichever way it ended. Nothing that still arrives for it counts. */
   settled: boolean;
 }
+
+/** An exchange that the client can be answered on: every one but a CONNECT. */
+type Answerable = Exchange & { readonly response: ServerResponse };
+/** An exchange whose connection to the host is open and verified. */
+type Dialed = Answerable & { readonly target: TLSSocket };
 
 // The ways a request and a connection end.
 
@@ -271,7 +274,7 @@ async function fetchValues(exchange: Exchange, pass: Pass): Promise<readonly str
 }
 
 /** Opens the connection to the host, and gives it only once its certificate is verified. */
-async function dial(exchange: Exchange, addresses: readonly Address[]): Promise<TLSSocket> {
+async function dial(exchange: Answerable, addresses: readonly Address[]): Promise<Dialed> {
   const { instance, host, port } = exchange.connection;
   const { failure, report, hostAuthorities } = instance;
   const target = await instance.step(exchange.secure, instance.limits.dialMs, `Klyro's egress proxy could not connect to ${host} in time.`, (signal) =>
@@ -310,32 +313,32 @@ async function dial(exchange: Exchange, addresses: readonly Address[]): Promise<
       });
     }),
   );
-  exchange.target = target;
+  const dialed = Object.assign(exchange, { target });
   if (exchange.settled || target.destroyed) {
     target.destroy();
     // It broke as it opened, when neither the dial nor the request listened.
     if (!exchange.settled && target.errored !== null) report(target.errored);
     throw failure(`Klyro's egress proxy lost its connection to ${host}.`, 502);
   }
-  return target;
+  return dialed;
 }
 
 /** Sends the request to the host, whose answer goes back as it comes. */
-function forward(exchange: Exchange, response: ServerResponse, target: TLSSocket, pass: Pass, headers: readonly string[], expectsContinue: boolean): void {
-  const out = sendHead(exchange, response, target, pass, headers);
+function forward(exchange: Dialed, pass: Pass, headers: readonly string[], expectsContinue: boolean): void {
+  const out = sendHead(exchange, pass, headers);
   exchange.used = pass.swaps;
   if (pass.framed.kind === "none") {
     out.end();
     exchange.request.resume();
     return;
   }
-  if (expectsContinue) response.writeContinue();
-  sendBody(exchange, target, out);
+  if (expectsContinue) exchange.response.writeContinue();
+  sendBody(exchange, out);
 }
 
 /** Sends the head of a request to the host, and passes the host's answer on as it comes. */
-function sendHead(exchange: Exchange, response: ServerResponse, target: TLSSocket, pass: Pass, headers: readonly string[]): ClientRequest {
-  const { connection, secure, request } = exchange;
+function sendHead(exchange: Dialed, pass: Pass, headers: readonly string[]): ClientRequest {
+  const { connection, secure, request, response, target } = exchange;
   const { instance, host } = connection;
   const out = new HostRequest({
     createConnection: () => target,
@@ -376,8 +379,8 @@ function sendHead(exchange: Exchange, response: ServerResponse, target: TLSSocke
 }
 
 /** Sends the body on as it comes. A placeholder in it ends the request before the whole of it went out. */
-function sendBody(exchange: Exchange, target: TLSSocket, out: ClientRequest): void {
-  const { connection, secure, request } = exchange;
+function sendBody(exchange: Dialed, out: ClientRequest): void {
+  const { connection, secure, request, target } = exchange;
   const scanner = new BodyScanner(connection.instance.secrets.names);
   /** False when the host takes no more for now. */
   const send = ({ bytes, found }: ReturnType<BodyScanner["push"]>): boolean => {
@@ -399,16 +402,16 @@ function sendBody(exchange: Exchange, target: TLSSocket, out: ClientRequest): vo
   });
 }
 
+const isAnswerable = (exchange: Exchange): exchange is Answerable => exchange.response !== undefined;
+
 /** Takes one request through the rules and to the host. */
 async function serve(exchange: Exchange, expectsContinue: boolean): Promise<void> {
   const pass = await judge(exchange);
   if (pass === undefined) return;
-  const { response } = exchange;
-  if (response === undefined) throw new Error("the rules passed a CONNECT");
+  if (!isAnswerable(exchange)) throw new Error("the rules passed a CONNECT");
   const addresses = await resolve(exchange);
   const headers = await fetchValues(exchange, pass);
-  const target = await dial(exchange, addresses);
-  forward(exchange, response, target, pass, headers, expectsContinue);
+  forward(await dial(exchange, addresses), pass, headers, expectsContinue);
 }
 
 /** Starts on a request, unless the connection is over or still has one. */
