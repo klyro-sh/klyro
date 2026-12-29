@@ -4,7 +4,7 @@ import { CommandText } from "../../command-text";
 import { Badge, Button, Dialog, FactList, TextField } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
 import { safeText } from "../../../../src/text";
-import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, signedFields, signedHosts, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
+import { type Asked, askChallenge, type Challenge, changeCommand, changeEnvironment, changeText, isRefusal, messageOf, type SignedField, signedFields, signEnvironment, signTitle, sinceOpened, unclear } from "./words";
 
 interface DialogEnds {
   readonly readAgain: () => Promise<EnvironmentsView>;
@@ -40,6 +40,26 @@ function Refused({ text }: { text: string | undefined }) {
     <p className="status error" role="alert">
       <CommandText text={text} />
     </p>
+  );
+}
+
+function FieldValue({ field }: { field: SignedField }) {
+  if ("hosts" in field) {
+    return (
+      <ul className="environments-hosts">
+        {field.hosts.map(({ host, change }) => (
+          <li key={`${change ?? ""} ${host}`}>
+            {change === "removed" ? <del>{host}</del> : host} {change !== undefined && <Badge tone={change === "added" ? "warn" : "neutral"}>{change}</Badge>}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (field.was === undefined) return field.now;
+  return (
+    <>
+      {field.now} <span className="muted environments-was">was: {field.was}</span>
+    </>
   );
 }
 
@@ -99,32 +119,7 @@ export function SignDialog({ asked, first, readAgain, onClose, onDone, onLate }:
   };
 
   const since = sinceOpened(asked, challenge);
-  const hosts = signedHosts(challenge);
-  const facts = signedFields(challenge).map(({ label, now, was }) => ({
-    label,
-    value:
-      was === undefined ? (
-        now
-      ) : (
-        <>
-          {now} <span className="muted environments-was">was: {was}</span>
-        </>
-      ),
-  }));
-  if (hosts !== undefined) {
-    facts.splice(2, 0, {
-      label: "Hosts",
-      value: (
-        <ul className="environments-hosts">
-          {hosts.map(({ host, change }) => (
-            <li key={`${change ?? ""} ${host}`}>
-              {change === "removed" ? <del>{host}</del> : host} {change !== undefined && <Badge tone={change === "added" ? "warn" : "neutral"}>{change}</Badge>}
-            </li>
-          ))}
-        </ul>
-      ),
-    });
-  }
+  const facts = signedFields(challenge).map((field) => ({ label: field.label, value: <FieldValue field={field} /> }));
   return (
     <Dialog
       open

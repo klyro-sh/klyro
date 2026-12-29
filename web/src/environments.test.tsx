@@ -182,6 +182,7 @@ describe("a signed change", () => {
     const { at: _at, ...sent } = content as { at: string };
     expect(posts()).toEqual([[CHALLENGE, { change: { ...sent, hosts: ["API.Mail.Example"] }, version: "v1" }]]);
     expect(title()).toBe("Add mail to prod");
+    expect(Object.keys(facts())).toEqual(["Environment", "Secret", "Hosts", "Any subdomain", "Header", "Prefix", "Variable", "Time"]);
     expect(facts()).toEqual({ Environment: "prod", Secret: "mail", Hosts: "api.mail.example ", "Any subdomain": "no", Header: "Authorization", Prefix: "Bearer", Variable: "MAIL_API_KEY", Time: NEW });
     expect(passkey.get).not.toHaveBeenCalled();
     routes[`POST ${SIGN}`] = { ...VIEW, version: "v2", environments: [{ name: "fresh", secrets: [] }] };
@@ -517,6 +518,21 @@ describe("a change that needs no signature", () => {
 });
 
 describe("text and focus", () => {
+  /** Presses a button that asks for a challenge, and drops the focus before the answer, as a browser does when a focused button turns off. happy-dom keeps it. */
+  async function loseFocusWhileAsked(target: HTMLElement, content: SignedContent): Promise<void> {
+    let give: (answer: unknown) => void = () => {};
+    routes[`POST ${CHALLENGE}`] = () => new Promise((resolve) => (give = resolve));
+    target.focus();
+    await press(target);
+    // happy-dom does not blur a disabled button, so the focus goes to another one, which is then removed.
+    const other = document.body.appendChild(document.createElement("button"));
+    act(() => other.focus());
+    act(() => other.remove());
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => give({ options: {}, content }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  }
+
   it("shows HTML and hidden characters as text, and posts them as they came", async () => {
     const hosts = [`a${RLO}.example`, `b${ZWSP}.example`, XSS];
     await show({ ...VIEW, environments: [{ name: "prod", secrets: [{ ...maps, hosts, why: XSS }] }] });
@@ -542,12 +558,18 @@ describe("text and focus", () => {
     await press(button("Remove: openai in prod"));
     await press(dialog().getByRole("button", { name: "Cancel" }));
     await fillSecret();
-    answerWith(secretContent());
-    button("Next").focus();
-    await next();
-    // A browser drops the focus of a button that turns off, which happy-dom does not.
+    await loseFocusWhileAsked(button("Next"), secretContent());
     await press(dialog().getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(document.activeElement).toBe(button("Next")));
+  });
+
+  it("moves the focus back to the row's button when its dialog is cancelled while a form is open", async () => {
+    await show();
+    await fillSecret();
+    const again = button("Sign again: maps in prod");
+    await loseFocusWhileAsked(again, secretContent({ ...maps }));
+    await press(dialog().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(again));
   });
 
   it("moves the focus into the form and the dialog, and back to the button that opened it", async () => {

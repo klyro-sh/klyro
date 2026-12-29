@@ -86,14 +86,15 @@ export function signTitle({ content, before }: Challenge): string {
 
 export const environmentText = (environment: string | null): string => (environment === null ? "none on purpose" : safeText(environment));
 
-/** One field of what is signed; `was` is there only when it changes. */
-export interface SignedField {
-  readonly label: string;
-  readonly now: string;
-  readonly was?: string;
+/** A host of what is signed, or one that goes away. `added` marks one that what stands now does not have. */
+export interface SignedHost {
+  readonly host: string;
+  readonly change?: "added" | "removed";
 }
+/** One field of what is signed; `was` is there only when it changes. */
+export type SignedField = { readonly label: string; readonly now: string; readonly was?: string } | { readonly label: string; readonly hosts: readonly SignedHost[] };
 
-/** Every field of what is signed but an entry's hosts, in words. */
+/** Every field of what is signed, in words and in the order the dialog shows them. */
 export function signedFields({ content, before }: Challenge): SignedField[] {
   const field = (label: string, now: string, was?: string): SignedField => ({ label, now, ...(was !== undefined && was !== now ? { was } : {}) });
   const time = field("Time", safeText(content.at), before !== undefined && isEntry(before) ? safeText(before.at) : undefined);
@@ -103,6 +104,7 @@ export function signedFields({ content, before }: Challenge): SignedField[] {
     return [
       field("Environment", safeText(content.environment)),
       field("Secret", safeText(content.secret)),
+      { label: "Hosts", hosts: signedHosts(content.hosts, old?.hosts) },
       pick("Any subdomain", ({ wildcard }) => (wildcard ? "allowed, for the hosts that start with *." : "no")),
       pick("Header", ({ header }) => safeText(header)),
       pick("Prefix", ({ prefix }) => (prefix === "" ? "none" : safeText(prefix))),
@@ -115,13 +117,10 @@ export function signedFields({ content, before }: Challenge): SignedField[] {
   return [target, field("Environment", safeText(content.environment), before !== undefined && !isEntry(before) ? environmentText(before.environment) : undefined), time];
 }
 
-/** The hosts of what is signed, and those that go away. `added` marks one that what stands now does not have. */
-export function signedHosts({ content, before }: Challenge): { readonly host: string; readonly change?: "added" | "removed" }[] | undefined {
-  if (content.kind !== "secret") return undefined;
-  const old = before !== undefined && isEntry(before) ? before.hosts : undefined;
+function signedHosts(hosts: readonly string[], old: readonly string[] | undefined): SignedHost[] {
   return [
-    ...content.hosts.map((host) => ({ host: safeText(host), ...(old !== undefined && !old.includes(host) ? { change: "added" as const } : {}) })),
-    ...(old ?? []).filter((host) => !content.hosts.includes(host)).map((host) => ({ host: safeText(host), change: "removed" as const })),
+    ...hosts.map((host) => ({ host: safeText(host), ...(old !== undefined && !old.includes(host) ? { change: "added" as const } : {}) })),
+    ...(old ?? []).filter((host) => !hosts.includes(host)).map((host) => ({ host: safeText(host), change: "removed" as const })),
   ];
 }
 
