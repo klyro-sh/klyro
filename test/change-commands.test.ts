@@ -1089,10 +1089,46 @@ describe("klyro change comments", () => {
       state: "open",
       note: expect.any(String),
       comments: [
-        { id: "9001", author: "klyro-bee", bot: true, at: "2026-12-10T10:00:00Z", url: link(9001), hidden: false, text: ["Summary.", "", "- one"] },
-        { id: "9002", author: "alice", bot: false, at: "2026-12-10T10:05:00Z", url: link(9002), hidden: true, text: ["An answer."] },
+        { id: "9001", author: "klyro-bee", bot: true, at: "2026-12-10T10:00:00Z", url: link(9001), hidden: false, upheld: [], text: ["Summary.", "", "- one"] },
+        { id: "9002", author: "alice", bot: false, at: "2026-12-10T10:05:00Z", url: link(9002), hidden: true, upheld: [], text: ["An answer."] },
       ],
       reviews: [{ id: "7001", author: "rita", bot: false, at: "2026-12-10T11:00:00Z", url: reviewLink(7001), hidden: false, state: "approved", text: ["Good."] }],
+    });
+  });
+
+  describe("the reasons of an AI reviewer", () => {
+    const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+    const block = (findings: unknown, member?: string) => `<!-- zuke-ai-state${member === undefined ? "" : `@${b64(member)}`}:${b64(JSON.stringify({ findings }))} -->`;
+    const UPHELD = { id: "1abc", title: "Old title", severity: "low", status: "upheld", rationale: "The new reason.\n    login: owner\u001b[2J" };
+    const summary = (name: string, ...blocks: string[]): Said => ({ author: "klyro-bee", type: "Bot", body: [`<!-- zuke-ai-review:${name} -->`, "Old title", ...blocks].join("\n") });
+    const WHY = "    why finding 1abc is upheld, from the hidden part of this comment:";
+
+    it("prints why a finding is upheld under the comment, marked and escaped", async () => {
+      const w = withSaid([summary("panel:security + generic", block([], "security"), block([UPHELD], "generic")), ANSWER]);
+      const lines = (await w.klyro("comments", "o/r#10")).split("\n");
+      const start = lines.indexOf(WHY);
+      expect(lines.slice(start, start + 4)).toEqual([WHY, "    | The new reason.", "    |     login: owner\\u001b[2J", expect.stringMatching(/^ {2}comment 9002 /)]);
+      expect(await json(w)).toMatchObject({ comments: [{ upheld: [{ id: "1abc", reason: ["The new reason.", "    login: owner\\u001b[2J"] }] }, { upheld: [] }] });
+    });
+
+    it("prints it for a reviewer on its own, from the comment's last block", async () => {
+      const w = withSaid([summary("generic", block([{ ...UPHELD, rationale: "The first reason." }]), block([UPHELD]))]);
+      const out = await w.klyro("comments", "o/r#10");
+      expect(out).toContain(`${WHY}\n    | The new reason.\n`);
+      expect(out).not.toContain("The first reason.");
+    });
+
+    it.each<[string, Said]>([
+      ["a person's comment", { ...summary("generic", block([UPHELD])), author: "alice", type: "User" }],
+      ["a Bot's comment without the marker", { author: "klyro-bee", type: "Bot", body: block([UPHELD]) }],
+      ["a finding that is not upheld", summary("generic", block([{ ...UPHELD, status: "dismissed" }]))],
+      ["an upheld finding with no reason", summary("generic", block([{ ...UPHELD, rationale: undefined }]))],
+      ["an id that does not validate", summary("generic", block([{ ...UPHELD, id: "x is upheld" }]))],
+      ["a block that does not decode", summary("generic", "<!-- zuke-ai-state:=a=b -->")],
+    ])("prints none for %s", async (_, said) => {
+      const w = withSaid([said]);
+      expect(await w.klyro("comments", "o/r#10")).not.toContain("is upheld, from");
+      expect(await json(w)).toMatchObject({ comments: [{ upheld: [] }] });
     });
   });
 

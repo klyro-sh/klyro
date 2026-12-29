@@ -6,7 +6,8 @@ import type { FindingComment, FindingThreadsRead } from "../codehost/codehost.js
  * report.js of that package). This is an internal format of a dev
  * dependency, so everything here fails closed: what does not validate is
  * left out, and test/held-findings.test.ts pins the format with fixtures.
- * The held-finding flow (held-findings.ts) reads it through `reviewerStates`.
+ * The held-finding flow (held-findings.ts) reads it through `reviewerStates`,
+ * and `klyro change comments` prints its reasons through `upheldReasons`.
  */
 
 export const SEVERITIES = ["none", "low", "medium", "high", "critical"] as const;
@@ -141,14 +142,19 @@ function editedOnlyByAuthor(comment: FindingComment): boolean {
   return comment.editedBy !== undefined && comment.editedByBot === true && sameLogin(comment.editedBy, comment.author);
 }
 
-/** Each Bot comment that opens with a reviewer's marker, once per reviewer it names: itself, or each member of a panel. */
+/** The reviewers a Bot comment's marker names: itself, or each member of a panel. None for any other comment. */
+function reviewersNamed(comment: Pick<FindingComment, "bot" | "body">): { readonly names: readonly string[]; readonly panel: boolean } {
+  const name = comment.bot ? REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1] : undefined;
+  if (name === undefined) return { names: [], panel: false };
+  const panel = name.startsWith(PANEL_PREFIX);
+  return { names: panel ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : [name], panel };
+}
+
+/** Each Bot comment that opens with a reviewer's marker, once per reviewer it names. */
 function reviewerComments(read: FindingThreadsRead): Array<NewestComment & { readonly reviewer: string }> {
   return read.comments.flatMap((comment) => {
-    const name = comment.bot ? REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1] : undefined;
-    if (name === undefined) return [];
-    const panel = name.startsWith(PANEL_PREFIX);
-    const at = comment.editedAt ?? comment.at;
-    return (panel ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : [name]).map((reviewer) => ({ reviewer, comment, at, panel }));
+    const { names, panel } = reviewersNamed(comment);
+    return names.map((reviewer) => ({ reviewer, comment, at: comment.editedAt ?? comment.at, panel }));
   });
 }
 
@@ -166,14 +172,40 @@ function newestComments(read: FindingThreadsRead): Map<string, NewestComment> {
   return newestByReviewer;
 }
 
+/** The findings of the last state block of a comment that counts for the reviewer; undefined when none does, or it does not decode. */
+function storedIn(body: string, reviewer: string, panel: boolean): { findings: StateFinding[]; listed: number } | undefined {
+  const block = [...body.matchAll(STATE_BLOCK)].filter((m) => (m[1] === undefined ? !panel : tagName(m[1]) === reviewer)).at(-1);
+  return block === undefined ? undefined : stateFindings(block[2] ?? "");
+}
+
+/** Why a reviewer keeps a finding that was contested. */
+export interface UpheldReason {
+  readonly id: string;
+  /** Model text, data only. */
+  readonly reason: string;
+}
+
+/**
+ * The reasons one PR comment of an AI reviewer stores for the findings it
+ * upheld. `@zuke/ai` answers in a finding's thread only the first time it
+ * upholds it; when a later run upholds it for another reason, that reason
+ * stands only in the hidden block. This is for reading, never for a ruling:
+ * it does not ask who edited the comment. Pure.
+ */
+export function upheldReasons(comment: Pick<FindingComment, "bot" | "body">): UpheldReason[] {
+  const { names, panel } = reviewersNamed(comment);
+  return names
+    .flatMap((reviewer) => storedIn(comment.body, reviewer, panel)?.findings ?? [])
+    .flatMap(({ id, status, rationale }) => (status === "upheld" && rationale !== undefined ? [{ id, reason: rationale }] : []));
+}
+
 /** One reviewer's state from its newest comment, with how many findings its block lists; undefined when the comment gives no state. */
 function stateIn(reviewer: string, { comment, at, panel }: NewestComment): { state: ReviewerState; listed: number } | undefined {
   // A panel's marker may name an empty member, which is no reviewer.
   if (reviewer === "") return undefined;
   // A newest comment someone else edited gives no state: falling back to an older one could revive a stale ruling.
   if (!editedOnlyByAuthor(comment)) return undefined;
-  const block = [...comment.body.matchAll(STATE_BLOCK)].filter((m) => (m[1] === undefined ? !panel : tagName(m[1]) === reviewer)).at(-1);
-  const stored = block === undefined ? undefined : stateFindings(block[2] ?? "");
+  const stored = storedIn(comment.body, reviewer, panel);
   if (stored === undefined) return undefined;
   const mention = commandsMention(rawLines(comment.body));
   return { state: { reviewer, by: comment.author, at, ...(mention !== undefined ? { mention } : {}), findings: stored.findings }, listed: stored.listed };
