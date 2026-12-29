@@ -79,8 +79,20 @@ describe("reflow", () => {
     );
   });
 
-  it("does not break before a lower-case word", () => {
-    stays("It ends. klyro starts in lower case.");
+  it("breaks before a sentence that starts with a lower-case word", () => {
+    expect(reflow("It ends. klyro starts in lower case.")).toBe(lines("It ends.", "klyro starts in lower case."));
+    expect(reflow("- **Stored secrets.** gitleaks knows them (and more.) git reads the rest.")).toBe(
+      lines("- **Stored secrets.**", "  gitleaks knows them (and more.)", "  git reads the rest."),
+    );
+  });
+
+  it("does not break before a lower-case word after a closing quotation mark", () => {
+    stays('It shows "Run it here." and a link.');
+    stays("It asks 'Which one?' or “Trust it?” and waits.");
+  });
+
+  it("does not break before a lower-case word after an abbreviation", () => {
+    stays("Use one, e.g. codex, i.e. the CLI, etc. and A vs. b.");
   });
 
   it("does not break inside inline code", () => {

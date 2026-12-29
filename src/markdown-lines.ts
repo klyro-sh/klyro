@@ -307,8 +307,12 @@ function protectedAt(text: string): boolean[] {
   return inside;
 }
 
-/** A sentence's end with the closing marks after it, one space, and what may start the next one. */
-const SENTENCE_END = /[.!?](?:["'”’)\]}*_~])* (?=[\p{Lu}\d`"'“‘([{*_])/gu;
+/**
+ * A sentence's end with the closing marks after it, one space, and what may start
+ * the next one. Before a lower-case letter a sentence ends only when no quotation
+ * mark is among the closing marks: in `it shows "Run it here." and a link` it goes on.
+ */
+const SENTENCE_END = /[.!?](?:(?:["'”’)\]}*_~])* (?=[\p{Lu}\d`"'“‘([{*_])|[)\]}*_~]* (?=\p{Ll}))/gu;
 /** An abbreviation whose full stop does not end a sentence. */
 const ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:e\.g|i\.e|etc|vs)\.$/iu;
 
