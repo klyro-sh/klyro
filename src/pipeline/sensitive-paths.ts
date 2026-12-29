@@ -281,6 +281,10 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/release-reminder.ts",
   "src/commands/push.ts",
   "src/push/credentials.ts",
+  "src/push/apple.ts",
+  "src/push/google.ts",
+  "src/push/send.ts",
+  "src/push/transport.ts",
   // Names what may merge: a pull request that adds its own new file there must ask.
   "test/always-ask.test.ts",
 ];
