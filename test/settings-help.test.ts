@@ -371,7 +371,7 @@ describe("settings help catalogue", () => {
       expect(text).toContain("no real Codex has run a worker");
       expect(text).toContain("preview");
     }
-    expect(worker?.confirm?.text).toContain("goes to your Codex provider");
+    for (const text of [worker?.confirm?.text, fallback?.confirm?.text]) expect(text).toContain("goes to your Codex provider, or to the server of the runtime's localModel.");
     for (const text of [fallback?.what, fallback?.confirm?.text]) expect(text).toContain("runs only the worker's sessions");
     const sandbox = SETTINGS_HELP["sessions.sandbox.whenUnavailable"];
     expect(sandbox?.what).toContain("A worker on Codex CLI never starts without its sandbox");
