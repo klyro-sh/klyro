@@ -173,6 +173,7 @@ flowchart LR
   A key is removed with its client, or with `klyro remote keys remove`; the only thing it signs is a decision answer, which `src/decisions/passkey.ts` checks with the forms and challenges in `src/decisions/device-answers.ts`, and the five decision routes of the Tailscale page take one with the app's access token and the scope `answer`, which the owner grants with a passkey on the approval page (SPEC.md "Native app keys").
   Its test vectors, `test/fixtures/device-key/vectors.json`, are shared with the app's repo.
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
+  - `decision-text.ts`: the one place that reads the formatting of a decision's text (paragraphs, lists, commands, inline code and links to GitHub); it imports nothing from node, so the web app uses it too.
   - `device-answers.ts`: the answers the mobile app's key signs.
 - `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
 - `src/doctor.ts`: The health checks.
@@ -484,6 +485,7 @@ flowchart LR
   - `src/action-specs.tsx`: what the dialog asks per action.
   - `src/components/`: Klyro's own components (buttons, fields, badges, cards, tables, states, dialog, menu, tabs, toasts).
     - `select.tsx`: the dropdown, with a list of its own.
+  - `src/copy-button.tsx`: the Copy button with its line for a refused copy, and the group in which only the one pressed last says "Copied".
   - `src/counts.tsx`: the navigation's counts.
   - `src/fonts.css`: declares the font.
   - `src/fonts/`: the Archivo font and its licence.
@@ -501,6 +503,7 @@ flowchart LR
   - `src/views/Now.tsx`: the Board's view.
   - `src/views/SignIn.tsx`: the sign-in screen.
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
+  - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
     - `stages.ts`: decides the Board's stages.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
