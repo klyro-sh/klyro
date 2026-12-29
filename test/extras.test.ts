@@ -31,7 +31,6 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
-
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
