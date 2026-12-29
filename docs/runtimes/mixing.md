@@ -70,9 +70,11 @@ Run `klyro doctor`. The rows `runtime claude-code`, `runtime cx` and `sandbox` m
 
 ### 2. The worker
 
+Change the worker's runtime only while no worker runs. From that change on Klyro treats every worker as one on the new runtime, also one that still runs on the old: it reads that worker's screen with the wrong reader and does not restore it. So pause the tracks with `klyro track set <owner/repo#number> paused true`, and wait until `klyro session list` shows no worker.
+
 Follow [Let a worker run on your own model](codex.md#let-a-worker-run-on-your-own-model): it adds `desk`, puts the worker on it and turns on the preview switch, which only you can do. What the switch means is in step 5 of [Let a worker run on it](codex.md#let-a-worker-run-on-it). A worker on `desk` needs no OpenAI sign-in; one on `cx` would need [a second one](codex.md#let-a-worker-run-on-it).
 
-Run `klyro doctor` again. Now the rows `runtime desk` and `sandbox` must be ok.
+Run `klyro doctor` again. Now the rows `runtime desk` and `sandbox` must be ok. Then let the tracks go on with `klyro track set <owner/repo#number> paused false`.
 
 ## What can be mixed
 
@@ -97,18 +99,13 @@ Run `klyro doctor` again. Now the rows `runtime desk` and `sandbox` must be ok.
 
 ## Go back
 
-First put new workers back on Claude Code, and turn the preview switch off:
+First pause the tracks, so that no new worker starts, and wait until `klyro session list` shows no worker on `desk`. From the first command below on, Klyro treats every worker as one on Claude Code: it reads the screen of a worker that still runs on `desk` with the wrong reader and does not restore it.
+
+Then put the worker back on Claude Code, turn the preview switch off, unbind the helpers and remove the two runtimes, in this order:
 
 ```sh
 klyro config set sessions.worker.runtime null
 klyro config set sessions.worker.allowPreviewRuntime false
-```
-
-Then wait until `klyro session list` shows no running worker on `desk`. A worker that already runs there keeps running there and needs its runtime until it ends. If it stops before that, Klyro does not restore it: the preview switch is off, and without `desk` in the config there is nothing to restore it on.
-
-Then unbind the helpers and remove the two runtimes:
-
-```sh
 klyro config set sessions.agentRuntimes.klyro-brief-reviewer null
 klyro config set sessions.agentRuntimes.klyro-code-reviewer null
 klyro config set sessions.agentRuntimes.klyro-security-reviewer null
@@ -116,4 +113,4 @@ klyro config set runtimes.desk null
 klyro config set runtimes.cx null
 ```
 
-Klyro refuses to remove a runtime that something still names, so the runtimes come last. The manager's model may stay. If you cleared a model of the worker for `desk`, set it again. Run `klyro doctor` at the end.
+Klyro refuses to remove a runtime that something still names, so the runtimes come last. The manager's model may stay. Run `klyro doctor`, and then let the tracks go on.

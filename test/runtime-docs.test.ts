@@ -214,7 +214,7 @@ function stepsProblems(text: string): string[] {
   return problems;
 }
 
-/** What the commands of "Go back" and the wait between them do wrong; throws when one of them is refused. */
+/** What the commands of "Go back" and the wait before them do wrong; throws when one of them is refused. */
 function goBackProblems(text: string): string[] {
   const section = part(text, GO_BACK_HEADING);
   const commands = configCommands(section);
@@ -226,8 +226,8 @@ function goBackProblems(text: string): string[] {
   if (config.sessions.worker.allowPreviewRuntime) problems.push("the preview switch is on");
   if (Object.values(config.sessions.agentRuntimes).some((id) => id !== null)) problems.push("a helper is still bound");
   if (["cx", "desk"].some((id) => Object.hasOwn(config.runtimes, id))) problems.push("a runtime is left");
-  const between = /allowPreviewRuntime false\n([\s\S]*?)klyro config set sessions\.agentRuntimes\./.exec(section)?.[1] ?? "";
-  if (!/\bwait until `klyro session list`[^.]*`desk`/i.test(between)) problems.push("no wait for the workers on desk");
+  const before = section.slice(0, section.indexOf("klyro config set"));
+  if (!/\bpause the tracks\b[^.]*\bwait until `klyro session list`[^.]*`desk`/i.test(before)) problems.push("no wait for the workers on desk");
   return problems;
 }
 
@@ -460,8 +460,8 @@ describe("the commands in docs/runtimes/mixing.md", () => {
     expect(() => goBackProblems(change(change(mixingPage, remove, ""), unbind, `${remove}${unbind}`))).toThrow(/runtimes\.cx: still in use/);
   });
 
-  it("fail without the wait, and with it after the helpers are unbound", () => {
-    const wait = "Then wait until `klyro session list` shows no running worker on `desk`.";
+  it("fail without the wait before the first of them, and with it after that one", () => {
+    const wait = "First pause the tracks, so that no new worker starts, and wait until `klyro session list` shows no worker on `desk`.";
     expect(goBackProblems(change(mixingPage, wait, ""))).toEqual(["no wait for the workers on desk"]);
     expect(goBackProblems(`${change(mixingPage, wait, "")}\n${wait}\n`)).toEqual(["no wait for the workers on desk"]);
   });
