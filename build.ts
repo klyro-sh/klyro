@@ -436,6 +436,19 @@ export async function writeCbom(path: string): Promise<void> {
   await FileTasks.writeText(path, `${JSON.stringify(bom, null, 2)}\n`);
 }
 
+/** The `reflow` target's body: rewrites each file of SENTENCE_PER_LINE under `root` that is not in its form, and prints its name. */
+export async function reflowDocuments(root: string): Promise<void> {
+  const { SENTENCE_PER_LINE, reflow } = (await import("./src/markdown-lines" + ".ts")) as typeof import("./src/markdown-lines.js");
+  for (const file of SENTENCE_PER_LINE) {
+    const path = join(root, file);
+    const text = await readFile(path, "utf8");
+    const lines = reflow(text);
+    if (lines === text) continue;
+    await writeFile(path, lines);
+    console.log(`Rewrote ${file}`);
+  }
+}
+
 /** What other targets write under dist/, which is no part of an install. */
 const NOT_IN_MANIFEST = new Set(["release", "webshots", "cbom.cdx.json"]);
 
@@ -1512,6 +1525,15 @@ class KlyroBuild extends Build {
   cbom = target()
     .description("Write dist/cbom.cdx.json, the cryptographic bill of materials, from src/crypto/inventory.ts")
     .executes(() => writeCbom("dist/cbom.cdx.json"));
+
+  /**
+   * One sentence per line in the documents of src/markdown-lines.ts, which
+   * loads with Node's type stripping, as the cbom target's files do. No other
+   * target depends on this one: test/markdown-lines.test.ts only checks them.
+   */
+  reflow = target()
+    .description("Rewrite the documents of SENTENCE_PER_LINE (src/markdown-lines.ts) with one sentence per line, and print which changed")
+    .executes(() => reflowDocuments("."));
 
   /** Checks the pushed tag a release is built from. It loads the compiled module: Node cannot load src/release.ts, whose imports end in .js. */
   releaseCheck = target()

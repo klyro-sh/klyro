@@ -220,7 +220,7 @@ describe("several changes", () => {
     await open("/settings?section=general", { narrow: true });
     type(ZONE, "Europe/Sofia");
     await click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull(), { timeout: 3_000 });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull());
     expect(barLine()).toContain("to Europe/Sofia");
   });
 
