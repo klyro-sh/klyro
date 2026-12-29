@@ -55,7 +55,10 @@ export class RuntimeSignIns {
 
   constructor(private readonly deps: RuntimeSignInsDeps) {}
 
-  /** Ends what an earlier server left. Called once the port is bound, so a server that cannot have it ends nobody's sign-in. */
+  /**
+   * Ends what an earlier server left. Called once the port is bound, so a second server on the same port ends nobody's
+   * sign-in. One on another port does end those of the first: every server of this user shares the one tmux server.
+   */
   begin(): void {
     this.clearing ??= this.deps.tmux.clear().then(this.setReady);
   }
