@@ -333,7 +333,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     remote: "local-always",
   },
   // The environments (src/environments/service.ts): who may use a secret is decided on the Mac alone.
-  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
+  { id: "getEnvironments", method: "GET", path: "/environments", summary: "The environments with their secrets' entries, broker commands and bindings, each with whether it counts, the file's version, the Mac's passkey, and the names the secret store has; never a value", response: environmentsSchema, remote: "local-always" },
   {
     id: "postEnvironmentChallenge",
     method: "POST",
@@ -348,7 +348,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     id: "postEnvironmentSign",
     method: "POST",
     path: "/environments/sign",
-    summary: "Make one change signed with the Mac's passkey: a secret's entry, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
+    summary: "Make one change signed with the Mac's passkey: a secret's entry, a broker command, a binding, or the removal of a track's binding while a repo has an environment; 403 once the environments changed since the challenge",
     body: environmentSignBody,
     bodyRefusal: NO_ENVIRONMENT_CHANGE,
     response: environmentsSchema,
@@ -358,7 +358,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     id: "postEnvironmentChange",
     method: "POST",
     path: "/environments/change",
-    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret from one, give a track none on purpose, or remove a binding",
+    summary: "Make one change that needs no signature, as `klyro env` does: create or remove an environment, remove a secret or a broker command from one, give a track none on purpose, or remove a binding",
     body: environmentChangeBody,
     bodyRefusal: NO_ENVIRONMENT_CHANGE,
     response: environmentsSchema,
