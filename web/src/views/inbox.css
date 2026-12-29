@@ -56,7 +56,7 @@
 .inbox-text ul, .inbox-text ol { padding-left: var(--space-8); }
 .inbox-text li + li, .inbox-text li > * + * { margin-top: var(--space-3); }
 .inbox-options .inbox-text { margin: var(--space-2) 0 0; }
-.inbox-decision > .inbox-blind { margin: 0 0 var(--space-6); }
+.inbox-decision > .inbox-reason { margin: var(--space-6) 0; }
 .inbox-code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-question .inbox-code { font-size: inherit; }
 .inbox-command { padding: var(--space-4) var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-size: var(--text-sm); line-height: var(--leading-body); }

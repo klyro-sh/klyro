@@ -161,7 +161,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
               </Button>
             )}
             {d.acted !== undefined && <p>Acted on {new Date(d.acted.at).toLocaleString()}</p>}
-            {d.withdrawn !== undefined && <DecisionText name="withdrawn" before="Withdrawn:" text={d.withdrawn.reason} />}
+            {d.withdrawn !== undefined && <DecisionText name="withdrawn" className="inbox-reason" before="Withdrawn:" text={d.withdrawn.reason} />}
           </>
         )}
         <p className={status?.error ? "status error" : "status"} role="status" aria-live="polite">
@@ -328,7 +328,7 @@ function Checked({ view }: { view: DecisionViewJson }) {
       {blind?.state === "done" && (
         <DecisionText
           name="blind"
-          className="inbox-blind"
+          className="inbox-reason"
           before={`The second, blind pick ${blind.picked === p.recommended ? "agrees with" : "differs from"} the recommendation: ${labelOf(view, blind.picked)}.`}
           text={blind.reason}
         />
