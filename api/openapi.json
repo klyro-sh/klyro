@@ -2015,6 +2015,88 @@
         }
       }
     },
+    "/push/phone": {
+      "post": {
+        "operationId": "postPushPhone",
+        "summary": "Register the address at which the calling app's phone takes push notifications, in place of the one it registered before",
+        "description": "Served only over Tailscale, to the mobile app's access token alone: a signed-in browser gets 403, and so does every request while sign-in is off.",
+        "x-klyro-remote": "remote-only",
+        "x-klyro-app-scope": "read",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushPhoneRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushPhoneResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/push/phone/remove": {
+      "post": {
+        "operationId": "postPushPhoneRemove",
+        "summary": "Forget the calling app's phone; it succeeds too when there is none",
+        "description": "Served only over Tailscale, to the mobile app's access token alone: a signed-in browser gets 403, and so does every request while sign-in is off.",
+        "x-klyro-remote": "remote-only",
+        "x-klyro-app-scope": "read",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushPhoneResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/jobs/runner": {
       "post": {
         "operationId": "postRunner",
@@ -5567,6 +5649,28 @@
                 "lastSeenAt": {
                   "description": "Left out when it was never seen",
                   "type": "string"
+                },
+                "push": {
+                  "description": "The app's phone for push notifications; left out when it registered none that counts, and when they could not be read",
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "ios",
+                        "android"
+                      ]
+                    },
+                    "registeredAt": {
+                      "type": "string",
+                      "description": "ISO 8601 time"
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "registeredAt"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -9297,6 +9401,66 @@
         ],
         "additionalProperties": false
       },
+      "PushPhoneRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "platform": {
+                "type": "string",
+                "const": "ios"
+              },
+              "token": {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{2}){32,100}$"
+              },
+              "environment": {
+                "type": "string",
+                "enum": [
+                  "sandbox",
+                  "production"
+                ]
+              }
+            },
+            "required": [
+              "platform",
+              "token",
+              "environment"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "platform": {
+                "type": "string",
+                "const": "android"
+              },
+              "token": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_:-]{1,4096}$"
+              }
+            },
+            "required": [
+              "platform",
+              "token"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PushPhoneResult": {
+        "type": "object",
+        "properties": {
+          "registered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "registered"
+        ],
+        "additionalProperties": false
+      },
       "RelatedLink": {
         "type": "object",
         "properties": {
@@ -11655,6 +11819,11 @@
           },
           "heldReason": {
             "type": "string"
+          },
+          "readyPull": {
+            "description": "Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold",
+            "type": "boolean",
+            "const": true
           },
           "related": {
             "type": "array",

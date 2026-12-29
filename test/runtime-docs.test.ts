@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
+import { unwrap } from "../src/markdown-lines.js";
 import { CLAUDE_CODE_DEFAULTS, PERMISSION_MODES } from "../src/runtimes/claude-code/index.js";
 import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS } from "../src/runtimes/claude-code/probe.js";
 import { MIN_CLAUDE_VERSION } from "../src/runtimes/claude-code/sandbox.js";
@@ -333,6 +334,6 @@ describe("the values in docs/runtimes/claude-code.md", () => {
 it("quotes in SPEC.md why a worker on Codex is a preview as the runtime says it, and the settings help says the same", () => {
   const { workerPreview } = codexRuntime("cx", { command: "codex" });
   expect(workerPreview).toBe(`${NO_REAL_CODEX} or Klyro's hooks`);
-  expect(read("SPEC.md")).toContain(`Only \`codex\` has the member, with \`${workerPreview}\``);
+  expect(unwrap(read("SPEC.md"))).toContain(`Only \`codex\` has the member, with \`${workerPreview}\``);
   expect(SETTINGS_HELP["sessions.worker.allowPreviewRuntime"]?.what).toContain(NO_REAL_CODEX);
 });

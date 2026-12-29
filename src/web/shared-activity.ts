@@ -43,6 +43,8 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postOAuthAnswer: "Approved an OAuth client",
   postRunner: "Started ready tickets now",
   postClerk: "Checked and merged pull requests now",
+  postPushPhone: "Registered its phone for push notifications",
+  postPushPhoneRemove: "Removed its phone from push notifications",
   postAway: "Changed away mode",
   postUpdatesRun: "Started an update",
   postPasskeyReplace: "Started to replace the passkey",

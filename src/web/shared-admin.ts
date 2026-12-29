@@ -8,6 +8,7 @@
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
+import type { ShownPhone } from "./shared-push.js";
 
 export type { MemoryDigestRepo };
 
@@ -593,6 +594,8 @@ export interface ClientRow {
   readonly approvedAt: string;
   /** Absent when it never used a token. */
   readonly lastSeenAt?: string;
+  /** The app's phone for push notifications, never its push token. Absent when it registered none that counts, and when they could not be read. */
+  readonly push?: ShownPhone;
 }
 
 /** One signing key of the mobile app. Its public key, proof and counter are never in it. */

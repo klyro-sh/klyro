@@ -22,7 +22,7 @@ import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
-import type { ErrIo } from "./io.js";
+import { type ErrIo, errLine } from "./io.js";
 import { createAdminService } from "./admin.js";
 import { checkSessionText } from "./session-texts.js";
 import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
@@ -280,9 +280,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const terminal = sessionTerminals(deps, { signInOn: () => signIn.signInOn(), openSessions: open, signIns, log: print });
       const away = awayControl(deps);
       const priority = ticketPriority(deps, views);
-      const admin = createAdminService(deps, views, passkeys);
+      const admin = createAdminService(deps, views, passkeys, print);
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);
-      const identity = identityStore(deps);
+      const identity = identityStore(deps, print);
       // Before the server answers, so that what was signed in or approved before this version is no notice.
       await identity.notices.seed(print);
       const codes = identityCodes(deps);
@@ -376,7 +376,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       print(removed !== undefined || unreadable ? "Removed the passkey. Register a new one on the inbox page." : "No passkey was registered.");
       if (removed === undefined && !unreadable) return;
       // The devices that passkey signed in, the clients it approved and their signing keys go with it; the passkey stays removed if a step fails.
-      const identity = identityStore(deps);
+      const identity = identityStore(deps, errLine(io));
       try {
         if (removed !== undefined) for (const line of removedLines(await identity.removeForCredential(removed.id))) print(line);
         else {

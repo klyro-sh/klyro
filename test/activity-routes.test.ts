@@ -77,6 +77,11 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postOAuthAnswer: [{ body: { query: `response_type=code&client_id=client-1&state=${M}&scope=${M}&redirect_uri=${M}`, approve: true, assertion: ASSERTION }, subject: "client-1" }],
   postRunner: [{ body: { peek: false }, subject: undefined }],
   postClerk: [{ body: { dryRun: false }, subject: undefined }],
+  postPushPhone: [
+    { body: { platform: "android", token: M }, subject: undefined },
+    { body: { platform: "ios", token: "ab".repeat(32), environment: "sandbox" }, subject: undefined },
+  ],
+  postPushPhoneRemove: [{ body: {}, subject: undefined }],
   postAway: [{ body: { on: true, assertion: ASSERTION }, subject: undefined }],
   postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
