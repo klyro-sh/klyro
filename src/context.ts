@@ -631,6 +631,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     remoteKeys,
     appKeys: identityStore(deps).appKeys,
     registry: trackRegistry(deps.paths),
+    triageMergeRules: triageMergeRulesReader(deps.paths.configFile),
     events: eventBus(deps),
     blindPick: (decision) => {
       const { stateDir } = deps.paths;

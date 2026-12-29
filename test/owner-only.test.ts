@@ -37,6 +37,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
   ['config set gates.folderTrust ["o/r"]', GATE_OWNER_ONLY],
   ["config set selfImprovement.autoMerge true", MERGE_RULE_OWNER_ONLY],
+  ["config set selfImprovement.requireSignature false", MERGE_RULE_OWNER_ONLY],
   ["config set selfImprovement.repo o/k", MERGE_RULE_OWNER_ONLY],
   ['config set selfImprovement {"autoMerge":true}', MERGE_RULE_OWNER_ONLY],
   ["config set sensitivePaths []", MERGE_RULE_OWNER_ONLY],
@@ -159,7 +160,7 @@ describe("the owner's commands", () => {
   });
 
   /** Each key that decides a merge that asks nobody, or a group with one, and a value for it. */
-  const MERGE_RULES: ReadonlyArray<readonly [string, string]> = [["selfImprovement.autoMerge", "true"], ["selfImprovement.repo", "o/k"], ["selfImprovement", '{"autoMerge":true}'], ["sensitivePaths", "[]"], ["github.checksApp.id", "12"], ["github.checksApp", '{"id":12}'], ["github", '{"checksApp":{"id":12}}'], ["updates.auto", "true"], ["updates.channel", "release"], ["updates", '{"auto":false}']];
+  const MERGE_RULES: ReadonlyArray<readonly [string, string]> = [["selfImprovement.autoMerge", "true"], ["selfImprovement.requireSignature", "false"], ["selfImprovement.repo", "o/k"], ["selfImprovement", '{"autoMerge":true,"requireSignature":false}'], ["sensitivePaths", "[]"], ["github.checksApp.id", "12"], ["github.checksApp", '{"id":12}'], ["github", '{"checksApp":{"id":12}}'], ["updates.auto", "true"], ["updates.channel", "release"], ["updates", '{"auto":false}']];
 
   it.each(STARTED_ROLES)("refuse what decides a merge that asks nobody in a session of the %s, and leave the other keys of its groups alone", async (role) => {
     const { klyro, files } = await world();
@@ -172,7 +173,7 @@ describe("the owner's commands", () => {
     await klyro({ KLYRO_ROLE: role }, "config", "set", "selfImprovement.enabled", "false");
     await klyro({ KLYRO_ROLE: role }, "config", "set", "updates.intervalMinutes", "60");
     for (const [key, value] of MERGE_RULES) await klyro({}, "config", "set", key, value);
-    expect(JSON.parse(await readFile(files.config, "utf8"))).toMatchObject({ selfImprovement: { autoMerge: true }, sensitivePaths: [], github: { checksApp: { id: 12 } } });
+    expect(JSON.parse(await readFile(files.config, "utf8"))).toMatchObject({ selfImprovement: { autoMerge: true, requireSignature: false }, sensitivePaths: [], github: { checksApp: { id: 12 } } });
   });
 
   it("refuse a track author the same keys, and the other keys of their groups, as every command it may not run", async () => {
@@ -327,7 +328,7 @@ describe("guard", () => {
   });
 
   it("refuses the keys of a merge that asks nobody in every spelling the shell joins, and no other key of their groups", () => {
-    for (const key of ["selfImprovement", "selfImprovement.autoMerge", "selfImprovement.repo", "github", "github.checksApp", "github.checksApp.id", "sensitivePaths", "sensitivePaths.0", "updates", "updates.auto", "updates.channel"]) {
+    for (const key of ["selfImprovement", "selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.repo", "github", "github.checksApp", "github.checksApp.id", "sensitivePaths", "sensitivePaths.0", "updates", "updates.auto", "updates.channel"]) {
       for (const form of [key, `"${key}"`, `'${key}'`, `-- ${key}`, key.replaceAll(".", '"."'), key.replaceAll(".", "\\.")]) {
         for (const role of roles) expect(guardBash(`klyro config set ${form} x`, role), `${role} ${form}`).toBe(MERGE_RULE_OWNER_ONLY);
       }

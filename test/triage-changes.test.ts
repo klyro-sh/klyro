@@ -7,6 +7,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { triageMergeRulesReader } from "../src/config.js";
 import { type ContextDeps, createClerk, trackRegistry } from "../src/context.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -78,7 +79,7 @@ async function world(options: Options = {}) {
   const store = new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock });
   const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
   const events = new EventBus({ dir: join(paths.stateDir, "events"), clock });
-  const inbox = new Inbox({ store, passkeys, registry, events, blindPick: async () => ({ state: "failed", error: "off" }), url: "http://localhost/inbox", now: () => clock.now() });
+  const inbox = new Inbox({ store, passkeys, registry, triageMergeRules: triageMergeRulesReader(paths.configFile), events, blindPick: async () => ({ state: "failed", error: "off" }), url: "http://localhost/inbox", now: () => clock.now() });
   const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
   const key = new SoftAuthenticator();
   await signer.register(key.register(await signer.registrationOptions()) as never);
@@ -1039,7 +1040,7 @@ describe("with selfImprovement.autoMerge on", () => {
       viewer: () => host.owner(),
       ...(comments ? { comment: (pull, body) => host.commentOnChange(pull, body) } : {}),
     };
-    const deps: TriageChangesDeps = { pulls, registry: w.registry, inbox: w.inbox, stateDir: w.paths.stateDir, clock: w.clock, triageRepo: "o/k", triageMergeRules: async () => ({ autoMerge: true, updatesFromBranch: false }) };
+    const deps: TriageChangesDeps = { pulls, registry: w.registry, inbox: w.inbox, stateDir: w.paths.stateDir, clock: w.clock, triageRepo: "o/k", triageMergeRules: async () => ({ autoMerge: true, updatesFromBranch: false, requireSignature: true }) };
     const state = emptyState();
     const notes: string[] = [];
     for (const wait of [0, SETTLE_MS]) {
@@ -1092,6 +1093,141 @@ describe("with selfImprovement.autoMerge on", () => {
     expect(await readFile(file, "utf8")).toBe(before);
     expect(w.writes()).toEqual([]);
     untouched(w);
+  });
+});
+
+describe("with selfImprovement.requireSignature off", () => {
+  afterEach(() => void vi.restoreAllMocks());
+  const OFF = { selfImprovement: { repo: "o/k", requireSignature: false } };
+  const STRICT = { selfImprovement: { repo: "o/k" } };
+  const UNSIGNED = "Klyro: merged on an owner answer without a passkey signature: `selfImprovement.requireSignature` is off.";
+  const MARK = `triage-record:${PR}:${A}:requiresignature:0`;
+  const sent = async (w: World) => Object.keys(JSON.parse(await readFile(join(w.paths.stateDir, "clerk.json"), "utf8")).sent);
+
+  /** One whose question is posted, and answered from the terminal when `chosen` is given. */
+  async function answered(chosen?: string, options: Options = {}) {
+    const w = await due({ config: OFF, ...options });
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    const unsigned = async (answer: string) => {
+      w.clock.advance(1000);
+      await w.inbox.answer((await w.last()).posted.id, { chosen: answer, by: "cli" });
+    };
+    if (chosen !== undefined) await unsigned(chosen);
+    return { ...w, unsigned };
+  }
+
+  it("merges on an unsigned merge, the comment first and once", async () => {
+    const w = await answered("merge");
+    const { actions } = await w.run();
+    expect(actions).toContain(`post the record of a merge on an unsigned answer on ${PR}`);
+    expect(w.writes()).toEqual(["POST /repos/o/k/issues/7/comments", "PUT /repos/o/k/pulls/7/merge"]);
+    expect(w.comments()).toEqual([UNSIGNED]);
+    expect(await sent(w)).toContain(MARK);
+    expect(await w.questions()).toEqual(["answered merge acted"]);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it("holds on an unsigned hold", async () => {
+    const w = await answered("hold");
+    await w.run();
+    expect(await w.questions()).toEqual(["answered hold acted"]);
+    expect((await w.run()).notes).toContain("you answered hold");
+    untouched(w);
+  });
+
+  it.each([["off", OFF], ["on", STRICT]])("merges on a signed merge with no comment, with the setting %s", async (_, config) => {
+    const w = await answered(undefined, { config });
+    await w.answer("merge");
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([]);
+  });
+
+  it.each([["off", OFF], ["on", STRICT]])("does nothing on an answer whose signature does not verify, and says so, with the setting %s", async (_, config) => {
+    const w = await answered(undefined, { config });
+    await w.answer("hold");
+    const { id } = (await w.last()).posted;
+    const file = join(w.paths.stateDir, "decisions", `${id}.json`);
+    const decision = JSON.parse(await readFile(file, "utf8"));
+    decision.answer.chosen = "merge";
+    await writeFile(file, JSON.stringify(decision));
+    const { notes } = await w.run();
+    expect(notes).toContain(`the signature of the answer to ${id} does not verify`);
+    expect(notes).not.toContain("is not signed");
+    expect(await w.questions()).toEqual(["answered merge"]);
+    untouched(w);
+  });
+
+  it("does nothing on an unsigned answer once it is on again, and merges once it is off", async () => {
+    const w = await answered("merge");
+    await w.configure(STRICT);
+    expect((await w.run()).notes).toContain("is not signed");
+    untouched(w);
+    await w.configure(OFF);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it.each<[string, (w: Awaited<ReturnType<typeof open>>) => Promise<unknown>]>([
+    ["turned on", (w) => w.configure(STRICT)],
+    ["in a config that cannot be read", (w) => writeFile(w.paths.configFile, "{")],
+  ])("%s between the reads, it stops a merge on an unsigned answer before the comment, and not one on a signed answer", async (_, change) => {
+    for (const signed of [false, true]) {
+      const w = await answered();
+      await (signed ? w.answer("merge") : w.unsigned("merge"));
+      let reads = 0;
+      w.hook.before = async (op) => {
+        if (op === "GET /repos/o/k/pulls/7" && ++reads === 2) await change(w);
+      };
+      const { notes } = await w.run();
+      expect(reads).toBeGreaterThanOrEqual(2);
+      if (!signed) expect(notes).toContain("changed right before the merge");
+      expect(w.gh.merges).toHaveLength(signed ? 1 : 0);
+      expect(w.comments()).toEqual([]);
+    }
+  });
+
+  it("a track's requireSignature and the gate's let no unsigned answer merge while it is on", async () => {
+    const w = await answered(undefined, { ticket: "new", config: { ...STRICT, gates: { requireSignature: false } } });
+    await w.registry.setSwitch(parseTicketRef("o/k#1"), "requireSignature", "false");
+    await w.store.answer((await w.last()).posted.id, { chosen: "merge", by: "cli" });
+    expect((await w.run()).notes).toContain("is not signed");
+    untouched(w);
+  });
+
+  it("a comment that fails stops the merge in that run, and the next one merges", async () => {
+    const w = await answered("merge");
+    w.hook.before = (op) => (op.endsWith("/comments") ? Response.json({ message: "no" }, { status: 403 }) : undefined);
+    expect((await w.run()).notes).toContain("the record of this merge could not be posted");
+    untouched(w);
+    w.hook.before = undefined;
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it("a clerk.json that cannot be saved stops the merge in that run", async () => {
+    const w = await answered("merge");
+    vi.spyOn(ClerkStateStore.prototype, "write").mockRejectedValueOnce(new Error("disk full"));
+    expect((await w.run()).notes).toContain("the record of this merge could not be saved (disk full)");
+    expect(w.gh.merges).toEqual([]);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
+  });
+
+  it("a merge GitHub refuses is tried again without a second comment", async () => {
+    const w = await answered("merge");
+    w.hook.before = (op) => (op.endsWith("/merge") ? Response.json({ message: "not now" }, { status: 403 }) : undefined);
+    expect((await w.run()).notes).toContain("not now");
+    w.hook.before = undefined;
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([UNSIGNED]);
   });
 });
 

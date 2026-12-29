@@ -1,7 +1,8 @@
 /**
  * The triage's part of a clerk run (SPEC.md "Triage pull requests"): follows
  * the pull requests on the triage's record, asks the owner about each one that
- * is ready, and merges it on their signed answer, or without asking while
+ * is ready, and merges it on their answer, signed unless
+ * `selfImprovement.requireSignature` is off, or without asking while
  * `selfImprovement.autoMerge` is on, auto update does not follow the branch,
  * and nothing about it asks. The record only says which ones to look at:
  * everything a merge rests on is read fresh from GitHub, by the rules a
@@ -15,7 +16,8 @@ import type { z } from "zod";
 import type { ChangeOrigin, LinkedPull } from "../codehost/codehost.js";
 import { STRICT_TRIAGE_MERGE_RULES, type TriageMergeRules } from "../config.js";
 import { type Decision, isTriageQuestion, type postSchema } from "../decisions/model.js";
-import { triageMergeRecordLine } from "../gates.js";
+import type { SignatureCheck } from "../decisions/passkey.js";
+import { TRIAGE_UNSIGNED_RECORD_LINE, triageMergeRecordLine } from "../gates.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, sameChange, type TicketRef, ticketIdentity } from "../refs.js";
 import { forgetTriageChange, notFollowed, readTriageChanges, type TriageChange } from "../sessions/triage-change.js";
 import { safeText } from "../text.js";
@@ -90,6 +92,8 @@ interface Question {
   readonly live: boolean;
   /** Its answer, when that counts. */
   readonly chosen?: string;
+  /** What the check of its answer's signature says; absent without an answer. */
+  readonly signature?: SignatureCheck["state"];
 }
 
 /** What a read of the pull request left of its questions (`TriageChanges.standing`). */
@@ -149,7 +153,9 @@ class TriageChanges {
     }
     const { id } = question.decision.posted;
     if (question.chosen === "merge") return this.merge(pull, question, seen);
-    this.run.note(question.decision.status === "answered" ? `${pr}: ready; the answer to ${id} is not signed; answer it again on the inbox page` : `${pr}: ready; waits for your answer to ${id}`);
+    if (question.decision.status !== "answered") return this.run.note(`${pr}: ready; waits for your answer to ${id}`);
+    const why = question.signature === "invalid" ? `the signature of the answer to ${id} does not verify` : `the answer to ${id} is not signed`;
+    this.run.note(`${pr}: ready; ${why}; answer it again on the inbox page`);
   }
 
   /**
@@ -219,14 +225,12 @@ class TriageChanges {
 
   private async questionFrom(decision: Decision): Promise<Question> {
     const live = decision.status !== "withdrawn" && decision.acted === undefined;
-    const chosen = live ? await this.chosen(decision) : undefined;
-    return { decision, about: decision.posted.evidence[0]?.fact ?? "", live, ...(chosen !== undefined ? { chosen } : {}) };
-  }
-
-  /** The answer, when it counts: a withdrawn decision has none, and one that is not signed is none. */
-  private async chosen(decision: Decision): Promise<string | undefined> {
-    if (decision.status !== "answered") return undefined;
-    return (await this.deps.inbox.viewOf(decision)).settled ? decision.answer?.chosen : undefined;
+    const question = { decision, about: decision.posted.evidence[0]?.fact ?? "", live };
+    if (!live || decision.status !== "answered") return question;
+    // The inbox says whether the answer counts, by `selfImprovement.requireSignature` as it is now.
+    const { settled: counts, signature } = await this.deps.inbox.viewOf(decision);
+    const chosen = counts ? decision.answer?.chosen : undefined;
+    return { ...question, signature: signature.state, ...(chosen !== undefined ? { chosen } : {}) };
   }
 
   /**
@@ -411,7 +415,8 @@ class TriageChanges {
     const rules = await this.mergeRules();
     if (!rules.autoMerge) return this.run.note(`${pr}: selfImprovement.autoMerge is off by now, or the config cannot be read; not merged this run`);
     if (rules.updatesFromBranch) return this.run.note(`${pr}: this machine installs what is merged by itself by now (updates.auto is on and updates.channel is branch); not merged this run`);
-    if (!(await this.recordMerge(pull, excepted))) return;
+    const record = { mark: `automerge:${excepted}`, line: triageMergeRecordLine(excepted), of: "a merge without asking" };
+    if (!(await this.recordMerge(pull, record))) return;
     await this.squash(pull);
   }
 
@@ -423,16 +428,16 @@ class TriageChanges {
     return pull.headSha === headSha && ready.unmet.length === 0 && ready.mergeable;
   }
 
-  /** Leaves the comment that this head merges without asking, once for each text. False when it or its mark could not be written. */
-  private async recordMerge(pull: LinkedPull, excepted: number): Promise<boolean> {
+  /** Leaves the comment that says what let this head merge, once for each `mark`. False when it or its mark could not be written. */
+  private async recordMerge(pull: LinkedPull, { mark, line, of }: { readonly mark: string; readonly line: string; readonly of: string }): Promise<boolean> {
     const pr = formatChangeRef(pull.ref);
     const { state, save } = this.run;
-    const key = `triage-record:${pullKey(pull.ref)}:${pull.headSha}:automerge:${excepted}`;
+    const key = `triage-record:${pullKey(pull.ref)}:${pull.headSha}:${mark}`;
     if (state.sent[key] !== undefined) return true;
     if (!this.dry) {
       try {
         if (this.deps.pulls.comment === undefined) throw new Error("this code host cannot post comments");
-        await this.deps.pulls.comment(pull.ref, triageMergeRecordLine(excepted));
+        await this.deps.pulls.comment(pull.ref, line);
       } catch (error) {
         this.run.note(`${pr}: the record of this merge could not be posted (${errorReason(error)}); not merged this run`);
         return false;
@@ -446,7 +451,7 @@ class TriageChanges {
         return false;
       }
     }
-    this.run.act(`post the record of a merge without asking on ${pr}`);
+    this.run.act(`post the record of ${of} on ${pr}`);
     return true;
   }
 
@@ -465,7 +470,7 @@ class TriageChanges {
     return true;
   }
 
-  /** Merges on this signed answer, once it and the pull request are read again and are unchanged. */
+  /** Merges on this answer, once it and the pull request are read again and are unchanged. One without a signature leaves its record first, as in `mergeByItself`. */
   private async merge(pull: LinkedPull, question: Question, seen: TriageSeen): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const answered = question.decision;
@@ -480,6 +485,8 @@ class TriageChanges {
     if (standing.held || now?.chosen !== "merge" || now.about !== aboutFact(pull) || now.decision.digest !== answered.digest || now.decision.answer?.at !== answered.answer?.at) {
       return this.run.note(`${pr}: it or the answer to ${id} changed right before the merge; read again next run`);
     }
+    const unsigned = { mark: "requiresignature:0", line: TRIAGE_UNSIGNED_RECORD_LINE, of: "a merge on an unsigned answer" };
+    if (now.signature !== "signed" && !(await this.recordMerge(pull, unsigned))) return;
     if (!(await this.squash(pull)) || this.dry) return;
     try {
       await store.acted(id, "merge");
