@@ -1125,6 +1125,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return admin.rule({ repo, id, text, at }, assertion, mode.rulings);
     },
     getRuntimes: async ({ query }) => admin.runtimes(query.get("refresh") === "1"),
+    getCodeHost: async () => admin.codeHost(),
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {
       const { key, value, assertion } = body as z.infer<typeof configSetBody>;
