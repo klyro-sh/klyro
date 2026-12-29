@@ -117,7 +117,7 @@ export interface WebViewDeps {
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** The new devices and OAuth clients the owner has not confirmed; none while sign-in is off. */
   readonly notices?: () => Promise<readonly Notice[]>;
-  /** What the release reminder shows, while a release is due and it is not put off. */
+  /** What the release reminder shows, while a release is due and it is not put off; undefined too when the config cannot be read, which has a check of its own. */
   readonly dueRelease?: () => Promise<DueRelease | undefined>;
   /** The pull requests on the triage's record (triage-changes.json), oldest first. */
   readonly triagePulls?: () => Promise<readonly ChangeRef[]>;
@@ -334,7 +334,7 @@ export class WebViews {
       needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...names.manager(entry.ref, since), ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
 
-    const release = await (this.deps.dueRelease?.() ?? Promise.resolve(undefined)).catch(() => undefined);
+    const release = await this.deps.dueRelease?.();
     if (release !== undefined) needsYou.push(releaseNeed(release));
 
     // The count shows none of it.

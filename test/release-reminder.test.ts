@@ -223,6 +223,19 @@ describe("the last release", () => {
     expect(JSON.parse((await r.file()) ?? "").release.tag).toBe("v1.0.0");
   });
 
+  it("is the next lower tag when a signed one has no time", async () => {
+    const r = await rig();
+    await r.release("1.0.0");
+    const commit = await r.versioned("1.1.0");
+    const file = join(await tempDir(), "tag");
+    await writeFile(file, `object ${commit}\ntype commit\ntag v1.1.0\ntagger t <t@example.com>\n\nrelease\n`);
+    expect((await runProcess("ssh-keygen", ["-Y", "sign", "-n", "git", "-f", world.alice.file, file])).code).toBe(0);
+    await writeFile(file, (await readFile(file, "utf8")) + (await readFile(`${file}.sig`, "utf8")));
+    await git(r.remote, "update-ref", "refs/tags/v1.1.0", await git(r.remote, "hash-object", "-t", "tag", "-w", "--literally", file));
+    await r.step();
+    expect(JSON.parse((await r.file()) ?? "").release.tag).toBe("v1.0.0");
+  });
+
   it("brings the item after the first run when there is none, with no count and no earlier fix", async () => {
     const r = await rig();
     await r.land("fix: early (#61)", { "changes/early.md": entry(true) });
@@ -456,6 +469,9 @@ describe("klyro daily and GET /now", () => {
       await w.configure(repo);
       expect((await w.now()).items).toEqual([]);
     }
+    // The other items still show while the config cannot be read.
+    await writeFile(w.paths.configFile, JSON.stringify({ releaseReminder: { repo: "klyro" } }));
+    expect((await w.now()).items).toEqual([]);
   });
 
   it("starts no program for the step while it is off, and writes no file", async () => {

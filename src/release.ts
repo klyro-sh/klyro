@@ -279,7 +279,7 @@ export async function lastRelease(deps: ReleaseDeps): Promise<LastRelease> {
       const { commit, taggedAt } = await signedCommit(deps, commands, { tag, object }, keys, "the tracked branch's");
       if (!(await isAncestor(git, commit, upstream))) continue;
       await requireVersion(commands, commit, tag.slice(1));
-      if (taggedAt === undefined) throw new Unavailable(`the signed tag ${tag} has no time`);
+      if (taggedAt === undefined) throw new Refused("its signed tag has no time");
       return { upstream, release: { tag, commit, taggedAt } };
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
@@ -462,7 +462,8 @@ async function signedCommit(
   const content = await read(["cat-file", "tag", object]);
   const signer = await verifySignature(deps, commands, { object, content, keys, whose });
   const commit = taggedCommit(content, tag);
-  const seconds = /^tagger .*> (\d{1,12}) [+-]\d{4}$/.exec(content.slice(0, content.indexOf("\n\n")).split("\n")[3] ?? "")?.[1];
+  const header = content.split("\n\n", 1)[0]?.split("\n") ?? [];
+  const seconds = /^tagger .*> (\d{1,12}) [+-]\d{4}$/.exec(header.find((line) => line.startsWith("tagger ")) ?? "")?.[1];
   return { signer, commit, ...(seconds !== undefined ? { taggedAt: Number(seconds) * 1000 } : {}) };
 }
 

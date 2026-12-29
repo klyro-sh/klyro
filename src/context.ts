@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
+import { ConfigError, configSchema, type KlyroConfig, loadConfig, readUpdateChannel } from "./config.js";
 import { readHelperRuns } from "./helper-runs.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { LinearConnection } from "./linear/connect.js";
@@ -437,7 +437,14 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
     triagePulls: async () => (await readTriageChanges(deps.paths.stateDir)).map((r) => r.change),
     triageStandings: () => readTriageStandings(deps.paths.stateDir),
-    dueRelease: async () => dueRelease(await reminderDeps(deps)),
+    dueRelease: async () => {
+      const reminder = await reminderDeps(deps).catch((error: unknown) => {
+        // The config check has its own item about this.
+        if (error instanceof ConfigError) return undefined;
+        throw error;
+      });
+      return reminder === undefined ? undefined : dueRelease(reminder);
+    },
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
