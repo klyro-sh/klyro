@@ -6,17 +6,21 @@
  */
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ContextDeps, createClerk, trackRegistry } from "../src/context.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
-import { MAX_PULL_FILES } from "../src/pipeline/sensitive-paths.js";
+import { MAX_PULL_FILES, TRIAGE_ALWAYS_ASK } from "../src/pipeline/sensitive-paths.js";
 import { SETTLE_MS } from "../src/pipeline/merge-rules.js";
-import { emptyState } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
+import { followTriageChanges, type TriageChangesDeps } from "../src/pipeline/triage-changes.js";
 import { appendBudget } from "../src/github/budget.js";
+import { createGitHubClient } from "../src/github/client.js";
+import { GitHubCodeHost } from "../src/github/codehost.js";
 import { parseTicketRef } from "../src/refs.js";
+import { TriageTrouble } from "../src/triage-trouble.js";
 import { sampleTriageDecision } from "./decision-fixtures.js";
 import { isDependencyFact, packageJsonPatch } from "./dependency-fixtures.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
@@ -33,6 +37,8 @@ interface Options {
   /** Register o/k#1 with the ticket o/k#2 in this status; `closed` for a closed one. */
   readonly ticket?: string;
   readonly recorded?: boolean;
+  /** Another repo than o/k for the pull request, number 7 too. */
+  readonly repo?: string;
 }
 
 async function world(options: Options = {}) {
@@ -42,7 +48,8 @@ async function world(options: Options = {}) {
   await mkdir(dirname(paths.configFile), { recursive: true });
   await mkdir(paths.stateDir, { recursive: true });
   await writeFile(paths.configFile, JSON.stringify({ selfImprovement: { repo: "o/k" }, ...options.config }));
-  const pull = gh.addPull(PR, { headRefName: "fix/cause", ...options.pull });
+  const pr = options.repo === undefined ? PR : `${options.repo}#7`;
+  const pull = gh.addPull(pr, { headRefName: "fix/cause", ...options.pull });
   const registry = trackRegistry(paths);
   if (options.ticket !== undefined) {
     gh.repoLabels.set("o/k", new Set(["new", "ready", "working", "review", "held", "done", "track"].map((n) => `klyro:${n}`)));
@@ -53,7 +60,7 @@ async function world(options: Options = {}) {
   const file = join(paths.stateDir, "triage-changes.json");
   const record = (...refs: string[]) =>
     writeFile(file, JSON.stringify({ version: 1, changes: refs.map((change) => ({ change, at: "2026-12-10T11:00:00.000Z", by: "triage" })) }));
-  if (options.recorded !== false) await record(PR);
+  if (options.recorded !== false) await record(pr);
 
   /** Runs before a request is answered: `op` is the GraphQL operation, or `GET /path`. A Response replaces GitHub's. */
   const hook: { before?: ((op: string) => Promise<Response | void> | Response | void) | undefined; after?: ((op: string) => Promise<void>) | undefined } = {};
@@ -103,7 +110,7 @@ async function world(options: Options = {}) {
   };
   const push = (sha: string) => Object.assign(pull, { headRefOid: sha, reviews: [{ state: "APPROVED", oid: sha }] });
   return {
-    gh, pull, paths, clock, file, record, hook, store, registry, questions, last, answer, run, settle, push,
+    gh, pull, paths, clock, file, record, hook, fetch, store, inbox, registry, questions, last, answer, run, settle, push,
     recorded: async () => (JSON.parse(await readFile(file, "utf8")) as { changes: Array<{ change: string }> }).changes.map((c) => c.change),
     writes: () => gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql").map((r) => `${r.method} ${r.path}`),
   };
@@ -625,4 +632,500 @@ it.each<[string, string | undefined, (w: World) => unknown, string]>([
   expect((await w.run(true)).actions).toContain(line);
   expect(await files()).toEqual(before);
   expect(w.writes()).toEqual([]);
+});
+
+/** The config with `selfImprovement.autoMerge` on. */
+const ON = { selfImprovement: { repo: "o/k", autoMerge: true } };
+const RECORD = "Klyro: merged without owner approval: `selfImprovement.autoMerge` is on.";
+const changed = (...names: string[]) => names.map((filename) => ({ filename, status: "modified", patch: "" }));
+const DEPENDENCY = [{ filename: "package.json", status: "modified", patch: packageJsonPatch(1) }];
+
+/** A world with the setting on, where the comments on the pull request and the merges are kept in the order GitHub got them. */
+async function open(options: Options = {}) {
+  const w = await world({ config: ON, ...options });
+  const pr = options.repo === undefined ? PR : `${options.repo}#7`;
+  w.gh.addIssue(pr);
+  const comments = () => w.gh.issue(pr).comments.map((c) => c.body);
+  const configure = (config: Record<string, unknown>) => writeFile(w.paths.configFile, JSON.stringify(config));
+  const label = (name: string) => (w.pull.labels = [name]);
+  /** Runs `change` when the clerk reads the pull request the second time, right before the merge. */
+  const beforeLastRead = (change: () => unknown) => {
+    let seen = 0;
+    w.hook.before = async (op) => {
+      if (op === "GET /repos/o/k/pulls/7" && ++seen === 2) await change();
+    };
+  };
+  return { ...w, comments, configure, label, beforeLastRead };
+}
+
+/** One that is ready and settles on the next run. */
+async function due(options: Options = {}) {
+  const w = await open(options);
+  await w.run();
+  w.clock.advance(SETTLE_MS);
+  return w;
+}
+
+/** No merge, and no word on the pull request that there was one. */
+const untouched = (w: Awaited<ReturnType<typeof open>>) => {
+  expect(w.gh.merges).toEqual([]);
+  expect(w.comments()).toEqual([]);
+};
+
+describe("with selfImprovement.autoMerge on", () => {
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("merges at the head in one run, the comment first and no question, and then takes it off the record", async () => {
+    const w = await due();
+    await w.run();
+    expect(w.gh.merges).toEqual([expect.objectContaining({ pull: PR, merge_method: "squash", sha: A })]);
+    expect(w.comments()).toEqual([RECORD]);
+    expect(w.writes()).toEqual(["POST /repos/o/k/issues/7/comments", "PUT /repos/o/k/pulls/7/merge"]);
+    expect(await w.questions()).toEqual([]);
+    const { sent } = JSON.parse(await readFile(join(w.paths.stateDir, "clerk.json"), "utf8"));
+    expect(Object.keys(sent)).toContain(`triage-record:${PR}:${A}:automerge:0`);
+    await w.run();
+    expect(await w.recorded()).toEqual([]);
+    expect(w.gh.merges).toHaveLength(1);
+  });
+
+  const ALWAYS = "src/pipeline/triage-changes.ts";
+  const ALWAYS_REASON = "it changes files that always ask, which no `gates.sensitiveExcept` lifts";
+  it.each<[string, Options, string, string | undefined]>([
+    ["a sensitive file", { pull: { files: changed("build.ts") } }, "it changes sensitive files", "Sensitive file: build.ts"],
+    ["a capped file list", { pull: { files: changed(...Array.from({ length: MAX_PULL_FILES }, (_, i) => `docs/f${i}.md`)) } }, "its file list may be cut off", undefined],
+    ["the label in another case", { pull: { labels: ["Klyro:Ask-Before-Merge"] } }, "it has the label `klyro:ask-before-merge`", undefined],
+    ["the code that decides these merges, with an exception for it", { config: { ...ON, gates: { sensitiveExcept: [ALWAYS, `o/k:${ALWAYS}`, `klyro-sh/klyro:${ALWAYS}`] } }, pull: { files: changed(ALWAYS) } }, ALWAYS_REASON, `Sensitive file: ${ALWAYS} (always asks)`],
+    ["that code under its old name", { pull: { files: [{ filename: "docs/x.md", previous_filename: ALWAYS, status: "renamed" }] } }, ALWAYS_REASON, `Sensitive file: ${ALWAYS} (always asks)`],
+    ["the quality gate's report", { pull: { files: changed("src/quality/report.ts") } }, ALWAYS_REASON, "Sensitive file: src/quality/report.ts (always asks)"],
+    ["code that guards the machine", { pull: { files: changed("src/egress/proxy.ts") } }, ALWAYS_REASON, "Sensitive file: src/egress/proxy.ts (always asks)"],
+    ["Klyro's own sensitive file in a fork", { pull: { files: changed("src/update.ts") } }, "it changes sensitive files", "Sensitive file: src/update.ts"],
+    ["an exception for the fork alone", { config: { ...ON, gates: { sensitiveExcept: ["o/k:src/update.ts"] } }, pull: { files: changed("src/update.ts") } }, "it changes sensitive files", "Sensitive file: src/update.ts"],
+    ["a dependency that is excepted, with holdNewDependencies on", { config: { ...ON, gates: { sensitiveExcept: ["package.json"] } }, pull: { files: DEPENDENCY } }, "it adds or changes dependencies", undefined],
+  ])("asks once and names the reason for %s", async (_, options, reason, fact) => {
+    const w = await due(options);
+    await w.run();
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    const { posted } = await w.last();
+    expect(posted.why).toBe(`The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reason}.`);
+    if (fact !== undefined) expect(posted.evidence.map((e) => e.fact)).toContain(fact);
+    untouched(w);
+  });
+
+  describe("in Klyro's own public repo", () => {
+    const own = (files: FakePull["files"], repo = "klyro-sh/klyro", config: Record<string, unknown> = {}) =>
+      due({ repo, config: { selfImprovement: { repo, autoMerge: true }, ...config }, pull: { files } });
+    const REACHES =
+      "in Klyro's own repository only `SPEC.md` and files in `changes/` merge without a question, since what merges there reaches the installs that update themselves from this branch and, for tests, the machines and sessions that run them";
+    const MAY = "src/web/shared-role-help.ts";
+    const WEB = "web/src/places.ts";
+    const moved = (from: string, to: string) => [{ filename: to, previous_filename: from, status: "renamed", patch: "" }];
+
+    it.each<[string, FakePull["files"], string?]>([
+      ["a changelog entry alone", changed("changes/x.md")],
+      ["a changelog entry and the spec", changed("changes/x.md", "SPEC.md")],
+      ["the spec, with the repo's name in another case", changed("SPEC.md"), "Klyro-SH/Klyro"],
+    ])("merges %s without asking", async (_, files, repo) => {
+      const w = await own(files, repo);
+      await w.run();
+      expect(w.gh.merges).toHaveLength(1);
+      expect(w.comments()).toEqual([RECORD]);
+      expect(await w.questions()).toEqual([]);
+    });
+
+    it.each<[string, FakePull["files"], string, string?]>([
+      ["a test file alone", changed("test/lock.test.ts"), REACHES],
+      ["a test helper", changed("test/helpers.ts"), REACHES],
+      ["a test of the web app", changed("web/src/App.test.tsx"), REACHES],
+      ["a browser check, with the repo's name in another case", changed("web/e2e/check.ts"), REACHES, "Klyro-SH/Klyro"],
+      ["the spec with a test", changed("SPEC.md", "test/lock.test.ts"), REACHES],
+      ["a changelog entry with a source file", changed("changes/x.md", MAY), REACHES],
+      ["a test file with src/lock.ts", changed("test/lock.test.ts", "src/lock.ts"), `${REACHES}; ${ALWAYS_REASON}`],
+      ["src/lock.ts alone", changed("src/lock.ts"), `${REACHES}; ${ALWAYS_REASON}`],
+      ["a source file on no list", changed(MAY), REACHES],
+      ["a file of the web app on no list", changed(WEB), REACHES],
+      ["a source file on no list, with the repo's name in another case", changed(MAY), REACHES, "Klyro-SH/Klyro"],
+      ["that file moved into test/", moved(MAY, "test/role-help.ts"), REACHES],
+      ["that file moved into changes/", moved(MAY, "changes/role-help.md"), REACHES],
+      ["an image the web app bundles", changed("docs/assets/logo.png"), REACHES],
+      ["a page that is published", changed("docs/a.md"), REACHES],
+      ["the README, the licence and the API document", changed("README.md", "SECURITY.md", "LICENSE", "api/openapi.json"), REACHES],
+      ["the spec in another case", changed("spec.md"), REACHES],
+      ["a dot name in changes/", changed("changes/.x"), REACHES],
+      ["the test that pins the lists", changed("test/always-ask.test.ts"), `${REACHES}; ${ALWAYS_REASON}`],
+    ])("asks about %s, and says why", async (_, files, reason, repo) => {
+      const w = await own(files, repo);
+      await w.run();
+      expect(await w.questions()).toEqual(["open"]);
+      expect((await w.last()).posted.why).toBe(`The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reason}.`);
+      untouched(w);
+    });
+
+    it.each([["a source file", MAY], ["a test", "test/lock.test.ts"], ["package.json", "package.json"]])("still asks about %s, excepted and with the hold on dependencies off", async (_, file) => {
+      const w = await own(changed(file), undefined, { gates: { sensitiveExcept: ["**", "klyro-sh/klyro:**"], holdNewDependencies: false } });
+      await w.run();
+      expect((await w.last()).posted.why).toContain(`about this one: ${REACHES}.`);
+      untouched(w);
+    });
+
+    it("leaves a fork to the rules every other repo has", async () => {
+      const w = await own(changed(MAY, WEB, "docs/a.md", "test/lock.test.ts", "web/e2e/check.ts", "web/src/App.test.tsx"), "me/klyro");
+      await w.run();
+      expect(w.gh.merges).toHaveLength(1);
+      const asks = await own(changed("src/lock.ts"), "me/klyro");
+      await asks.run();
+      expect((await asks.last()).posted.why).toContain(`about this one: ${ALWAYS_REASON}.`);
+      untouched(asks);
+    });
+  });
+
+  it("asks about each one while auto update follows the branch, says why, and merges on the signed answer", async () => {
+    const w = await due({ config: { ...ON, updates: { auto: true, channel: "branch" } }, pull: { files: changed("docs/a.md") } });
+    await w.run();
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    expect((await w.last()).posted.why).toBe("The daily triage opened this pull request. `selfImprovement.autoMerge` is on, but Klyro asks about this one: this machine installs what is merged by itself (`updates.auto` is on and `updates.channel` is `branch`).");
+    untouched(w);
+    await w.answer("merge");
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([]);
+  });
+
+  it.each([["build.ts", "it changes sensitive files"], ["src/config.ts", ALWAYS_REASON]])("names auto update and a change to %s in one question", async (file, reason) => {
+    const w = await due({ config: { ...ON, updates: { auto: true, channel: "branch" } }, pull: { files: changed(file) } });
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    const { posted } = await w.last();
+    expect(posted.why).toContain(`(\`updates.auto\` is on and \`updates.channel\` is \`branch\`); ${reason}.`);
+    expect(posted.evidence.some((e) => e.fact.includes(file))).toBe(true);
+    untouched(w);
+  });
+
+  it("asks nothing while auto update follows the branch and the files cannot be read", async () => {
+    const w = await open({ config: { ...ON, updates: { auto: true, channel: "branch" } } });
+    w.hook.before = (op) => (op.endsWith("/files") ? Response.json({ message: "no" }, { status: 403 }) : undefined);
+    expect((await w.settle()).notes).toContain("could not read its files");
+    expect(await w.questions()).toEqual([]);
+    untouched(w);
+  });
+
+  it.each([{ auto: true, channel: "release" }, { auto: false, channel: "branch" }])("merges without a question with updates %o", async (updates) => {
+    const w = await due({ config: { ...ON, updates } });
+    await w.run();
+    expect(await w.questions()).toEqual([]);
+    expect(w.gh.merges).toHaveLength(1);
+  });
+
+  it.each(TRIAGE_ALWAYS_ASK)("asks once in klyro-sh/klyro about a change to %s, with no exception set, and names the file", async (entry) => {
+    const file = entry.endsWith("/**") ? `${entry.slice(0, -2)}some/file.ts` : entry.endsWith("/*") ? `${entry.slice(0, -1)}file.ts` : entry;
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed(file) });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    const { posted } = await w.last();
+    expect(posted.why).toContain(`${ALWAYS_REASON}.`);
+    expect(posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${file} (always asks)`);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("asks about a test of the web app in a folder that always asks", async () => {
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed("web/src/views/terminal/terminal.test.tsx") });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    await w.run();
+    expect((await w.last()).posted.why).toContain(`; ${ALWAYS_REASON}.`);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("asks in klyro-sh/klyro about the code that decides these merges, whatever the exceptions say", async () => {
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true }, gates: { sensitiveExcept: ["klyro-sh/klyro:src/**"] } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed(ALWAYS) });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    expect(await w.questions()).toEqual(["open"]);
+    expect((await w.last()).posted.evidence.map((e) => e.fact)).toContain(`Sensitive file: ${ALWAYS} (always asks)`);
+    expect(w.gh.merges).toEqual([]);
+  });
+
+  it("tells the files that always ask from the sensitive ones an exception could lift", async () => {
+    const w = await due({ pull: { files: changed("build.ts", ALWAYS) } });
+    await w.run();
+    const { why, evidence } = (await w.last()).posted;
+    expect(why).toContain(`about this one: ${ALWAYS_REASON}; it changes sensitive files.`);
+    expect(evidence.map((e) => e.fact).filter((f) => f.startsWith("Sensitive file"))).toEqual([`Sensitive file: ${ALWAYS} (always asks)`, "Sensitive file: build.ts"]);
+    untouched(w);
+  });
+
+  it("names a file on both lists once, as one that always asks", async () => {
+    const w = await world({ recorded: false, config: { selfImprovement: { autoMerge: true } } });
+    w.gh.addPull("klyro-sh/klyro#9", { headRefName: "fix/cause", files: changed("src/plugin/hooks.ts") });
+    await w.record("klyro-sh/klyro#9");
+    await w.settle();
+    const { why, evidence } = (await w.last()).posted;
+    expect(why).toContain(`; ${ALWAYS_REASON}.`);
+    expect(evidence.map((e) => e.fact).filter((f) => f.includes("src/plugin/hooks.ts"))).toEqual(["Sensitive file: src/plugin/hooks.ts (always asks)"]);
+  });
+
+  it("merges a dependency that is excepted with holdNewDependencies off, and says how many files were", async () => {
+    const w = await due({ config: { ...ON, gates: { sensitiveExcept: ["package.json"], holdNewDependencies: false } }, pull: { files: DEPENDENCY } });
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([`${RECORD} It changes 1 sensitive file that \`gates.sensitiveExcept\` lets merge without asking.`]);
+    expect(await w.questions()).toEqual([]);
+  });
+
+  it("names a dependency in a question that another reason asks, with holdNewDependencies off", async () => {
+    const w = await due({ config: { ...ON, gates: { holdNewDependencies: false } }, pull: { files: DEPENDENCY } });
+    await w.run();
+    const { why, evidence } = (await w.last()).posted;
+    expect(why).toContain("about this one: it changes sensitive files.");
+    expect(evidence.some((e) => isDependencyFact(e.fact) && e.fact.includes("dep-01"))).toBe(true);
+  });
+
+  it("asks again after a hold that did not count, in a question a conflict took back", async () => {
+    const w = await due({ pull: { labels: ["klyro:ask-before-merge"] } });
+    await w.run();
+    await w.store.answer((await w.last()).posted.id, { chosen: "hold", by: "cli" });
+    conflict(w);
+    await w.run();
+    expect(await w.questions()).toEqual(["withdrawn hold by clerk"]);
+    clean(w);
+    w.pull.labels = [];
+    await w.settle();
+    await w.run();
+    expect(await w.questions()).toEqual(["withdrawn hold by clerk", "open"]);
+    expect((await w.last()).posted.why).toContain('was answered "hold", and that answer did not count');
+    untouched(w);
+  });
+
+  it.each<[string, (w: World) => unknown, string]>([
+    ["a missing approval", (w) => Object.assign(w.pull, { reviews: [], reviewDecision: "REVIEW_REQUIRED" }), "not approved"],
+    ["failed checks", (w) => (w.pull.checks = "FAILURE"), "checks failure"],
+    ["a missing gate result", (w) => (w.pull.gate = "none"), "klyro/security not reported"],
+    ["a draft", (w) => (w.pull.isDraft = true), "a draft"],
+    ["a fork", (w) => (w.pull.headRepo = "mallory/k"), "comes from a fork"],
+    ["a worker's branch", (w) => (w.pull.headRefName = "klyro/12"), "branch klyro/12"],
+    ["a track ticket's closing line", (w) => (w.pull.closes = ["o/k#2"]), "belongs to the track o/k#1"],
+    ["files that cannot be read", (w) => (w.hook.before = (op) => (op.endsWith("/files") ? Response.json({ message: "no" }, { status: 403 }) : undefined)), "could not read its files"],
+  ])("neither merges nor asks with %s", async (_, change, why) => {
+    const w = await open({ ticket: "new" });
+    change(w);
+    expect((await w.settle()).notes).toContain(why);
+    expect(await w.questions()).toEqual([]);
+    untouched(w);
+  });
+
+  /** A question about this head, asked while the setting was off. */
+  async function askedFirst() {
+    const w = await due({ config: { selfImprovement: { repo: "o/k" } } });
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    return w;
+  }
+
+  it.each<[string, (w: World) => Promise<unknown>, string]>([
+    ["a signed hold", (w) => w.answer("hold"), "answered hold acted"],
+    ["a question the owner took back", async (w) => w.store.withdraw((await w.last()).posted.id, "mine"), "withdrawn"],
+    ["an open question", async () => {}, "open"],
+    ["an unsigned merge", async (w) => w.store.answer((await w.last()).posted.id, { chosen: "merge", by: "cli" }), "answered merge"],
+    ["an unsigned hold", async (w) => w.store.answer((await w.last()).posted.id, { chosen: "hold", by: "cli" }), "answered hold"],
+  ])("%s keeps this head from merging and asks nothing new, and a new head merges", async (_, act, left) => {
+    const w = await askedFirst();
+    await act(w);
+    await w.configure(ON);
+    await w.run();
+    await w.run();
+    expect(await w.questions()).toEqual([left]);
+    untouched(w);
+    w.push(B);
+    await w.settle();
+    expect(w.gh.merges).toEqual([expect.objectContaining({ sha: B })]);
+    expect(w.comments()).toEqual([RECORD]);
+    expect(await w.questions()).toHaveLength(1);
+  });
+
+  it.each([["on", true, false], ["off", false, false], ["on, and the label after the answer", true, true]])("a labelled one merges on a signed merge with no comment, with the setting %s", async (_, autoMerge, later) => {
+    const w = await due({ config: { selfImprovement: { repo: "o/k", autoMerge: later ? false : autoMerge } }, pull: { labels: later ? [] : ["klyro:ask-before-merge"] } });
+    await w.run();
+    expect(await w.questions()).toEqual(["open"]);
+    await w.answer("merge");
+    if (later) {
+      await w.configure(ON);
+      w.label("klyro:ask-before-merge");
+    }
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([]);
+    expect(await w.questions()).toEqual(["answered merge acted"]);
+  });
+
+  it.each([
+    ["updates.channel", { auto: true, channel: "release" }],
+    ["updates.auto", { auto: false, channel: "branch" }],
+  ])("the last read stops the merge before the comment when only %s changed so that auto update follows the branch", async (_, updates) => {
+    const w = await due({ config: { ...ON, updates } });
+    w.beforeLastRead(() => w.configure({ ...ON, updates: { auto: true, channel: "branch" } }));
+    expect((await w.run()).notes).toContain("this machine installs what is merged by itself by now");
+    untouched(w);
+  });
+
+  type Open = Awaited<ReturnType<typeof open>>;
+  it.each<[string, (w: Open) => unknown]>([
+    ["the setting off", (w) => w.configure({ selfImprovement: { repo: "o/k" } })],
+    ["auto update on the branch", (w) => w.configure({ ...ON, updates: { auto: true, channel: "branch" } })],
+    ["a config that cannot be read", (w) => writeFile(w.paths.configFile, "{")],
+    ["the label", (w) => w.label("KLYRO:ask-before-merge")],
+    ["a new head", (w) => w.push(B)],
+    ["another base branch", (w) => (w.pull.baseRefName = "next")],
+    ["another base branch that is the default one", (w) => Object.assign(w.pull, { baseRefName: "next", defaultBranch: "next" })],
+    ["a draft", (w) => (w.pull.isDraft = true)],
+    ["a track ticket's closing line", (w) => (w.pull.closes = ["o/k#2"])],
+    ["an open question", (w) => w.store.post(sampleTriageDecision({ id: "merge-triage-7-x", pr: PR, track: PR, evidence: [{ fact: `The head commit is ${A}, and the base branch is main`, source: "x" }] }))],
+    ["a hold", async (w) => {
+      await w.store.post(sampleTriageDecision({ id: "merge-triage-7-x", pr: PR, track: PR, evidence: [{ fact: `The head commit is ${A}, and the base branch is main`, source: "x" }] }));
+      await w.answer("hold");
+    }],
+  ])("the last read stops the merge before the comment when it shows %s", async (_, change) => {
+    const w = await due({ ticket: "new" });
+    w.beforeLastRead(() => change(w));
+    await w.run();
+    untouched(w);
+  });
+
+  it.each<[string, (w: Open) => unknown]>([
+    ["an approval that is gone", (w) => Object.assign(w.pull, { reviews: [], reviewDecision: "REVIEW_REQUIRED" })],
+    ["a check that failed", (w) => (w.pull.checks = "FAILURE")],
+    ["a conflict", (w) => Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })],
+    ["a gate result that is gone", (w) => (w.pull.gate = "none")],
+  ])("%s, once its files were read, stops the merge before the comment", async (_, change) => {
+    const w = await due();
+    let files = 0;
+    w.hook.before = async (op) => {
+      if (op.endsWith("/files") && ++files === 1) await change(w);
+    };
+    expect((await w.run()).notes).toContain("its approval, checks, merge state or gate results changed right before the merge");
+    expect(files).toBe(1);
+    untouched(w);
+  });
+
+  it("a comment that fails stops the merge in that run, and the next one merges", async () => {
+    const w = await due();
+    w.hook.before = (op) => (op.endsWith("/comments") ? Response.json({ message: "no" }, { status: 403 }) : undefined);
+    expect((await w.run()).notes).toContain("the record of this merge could not be posted");
+    untouched(w);
+    w.hook.before = undefined;
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toEqual([RECORD]);
+  });
+
+  // The clerk the CLI builds always has a way to comment, so this one gets its host by hand.
+  it.each([[false, 0], [true, 1]])("a code host that can comment (%s) gives %i merges", async (comments, merges) => {
+    const w = await open();
+    const host = new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: "t", fetch: w.fetch, throttle: false, onWarn: () => {} }));
+    const pulls: TriageChangesDeps["pulls"] = {
+      linked: (ticket) => host.changesClosing(ticket),
+      body: async () => "",
+      merge: (pull, sha) => host.merge(pull, sha),
+      closeIssue: async () => {},
+      files: (pull) => host.changeFiles(pull),
+      origin: (pull, read) => host.changeOrigin(pull, read),
+      inFull: (pull) => host.changeInFull(pull),
+      viewer: () => host.owner(),
+      ...(comments ? { comment: (pull, body) => host.commentOnChange(pull, body) } : {}),
+    };
+    const deps: TriageChangesDeps = { pulls, registry: w.registry, inbox: w.inbox, stateDir: w.paths.stateDir, clock: w.clock, triageRepo: "o/k", triageMergeRules: async () => ({ autoMerge: true, updatesFromBranch: false }) };
+    const state = emptyState();
+    const notes: string[] = [];
+    for (const wait of [0, SETTLE_MS]) {
+      w.clock.advance(wait);
+      await followTriageChanges(deps, { state, trouble: await TriageTrouble.open(deps), viewer: await host.owner(), fresh: new Set(), act: () => {}, note: (line) => notes.push(line), save: async () => {} });
+    }
+    expect(w.gh.merges).toHaveLength(merges);
+    expect(w.comments()).toHaveLength(merges);
+    expect(notes.join("\n").includes("this code host cannot post comments")).toBe(!comments);
+  });
+
+  it("a clerk.json that cannot be saved stops the merge in that run", async () => {
+    const w = await due();
+    vi.spyOn(ClerkStateStore.prototype, "write").mockRejectedValueOnce(new Error("disk full"));
+    expect((await w.run()).notes).toContain("the record of this merge could not be saved (disk full)");
+    expect(w.gh.merges).toEqual([]);
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    // The end of that run saved the mark.
+    expect(w.comments()).toEqual([RECORD]);
+  });
+
+  it.each([["without a second comment", {}, 0], ["with one more that names the excepted file", { gates: { sensitiveExcept: ["build.ts"], holdNewDependencies: false } }, 1]])("a merge GitHub refuses is tried again %s", async (_, gates, excepted) => {
+    const w = await due({ config: { ...ON, sensitivePaths: [] }, pull: { files: changed("docs/a.md") } });
+    w.hook.before = (op) => (op.endsWith("/merge") ? Response.json({ message: "not now" }, { status: 403 }) : undefined);
+    expect((await w.run()).notes).toContain("not now");
+    expect(w.comments()).toEqual([RECORD]);
+    w.hook.before = undefined;
+    if (excepted > 0) {
+      // The names are kept per head, so the file counts from the next run on.
+      const file = join(w.paths.stateDir, "clerk.json");
+      const state = JSON.parse(await readFile(file, "utf8"));
+      state.pullFiles[PR].names = ["build.ts"];
+      await writeFile(file, JSON.stringify(state));
+      await w.configure({ ...ON, ...gates });
+    }
+    await w.run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments()).toHaveLength(1 + excepted);
+    if (excepted > 0) expect(w.comments().at(-1)).toContain("It changes 1 sensitive file that");
+  });
+
+  it("a dry run posts, saves and merges nothing, and says what it would do", async () => {
+    const w = await due();
+    const file = join(w.paths.stateDir, "clerk.json");
+    const before = await readFile(file, "utf8");
+    const { actions } = await w.run(true);
+    expect(actions).toContain(`would post the record of a merge without asking on ${PR}`);
+    expect(actions).toContain(`would squash-merge ${PR}`);
+    expect(await readFile(file, "utf8")).toBe(before);
+    expect(w.writes()).toEqual([]);
+    untouched(w);
+  });
+});
+
+it("neither a track's autoMerge nor the gate's lets one merge without asking", async () => {
+  const w = await world({ ticket: "new", config: { selfImprovement: { repo: "o/k" }, gates: { autoMerge: true } } });
+  await w.registry.setSwitch(parseTicketRef("o/k#1"), "autoMerge", "true");
+  await w.settle();
+  expect(await w.questions()).toEqual(["open"]);
+  expect((await w.last()).posted.why).toBe("The daily triage opened this pull request and it is on no track, so Klyro merges it only with your go-ahead.");
+  expect(w.gh.merges).toEqual([]);
+});
+
+describe.each([["off", false], ["on", true]])("a ticket's pull request with selfImprovement.autoMerge %s", (_, autoMerge) => {
+  /** The ticket o/k#2 in review with its pull request, on no record of the triage's; its file always asks in one of the triage's. */
+  async function ticketed(trackMerges: boolean) {
+    const w = await open({ ticket: "review", recorded: false, config: { selfImprovement: { repo: "o/k", autoMerge } }, pull: { headRefName: "klyro/2", closes: ["o/k#2"], files: changed("src/quality/report.ts") } });
+    if (trackMerges) await w.registry.setSwitch(parseTicketRef("o/k#1"), "autoMerge", "true");
+    await w.settle();
+    await w.run();
+    return w;
+  }
+
+  it("asks while its track's autoMerge is off", async () => {
+    const w = await ticketed(false);
+    expect(await w.questions()).toEqual(["open"]);
+    expect((await w.last()).posted.why).not.toContain("selfImprovement");
+    untouched(w);
+  });
+
+  it("merges by its track's autoMerge, whatever always asks in one of the triage's", async () => {
+    const w = await ticketed(true);
+    expect(w.gh.merges).toEqual([expect.objectContaining({ pull: PR, sha: A })]);
+    // The only question is whether to close the track, whose one ticket is done.
+    expect((await w.store.list()).map((d) => d.posted.question)).toEqual(["Its one ticket is closed. Close the track o/k#1?"]);
+    expect(w.comments().join()).not.toContain("selfImprovement");
+  });
 });

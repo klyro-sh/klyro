@@ -543,7 +543,7 @@ describe("the passkey notice", () => {
     expect(named("Safety")).toEqual(
       labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
     );
-    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.repo"])]);
+    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.autoMerge", "selfImprovement.repo"])]);
     for (const name of ["Safety", "Housekeeping"]) {
       expect(notice(name)).toContain("Register one on Klyro's Mac first.");
       expect(notice(name)).not.toContain("terminal");

@@ -11,6 +11,18 @@ export const PREVIEW_RUNTIME_OWNER_ONLY = "Only the owner lets workers run on a 
 const PREVIEW_RUNTIME_PATH = ["sessions", "worker", "allowPreviewRuntime"];
 /** The preview switch and each parent that holds it, as keys of `klyro config set`: setting a parent replaces the switch too. The command and the guard both refuse these. */
 export const PREVIEW_RUNTIME_KEYS: readonly string[] = PREVIEW_RUNTIME_PATH.map((_, at) => PREVIEW_RUNTIME_PATH.slice(0, at + 1).join("."));
+export const MERGE_RULE_OWNER_ONLY =
+  "Only the owner changes whose pull requests Klyro merges by itself, which files make it ask, whose checks count and whether this machine updates itself, in a terminal or on the Settings page; a Klyro session never does.";
+/** Keys of `klyro config set` refused in a session as they stand: the triage's merges, the updates that make each of them ask, and each group that holds a key refused here. The other keys of these groups stay allowed. */
+export const MERGE_RULE_KEYS: readonly string[] = ["selfImprovement", "selfImprovement.autoMerge", "selfImprovement.repo", "github", "updates", "updates.auto", "updates.channel"];
+/** Keys refused with everything under them. */
+export const MERGE_RULE_TREES: readonly string[] = ["sensitivePaths", "github.checksApp"];
+
+/** Whether setting `key` changes what decides a merge that asks nobody. The guard refuses the same keys. */
+export function setsMergeRule(key: string): boolean {
+  return MERGE_RULE_KEYS.includes(key) || MERGE_RULE_TREES.some((tree) => key === tree || key.startsWith(`${tree}.`));
+}
+
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
 export const SECRET_OWNER_ONLY = "Only the owner stores, lists and removes secrets, in a terminal; a Klyro session never does.";
@@ -18,6 +30,7 @@ export const DRAFT_OWNER_ONLY = "Only the owner edits, approves, sends back, pub
 export const ENV_OWNER_ONLY = "Only the owner lists, makes, binds or removes environments, in a terminal; a Klyro session never does.";
 export const LINEAR_KEY_OWNER_ONLY = "Only the owner checks, sets or removes the Linear API key, in a terminal; a Klyro session never does.";
 export const LINEAR_CONNECT_OWNER_ONLY = "Only the owner lists the Linear teams, connects one or disconnects Linear, in a terminal; a Klyro session never does.";
+export const PUSH_OWNER_ONLY = "Only the owner checks, sets or removes the Apple and Google push keys, in a terminal; a Klyro session never does.";
 export const RUNTIME_SIGN_IN_OWNER_ONLY = "Only the owner signs an AI runtime in, in a terminal on Klyro's machine; a Klyro session or a script never does.";
 export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager closes a ticket; no other Klyro session does.";
 export const TICKET_BLOCK_MANAGER_ONLY = "Only the owner or a track's manager makes one ticket block another; no other Klyro session does.";

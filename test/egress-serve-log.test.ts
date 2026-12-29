@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EgressLog } from "../src/egress/serve-log.js";
+import type { SecretMisuse, SecretUse } from "../src/egress/tls-end.js";
 import { FakeClock } from "./helpers.js";
 
 const MINUTE = 60_000;
@@ -132,5 +133,60 @@ describe("the log of klyro egress serve", () => {
     log.event("x");
     log.refusal("a", { host: "h.test", port: 443, reason: "not-listed" });
     log.end();
+  });
+
+  describe("of a session's secrets", () => {
+    const use = (more: Partial<SecretUse> = {}): SecretUse => ({ secret: "openai", host: "api.test", method: "POST", path: "/MARKER", status: 200, ...more });
+    const misuse = (more: Partial<SecretMisuse> = {}): SecretMisuse => ({ secret: "openai", host: "api.test", place: "body", ...more });
+
+    it("prints a use without its path, again only after an hour, and a misuse again after a minute", () => {
+      const { clock, lines, log } = setup();
+      const both = (): void => {
+        log.use("a", use());
+        log.misuse("a", misuse());
+      };
+      both();
+      both();
+      log.use("a", use({ path: "/other" }));
+      const [used, misused] = ["a: used openai on api.test: POST 200\n", "a: misused openai on api.test: body\n"];
+      expect(lines).toEqual([used, misused]);
+      clock.advance(MINUTE - 1);
+      both();
+      expect(lines).toHaveLength(2);
+      clock.advance(1);
+      both();
+      expect(lines.slice(2)).toEqual([misused]);
+      clock.advance(HOUR - MINUTE - 1);
+      log.use("a", use());
+      expect(lines).toHaveLength(3);
+      clock.advance(1);
+      log.use("a", use());
+      log.use("a", use({ status: "failed" }));
+      expect(lines.slice(3)).toEqual([used, "a: used openai on api.test: POST failed\n"]);
+    });
+
+    it("limits each kind on its own, so that none hides another", () => {
+      const { clock, lines, log, refuse } = setup();
+      for (let i = 0; i < 21; i++) log.misuse("a", misuse({ host: `h${i}.test` }));
+      expect(lines).toHaveLength(20);
+      log.use("a", use());
+      refuse("h.test");
+      expect(lines.slice(20)).toEqual(["a: used openai on api.test: POST 200\n", "a: refused h.test:443: not-listed\n"]);
+      for (let i = 0; i < 22; i++) log.use("a", use({ host: `h${i}.test` }));
+      clock.advance(MINUTE);
+      lines.length = 0;
+      log.tick();
+      expect(lines).toEqual(["a: 3 more uses in a minute, not printed\n", "a: 1 more misuses in a minute, not printed\n"]);
+    });
+
+    it("remembers at most 1,200 lines of each kind", () => {
+      const { clock, log } = setup();
+      for (let i = 0; i < 1_300; i++) {
+        log.use("a", use({ host: `h${i}.test` }));
+        log.misuse("a", misuse({ host: `h${i}.test` }));
+        clock.advance(MINUTE / 20);
+      }
+      expect([log.remembered("a", "uses"), log.remembered("a", "misuses"), log.remembered("a")]).toEqual([1_200, 1_200, 0]);
+    });
   });
 });

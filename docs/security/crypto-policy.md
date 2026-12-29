@@ -82,6 +82,7 @@ Every stored key and credential records its algorithm and has a way to rotate it
 | Device keys (registered on the localhost page; they sign decision answers only, which the routes take with the scope `answer`, granted by the owner on the approval page) | `identity/device-keys.json` | Explicitly: each key's `algorithm`, `ES256` | Removed with its client by a revoke or the removal of the passkey that approved it, or with `klyro remote keys remove <id>`; the app then signs in as a new client, and the owner registers its new key |
 | Sign-in code | `identity/enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro identity code` and `klyro identity reset` replace it |
 | Age key of the secret store | The OS keychain, service `klyro-secret-store`; what it opens is `secrets.sops.json` in Klyro's config folder | In the key's own form: `AGE-SECRET-KEY-1` and the recipient's `age1` name X25519 | `klyro secret rotate-key`: makes a new key, encrypts the file to it, and then removes the old key |
+| Apple and Google push keys | The secret store, under `klyro-push-apple-production`, `klyro-push-apple-sandbox` and `klyro-push-google` | Inside each PKCS#8 private key: EC on P-256 for Apple, RSA of 2048 to 4096 bits for Google | `klyro push setup` with a new key replaces it; then revoke the old one at Apple or Google |
 
 A passkey's algorithm is read from its COSE key and has no field of its own in `passkey.json`, `remote-keys.json` or their public copies:
 
@@ -162,6 +163,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/sessions/service.ts`: the hash in a session's name, and the hash of its settings file in the launch record.
 - `src/tickets/brief.ts`: the brief review hash, which a review record names.
 - `src/tracks/service.ts`: the hash of a ticket's result comment, which pins the text a question was asked about.
+- `src/verify.ts`: the hash of each file in `dist/`, compared with the manifest that a release published.
 - `web/src/views/settings/LinearKey.tsx`: the signed digest of a Linear API key, worked out in the browser.
 - `web/src/views/settings/SigningKey.tsx`: the fingerprint of a device key, worked out in the browser.
 
@@ -184,6 +186,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/memory.ts`: the record ids of facts in the repo memory.
 - `src/quality/ci-proof.ts`: the token that lets the CI runner read commands again after a proof's output.
 - `src/quality/prove-queue.ts`: the tokens in the proof queue's lock file and waiters' files, the names of the latter, and the name a stale file is moved aside to.
+- `src/release-reminder.ts`: the release reminder's separator between changelog entries, one that no entry's text can match; no key, no secret.
 - `src/runtimes/claude-code/plugin.ts`: the temporary folder names of a plugin copy.
 - `src/runtimes/codex/sandbox.ts`: Codex permission profile names.
 - `src/runtimes/opencode/run.ts`: the password of OpenCode's server.

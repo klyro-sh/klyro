@@ -32,3 +32,6 @@ export function isLocalAddress(text: string): boolean {
 
 /** A host a session may reach: an entry of `sessions.network.allow` and of an egress proxy's list, `*.` for subdomains and `:port` for one port. */
 export const HOST_ENTRY = /^(\*\.)?[A-Za-z0-9.-]+(:\d+)?$/;
+
+/** A full commit id, SHA-1 or SHA-256, in lower case. */
+export const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
