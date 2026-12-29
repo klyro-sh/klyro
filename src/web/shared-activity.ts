@@ -52,6 +52,7 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postEnvironmentSign: "Gave workers more in an environment",
   postEnvironmentChange: "Changed an environment",
   postLinearKey: "Changed the Linear API key",
+  postRuntimeSignIn: "Started a sign-in to an AI runtime",
   postDraftApprove: "Approved a draft",
   postDraftReturn: "Sent a draft back",
 };

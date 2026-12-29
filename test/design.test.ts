@@ -896,6 +896,7 @@ describe("the width tokens", () => {
     "updates.css": [".updates-list"],
   };
   const ITEMS = [".inbox-decision", ".inbox-need"];
+  const APPROVAL = ".studio-approve";
 
   it.each(Object.entries(ROWS))("hold the rows, forms and long texts of %s to --row-width", async (file, selectors) => {
     const css = await readFile(join(WEB_SRC, "views", file), "utf8");
@@ -916,12 +917,37 @@ describe("the width tokens", () => {
     }
   });
 
+  it("hold the approval of a draft to --read-width", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "studio", "studio.css"), "utf8");
+    expect(declsFor(css, APPROVAL)["max-width"]).toBe("var(--read-width)");
+  });
+
   it("hold what the browser check measures", async () => {
     // Loaded as test/webcheck.test.ts loads it: its siblings' .ts suffixes are not for the root tsconfig.
     const { HELD } = (await import("../web/e2e/page-checks" + ".ts")) as { HELD: Readonly<Record<string, readonly string[]>> };
     expect(Object.keys(HELD).sort()).toEqual(["--read-width", "--row-width"]);
-    expect([...(HELD["--read-width"] ?? [])].sort()).toEqual([...ITEMS].sort());
+    expect([...(HELD["--read-width"] ?? [])].sort()).toEqual([...ITEMS, APPROVAL].sort());
     expect([...(HELD["--row-width"] ?? [])].sort()).toEqual(Object.values(ROWS).flat().sort());
+  });
+});
+
+describe("the approval of a draft", () => {
+  /** The properties that cut, clamp or scroll a text; the owner signs what the page shows, so its stylesheet has none. */
+  const HIDES = /(?:^|[;{\s])((?:max-(?:height|block-size))|(?:-webkit-)?line-clamp|text-overflow|overflow(?:-[xy]|-block|-inline)?)\s*:/g;
+  const hiding = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(HIDES)].map((m) => m[1]);
+
+  it("has no style that hides a part of a text", async () => {
+    const css = await readFile(join(WEB_SRC, "views", "studio", "studio.css"), "utf8");
+    expect(hiding(css)).toEqual([]);
+    expect(css).toContain("overflow-wrap: anywhere");
+    for (const property of ["max-height", "line-clamp", "-webkit-line-clamp", "text-overflow", "overflow", "overflow-y"]) expect(hiding(`.a { color: red; ${property}: 1; }`), property).toEqual([property]);
+  });
+
+  it("starts each class of its own with studio-, and uses none that scrolls", async () => {
+    const dir = join(WEB_SRC, "views", "studio");
+    const css = await readFile(join(dir, "studio.css"), "utf8");
+    expect([...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]).filter((c) => !/^(?:studio-|k-)/.test(c ?? ""))).toEqual([]);
+    for (const file of ["Approval.tsx", "Revision.tsx"]) expect(await readFile(join(dir, file), "utf8"), file).not.toMatch(/className="[^"]*\b(?:prompt|log|screen)\b/);
   });
 });
 

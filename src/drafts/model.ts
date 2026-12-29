@@ -4,6 +4,7 @@ import { isRepoName, UUID } from "../patterns.js";
 import { formatTicketRef, parseTicketRef, TRACKER_IDS } from "../refs.js";
 import { LINE_END } from "../text.js";
 import { traitsFor } from "../tracker/traits.js";
+import { DRAFT_ID, MAX_REASON } from "./shared-rules.js";
 
 /**
  * A track that does not exist yet (SPEC "Track Authoring", "The draft"): its
@@ -12,8 +13,7 @@ import { traitsFor } from "../tracker/traits.js";
  * refused value repeats the value: a draft may hold a secret somebody pasted.
  */
 
-/** A draft's id: `dr-` and 8 lowercase hex characters. */
-export const DRAFT_ID = /^dr-[0-9a-f]{8}$/;
+export { DRAFT_ID };
 /** The text of a local id, for every pattern that holds one. */
 const LOCAL = "[a-z][a-z0-9-]{0,39}";
 /** The id of a ticket or a requirement within its draft. */
@@ -186,7 +186,7 @@ export const approvalSchema = z.strictObject({
 export type DraftApproval = z.infer<typeof approvalSchema>;
 
 /** Why the owner sent a draft back: any lines, kept as given. */
-export const reasonSchema = text(4_000).refine((value) => value.trim() !== "", "must not be empty");
+export const reasonSchema = text(MAX_REASON).refine((value) => value.trim() !== "", "must not be empty");
 
 const returnSchema = z.strictObject({ revision: number, hash, at: time, reason: reasonSchema });
 

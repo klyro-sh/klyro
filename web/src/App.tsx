@@ -24,6 +24,7 @@ import { Now } from "./views/Now";
 import { Settings } from "./views/Settings";
 import { Shipped } from "./views/Shipped";
 import { NO_ANSWER, SignIn } from "./views/SignIn";
+import { Approval } from "./views/studio/Approval";
 import { System, type SystemTab } from "./views/System";
 import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 
@@ -46,13 +47,13 @@ const here = () => location.pathname + location.search;
 /**
  * The view an address (a path and its query) shows. It goes through `movedPage` first: an old address that an earlier
  * version of the app left in the browser's history comes back without a request, so no server redirects it.
- * /system shows the view its `tab` names, or Health. Over Tailscale every view shows only with `remote.full` on, but a `localOnly` place, which never does; REMOTE_PLACES always do.
+ * /system shows the view its `tab` names, or Health, and /studio only the approval of a draft. Over Tailscale every view shows only with `remote.full` on, but a `localOnly` place, which never does; REMOTE_PLACES always do.
  */
 export function viewFor(address: string, remote = false, full = false): ViewPath {
   const [typedPath, typedQuery] = splitQuery(address);
   const [path, query] = splitQuery(movedPage(typedPath, typedQuery) ?? address);
   const page = path === "/system" ? systemView(query) : path;
-  if (!isView(page)) return HOME;
+  if (!isView(page) || (page === "/studio" && approvalOf(query) === undefined)) return HOME;
   if (!remote) return page;
   if (isLocalOnly(page)) return HOME;
   return full || REMOTE_PLACES.some((p) => p.path === page) ? page : HOME;
@@ -62,6 +63,13 @@ export function viewFor(address: string, remote = false, full = false): ViewPath
 function splitQuery(address: string): [path: string, query: string] {
   const at = address.indexOf("?");
   return at === -1 ? [address, ""] : [address.slice(0, at), address.slice(at)];
+}
+
+/** The draft whose approval a query of /studio names; undefined for every other address of the Studio, which is not built yet. */
+function approvalOf(query: string): string | undefined {
+  const params = new URLSearchParams(query);
+  const draft = params.get("draft") ?? "";
+  return draft !== "" && params.get("step") === "approve" ? draft : undefined;
 }
 
 function systemView(query: string): ViewPath {
@@ -85,9 +93,9 @@ function systemTab(path: ViewPath): SystemTab | undefined {
   }
 }
 
-/** The place a view belongs to, as the navigation links to it: System for each of its tabs, and none for /design. */
+/** The place a view belongs to, as the navigation links to it: System for each of its tabs, and none for /design and /studio. */
 function placeOf(path: ViewPath): PlacePath | undefined {
-  if (path === "/design") return undefined;
+  if (path === "/design" || path === "/studio") return undefined;
   return systemTab(path) === undefined ? PLACES.find((p) => p.path === path)?.path : "/system?tab=health";
 }
 
@@ -213,6 +221,7 @@ function Page({ remote }: { remote: boolean }) {
   }, [screen.kind]);
   const path = viewFor(address, remote, full);
   const tab = systemTab(path);
+  const draft = path === "/studio" ? approvalOf(splitQuery(address)[1]) : undefined;
 
   useEffect(() => {
     const onPop = () => setAt({ address: here(), moved: true });
@@ -293,6 +302,7 @@ function Page({ remote }: { remote: boolean }) {
                   {known && path === "/memory" && <Memory />}
                   {known && path === "/environments" && <Environments />}
                   {known && path === "/design" && <Design />}
+                  {known && draft !== undefined && <Approval key={draft} id={draft} />}
                   {known && path === "/more" && <More go={go} />}
                 </main>
               </div>
