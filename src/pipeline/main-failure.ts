@@ -57,7 +57,7 @@ type Entry = z.infer<typeof entrySchema>;
 const fileSchema = z.strictObject({ version: z.literal(1), issues: z.record(z.string(), entrySchema) });
 type Entries = z.infer<typeof fileSchema>["issues"];
 
-export type MainFailureDeps = Pick<ClerkDeps, "pulls" | "tracks" | "registry" | "sessions" | "inbox" | "stateDir" | "clock" | "dryRun" | "triageRepo" | "triageFixes" | "pushAccess" | "startTriage">;
+export type MainFailureDeps = Pick<ClerkDeps, "pulls" | "tracks" | "registry" | "sessions" | "inbox" | "stateDir" | "clock" | "dryRun" | "triageRepo" | "triageFixes" | "pushAccess" | "startTriage" | "triageMergeRules">;
 
 /** What this part shares with the clerk's run. */
 export interface MainFailureRun {

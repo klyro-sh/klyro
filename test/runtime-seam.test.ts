@@ -85,8 +85,8 @@ function screenHits(path: string, text: string): string[] {
 
 /**
  * Claude Code's screen and folder-trust modules: outside src/runtimes/, code
- * reads a screen only through the role's runtime's `ScreenReader`
- * (`screenReaderFor`, `DEFAULT_SCREEN_READER`). The hook adapter
+ * reads a screen only through the session's runtime's `ScreenReader`
+ * (`sessionScreen`, `DEFAULT_SCREEN_READER`). The hook adapter
  * (`claude-code/hooks.ts`, klyro-sh/klyro#258) has its own rules below.
  */
 const SCREEN_MODULE = /from\s+["'][^"']*runtimes\/claude-code\/(screen|trust-prompt)\.js["']/;

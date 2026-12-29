@@ -4,7 +4,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { createSessionService } from "../src/context.js";
 import { resolvePaths } from "../src/paths.js";
-import type { StartedRole } from "../src/runtimes/choices.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import type { RuntimeScreen, ScreenReader } from "../src/runtimes/types.js";
@@ -65,7 +64,7 @@ class FakeTmux implements TmuxHost {
 
 const NAME = "klyro-worker-o-r-2-abcdef";
 
-async function setup(options: { fixture?: string; record?: Partial<SessionRecord>; screens?: (role: StartedRole) => RuntimeScreen } = {}) {
+async function setup(options: { fixture?: string; record?: Partial<SessionRecord>; screens?: (record: SessionRecord) => RuntimeScreen } = {}) {
   const stateDir = await tempDir();
   const cwd = await tempDir();
   const projects = join(await tempDir(), "projects");
@@ -271,9 +270,9 @@ describe("answerTrust", () => {
 
 /** Claude Code's reader with other trust keys, as a runtime with its own prompt would press; the fake tmux records any key name. */
 const OTHER_KEYS: ScreenReader = { ...CLAUDE_CODE_SCREEN, trust: { ...CLAUDE_CODE_SCREEN.trust, keys: { toTrust: "Up" as NamedKey, confirm: "Space" as NamedKey } } };
-const workerOnly = (role: StartedRole): RuntimeScreen => (role === "worker" ? { reader: OTHER_KEYS, runtimeName: "Other AI", kind: "claude-code" } : { reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code", kind: "claude-code" });
+const workerOnly = ({ role }: SessionRecord): RuntimeScreen => (role === "worker" ? { reader: OTHER_KEYS, runtimeName: "Other AI", kind: "claude-code" } : { reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code", kind: "claude-code" });
 
-describe("answerTrust with the role's runtime's reader", () => {
+describe("answerTrust with the session's runtime's reader", () => {
   it("presses a worker's runtime's own keys", async () => {
     const w = await setup({ screens: workerOnly });
     w.tmux.screens = [w.prompt, w.moved];

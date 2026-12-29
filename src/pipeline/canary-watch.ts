@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.js";
 import { CANARY_WAIT_MS, type CanaryRead, NO_ANSWER, NO_REFUSAL_SEEN, readCanary, RECORD_UNREADABLE, unproven } from "../sessions/canary.js";
-import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
+import { sessionScreen } from "../runtimes/index.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { errorReason } from "./errors.js";
 import type { ClerkState } from "./state.js";
@@ -78,7 +78,7 @@ function failure(read: CanaryRead): string | undefined {
 
 /** Whether a pending session had its time. The wait starts again on each run that finds it waiting for the owner, and after a gap between two clerk runs. */
 async function waitedTooLong(deps: CanaryWatchDeps, state: ClerkState, session: SessionView): Promise<boolean> {
-  const { name, role, startedAt } = session.record;
+  const { name, startedAt } = session.record;
   const now = deps.clock.now();
   const key = `canary:${name.toLowerCase()}:${startedAt}`;
   const seenKey = `${key}:seen`;
@@ -86,7 +86,7 @@ async function waitedTooLong(deps: CanaryWatchDeps, state: ClerkState, session: 
   // Not seen before: no clerk ran since the start.
   const gap = now - (state.sent[seenKey] ?? started) > CLERK_GAP_MS;
   state.sent[seenKey] = now;
-  if (gap || session.state !== "running" || (await turnEndedOnOwner(deps, name, role))) {
+  if (gap || session.state !== "running" || (await turnEndedOnOwner(deps, session.record))) {
     state.sent[key] = now;
     return false;
   }
@@ -94,7 +94,7 @@ async function waitedTooLong(deps: CanaryWatchDeps, state: ClerkState, session: 
 }
 
 /** Whether the session's screen says that its turn ended on a usage limit or a missing sign-in. */
-async function turnEndedOnOwner(deps: CanaryWatchDeps, name: string, role: SessionView["record"]["role"]): Promise<boolean> {
-  const screen = await deps.sessions.readScreen(name, { styles: true });
-  return endedTurnOn(deps.screens?.(role).reader ?? DEFAULT_SCREEN_READER, screen) !== undefined;
+async function turnEndedOnOwner(deps: CanaryWatchDeps, record: SessionView["record"]): Promise<boolean> {
+  const screen = await deps.sessions.readScreen(record.name, { styles: true });
+  return endedTurnOn((deps.screens ?? sessionScreen)(record).reader, screen) !== undefined;
 }

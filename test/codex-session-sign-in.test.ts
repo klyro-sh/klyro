@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { clerkSignedIn } from "../src/context.js";
+import type { SessionKind } from "../src/runtimes/choices.js";
+import type { SessionRecord } from "../src/sessions/registry.js";
 import { prepareCodexHome } from "../src/runtimes/codex/home.js";
 import { codexSessionEnv } from "../src/runtimes/codex/session-file.js";
 import { codexSessionSignIn } from "../src/runtimes/codex/session-sign-in.js";
@@ -136,6 +138,7 @@ describe("the command", () => {
 
 describe("the clerk's signedIn", () => {
   const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
+  const session = (role: "worker" | "manager", kind?: SessionKind): SessionRecord => ({ name: "s", role, ref: "o/r#2", cwd: "/w", startedAt: "2026-12-10T12:00:00.000Z", ...(kind !== undefined ? { kind } : {}) });
   const codexSaysNo = () => fakeRunner((program) => ({ stdout: program === "claude" ? '{"loggedIn":true}' : "Not logged in" }));
 
   it("follows the file in Klyro's Codex home for a worker that may run on Codex, and runs no program", async () => {
@@ -143,13 +146,13 @@ describe("the clerk's signedIn", () => {
     const { run: runner, calls } = codexSaysNo();
     const signedIn = clerkSignedIn(parseConfig(WORKER), { run: runner, paths });
     const file = join(paths.stateDir, "codex-home", "auth.json");
-    expect(await signedIn("worker")).toBe(false);
+    expect(await signedIn(session("worker", "codex"))).toBe(false);
     await mkdir(join(paths.stateDir, "codex-home"), { recursive: true });
     await writeFile(file, "made up");
-    expect(await signedIn("worker")).toBe(true);
+    expect(await signedIn(session("worker", "codex"))).toBe(true);
     expect(calls).toEqual([]);
     // Claude Code still answers through its probe.
-    expect(await signedIn("manager")).toBe(true);
+    expect(await signedIn(session("manager"))).toBe(true);
     expect(calls.map(({ program }) => program)).toEqual(["claude", "claude"]);
   });
 
@@ -159,7 +162,19 @@ describe("the clerk's signedIn", () => {
     await writeFile(join(paths.stateDir, "codex-home", "auth.json"), "made up");
     const { run: runner, calls } = codexSaysNo();
     const off = { ...WORKER, sessions: { ...WORKER.sessions, sandbox: { enabled: false } } };
-    expect(await clerkSignedIn(parseConfig(off), { run: runner, paths })("worker")).toBe(false);
+    expect(await clerkSignedIn(parseConfig(off), { run: runner, paths })(session("worker", "codex"))).toBe(false);
     expect(calls.map(({ program }) => program)).toEqual(["codex", "codex"]);
+  });
+
+  it.each([
+    ["on Codex while its role is on Claude Code", {}, "codex"],
+    ["on Claude Code while its role is on Codex", WORKER, undefined],
+  ] as const)("cannot tell for a session %s, and runs no program", async (_what, config, kind) => {
+    const paths = await tempPaths();
+    await mkdir(join(paths.stateDir, "codex-home"), { recursive: true });
+    await writeFile(join(paths.stateDir, "codex-home", "auth.json"), "made up");
+    const { run: runner, calls } = codexSaysNo();
+    expect(await clerkSignedIn(parseConfig(config), { run: runner, paths })(session("worker", kind))).toBeNull();
+    expect(calls).toEqual([]);
   });
 });

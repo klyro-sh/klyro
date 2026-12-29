@@ -1,9 +1,11 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { adminCommand } from "../../../../src/web/shared-admin";
 import { type RuntimeStatus, type RuntimesView, runtimeBadge, SIGN_IN_WORDS } from "../../../../src/web/shared-runtime-status";
 import { useActions } from "../../action-dialog";
 import { api } from "../../api";
 import { timeOf } from "../../by-day";
-import { Badge, Button, ErrorState, FactList, useToast } from "../../components";
+import { Badge, Button, ErrorState, FactList } from "../../components";
+import { runtimeSignInHref } from "../../places";
 import { OnMac } from "./on-mac";
 
 const PATH = "/api/admin/runtimes";
@@ -77,13 +79,13 @@ export function RuntimeStatusLines({ id, checks: { rows, busy, error } }: { id: 
   const { sessions } = row;
   const facts = [
     { label: "Version", value: row.version ?? "unknown" },
-    ...(row.signIn === "none" ? [] : [{ label: "Sign-in", value: <SignIn words={SIGN_IN_WORDS[row.signIn]} command={found && row.signIn === "no" ? `klyro runtime sign-in ${id}` : undefined} /> }]),
+    ...(row.signIn === "none" ? [] : [{ label: "Sign-in", value: <SignIn words={SIGN_IN_WORDS[row.signIn]} missing={found && row.signIn === "no" ? { id, sessions: false } : undefined} /> }]),
     ...(sessions === undefined
       ? []
       : [
           {
             label: "Sessions' sign-in",
-            value: <SignIn words={sessions.used ? SIGN_IN_WORDS[sessions.signIn] : "not needed"} command={found && sessions.used && sessions.signIn === "no" ? `klyro runtime sign-in ${id} --sessions` : undefined} />,
+            value: <SignIn words={sessions.used ? SIGN_IN_WORDS[sessions.signIn] : "not needed"} missing={found && sessions.used && sessions.signIn === "no" ? { id, sessions: true } : undefined} />,
           },
         ]),
   ];
@@ -98,11 +100,10 @@ export function RuntimeStatusLines({ id, checks: { rows, busy, error } }: { id: 
   );
 }
 
-/** A sign-in, and the command that makes a missing one; signing in stays on the Mac. */
-function SignIn({ words, command }: { words: string; command: string | undefined }): ReactNode {
+/** A sign-in, and for a `missing` one the link to the page that makes it, with the command that does the same; signing in stays on the Mac. */
+function SignIn({ words, missing }: { words: string; missing: { readonly id: string; readonly sessions: boolean } | undefined }): ReactNode {
   const { remote } = useActions();
-  const toast = useToast();
-  if (command === undefined) return words;
+  if (missing === undefined) return words;
   if (remote) {
     return (
       <>
@@ -110,25 +111,16 @@ function SignIn({ words, command }: { words: string; command: string | undefined
       </>
     );
   }
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      toast.show("Copied", "good");
-    } catch {
-      toast.show("Could not copy", "bad");
-    }
-  };
+  const { id, sessions } = missing;
+  // A plain link: the page needs a policy it gets only when it is loaded, and the browser asks first when a change is unsaved.
   return (
     <>
       {words}
       <span className="pending">
-        <span>Run in a terminal:</span>
-        <code>{command}</code>
-        {navigator.clipboard !== undefined && (
-          <Button variant="secondary" aria-label={`Copy ${command}`} onClick={() => void copy()}>
-            Copy
-          </Button>
-        )}
+        <a href={runtimeSignInHref(id, sessions)} aria-label={sessions ? `Sign in Klyro's sessions on ${id}` : `Sign in to ${id}`}>
+          Sign in
+        </a>
+        <code>{adminCommand({ id: "runtime-sign-in", runtime: id, sessions })}</code>
       </span>
     </>
   );

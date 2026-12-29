@@ -30,12 +30,15 @@ vi.mock("@zuke/core", async (importOriginal) => {
   };
 });
 
+/** No test waits for real between two reads of GitHub. */
+vi.mock("node:timers/promises", async (importOriginal) => ({ ...(await importOriginal<typeof import("node:timers/promises")>()), setTimeout: async () => undefined }));
+
 vi.mock("@zuke/git", async (importOriginal) => {
   const original = await importOriginal<typeof import("@zuke/git")>();
   return { ...original, GitTasks: { ...original.GitTasks, fetch: async () => ({ code: 0 }) } };
 });
 
-const { needsReview } = await import("../build.js");
+const { conflictsWithBase, needsReview, readTrigger } = await import("../build.js");
 const { execute } = await import("@zuke/core");
 
 const HEAD = "a".repeat(40);
@@ -118,7 +121,10 @@ async function environment(over: Record<string, string | undefined> = {}, event:
 
 const answering = (body: unknown, status = 200) => vi.fn<typeof fetch>(async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status }));
 
-const decide = (env: Record<string, string | undefined>, request: typeof fetch): Promise<boolean> => needsReview((name) => env[name], request);
+const decide = async (values: Record<string, string | undefined>, request: typeof fetch): Promise<boolean> => {
+  const env = (name: string) => values[name];
+  return needsReview(await readTrigger(env), env, request);
+};
 
 describe("needsReview", () => {
   it("skips a ready-for-review run on a head the App already approved, and says so in one line", async () => {
@@ -285,13 +291,97 @@ describe("needsReview", () => {
   });
 });
 
+describe("conflictsWithBase", () => {
+  const CONFLICTS =
+    "review: aaaaaaa conflicts with its base branch, so GitHub has no merge of it to review and this run skips the review. The push that solves the conflict starts one.";
+  const state = (mergeable: string, head = HEAD, approvals: unknown[] = []) => ({ data: { repository: { pullRequest: { headRefOid: head, mergeable, reviews: { nodes: approvals } } } } });
+  /** Answers each read with the next body, and with the last one from then on. */
+  const inTurn = (...bodies: unknown[]) => {
+    let read = 0;
+    return vi.fn<typeof fetch>(async () => new Response(JSON.stringify(bodies[Math.min(read++, bodies.length - 1)])));
+  };
+  const conflicts = async (request: typeof fetch, env: Record<string, string | undefined> = {}, action = "synchronize", wait = async (_ms: number) => {}) => {
+    const values = await environment(env, JSON.stringify(payload(action)));
+    const read = (name: string) => values[name];
+    return conflictsWithBase(await readTrigger(read), read, request, wait);
+  };
+
+  it.each(["opened", "synchronize", "reopened", "ready_for_review"])("holds back the review of a head that conflicts, on %s, and says so in one line", async (action) => {
+    const request = inTurn(state("CONFLICTING"));
+    const wait = vi.fn(async (_ms: number) => {});
+    expect(await conflicts(request, {}, action, wait)).toBe(true);
+    expect(lines).toEqual([CONFLICTS]);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(wait.mock.calls).toEqual([[3_000]]);
+    const sent = JSON.parse(String(request.mock.calls[0]?.[1]?.body)) as { query: string; variables: unknown };
+    expect(sent.variables).toEqual({ owner: "klyro-sh", name: "klyro", number: 7 });
+    expect(sent.query).toContain("reviews(last: 1, states: [APPROVED])");
+  });
+
+  it("waits while GitHub still works it out", async () => {
+    expect(await conflicts(inTurn(state("UNKNOWN"), state("UNKNOWN"), state("CONFLICTING")))).toBe(true);
+  });
+
+  it.each<[string, unknown[], number]>([
+    ["can merge", [state("MERGEABLE")], 1],
+    ["can merge once GitHub worked it out", [state("UNKNOWN"), state("MERGEABLE")], 2],
+    ["conflicts in one read only", [state("CONFLICTING"), state("MERGEABLE")], 2],
+    ["conflicts in two reads that do not follow each other", [state("CONFLICTING"), state("UNKNOWN"), state("CONFLICTING"), state("UNKNOWN")], 5],
+    ["stays unknown", [state("UNKNOWN")], 5],
+    ["has another head by now", [state("CONFLICTING", OTHER)], 1],
+    ["conflicts while an approval stands, which only a review withdraws", [state("CONFLICTING", HEAD, [{ state: "APPROVED" }])], 1],
+    ["conflicts and got an approval between the reads", [state("CONFLICTING"), state("CONFLICTING", HEAD, [{ state: "APPROVED" }])], 2],
+  ])("does not hold it back, and prints nothing, when the pull request %s", async (_name, bodies, reads) => {
+    const request = inTurn(...bodies);
+    expect(await conflicts(request)).toBe(false);
+    expect(request).toHaveBeenCalledTimes(reads);
+    expect(lines).toEqual([]);
+  });
+
+  it.each<[string, Record<string, string | undefined>]>([
+    ["a comment started", { GITHUB_EVENT_NAME: "issue_comment" }],
+    ["is local", { GITHUB_EVENT_NAME: undefined }],
+    ["has no token", { GITHUB_TOKEN: "" }],
+    ["reviews another pull request", { ZUKE_REVIEW_PR: "8" }],
+  ])("asks GitHub nothing for a run that %s", async (_name, env) => {
+    const request = inTurn(state("CONFLICTING"));
+    expect(await conflicts(request, env)).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => typeof fetch]>([
+    ["throws", () => async () => Promise.reject(new Error(MARKER))],
+    ["answers 502", () => answering(MARKER, 502)],
+    ["answers with errors beside data", () => answering({ ...state("CONFLICTING"), errors: [{ message: MARKER }] })],
+    ["answers another shape", () => answering(state(MARKER))],
+  ])("does not hold it back, with one line, when the read %s", async (_name, request) => {
+    expect(await conflicts(request())).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines.join()).not.toContain(MARKER);
+  });
+});
+
 describe("the review target", () => {
+  it("skips both reviewers on a push that conflicts with the base branch", async () => {
+    for (const [name, value] of Object.entries(await environment({}, JSON.stringify(payload("synchronize"))))) vi.stubEnv(name, value);
+    vi.stubGlobal("fetch", answering({ data: { repository: { pullRequest: { headRefOid: HEAD, mergeable: "CONFLICTING", reviews: { nodes: [] } } } } }));
+    if (captured.build === undefined) throw new Error("build.ts passed no build to run");
+    const build = new captured.build() as ReviewBuild;
+    const security = vi.spyOn(build.securityReview, "validate").mockResolvedValue();
+    const general = vi.spyOn(build.generalReview, "validate").mockResolvedValue();
+    expect((await execute(build, build.review, { silent: true, cache: false })).ok).toBe(true);
+    expect(security).not.toHaveBeenCalled();
+    expect(general).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ["skips both reviewers and succeeds", [review()], 0],
-    ["runs both reviewers", [], 1],
-  ])("%s", async (_name, reviews, calls) => {
+    ["skips both reviewers and succeeds", [review()], 0, 1],
+    ["runs both reviewers", [], 1, 2],
+  ])("%s", async (_name, reviews, calls, reads) => {
     for (const [name, value] of Object.entries(await environment())) vi.stubEnv(name, value);
-    const request = answering(answer({ reviews }));
+    const body = answer({ reviews });
+    Object.assign(body.data.repository.pullRequest, { mergeable: "MERGEABLE" });
+    const request = answering(body);
     vi.stubGlobal("fetch", request);
     if (captured.build === undefined) throw new Error("build.ts passed no build to run");
     const build = new captured.build() as ReviewBuild;
@@ -301,7 +391,7 @@ describe("the review target", () => {
     const result = await execute(build, build.review, { silent: true, cache: false });
 
     expect(result.ok).toBe(true);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(reads);
     expect(security).toHaveBeenCalledTimes(calls);
     expect(general).toHaveBeenCalledTimes(calls);
   });

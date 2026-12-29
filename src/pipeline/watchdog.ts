@@ -5,13 +5,12 @@ import { isClerkFindingQuestion } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError } from "../lock.js";
-import type { StartedRole } from "../runtimes/choices.js";
 import { type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
+import type { SessionRecord } from "../sessions/registry.js";
 import type { SessionRestore } from "../sessions/restore.js";
-import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
-import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
+import { DEFAULT_SCREEN_READER, sessionScreen } from "../runtimes/index.js";
 import type { EndedTurn, RuntimeScreen, ScreenReader } from "../runtimes/types.js";
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
@@ -230,8 +229,8 @@ export interface WatchdogDeps {
   readonly stateDir: string;
   readonly dryRun?: boolean;
   readonly watchdog?: KlyroConfig["watchdog"];
-  /** A role's runtime's screen reader and display name; unset, Claude Code's. */
-  readonly screens?: (role: StartedRole) => RuntimeScreen;
+  /** The screen reader and display name of the runtime a session runs on; unset, `sessionScreen`. */
+  readonly screens?: (record: SessionRecord) => RuntimeScreen;
 }
 
 export interface WatchdogReport {
@@ -303,9 +302,9 @@ class Watchdog {
     return this.deps.dryRun === true;
   }
 
-  /** A role's runtime's screen reader and display name. */
-  private screenFor(role: StartedRole): RuntimeScreen {
-    return this.deps.screens?.(role) ?? DEFAULT_RUNTIME_SCREEN;
+  /** The screen reader and display name of the runtime a session runs on. */
+  private screenFor(record: SessionRecord): RuntimeScreen {
+    return (this.deps.screens ?? sessionScreen)(record);
   }
 
   private act(line: string): void {
@@ -380,7 +379,7 @@ class Watchdog {
     if (activity.state === "idle" && ticket?.status === "working" && (await sleepsOnWait(this.deps.stateDir, record.name, { tickets: this.state.tickets, decisions: this.deps.inbox?.store, now: this.now, tracks: this.tracks.map((t) => t.name), read: this.facts }))) return;
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
-    const { reader, runtimeName } = this.screenFor(role);
+    const { reader, runtimeName } = this.screenFor(record);
     const stall = classifyStall({ ...input, screen, reader });
     if (stall === undefined) return;
     // The owner is asked about a held finding on this head: the worker waits on that answer, not on a message.
@@ -606,7 +605,7 @@ class Watchdog {
     if (lastHour.length >= this.settings.capPerHour) return false;
     // Someone may have typed since the classification: the message would send their line with it.
     const screen = await this.deps.sessions.readScreen(name, { styles: true });
-    if (screen === undefined || this.screenFor(session.record.role).reader.typedText(screen) !== undefined) {
+    if (screen === undefined || this.screenFor(session.record).reader.typedText(screen) !== undefined) {
       this.report.notes.push(`${name}: its screen could not be read or shows a typed line; no message sent`);
       return false;
     }
@@ -702,7 +701,7 @@ class Watchdog {
       this.report.notes.push(`${name}: its screen could not be read; not restarted`);
       return;
     }
-    const { reader, runtimeName } = this.screenFor(session.record.role);
+    const { reader, runtimeName } = this.screenFor(session.record);
     if (reader.typedText(screen) !== undefined) {
       const text = needsYouText("unsent-prompt", name, Math.floor((this.now - entry.since) / 60_000), runtimeName);
       // Only the owner can send or clear what is typed there.
