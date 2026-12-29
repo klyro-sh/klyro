@@ -735,7 +735,8 @@ describe("checkReleaseTag", () => {
     // Checked out where the off-main tag points, that tag fails only the rule about main.
     const { remote, root } = await pair({ head: reason.endsWith("on main") ? at.off : at.signed });
     await make(remote);
-    expect(await checkTag(root)).toEqual({ kind: "refused", reason });
+    const elsewhere = reason === "its commit is not the one checked out";
+    expect(await checkTag(root)).toEqual({ kind: "refused", reason, ...(elsewhere ? { notCheckedOut: true } : {}) });
   });
 
   it("refuses a key that main does not list", async () => {

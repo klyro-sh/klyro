@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Command } from "commander";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerVerifyCommands } from "../src/commands/verify.js";
 import { type Runner, type RunOptions, type RunResult, runProcess } from "../src/exec.js";
 import { resolvePaths } from "../src/paths.js";
@@ -23,6 +23,8 @@ vi.mock("node:fs/promises", async (original) => {
 
 const REGISTRY = "https://registry.npmjs.org/";
 const NOW = Date.UTC(2026, 11, 26, 9, 30);
+/** Every test but those of the release check follows the branch. */
+const SKIPPED = "skip release: this install follows its branch by choice (`updates.channel` is `branch`), where Klyro checks no signatures";
 const VERIFIED = "249 packages have verified registry signatures";
 const OK: RunResult = { code: 0, stdout: "", stderr: "" };
 
@@ -46,13 +48,16 @@ function put(path: string, content = ""): void {
   writeFileSync(path, content);
 }
 
+const configFile = () => resolvePaths({ HOME: work }, work).configFile;
+const putChannel = (channel: string) => put(configFile(), JSON.stringify({ updates: { channel } }));
+
 const lockHash = () => createHash("sha512").update(readFileSync(at("package-lock.json"))).digest("hex");
 const integrityOf = (file: string) => `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
 const urlOf = (name: string) => `${REGISTRY}${name}/-/${name.replace(/^@.*\//, "")}-1.0.0.tgz`;
 
-/** Packs `files` as npm does, with whatever `extra` adds to the package folder. */
-function pack(files: Files, extra: (dir: string) => void = () => undefined): string {
-  const dir = mkdtempSync(join(work, "pack-"));
+/** Packs `files` as npm does, with whatever `extra` adds to the package folder, in a new folder of `base`. */
+function pack(files: Files, extra: (dir: string) => void = () => undefined, base = work): string {
+  const dir = mkdtempSync(join(base, "pack-"));
   for (const [path, content] of Object.entries(files)) put(join(dir, "package", path), content);
   extra(join(dir, "package"));
   const file = join(dir, "packed.tgz");
@@ -86,6 +91,7 @@ beforeEach(() => {
   [root, stateDir, temp] = [join(work, "clone"), join(work, "state"), join(work, "tmp")];
   mkdirSync(join(root, "node_modules"), { recursive: true });
   mkdirSync(temp);
+  putChannel("branch");
   vi.stubEnv("TMPDIR", temp);
   lock = {};
   served = new Map();
@@ -108,6 +114,10 @@ interface Options {
   readonly fetchTarballs?: VerifyDeps["fetchTarballs"];
   /** The text of package-lock.json; null for no file. */
   readonly lockText?: string | null;
+  /** The command's own environment. */
+  readonly env?: NodeJS.ProcessEnv;
+  /** Answers in place of git; undefined runs it. */
+  readonly git?: (args: readonly string[]) => RunResult | undefined;
 }
 
 interface Call {
@@ -122,6 +132,7 @@ async function verify(options: Options = {}) {
   const run: Runner = async (program, args, runOptions) => {
     calls.push({ program, args, options: runOptions });
     if (program === "npm" && args[0] === "audit") return { ...OK, stdout: `audited 3 packages\n\n${VERIFIED}\n`, ...options.audit };
+    if (program === "git" || program === "ssh-keygen") return (program === "git" ? options.git?.(args) : undefined) ?? runProcess(program, args, runOptions);
     if (program !== "tar") throw new Error(`unexpected program ${program}`);
     const result = await runProcess(program, args, runOptions);
     if (result.code !== 0) tarErrors.push(result.stderr);
@@ -137,7 +148,7 @@ async function verify(options: Options = {}) {
   if (lockText !== null) writeFileSync(at("package-lock.json"), lockText);
   let out = "";
   const fail = vi.fn();
-  const env = { HOME: work };
+  const env = options.env ?? { HOME: work };
   const program = new Command();
   registerVerifyCommands(
     program,
@@ -147,7 +158,7 @@ async function verify(options: Options = {}) {
   );
   await program.parseAsync(["node", "klyro", "verify", ...(options.args ?? [])]);
   const lines = out.split("\n").slice(0, -1);
-  return { lines, out, fails: fail.mock.calls.length, calls, fetches, tarErrors, dependencies: lines[0] ?? "", signatures: lines[1] ?? "" };
+  return { lines, out, fails: fail.mock.calls.length, calls, fetches, tarErrors, dependencies: lines[0] ?? "", signatures: lines[1] ?? "", release: lines[2] ?? "" };
 }
 
 /** Serves the tarballs under names that say nothing about them. */
@@ -166,7 +177,7 @@ async function expectProblem(text: string): Promise<void> {
 describe("klyro verify: dependencies", () => {
   it("passes a clean install and counts the optional package that is not there", async () => {
     const result = await verify();
-    expect(result.lines).toEqual(["pass dependencies: 3 packages match package-lock.json (1 optional not installed)", `pass signatures: ${VERIFIED}`]);
+    expect(result.lines).toEqual(["pass dependencies: 3 packages match package-lock.json (1 optional not installed)", `pass signatures: ${VERIFIED}`, SKIPPED]);
     expect(result.fails).toBe(0);
   });
 
@@ -436,6 +447,7 @@ describe("klyro verify: the result", () => {
       checks: [
         { name: "dependencies", status: "pass", detail: "3 packages match package-lock.json (1 optional not installed)" },
         { name: "signatures", status: "pass", detail: VERIFIED },
+        { name: "release", status: "skip", detail: SKIPPED.slice("skip release: ".length) },
       ],
     });
     expect(fails).toBe(0);
@@ -449,7 +461,7 @@ describe("klyro verify: the result", () => {
     expect(fails).toBe(1);
     const kept = JSON.parse(readFileSync(join(stateDir, "verify.json"), "utf8")) as object;
     expect(kept).toEqual(JSON.parse(lines[0] ?? ""));
-    expect(kept).toMatchObject({ root, checks: [{ name: "dependencies", status: "fail" }, { name: "signatures", status: "pass" }] });
+    expect(kept).toMatchObject({ root, checks: [{ name: "dependencies", status: "fail" }, { name: "signatures", status: "pass" }, { name: "release", status: "skip" }] });
     expect(kept).not.toHaveProperty("lock");
   });
 
@@ -466,7 +478,7 @@ describe("klyro verify: the result", () => {
     expect(JSON.parse(readFileSync(join(stateDir, "verify.json"), "utf8"))).toMatchObject({ lock: before });
   });
 
-  it("fails once with --json, and once when both checks fail", async () => {
+  it("fails once with --json, and once when two checks fail", async () => {
     put(at("node_modules/a/index.js"), "changed\n");
     expect((await verify({ args: ["--json"] })).fails).toBe(1);
     expect((await verify({ audit: { code: 1, stdout: "" } })).fails).toBe(1);
@@ -504,7 +516,7 @@ describe("klyro verify: the result", () => {
         throw new Error("boom");
       },
     });
-    expect(thrown.lines).toEqual(["fail dependencies: error: boom", `pass signatures: ${VERIFIED}`]);
+    expect(thrown.lines).toEqual(["fail dependencies: error: boom", `pass signatures: ${VERIFIED}`, SKIPPED]);
     expect(thrown.fails).toBe(1);
     expect(left()).toEqual([]);
     expect(existsSync(join(stateDir, "verify.json"))).toBe(true);
@@ -532,8 +544,323 @@ describe("klyro verify: the result", () => {
     expect(lines).toEqual([
       `fail dependencies: error: Klyro could not make a folder of its own in its state folder: ${join(stateDir, "run")} is not a folder`,
       `pass signatures: ${VERIFIED}`,
+      SKIPPED,
     ]);
     expect(fails).toBe(1);
     expect(fetches).toEqual([]);
+  });
+});
+
+describe("klyro verify: release", () => {
+  /** The keys, a signed release and a clone of it, made once; each test works on copies. */
+  let shared: string;
+  let env: NodeJS.ProcessEnv;
+  let fixture: { readonly lock: Record<string, Entry>; readonly served: Map<string, string>; readonly commit: string; readonly fingerprint: string };
+  let remote: string;
+
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const keyFile = (name: string) => join(shared, name);
+  const listing = (name: string) => `${name} namespaces="git" ${readFileSync(`${keyFile(name)}.pub`, "utf8").split(" ").slice(0, 2).join(" ")}\n`;
+  const sign = (tag: string, target: string, key = "alice", to = remote) =>
+    git(to, "-c", "gpg.format=ssh", "-c", `user.signingkey=${keyFile(key)}`, "tag", "-f", "-s", "-m", "release", tag, target);
+  const stamp = (commit: string, dirty = false, clone = root) => put(join(clone, "dist/build.json"), JSON.stringify({ commit, dirty }));
+  /** Commits what is in the clone and pushes it to the remote's main; the commit. */
+  const commitAll = (message: string, clone = root): string => {
+    git(clone, "add", "-A");
+    git(clone, "commit", "--quiet", "--allow-empty", "-m", message);
+    git(clone, "push", "--quiet", "origin", "HEAD:main");
+    return git(clone, "rev-parse", "HEAD");
+  };
+  const packageJson = (version: string) => `${JSON.stringify({ name: "clone", version })}\n`;
+
+  beforeAll(() => {
+    shared = realpathSync(mkdtempSync(join(tmpdir(), "verify-release-")));
+    const [clone, origin] = [join(shared, "clone"), join(shared, "remote")];
+    // On a Mac, git on PATH is a launcher that is slow with a HOME it does not know; git's own folder holds the program.
+    const programs = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
+    env = {
+      PATH: `${programs}:${process.env.PATH ?? ""}`,
+      TMPDIR: tmpdir(),
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      ...Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => [[`GIT_${who}_NAME`, "t"], [`GIT_${who}_EMAIL`, "t@example.com"]])),
+    };
+    for (const name of ["alice", "bob"]) execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", keyFile(name)]);
+    const tarball = pack(A_FILES, undefined, shared);
+    const entries = { "node_modules/a": { version: "1.0.0", resolved: urlOf("a"), integrity: integrityOf(tarball) } };
+    const files: Files = {
+      ...Object.fromEntries(Object.entries(A_FILES).map(([path, content]) => [`node_modules/a/${path}`, content])),
+      ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`src/f${i}.js`, `${i}\n`])),
+      "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "clone" }, ...entries } }),
+      "package.json": packageJson("0.2.0"),
+      ".gitignore": "node_modules/\ndist/\n",
+      ".github/allowed_signers": listing("alice"),
+    };
+    for (const [path, content] of Object.entries(files)) put(join(clone, path), content);
+    symlinkSync("src/f0.js", join(clone, "link.js"));
+    execFileSync("git", ["init", "--quiet", "--bare", "--template=", "--initial-branch=main", origin], { env });
+    execFileSync("git", ["init", "--quiet", "--template=", "--initial-branch=main", clone], { env });
+    git(clone, "remote", "add", "origin", origin);
+    const commit = commitAll("release", clone);
+    stamp(commit, false, clone);
+    sign("v0.2.0", commit, "alice", origin);
+    const fingerprint = execFileSync("ssh-keygen", ["-lf", `${keyFile("alice")}.pub`], { encoding: "utf8" }).split(" ")[1] ?? "";
+    fixture = { lock: entries, served: new Map([[urlOf("a"), tarball]]), commit, fingerprint };
+  });
+
+  afterAll(() => rmSync(shared, { recursive: true, force: true }));
+
+  beforeEach(() => {
+    remote = join(work, "remote");
+    rmSync(root, { recursive: true });
+    cpSync(join(shared, "clone"), root, { recursive: true, verbatimSymlinks: true });
+    cpSync(join(shared, "remote"), remote, { recursive: true });
+    git(root, "remote", "set-url", "origin", remote);
+    lock = { ...fixture.lock };
+    served = new Map(fixture.served);
+    putChannel("release");
+  });
+
+  const run = (options: Options = {}) => verify({ env: { ...env, HOME: work }, ...options });
+  const kept = () => JSON.parse(readFileSync(join(stateDir, "verify.json"), "utf8")) as { checks: { name: string; status: string; reason?: string }[]; build?: unknown };
+
+  /** The line of a failed check, which nothing else failed with. */
+  async function failure(options: Options = {}, reason?: string): Promise<string> {
+    const { release, lines, fails } = await run(options);
+    expect(lines.slice(0, 2)).toEqual(["pass dependencies: 1 packages match package-lock.json", `pass signatures: ${VERIFIED}`]);
+    expect(release).toMatch(/^fail release: /);
+    expect(fails).toBe(1);
+    const stored = kept().checks[2];
+    expect(stored).toMatchObject({ name: "release", status: "fail" });
+    expect(stored?.reason).toBe(reason);
+    if (reason === undefined) expect(release).not.toContain("next signed release");
+    return release.slice("fail release: ".length);
+  }
+
+  it("passes a clone at a signed release, which holds no tag, and names the signer", async () => {
+    expect(git(root, "tag")).toBe("");
+    const { lines, fails } = await run();
+    expect(lines).toEqual([
+      "pass dependencies: 1 packages match package-lock.json",
+      `pass signatures: ${VERIFIED}`,
+      `pass release: v0.2.0 at ${fixture.commit.slice(0, 7)}, signed by alice with the key ${fixture.fingerprint}; its files are unchanged, no file is added but what git's ignore rules match (yours too), and dist/ was built from that commit`,
+    ]);
+    expect(fails).toBe(0);
+  });
+
+  it("calls a clone past the release one, with the way forward", async () => {
+    stamp(commitAll("later"));
+    expect(await failure({}, "not-at-release")).toBe("v0.2.0 is refused: its commit is not the one checked out; the next signed release brings this install back to one");
+  });
+
+  it.each<[string, () => unknown, string]>([
+    ["a tag by an unlisted key", () => sign("v0.2.0", fixture.commit, "bob"), "that main's .github/allowed_signers does not list"],
+    ["one that the clone's own signers file lists", () => {
+      sign("v0.2.0", fixture.commit, "bob");
+      put(at(".github/allowed_signers"), listing("bob"));
+    }, "that main's .github/allowed_signers does not list"],
+    ["one on a commit that is not checked out", () => {
+      commitAll("later");
+      sign("v0.2.0", fixture.commit, "bob");
+    }, "that main's .github/allowed_signers does not list"],
+    ["a lightweight tag", () => git(remote, "tag", "-f", "v0.2.0", fixture.commit), "v0.2.0 is refused: it is a lightweight tag, which carries no signature"],
+    ["no such tag on the remote", () => git(remote, "tag", "-d", "v0.2.0"), "v0.2.0 could not be checked: could not fetch v0.2.0 and main: "],
+    ["a version that is no release", () => put(at("package.json"), packageJson("0.2.0-rc.1")), "v0.2.0-rc.1 is refused: "],
+    ["no version", () => put(at("package.json"), "{}"), "cannot read package.json: no version"],
+    ["a package.json that is no JSON", () => put(at("package.json"), "{"), "cannot read package.json: no version"],
+    ["no package.json", () => rmSync(at("package.json")), "cannot read package.json: not found"],
+    ["a folder that is no checkout", () => rmSync(at(".git"), { recursive: true }), "is not the top folder of a git checkout"],
+    ["a folder inside another checkout", () => {
+      rmSync(at(".git"), { recursive: true });
+      execFileSync("git", ["init", "--quiet", work], { env });
+    }, "is not the top folder of a git checkout"],
+  ])("fails for %s", async (_what, change, text) => {
+    change();
+    expect(await failure()).toContain(text);
+  });
+
+  /** Sets a filter that maps a changed file back to its content, and says whether it ran. */
+  function filterBack(path: string, content: string): () => boolean {
+    const [ran, program] = [join(work, "filter-ran"), join(work, "filter.sh")];
+    put(program, `#!/bin/sh\ntouch '${ran}'\nprintf '%s' '${content}'\n`);
+    chmodSync(program, 0o755);
+    git(root, "config", "filter.back.clean", program);
+    put(at(".git/info/attributes"), `${path} filter=back\n`);
+    // git itself takes the file for unchanged.
+    expect(git(root, "status", "--porcelain")).toBe("");
+    rmSync(ran);
+    return () => existsSync(ran);
+  }
+
+  it.each<[string, () => unknown, string]>([
+    ["a changed file", () => put(at("src/f1.js"), "x\n"), "changed file src/f1.js"],
+    ["a deleted file", () => rmSync(at("src/f1.js")), "missing file src/f1.js"],
+    ["an untracked file", () => put(at("src/new.js")), "untracked file src/new.js"],
+    ["an untracked file that the config hides from git status", () => {
+      git(root, "config", "status.showUntrackedFiles", "no");
+      put(at("new.js"));
+    }, "untracked file new.js"],
+    ["an untracked file in the clone's index", () => {
+      put(at("new.js"));
+      git(root, "add", "new.js");
+    }, "untracked file new.js"],
+    ["a changed file marked assume-unchanged", () => {
+      git(root, "update-index", "--assume-unchanged", "src/f1.js");
+      put(at("src/f1.js"), "x\n");
+    }, "changed file src/f1.js"],
+    ["a changed file marked skip-worktree", () => {
+      git(root, "update-index", "--skip-worktree", "src/f1.js");
+      put(at("src/f1.js"), "x\n");
+    }, "changed file src/f1.js"],
+    ["other line endings that the config allows", () => {
+      git(root, "config", "core.autocrlf", "true");
+      put(at("src/f1.js"), "1\r\n");
+    }, "changed file src/f1.js"],
+    ["a symlink to another target", () => {
+      rmSync(at("link.js"));
+      symlinkSync("src/f1.js", at("link.js"));
+    }, "changed file link.js"],
+    ["a file in place of a symlink", () => {
+      rmSync(at("link.js"));
+      put(at("link.js"), "src/f0.js");
+    }, "changed file link.js"],
+    ["a symlink in place of a file", () => linkToCopy("src/f1.js"), "changed file src/f1.js"],
+    ["a file name with a control character", () => put(at("new\u001b[31m.js")), "untracked file new\\u001b[31m.js"],
+  ])("fails for %s, and names it", async (_what, change, problem) => {
+    change();
+    expect(await failure()).toBe(`1 file differs from v0.2.0: ${problem}`);
+  });
+
+  it("does not follow a symlink in place of a folder", async () => {
+    linkToCopy("src");
+    expect(await failure()).toBe(`8 files differ from v0.2.0: ${[0, 1, 2, 3, 4].map((i) => `missing file src/f${i}.js`).join("; ")}; and 3 more`);
+  });
+
+  it("does not run a filter that maps a changed file back", async () => {
+    put(at("src/f1.js"), "x\n");
+    const ran = filterBack("src/f1.js", "1\n");
+    expect(await failure()).toBe("1 file differs from v0.2.0: changed file src/f1.js");
+    expect(ran()).toBe(false);
+  });
+
+  it("compares the files without the clone's fsmonitor program or its hooks for an index", async () => {
+    const [ran, program] = [join(work, "ran"), join(work, "program.sh")];
+    put(program, `#!/bin/sh\ntouch '${ran}'\n`);
+    chmodSync(program, 0o755);
+    git(root, "config", "core.fsmonitor", program);
+    // A newer git also takes a hook from its config, which core.hooksPath does not turn off.
+    git(root, "config", "hook.index.event", "post-index-change");
+    git(root, "config", "hook.index.command", program);
+    put(at(".git/hooks/post-index-change"), readFileSync(program, "utf8"));
+    chmodSync(at(".git/hooks/post-index-change"), 0o755);
+    // The fetch before the comparison uses the clone's config, as an update's does.
+    let compared = false;
+    const gitCalls = (args: readonly string[]) => {
+      if (args.includes("ls-tree") && args.includes("-r")) {
+        compared = true;
+        rmSync(ran, { force: true });
+      }
+      return undefined;
+    };
+    expect((await run({ git: gitCalls })).fails).toBe(0);
+    expect(compared).toBe(true);
+    expect(existsSync(ran)).toBe(false);
+    // Both are set up so that git does start them.
+    git(root, "status");
+    expect(existsSync(ran)).toBe(true);
+  });
+
+  it("gives the number of seven changed files, and names five", async () => {
+    for (let i = 0; i < 7; i++) put(at(`src/f${i}.js`), "x\n");
+    expect(await failure()).toBe(`7 files differ from v0.2.0: ${[0, 1, 2, 3, 4].map((i) => `changed file src/f${i}.js`).join("; ")}; and 2 more`);
+  });
+
+  it("does not compare the executable bit, and lists no ignored file, which the pass line says", async () => {
+    chmodSync(at("src/f1.js"), 0o755);
+    put(at("dist/extra.js"));
+    put(at(".git/info/exclude"), "mine.js\n");
+    put(at("mine.js"));
+    const { release, fails } = await run();
+    expect(fails).toBe(0);
+    expect(release).toContain("no file is added but what git's ignore rules match (yours too)");
+  });
+
+  it.each<[string, () => void, string]>([
+    ["no dist/build.json", () => rmSync(at("dist/build.json")), "dist/ has no build stamp, so nothing says what it was built from"],
+    ["one that names another commit", () => stamp("b".repeat(40)), "dist/ was built from bbbbbbb, not from v0.2.0"],
+    ["one built with local changes", () => stamp(fixture.commit, true), "dist/ was built with local changes"],
+  ])("fails for %s, with the command that builds it again", async (_what, change, text) => {
+    change();
+    const line = await failure();
+    expect(line).toContain(text);
+    expect(line).toMatch(/run `klyro update --force` to build it again$/);
+  });
+
+  it("runs no git on the channel branch, and keeps the exit code of the other checks", async () => {
+    putChannel("branch");
+    const passed = await run();
+    expect(passed.release).toBe(SKIPPED);
+    expect(passed.fails).toBe(0);
+    expect(passed.calls.filter((call) => call.program === "git" || call.program === "ssh-keygen")).toEqual([]);
+    expect((await run({ audit: { code: 1, stdout: "" } })).fails).toBe(1);
+  });
+
+  it("makes the check with a config that cannot be read", async () => {
+    put(configFile(), "{");
+    expect((await run()).release).toMatch(/^pass release: /);
+  });
+
+  it("fails with the reason, and stores it, when the remote cannot be reached", async () => {
+    git(root, "remote", "set-url", "origin", join(work, "nowhere"));
+    expect(await failure()).toMatch(/^v0\.2\.0 could not be checked: could not fetch v0\.2\.0 and main: fatal: /);
+  });
+
+  it("fails when git gives no answer after the tag was checked", async () => {
+    const line = await failure({ git: (args) => (args.includes("hash-object") ? { code: 124, stdout: "", stderr: "git: timed out" } : undefined) });
+    expect(line).toBe("error: git hash-object did not run: git: timed out");
+  });
+
+  it("gives git the command's own environment", async () => {
+    const { calls } = await run({ env: { ...env, HOME: work, GIT_SSH_COMMAND: "ssh -v" } });
+    const gits = calls.filter((call) => call.program === "git");
+    expect(gits.length).toBeGreaterThan(5);
+    for (const { options } of gits) expect(options?.env).toMatchObject({ GIT_SSH_COMMAND: "ssh -v" });
+  });
+
+  it("leaves the refs, HEAD, the index and the files as they were, and no folder of its own", async () => {
+    git(root, "config", "core.splitIndex", "true");
+    git(root, "tag", "v0.2.0", "HEAD");
+    const files = (dir: string): Record<string, string> =>
+      Object.fromEntries(
+        readdirSync(dir, { recursive: true, withFileTypes: true }).flatMap((entry) => {
+          const path = join(entry.parentPath, entry.name);
+          if (entry.isDirectory()) return [];
+          return [[path.slice(dir.length + 1), entry.isSymbolicLink() ? readlinkSync(path) : readFileSync(path, "base64")]];
+        }),
+      );
+    const state = () => Object.fromEntries(Object.entries(files(root)).filter(([path]) => !/^\.git\/(objects\/|FETCH_HEAD$|refs\/klyro-release\/)/.test(path)));
+    const before = state();
+    expect(Object.keys(before)).toEqual(expect.arrayContaining([".git/HEAD", ".git/index", ".git/refs/tags/v0.2.0", "src/f1.js"]));
+    expect((await run()).fails).toBe(0);
+    expect(state()).toEqual(before);
+    expect(readdirSync(join(stateDir, "run"))).toEqual([]);
+    appendFileSync(at("src/f1.js"), "x\n");
+    expect((await run()).fails).toBe(1);
+    expect(readdirSync(join(stateDir, "run"))).toEqual([]);
+  });
+
+  it("prints and keeps the three checks and the build from before them", async () => {
+    const build = { commit: fixture.commit, dirty: false };
+    const { lines } = await run({
+      args: ["--json"],
+      fetchTarballs: async (urls, dir) => {
+        stamp("b".repeat(40), true);
+        return serveAll(urls, dir);
+      },
+    });
+    const printed = JSON.parse(lines[0] ?? "") as ReturnType<typeof kept>;
+    expect(printed.checks.map(({ name, status }) => [name, status])).toEqual([["dependencies", "pass"], ["signatures", "pass"], ["release", "pass"]]);
+    expect(printed.build).toEqual(build);
+    expect(kept()).toEqual(printed);
   });
 });
