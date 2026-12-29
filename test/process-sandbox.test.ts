@@ -428,10 +428,10 @@ describe("a program beside a server", () => {
     const { program, args } = await started("darwin", more);
     expect(program).toBe("/usr/bin/sandbox-exec");
     await inside(args.slice(args.lastIndexOf("-D") + 2));
-    const own = await realpath(process.execPath);
-    const param = args.find((arg) => /^P\d+=/.test(arg) && arg.slice(arg.indexOf("=") + 1) === own)!.split("=")[0];
-    expect(args[1]).toContain(`(allow process-exec (literal (param "${param}")))`);
-    expect(args[1]!.match(/allow process-exec/g)).toHaveLength(3);
+    const paths = new Map(args.filter((arg) => /^P\d+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+    const rules = args[1]!.split("\n").filter((line) => line.includes("process-exec"));
+    const allowed = rules.map((line) => paths.get(/^\(allow process-exec \(literal \(param "(P\d+)"\)\)\)$/.exec(line)?.[1] ?? ""));
+    expect(allowed).toEqual([w.at("tools/tool"), w.at("plain"), await realpath(process.execPath)]);
   });
 
   it("starts it in the Linux sandbox, behind the service's program where there is one", async () => {
@@ -444,8 +444,15 @@ describe("a program beside a server", () => {
     const inner = await realpath(join(import.meta.dirname, "../src/platform/sandbox-inner.ts"));
     expect(command.slice(0, 5)).toEqual([node, "--openssl-config=/dev/null", inner, "4100", socket]);
     await inside(command.slice(5));
-    const file = await realpath(SERVER_FILE);
-    for (const mounts of [plain, args]) for (const path of [node, file]) expect(mounts.join("\n")).toContain(`--ro-bind\n${path}\n${path}\n`);
+    // Beside the system's folders and the libraries of Node, only the policy's paths and Klyro's own files.
+    const own = [w.at("home/project"), w.at("tools/tool"), w.at("plain"), node, await realpath(SERVER_FILE)];
+    for (const [given, files] of [[plain, own], [args, [...own, inner, socket]]] as const) {
+      const mounts = withoutLibraries(given).slice(given.indexOf("/dev") + 1);
+      const triples = Array.from({ length: mounts.indexOf("--remount-ro") / 3 }, (_, index) => mounts.slice(index * 3, index * 3 + 3).join(" "));
+      const expected = [...files.map((path) => `--ro-bind ${path} ${path}`), `--bind ${w.at("home/project/out")} ${w.at("home/project/out")}`];
+      expect(triples.filter((one) => !one.startsWith("--ro-bind-try ")).sort()).toEqual(expected.sort());
+      expect(triples.filter((one) => one.startsWith("--ro-bind-try "))).toHaveLength((SYSTEM_MOUNTS.length + ETC_MOUNTS.length) / 3);
+    }
   });
 
   const withoutNode = () => ({ execute: [w.at("tools/tool"), w.at("plain")] });

@@ -19,10 +19,10 @@ import { KLYRO_ROOT, nodeLibraries } from "./sandbox-own-programs.js";
  * On Linux `execute` does not limit what starts, since bubblewrap has no rule
  * for that. The program can start anything in the system folders and any file
  * in a `read` or `write` folder, also one it wrote, and Klyro's Node when
- * `service` is set. All of it stays in the same sandbox for files and
- * network. The program can also listen on any port of its own empty network,
- * which nobody outside reaches, and reach a Unix socket that lies in a `read`
- * or `write` folder.
+ * `service` is set or beside a server. All of it stays in the same sandbox
+ * for files and network. The program can also listen on any port of its own
+ * empty network, which nobody outside reaches, and reach a Unix socket that
+ * lies in a `read` or `write` folder.
  */
 export interface SandboxPolicy {
   /** Files and folders the program may read, with what is in them. None may be or lie in a `write` folder. */
@@ -31,7 +31,7 @@ export interface SandboxPolicy {
   readonly write: readonly string[];
   /**
    * The program files it may start, itself included. On Linux they are only made readable; see above.
-   * A run with a server needs Klyro's Node (`process.execPath`) here too, which both programs may then start.
+   * A run with a server needs Klyro's Node (`process.execPath`) here too, on both systems, so that one policy works on both.
    */
   readonly execute: readonly string[];
   /**
