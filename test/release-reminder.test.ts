@@ -36,10 +36,14 @@ async function rig(options: { readonly url?: string } = {}) {
   const stateDir = await tempDir();
   const clock = new FakeClock();
   const calls: string[][] = [];
+  /** What each `git cat-file` over many objects was asked for. */
+  const asked: Array<{ readonly option: string; readonly blobs: readonly string[] }> = [];
   const settings = { repo: REPO as string | null, afterDays: 14 };
   let answer: Answer = () => undefined;
   const run: Runner = async (program, args, runOptions) => {
     calls.push([program, ...args]);
+    const option = args.find((arg) => arg.startsWith("--batch"));
+    if (option !== undefined) asked.push({ option: option.split("=")[0] ?? "", blobs: (runOptions?.input ?? "").trim().split("\n") });
     const given = answer(program, args);
     if (given !== undefined) return given;
     if (args.includes("get-url")) return { code: 0, stdout: `${options.url ?? `https://github.com/${REPO.toUpperCase()}.git`}\n`, stderr: "" };
@@ -74,7 +78,7 @@ async function rig(options: { readonly url?: string } = {}) {
   const text = async () => (await item())?.text;
   const file = () => readFile(releaseReminderFile(stateDir), "utf8").catch(() => undefined);
   const notNow = async (commit?: string) => releaseNotNow({ stateDir, clock, settings }, commit ?? (await item())?.commit ?? "");
-  return { remote, root, stateDir, clock, calls, settings, land, versioned, release, step, item, text, file, notNow, run, answers: (next: Answer) => (answer = next) };
+  return { remote, root, stateDir, clock, asked, calls, settings, land, versioned, release, step, item, text, file, notNow, run, answers: (next: Answer) => (answer = next) };
 }
 
 describe("when a release is due", () => {
@@ -203,6 +207,35 @@ describe("a security fix", () => {
     await r.land("fix: real (#53)", { "changes/real.md": entry(true, `Text.\n${"0".repeat(32)} ${blob}\nMore.`) });
     await r.step();
     expect(await r.text()).toContain("in no release yet: pull request #53.");
+  });
+
+  it("reads a marked entry of 64 KiB and never the content of a larger one, by bytes and not by characters", async () => {
+    const LIMIT = 64 * 1024;
+    const room = LIMIT - Buffer.byteLength(entry(true, ""));
+    const over = { "changes/over.md": entry(true, "x".repeat(room + 1)), "changes/wide.md": entry(true, "\u00e9".repeat(room / 2 + 1)) };
+    expect(over["changes/wide.md"].length).toBeLessThan(LIMIT);
+    const r = await rig();
+    await r.release("1.0.0");
+    await r.land("fix: too large (#54)", over);
+    expect(await r.step()).toBe("release reminder: no release is due");
+    expect(r.asked.map(({ option }) => option)).toEqual(["--batch-check"]);
+    expect(r.asked[0]?.blobs).toHaveLength(2);
+    r.asked.length = 0;
+    const full = entry(true, "x".repeat(room));
+    expect(Buffer.byteLength(full)).toBe(LIMIT);
+    await r.land("fix: just fits (#55)", { "changes/full.md": full });
+    await r.step();
+    expect(await r.text()).toContain("in no release yet: pull request #55.");
+    const blob = await git(r.remote, "rev-parse", "HEAD:changes/full.md");
+    expect(r.asked.filter(({ option }) => option === "--batch")).toEqual([{ option: "--batch", blobs: [blob] }]);
+  });
+
+  it("fails when git does not give the size of an entry", async () => {
+    const r = await rig();
+    await r.release("1.0.0");
+    await r.land("fix: a hole (#56)", { "changes/hole.md": entry(true) });
+    r.answers((_, args) => (args.some((arg) => arg.startsWith("--batch-check")) ? { code: 0, stdout: `${"a".repeat(40)} missing\n`, stderr: "" } : undefined));
+    await expect(r.step()).rejects.toThrow("git cat-file did not give the size of every changelog entry");
   });
 
   it("starts as many processes for 200 entries as for 2", async () => {

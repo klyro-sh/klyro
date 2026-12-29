@@ -26,7 +26,7 @@ import { NOT_NOW_DAYS } from "./web/shared-actions.js";
 
 /** The most security fixes the item names. */
 const NAMED_FIXES = 5;
-/** An entry is a line or two: a larger file is not read as one. */
+/** An entry is a line or two: a larger file has no marker, and its content is not read. */
 const MAX_ENTRY_BYTES = 64 * 1024;
 /** How often the check looks again at a "Not now" that came while git ran, before it gives up. */
 const MAX_LOOKS = 5;
@@ -186,7 +186,7 @@ async function fixesAfter(deps: ReleaseDeps, from: string, to: string): Promise<
 
 /**
  * The commits of `from..to` that added a changelog entry marked `security:
- * true`, newest first, each by its pull request's number or its short id. Two
+ * true`, newest first, each by its pull request's number or its short id. Three
  * processes at most, however many entries there are.
  */
 async function securityFixes(deps: ReleaseDeps, from: string, to: string): Promise<string[]> {
@@ -225,20 +225,37 @@ function nameOf(commit: string, subject: string): string {
   return pr !== undefined && Number.isSafeInteger(pr) && pr > 0 ? `#${pr}` : commit.slice(0, 7);
 }
 
-/** Which of the blobs are entries with the marker. One git process reads them all. */
+/** Which of the blobs are entries with the marker. One git process gives their sizes, and one reads those that are small enough. */
 async function markedBlobs(deps: ReleaseDeps, blobs: readonly string[]): Promise<ReadonlySet<string>> {
+  const small = await smallBlobs(deps, blobs);
+  if (small.length === 0) return new Set();
   // Each entry starts after a line no entry can hold, since it is drawn now.
   const mark = randomBytes(16).toString("hex");
-  const batch = commandsFor({ ...deps, run: (program, args, options) => deps.run(program, args, { ...options, input: `${blobs.join("\n")}\n` }) });
-  const sections = (await batch.read(["cat-file", `--batch=${mark} %(objectname)`])).split(`${mark} `).slice(1);
-  if (sections.length !== blobs.length) throw new Unavailable("git cat-file did not give every changelog entry");
+  const sections = (await catFile(deps, `--batch=${mark} %(objectname)`, small)).split(`${mark} `).slice(1);
+  if (sections.length !== small.length) throw new Unavailable("git cat-file did not give every changelog entry");
   const marked = new Set<string>();
   for (const section of sections) {
     const end = section.indexOf("\n");
-    const text = section.slice(end + 1);
-    if (text.length <= MAX_ENTRY_BYTES && isMarked(text)) marked.add(section.slice(0, end));
+    if (isMarked(section.slice(end + 1))) marked.add(section.slice(0, end));
   }
   return marked;
+}
+
+/** The blobs of at most `MAX_ENTRY_BYTES`, by the size git has for them. */
+async function smallBlobs(deps: ReleaseDeps, blobs: readonly string[]): Promise<string[]> {
+  const lines = (await catFile(deps, "--batch-check=%(objectname) %(objectsize)", blobs)).trimEnd().split("\n");
+  const sizes = new Map(lines.map((line) => /^([0-9a-f]+) (\d+)$/.exec(line)).map((match) => [match?.[1], Number(match?.[2])]));
+  return blobs.filter((blob) => {
+    const size = sizes.get(blob);
+    if (size === undefined) throw new Unavailable("git cat-file did not give the size of every changelog entry");
+    return size <= MAX_ENTRY_BYTES;
+  });
+}
+
+/** What one `git cat-file` with this batch option prints for the objects. */
+function catFile(deps: ReleaseDeps, option: string, objects: readonly string[]): Promise<string> {
+  const run: ReleaseDeps["run"] = (program, args, options) => deps.run(program, args, { ...options, input: `${objects.join("\n")}\n` });
+  return commandsFor({ ...deps, run }).read(["cat-file", option]);
 }
 
 /** Whether an entry holds the marker, whatever the length of its text; one whose form `readEntry` refuses holds none. */
