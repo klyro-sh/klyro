@@ -230,7 +230,7 @@ flowchart LR
 - `src/install.ts`: Scheduled jobs.
 - `src/janitor/`: Cleanup of worktrees, finished branches, session files and Klyro's Docker resources, and the closing of old findings (`FindingStore.expire`).
 - `src/job-failures.ts`: The count of scheduled job steps that keep failing and the friction entry each files (`job-failures.json`).
-- `src/key-relay/`: The key relay (SPEC.md "The key relay"), which nothing uses yet: it adds the owner's API key, outside a sandbox, to the requests of a program inside.
+- `src/key-relay/`: The key relay (SPEC.md "The key relay"), which one OpenCode run uses and nothing starts yet: it adds the owner's API key, outside a sandbox, to the requests of a program inside.
   - `answers.ts`: what of an answer goes back.
   - `body.ts`: the read and parse of a body.
   - `exchange.ts`: the state and count of one request.
@@ -284,7 +284,7 @@ flowchart LR
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.
-- `src/platform/`: Everything OS-specific: launchd, systemd, keep-awake, detached starts, Keychain lookups, and the sandbox Klyro supplies (SPEC.md "A sandbox Klyro supplies"), which nothing uses yet.
+- `src/platform/`: Everything OS-specific: launchd, systemd, keep-awake, detached starts, Keychain lookups, and the sandbox Klyro supplies (SPEC.md "A sandbox Klyro supplies"), which one OpenCode run uses and nothing starts yet.
   Nothing outside it calls an OS tool directly, except `src/secret-store/`, which keeps the calls to the OS keychain, and what they need on each system, with the store that alone may use them.
   - `keychain-lookup.ts`: the lookups in the macOS Keychain that ask for no password.
   - `open-path.ts`: the path an open file names.
@@ -327,7 +327,7 @@ flowchart LR
   - `admin.ts`: remote setup, off and enroll, shared by the CLI and the page.
   - `keys.ts`: `klyro remote keys` and its `remove`, over the devices' passkeys and the app's signing keys.
 - `src/roles.ts`: Per-role settings and prompt additions.
-- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, the Codex runtime, the secret check of a draft, the release check and `klyro verify`.
+- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, the Codex runtime, the secret check of a draft, the release check, `klyro verify` and an OpenCode run.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
   [docs/runtimes.md](docs/runtimes.md) says how to add one.
@@ -356,10 +356,11 @@ flowchart LR
   - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`.
   - `local-pi/`: sends one-shot prompts through Pi to a local model.
   - `local-server.ts`: reads a local server's model list, for `codex/` and `local-pi/`.
-  - `opencode/`: OpenCode's sign-ins, start and output.
+  - `opencode/`: OpenCode's sign-ins, start, output and one whole run.
     - `credentials.ts`: the folders of OpenCode's sign-ins, which every session is denied.
-    - `events.ts`: what OpenCode's output means, used by nothing yet and run by no real OpenCode.
-    - `launch.ts`: what OpenCode will be started with, used by nothing yet and run by no real OpenCode.
+    - `events.ts`: what OpenCode's output means, used by `run.ts` and run by no real OpenCode.
+    - `launch.ts`: what OpenCode is started with, used by `run.ts` and run by no real OpenCode.
+    - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which nothing starts yet and no real OpenCode has run.
   - `probes.ts`: the probes and their cache.
   - `session-needs.ts`: what a runtime's sessions need beside its probe, for doctor and the setup wizard.
   - `sign-in.ts`: the one place that builds a sign-in.
