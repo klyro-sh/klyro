@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, type RuntimeEntry } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries, type RuntimeEntry, updatesFromBranch } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
@@ -475,8 +475,8 @@ const VERIFY_FIX: CheckFix = { kind: "command", command: "klyro verify", why: "c
 /**
  * The last `klyro verify` (SPEC "Verifying an install"), as verify.json holds
  * it. It never starts a run. The detail goes over Tailscale with GET /now, so
- * it takes only the date, the names of the failed checks and whether the
- * release was checked from the file.
+ * it takes from the file only the date, the names of the failed checks,
+ * whether the release was checked and whether the build differs.
  */
 async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const last = await readLastVerify(deps.paths.stateDir);
@@ -493,7 +493,9 @@ async function checkVerify(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
     const detail = `${outcome}, but ${why}; \`klyro verify\` checks again`;
     return failed.length > 0 ? { status: "warn", detail, fixes: [VERIFY_FIX] } : { status: "ok", detail };
   }
-  if (failed.length === 0) return { status: "ok", detail: outcome };
+  // Not a warning: the same commit may never give the same bytes on this platform, and a warning that never ends would hide others.
+  const differs = last.checks.some((check) => check.name === "build" && check.status === "warn");
+  if (failed.length === 0) return { status: "ok", detail: differs ? `${outcome}, but the build differs from the published one` : outcome };
   // Past the newest release is a normal state (README, "Follow signed releases").
   if (failed.length === 1 && release?.status === "fail" && release.reason === "not-at-release") {
     return { status: "warn", detail: `${outcome}; the checkout is not at a release, and the next signed one brings it back`, fixes: [VERIFY_FIX] };
@@ -1005,10 +1007,11 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
 const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Every gate looser than its default, how many decisions managers made without
- * asking lately, and each skipped-gate record whose comment still waits
- * (SPEC "Gates"). Always ok: the owner chose it, so it is named without a
- * warning. `config` is undefined when it cannot be read.
+ * Every gate looser than its default, `selfImprovement.autoMerge` while it is
+ * on, how many decisions managers made without asking lately, and each
+ * skipped-gate record whose comment still waits (SPEC "Gates"). Always ok: the
+ * owner chose it, so it is named without a warning. `config` is undefined when
+ * it cannot be read.
  */
 async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
   const onOff = (name: GateName, value: boolean) => `${name} is ${value ? "on" : "off"}`;
@@ -1016,6 +1019,7 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const looser = gates === undefined ? [] : GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${onOff(name, gates[name])}`);
   const is = (value: string | readonly string[]) => (typeof value === "string" ? `is ${value}` : `has ${value.length} ${value.length === 1 ? "entry" : "entries"}`);
   if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} ${is(gates[name])}`));
+  if (config?.selfImprovement.autoMerge === true) looser.push(`selfImprovement.autoMerge is on${updatesFromBranch(config) ? ", but does nothing while updates.auto is on and updates.channel is branch" : ""}`);
   const bus = eventBus(deps);
   const since = (deps.now ?? Date.now()) - DECIDED_WINDOW_MS;
   let decided = 0;

@@ -166,6 +166,7 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/sessions/service.ts`: the hash in a session's name, and the hash of its settings file in the launch record.
 - `src/tickets/brief.ts`: the brief review hash, which a review record names.
 - `src/tracks/service.ts`: the hash of a ticket's result comment, which pins the text a question was asked about.
+- `src/verify.ts`: the hash of each file in `dist/`, compared with the manifest that a release published.
 - `web/src/views/settings/LinearKey.tsx`: the signed digest of a Linear API key, worked out in the browser.
 - `web/src/views/settings/SigningKey.tsx`: the fingerprint of a device key, worked out in the browser.
 

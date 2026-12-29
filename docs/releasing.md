@@ -203,7 +203,7 @@ If every listed key is lost, no release can reach an install by itself, and noth
 
 ## Check a release
 
-For anyone who wants to know that a release is the owner's and was built from its tag. Keep this order. The tag's signature comes first, because a pushed tag runs the workflow file of its own commit: the provenance says which commit and workflow made the files, and only the signature says that the owner chose that commit.
+For anyone who wants to know that a release is the owner's and was built from its tag. On an install that is at a release, `klyro verify` makes these checks on the tag, on the provenance of the manifest and on the files of `dist/` ([README.md](../README.md#verify-your-install)). It is part of the install it checks; the steps here need only git, `gh` and a clone of your own. Keep this order. The tag's signature comes first, because a pushed tag runs the workflow file of its own commit: the provenance says which commit and workflow made the files, and only the signature says that the owner chose that commit.
 
 1. **The tag**, in a clone of klyro-sh/klyro. Compare the fingerprint it prints with the one [above](#check-that-the-key-can-sign), or better, with one you got from the owner another way:
 

@@ -29,10 +29,12 @@ it("leaves out the temporary file that writing a session's egress file really ma
   expect(listing.stdout.split("\n").filter(Boolean)).toEqual(["state/sessions/", "state/sessions/a/"]);
 });
 
-it("leaves out Klyro's short-lived folders", async () => {
+it("leaves out Klyro's short-lived folders and the egress proxy's certificates", async () => {
   const paths = await tempPaths();
   await mkdir(join(paths.stateDir, "run", "verify-abc123"), { recursive: true });
   await writeFile(join(paths.stateDir, "run", "verify-abc123", "package.json"), "{}\n");
+  await mkdir(join(paths.stateDir, "egress-ca", "a"), { recursive: true });
+  await writeFile(join(paths.stateDir, "egress-ca", "a", "ca.pem"), "x\n");
   await writeFile(join(paths.stateDir, "clerk.json"), "{}\n");
   const home = await tempDir();
   const { file } = await takeSnapshot({ paths, config: parseConfig({ timeZone: "UTC", snapshots: { dir: join(home, "snaps") } }), run: runProcess, clock: new FakeClock(), home });

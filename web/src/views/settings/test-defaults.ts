@@ -118,6 +118,7 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   unsigned("selfImprovement.enabled", "boolean", "true"),
   unsigned("selfImprovement.triageStopAfter", "integer", "3", { min: 0, max: 30 }),
   signed("selfImprovement.fixes", "enum", '"issues"', { choices: ["issues", "prs"] }),
+  signed("selfImprovement.autoMerge", "boolean", "false"),
   signed("selfImprovement.repo", "string", '"klyro-sh/klyro"'),
 ];
 
