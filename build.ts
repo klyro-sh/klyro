@@ -824,6 +824,27 @@ class KlyroBuild extends Build {
           ],
         },
         {
+          // Makes the proof of a pull request (`klyro prove`) at its head commit
+          // and keeps the result file as the `klyro-proof` artifact. It sets no
+          // status, and any outcome is a success: only a missing result fails it.
+          // It runs the pull request's code, so it holds no secret.
+          id: "proof",
+          name: "Proof (tests depend on the change)",
+          runsOn: "ubuntu-latest",
+          if: "github.event_name == 'pull_request'",
+          timeoutMinutes: 50,
+          permissions: { contents: "read" },
+          steps: [
+            { name: "Prove the change", run: "./zuke proveInCi" },
+            {
+              name: "Upload the result",
+              uses: UPLOAD_ARTIFACT,
+              // The name is CI_PROOF_FILE in src/quality/ci-proof.ts.
+              with: { name: "klyro-proof", path: "${{ runner.temp }}/klyro-proof.json", "if-no-files-found": "error", "retention-days": "7", overwrite: "true" },
+            },
+          ],
+        },
+        {
           // Files an issue when a job of this run failed on main, or comments on
           // the open one. Not for a run someone cancelled: cancelled() is about the
           // whole run. A cancelled job counts here because a timeout reads as one.
@@ -837,7 +858,9 @@ class KlyroBuild extends Build {
           id: "reportFailure",
           name: "Report a failed main",
           runsOn: "ubuntu-latest",
-          needs: ["check", "checkMacos", "workflowLint", "web", "sandboxLinux"],
+          // Every other job, so that a new one is never forgotten: test/workflows.test.ts compares the lists.
+          // `proof` is always skipped on main, so it never causes a report.
+          needs: ["check", "checkMacos", "workflowLint", "web", "sandboxLinux", "proof"],
           if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
           timeoutMinutes: 10,
           permissions: { actions: "read", contents: "read", issues: "write" },
@@ -1064,7 +1087,8 @@ class KlyroBuild extends Build {
    * The test command `klyro prove` runs on Klyro's own PRs (.klyro/proof.json).
    * The suites in test/local-port-suites.json start a real HTTP server, and a
    * worker's sandbox refuses to bind a local port, so the proof leaves them
-   * out. `test` and CI's Full check still run every suite.
+   * out. `test` and CI's Full check still run every suite. It stops at the
+   * first failure: a proof needs only one, and a head that passes has run them all.
    */
   proof = target()
     .description("Run the tests klyro prove runs: every suite but those in test/local-port-suites.json, which bind a local port")
@@ -1073,7 +1097,7 @@ class KlyroBuild extends Build {
       // Node runs build.ts with type stripping, which needs the .ts suffix; tsc reads the types through the .js path.
       const suites = (await import("./test/local-port-suites" + ".ts")) as typeof import("./test/local-port-suites.js");
       const excludes = suites.proofExcludeArgs(await suites.readLocalPortSuites());
-      await VitestTasks.run((s) => s.args(...excludes));
+      await VitestTasks.run((s) => s.args(...excludes, "--bail=1"));
     });
 
   compile = target()
@@ -1085,6 +1109,16 @@ class KlyroBuild extends Build {
       // `klyro update` and `klyro doctor` read the stamp to tell a stale build.
       const git = await gitInfo();
       await FileTasks.writeText("dist/build.json", `${JSON.stringify({ commit: git.commit, dirty: git.dirty })}\n`);
+    });
+
+  /** Loads the compiled module, as releaseCheck does: Node cannot load a source file whose imports end in .js. */
+  proveInCi = target()
+    .description("CI only: run klyro prove on the head of the run's pull request and leave the result file under RUNNER_TEMP")
+    .dependsOn(this.compile)
+    .executes(async () => {
+      const { proveInCi } = (await import("./dist/quality/ci-proof" + ".js")) as typeof import("./src/quality/ci-proof.js");
+      const { runProcess } = (await import("./dist/exec" + ".js")) as typeof import("./src/exec.js");
+      await proveInCi({ root: process.cwd(), run: runProcess, env: process.env, out: (line) => console.log(line) });
     });
 
   ui = target()

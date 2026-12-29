@@ -16,6 +16,7 @@ export const CI_JOBS: readonly string[] = [
   "Workflow lint (zizmor)",
   "Web checks (layout and accessibility)",
   "Sandbox on Linux",
+  "Proof (tests depend on the change)",
   "Report a failed main",
 ];
 
