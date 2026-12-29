@@ -94,7 +94,7 @@ klyro linear connect APP owner/app
 
 `klyro linear teams` lists the teams the key can read. `connect` takes a team's prefix or id, tests it, and saves the mapping and the tracker together. It asks first when that replaces another mapping or stops a registered track. `klyro linear disconnect` turns the tracker back to `github`; the mapping and the key stay.
 
-You can also set the key under Settings > General > Providers on Klyro's Mac, signed with your passkey, and `klyro linear key set` asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
+On Klyro's Mac, the web app does the same under Settings > General > Providers, signed with your passkey: set the key in the row "Linear API key", then pick a team and a repo in the row "Linear connection", test them and save. In the terminal, `klyro linear key set` asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
 
 To write the mapping by hand instead, put one like the following in `config.json` in the Klyro config directory:
 

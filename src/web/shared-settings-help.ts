@@ -873,7 +873,7 @@ const CONFIG_HELP: SettingsHelp = {
   "providers.tracker": {
     title: "Tracker",
     what: "Whether Klyro also runs Linear tracks, whose refs start with linear:. GitHub tracks keep working either way, and pull requests stay on GitHub.",
-    when: "Select Linear after setting the Linear team mapping (providers.linear, under Providers in General in Settings) and the owner-only key.",
+    when: "The row Linear connection below sets it together with the team mapping, in one save. To change it by hand, select Linear after setting the mapping (providers.linear, under Providers in General in Settings) and the owner-only key.",
     default: "github: GitHub Issues only.",
     options: [{ value: "github", text: "GitHub Issues only." }, { value: "linear", text: "GitHub Issues, and the issues of the mapped Linear team." }],
     risk: "high",
@@ -885,7 +885,7 @@ const CONFIG_HELP: SettingsHelp = {
   "providers.linear": {
     title: "Linear team mapping",
     what: "Workspace URL key, team prefix, team UUID and GitHub repository for Linear issues.",
-    when: "Set workspace, prefix, team and repo before selecting Linear. Set the API key in its row above, under Settings > General > Providers, or with klyro linear key set; it is kept only in linear.key.",
+    when: "The row Linear connection above fills it in from a team you pick. To change it by hand, set workspace, prefix, team and repo here before selecting Linear. Set the API key in its row above, under Settings > General > Providers, or with klyro linear key set; it is kept only in linear.key.",
     default: "null: no Linear team configured.",
     risk: "high",
     confirm: { text: "Changing the team mapping changes which issues Klyro can manage. Change it?" },
