@@ -38,7 +38,7 @@ import type { SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
-import { credentialFiles, recordCredentialFiles } from "./credential-files.js";
+import { credentialFiles, recordCredentialFiles, sessionEnvFolders } from "./credential-files.js";
 import { buildSecurityPolicy, ownMcpAddresses, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
 import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
@@ -167,7 +167,7 @@ export interface SessionServiceDeps {
   readonly roles?: RolesHost;
   /** The owner's environment, from which a runtime finds its transcripts and its credential files (read, never written); default none. */
   readonly env?: Env;
-  /** The owner's home folder, for a `~/` path on a session's screen. */
+  /** The owner's home folder, for a `~/` path on a session's screen and in the deny rules. */
   readonly home?: string;
   /** A role's runtime's screen reader and display name, as one pair; unset, each role's runtime's own (`runtimeScreenFor`). Tests pass stubs. */
   readonly screens?: (role: StartedRole) => RuntimeScreen;
@@ -1497,6 +1497,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
     configDir: host.configDir,
     realPaths: { ...(await real(stateDir)), ...(await real(host.configDir)) },
     credentialFiles: credentialFiles(stateDir, deps.env),
+    sessionEnvFolders: sessionEnvFolders(stateDir, deps.home ?? homedir(), deps.env),
     sandbox,
     failIfUnavailable,
     allowDomains: config.sessions.network.allow,

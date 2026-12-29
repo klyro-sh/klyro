@@ -11,6 +11,7 @@ import { isNotFound, PRIVATE_DIR_MODE, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { SECRET_NAME } from "../secret-store/store.js";
 import { SAFE_NAME, sessionDir } from "../sessions/activity.js";
+import { SESSION_PORTS } from "./addresses.js";
 import { parseAllowlist } from "./allowlist.js";
 
 /**
@@ -23,9 +24,7 @@ import { parseAllowlist } from "./allowlist.js";
  * one, a restore renews it and a stop removes it (src/sessions/service.ts).
  */
 
-/** Below the ephemeral ports of macOS and Linux. */
-const FIRST_PORT = 26_000;
-const PORT_COUNT = 1_000;
+const PORT_COUNT = SESSION_PORTS.last - SESSION_PORTS.first + 1;
 const TOKEN_BYTES = 32;
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_HOSTS = 1_000;
@@ -318,10 +317,10 @@ async function portsOfOthers({ stateDir, session, files }: EgressFileOptions): P
 async function pickPort(taken: ReadonlySet<number>, isFree: (port: number) => Promise<boolean>): Promise<number> {
   const start = randomInt(PORT_COUNT);
   for (let i = 0; i < PORT_COUNT; i++) {
-    const port = FIRST_PORT + ((start + i) % PORT_COUNT);
+    const port = SESSION_PORTS.first + ((start + i) % PORT_COUNT);
     if (!taken.has(port) && (await isFree(port))) return port;
   }
-  throw new Error(`no port from ${FIRST_PORT} to ${FIRST_PORT + PORT_COUNT - 1} is free for the session's egress proxy; stop a session or a program that holds one`);
+  throw new Error(`no port from ${SESSION_PORTS.first} to ${SESSION_PORTS.last} is free for the session's egress proxy; stop a session or a program that holds one`);
 }
 
 /**

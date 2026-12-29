@@ -23,7 +23,7 @@ export function refuseOrNoteCodexOwnSignIn(env: Env, stateDir: string): string |
     throw new Refusal("CODEX_HOME names the folder of Klyro's own Codex sessions. Unset it to sign yourself in, or add --sessions to sign those sessions in");
   }
   const note = `CODEX_HOME is set, so the sign-in is made in ${safeText(folder)}. Klyro's helpers use ~/.codex whatever it says.`;
-  if (unrecordedCredentialFiles(stateDir, env).length === 0) return note;
+  if (unrecordedCredentialFiles(stateDir, env, "CODEX_HOME").length === 0) return note;
   return `${note} Klyro does not know that folder yet: run \`klyro install\` in this shell, so that its sessions are denied the sign-in file there.`;
 }
 

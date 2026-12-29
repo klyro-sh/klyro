@@ -138,7 +138,7 @@ async function codexIsolation(command: string, run: Runner, env: Env, paths: Kly
   }
   const { ok, detail } = await probeSandbox(command, run, env, paths);
   if (!ok) return { status: "fail", detail };
-  if (unrecordedCredentialFiles(paths.stateDir, env).length === 0) return { status: "ok", detail };
+  if (unrecordedCredentialFiles(paths.stateDir, env, "CODEX_HOME").length === 0) return { status: "ok", detail };
   return { status: "warn", detail: `${detail}, but Klyro does not know the folder CODEX_HOME names yet. Run \`klyro install\` in this shell, so its jobs get the variable and its sessions are denied the Codex sign-in file there` };
 }
 

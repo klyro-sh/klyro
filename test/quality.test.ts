@@ -1326,6 +1326,18 @@ describe("klyro check report", () => {
       }
     });
 
+    it("refuses the files with the sessions' proxy tokens, in the home folder and in a recorded config folder, also behind a link", async () => {
+      const w = await world();
+      const real = join(await tempDir(), "claude");
+      await mkdir(real);
+      const link = join(await tempDir(), "link");
+      await symlink(real, link, "dir");
+      const planted = await plant(join(real, "session-env", "s", "hook.sh"));
+      await recordCredentialFiles(w.paths.stateDir, { CLAUDE_CONFIG_DIR: link });
+      const own = await plant(join(w.home, ".claude", "session-env", "s", "hook.sh"));
+      for (const path of [own, planted, join(link, "session-env", "s", "hook.sh")]) expect(await refusal(w, "security", path)).toMatch(PROTECTED);
+    });
+
     it("refuses every file while the record of credential files is damaged", async () => {
       const w = await world();
       await plant(credentialFilesFile(w.paths.stateDir));

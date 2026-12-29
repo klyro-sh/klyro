@@ -133,6 +133,7 @@
       "Edit(//klyro-test/state/sessions.json)",
       "Edit(//klyro-test/state/restore.json)",
       "Edit(//klyro-test/config/**)",
+      "Read(~/.claude/session-env/**)",
       "Edit(~/.npmrc)",
       "Edit(~/.yarnrc.yml)",
       "Edit(~/.gitconfig)",
@@ -145,6 +146,7 @@
       "Edit(//klyro-test/state/runner-waits.json)",
       "Edit(//klyro-test/state/memory/**)",
       "Edit(//klyro-test/state/cache/linear-reviews/**)",
+      "Edit(//klyro-test/state/egress-ca/**)",
       "Edit(//klyro-test/state/codex-home/**)",
       "Edit(//klyro-test/state/role-plugin/**)",
       "Bash(gh *)",
@@ -359,8 +361,7 @@
       "ListMcpResourcesTool",
       "ReadMcpResourceTool",
       "McpEvents",
-      "ReadMcpResourceDirTool",
-      "Read(~/.claude/session-env/**)"
+      "ReadMcpResourceDirTool"
     ],
     "blockWritesOutsideWorkingDirectories": true
   },

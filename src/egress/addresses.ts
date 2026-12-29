@@ -8,12 +8,26 @@ export interface Address {
   readonly family: number;
 }
 
-const REFUSED_SUBNETS = [
-  // This machine.
+/**
+ * The ports of the sessions' instances on 127.0.0.1, `first` to `last`, below
+ * the ephemeral ports of macOS and Linux. session-file.ts picks from them, and
+ * no request goes to one of them on this machine: it could be another
+ * session's instance.
+ */
+export const SESSION_PORTS = { first: 26_000, last: 26_999 } as const;
+
+type Subnet = readonly [net: string, prefix: number, family: "ipv4" | "ipv6"];
+
+/** This machine: the unspecified addresses and loopback. */
+const THIS_MACHINE: readonly Subnet[] = [
   ["0.0.0.0", 8, "ipv4"],
   ["127.0.0.0", 8, "ipv4"],
   ["::", 128, "ipv6"],
   ["::1", 128, "ipv6"],
+];
+
+const REFUSED_SUBNETS: readonly Subnet[] = [
+  ...THIS_MACHINE,
   // Link-local, which holds most clouds' metadata address, and multicast and broadcast.
   ["169.254.0.0", 16, "ipv4"],
   ["fe80::", 10, "ipv6"],
@@ -32,10 +46,16 @@ const REFUSED_SUBNETS = [
   ["fd00:100::100:200", 128, "ipv6"],
   // Tailscale's own service on this machine.
   ["100.100.100.100", 32, "ipv4"],
-] as const;
+];
 
-const refused = new BlockList();
-for (const [net, prefix, family] of REFUSED_SUBNETS) refused.addSubnet(net, prefix, family);
+function blockList(subnets: readonly Subnet[]): BlockList {
+  const list = new BlockList();
+  for (const [net, prefix, family] of subnets) list.addSubnet(net, prefix, family);
+  return list;
+}
+
+const refused = blockList(REFUSED_SUBNETS);
+const thisMachine = blockList(THIS_MACHINE);
 
 const loopback = new BlockList();
 loopback.addSubnet("127.0.0.0", 8, "ipv4");
@@ -62,16 +82,19 @@ function embeddedIpv4(groups: readonly number[]): string | undefined {
 
 const withoutZone = (address: string): string => address.replace(/%.*$/, "");
 
-/** Whether no name may lead to `address`; `own` are the addresses of this machine's interfaces. */
-export function isRefusedAddress(address: string, own: readonly string[]): boolean {
-  if (isIPv4(address)) return refused.check(address, "ipv4") || own.includes(address);
+/** Whether `address`, or the IPv4 one inside it, is in `list` or one of `own`. True for a text that is no address. */
+function isIn(list: BlockList, address: string, own: readonly string[]): boolean {
+  if (isIPv4(address)) return list.check(address, "ipv4") || own.includes(address);
   const plain = withoutZone(address);
   if (!isIPv6(plain)) return true;
   const groups = ipv6Groups(plain);
   const isOwn = own.some((o) => isIPv6(withoutZone(o)) && ipv6Groups(withoutZone(o)).join() === groups.join());
   const ipv4 = embeddedIpv4(groups);
-  return isOwn || refused.check(plain, "ipv6") || (ipv4 !== undefined && isRefusedAddress(ipv4, own));
+  return isOwn || list.check(plain, "ipv6") || (ipv4 !== undefined && isIn(list, ipv4, own));
 }
+
+/** Whether no name may lead to `address`; `own` are the addresses of this machine's interfaces. */
+export const isRefusedAddress = (address: string, own: readonly string[]): boolean => isIn(refused, address, own);
 
 /** The addresses of this machine's interfaces now. */
 export function ownAddresses(): string[] {
@@ -79,11 +102,14 @@ export function ownAddresses(): string[] {
 }
 
 const isLocalhost = (host: string): boolean => host === "localhost" || host.endsWith(".localhost");
+const isSessionPort = (port: number): boolean => port >= SESSION_PORTS.first && port <= SESSION_PORTS.last;
 const isLoopback = (address: string): boolean => (isIPv4(address) ? loopback.check(address, "ipv4") : address === "::1");
 
 /**
  * Asks `resolve` once for `host`, which the list allows on `port`, and returns
- * the addresses a request may go to: none when every one is refused.
+ * the addresses a request may go to: none when every one is refused. On a port
+ * of `SESSION_PORTS` it leaves out every address of this machine, also one the
+ * list names.
  */
 export async function allowedAddresses(
   host: string,
@@ -93,9 +119,10 @@ export async function allowedAddresses(
 ): Promise<Address[]> {
   const answers = isIPv4(host) ? [{ address: host, family: 4 }] : await resolve(host);
   const own = ownAddresses();
-  return answers.filter(
-    ({ address }) => !isRefusedAddress(address, own) || list.namesAddress(address, port) || (isLocalhost(host) && isLoopback(address)),
-  );
+  return answers.filter(({ address }) => {
+    if (isSessionPort(port) && isIn(thisMachine, address, own)) return false;
+    return !isRefusedAddress(address, own) || list.namesAddress(address, port) || (isLocalhost(host) && isLoopback(address));
+  });
 }
 
 /** A `lookup` for node:net that only hands out `addresses`, in both forms Node asks for, and never looks anything up. */

@@ -1,4 +1,4 @@
-import { CLAUDE_CODE_CREDENTIAL_PATHS } from "./claude-code/credentials.js";
+import { CLAUDE_CODE_CREDENTIAL_PATHS, CLAUDE_CODE_ENV_CREDENTIALS } from "./claude-code/credentials.js";
 import { CODEX_CREDENTIAL_PATHS, CODEX_ENV_CREDENTIALS } from "./codex/credentials.js";
 import { LOCAL_PI_CREDENTIAL_PATHS } from "./local-pi/credentials.js";
 import { OPENCODE_CREDENTIAL_PATHS } from "./opencode/credentials.js";
@@ -33,10 +33,13 @@ export interface EnvCredential {
 
 /** Each kind's credential files whose folder a variable names, which src/sessions/credential-files.ts turns into paths. */
 const ENV_CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly EnvCredential[]>> = {
-  "claude-code": [],
+  "claude-code": CLAUDE_CODE_ENV_CREDENTIALS,
   codex: CODEX_ENV_CREDENTIALS,
   "local-pi": [],
 };
+
+/** The folder of Claude Code, the one runtime that keeps proxy tokens in files of its own: src/sessions/ takes it from here. */
+export { CLAUDE_CODE_SESSION_ENV as SESSION_ENV_FOLDER, claudeCodeSessionEnv as sessionEnvBeside } from "./claude-code/credentials.js";
 
 /** Every known runtime's `EnvCredential`s. */
 export const RUNTIME_ENV_CREDENTIALS: readonly EnvCredential[] = Object.values(ENV_CREDENTIALS_BY_KIND).flat();
