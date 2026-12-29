@@ -241,7 +241,7 @@ async function markedBlobs(deps: ReleaseDeps, blobs: readonly string[]): Promise
   return marked;
 }
 
-/** Whether an entry's header holds the marker; its text does not count, and a header that cannot be read holds none. */
+/** Whether an entry holds the marker, whatever the length of its text; one whose form `readEntry` refuses holds none. */
 function isMarked(source: string): boolean {
   try {
     return readEntry(source).security === true;
