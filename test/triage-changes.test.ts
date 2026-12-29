@@ -717,7 +717,7 @@ describe("with selfImprovement.autoMerge on", () => {
     const own = (files: FakePull["files"], repo = "klyro-sh/klyro", config: Record<string, unknown> = {}) =>
       due({ repo, config: { selfImprovement: { repo, autoMerge: true }, ...config }, pull: { files } });
     const REACHES = "the change reaches every install that updates itself from this branch";
-    const MAY = "src/web/views.ts";
+    const MAY = "src/web/shared-role-help.ts";
     const WEB = "web/src/places.ts";
     const moved = (from: string, to: string) => [{ filename: to, previous_filename: from, status: "renamed", patch: "" }];
 
@@ -739,7 +739,7 @@ describe("with selfImprovement.autoMerge on", () => {
       ["a source file on no list", changed(MAY), REACHES],
       ["a file of the web app on no list", changed(WEB), REACHES],
       ["a source file on no list, with the repo's name in another case", changed(MAY), REACHES, "Klyro-SH/Klyro"],
-      ["that file moved into test/", moved(MAY, "test/views.ts"), REACHES],
+      ["that file moved into test/", moved(MAY, "test/role-help.ts"), REACHES],
       ["an image the web app bundles", changed("docs/assets/logo.png"), REACHES],
       ["a page that is published", changed("docs/a.md"), REACHES],
       ["the README, the licence and the API document", changed("README.md", "SECURITY.md", "LICENSE", "api/openapi.json"), REACHES],
