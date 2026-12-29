@@ -76,7 +76,7 @@ async function world(paused = false) {
   const log = async (track = TRACK) => (await events.read(parseTicketRef(track))).filter((e) => e.type === "secret-misuse");
   const details = async () => (await log()).map((e) => e.detail);
   const keys = async () => Object.keys((await state.read()).sent).filter((k) => k.startsWith("secret-misuse:"));
-  return { dir, clock, host, listed, run, put, log, details, keys };
+  return { dir, clock, state, host, listed, run, put, log, details, keys };
 }
 
 describe("secret-misuse", () => {
@@ -175,6 +175,17 @@ describe("secret-misuse", () => {
       expect(notes).toEqual(["misuse.json could not be read (NOT_JSON); no secret-misuse event is sent until it can"]);
     }
     await w.put(entry({ openai: ["header"] }));
+    await w.run();
+    expect(await w.details()).toHaveLength(1);
+  });
+
+  it("sends no old entry again when the state is saved before the step, after a month without a run", async () => {
+    const w = await world();
+    await w.put(entry({ openai: ["header", "host"] }));
+    await w.run();
+    w.clock.advance(31 * DAY_MS);
+    // As an approval by hand saves it, or an earlier step of the run.
+    await w.state.write(await w.state.read(), w.clock.now());
     await w.run();
     expect(await w.details()).toHaveLength(1);
   });

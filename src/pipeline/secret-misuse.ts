@@ -10,8 +10,8 @@ import { formatTicketRef, type TicketRef, ticketIdentity } from "../refs.js";
  * at most five events, and no text of a request is in one.
  */
 
-/** In `sent` for each secret and place of an entry that an event named, while the entry is there. */
-const TOLD = "secret-misuse:";
+/** Starts a key in `sent` for each secret and place of an entry that an event named, while the entry is there. */
+export const MISUSE_TOLD_KEY = "secret-misuse:";
 const MAX_EVENTS = 5;
 
 type Place = MisuseEntry["secrets"][number]["places"][number]["place"];
@@ -34,10 +34,10 @@ export interface MisusePass {
   readonly note: (line: string) => void;
 }
 
-/** The events now due, by the track whose manager gets them. Updates this step's keys in `sent`, so that the clerk's 30 days never drop one whose entry is still there. */
+/** The events now due, by the track whose manager gets them. Renews this step's keys in `sent` while their entry is there, and is what removes them: the clerk's 30 days do not. */
 export async function misuseEvents(sent: Record<string, number>, { stateDir, tracks, sessions, now, note }: MisusePass): Promise<Map<string, NewEvent[]>> {
   const due = new Map<string, NewEvent[]>();
-  const told = Object.keys(sent).filter((key) => key.startsWith(TOLD));
+  const told = Object.keys(sent).filter((key) => key.startsWith(MISUSE_TOLD_KEY));
   let entries: MisuseEntry[];
   try {
     entries = await readMisuses(stateDir);
@@ -66,7 +66,7 @@ export async function misuseEvents(sent: Record<string, number>, { stateDir, tra
   return due;
 }
 
-const entryKey = ({ session, first }: MisuseEntry): string => `${TOLD}${session}:${first}`;
+const entryKey = ({ session, first }: MisuseEntry): string => `${MISUSE_TOLD_KEY}${session}:${first}`;
 const pairKey = (entry: MisuseEntry, secret: string, place: Place): string => `${entryKey(entry)}:${secret}:${place}`;
 
 /** The secrets and places that get an event now: the most serious one first, and after it only `host` and `plain`. */
