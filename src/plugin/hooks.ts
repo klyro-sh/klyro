@@ -247,6 +247,8 @@ function checkReading(command: string, stripped: string, role: string | undefine
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
   // Read over the whole command: `export` or `unset` in one part changes the next.
   if (SESSION_VARIABLE.test(stripped) && TICKET_CLOSE.test(ownerText ?? stripped) && role === "manager") return TICKET_CLOSE_IDENTITY_REASON;
+  // A lone text command (ownerText) starts no session, whatever its text says.
+  if (ownerText === undefined && startsSessionAsAnother(command, stripped)) return SESSION_START_IDENTITY_REASON;
   // Each part of a chain, pipe or background `&` is checked on its own, after
   // heredoc bodies are removed and quoted text is made one word (see withoutQuoted).
   // An `&` in a redirection (`2>&1`, `>&2`, `&>file`) is not a separator, and
@@ -789,6 +791,42 @@ const SESSION_VARIABLE = /KLYRO_(?:ROLE|SESSION)(?![A-Za-z0-9_])/;
 /** Why a manager's `klyro ticket close` is refused when the command also names one of SESSION_VARIABLE. */
 export const TICKET_CLOSE_IDENTITY_REASON =
   "Run klyro ticket close without KLYRO_ROLE or KLYRO_SESSION in the command: it closes a ticket as the session that calls it, never as another one.";
+
+const SESSION_START = ownerCall("session", "start");
+/** Why a `klyro session start` that also names one of SESSION_VARIABLE, or clears the environment, is refused in every session. */
+export const SESSION_START_IDENTITY_REASON =
+  "Run klyro session start without KLYRO_ROLE or KLYRO_SESSION in the command, and without clearing the environment (env -i, exec -c): it runs as the session that calls it, never as the owner or another session.";
+/** `git commit` as the first words of a part, with no assignment or `-c` that could name a program to run: its arguments are text. */
+const GIT_COMMIT = /^\s*git(?:\s+-C\s+\S+)?\s+commit(?=\s|$)/;
+/** `env`, by name or path, anywhere in a part, also in a quoted `sh -c` string. */
+const ENV_WORD = new RegExp(String.raw`${NAME_START}env(?=[\s\u00b7])`, "i");
+/** `env`'s `-`, `-i` (also in a group, or inside `-S`'s text) or `--ignore-environment`, which may be shortened. */
+const ENV_CLEARED = /[\s\u00b7](?:-[a-z]{0,20}S|--split-string=)?(?:-|-[a-z0-9]{0,20}i[a-z0-9]{0,20}|--i[a-z-]{0,20})(?=[\s\u00b7]|$)/i;
+/** `exec -c`, also behind or in a group with its `-l` and `-a <name>`. The `-c` of a shell that exec starts is not one. */
+const EXEC_CLEARED = new RegExp(String.raw`${NAME_START}exec(?:[\s\u00b7]+-(?:l|l?a[\s\u00b7]+[^\s\u00b7]+)){0,4}[\s\u00b7]+-[al]{0,4}c`);
+
+/**
+ * Whether a call runs `klyro session start` and names SESSION_VARIABLE or
+ * clears the environment, so that a session could pass for the owner. It is
+ * read over the whole call, as `unset` in one part changes the next, but
+ * without the `git commit` parts, whose text may say these words; with a
+ * command substitution in the call those count too.
+ */
+function startsSessionAsAnother(command: string, stripped: string): boolean {
+  if (!SESSION_START.test(stripped)) return false;
+  const all = commandParts(stripped);
+  const parts = substitutionTexts(command)?.length === 0 ? all.filter((part) => !GIT_COMMIT.test(part)) : all;
+  return parts.some((part) => SESSION_START.test(part)) && parts.some((part) => SESSION_VARIABLE.test(part) || clearsEnvironment(part));
+}
+
+/** Whether a part clears the environment, before its `klyro session start` where it holds one: what follows that call is its arguments. */
+function clearsEnvironment(part: string): boolean {
+  const pieces = part.split(SESSION_START);
+  return (pieces.length > 1 ? pieces.slice(0, -1) : pieces).some((text) => {
+    const env = ENV_WORD.exec(text);
+    return (env !== null && ENV_CLEARED.test(text.slice(env.index + env[0].length))) || EXEC_CLEARED.test(text);
+  });
+}
 
 /** Any of these keys of `klyro config set`, with quotes or backslashes around any of its names. */
 const anyKey = (keys: readonly string[]): string => String.raw`(?:${keys.map((key) => key.replaceAll(".", String.raw`["'\\]*\.["'\\]*`)).join("|")})`;

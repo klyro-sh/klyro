@@ -431,6 +431,7 @@ flowchart LR
 - `src/tracks/`: The track registry (`tracks.json`) and service.
   - `claim-order.ts`: the order tickets are claimed in.
   - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`.
+  - `manager-caller.ts`: whether a command that a session runs is a manager's, in its own folder, for `klyro ticket close` and `klyro session start worker`.
 - `src/triage-cost.ts`: Triage cost.
 - `src/triage-held.ts`: The record of a triage that an earlier one's session holds back (`triage-held.json`).
 - `src/triage-standing.ts`: Where each pull request of the triage stands for the Board (`triage-standing.json`).
