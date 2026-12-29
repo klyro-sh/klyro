@@ -4,7 +4,7 @@ import { api, ApiError, apiOrNoAnswer } from "./api";
 import type { Failed } from "./failed";
 import { signWithPasskey } from "./passkey";
 import { type SignRequest, signChange } from "./signed-config";
-import { DRAFT_NOT_SENT_BACK, draftFailure, isDraft } from "./views/studio/draft-api";
+import { DRAFT_NOT_SENT_BACK, draftFailure, isDraft } from "./draft-api";
 
 export const NOT_APPROVED: Failed = { nothing: "Nothing was approved", unclear: "It is not clear whether the merge was approved" };
 export const NOT_CONFIRMED: Failed = { nothing: "Nothing was confirmed", unclear: "It is not clear whether it was confirmed" };

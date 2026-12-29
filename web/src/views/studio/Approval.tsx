@@ -8,7 +8,7 @@ import { Button, ErrorState, LoadingState } from "../../components";
 import { PromptError, signWithPasskey } from "../../passkey";
 import { usePoll } from "../../usePoll";
 import { visibleReason, visibleText } from "../../visible-text";
-import { DRAFT_NOT_APPROVED, draftFailure, isDraft } from "./draft-api";
+import { DRAFT_NOT_APPROVED, draftFailure, isDraft } from "../../draft-api";
 import { DraftText, DraftTexts, WholeRevision } from "./Revision";
 import { type Checks, useChecks } from "./use-checks";
 import "./studio.css";

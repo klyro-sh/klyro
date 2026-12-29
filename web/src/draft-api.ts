@@ -1,7 +1,7 @@
-import type { DraftAnswer } from "../../../../src/web/shared";
-import { ApiError } from "../../api";
-import type { Failed } from "../../failed";
-import { visibleReason } from "../../visible-text";
+import type { DraftAnswer } from "../../src/web/shared";
+import { ApiError } from "./api";
+import type { Failed } from "./failed";
+import { visibleReason } from "./visible-text";
 
 export const DRAFT_NOT_APPROVED: Failed = { nothing: "Nothing was approved", unclear: "It is not clear whether the revision was approved" };
 export const DRAFT_NOT_SENT_BACK: Failed = { nothing: "The draft was not sent back", unclear: "It is not clear whether the draft was sent back" };
