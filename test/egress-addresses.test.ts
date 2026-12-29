@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Address, allowedAddresses, fixedLookup, isRefusedAddress, ownAddresses } from "../src/egress/addresses.js";
+import { type Address, allowedAddresses, fixedLookup, isRefusedAddress, ownAddresses, SESSION_PORTS } from "../src/egress/addresses.js";
 import { parseAllowlist } from "../src/egress/allowlist.js";
 
 const as = (address: string): Address => ({ address, family: address.includes(":") ? 6 : 4 });
@@ -66,6 +66,41 @@ describe("the addresses a request may go to", () => {
     expect(await pick(["localhost"], "localhost", 80, answers)).toEqual(["127.0.0.1", "::1"]);
     expect(await pick(["*.localhost"], "app.localhost", 80, answers)).toEqual(["127.0.0.1", "::1"]);
     expect(await pick(["notlocalhost"], "notlocalhost", 80, answers)).toEqual([]);
+  });
+
+  const own = ownAddresses().find((a) => !a.includes(":") && !a.startsWith("127."));
+  const OWN_PORTS = [SESSION_PORTS.first, 26_500, SESSION_PORTS.last];
+
+  it.each<[string[], string, string[]]>([
+    [["localhost"], "localhost", ["127.0.0.1", "::1"]],
+    [["*.localhost"], "app.localhost", ["127.0.0.1", "::1"]],
+    [["127.0.0.1"], "127.0.0.1", []],
+    [["127.0.0.2"], "127.0.0.2", []],
+    [["0.0.0.0"], "0.0.0.0", []],
+    [["example.com", "127.0.0.1"], "example.com", ["::1", "::ffff:127.0.0.1", "::", "127.0.0.1"]],
+    // A sandbox may show no interface but loopback.
+    ...(own === undefined ? [] : ([[[own], own, []], [["example.com", own], "example.com", [own, `::ffff:${own}`]]] as [string[], string, string[]][])),
+  ])("gives none of this machine on a session's port, though the list has %j: %s", async (hosts, host, answers) => {
+    for (const port of OWN_PORTS) {
+      expect(await pick(hosts, host, port, answers), String(port)).toEqual([]);
+      expect(await pick(hosts.map((entry) => `${entry}:${port}`), host, port, answers), `named with ${port}`).toEqual([]);
+    }
+  });
+
+  it("answers on the ports beside the range as on any other", async () => {
+    for (const port of [25_999, 27_000]) {
+      expect(await pick(["localhost"], "localhost", port, ["127.0.0.1", "::1", "0.0.0.0"])).toEqual(["127.0.0.1", "::1"]);
+      for (const address of ["127.0.0.1", "127.0.0.2", "0.0.0.0", ...(own === undefined ? [] : [own])]) expect(await pick([address], address, port, [])).toEqual([address]);
+      expect(await pick(["example.com"], "example.com", port, ["::1", "::ffff:127.0.0.1"])).toEqual([]);
+    }
+  });
+
+  it("leaves a session's port open on another machine", async () => {
+    for (const port of OWN_PORTS) {
+      // 192.0.2.0/24 is for documentation, so no interface has an address of it.
+      expect(await pick(["192.0.2.7"], "192.0.2.7", port, [])).toEqual(["192.0.2.7"]);
+      expect(await pick(["example.com"], "example.com", port, ["127.0.0.1", "192.0.2.7"])).toEqual(["192.0.2.7"]);
+    }
   });
 
   it("asks once, so a name that changes its answer cannot rebind", async () => {

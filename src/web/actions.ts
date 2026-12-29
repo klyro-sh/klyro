@@ -1,7 +1,9 @@
 import { approveMerge, claimTicket, clerkLines, clerkOnce, handStartLines, runnerOnce, setTicketStatus, startWorkerByHand } from "../pipeline/actions.js";
 import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore, outgoingCheck } from "../context.js";
+import { settleMisuse } from "../egress/misuse.js";
 import { otherLines, promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
+import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
@@ -35,6 +37,8 @@ export interface PortalActions {
   promoteFinding(id: string, track: string, others?: readonly string[]): Promise<CommandResult>;
   /** `klyro finding dismiss`, as the owner; `others` close with it, all or none. */
   dismissFinding(id: string, reason: string, others?: readonly string[]): Promise<CommandResult>;
+  /** `klyro secret misuse settle`, but only for what `seen` says the owner was shown. */
+  settleMisuse(session: string, seen: string): Promise<CommandResult>;
 }
 
 /** Away mode for the page's header: read it, and turn the owner's flag on or off. */
@@ -141,6 +145,11 @@ export function portalActions(deps: ContextDeps): PortalActions {
         const dismissed = await findingStore(deps).dismiss(findingIds({ id, others }), reason, "owner");
         return result({ kind: "finding-dismiss", id, others, reason }, `Dismissed ${dismissed.map((f) => f.id).join(", ")}.`);
       }),
+    settleMisuse: async (session, seen) => {
+      // One that is gone already is settled too.
+      await settleMisuse({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }, session, seen);
+      return result({ kind: "settle-misuse", session, seen }, `The misuses of ${session} are settled.`);
+    },
   });
 }
 
@@ -183,6 +192,7 @@ function refusing(actions: PortalActions): PortalActions {
     runClerk: (dryRun) => guard(actions.runClerk(dryRun)),
     promoteFinding: (id, track, others) => guard(actions.promoteFinding(id, track, others)),
     dismissFinding: (id, reason, others) => guard(actions.dismissFinding(id, reason, others)),
+    settleMisuse: (session, seen) => guard(actions.settleMisuse(session, seen)),
   };
 }
 

@@ -18,6 +18,7 @@ const ROOT = join(import.meta.dirname, "..");
  * on one of its own lists, whatever stands here.
  */
 const MAY_MERGE: readonly string[] = [
+  "src/ask-runs.ts",
   "src/away.ts",
   "src/batch.ts",
   "src/changelog.ts",
@@ -41,6 +42,7 @@ const MAY_MERGE: readonly string[] = [
   "src/refusal.ts",
   "src/role-error.ts",
   "src/root.ts",
+  "src/run-lines.ts",
   "src/scorecard.ts",
   "src/session-runtimes.ts",
   "src/sessions/activity-states.ts",

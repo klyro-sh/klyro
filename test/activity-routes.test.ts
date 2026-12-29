@@ -62,6 +62,7 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
     { body: { id: "N-abc123", others: ["N-00000b", "N-abc123", "N-00000b"], reason: M }, subject: "N-abc123 N-00000b" },
     { body: { id: idOf(0), others: idsFrom(1, 499), reason: M }, subject: `${idsFrom(0, 21).join(" ")} +479 more` },
   ],
+  postMisuseSettle: [{ body: { session: "klyro-worker-o-r-2-0a1b2c", seen: "2026-12-10T12:00:00.000Z 1" }, subject: "klyro-worker-o-r-2-0a1b2c" }],
   postMemoryForget: [{ body: { repo: "o/r", id: "M-abc123", reason: M, at: M, assertion: ASSERTION }, subject: "o/r M-abc123" }],
   postMemoryRuling: [{ body: { repo: "o/r", id: "M-abc123", text: M, at: M, assertion: ASSERTION }, subject: "o/r M-abc123" }],
   postAdminAction: [

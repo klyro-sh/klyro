@@ -1,6 +1,7 @@
 import type { Env } from "../paths.js";
 import type { Runner } from "../exec.js";
-import type { AgentRuntime } from "../runtimes/types.js";
+import type { AskOutcome } from "../ask-runs.js";
+import type { AgentRuntime, AskResult } from "../runtimes/types.js";
 import type { BlindPick, Decision } from "./model.js";
 
 /** How long the second agent may think. */
@@ -49,6 +50,8 @@ export interface BlindPickDeps {
   /** The blind pick's runtime (`inbox.blindPickRuntime`, src/runtimes/index.ts), which runs the one-shot ask. */
   readonly runtime: Pick<AgentRuntime, "ask">;
   readonly model: string | null;
+  /** Keeps what the ask came to and spent. What it throws is dropped: the record never changes the pick. */
+  readonly record?: (outcome: AskOutcome) => Promise<void>;
 }
 
 /**
@@ -61,7 +64,22 @@ export async function runBlindPick(decision: Decision, deps: BlindPickDeps): Pro
   for (const [name, value] of Object.entries(deps.env)) {
     if (value !== undefined && !name.startsWith("KLYRO_SESSION") && name !== "KLYRO_ROLE" && name !== "KLYRO_REF") env[name] = value;
   }
-  const result = await deps.runtime.ask(deps.run, { prompt: blindPrompt(decision), model: deps.model, env, timeoutMs: BLIND_TIMEOUT_MS });
+  // Awaited, since `klyro decision post` ends soon after the pick.
+  const record = async (outcome: AskOutcome): Promise<void> => {
+    try {
+      await deps.record?.(outcome);
+    } catch {
+      // The report then misses this call.
+    }
+  };
+  let result: AskResult;
+  try {
+    result = await deps.runtime.ask(deps.run, { prompt: blindPrompt(decision), model: deps.model, env, timeoutMs: BLIND_TIMEOUT_MS });
+  } catch (error) {
+    await record({ result: "failed" });
+    throw error;
+  }
+  await record({ result: result.ok ? "ok" : "failed", spent: result.spent });
   if (!result.ok) return { state: "failed", error: result.error };
   return parseBlindReply(result.reply, decision);
 }

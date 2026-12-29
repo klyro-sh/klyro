@@ -120,6 +120,7 @@ flowchart LR
 - `src/activity-log.ts`: The activity log, `activity-log.jsonl`: who made each change in the web app or with a command in a terminal (client, device, signed or not).
   It has two writers: `dispatch` in `src/web/server.ts`, where `src/web/activity.ts` says which `POST` routes it records and what each line names, and `src/terminal-activity.ts`.
   Its one reader is the System page's Activity tab, through `src/web/activity-view.ts`; the words for its clients and actions are in `src/web/shared-activity.ts`, where a new recorded route needs a phrase.
+- `src/ask-runs.ts`: The record of the one-shot model calls Klyro makes for itself, today the blind pick (`ask-runs.jsonl`), with what each spent, for the token cost report.
 - `src/autoupdate.ts`: Auto update's scheduled tick and its `auto.json`.
 - `src/away.ts`: Away mode.
 - `src/bin.ts`: The `klyro` entry point.
@@ -199,7 +200,7 @@ flowchart LR
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
   - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, which none does yet; the only importer of `@peculiar/x509` and the packages it needs.
   - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
-  - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, and the recorder that `serve.ts` hands each misuse to.
+  - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, the recorder that `serve.ts` hands each misuse to, and how the owner settles an entry, on the page or with `klyro secret misuse settle`; the Inbox item is in `src/web/needs.ts`.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.
@@ -342,6 +343,7 @@ flowchart LR
   - `keys.ts`: `klyro remote keys` and its `remove`, over the devices' passkeys and the app's signing keys.
 - `src/roles.ts`: Per-role settings and prompt additions.
 - `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify` and an OpenCode run.
+- `src/run-lines.ts`: The one reader of a run record, for `src/ask-runs.ts` and `src/helper-runs.ts`: the valid lines of a period from the file's last 4 MB.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
   [docs/runtimes.md](docs/runtimes.md) says how to add one.
@@ -464,7 +466,7 @@ flowchart LR
   - `server.ts`: the localhost page's server, and the app's pages, with those only the localhost page has (`LOCAL_ONLY_PAGES`).
   - `shared-actions.ts`: the types and texts of the owner's actions that the server and the React app share.
   - `shared-admin.ts`: the types and texts of the admin pages that the server and the React app share.
-  - `shared-environments.ts`: the types of the environment routes, and the few values and rules of an entry, that the server and the React app share.
+  - `shared-environments.ts`: the types of the environment routes, and the few values and rules of an entry and a broker command, that the server and the React app share.
   - `shared-role-help.ts`: what each role and helper agent does, for the owner; a new role or a new file in `plugin/agents/` needs an entry.
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
   - `signing-keys.ts`: the checks of a registration of the mobile app's signing key on the localhost page (its label's are in `src/web/shared-key-label.ts`, its form in `web/src/views/settings/SigningKey.tsx`); `src/crypto/device-signature.ts` has the rest.

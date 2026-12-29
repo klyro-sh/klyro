@@ -1,6 +1,7 @@
 import { chmod, mkdir, readdir, realpath, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { askRunsFile } from "../src/ask-runs.js";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { trackRegistry } from "../src/context.js";
@@ -655,6 +656,105 @@ describe("helpers run through klyro helper", () => {
       clock: new FakeClock(), stateDir: w.stateDir, timeZone: "UTC", transcripts: claudeOnly(w.projectsDir),
     });
     expect(text?.split("## Token cost")[1]).toContain("\nSpend unknown, helpers run through klyro helper: klyro-code-reviewer on cx (1 run).\n");
+  });
+});
+
+describe("one-shot calls", () => {
+  const HEADER = "| Purpose | Runtime | Model | Calls | Failed | New input | Cached input | Output | Total | Total before |";
+  type Usage = readonly [number, number, number];
+  const call = (runtime: string, model: string | null, spent?: Usage, over: Record<string, unknown> = {}) => ({
+    at: NOW - DAY, ms: 1_000, purpose: "blind-pick", runtime, model, result: "ok",
+    ...(spent !== undefined ? { spent: { newInput: spent[0], cachedInput: spent[1], output: spent[2] } } : {}), ...over,
+  });
+  const EARLIER = { at: FROM - 1 };
+  /** The report without the calls, and the lines they add to it. */
+  async function added(calls: readonly object[]) {
+    const w = await world();
+    await w.session(w.worker("o/r/2"), "w", [request(FROM + DAY)]);
+    const without = tokenCostLines(await w.read());
+    await writeFile(askRunsFile(w.stateDir), calls.map((c) => `${JSON.stringify(c)}\n`).join(""));
+    const lines = tokenCostLines(await w.read());
+    const at = without.indexOf(CONTEXT_TITLE) - 1;
+    const extra = lines.length - without.length;
+    // Every other line, the All row's too, stays as it is.
+    expect([...lines.slice(0, at), ...lines.slice(at + extra)]).toEqual(without);
+    return lines.slice(at, at + extra);
+  }
+  const rows = (lines: readonly string[]) => lines.filter((l) => l.startsWith("| blind pick |"));
+  const notes = (lines: readonly string[]) => lines.filter((l) => l.startsWith("Spend unknown"));
+
+  it("shows them by runtime and model over both periods, the most calls first", async () => {
+    expect(
+      await added([
+        call("cx", "gpt-5.5", [100, 200, 300], EARLIER),
+        call("cx", "gpt-5.5", [1, 2, 3], { result: "failed" }),
+        call("cx", "gpt-5.5", [10_000, 20, 30]),
+        call("claude-code", null, [4, 5, 6]),
+        call("before-only", "m", [7, 8, 9], EARLIER),
+        // The edges: the period's start is in it; now itself and what is before the earlier period are in neither.
+        call("claude-code", "opus", [1, 1, 1], { at: FROM }),
+        call("claude-code", "opus", [1, 1, 1], { at: BEFORE }),
+        call("never", "m", [1, 1, 1], { at: NOW }),
+        call("never", "m", [1, 1, 1], { at: BEFORE - 1 }),
+      ]),
+    ).toEqual([
+      "",
+      "One-shot calls:",
+      "",
+      HEADER,
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| blind pick | cx | gpt-5.5 | 2 | 1 | 10k | 22 | 33 | 10k | 600 |",
+      "| blind pick | claude-code | default | 1 | 0 | 4 | 5 | 6 | 15 | 0 |",
+      "| blind pick | claude-code | opus | 1 | 0 | 1 | 1 | 1 | 3 | 3 |",
+      "| blind pick | before-only | m | 0 | 0 | 0 | 0 | 0 | 0 | 24 |",
+    ]);
+  });
+
+  it("says unknown where no call of a period has its spend", async () => {
+    const lines = await added([call("cx", "a"), call("cx", "a", [1, 1, 1], EARLIER), call("cx", "b", [1, 1, 1]), call("cx", "b", undefined, EARLIER)]);
+    expect(rows(lines)).toEqual([
+      "| blind pick | cx | a | 1 | 0 | unknown | unknown | unknown | unknown | 3 |",
+      "| blind pick | cx | b | 1 | 0 | 1 | 1 | 1 | 3 | unknown |",
+    ]);
+    expect(notes(lines)).toEqual([]);
+  });
+
+  it("says how many calls have no spend, and marks the total before", async () => {
+    const lines = await added([
+      call("cx", null, [1, 2, 3]), call("cx", null, [1, 2, 3]), call("cx", null, undefined, { result: "failed" }),
+      call("cx", null, [5, 5, 5], EARLIER), call("cx", null, undefined, EARLIER),
+    ]);
+    expect(lines.slice(5)).toEqual(["| blind pick | cx | default | 3 | 1 | 2 | 4 | 6 | 12 | 15+ |", "", "Spend unknown for 1 of 3 calls of the blind pick on cx (default)."]);
+  });
+
+  it("stops at 20 rows, whatever the record holds", async () => {
+    const lines = await added(Array.from({ length: 25 }, (_, i) => `m${i + 10}`).flatMap((model) => [call("cx", model, [1, 1, 1]), call("cx", model)]));
+    expect(rows(lines)).toHaveLength(20);
+    expect(lines.filter((l) => l.startsWith("and "))).toEqual(["and 5 more"]);
+    // A blank line ends the table before it.
+    expect(lines[lines.indexOf("and 5 more") - 1]).toBe("");
+    expect(notes(lines)).toHaveLength(20);
+    expect(notes(lines).at(-1)).toBe("Spend unknown for 1 of 2 calls of the blind pick on cx (m29).");
+  });
+
+  it("keeps a crafted model in its cell", async () => {
+    const [line, ...others] = rows(await added([call("cx", `a | b\n| c |${"x".repeat(5_000)}`, [1, 1, 1])]));
+    expect(others).toEqual([]);
+    const cells = line?.slice(2, -2).split(" | ") ?? [];
+    expect(cells).toHaveLength(HEADER.slice(2, -2).split(" | ").length);
+    expect(cells[2]).toMatch(/^a\?+b/);
+    expect(cells[2]?.length).toBeLessThanOrEqual(60);
+  });
+
+  it("adds nothing when no call was recorded in either period", async () => {
+    expect(await added([])).toEqual([]);
+    expect(await added([call("cx", null, [1, 1, 1], { at: BEFORE - 1 })])).toEqual([]);
+  });
+
+  it("says so when the record is there and cannot be read", async () => {
+    const w = await world();
+    await mkdir(askRunsFile(w.stateDir));
+    expect(tokenCostLines(await w.read())).toContain("Spend unknown, one-shot calls: ask-runs.jsonl could not be read.");
   });
 });
 

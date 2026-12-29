@@ -1,11 +1,11 @@
-import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { RUNTIME_ID } from "./config.js";
-import { appendPrivateLine, isNotFound, readTail } from "./fsutil.js";
+import { appendPrivateLine } from "./fsutil.js";
 import { formatTicketRef, parseTicketRef } from "./refs.js";
 import { READ_ONLY_HELPERS } from "./runtimes/catalog.js";
 import { STARTED_ROLES } from "./runtimes/choices.js";
+import { readRunLines } from "./run-lines.js";
 import { SAFE_NAME } from "./sessions/activity.js";
 import { localDate, localTime } from "./local-time.js";
 
@@ -19,9 +19,6 @@ export function helperRunsFile(stateDir: string): string {
   return join(stateDir, "helper-runs.jsonl");
 }
 
-/** The most the reports read, from the file's end, so the newest runs are always read. */
-const HELPER_RUNS_READ_BYTES = 4 * 1024 * 1024;
-const DAY = 24 * 60 * 60_000;
 const LATEST = 20;
 /** What a triage session's record holds in place of a ticket. */
 const TRIAGE_REF = "friction";
@@ -62,32 +59,9 @@ export function recordHelperRun(stateDir: string, run: Omit<HelperRun, "helper">
   return appendPrivateLine(helperRunsFile(stateDir), JSON.stringify({ at, ms, session, role, ref, helper, runtime, result }));
 }
 
-/**
- * The valid runs of the `days` days up to `now` in the file's last part, in
- * file order. Only a missing file means none: anything else that cannot be
- * read is an error that names the file.
- */
-export async function readHelperRuns(stateDir: string, now: number, days: number): Promise<HelperRun[]> {
-  const file = helperRunsFile(stateDir);
-  let text: string;
-  try {
-    // readTail gives no text for a folder or a FIFO, which would read as no runs.
-    if (!(await lstat(file)).isFile()) throw new Error("it is not a regular file");
-    text = await readTail(file, HELPER_RUNS_READ_BYTES);
-  } catch (error) {
-    if (isNotFound(error)) return [];
-    throw new Error(`${file} cannot be read: ${(error as Error).message}`);
-  }
-  const runs: HelperRun[] = [];
-  for (const line of text.split("\n")) {
-    try {
-      const parsed = runSchema.safeParse(JSON.parse(line));
-      if (parsed.success && parsed.data.at >= now - days * DAY && parsed.data.at <= now) runs.push(parsed.data);
-    } catch {
-      // An empty or torn line: skip it.
-    }
-  }
-  return runs;
+/** The valid runs of the `days` days up to `now`, read as `readRunLines` reads. */
+export function readHelperRuns(stateDir: string, now: number, days: number): Promise<HelperRun[]> {
+  return readRunLines(helperRunsFile(stateDir), runSchema, now, days);
 }
 
 /** One helper's runs on one runtime. */
