@@ -22,6 +22,7 @@ describe("the website's docs, from this repository", () => {
     expect(pages).not.toContain("docs/design.md");
     // A page under "More" is published, but nobody chose its place: add it to README_PAGES or FILE_PAGES in website/docs.ts.
     expect(pages.filter((name) => files.get(name)?.includes('\ngroup: "More"\n'))).toEqual([]);
+    expect(files.get("docs/runtimes/mixing.md")).toContain('title: "Mix AI runtimes"\ngroup: "AI, tracker and code host"\norder: 215\n');
   });
 
   it("leaves a nested section out of the page around it", () => {

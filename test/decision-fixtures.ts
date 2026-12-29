@@ -8,7 +8,7 @@ export function sampleDecision(overrides: Record<string, unknown> = {}) {
     why: "It changes what every user sees offline; the brief does not say.",
     evidence: [{ fact: "The CLI reads GitHub on every command", source: "src/cli.ts:40" }],
     options: [
-      { id: "disk", label: "Cache on disk", effect: "Works offline", example: "klyro track show works on a plane" },
+      { id: "disk", label: "Cache on disk", effect: "Works offline", example: "`klyro track show` works on a plane" },
       { id: "none", label: "No cache", effect: "Always fresh", example: "Every command calls GitHub" },
     ],
     recommended: "disk",

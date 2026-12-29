@@ -3512,6 +3512,7 @@ A session that needs the owner posts a decision instead of asking in chat:
 
 The session keeps working on other things and picks up the answer when it arrives.
 A command that only the owner may run is asked the same way: the option that says they ran it holds the command, and the session checks its effect itself.
+Each such command stands alone on its line, in backticks, so that the page offers Copy for it.
 Answers that approve a risky action are signed with a passkey (WebAuthn).
 On a Mac the passkey prompt is Touch ID.
 When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (see "Platform layer") and signs with their laptop's passkey.
@@ -3519,6 +3520,8 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 - A session posts with `klyro decision post`, waits with `klyro decision wait <id>`, and the track's manager also gets a `decision-answered` event.
   It acts only on an answer `klyro decision verify` accepts, then records `klyro decision acted`, which freezes the answer.
   For a manager's `message-people` or `breaking-changes` decision whose gate is `decide`, `klyro decision post` may print `Not asked:` instead of an id: the manager goes ahead with its recommended option, and there is nothing to wait for or verify (see "Gates").
+  `klyro decision post` warns on standard error when a text of the decision seems to hold a command that is not marked so: a `klyro` command outside backticks, a line that starts with a usual tool such as `git` or `npm`, or an option `ran-it` whose `effect` has code but no command alone on its line.
+  It posts all the same, and the line names the fields only, never their text.
 - An `askFirst` decision (merge, production, delete-data, message-people, loosen-access, breaking-changes) that is asked needs a signed answer while the track's `require_signature` is on.
   The challenge is a random nonce followed by a hash of the decision's digest and the chosen answer, so the signature covers that exact question and option.
   Challenges are single-use and expire after two minutes.
