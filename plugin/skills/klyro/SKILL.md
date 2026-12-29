@@ -23,7 +23,7 @@ Run `klyro <command> --help` for each command's options.
 | Make a ticket wait until another one is closed (the owner or a manager) | `klyro ticket block <ticket> --by <ticket>` |
 | Give a track a short name, or go back to the one from its title with `""` (never a worker) | `klyro track name <owner/repo#n> "<name>"` |
 | Change a track switch | Only the owner does, in their own terminal or on the Settings page; Klyro refuses it in a session |
-| Ask the owner | `klyro decision post --file <file>` (see the `klyro:decision-brief` skill) |
+| Ask the owner | `klyro decision post --file <file>` (see the `klyro:decision-brief` skill); it posts, and warns when a command for the owner seems to be unmarked |
 | Wait for, read and check an answer | `klyro decision wait <id>`, `klyro decision show <id>`, `klyro decision verify <id>` |
 | Record that you acted on an answer | `klyro decision acted <id> <option>` |
 | Ask the owner again about a held review finding they answered with "fix", when it cannot be fixed as asked (the track's manager) | `klyro decision ask-again <id> --reason "<why>"` |
