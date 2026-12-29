@@ -343,6 +343,7 @@ flowchart LR
   - `keys.ts`: `klyro remote keys` and its `remove`, over the devices' passkeys and the app's signing keys.
 - `src/roles.ts`: Per-role settings and prompt additions.
 - `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify` and an OpenCode run.
+- `src/run-lines.ts`: The one reader of a run record, for `src/ask-runs.ts` and `src/helper-runs.ts`: the valid lines of a period from the file's last 4 MB.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
   [docs/runtimes.md](docs/runtimes.md) says how to add one.

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { RUNTIME_ID } from "./config.js";
 import { appendPrivateLine } from "./fsutil.js";
-import { readRunLines } from "./helper-runs.js";
+import { readRunLines } from "./run-lines.js";
 import { modelId } from "./runtimes/transcript-fields.js";
 import type { AskSpend } from "./runtimes/types.js";
 
