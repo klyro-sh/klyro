@@ -5171,10 +5171,12 @@
                 "type": "string"
               },
               "question": {
-                "type": "string"
+                "type": "string",
+                "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\": on one line, with inline code and links only."
               },
               "why": {
-                "type": "string"
+                "type": "string",
+                "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
               },
               "evidence": {
                 "type": "array",
@@ -5182,10 +5184,12 @@
                   "type": "object",
                   "properties": {
                     "fact": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
                     },
                     "source": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\": on one line, with inline code and links only."
                     }
                   },
                   "required": [
@@ -5204,13 +5208,16 @@
                       "type": "string"
                     },
                     "label": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Plain text: SPEC.md, \"The formatting of a decision's text\", does not apply to it."
                     },
                     "effect": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
                     },
                     "example": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
                     }
                   },
                   "required": [
@@ -5226,10 +5233,12 @@
                 "type": "string"
               },
               "recommendedBecause": {
-                "type": "string"
+                "type": "string",
+                "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
               },
               "meanwhile": {
-                "type": "string"
+                "type": "string",
+                "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
               },
               "askFirst": {
                 "type": "string",
@@ -5293,7 +5302,8 @@
                     "type": "string"
                   },
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
                   }
                 },
                 "required": [
@@ -5368,7 +5378,8 @@
             "type": "object",
             "properties": {
               "reason": {
-                "type": "string"
+                "type": "string",
+                "description": "As it was posted, and untrusted. A client that formats it keeps the rules of SPEC.md, \"The formatting of a decision's text\"."
               },
               "at": {
                 "type": "string",

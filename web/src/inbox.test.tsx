@@ -776,6 +776,71 @@ describe("markup in a decision", () => {
   });
 });
 
+describe("the formatting of a decision's texts", () => {
+  const writeText = vi.fn(async (_: string) => {});
+  const copies = () => [...(card()?.querySelectorAll(".inbox-command") ?? [])].map((c) => [c.querySelector("code")?.textContent, c.querySelector("button")?.textContent]);
+  const inEachText = (): DecisionViewJson =>
+    decision("x", {
+      posted: {
+        question: "Use `a b` for o/r#1?",
+        why: "`why`",
+        recommendedBecause: "`because`",
+        options: [
+          { id: "none", label: "Keep `a` o/r#1", effect: "`effect-2`", example: "`example-2`" },
+          { id: "disk", label: "Cache on disk", effect: "`effect-1`", example: "`example-1`" },
+        ],
+        evidence: [{ fact: "`fact`", source: "`s` in o/r#2" }],
+        meanwhile: "`meanwhile`",
+      },
+      decision: { blindPick: { state: "done", picked: "disk", reason: "`blind`" } },
+    });
+  beforeEach(() => {
+    writeText.mockClear();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  });
+  afterEach(() => void Reflect.deleteProperty(navigator, "clipboard"));
+
+  it("numbers the commands of every text in the order of the page", async () => {
+    store = [inEachText()];
+    await show();
+    const all = ["why", "because", "effect-1", "example-1", "effect-2", "example-2", "fact", "blind", "meanwhile"];
+    expect(copies()).toEqual(all.map((c, i) => [c, `Copy command ${i + 1}`]));
+  });
+
+  it("numbers only those that show beside the given answer, and a withdrawal's reason", async () => {
+    store = [answeredWith(inEachText(), "disk")];
+    await show("/inbox?id=x");
+    expect(copies()).toEqual(["why", "fact", "blind", "meanwhile"].map((c, i) => [c, `Copy command ${i + 1}`]));
+    cleanup();
+    store = [withdrawnAs(inEachText(), "`gone`")];
+    await show("/inbox?id=x");
+    expect(copies().slice(5, 8)).toEqual(["example-2", "gone", "fact"].map((c, i) => [c, `Copy command ${i + 6}`]));
+  });
+
+  it("shows code and links in the question and a source on one line, and an option's label as text", async () => {
+    store = [inEachText()];
+    await show();
+    const question = inCard().getByRole("heading", { level: 2 });
+    expect([question.textContent, question.querySelector("code")?.textContent, question.querySelector("a")?.textContent]).toEqual(["Use a b for o/r#1?", "a b", "o/r#1"]);
+    const fact = card()?.querySelector(".inbox-checked .inbox-text");
+    expect([fact?.lastElementChild?.tagName, fact?.lastElementChild?.textContent, fact?.lastElementChild?.querySelector("a")?.textContent]).toEqual(["P", "(s in o/r#2)", "o/r#2"]);
+    expect([option("none").textContent, option("none").childElementCount]).toEqual(["Keep `a` o/r#1", 0]);
+  });
+
+  it("copies with no request, and keeps the note and the open decision, whose answer has the digest as it came", async () => {
+    store = [inEachText()];
+    takes("x");
+    await ready();
+    await typeNote("later");
+    const before = calls.length;
+    await click(button("Copy command 3"));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("effect-1");
+    expect([calls.length, noteField().value, openId(), button("Copied").textContent]).toEqual([before, "later", "x", "Copied"]);
+    await click(option("disk"));
+    expect(bodies("x")).toEqual([{ chosen: "disk", note: "later", digest: "digest-x" }]);
+  });
+});
+
 describe("one signed answer to several trust decisions", () => {
   const BATCH = "POST /api/decision-batch/answer";
   const box = () => screen.queryByRole<HTMLInputElement>("checkbox", { name: "Select for one signed answer" });
