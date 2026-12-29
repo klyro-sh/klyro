@@ -1028,7 +1028,7 @@ No event is written, since no manager listens.
     Any other file asks, whatever `gates.sensitiveExcept` and `gates.holdNewDependencies` say, a test included, and the question names this rule and its reason.
     Other repos, a fork included, have only the rules below.
   - **The owner's answers go first.**
-    A signed `merge` about this head merges, and a signed `hold` or a question the owner took back stops it.
+    A `merge` about this head that counts merges (see "The answer" below), and a `hold` that counts or a question the owner took back stops it.
     Any other question about this head that is open, or whose answer does not count, waits for its answer.
   - **What still asks.**
     A sensitive file, by the list of the pull request's repo and that of `klyro-sh/klyro` both, so Klyro's own sensitive files ask in a fork too and an exception in `gates.sensitiveExcept` must cover both; a file list that reached GitHub's cap; a changed dependency while `gates.holdNewDependencies` is on; the label `klyro:ask-before-merge` on the pull request, in any case; an answer "hold" about this head that did not count, also in a question the clerk withdrew since; and a file of `TRIAGE_ALWAYS_ASK` (`src/pipeline/sensitive-paths.ts`, never used for a ticket's pull request), the code that decides these merges and named code that guards the machine, its secrets and the owner's devices or decides what a session is told, what its commands refuse, what the web API accepts, what makes a brief count as ready and how the page has the owner sign, that shows or records what was loosened, keeps Klyro's state and events whole or sets up what a machine runs, in any repo and whatever `gates.sensitiveExcept` says.
@@ -1038,7 +1038,7 @@ No event is written, since no manager listens.
     A file list that cannot be read stops it for that run.
   - **Right before the merge** the clerk reads the pull request, its label, its questions, the setting and the update settings once more.
     An approval that is gone, a check that is not green, a merge state that is not clean, a missing gate result, the setting off, auto update on with the channel `branch`, the label, any question about this head, another head or base branch, a draft or a closing line for a track's ticket stops it.
-    The label does not stop a merge on the owner's signed answer.
+    The label does not stop a merge on an answer of the owner that counts.
   - **The record.**
     The clerk then posts one comment, "Klyro: merged without owner approval: `selfImprovement.autoMerge` is on.", with how many files `gates.sensitiveExcept` let through, notes it in `sent` of `clerk.json` (`triage-record:<pr>:<head>:automerge:<excepted files>`), saves that, and only then merges.
     When the comment or the save fails, it does not merge on that run.
@@ -1046,10 +1046,21 @@ No event is written, since no manager listens.
     So a comment can stand on a pull request that was not merged, and a save that fails can leave a second one: a record too many is better than none.
     No event is written.
 - **The answer.**
-  Only a signed one counts.
-  A signed `merge` merges by squash, at the head's sha, and only while the full sha and the base branch in the question are those read now; the clerk reads the answer and the pull request, with the issues it closes, once more right before.
+  While `selfImprovement.requireSignature` is on, its default, only a signed one counts.
+  With it off, an unsigned one counts too, but never one whose signature does not verify, and never an unsigned one from another device.
+  The key is read afresh each time an answer is judged, also right before the merge; a config that cannot be read counts as on, and a signed answer then merges as before.
+  So an unsigned answer given while it was off stops counting once it is on, and counts again once it is off.
+  - **What it changes.**
+    `klyro decision answer` in a terminal, and the localhost page while the Mac has no passkey: once it has one, an answer on a page is signed (see "Step-up").
+    Such an answer then rests on the guard and on the command's own refusal alone, also against the triage session that wrote the pull request, which has no OS sandbox, so a script it runs could write the answer straight into the decision's file, past both; and while `updates.auto` is on and `updates.channel` is `branch`, this machine installs what it merges.
+    The key's help and the page's question before it is turned off say both.
+  - **The record.**
+    Before a merge on an unsigned answer the clerk posts one comment, "Klyro: merged on an owner answer without a passkey signature: `selfImprovement.requireSignature` is off.", by the rules of the record above; its mark is `triage-record:<pr>:<head>:requiresignature:0`.
+    A merge on a signed answer leaves none.
+- **What an answer does.**
+  A `merge` that counts merges by squash, at the head's sha, and only while the full sha and the base branch in the question are those read now; the clerk reads the answer and the pull request, with the issues it closes, once more right before.
   When GitHub refuses, the answer stays and the next run tries again.
-  A signed `hold` is marked acted on and stands for that head for good, also when the pull request leaves it and comes back: the clerk asks again only about another head.
+  A `hold` that counts is marked acted on and stands for that head for good, also when the pull request leaves it and comes back: the clerk asks again only about another head.
 - **What withdraws a question,** open or answered `merge`: another head or base branch, a conflict, a change request, a pull request that is merged, closed, no longer followed or not on record.
   An old `merge` so never counts again; the clerk asks anew once the pull request is ready.
   A lost approval or checks no longer green withdraw nothing: the answer counts once the pull request is ready again on that head.
@@ -1060,7 +1071,7 @@ No event is written, since no manager listens.
     Its checks failed (until they pass or there are none), changes are asked for (until they no longer are), or it conflicts with its base branch (until it does not and GitHub knows the merge state).
     A cause begins and ends only on a full read that shows it, so a check that runs again or an unknown merge state does neither.
   - **What ends them all.**
-    Another head, which starts the times afresh, a draft, a signed `hold` for the head, and a pull request the clerk does not follow or that is off the triage's record.
+    Another head, which starts the times afresh, a draft, a `hold` for the head that counts, and a pull request the clerk does not follow or that is off the triage's record.
     A merged or closed one leaves this record before it leaves the triage's.
     The first read of a run shows these by itself, whatever fails after it.
     A failed read changes nothing; a number GitHub shows no pull request for, a triage's record that cannot be read, and an unknown answer to whose issue it closes count as one.
@@ -2070,7 +2081,7 @@ The config's `gates` section sets them for every track at once, along with five 
 | --- | --- | --- |
 | `gates.autoMerge` | `false` | On, green and approved PRs merge without asking. |
 | `gates.holdNewDependencies` | `true` | Off, the merge question no longer names the dependencies a PR adds or changes. It skips no question while the sensitive-path gate holds every PR that changes a dependency file; for a file `gates.sensitiveExcept` names, it does. |
-| `gates.requireSignature` | `true` | Off, an "ask me first" answer counts without a passkey signature. A folder-trust decision, a held review finding and a decision on a track that is not registered always need one. |
+| `gates.requireSignature` | `true` | Off, an "ask me first" answer counts without a passkey signature. A folder-trust decision, a held review finding and a decision on a track that is not registered always need one. A merge question about a pull request of the triage follows `selfImprovement.requireSignature` alone. |
 | `gates.acceptResults` | `ask` | At `auto`, the clerk accepts a `ships: none` result without asking when the conditions below hold. |
 | `gates.sensitiveExcept` | `[]` | Files on the built-in sensitive list that these globs name no longer make the clerk ask. |
 | `gates.messagePeople` | `ask` | At `decide`, a track's manager decides itself whether to message anyone other than the owner and Klyro sessions (`askFirst: "message-people"`). |
@@ -2134,13 +2145,15 @@ The config's `gates` section sets them for every track at once, along with five 
   It is signed as a gate is, and the Settings page and `klyro doctor`'s `gates` check name it as looser while it is on.
   While `updates.auto` is on and `updates.channel` is `branch`, it does nothing, and its help, the page's question before it is turned on and `klyro doctor` say so.
   In `klyro-sh/klyro` it holds only for changelog entries and `SPEC.md`, which the help and that question say too.
+  `selfImprovement.requireSignature`, on by default, says in the same way whether an answer about one counts only signed: no track's switch and no gate changes that, and the key changes no other decision.
+  It is signed as a gate is, and the Settings page and `klyro doctor` name it as looser while it is off.
 - **Records.**
   A record of a skipped gate names what loosened it: `gates.<name>`, or the track's switch.
   A clerk run uses the gates as it read them at its start.
   When `requireSignature` turns off during a run, that run does not merge on an unsigned answer; the next run reads the gate again and records its source.
 - **Only the owner changes a gate.**
   `klyro config set gates` and `gates.<name>` refuse in a Klyro session, and the guard refuses the call in every role (see "Owner-only commands" in "Session sandbox").
-  Both refuse in the same way what decides a merge that asks nobody: `selfImprovement.autoMerge`, `selfImprovement.repo` and `selfImprovement` as a whole, `sensitivePaths`, `github.checksApp` and all under these two, `github` as a whole, and `updates.auto`, `updates.channel` and `updates` as a whole.
+  Both refuse in the same way what decides a merge that asks nobody: `selfImprovement.autoMerge`, `selfImprovement.repo` and `selfImprovement` as a whole, `selfImprovement.requireSignature`, which lets an unsigned answer merge, `sensitivePaths`, `github.checksApp` and all under these two, `github` as a whole, and `updates.auto`, `updates.channel` and `updates` as a whole.
   The other keys of `selfImprovement`, `github` and `updates` stay allowed.
   On the page the gates are rows under Safety in Settings, `gates.sensitiveExcept` under Before a merge and the others under "What Klyro asks you first".
   A change needs a registered passkey and its signature over the exact change (see "Signed changes").
@@ -2154,7 +2167,7 @@ The config's `gates` section sets them for every track at once, along with five 
   The page refuses (409) to remove a track that stores a gate of its own that is not looser than its default: removing the track and adding it again would drop that value.
   `klyro track remove` in the owner's terminal does it, and so does a "close" answer to the clerk's question about a finished track, which names the gate.
 
-An older build refuses a config that holds `selfImprovement.autoMerge`, `gates`, or a gate it does not know such as `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges` or `gates.folderTrust`, so remove the key, the section or that gate before going back to one.
+An older build refuses a config that holds `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `gates`, or a gate it does not know such as `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges` or `gates.folderTrust`, so remove the key, the section or that gate before going back to one.
 A build from before `gates.messagePeople` and `gates.breakingChanges` does not restore a manager whose launch record holds the two folder variables: stop and start each manager after going back.
 A build from before `repoTrust.runtimes` cannot read a standing approval that holds it (see "Decision inbox"): it answers no folder-trust prompt of that repository, and asks about none, until the decision's file is moved away or Klyro is updated again.
 An older build also refuses a config that holds `sessions.track-author`: remove that section before going back to one.
@@ -3541,7 +3554,9 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 - A `merge-triage-` decision is the clerk's merge question for a pull request of the triage, which belongs to no track and no ticket; "Triage pull requests" says when the clerk asks, withdraws and acts on it.
   It carries `triage: true`, which is allowed only with `session: "clerk"`, `kind: "approval"`, `askFirst: "merge"`, a `pr`, a `track` that is that pull request's own ref, and no `ticket`; an id with the prefix needs the mark, and the mark needs the prefix.
   `Inbox.post` refuses both from a session, the prefix in any letter case.
-  Its answer always needs the owner's signature, whatever `require_signature` says on a track or in `gates`: a passkey of the Mac or of an enrolled device, or the key of the owner's Klyro app.
+  Its answer needs the owner's signature while `selfImprovement.requireSignature` is on, its default, whatever `require_signature` says on a track or in `gates`: a passkey of the Mac or of an enrolled device, or the key of the owner's Klyro app.
+  With the key off an unsigned answer counts, but one from the Tailscale page or the mobile app is always signed, also with no passkey on the Mac, so the view these get has `signOnPage` true; and one whose signature does not verify never counts: it stays open on the page, `klyro decision show` says that it is not signed, and `klyro decision verify` fails.
+  While the key is off, such a question can be withdrawn there without a signature, as on a track without signatures.
   The answer writes no event, since no manager listens, and one given on a page starts a clerk run, as for a ticket's merge question.
   `klyro decision acted` and `klyro decision withdraw` refuse one: only the owner in the Inbox, or the clerk, withdraws it, and only the clerk acts on it.
   The track's part of the clerk never reads one: it is no answer for a ticket and no hold, it is not withdrawn there, and the Shipped page takes no approval from it.
@@ -3896,7 +3911,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
     - A press on Copy or a link answers nothing and sends nothing to Klyro.
   - **Settings behind a decision.**
     An open decision, also one answered or past, links just before "What Klyro checked" to the settings that can change when Klyro asks it, each by its title and to its own row.
-    The server picks them by what the decision is, never by its text (`decisionSettings` in `src/web/views.ts`): the track's `autoMerge` and `gates.sensitiveExcept` for the clerk's merge question of a ticket, `selfImprovement.autoMerge`, `gates.sensitiveExcept`, `gates.holdNewDependencies`, `updates.auto` and `updates.channel` for that of a pull request of the triage, whatever their values are, `gates.acceptResults` for its question to accept a result, `gates.messagePeople` and `gates.breakingChanges` for those two "ask first" items, with a line that the gate covers a track's managers only, and `gates.folderTrust` for a worker's folder.
+    The server picks them by what the decision is, never by its text (`decisionSettings` in `src/web/views.ts`): the track's `autoMerge` and `gates.sensitiveExcept` for the clerk's merge question of a ticket, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `gates.sensitiveExcept`, `gates.holdNewDependencies`, `updates.auto` and `updates.channel` for that of a pull request of the triage, whatever their values are, `gates.acceptResults` for its question to accept a result, `gates.messagePeople` and `gates.breakingChanges` for those two "ask first" items, with a line that the gate covers a track's managers only, and `gates.folderTrust` for a worker's folder.
     Every other decision has none, and so has a row of the list.
     A link answers nothing.
     Over Tailscale with `remote.full` off, where Settings is not served, `GET /decisions` sends none.
@@ -4074,7 +4089,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
     The answer to that change may never arrive, since its route is gone: when the request was sent and the network failed, or what came back is not Klyro's JSON, the page says why, that remote access is probably off now, and that it is still on if the page still loads.
     A failed challenge, a cancelled prompt or a refusal says it was not done.
   - **Signed changes.**
-    Once a passkey is registered, a change that weakens a safety check needs a passkey signature over exactly that change, through the same challenge as the Roles prompts (single-use, two minutes): replacing the passkey, setting up or turning off remote access, removing a device's passkey, turning a track's `requireSignature`, `scenarioBeforeMerge`, `requireBriefReview`, `qualityGate` or `holdNewDependencies` off or its `autoMerge` on (the value is read as the track registry reads it, so `" false"` is `false`), resetting one of those switches to `default`, and a config key under `gates.*`, `remote.*`, `identity.*`, `sessions.sandbox.*`, `sessions.network.*`, `qualityGate.*`, `providers.*` or `runtimes.*`, or `defaultRuntime`, `sessions.manager.runtime`, `sessions.worker.runtime`, `sessions.worker.allowPreviewRuntime`, `sessions.triage.runtime`, `sessions.track-author.runtime`, `sessions.agentRuntimes.*`, `inbox.blindPickRuntime`, `sessions.permissionMode`, `sessions.plugin`, `sessions.claude`, `janitor.disposableIgnored`, `selfImprovement.repo`, `selfImprovement.fixes`, `selfImprovement.autoMerge`, `github.acceptedBypass`, `github.checksApp`, `updates.channel`, `updates.auto` or `sensitivePaths`.
+    Once a passkey is registered, a change that weakens a safety check needs a passkey signature over exactly that change, through the same challenge as the Roles prompts (single-use, two minutes): replacing the passkey, setting up or turning off remote access, removing a device's passkey, turning a track's `requireSignature`, `scenarioBeforeMerge`, `requireBriefReview`, `qualityGate` or `holdNewDependencies` off or its `autoMerge` on (the value is read as the track registry reads it, so `" false"` is `false`), resetting one of those switches to `default`, and a config key under `gates.*`, `remote.*`, `identity.*`, `sessions.sandbox.*`, `sessions.network.*`, `qualityGate.*`, `providers.*` or `runtimes.*`, or `defaultRuntime`, `sessions.manager.runtime`, `sessions.worker.runtime`, `sessions.worker.allowPreviewRuntime`, `sessions.triage.runtime`, `sessions.track-author.runtime`, `sessions.agentRuntimes.*`, `inbox.blindPickRuntime`, `sessions.permissionMode`, `sessions.plugin`, `sessions.claude`, `janitor.disposableIgnored`, `selfImprovement.repo`, `selfImprovement.fixes`, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `github.acceptedBypass`, `github.checksApp`, `updates.channel`, `updates.auto` or `sensitivePaths`.
     Before a passkey exists the page refuses those config keys and setting up remote access (409, register a passkey first; `klyro config set` and `klyro remote setup` in a terminal still work), so a local process cannot change them with nothing asked; the track switches and the actions that only close a way in still go through after one more question.
     An enrollment code always needs the passkey: a code lets a device sign as the owner, so a session that can reach the local page must not make one.
     Approving a merge, with the Approve merge button or as an answer to a merge question, is signed each time too, on every track (see "Step-up"); the button's dialog says so.
@@ -4500,7 +4515,7 @@ While `identity.signIn` is on, as it is by default, that device must also sign i
 With sign-in off the full portal is still served, and `klyro doctor` warns that it is open to those devices.
 
 **What it serves** with `remote.full` off follows each API route's remote rule (see "API"): the Board, Shipped, Settings, Updates, the Inbox, Sessions, a session's screen and the event stream are served read-only.
-A decision answer that needs no signature is accepted; one to a merge question needs one once the Mac has a passkey, whatever the track's switches say.
+A decision answer that needs no signature is accepted; one to a merge question needs one once the Mac has a passkey, whatever the track's switches say, and one about a pull request of the triage always does.
 Withdrawing a decision is accepted while an answer to it counts without a signature, a merge question on a track without signatures included; one whose answer counts only when signed is withdrawn only on the Mac.
 An answer that needs a passkey, a settings change (switches and config keys, a session role's settings among them, and pausing or resuming a track), turning away mode on or off, setting a ticket's priority, and starting an update are accepted only with a signature from a remote passkey (see "Remote signing"); without one they stay refused.
 "Check now" for updates, the localhost passkey's registration, the web terminal's WebSocket (no WebSocket upgrade is answered here, so nobody types into a session over Tailscale), the Roles routes (a role's settings and prompt additions) and the owner's actions on tracks, sessions, tickets, findings and the jobs are not served: a prompt addition reaches every later session of its role, so it is changed only on the Mac.
@@ -4909,7 +4924,7 @@ One route table lists every route with its method, path, zod body and answer sch
   | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
   | The app's phone (see "Push notifications"): `POST /push/phone`, `/push/phone/remove` | `remote-only` | mobile token | `read` | none |
   | Event stream: `GET /events` | `read` | session token or mobile token | `read` | none |
-  | Decision challenges and answers: `POST /decisions/{id}/challenge`, `/decisions/{id}/answer`, `/decisions/{id}/withdraw` | `allowed` | session token or mobile token | `answer` | per-action signature where the answer needs one (`askFirst` with `require_signature` on, trust-folder, repo-trust, and once the Mac has a passkey a merge question whatever the switch says: the view's `signOnPage`); withdrawing a decision whose answer counts only when signed stays on the localhost page, and no route withdraws a trust-folder decision |
+  | Decision challenges and answers: `POST /decisions/{id}/challenge`, `/decisions/{id}/answer`, `/decisions/{id}/withdraw` | `allowed` | session token or mobile token | `answer` | per-action signature where the answer needs one (`askFirst` with `require_signature` on, trust-folder, repo-trust, and once the Mac has a passkey a merge question whatever the switch says, over Tailscale and in the app always one about a pull request of the triage: the view's `signOnPage`); withdrawing a decision whose answer counts only when signed stays on the localhost page, and no route withdraws a trust-folder decision |
   | Batch trust answers: `POST /decision-batch/challenge`, `/decision-batch/answer` | `allowed` | session token or mobile token | `answer` | per-action signature, always |
   | Settings and switches: `POST /settings` | `signed` | session token | `admin` | per-action signature over Tailscale; on the localhost page, once a passkey is registered, for a change that weakens a safety check |
   | Away mode: `POST /away`; a ticket's priority: `POST /tickets/priority` | `signed` | session token or mobile token | `act` | per-action signature over Tailscale |
@@ -4929,9 +4944,9 @@ One route table lists every route with its method, path, zod body and answer sch
 
 The mobile app gives Klyro the address at which its phone takes pushes, and Klyro keeps it for as long as the app has access.
 The owner gives Klyro their own keys for Apple's and Google's push services.
-Built today: the registration, its store and what the owner sees of it, and the owner's keys.
-**Nothing is sent yet**, and Klyro opens no connection to Apple or Google.
-Planned: the senders (klyro-sh/klyro#1077), and then which events send a push, with their settings.
+Built today: the registration, its store and what the owner sees of it, the owner's keys, and sending one push to one phone, which only `klyro push test` does.
+**No event sends a push yet.**
+Planned: which events send one, with their settings (klyro-sh/klyro#1078).
 
 - **The routes** are `POST /push/phone`, with `{ "platform": "ios", "token", "environment" }` (`sandbox` or `production`) or `{ "platform": "android", "token" }`, and `POST /push/phone/remove`, with an empty body, which also succeeds when there is nothing to remove.
   Both answer 200 with whether the app has a phone registered afterwards: `{ "registered": true }` and `{ "registered": false }`.
@@ -4971,7 +4986,7 @@ Planned: the senders (klyro-sh/klyro#1077), and then which events send a push, w
     Apple's key is on P-256, its key id and team id are 10 capital letters and digits, and the topic is 1 to 255 letters, digits, hyphens and dots, with at least one dot and none at either end or beside another.
     Google's file has `type` `service_account`, a `project_id`, a `client_email` under `.gserviceaccount.com`, a `private_key_id`, and an RSA key (not RSA-PSS) of 2048 to 4096 bits.
     Its other fields are ignored, `token_uri` too, so a file never chooses where Klyro sends a request.
-    Klyro does not ask Apple or Google whether a key works.
+    `setup` does not ask Apple or Google whether a key works; `klyro push test` tries it.
   - **What is stored** is one line of JSON: for Apple `version` (1), `keyId`, `teamId`, `topic` and `privateKey`; for Google `version` (1), `projectId`, `clientEmail`, `privateKeyId` and `privateKey`.
     The key is exported again, never the file's own text.
     `readPushCredentials` is the one reader.
@@ -4984,7 +4999,47 @@ Planned: the senders (klyro-sh/klyro#1077), and then which events send a push, w
     For `both`, `setup` and `remove` change production first, and say what was done when the second change fails.
   - Only the owner runs these commands ("[Session sandbox](#session-sandbox)", Owner-only commands).
     No output, error or activity line holds a key, the file's path or anything else that was typed in the wrong place.
-- **Not verified until the app exists:** that a real phone's token fits the rules above, and that a real app registers.
+- **What a push holds:** a title of 1 to 200 characters, without a control or invisible character, and an opaque id of 1 to 64 letters, digits, `_` and `-`; nothing else.
+  `PushSender.send` (`src/push/send.ts`) sends one push to one phone, straight to Apple or Google, and refuses any other title or id before it reads anything.
+- **Who gets it.**
+  `send` reads the phones first, then the keys, and reads the phones again right before each request that carries the push.
+  It goes out only while a record with the same client, sign-in and address counts, so a revoke during a wait or a token request ends it.
+  When the config, the phones, the clients or the keys cannot be read, it fails with that reader's error and sends nothing.
+- **To Apple** (`src/push/apple.ts`): HTTP/2 to `api.push.apple.com` or `api.sandbox.push.apple.com`, by the environment the phone registered with and only with the key stored for it.
+  The ES256 JWT is used for 50 minutes and belongs to one key and one environment.
+  After a 403, a new one for them is made at the earliest 20 minutes after the last; until then `send` answers `refused` and sends nothing.
+- **To Google** (`src/push/google.ts`): `fcm.googleapis.com`, with an access token from `oauth2.googleapis.com` for an RS256 assertion.
+  The token is used until 5 minutes before its end, for an hour at most, and forgotten after a 401; sends at the same time share one request for it.
+  The JWTs and the token are only in the memory of the sender that made them.
+- **The connections** (`src/push/transport.ts`): the four hosts are constants.
+  Certificates are always checked and no proxy is used, whatever the environment says; no redirect is followed.
+  A request has 10 seconds from connecting to the end of its answer, and at most 64 KiB of an answer is read.
+- **Tries:** at most 5 for one push, a failed token request included.
+
+  | Answer | Result, or the shortest wait |
+  | --- | --- |
+  | 2xx for a push | `delivered`: accepted, not known to have arrived |
+  | Apple 410 `Unregistered` or `ExpiredToken`; Google 404 with `UNREGISTERED` | `dropped`: the phone's record is removed |
+  | Apple 403; Apple 400 `BadTopic` or `TopicDisallowed`; Google 401 or 403; the token request answered with 400, 401 or 403 | `refused`: the key was refused |
+  | Google 429, also for the token request; Apple 429 | 60 seconds, but 20 minutes for `TooManyProviderTokenUpdates` |
+  | Google 5xx, also for the token request; a token answer without a usable token; no connection, a broken one, or no full answer in time | 10 seconds |
+  | Apple 5xx | 15 minutes |
+  | Anything else, such as `BadDeviceToken` or a redirect | `failed`, no retry |
+
+  Each wait is the longest of the row's, twice the one before it, and a `Retry-After` in whole seconds, of which one over a day counts as a day.
+  A caller says how long `send` may wait in all; when the next wait does not fit, the result is `later`.
+  Other results are `gone` (the phone does not count) and `no-key`.
+- **A dead address** is removed under the lock, for which it waits 4 seconds at most, and only while the record still has the same client, sign-in and address.
+  A code that can also mean a wrong environment, topic or request removes nothing.
+- **Answers are untrusted.**
+  Of an answer, only its status and a code from a fixed list go into a result.
+  No result, error, log line or output holds an address, a token, a JWT, a key or other text of an answer.
+- **`klyro push test`** sends the title `Klyro test push` to every phone that counts, without a second try, and prints a line for each: the platform, for iOS the environment, when it was registered, and the result.
+  It exits with 0 only when every push was accepted, and with 1 also when no phone counts.
+- **Doctor's `push` check** warns when a registered phone has no key set for its platform and environment, and names the command that sets it.
+  It reads only the names in the secret store and the phones, asks neither Apple nor Google, and checks nothing in a Klyro session.
+- **Not verified until the app and the owner's Apple and Google accounts exist:** that a push reaches a real phone, that a real phone's token fits the rules above, and that a real app registers.
+  The senders were tested with fake servers only.
 
 ### MCP server
 
@@ -6383,7 +6438,7 @@ What is left: a path in a report that names no file, which another workflow of t
 A text that the session obeys could have its shell run any command with the owner's rights: read files, send them to any host, and act on GitHub with the owner's sign-in.
 The guard refuses a merge there, but it is a seatbelt that a script gets past; the branch protection of `main` still asks for an approval and green checks.
 What limits this: only an issue the workflow's own token filed starts a session, and a comment never does; it happens only on a machine whose owner may push to the repository, with `selfImprovement.fixes` at `prs`; no text of the issue is in the prompt; and at most 3 sessions start for failures in 24 hours.
-The clerk merges a pull request on no track only with the owner's signed answer, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks (see "Triage pull requests"): one that such a session opened then merges with no question too, by the same rules as every other fix of the triage, once a reviewer other than its author approved it, which the owner accepted; one that closes a ticket of a registered track follows that track's switches.
+The clerk merges a pull request on no track only with the owner's answer, signed unless the owner turned `selfImprovement.requireSignature` off, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks (see "Triage pull requests"): one that such a session opened then merges with no question too, by the same rules as every other fix of the triage, once a reviewer other than its author approved it, which the owner accepted; one that closes a ticket of a registered track follows that track's switches.
 
 ### Session sandbox
 
@@ -6452,7 +6507,7 @@ The clerk merges a pull request on no track only with the owner's signed answer,
   This rule matches names too, so it has the limits described for the App key above and under "Not covered", in a manager's or the triage's session as well.
   It reads the value of a git option too, so a folder named `credential` or `credential-<something>` must be written with `./` before it.
 - **Owner-only commands, every session.**
-  `klyro track set`, `klyro track remove`, `klyro decision answer`, `klyro ticket approve-merge`, `klyro ticket priority` and `klyro config set` of `gates` or a `gates.*` key, or of `sessions.worker.allowPreviewRuntime` or a parent that holds it, are the owner's, in their own terminal or on the web page, and `klyro linear key` with its `status`, `set` and `remove`, `klyro linear teams`, `klyro linear connect` and `klyro linear disconnect`, `klyro env` with all its commands, and `klyro push` with its `setup`, `status` and `remove`, in their own terminal only.
+  `klyro track set`, `klyro track remove`, `klyro decision answer`, `klyro ticket approve-merge`, `klyro ticket priority` and `klyro config set` of `gates` or a `gates.*` key, or of `sessions.worker.allowPreviewRuntime` or a parent that holds it, are the owner's, in their own terminal or on the web page, and `klyro linear key` with its `status`, `set` and `remove`, `klyro linear teams`, `klyro linear connect` and `klyro linear disconnect`, `klyro env` with all its commands, and `klyro push` with its `setup`, `status`, `remove` and `test`, in their own terminal only.
   So are `klyro draft edit`, `approve`, `return`, `publish` and `abandon`, of which only `return` exists yet; the guard refuses all five.
   So is `klyro runtime sign-in`, in their own terminal alone: it also refuses without a terminal, since a session that signs a runtime in could move Klyro's sessions to another account.
   The localhost page starts the same sign-in only with the passkey's signature (see "API", Sign-in terminal).

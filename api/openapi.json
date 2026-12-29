@@ -4753,7 +4753,7 @@
           },
           "signOnPage": {
             "type": "boolean",
-            "description": "Whether an answer from a page must be signed now: wherever needsSignature is true, and for a merge question once the Mac has a passkey."
+            "description": "Whether an answer from a page must be signed now: wherever needsSignature is true, for a merge question once the Mac has a passkey, and over Tailscale and in the app always for a merge question about a pull request of the triage."
           },
           "signature": {
             "type": "object",
@@ -4809,7 +4809,7 @@
           },
           "gateSkipped": {
             "type": "boolean",
-            "description": "The answer counts without a passkey signature only because requireSignature is off, on the track or in the config's gates."
+            "description": "The answer counts without a passkey signature only because requireSignature is off: on the track, in the config's gates, or in selfImprovement for a pull request of the triage."
           }
         },
         "required": [
@@ -5804,7 +5804,7 @@
           },
           "signOnPage": {
             "type": "boolean",
-            "description": "Whether an answer from a page must be signed now: wherever needsSignature is true, and for a merge question once the Mac has a passkey."
+            "description": "Whether an answer from a page must be signed now: wherever needsSignature is true, for a merge question once the Mac has a passkey, and over Tailscale and in the app always for a merge question about a pull request of the triage."
           },
           "signature": {
             "type": "object",

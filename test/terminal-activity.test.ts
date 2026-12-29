@@ -132,6 +132,7 @@ const SAMPLES: readonly Sample[] = [
   bare("push setup google", M),
   bare("push remove apple", "--environment", M),
   bare("push remove google"),
+  bare("push test"),
   { argv: ["repo-trust", "ask", "O/r", "--track", URL_OF(1)], subject: "o/r", failed: "o/r" },
   { argv: ["repo-trust", "revoke", "O/r"], subject: "o/r", failed: "o/r" },
   bare("friction add", "--what", M, "--workaround", M, "--cause", M, "--status", M, "--detail", M),

@@ -397,7 +397,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "verify", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "push", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -435,6 +435,8 @@ describe("runDoctor", () => {
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"branch"}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on, but does nothing while updates.auto is on and updates.channel is branch"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":true},"updates":{"auto":true,"channel":"release"}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on"));
+      expect(await gates({ config: '{"selfImprovement":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: selfImprovement.autoMerge is on; selfImprovement.requireSignature is off"));
+      expect(await gates({ config: '{"selfImprovement":{"requireSignature":true}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"selfImprovement":{"autoMerge":false}}' })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
       expect(await gates({ config: '{"gates":{"sensitiveExcept":["build.ts"]}}' })).toEqual(ok("looser than the default: gates.sensitiveExcept has 1 entry"));

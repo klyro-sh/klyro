@@ -75,7 +75,7 @@ flowchart LR
   A question for the owner becomes a decision in the inbox; the session keeps working on what does not depend on it.
 - **Only the clerk merges.**
   No session merges, enables auto-merge, approves its own work or sets a commit status by hand; the plugin's guard refuses each.
-  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's signed answer, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks.
+  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's answer, signed while `selfImprovement.requireSignature` is on, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks.
 - **One CLI.**
   `src/bin.ts` is the `klyro` binary.
   The hook commands the plugin runs on every tool call (`klyro hook guard-*` and the activity hooks) load only what they need; everything else loads the commander program in `src/cli.ts`.
@@ -158,7 +158,7 @@ flowchart LR
   - `outside-commands.ts`: a worker's listed commands, for its runtime.
   - `overlaps.ts`: the overlap check and accepting a pair.
   - `pipeline.ts`: runner, clerk, events.
-  - `push.ts`: the owner's Apple and Google push keys: `setup`, `status` and `remove`.
+  - `push.ts`: the owner's Apple and Google push keys: `setup`, `status` and `remove`, and `test`, which sends a test push.
   - `remote.ts`: `klyro remote`.
   - `roles.ts`: `klyro role`.
   - `runtimes.ts`: `klyro runtime list` and `sign-in`.
@@ -215,7 +215,7 @@ flowchart LR
 - `src/events/`: The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack.
 - `src/findings.ts`: The findings store.
 - `src/friction.ts`: The friction log.
-- `src/gates.ts`: The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`; `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges`, `gates.folderTrust`) lets a merge, an answer, a result, a manager's own decision or a worker's folder-trust prompt go ahead, and what `klyro decision post` prints for the last.
+- `src/gates.ts`: The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`; `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges`, `gates.folderTrust`; `selfImprovement.autoMerge` on, `selfImprovement.requireSignature` off) lets a merge, an answer, a result, a manager's own decision or a worker's folder-trust prompt go ahead, and what `klyro decision post` prints for the last.
 - `src/github/`: Octokit client: issues and sub-issues (GraphQL), pulls, and the request modules behind the code host and tracker.
   - `actions.ts`: the CI runs and jobs reads and the re-run behind the clerk's macOS re-run (`src/pipeline/macos-rerun.ts`) and `klyro change rerun` (`src/sessions/own-change.ts`), and the artifact download behind `klyro worker artifact` (`src/sessions/own-artifact.ts`).
   - `codehost.ts`: the GitHub code host, the only module that imports `src/github/pulls.ts` and `src/github/actions.ts` (test/codehost-boundary.test.ts checks both).
@@ -317,10 +317,14 @@ flowchart LR
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
   - `hooks.ts`: the guard, with `guard-hook.ts`.
   - `substitutions.ts`: finds the command substitutions the guard checks as their own commands.
-- `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`); nothing is sent yet: the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
-- `src/push/phones.ts`: Where the mobile app's phones take push notifications (SPEC.md "Push notifications"), in `identity/push-phones.json`; nothing is sent yet: the rules of a push token (`PUSH_TOKENS`), the store, and `counting`, the one reader that says which records count, for all that sends or shows.
+- `src/push/apple.ts`: One push to one iPhone through Apple (APNs), with its JWTs and what each answer means.
+- `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`): the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
+- `src/push/google.ts`: One push to one Android phone through Google (FCM), with its access tokens and what each answer means.
+- `src/push/phones.ts`: Where the mobile app's phones take push notifications (SPEC.md "Push notifications"), in `identity/push-phones.json`: the rules of a push token (`PUSH_TOKENS`), the store, and `counting`, the one reader that says which records count, for all that sends or shows.
   The platforms and what the page shows of a phone are in `src/web/shared-push.ts`.
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
+- `src/push/send.ts`: `PushSender`, whose `send` is the one way to send a push: its checks, tries and waits, and the removal of a dead address; only `klyro push test` calls it yet, and no event does.
+- `src/push/transport.ts`: The requests to Apple and Google: the four fixed hosts, TLS, the time limit, and how much of an answer is read.
 - `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
   - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
@@ -476,6 +480,7 @@ flowchart LR
   - `fake-linear.ts`: the fake Linear workspace.
   - `fake-runtime.ts`: the fake runtime.
   - `fake-secret-store.ts`: the in-memory secret store.
+  - `push-world.ts`: the fake Apple and Google push services, in memory, with signed-in phones.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
 - `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
