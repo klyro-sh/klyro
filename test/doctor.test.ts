@@ -1500,6 +1500,8 @@ describe("doctor's verify check", () => {
   const PASSED = checksOf("pass", "pass");
   const AFTER = checksOf("pass", "pass", "fail", "not-at-release");
   const FAILED = checksOf("fail", "pass");
+  const withBuild = (status: string, checks = PASSED) => [...checks, { name: "build", status, detail: "" }];
+  const DIFFERS = withBuild("warn");
 
   interface Case {
     /** Fields of verify.json that differ from a passed run about this clone; undefined leaves one out. */
@@ -1571,6 +1573,16 @@ describe("doctor's verify check", () => {
     ["another lock and another build", { fields: { lock: "0", build: { ...BUILD, commit: "b" } } }, { status: "ok", detail: `the run at ${AT} passed, ${CHANGED}` }],
     ["a clone without dist/build.json", { noBuild: true }, { status: "ok", detail: `the run at ${AT} passed, ${UNKNOWN}` }],
     ["a skipped release after a pass", { fields: { checks: checksOf("pass", "pass", "skip") } }, { status: "ok", detail: `the run at ${AT} passed, without checking the release` }],
+    ["a passed build", { fields: { checks: withBuild("pass") } }, { status: "ok", detail: `the run at ${AT} passed` }],
+    ["a failed build", { fields: { checks: withBuild("fail") } }, { status: "fail", detail: `the run at ${AT} failed: build`, fixes: [FIX] }],
+    ["a build that differs", { fields: { checks: DIFFERS } }, { status: "ok", detail: `the run at ${AT} passed, but the build differs from the published one` }],
+    ["a build that differs, with a failed check", { fields: { checks: withBuild("warn", FAILED) } }, { status: "fail", detail: `the run at ${AT} failed: dependencies`, fixes: [FIX] }],
+    ["a build that differs, and another lock", { fields: { lock: "0", checks: DIFFERS } }, { status: "ok", detail: `the run at ${AT} passed, ${CHANGED}` }],
+    ["a skipped release and build", { fields: { checks: withBuild("skip", checksOf("pass", "pass", "skip")) } }, { status: "ok", detail: `the run at ${AT} passed, without checking the release` }],
+    ["a skipped build past the release", { fields: { checks: withBuild("skip", AFTER) } }, { status: "warn", detail: `the run at ${AT} failed: release; the checkout is not at a release, and the next signed one brings it back`, fixes: [FIX] }],
+    ["build twice", { fields: { checks: [...DIFFERS, DIFFERS[3]] } }, UNREADABLE],
+    ["a warn of dependencies", { fields: { checks: checksOf("warn", "pass") } }, UNREADABLE],
+    ["a warn of release", { fields: { checks: checksOf("pass", "pass", "warn") } }, UNREADABLE],
     ["a pass, with a key it does not know", { fields: { extra: 1 } }, { status: "ok", detail: `the run at ${AT} passed` }],
   ];
 

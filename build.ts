@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, appendFile, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
 import { assertFileExists, Build, CiFile, cicd, type CiUses, EnvTasks, FileTasks, parameter, ProcessTasks, run, target, ZUKE_ACTION } from "@zuke/core";
@@ -449,27 +449,19 @@ export async function reflowDocuments(root: string): Promise<void> {
   }
 }
 
-/** What other targets write under dist/, which is no part of an install. */
-const NOT_IN_MANIFEST = new Set(["release", "webshots", "cbom.cdx.json"]);
-
 /**
- * The SHA-256 of every file under `dist`, in the format `shasum -a 256 -c`
- * reads, sorted by the path's bytes. An entry it cannot list faithfully is an
- * error, never left out.
+ * The SHA-256 of every file of the build in `dist` (src/dist-files.ts), in the
+ * format `shasum -a 256 -c` reads, sorted by the path's bytes. An entry it
+ * cannot list faithfully is an error, never left out.
  */
 export async function distManifest(dist: string): Promise<string> {
+  const { distEntries } = (await import("./src/dist-files" + ".ts")) as typeof import("./src/dist-files.js");
   const files: string[] = [];
-  const walk = async (folder: string): Promise<void> => {
-    for (const entry of await readdir(join(dist, folder), { withFileTypes: true })) {
-      const path = folder === "" ? entry.name : `${folder}/${entry.name}`;
-      if (NOT_IN_MANIFEST.has(path)) continue;
-      if (/[\\\p{Cc}]/u.test(path)) throw new Error(`releaseAssets: ${JSON.stringify(path)} in dist/ has a backslash or a control character in its name`);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile()) files.push(path);
-      else throw new Error(`releaseAssets: dist/${path} is neither a regular file nor a folder`);
-    }
-  };
-  await walk("");
+  for await (const { path, kind } of distEntries(dist)) {
+    if (/[\\\p{Cc}]/u.test(path)) throw new Error(`releaseAssets: ${JSON.stringify(path)} in dist/ has a backslash or a control character in its name`);
+    if (kind === "file") files.push(path);
+    else if (kind !== "folder") throw new Error(`releaseAssets: dist/${path} is neither a regular file nor a folder`);
+  }
   files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   const lines: string[] = [];
   for (const path of files) lines.push(`${createHash("sha256").update(await readFile(join(dist, path))).digest("hex")}  ${path}\n`);

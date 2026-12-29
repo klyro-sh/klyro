@@ -173,6 +173,7 @@ flowchart LR
   Its test vectors, `test/fixtures/device-key/vectors.json`, are shared with the app's repo.
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
   - `device-answers.ts`: the answers the mobile app's key signs.
+- `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
@@ -220,7 +221,8 @@ flowchart LR
   - `labels.ts`: the label names (`klyro:new` … `klyro:done`, `klyro:track`, `klyro:ask-before-merge`, `klyro:urgent`, `klyro:triage`), the only place they are spelt.
   - `ref-json.ts`: refs in JSON as `{ owner, repo, number }`: the track cache's shape (`trackToJson`, `trackFromJson`) and the `refsAsJson` replacer the CLI prints refs with.
   - `refs.ts`: GitHub's ref codec: the only place that reads `owner/repo#n` or an issue link, with `TicketRefError` and the repo name rules.
-  - `repo-access.ts`: the only place outside `src/github/token.ts` that starts `gh`, and no file outside `src/github` starts it (test/gh-boundary.test.ts checks the latter).
+  - `release-manifest.ts`: the manifest of `dist/` that a release of Klyro published, downloaded with `gh` and read only once `gh` verified its provenance, for `klyro verify`.
+  - `repo-access.ts`: with `release-manifest.ts`, the only place outside `src/github/token.ts` that starts `gh`, and no file outside `src/github` starts it (test/gh-boundary.test.ts checks the latter).
   - `repo-labels.ts`: finds and creates a label in a repo.
   - `shipped-details.ts`: one display-only read for the web app, outside both interfaces, the code host's and the tracker's (SPEC.md "Providers").
   - `sign-in.ts`: judges the sign-in to GitHub for `GET /admin/code-host` (where Klyro's token comes from, whether GitHub takes it, whether sessions have one) and holds the two sign-in commands doctor names too.
@@ -436,7 +438,7 @@ flowchart LR
 - `src/update-survey.ts`: `surveyClone`, the one order of the reasons that stop an update, which every reader but doctor on `branch` takes, and the record of a rejected tag.
 - `src/update.ts`: The self-update.
 - `src/updates.ts`: The data of System > Updates.
-- `src/verify.ts`: The checks of `klyro verify`: the installed dependencies, their registry signatures, and that the clone is a signed release with unchanged files whose commit `dist/build.json` names.
+- `src/verify.ts`: The checks of `klyro verify`: the installed dependencies, their registry signatures, that the clone is a signed release with unchanged files whose commit `dist/build.json` names, and whether `dist/` holds what that release published.
   It writes in the clone only the objects it fetches, `FETCH_HEAD` and two refs under `refs/klyro-release/`.
 - `src/version.ts`: Klyro's version for `klyro --version` and `GET /meta`.
 - `src/web/`: The HTTP server, and what the server and the React app share.
