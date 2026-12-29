@@ -341,7 +341,7 @@ class TriageChanges {
       holdDependencies: true,
       sensitivePaths: this.deps.sensitivePaths ?? [],
       sensitiveExcept: this.deps.gates?.sensitiveExcept ?? [],
-      ...(use.for === "auto-merge" ? { alwaysAsk: TRIAGE_ALWAYS_ASK } : {}),
+      ...(use.for === "auto-merge" ? { alwaysAsk: TRIAGE_ALWAYS_ASK, installs: isKlyrosOwn(pull) } : {}),
     });
     if (read.files === undefined) this.run.note(read.note);
     return read.files;
@@ -361,6 +361,7 @@ class TriageChanges {
     // Without the gates, the strict value holds.
     const holdsDependencies = this.deps.gates?.holdNewDependencies !== false && files.dependencies.length > 0;
     return [
+      ...(files.installed.length > 0 ? [REACHES_INSTALLS] : []),
       ...(files.alwaysAsk.length > 0 ? ["it changes files that always ask, which no `gates.sensitiveExcept` lifts"] : []),
       ...(files.sensitive.length > 0 ? ["it changes sensitive files"] : []),
       ...(files.capped ? ["its file list may be cut off"] : []),
@@ -528,6 +529,12 @@ const mergedOnAnswer = (questions: readonly Question[], headSha: string): boolea
 /** A "hold" about this head that did not count, also one in a question the clerk took back since: the owner did not want it merged. */
 const uncountedHold = (questions: readonly Question[], headSha: string): boolean =>
   questions.some((q) => isAboutHead(q, headSha) && q.decision.answer?.chosen === "hold" && q.chosen !== "hold" && q.decision.acted === undefined);
+
+/** Whether it is in Klyro's public repo, from whose branch other installs may update themselves. */
+const isKlyrosOwn = ({ ref }: LinkedPull): boolean => changeRepo(ref).toLowerCase() === KLYRO_REPO;
+
+/** Why one asks there that changes a file outside `NO_INSTALL_RUNS`. */
+const REACHES_INSTALLS = "the change reaches every install that updates itself from this branch";
 
 /** Why every one asks while auto update follows the branch: a merge nobody looked at would run here unseen. */
 const INSTALLS_MERGED = "this machine installs what is merged by itself (`updates.auto` is on and `updates.channel` is `branch`)";

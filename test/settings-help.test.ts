@@ -253,6 +253,7 @@ describe("settings help catalogue", () => {
     for (const text of [entry("selfImprovement.autoMerge").confirm?.text, entry("selfImprovement.autoMerge").what]) {
       expect(text).toContain("It does nothing while updates.auto is on and updates.channel is branch: this machine then installs what is merged by itself");
       expect(text).toContain("Once one of them changes, merges nobody was asked about reach this machine with the next update.");
+      expect(text).toContain("only pull requests that change nothing an install builds or runs, and nothing published but the changelog entry, merge without a question");
     }
   });
 

@@ -177,7 +177,7 @@ describe("pullFileChecks", () => {
   const file = (filename: string, patch?: string): PullFile => ({ filename, status: "modified", ...(patch === undefined ? {} : { patch }) });
   const rules = (over: Partial<FileRules> = {}): FileRules => ({ repos: ["O/r"], holdDependencies: false, sensitivePaths: [], sensitiveExcept: [], ...over });
   const hostOf = (...files: PullFile[]) => ({ files: vi.fn(async () => files) });
-  const NOTHING = { dependencies: [], sensitive: [], alwaysAsk: [], excepted: 0, capped: false };
+  const NOTHING = { dependencies: [], sensitive: [], alwaysAsk: [], installed: [], excepted: 0, capped: false };
 
   it("reads the files once per head, and again on a new head", async () => {
     const state = emptyState();

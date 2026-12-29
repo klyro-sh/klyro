@@ -11,7 +11,7 @@ import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { dependencyChanges, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
-import { fileNames, isExcepted, matchesAny, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
+import { fileNames, isExcepted, matchesAny, MAX_PULL_FILES, mayReachInstalls, sensitiveFiles } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
 /** A PR must be ready on the same head this long before it merges, so a quick follow-up push or a late review is not raced. */
@@ -163,6 +163,8 @@ export interface FileChecks {
   readonly sensitive: readonly string[];
   /** Its files that ask whatever `gates.sensitiveExcept` says (`FileRules.alwaysAsk`); none of them is in `sensitive` too. */
   readonly alwaysAsk: readonly string[];
+  /** With `installs`, its files that may reach other installs (`mayReachInstalls`); empty without. */
+  readonly installed: readonly string[];
   /** How many of its files would be in `sensitive` but for `gates.sensitiveExcept`. */
   readonly excepted: number;
   /** GitHub listed MAX_PULL_FILES files or more, so the list may be cut off. */
@@ -186,6 +188,8 @@ export interface FileRules {
   readonly sensitiveExcept: readonly string[];
   /** Globs of files that ask in every repo, whatever `sensitiveExcept` says; none for a ticket's PR. */
   readonly alwaysAsk?: readonly string[];
+  /** Whether to name the files that may reach other installs: only for a merge without asking in Klyro's own repo. */
+  readonly installs?: boolean;
 }
 
 /**
@@ -236,6 +240,7 @@ export async function pullFileChecks(
       dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
       sensitive: names.filter((name) => sensitive.has(name)),
       alwaysAsk: always,
+      installed: rules.installs === true ? names.filter(mayReachInstalls) : [],
       excepted: new Set(listed.map((f) => f.name).filter((name) => !sensitive.has(name))).size,
       capped,
     },

@@ -37,6 +37,8 @@ interface Options {
   /** Register o/k#1 with the ticket o/k#2 in this status; `closed` for a closed one. */
   readonly ticket?: string;
   readonly recorded?: boolean;
+  /** Another repo than o/k for the pull request, number 7 too. */
+  readonly repo?: string;
 }
 
 async function world(options: Options = {}) {
@@ -46,7 +48,8 @@ async function world(options: Options = {}) {
   await mkdir(dirname(paths.configFile), { recursive: true });
   await mkdir(paths.stateDir, { recursive: true });
   await writeFile(paths.configFile, JSON.stringify({ selfImprovement: { repo: "o/k" }, ...options.config }));
-  const pull = gh.addPull(PR, { headRefName: "fix/cause", ...options.pull });
+  const pr = options.repo === undefined ? PR : `${options.repo}#7`;
+  const pull = gh.addPull(pr, { headRefName: "fix/cause", ...options.pull });
   const registry = trackRegistry(paths);
   if (options.ticket !== undefined) {
     gh.repoLabels.set("o/k", new Set(["new", "ready", "working", "review", "held", "done", "track"].map((n) => `klyro:${n}`)));
@@ -57,7 +60,7 @@ async function world(options: Options = {}) {
   const file = join(paths.stateDir, "triage-changes.json");
   const record = (...refs: string[]) =>
     writeFile(file, JSON.stringify({ version: 1, changes: refs.map((change) => ({ change, at: "2026-12-10T11:00:00.000Z", by: "triage" })) }));
-  if (options.recorded !== false) await record(PR);
+  if (options.recorded !== false) await record(pr);
 
   /** Runs before a request is answered: `op` is the GraphQL operation, or `GET /path`. A Response replaces GitHub's. */
   const hook: { before?: ((op: string) => Promise<Response | void> | Response | void) | undefined; after?: ((op: string) => Promise<void>) | undefined } = {};
@@ -640,8 +643,9 @@ const DEPENDENCY = [{ filename: "package.json", status: "modified", patch: packa
 /** A world with the setting on, where the comments on the pull request and the merges are kept in the order GitHub got them. */
 async function open(options: Options = {}) {
   const w = await world({ config: ON, ...options });
-  w.gh.addIssue(PR);
-  const comments = () => w.gh.issue(PR).comments.map((c) => c.body);
+  const pr = options.repo === undefined ? PR : `${options.repo}#7`;
+  w.gh.addIssue(pr);
+  const comments = () => w.gh.issue(pr).comments.map((c) => c.body);
   const configure = (config: Record<string, unknown>) => writeFile(w.paths.configFile, JSON.stringify(config));
   const label = (name: string) => (w.pull.labels = [name]);
   /** Runs `change` when the clerk reads the pull request the second time, right before the merge. */
@@ -707,6 +711,65 @@ describe("with selfImprovement.autoMerge on", () => {
     expect(posted.why).toBe(`The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reason}.`);
     if (fact !== undefined) expect(posted.evidence.map((e) => e.fact)).toContain(fact);
     untouched(w);
+  });
+
+  describe("in Klyro's own public repo", () => {
+    const own = (files: FakePull["files"], repo = "klyro-sh/klyro", config: Record<string, unknown> = {}) =>
+      due({ repo, config: { selfImprovement: { repo, autoMerge: true }, ...config }, pull: { files } });
+    const REACHES = "the change reaches every install that updates itself from this branch";
+    const MAY = "src/web/views.ts";
+    const WEB = "web/src/places.ts";
+    const moved = (from: string, to: string) => [{ filename: to, previous_filename: from, status: "renamed", patch: "" }];
+
+    it.each<[string, FakePull["files"], string?]>([
+      ["a test file alone", changed("test/lock.test.ts")],
+      ["a changelog entry, the spec, web tests and a browser check", changed("changes/x.md", "SPEC.md", "web/src/App.test.tsx", "web/src/a/b.test.ts", "web/e2e/check.ts")],
+      ["a test file, with the repo's name in another case", changed("test/lock.test.ts"), "Klyro-SH/Klyro"],
+    ])("merges %s without asking", async (_, files, repo) => {
+      const w = await own(files, repo);
+      await w.run();
+      expect(w.gh.merges).toHaveLength(1);
+      expect(w.comments()).toEqual([RECORD]);
+      expect(await w.questions()).toEqual([]);
+    });
+
+    it.each<[string, FakePull["files"], string, string?]>([
+      ["a test file with src/lock.ts", changed("test/lock.test.ts", "src/lock.ts"), `${REACHES}; ${ALWAYS_REASON}`],
+      ["src/lock.ts alone", changed("src/lock.ts"), `${REACHES}; ${ALWAYS_REASON}`],
+      ["a source file on no list", changed(MAY), REACHES],
+      ["a file of the web app on no list", changed(WEB), REACHES],
+      ["a source file on no list, with the repo's name in another case", changed(MAY), REACHES, "Klyro-SH/Klyro"],
+      ["that file moved into test/", moved(MAY, "test/views.ts"), REACHES],
+      ["an image the web app bundles", changed("docs/assets/logo.png"), REACHES],
+      ["a page that is published", changed("docs/a.md"), REACHES],
+      ["the README, the licence and the API document", changed("README.md", "SECURITY.md", "LICENSE", "api/openapi.json"), REACHES],
+      ["the spec in another case", changed("spec.md"), REACHES],
+      ["a dot name in test/", changed("test/.x"), REACHES],
+      ["the test that pins the lists", changed("test/always-ask.test.ts"), ALWAYS_REASON],
+    ])("asks about %s, and says why", async (_, files, reason, repo) => {
+      const w = await own(files, repo);
+      await w.run();
+      expect(await w.questions()).toEqual(["open"]);
+      expect((await w.last()).posted.why).toBe(`The daily triage opened this pull request. \`selfImprovement.autoMerge\` is on, but Klyro asks about this one: ${reason}.`);
+      untouched(w);
+    });
+
+    it.each([["a source file", MAY], ["package.json", "package.json"]])("still asks about %s, excepted and with the hold on dependencies off", async (_, file) => {
+      const w = await own(changed(file), undefined, { gates: { sensitiveExcept: ["**", "klyro-sh/klyro:**"], holdNewDependencies: false } });
+      await w.run();
+      expect((await w.last()).posted.why).toContain(`about this one: ${REACHES}.`);
+      untouched(w);
+    });
+
+    it("leaves a fork to the rules every other repo has", async () => {
+      const w = await own(changed(MAY, WEB, "docs/a.md"), "me/klyro");
+      await w.run();
+      expect(w.gh.merges).toHaveLength(1);
+      const asks = await own(changed("src/lock.ts"), "me/klyro");
+      await asks.run();
+      expect((await asks.last()).posted.why).toContain(`about this one: ${ALWAYS_REASON}.`);
+      untouched(asks);
+    });
   });
 
   it("asks about each one while auto update follows the branch, says why, and merges on the signed answer", async () => {

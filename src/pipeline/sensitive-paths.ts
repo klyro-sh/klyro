@@ -270,6 +270,21 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "test/always-ask.test.ts",
 ];
 
+/**
+ * The files of Klyro's own public repo that no install builds or runs, and
+ * that are not published, but for a changelog entry. An install that updates
+ * itself from `main` builds `src/` and the web app, which bundles images of
+ * `docs/`, and `docs/` and `README.md` go to klyro.sh on each push to `main`.
+ * The clerk cannot read the settings of other people's installs, so in
+ * `KLYRO_REPO` a pull request of the triage merges without asking only when
+ * each of its files is one of these, and on neither list that asks. Nothing
+ * lifts that. Other repos do not use it.
+ */
+export const NO_INSTALL_RUNS: readonly string[] = ["test/**", "web/e2e/**", "web/src/**/*.test.ts", "web/src/**/*.test.tsx", "changes/**", "SPEC.md"];
+
+/** Whether the file is outside `NO_INSTALL_RUNS`. That list loosens, so it is read narrowly: case counts, and a dot name matches no `*`. */
+export const mayReachInstalls = (path: string): boolean => !NO_INSTALL_RUNS.some((glob) => posix.matchesGlob(path, glob));
+
 /** A file of a PR as the gate reads it: its name, and a renamed file's old name. */
 export interface NamedFile {
   readonly filename: string;
