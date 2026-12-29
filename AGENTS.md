@@ -246,7 +246,7 @@ flowchart LR
   - `client.ts`: the only place that calls Linear.
   - `closing.ts`: the issues a PR's title or body closes.
   - `config.ts`: the mapping and reading `linear.key`.
-  - `connect.ts`: lists the teams, tests a mapping, and saves it with the tracker, for `klyro linear teams`, `connect` and `disconnect` and the localhost page's routes `/admin/linear-teams`, `/admin/linear-plan` and `/admin/linear-connection`; which registered tracks a save stops is in `src/web/shared-linear-connect.ts`.
+  - `connect.ts`: lists the teams, tests a mapping, and saves it with the tracker, for `klyro linear teams`, `connect` and `disconnect` and the localhost page's routes `/admin/linear-teams`, `/admin/linear-plan` and `/admin/linear-connection`; which registered tracks a save stops, and the words for it that the terminal and the page share, are in `src/web/shared-linear-connect.ts`, the row in `web/src/views/settings/LinearConnection.tsx`.
   - `doctor.ts`: doctor's Linear check.
   - `key.ts`: the key's status, setting and removing it, for the `klyro linear key` command and the Settings page; the key's rule and the question before a removal are in `src/web/shared-linear-key.ts`, the row in `web/src/views/settings/LinearKey.tsx`.
   - `operations.ts`: the GraphQL it sends and the shapes of the answers.
