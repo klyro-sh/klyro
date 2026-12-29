@@ -1233,8 +1233,8 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
 /** Typed from the config's gates, so one added there and not to the page's list does not compile. */
 const managerGates: { readonly [K in DecidableAskFirst]: `gates.${(typeof ASK_FIRST_GATES)[K]}` } = MANAGER_GATES;
 
-/** The settings that decide whether Klyro asks before it merges a pull request of the triage, and which answer counts. */
-const TRIAGE_QUESTION_SETTINGS = ["selfImprovement.autoMerge", "selfImprovement.requireSignature", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"] as const;
+/** The settings that decide when Klyro asks before it merges a pull request of the triage, and which answer counts. */
+const TRIAGE_QUESTION_SETTINGS = ["selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "gates.sensitiveExcept", "gates.holdNewDependencies", "updates.auto", "updates.channel"] as const;
 
 /**
  * The settings that can change when Klyro asks this decision's question, or which answer to it counts, picked by what the decision is and never by
@@ -1242,7 +1242,7 @@ const TRIAGE_QUESTION_SETTINGS = ["selfImprovement.autoMerge", "selfImprovement.
  */
 export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSetting[] {
   const { askFirst, track, trust } = decision.posted;
-  // The first key stops it for a pull request in which nothing asks; the second says whether an unsigned answer counts, and is named also while it is on; the others change what asks while the first is on.
+  // The first key stops it for a pull request in which nothing asks; the second says whether an unsigned answer counts, and is named also while it is on; the third says whether it is ready without a passed gate; the others change what asks while the first is on.
   if (isTriageQuestion(decision)) return TRIAGE_QUESTION_SETTINGS.map((key) => ({ key }));
   if (isTicketMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];

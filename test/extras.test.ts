@@ -24,6 +24,7 @@ import { EGRESS_FILE_PATTERNS, snapshotDir, takeSnapshot } from "../src/snapshot
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { recordTriageStart, recordTriageStartForPulls } from "../src/triage-cost.js";
+import { GATE_OFF_PROMPT } from "../src/triage-start.js";
 import { triageHeldFile } from "../src/triage-held.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -883,6 +884,12 @@ describe("owner-reported friction", () => {
     expect(await k.daily()).toBe(STARTED);
     expect(k.ghCalls()).toBe(0);
     expect(k.prompt()).toContain("Fixes to Klyro itself are issues in o/klyro: open one per cause with its evidence and the fix you propose, and open no PR.");
+    expect(k.prompt()).not.toContain("quality gate");
+    for (const fixes of ["issues", "prs"]) {
+      await k.configure({ ...old, fixes, qualityGate: false });
+      expect(await again()).toBe(STARTED);
+      expect(k.prompt()).toContain(GATE_OFF_PROMPT);
+    }
     await k.configure({ ...old, fixes: "prs" });
     expect(await again()).toBe(STARTED);
     expect(k.prompt()).toContain("Fixes to Klyro itself go to o/klyro as PRs.");

@@ -3106,6 +3106,15 @@ describe("quality gate reviewer agents", () => {
     });
   });
 
+  it.each(["SKILL.md", "pull-request.md", "main-failure.md"])("say in %s that the prompt's text about a gate that is off goes first", async (name) => {
+    const text = await readFile(join(pluginDir(), "skills", "triage", name), "utf8");
+    const at = text.indexOf("When your prompt says that the quality gate is off, that text goes before what this file");
+    expect(at).toBeGreaterThan(0);
+    // Before the first step that names the gate.
+    expect(at).toBeLessThan(text.search(/^(## Start|1\. )/m));
+    if (name === "main-failure.md") expect(text).toContain("With the gate off, read them right before you open the last one.");
+  });
+
   describe("for a failure on main that was named", () => {
     const steps = () => readFile(join(pluginDir(), "skills", "triage", "main-failure.md"), "utf8");
 

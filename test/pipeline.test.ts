@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
-import { clerkScreens, createClerk } from "../src/context.js";
+import { clerkScreens, clerkSignedIn, createClerk } from "../src/context.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -25,11 +25,14 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, MERGE_STATE_READS, MERGE_STATE_WAIT_MS, MERGE_STATE_WAITS_PER_RUN, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
+import { CODEX_SCREEN } from "../src/runtimes/codex/screen.js";
 import type { ScreenReader } from "../src/runtimes/types.js";
 import { activityFile, QUIET_MS, recordActivity } from "../src/sessions/activity.js";
+import type { SessionRecord } from "../src/sessions/registry.js";
 import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/sessions/wait.js";
 import { LOGIN_RESUME_MS, workGoesOn } from "../src/pipeline/login-resume.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
+import * as codex from "./fixtures/codex/screens-0.180.0.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { DECISION_SLEEP_MS } from "../src/pipeline/decision-wait.js";
 import { TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
@@ -5410,7 +5413,7 @@ describe("clerk", () => {
         const start = async (answer: () => Promise<boolean | null>) => {
           const asked: string[] = [];
           const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, {
-            signedIn: (role) => {
+            signedIn: ({ role }) => {
               asked.push(role);
               return answer();
             },
@@ -5444,6 +5447,29 @@ describe("clerk", () => {
           expect(await stalls(w)).toEqual([]);
           expect(await escalated(w.dir)).toEqual([]);
           expect(asked).toEqual(["manager", "worker"]);
+        });
+
+        it.each([
+          ["Claude Code", "codex first", ["codex", undefined], "w-3"],
+          ["Claude Code", "codex last", [undefined, "codex"], "w-2"],
+          ["Codex", "codex first", ["codex", undefined], "w-2"],
+          ["Codex", "codex last", [undefined, "codex"], "w-3"],
+        ] as const)("with workers on both kinds and the role on %s (%s), only the one of the role's kind is told", async (role, _order, kinds, told) => {
+          const paths = await tempPaths();
+          await mkdir(join(paths.stateDir, "codex-home"), { recursive: true });
+          await writeFile(join(paths.stateDir, "codex-home", "auth.json"), "made up");
+          const config = role === "Codex" ? { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } } : {};
+          const signedIn = clerkSignedIn(parseConfig(config), { run: fakeRunner(() => ({ stdout: '{"loggedIn":true}' })).run, paths });
+          const w = await world({ "o/r#2": ["klyro:working"], "o/r#3": ["klyro:working"] }, { readyFloor: "0" }, { signedIn, screens: clerkScreens() });
+          w.typing.screen = role === "Codex" ? codex.EMPTY : EMPTY_SCREEN;
+          const since = w.clock.now() - REPORT_AFTER_MS;
+          w.sessions.push(manager());
+          for (const [i, kind] of kinds.entries()) {
+            const session = await signedOut(w, `w-${i + 2}`, "worker", `o/r#${i + 2}`, since);
+            w.sessions.push({ ...session, record: { ...session.record, ...(kind !== undefined ? { kind } : {}) } });
+          }
+          await w.clerk().run();
+          expect(w.typing.sent.map(([name]) => name)).toEqual([told]);
         });
 
         it.each([["signed out", async () => false], ["unknown", async () => null], ["unreadable", async () => Promise.reject(new Error("no CLI"))]])(
@@ -7213,9 +7239,11 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       }
     });
 
-    it("maps each role to its runtime's screen reader and name, as createClerk passes them (screens: clerkScreens(config))", () => {
-      const screens = clerkScreens(parseConfig({}));
-      for (const role of ["worker", "manager", "triage"] as const) expect(screens(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code", kind: "claude-code" });
+    it("maps each session to the screen reader and name of the kind on its record, as createClerk passes them", () => {
+      const screens = clerkScreens();
+      const record: SessionRecord = { name: "w-2", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: "2026-12-10T12:00:00.000Z" };
+      expect(screens(record)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code", kind: "claude-code" });
+      expect(screens({ ...record, kind: "codex" })).toEqual({ reader: CODEX_SCREEN, runtimeName: "Codex CLI", kind: "codex" });
     });
 
     it("reads the App's runs from github.checksApp.id when createClerk builds it", async () => {
@@ -7953,6 +7981,20 @@ describe("clerk: carry-on lines and the nudge", () => {
     const plain = await idleWorld();
     await plain.clerk().run();
     expect(plain.typing.sent).toEqual([[W, NUDGE(3)]]);
+  });
+
+  it.each([
+    ["codex", codex.TYPED, codex.EMPTY],
+    [undefined, TYPED_SCREEN, EMPTY_SCREEN],
+  ] as const)("reads the box of a worker of kind %s with that kind's own reader before a nudge", async (kind, typed, empty) => {
+    for (const [screen, sent] of [[typed, 0], [empty, 1]] as const) {
+      const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, { screens: clerkScreens() });
+      w.typing.screen = screen;
+      const session = worker(W, "o/r#2", w.clock.now() - 3 * 60_000);
+      w.sessions.push(manager, { ...session, record: { ...session.record, ...(kind !== undefined ? { kind } : {}) } });
+      await w.clerk().run();
+      expect(w.typing.sent).toHaveLength(sent);
+    }
   });
 
   it("nudges a worker whose compaction is done, and one whose screen shows only the grey suggestion", async () => {

@@ -8,6 +8,10 @@
 export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
+/** The kinds that can run a session. A session's record keeps its kind (src/sessions/registry.ts), and src/runtimes/index.ts has a screen and transcripts for each. */
+export const SESSION_KINDS = ["claude-code", "codex"] as const satisfies readonly RuntimeKind[];
+export type SessionKind = (typeof SESSION_KINDS)[number];
+
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
 export const DEFAULT_RUNTIME_ID = "claude-code";
 

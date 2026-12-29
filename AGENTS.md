@@ -75,7 +75,7 @@ flowchart LR
   A question for the owner becomes a decision in the inbox; the session keeps working on what does not depend on it.
 - **Only the clerk merges.**
   No session merges, enables auto-merge, approves its own work or sets a commit status by hand; the plugin's guard refuses each.
-  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's answer, signed while `selfImprovement.requireSignature` is on, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks.
+  The clerk merges a PR once its checks pass, someone other than its author approved the head, it settled, and the track's switches allow it; one of the triage's, on no track, also needs the owner's answer, signed while `selfImprovement.requireSignature` is on, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks; it needs a passed `klyro/security` and `klyro/review` unless `selfImprovement.qualityGate` is off.
 - **One CLI.**
   `src/bin.ts` is the `klyro` binary.
   The hook commands the plugin runs on every tool call (`klyro hook guard-*` and the activity hooks) load only what they need; everything else loads the commander program in `src/cli.ts`.
@@ -215,7 +215,7 @@ flowchart LR
 - `src/events/`: The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack.
 - `src/findings.ts`: The findings store.
 - `src/friction.ts`: The friction log.
-- `src/gates.ts`: The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`; `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges`, `gates.folderTrust`; `selfImprovement.autoMerge` on, `selfImprovement.requireSignature` off) lets a merge, an answer, a result, a manager's own decision or a worker's folder-trust prompt go ahead, and what `klyro decision post` prints for the last.
+- `src/gates.ts`: The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`; `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges`, `gates.folderTrust`; `selfImprovement.autoMerge` on, `selfImprovement.requireSignature` or `selfImprovement.qualityGate` off) lets a merge, an answer, a result, a manager's own decision or a worker's folder-trust prompt go ahead, and what `klyro decision post` prints for the last.
 - `src/github/`: Octokit client: issues and sub-issues (GraphQL), pulls, and the request modules behind the code host and tracker.
   - `actions.ts`: the CI runs and jobs reads and the re-run behind the clerk's macOS re-run (`src/pipeline/macos-rerun.ts`) and `klyro change rerun` (`src/sessions/own-change.ts`), and the artifact download behind `klyro worker artifact` (`src/sessions/own-artifact.ts`).
   - `codehost.ts`: the GitHub code host, the only module that imports `src/github/pulls.ts` and `src/github/actions.ts` (test/codehost-boundary.test.ts checks both).
@@ -448,7 +448,7 @@ flowchart LR
 - `src/triage-cost.ts`: Triage cost.
 - `src/triage-held.ts`: The record of a triage that an earlier one's session holds back (`triage-held.json`).
 - `src/triage-standing.ts`: Where each pull request of the triage stands for the Board (`triage-standing.json`).
-- `src/triage-start.ts`: The stop rule's state and the clerk's start of a triage session for pull requests.
+- `src/triage-start.ts`: The stop rule's state, the clerk's start of a triage session for pull requests, and the text every triage prompt holds while `selfImprovement.qualityGate` is off.
 - `src/triage-trouble.ts`: What stands against each pull request of the triage and since when, with the Inbox items about it (`triage-trouble.json`; `src/pipeline/triage-changes.ts` finds the causes, `src/pipeline/triage-tell.ts` tells the triage of them).
 - `src/update-survey.ts`: `surveyClone`, the one order of the reasons that stop an update, which every reader but doctor on `branch` takes, and the record of a rejected tag.
 - `src/update.ts`: The self-update.
@@ -468,12 +468,14 @@ flowchart LR
   - `runtime-sign-ins.ts`: the sign-ins to AI runtimes the localhost page started, from the signed route to their terminal.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
-  - `server.ts`: the localhost page's server, and the app's pages, with those only the localhost page has (`LOCAL_ONLY_PAGES`).
+  - `server.ts`: the localhost page's server, and the app's pages.
   - `shared-actions.ts`: the types and texts of the owner's actions that the server and the React app share.
   - `shared-admin.ts`: the types and texts of the admin pages that the server and the React app share.
   - `shared-environments.ts`: the types of the environment routes, and the few values and rules of an entry and a broker command, that the server and the React app share.
+  - `shared-local-pages.ts`: the pages only the localhost page has, which the Tailscale listener does not serve and the React app does not show there.
   - `shared-role-help.ts`: what each role and helper agent does, for the owner; a new role or a new file in `plugin/agents/` needs an entry.
   - `shared-runtime-status.ts`: the words and tones of a runtime's status badge.
+  - `shared-terminal-pages.ts`: the pages that show a terminal, which the server gives the looser style policy and the React app loads as pages.
   - `signing-keys.ts`: the checks of a registration of the mobile app's signing key on the localhost page (its label's are in `src/web/shared-key-label.ts`, its form in `web/src/views/settings/SigningKey.tsx`); `src/crypto/device-signature.ts` has the rest.
   - `views.ts`: the views' data.
 - `test/`: Vitest suites, with a soft WebAuthn authenticator and shared helpers.
@@ -484,7 +486,7 @@ flowchart LR
   - `push-world.ts`: the fake Apple and Google push services, in memory, with signed-in phones.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
-- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
+- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.
   - `src/Navigation.tsx`: the sidebar and the phone's bar.
@@ -509,6 +511,7 @@ flowchart LR
   - `src/views/Authorize.tsx`: the page that approves an OAuth client.
   - `src/views/Environments.tsx`: the Environments page.
   - `src/views/Now.tsx`: the Board's view.
+  - `src/views/RuntimeSignIn.tsx`: the page that signs in to an AI runtime in a terminal.
   - `src/views/SignIn.tsx`: the sign-in screen.
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.

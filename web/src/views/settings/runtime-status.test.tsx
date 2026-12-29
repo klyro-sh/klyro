@@ -5,6 +5,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ConfigField, type ConfigView, configCommand } from "../../../../src/web/shared-admin";
 import type { RuntimeStatus } from "../../../../src/web/shared-runtime-status";
+import { ActionHost } from "../../action-dialog";
 import { App } from "../../App";
 import { timeOf } from "../../by-day";
 import { changed } from "../../live";
@@ -12,6 +13,7 @@ import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { removePasskey, stubPasskey } from "../../test-passkey";
 import { fill } from "../../test-select";
 import { CHANGE_ON_MAC } from "./on-mac";
+import { RuntimeStatusLines } from "./RuntimeStatus";
 import { saveKey } from "./test-bar";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
@@ -151,24 +153,44 @@ describe("a runtime's card", () => {
     ["signed in", { sessions: { signIn: "yes", used: true } }, []],
     ["with sessions nothing uses", { sessions: { signIn: "no", used: false } }, []],
     ["missing", { state: "missing", signIn: "no", sessions: { signIn: "no", used: true } }, []],
-  ])("shows the commands to copy for a runtime %s", async (_, status, commands) => {
+  ])("shows the commands for a runtime %s", async (_, status, commands) => {
     rows = { cx: status };
     await openChecked();
     expect([...cardOf("cx").querySelectorAll(".setting-runtime-status code")].map((c) => c.textContent)).toEqual(commands);
     expect(has("cx", "not needed")).toBe(status.sessions?.used === false);
   });
 
-  it("copies the command, and says so when it cannot", async () => {
-    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    rows = { cx: { state: "signed-out", signIn: "no" } };
+  it("links to the page that signs in, for each sign-in that is missing", async () => {
+    rows = { cx: { state: "signed-out", signIn: "no", sessions: { signIn: "no", used: true } }, desk: { kind: "local-pi", signIn: "none", state: "not-ready" } };
     await openChecked();
-    await click(screen.getByRole("button", { name: "Copy klyro runtime sign-in cx" }));
-    expect(writeText).toHaveBeenCalledExactlyOnceWith("klyro runtime sign-in cx");
-    expect(await screen.findByText("Copied")).toBeTruthy();
-    writeText.mockRejectedValue(new Error("refused"));
-    await click(screen.getByRole("button", { name: "Copy klyro runtime sign-in cx" }));
-    expect(await screen.findByText("Could not copy")).toBeTruthy();
-    vi.restoreAllMocks();
+    const links = within(cardOf("cx")).getAllByRole("link", { name: /^Sign in/ });
+    expect(links.map((a) => [a.getAttribute("aria-label"), a.textContent, a.getAttribute("href")])).toEqual([
+      ["Sign in to cx", "Sign in", "/runtime-sign-in?runtime=cx"],
+      ["Sign in Klyro's sessions on cx", "Sign in", "/runtime-sign-in?runtime=cx&sessions=1"],
+    ]);
+    expect(within(cardOf("desk")).queryByRole("link", { name: /^Sign in/ })).toBeNull();
+    // The browser loads the page: the click is not taken over.
+    let taken: boolean | undefined;
+    const stop = (e: Event) => {
+      taken = e.defaultPrevented;
+      e.preventDefault();
+    };
+    document.addEventListener("click", stop);
+    await click(links[0] as HTMLElement);
+    document.removeEventListener("click", stop);
+    expect(taken).toBe(false);
+  });
+
+  it("encodes the id in the link, for a made-up row", () => {
+    const id = "a&sessions=1 b/?#";
+    const checks = { rows: [row(id, { state: "signed-out", signIn: "no" })], busy: false, error: undefined, checkedAt: undefined, again: () => {} };
+    render(
+      <ActionHost remote={false}>
+        <RuntimeStatusLines id={id} checks={checks} />
+      </ActionHost>,
+    );
+    const { pathname, searchParams, hash } = new URL(screen.getByRole("link", { name: `Sign in to ${id}` }).getAttribute("href") ?? "", location.href);
+    expect([pathname, [...searchParams], hash]).toEqual(["/runtime-sign-in", [["runtime", id]], ""]);
   });
 
   it("leaves signing in to the Mac on the Tailscale page, which checks again as well", async () => {
@@ -179,6 +201,7 @@ describe("a runtime's card", () => {
     expect(lineOf("cx", "Sessions' sign-in")).toBe("signed in");
     expect(lineOf("claude-code", "Sign-in")).toBe("signed in");
     expect(document.body.textContent).not.toContain("klyro runtime sign-in");
+    expect(document.querySelector('a[href^="/runtime-sign-in"]')).toBeNull();
     await click(again());
     expect(asks()).toEqual(["", "?refresh=1"]);
   });

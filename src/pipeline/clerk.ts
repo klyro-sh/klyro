@@ -5,7 +5,7 @@ import type { EventBus, NewEvent } from "../events/bus.js";
 import { ChangeRefusedError, type ChangeOrigin, type CiRun, type DefaultBranchCiRun, type FindingThreadsRead, type LinkedPull, type ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
-import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
+import { sessionScreen } from "../runtimes/index.js";
 import { decisionOpen } from "./decision-wait.js";
 import { sleepsOnWait, type TracksRead } from "./sleeping-waits.js";
 import { isOver } from "./ticket-wait.js";
@@ -224,9 +224,9 @@ export interface ClerkDeps {
   readonly inbox?: Pick<Inbox, "post" | "viewOf" | "store" | "url">;
   /** The stall watchdog's settings; the schema's defaults when missing. */
   readonly watchdog?: KlyroConfig["watchdog"];
-  /** A role's runtime's screen reader and display name, for the watchdog and `screenClear`; unset, Claude Code's. */
+  /** The screen reader and display name of the runtime a session runs on, for all that reads one; unset, `sessionScreen`. */
   readonly screens?: NonNullable<WatchdogDeps["screens"]>;
-  /** Whether a role's runtime is signed in; asked only while a session is stopped on a login problem. */
+  /** Whether the runtime a session runs on is signed in; asked only while a session is stopped on a login problem. */
   readonly signedIn?: LoginResumeDeps["signedIn"];
   /**
    * The owner's Klyro GitHub App (`github.checksApp.id`): its newest check run
@@ -240,7 +240,7 @@ export interface ClerkDeps {
   readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies">>;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
-  /** Reads `selfImprovement.autoMerge` and the update settings afresh: whether a ready PR of the triage merges without asking. Without it, the clerk asks. */
+  /** Reads `selfImprovement.autoMerge`, `requireSignature`, `qualityGate` and the update settings afresh: when a PR of the triage is ready, whether it then merges without asking, and what a triage session is told of the gate. Without it, the strict values hold. */
   readonly triageMergeRules?: () => Promise<TriageMergeRules>;
   /** The owner's push access to `triageRepo`: only a machine whose owner may push there takes its failures on `main`. Without it, none does. */
   readonly pushAccess?: (repo: string) => Promise<PushAccess>;
@@ -821,7 +821,7 @@ export class Clerk {
       wait = undefined;
     }
     if (wait !== undefined && wait.stoppedAt !== undefined && wait.sentAt === undefined && wait.on !== "compact") {
-      return this.sendDueWaitLine(state, report, worker.record.name, wait, info);
+      return this.sendDueWaitLine(state, report, worker.record, wait, info);
     }
     // A wait that covers this turn end holds the nudge back, unless it is a compaction that is done.
     if (wait?.stoppedAt !== undefined && !(wait.on === "compact" && wait.compactedAt !== undefined)) return false;
@@ -833,9 +833,9 @@ export class Clerk {
    * turn ended at the usage limit or on a lost sign-in, which only the owner can help; read right
    * before anything is written.
    */
-  private async screenClear(name: string): Promise<boolean> {
-    const screen = await this.deps.sessions.readScreen(name, { styles: true });
-    const reader = this.deps.screens?.("worker").reader ?? DEFAULT_SCREEN_READER;
+  private async screenClear(record: SessionView["record"]): Promise<boolean> {
+    const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
+    const reader = (this.deps.screens ?? sessionScreen)(record).reader;
     return screen !== undefined && reader.typedText(screen) === undefined && endedTurnOn(reader, screen) === undefined;
   }
 
@@ -845,9 +845,10 @@ export class Clerk {
    * ticket is done or closed, or the decision is answered or withdrawn) gets its one
    * fixed line; `sentAt` is claimed before the send and cleared if it fails.
    */
-  private async sendDueWaitLine(state: ClerkState, report: ClerkReport, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<boolean> {
+  private async sendDueWaitLine(state: ClerkState, report: ClerkReport, record: SessionView["record"], wait: Wait, info: ClerkState["tickets"][string]): Promise<boolean> {
+    const { name } = record;
     const line = await this.carryOnLine(state, name, wait, info);
-    if (line === undefined || !(await this.screenClear(name))) return false;
+    if (line === undefined || !(await this.screenClear(record))) return false;
     if (this.deps.dryRun === true) {
       report.actions.push(`would tell ${name} to carry on (${wait.on})`);
       return true;
@@ -888,7 +889,7 @@ export class Clerk {
     if (fixing && state.stallFixes.some((f) => f.cause === "review-finding" && f.action === "message" && f.session.toLowerCase() === name.toLowerCase() && f.at >= activity.since)) {
       return false;
     }
-    if (!(await this.screenClear(name))) return false;
+    if (!(await this.screenClear(worker.record))) return false;
     if (this.deps.dryRun === true) {
       report.actions.push(`would nudge ${name}`);
       return true;

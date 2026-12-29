@@ -1,6 +1,5 @@
 import type { Clock } from "../clock.js";
-import type { StartedRole } from "../runtimes/choices.js";
-import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
+import { sessionScreen } from "../runtimes/index.js";
 import { readActivity } from "../sessions/activity.js";
 import { isLoginError } from "../sessions/api-errors.js";
 import { signedInPrompt } from "../sessions/failures.js";
@@ -22,8 +21,8 @@ export interface LoginResumeDeps {
   readonly stateDir: string;
   readonly clock: Clock;
   readonly dryRun?: boolean;
-  /** Whether the role's runtime is signed in, or null when it cannot say. Without it, no session is resumed. */
-  readonly signedIn?: ((role: StartedRole) => Promise<boolean | null>) | undefined;
+  /** Whether the runtime a session runs on is signed in, or null when that cannot be said. Without it, no session is resumed. */
+  readonly signedIn?: ((record: SessionRecord) => Promise<boolean | null>) | undefined;
   readonly screens?: NonNullable<WatchdogDeps["screens"]> | undefined;
 }
 
@@ -61,7 +60,7 @@ export async function resumeSignedIn(
   const signedIn = deps.signedIn;
   if (signedIn === undefined) return told;
   const now = deps.clock.now();
-  const answers = new Map<StartedRole, Promise<boolean | null>>();
+  const answers = new Map<string, Promise<boolean | null>>();
   for (const session of sessions) {
     const { record, activity } = session;
     const { name, role } = record;
@@ -71,15 +70,17 @@ export async function resumeSignedIn(
     // Another session's turn that ended normally after this failure: the login works again, whatever the last try met.
     const works = sessions.some((s) => s.activity?.state === "idle" && s.activity.since > activity.since);
     if (last !== undefined && now - last < LOGIN_RESUME_MS && !works) continue;
-    let answer = answers.get(role);
+    // Two sessions of one role may run on different kinds, when the owner moved the role between their starts.
+    const asked = `${role} ${sessionScreen(record).kind}`;
+    let answer = answers.get(asked);
     if (answer === undefined) {
-      answer = signedIn(role).catch(() => null);
-      answers.set(role, answer);
+      answer = signedIn(record).catch(() => null);
+      answers.set(asked, answer);
     }
     if ((await answer) !== true) continue;
     // The owner may be at its terminal, signing in or typing.
     const screen = await deps.sessions.readScreen(name, { styles: true });
-    const reader = deps.screens?.(role).reader ?? DEFAULT_SCREEN_READER;
+    const reader = (deps.screens ?? sessionScreen)(record).reader;
     if (screen === undefined || reader.typedText(screen) !== undefined) continue;
     // Read last: the owner may have resumed it since the sessions were listed.
     const current = await readActivity(deps.stateDir, name).catch(() => undefined);

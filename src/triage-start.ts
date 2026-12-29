@@ -15,6 +15,16 @@ import { readResumedAt, readTriageRuns, recordTriageStartForFailures, recordTria
 /** How the prompt of every triage session begins. */
 export const TRIAGE_PROMPT = "You are the Klyro triage session. Load the klyro:triage skill and follow it.";
 
+/**
+ * What the prompt of every triage session also holds while
+ * `selfImprovement.qualityGate` is off, whatever the session is for. The
+ * triage's playbook says that this text goes before its own.
+ */
+export const GATE_OFF_PROMPT =
+  "The quality gate is off (selfImprovement.qualityGate): do not follow quality-gate.md. When you open a pull request from a branch of the repository, open it ready for review, and still run `klyro triage follow` on it. " +
+  "Mark an open draft of the triage ready once its fix is complete, but leave one as it is that waits for an answer of the owner or in which a scan found a secret. " +
+  "Only when `klyro/security` or `klyro/review` failed on a head, settle that result as quality-gate.md says, and never push only to make it go away. This does not change whether you open pull requests or issues.";
+
 /** Whether the triage session is among these and has not ended. */
 export const triageIsLive = (sessions: readonly SessionView[]): boolean =>
   sessions.some((v) => v.record.name === TRIAGE_SESSION && v.state !== "exited" && v.state !== "gone");
