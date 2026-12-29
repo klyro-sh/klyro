@@ -105,6 +105,30 @@ jobs:
         run: ./zuke sandboxLive
         env:
           KLYRO_SANDBOX_LIVE: required
+  proof:
+    name: "Proof (tests depend on the change)"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    if: "github.event_name == 'pull_request'"
+    timeout-minutes: 50
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6 # v1.0.13
+        with:
+          egress-policy: audit
+          persist-credentials: "false"
+          fetch-depth: "2"
+      - name: Prove the change
+        run: ./zuke proveInCi
+      - name: Upload the result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: klyro-proof
+          path: "${{ runner.temp }}/klyro-proof.json"
+          if-no-files-found: error
+          retention-days: "7"
+          overwrite: "true"
   reportFailure:
     name: Report a failed main
     runs-on: ubuntu-latest
@@ -118,6 +142,7 @@ jobs:
       - workflowLint
       - web
       - sandboxLinux
+      - proof
     if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
     timeout-minutes: 10
     steps:

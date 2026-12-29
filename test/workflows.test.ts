@@ -9,6 +9,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CI_PROOF_FILE } from "../src/quality/ci-proof.js";
 import { readYamlSubset, scalar, type YamlMap, type YamlNode, YamlSubsetError } from "./yaml-subset.js";
 
 // ---------------------------------------------------------------------------
@@ -642,6 +643,39 @@ describe("the repository's workflows", () => {
     ]);
     expect(steps.map((step) => [...step.entries.keys()])).toEqual([["name", "run"], ["name", "run", "env"]]);
     expect([...(asMap(steps[1]?.entries.get("env"))?.entries ?? [])]).toEqual([["KLYRO_SANDBOX_LIVE", scalar("required")]]);
+  });
+
+  it("reads ci.yml's proof job: pull requests only, contents: read alone, no secret, and the pinned upload last", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const job = asMap(asMap(root.entries.get("jobs"))?.entries.get("proof")) ?? { kind: "map", entries: new Map() };
+    // The whole job: no `needs`, no `continue-on-error`, no `env`.
+    expect([...job.entries.keys()]).toEqual(["name", "runs-on", "permissions", "if", "timeout-minutes", "steps"]);
+    expect(scalarValue(job.entries.get("name"))).toBe("Proof (tests depend on the change)");
+    expect(scalarValue(job.entries.get("runs-on"))).toBe("ubuntu-latest");
+    expect(scalarValue(job.entries.get("if"))).toBe("github.event_name == 'pull_request'");
+    expect(scalarValue(job.entries.get("timeout-minutes"))).toBe("50");
+    expect([...(asMap(job.entries.get("permissions"))?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+    expect(referencesSecret(job)).toBe(false);
+    expect(JSON.stringify([...job.entries.values()], (_, value: unknown) => (value instanceof Map ? [...value] : value))).not.toContain("github.token");
+    const steps = stepsOf(job);
+    expect(steps).toHaveLength(3);
+    const [zuke, prove, upload] = steps;
+    expect(scalarValue(zuke?.entries.get("uses"))?.startsWith("zuke-build/zuke@")).toBe(true);
+    expect(scalarValue(asMap(zuke?.entries.get("with"))?.entries.get("persist-credentials"))).toBe("false");
+    expect([...(prove?.entries ?? [])].map(([key, value]) => [key, scalarValue(value)])).toEqual([
+      ["name", "Prove the change"],
+      ["run", "./zuke proveInCi"],
+    ]);
+    // No `if`: with no result file the step before it already failed the job.
+    expect([...(upload?.entries.keys() ?? [])]).toEqual(["name", "uses", "with"]);
+    expect(scalarValue(upload?.entries.get("uses"))).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
+    expect([...(asMap(upload?.entries.get("with"))?.entries ?? [])].map(([key, value]) => [key, scalarValue(value)])).toEqual([
+      ["name", "klyro-proof"],
+      ["path", `\${{ runner.temp }}/${CI_PROOF_FILE}`],
+      ["if-no-files-found", "error"],
+      ["retention-days", "7"],
+      ["overwrite", "true"],
+    ]);
   });
 
   it("has no workflow that consumes a pull request's artifact with privilege", () => {
