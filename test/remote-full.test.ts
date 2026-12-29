@@ -60,6 +60,9 @@ const DEVICE = "100.64.0.9";
 const NOT_SERVED = "not served over Tailscale; use the localhost page on Klyro's machine";
 /** In the refusal of a change that stays on the Mac, and in that of a page with no passkey of its own. */
 const ON_THE_MAC = "is done only on the localhost page on Klyro's machine";
+const LINEAR_SEEN = { tracker: "github", linear: null, stops: [] };
+const LINEAR_CONNECT = { id: "linear-connect", mapping: { workspace: "example", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "owner/app" }, seen: LINEAR_SEEN };
+const LINEAR_DISCONNECT = { id: "linear-disconnect", seen: LINEAR_SEEN };
 const ENROLL = "klyro remote enroll";
 /** The routes `remote.full` opens, and those it never does. */
 const LOCAL_ONLY = API_ROUTES.filter((r) => r.remote === "local-only");
@@ -583,7 +586,7 @@ describe("remote.full on", () => {
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(handlers)).toHaveLength(45);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearKey", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -666,6 +669,10 @@ describe("remote.full on", () => {
     for (const body of [undefined, { action: "linear-key-set", value: "fixture-value" }, { action: "linear-key-remove" }]) {
       const far = await r.call("/api/v1/admin/linear-key", { method: body === undefined ? "GET" : "POST", body });
       expect([far.status, far.json().error]).toEqual([403, NOT_SERVED]);
+    }
+    for (const [path, body] of [["linear-teams", undefined], ["linear-plan", { action: "linear-disconnect" }], ["linear-connection", { action: LINEAR_DISCONNECT }], ["linear-connection", { action: LINEAR_CONNECT }]] as const) {
+      const far = await r.call(`/api/v1/admin/${path}`, { method: body === undefined ? "GET" : "POST", body });
+      expect([far.status, far.json().error], path).toEqual([403, NOT_SERVED]);
     }
     for (const [path, method] of [["", "GET"], ["/challenge", "POST"], ["/sign", "POST"], ["/change", "POST"]] as const) {
       const far = await r.call(`/api/v1/environments${path}`, { method, ...(method === "POST" ? { body: {} } : {}) });
@@ -1195,6 +1202,7 @@ describe("what stays on the Mac", () => {
     }
     for (const id of ["remote-setup", "passkey-replace", "remote-enroll", "linear-key-remove"]) expect((await r.challenge({ kind: "admin", action: { id } })).status, id).toBe(400);
     expect((await r.challenge({ kind: "admin", action: { id: "linear-key-set", digest: "a".repeat(64) } })).status).toBe(400);
+    for (const action of [LINEAR_CONNECT, LINEAR_DISCONNECT]) expect((await r.challenge({ kind: "admin", action })).status, action.id).toBe(400);
     expect(await r.state()).toEqual(before);
   });
 
@@ -2092,7 +2100,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
   "postRuntimeSignIn", "getRuntimeSignInTerminal",
 ];
