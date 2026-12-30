@@ -14,7 +14,7 @@ import { resetTime } from "../github/budget-guard.js";
 import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
 import { ConfigError } from "../config.js";
 import { RoleError } from "../role-error.js";
-import { safeText } from "../text.js";
+import { safeText, withoutPaths } from "../text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { ticketRefJson } from "../github/ref-json.js";
@@ -259,8 +259,9 @@ export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status:
       await (note !== undefined ? holds.put(ref, note) : holds.remove([holdKey(ref)]));
     } catch (error) {
       const given = [...(note?.reason !== undefined ? ["reason"] : []), ...(note?.until !== undefined ? ["time"] : [])];
-      const failed = given.length === 0 ? "the reason of an earlier hold could not be removed" : `its ${given.join(" and ")} ${given.length === 1 ? "was" : "were"} not recorded`;
-      throw new IncompleteChange(`${formatTicketRef(ref)} is now ${status}, but ${failed}: ${errorReason(error)}`);
+      const failed = given.length === 0 ? "the reason of an earlier hold could not be removed from holds.json" : `its ${given.join(" and ")} ${given.length === 1 ? "was" : "were"} not recorded in holds.json`;
+      // The page says it too, and shows no path of this machine, as its Inbox item about the file.
+      throw new IncompleteChange(`${formatTicketRef(ref)} is now ${status}, but ${failed}: ${withoutPaths(errorReason(error))}`);
     }
   };
   if (status === "held") {

@@ -141,7 +141,7 @@ describe("a holds.json that does not parse", () => {
     await writeFile(w.file, BROKEN);
     const { out, error } = await w.klyro("ticket", "status", T, "held", "--reason", REASON);
     expect(out).toBe("");
-    expect(error).toMatch(/^o\/r#2 is now held, but its reason was not recorded: .*holds\.json cannot be read as Klyro's record of holds/);
+    expect(error).toMatch(/^o\/r#2 is now held, but its reason was not recorded in holds\.json: <path> cannot be read as Klyro's record of holds/);
     expect(w.gh.issue(T).labels).toEqual(["klyro:held"]);
     expect(await w.text()).toBe(BROKEN);
     expect((await state.read()).heldForMerge).toEqual({});
@@ -150,11 +150,13 @@ describe("a holds.json that does not parse", () => {
   it("is said after every other status too, and by the page", async () => {
     const w = await world({ [T]: ["klyro:held"] });
     await writeFile(w.file, BROKEN);
-    expect((await w.klyro("ticket", "status", T, "review")).error).toMatch(/^o\/r#2 is now review, but the reason of an earlier hold could not be removed: /);
+    expect((await w.klyro("ticket", "status", T, "review")).error).toMatch(/^o\/r#2 is now review, but the reason of an earlier hold could not be removed from holds\.json: /);
     expect(w.gh.issue(T).labels).toEqual(["klyro:review"]);
     const error: unknown = await portalActions(w.deps).setTicketStatus(T, "held").then(() => undefined, (e: unknown) => e);
     expect(error).toBeInstanceOf(Refusal);
-    expect((error as Error).message).toMatch(/^o\/r#2 is now held, but the reason of an earlier hold could not be removed: /);
+    expect((error as Error).message).toMatch(/^o\/r#2 is now held, but the reason of an earlier hold could not be removed from holds\.json: <path> cannot be read as Klyro's record of holds/);
+    // No path of this machine on any page, the localhost one included.
+    expect((error as Error).message).not.toContain(w.paths.stateDir);
     expect(w.gh.issue(T).labels).toEqual(["klyro:held"]);
     expect(await w.text()).toBe(BROKEN);
   });
