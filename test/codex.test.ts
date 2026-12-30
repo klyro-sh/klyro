@@ -55,7 +55,7 @@ it("tries its sandbox under the state folder it was given, and starts no Codex w
 /** Whether the capability gate would let a session start that no permission profile holds. */
 function startsUnheld(runtime: Pick<ReturnType<typeof codex>, "capabilities" | "launchArgs">): boolean {
   if (!runtime.capabilities.has("pre-tool-hook")) return false;
-  const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: null };
+  const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: null, confined: false };
   try {
     return !runtime.launchArgs(launch).includes("--profile");
   } catch {

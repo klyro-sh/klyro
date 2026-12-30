@@ -288,6 +288,77 @@ const AUTHOR_REACH: readonly DenyRule[] = [
 ];
 
 /**
+ * What Klyro keeps directly below its state folder and a track author may not
+ * read: other sessions' code, events and messages, and Klyro's own records.
+ * What it read there could reach a published draft. A name with `/**` is a
+ * folder with everything in it. `klyroSecretPaths` closes the rest for every
+ * session, except AUTHOR_OPEN_STATE. test/author-policy.test.ts fails for a
+ * name in src/ that is in none of the three.
+ */
+export const AUTHOR_CLOSED_STATE: readonly string[] = [
+  "repos/**",
+  "worktrees/**",
+  "events/**",
+  "managers/**",
+  "triage/**",
+  "checked/**",
+  "checks/**",
+  "handoff/**",
+  "cache/**",
+  "codex-home/**",
+  "run/**",
+  "sent/**",
+  "logs/**",
+  "reports/**",
+  "admin/**",
+  "egress-ca/**",
+  "github-budget/**",
+  "update/**",
+  "activity-log.jsonl",
+  "ask-runs.jsonl",
+  "away",
+  "chat-questions.jsonl",
+  "ci-runs.json",
+  "findings.json",
+  "friction.log",
+  "helper-runs.jsonl",
+  "holds.json",
+  "janitor.json",
+  "janitor.log",
+  "job-failures.json",
+  "last-owner-prompt",
+  "main-failures.json",
+  "memory-digest.json",
+  "overlaps.json",
+  "release-reminder.json",
+  "runner-tick.json",
+  "runner-waits.json",
+  "session-runtimes.jsonl",
+  "settings.log",
+  "triage-changes.json",
+  "triage-held.json",
+  "triage-runs.jsonl",
+  "triage-standing.json",
+  "triage-trouble.json",
+  "triage.last",
+  "triage.resumed",
+  "verify.json",
+];
+
+/** What of the state folder a track author may read. No rule may cover one of these: a deny rule cannot be opened again for a path inside it. */
+export const AUTHOR_OPEN_STATE: readonly string[] = [
+  // `klyro recall`, the one command an author runs, reads the repo memory.
+  "memory",
+  // A session loads its skills from its generated plugin copy.
+  "role-plugin",
+  // An author's own folder, `authors/<draft id>/` (klyro-sh/klyro#811), with its checkouts in it (klyro-sh/klyro#812).
+  "authors",
+];
+
+/** Under the home folder, what Claude Code keeps of every session, the author's own too: transcripts, copies of edited files and typed prompts. */
+export const AUTHOR_CLOSED_HOME: readonly string[] = ["~/.claude/projects/**", "~/.claude/file-history/**", "~/.claude/history.jsonl"];
+
+/**
  * Where Klyro's own MCP endpoint (src/web/mcp.ts) is: at `/mcp` on the
  * inbox page's local port, and at `/mcp` on its Tailscale name. Only the
  * config decides it, never the state of remote access or this machine's
@@ -393,6 +464,7 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...(input.role === "worker" ? WORKER_DENY.map(command) : []),
     ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => edit(`${d}/repos/*/*/.git/${p}`))) : []),
     ...(input.role === "track-author" ? [...AUTHOR_DENY.map(command), ...AUTHOR_REACH] : []),
+    ...(input.role === "track-author" ? [...states.flatMap((d) => AUTHOR_CLOSED_STATE.map((name) => `${d}/${name}`)), ...AUTHOR_CLOSED_HOME].map(read) : []),
   ];
   return {
     role: input.role,

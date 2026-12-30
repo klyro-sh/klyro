@@ -47,7 +47,7 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *   `network.strictAllowlist: true` (honoured from `--settings`) refuses every
  *   other host instead of prompting, in every permission mode. What an empty
  *   `allowedDomains` does with it, which a track author gets, the
- *   documentation does not say; klyro-sh/klyro#811 tries it before one starts.
+ *   documentation does not say; klyro-sh/klyro#1162 tries it.
  *   `network.allowLocalBinding` stays unset: on macOS it lets a command listen
  *   on a local port, but also connect to every port on localhost, Klyro's own
  *   page among them.
@@ -111,6 +111,38 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *   writes, on Claude Code 2.1.357. A stdio server is not matched.
  *   https://code.claude.com/docs/en/managed-mcp
  *
+ * A track author also gets three flags (CONFINED_TOOLS in argv.ts) and four
+ * keys here. The documentation says of them, and leaves open what
+ * klyro-sh/klyro#1162 tries on a real Claude Code:
+ *
+ * - `--tools` names the built-in tools the session gets. It does not affect MCP
+ *   tools, which `mcp__*` denies, and a list without `EndConversation` does not
+ *   remove that one. The default set leaves out `Glob` and `Grep` on macOS and
+ *   Linux.
+ * - `--setting-sources` lists the sources to load of `user`, `project` and
+ *   `local`. Open: what an empty value does.
+ * - `--strict-mcp-config` skips the servers of `.mcp.json`, `~/.claude.json` and
+ *   plugins, and loads those of `--mcp-config`, of which Klyro passes none. The
+ *   built-in `claude-artifacts` server can still load. Open: whether it keeps the
+ *   claude.ai connectors out.
+ *   https://code.claude.com/docs/en/cli-reference
+ * - `disableClaudeAiConnectors: true` keeps Claude Code from fetching the
+ *   claude.ai connectors, and `disableBundledSkills: true` turns off the skills
+ *   and workflows that come with it.
+ *   https://code.claude.com/docs/en/settings-reference
+ * - `claudeMdExcludes` skips the user, project and local memory files whose
+ *   absolute path matches a glob; managed ones cannot be excluded. Open: whether
+ *   `**` covers every `CLAUDE.md`, also one in a subfolder.
+ *   https://code.claude.com/docs/en/memory
+ * - `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` takes the credentials that Claude Code
+ *   recognizes, by a variable's name or the shape of its value, out of the
+ *   environment of the commands, hooks and stdio MCP servers it starts. GitHub
+ *   tokens stay; `sessionEnv` in src/sessions/tmux.ts keeps those from every
+ *   session. It also turns `sandbox.autoAllowBashIfSandboxed` off, so Claude
+ *   Code may ask before a sandboxed command, and on Linux the sandbox's own list
+ *   of hidden credential files, which Klyro's deny rules do not need.
+ *   https://code.claude.com/docs/en/env-vars
+ *
  * The sandbox leaves `gh`'s and git-over-HTTPS credentials readable by
  * default, and the macOS Keychain is not covered at all. Klyro denies
  * `~/.config/gh` to the model, so the few commands that need GitHub's
@@ -151,6 +183,9 @@ function mcpServerUrl(address: McpAddress): string {
   return address.kind === "localhost" ? `*://localhost:${address.port}/*` : `*://*.${address.domain}${address.path}`;
 }
 
+/** What keeps the owner's own setup, and a repository's, out of a track author's session, beside its command line. */
+const AUTHOR_SETTINGS = { disableClaudeAiConnectors: true, disableBundledSkills: true, claudeMdExcludes: ["**"] } as const;
+
 /**
  * The Claude Code settings every session gets, sandbox or not: what its role
  * sets, prompt suggestions off, Klyro's own MCP addresses blocked, and
@@ -158,7 +193,8 @@ function mcpServerUrl(address: McpAddress): string {
  * Claude Code's background daemon works on while Klyro sees it exited, and a
  * second one then starts for the same track or ticket.
  */
-function baseSettings({ autoCompactPercent, remoteControl, ownMcpAddresses }: SecurityPolicy): Record<string, unknown> {
+function baseSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses }: SecurityPolicy): Record<string, unknown> {
+  const author = role === "track-author";
   return {
     disableAgentView: true,
     promptSuggestionEnabled: false,
@@ -166,7 +202,9 @@ function baseSettings({ autoCompactPercent, remoteControl, ownMcpAddresses }: Se
     env: {
       CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
       ...(autoCompactPercent !== null ? { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } : {}),
+      ...(author ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" } : {}),
     },
+    ...(author ? AUTHOR_SETTINGS : {}),
     ...(remoteControl === "off" ? { remoteControlAtStartup: false } : {}),
   };
 }

@@ -28,7 +28,7 @@ import type { Workspaces } from "./git.js";
 import type { SessionRole, StartedRole } from "../runtimes/choices.js";
 import { failsClosed } from "../runtimes/hook-adapters.js";
 import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, recordedKind, resolveRuntime, roleRuntime, type SecurityPolicy, sessionScreen, sessionTranscripts, type TranscriptRole } from "../runtimes/index.js";
-import { roleRefusal } from "../runtimes/capabilities.js";
+import { confinedRole, roleRefusal } from "../runtimes/capabilities.js";
 import { capabilitySettings } from "../runtimes/catalog.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
@@ -1357,6 +1357,7 @@ export class SessionService {
       settingsFile: settings.file,
       pluginDir: plugin,
       appendSystemPrompt: this.systemText(input.role, additions, plugin, runtime),
+      confined: confinedRole(input.role),
     });
     const ref = input.ref;
     const env: Record<string, string> = {

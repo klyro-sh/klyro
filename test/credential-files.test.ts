@@ -184,7 +184,9 @@ describe("a session", () => {
       for (const rule of ["Read(~/.claude/session-env/**)", `Read(/${link}/session-env/**)`, `Read(/${real}/session-env/**)`, `Edit(/${stateLink}/egress-ca/**)`, `Edit(/${stateDir}/egress-ca/**)`]) {
         expect(once(settings, rule), rule).toBe(1);
       }
-      expect(denied(settings).filter((rule) => rule.startsWith("Read(") && rule.includes("egress-ca"))).toEqual([]);
+      // A worker's tools must read them; a track author trusts none of them and reads nothing of other sessions.
+      const unread = role === "track-author" ? [`Read(/${stateLink}/egress-ca/**)`, `Read(/${stateDir}/egress-ca/**)`] : [];
+      expect(denied(settings).filter((rule) => rule.startsWith("Read(") && rule.includes("egress-ca"))).toEqual(unread);
     }
   });
 

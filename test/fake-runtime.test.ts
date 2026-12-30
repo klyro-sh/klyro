@@ -42,7 +42,7 @@ describe("no case but identity reads the runtime's kind", () => {
 const claude = resolveRuntime(parseConfig({}), "claude-code");
 const fake = fakeRuntime();
 
-const LAUNCH: LaunchInput = { name: "klyro-worker", model: "small", effort: null, settingsFile: "/s/settings.json", pluginDir: null, appendSystemPrompt: "a=b\nc" };
+const LAUNCH: LaunchInput = { name: "klyro-worker", model: "small", effort: null, settingsFile: "/s/settings.json", pluginDir: null, appendSystemPrompt: "a=b\nc", confined: false };
 const POLICY: SecurityPolicy = {
   role: "worker",
   autoCompactPercent: null,
@@ -102,6 +102,9 @@ describe("the fake's own formats", () => {
       expect(fake.parseLaunchArgs([...argv, ...extra]), extra.join(" ")).toBeUndefined();
     }
     expect(fake.parseLaunchArgs([...argv.slice(0, 2), "model=small", "name=klyro-worker"]), "settings out of order").toBeUndefined();
+    const confined = fake.launchArgs({ ...LAUNCH, confined: true });
+    expect(fake.parseLaunchArgs(confined)).toMatchObject({ ...LAUNCH, confined: true });
+    expect(fake.parseLaunchArgs(confined.map((arg) => (arg === "confined=yes" ? "confined=no" : arg)))).toBeUndefined();
   });
 
   it("reads the prompt after a resumed argv", () => {

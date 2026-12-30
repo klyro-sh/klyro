@@ -459,6 +459,13 @@ export interface LaunchInput {
   readonly settingsFile: string;
   readonly pluginDir: string | null;
   readonly appendSystemPrompt: string | null;
+  /**
+   * The session gets only the tools its runtime names for a confined one, and
+   * nothing of the owner's or of a repository's own setup. `confinedRole`
+   * (capabilities.ts) says for which role; a runtime that cannot do it throws,
+   * with the role in the message.
+   */
+  readonly confined: boolean;
 }
 
 /** A session's argv read back (`parseLaunchArgs`): `LaunchInput`'s fields, its program and the runtime's own options. */
@@ -471,6 +478,7 @@ export interface ParsedLaunch {
   readonly settingsFile: string | null;
   readonly pluginDir: string | null;
   readonly appendSystemPrompt: string | null;
+  readonly confined: boolean;
   /** Every key of the runtime's `launchOptions()`, null when the argv leaves it out. */
   readonly options: Readonly<Record<string, string | null>>;
 }
