@@ -205,7 +205,7 @@ Jira, GitLab and Azure DevOps are named here only as examples of what the interf
 | Read and set a ticket's state | Exactly one Klyro state per ticket: new, ready, working, review, held or done. Klyro sets and reads it. |
 | Set and remove the urgent mark | Changes only that mark, for the owner's `klyro ticket priority` and the page. A mark the tracker already has is found ignoring case; a missing one is created. |
 | Comment on a ticket | Adds a comment, such as a brief revision note or a `ships: none` result. |
-| Create a ticket under a track | Creates a ticket that belongs to the track, in the track's tracker. `klyro ticket add <track> --title <title> --body-file <file>` uses it: it opens the issue labelled `klyro:new` and makes it a sub-issue of the track. It takes only the track's own repo, which `--repo <repo>` may name, and a body file in the folder it runs in (against a mistyped path, not a boundary: a session could post a file with `gh` too), and refuses anything else before it calls GitHub. A worker cannot run it. |
+| Create a ticket under a track | Creates a ticket that belongs to the track, in the track's tracker. `klyro ticket add <track> --title <title> --body-file <file>` uses it: it opens the issue labelled `klyro:new` and makes it a sub-issue of the track. It takes only the track's own repo, which `--repo <repo>` may name, and a body file in the folder it runs in (against a mistyped path, not a boundary: a session could post a file with `gh` too), and refuses anything else before it calls GitHub. On a track that Klyro published from a draft it puts a mark before the body, which says who added the ticket after the owner's approval; [After publishing](#after-publishing) says when, and when it refuses. A worker cannot run it. |
 | Open a ticket on no track | Opens a ticket with the status new and no parent. A missing mark is created, or the state read, before that; when that step fails, nothing is opened. The request is sent once; when its answer is lost, the tracker says the ticket may have been opened. `klyro finding promote` uses it. |
 | Open a follow-up | Opens a ticket on no track, in the tracker's own default state, with none of Klyro's labels but the triage's where the caller asks for it. On GitHub that label goes in the same request, one that cannot be found or created does not stop the ticket, and the answer says whether the ticket has it. Only `klyro ticket issue` in the triage's session asks, and it always opens on GitHub. The request is sent once; when its answer is lost, the tracker says the ticket may have been opened. `klyro worker follow-up` ("Session sandbox") and `klyro ticket issue` ("Self-improvement loop") use it. |
 | Create a track | Opens a parent issue that carries the track mark, no Klyro state and no parent, in the tracker's own default state. It is opened and marked in one request, sent once like a follow-up's; a missing mark is created before it. [Publishing a draft](#publishing-a-draft) uses it. |
@@ -1934,7 +1934,7 @@ The clerk does nothing with the two results yet.
     Both formats are kept, since one run makes both, so there is no setting for it.
     Vulnerabilities and what the tool says of its advisory database are taken out of the documents: a list from an empty database would read as "none known".
     An entry with packages is not made again while the tool's version stays the same, and a run that fails never replaces it; after a run that failed with a newer version it names the version that made it.
-    Until something removes old files, the folder only grows.
+    The step `daily/sbom` removes old files (*Old files* below).
   - *Licences.*
     They come from the lockfile, through the SPDX document.
     Only `package-lock.json` and `npm-shrinkwrap.json` of version 2 or 3 record them; Klyro asks no registry for the others.
@@ -1959,6 +1959,27 @@ The clerk does nothing with the two results yet.
     When the store cannot be opened, no SBOM is made.
     User name and password are taken out of every address, percent-encoded ones included.
     Everything else is kept as the tool wrote it, so whatever shows it escapes and cuts it.
+  - *The default branch.*
+    The last step of the hourly `klyro daily`, `daily/sbom` (`src/quality/sbom-default.ts`), keeps an SBOM of the current code of each repo's default branch, for every repo with a folder below `sboms/`, so once a scan made one for it.
+    No merge waits for it, and no model runs.
+    It fetches Klyro's copy of the repo, asks GitHub for the default branch, and makes the SBOM of the newest commit when a lockfile differs from the last commit it made one of, one that the tool leaves out included, or when git cannot compare the two.
+    A making that gave no record, or one with a problem that can pass, is made again after 24 hours, and at once for a newer commit that changes a lockfile.
+    `default.json` in the repo's folder says when the step last looked, the branch, the newest commit it saw, the commit of the current SBOM and the last making that left something out.
+  - *Python on the default branch.*
+    The step never reads a Python lockfile online.
+    It takes over the entry of a stored record in which a scan read the same content at the same path, after another check for stored secrets, and otherwise the lockfile has a problem that says why it was not read.
+    An entry that is taken over names, in its two documents, the commit it was made from.
+  - *Limits of the step.*
+    It starts no further repo once ten minutes have passed; the next run starts with the repo it looked at longest ago.
+    One SBOM has five minutes, as in a scan, a fetch five, and the wait for a copy that is in use one.
+    It runs under `sbom-default.lock`; a second run does nothing.
+    Without `cve-lite`, with a version Klyro does not take or without a secret store that opens, it fetches and makes nothing and says why.
+    The trouble of one repo is in the step's one line, and neither stops the others nor fails the step.
+  - *Old files.*
+    The step then removes the records, and what a killed write left of one, that are more than 30 days old by their modification time.
+    The default branch's current record stays, and while there is none, the newest that parses.
+    It removes nothing else and follows no link; a folder whose `default.json` does not parse, or whose files name another repo or none, is left alone and named.
+    There is no setting: a scan makes a removed one again.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
@@ -2421,7 +2442,7 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#706 | The approved plan for the reviewers and the manager's playbook, with `klyro brief show --plan`, in [After publishing](#after-publishing). Built |
-| klyro-sh/klyro#1213 | The mark on a follow-up ticket, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#1213 | Built: the mark on a follow-up ticket, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
 
 ### The author role
@@ -2758,8 +2779,8 @@ A part with nothing in it, and an empty field, says "None".
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
 Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
-Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so is the approved plan for the reviewers (`src/drafts/plan.ts`).
-Not built yet: klyro-sh/klyro#1212 shows the owner's edits in the Inbox, klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#1213 marks the follow-up tickets.
+Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so are the approved plan for the reviewers (`src/drafts/plan.ts`) and the mark on a ticket added later (`src/drafts/added-ticket.ts`).
+Not built yet: klyro-sh/klyro#1212 shows the owner's edits in the Inbox, and klyro-sh/klyro#1195 adds the signed approval of a changed section.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2837,7 +2858,24 @@ When the command exits with 1, a manager leaves the ticket `new` and asks the ow
 A worker never quotes the objective or the track's out-of-scope text in a pull request, a comment or a findings file, since the parent issue can be in a private repository.
 The manager's playbook says that how the work is done and its order are the manager's, and that what is done is the owner's.
 
-A manager may add a follow-up ticket inside the approved scope, marked as added.
+**A follow-up ticket.**
+A manager may add a follow-up ticket inside the approved scope without asking, marked as added (the owner's decision of 24 December 2026).
+Inside the scope is a ticket that serves the approved objective and contradicts nothing the plan puts out of scope, and one that takes over a part of an approved ticket whose brief names it, so that the two together deliver what was approved.
+The manager's playbook and the brief's review judge that; no code does.
+
+- **The mark.**
+  On a track that Klyro published from a draft, `klyro ticket add` opens the issue with the line `<!-- klyro:added <draft> -->`, a sentence, and then the body exactly as given.
+  The sentence names the draft and the revision, says that the ticket is not part of what the owner approved, and says who added it: the track's manager, another Klyro session or the owner.
+  Who that is comes from the session's own environment, so it is information and no boundary.
+  The title stays as given, and the command says that it marked the ticket.
+- **Klyro's own record decides** whether the track was published: it is the parent issue of a draft there, published or abandoned.
+  No marker in an issue counts, and nothing reads this mark to decide anything.
+  On any other track the body goes out as given.
+- **While publishing is not finished,** the command refuses: a run that looks for a lost issue would stop at the marked one.
+- **When a draft cannot be read** and the track is on no record that can, the runner's rule above decides (`src/drafts/unread-drafts.ts`).
+  The command refuses, and names the draft or the folder, when the track's log has a `track-published` event that names such a draft, when the folder cannot be read and the log has any such event, and when the log cannot be read either.
+  When the log has no such event, which can also mean that it was shortened since, the ticket is opened as given, and the command says what it could not check.
+
 Any other change of scope is a decision for the owner, and a published draft takes no new revision for it.
 
 **Known limit.**
@@ -3830,7 +3868,7 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
 | `klyro` CLI | on demand | One binary with subcommands for every job: `track`, `ticket`, `runner`, `clerk`, `inbox`, `settings`, `status`, `install`, `update`, `doctor`, and `check` for the quality gate. |
 | Runner | scheduled, every `runner.intervalMinutes` (15 by default, 5 to 60) | The job ticks every 5 minutes (`klyro runner --scheduled`) and runs at the first tick after the interval, or after the machine started, so a new interval applies with no `klyro install`; a tick that is not due reads only local files and prints nothing. A run first restores the sessions a reboot or a tmux crash ended (see "Restoring sessions"). Then a gate step checks for a startable ticket without a model call. With none, it exits. |
 | Clerk | scheduled, every 10 minutes | Follows PRs and CI, merges, keeps the ready floor, writes events for managers, and asks the owner whether to close a finished track. Then runs the janitor (see "Janitor"). |
-| Daily | scheduled, every hour | The daily snapshot, the friction triage, the weekly scorecard, the fetch of what updates follow (`updates.channel`) for System > Updates and, once `releaseReminder.repo` is set, the check whether a release is due ("The release reminder"), each only when it is due. |
+| Daily | scheduled, every hour | The daily snapshot, the friction triage, the weekly scorecard, the fetch of what updates follow (`updates.channel`) for System > Updates and, once `releaseReminder.repo` is set, the check whether a release is due ("The release reminder"), each only when it is due; last, the SBOMs of the default branches and the removal of old ones ("Quality gate", **SBOM**). |
 | Auto update | scheduled, every 10 minutes | Code only, no model. Acts per `updates.*`: with `updates.auto` on, it checks what `updates.channel` follows once a check is due, and starts an update when there is something newer (see "Updating"). |
 | Sessions | `claude` CLI under tmux | Managers and workers are terminal sessions that Klyro starts, messages, and stops. Each starts with its own settings file (`--settings`): see "Session sandbox". |
 | Event bus | files under the state directory | The clerk appends events; a manager waits on them with a cheap blocking wait instead of polling with model calls. |
@@ -5685,7 +5723,7 @@ A window may cross midnight.
 - **Scheduled jobs that keep failing** reach the triage too.
   Code counts them; no model runs for it.
   - **What is counted.**
-    `job-failures.json` holds one record per step that failed in its last run: `daily/snapshot`, `daily/triage`, `daily/scorecard`, `daily/updates`, `daily/release-reminder` and `daily/memory-digest` (the steps of `klyro daily`), `runner/run` (`klyro runner --scheduled`), `clerk/run` and `clerk/janitor` (`klyro clerk`, with the janitor's sweep after it) and `autoupdate/tick` (`klyro update --scheduled`).
+    `job-failures.json` holds one record per step that failed in its last run: `daily/snapshot`, `daily/triage`, `daily/scorecard`, `daily/updates`, `daily/release-reminder`, `daily/memory-digest` and `daily/sbom` (the steps of `klyro daily`), `runner/run` (`klyro runner --scheduled`), `clerk/run` and `clerk/janitor` (`klyro clerk`, with the janitor's sweep after it) and `autoupdate/tick` (`klyro update --scheduled`).
     A step fails when it throws.
     One that ends without an error, a daily step with nothing due included, removes its record.
     A failure more than 2 days after the last one starts a new count.
@@ -6900,7 +6938,8 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   `egress-ca/<session>/ca.pem` and `bundle.pem`: the certificate of the authority of a session that has an environment, alone and after the usual authorities, written and removed by `klyro egress serve` (see "Injection").
 - The clerk's last read of each ticket's linked PRs: `<cache>/pulls/<hash>.json`, owner-only, used for 2 minutes (see "One PR read per head").
 - Scans: `checks/<owner>__<repo>/<head sha>.json`, one per scanned head, and Klyro's copy of each scanned repo, `checked/<owner>/<repo>.git`, fetched from GitHub only (see "Quality gate").
-- SBOMs: `sboms/<owner>__<repo>/<commit sha>.json`, owner-only, one for the merge-base and one for the head of a scan whose pull request changes a lockfile `cve-lite` reads (see "Quality gate", **SBOM**).
+- SBOMs: `sboms/<owner>__<repo>/<commit sha>.json`, owner-only, one for the merge-base and one for the head of a scan whose pull request changes a lockfile `cve-lite` reads, and one for the default branch (see "Quality gate", **SBOM**).
+  Beside them, `default.json`: `{ "version": 1, "repo", "at", "branch"?, "seen"?, "commit"?, "tried"?: { "commit", "at" } }`, owner-only, changed only by `daily/sbom` under `sbom-default.lock` in the state folder and written atomically; one that does not parse is never overwritten.
 - Proof journal: `klyro-proof.json` in a worktree's own git folder (`git rev-parse --git-dir`) while `klyro prove` runs: its pid, the test command's process group, the head and the paths it reverts.
   It is removed once the worktree is restored (see "Quality gate").
 - Proof turn: `klyro-prove-<uid>/turn.lock` in the temp folder (`os.tmpdir()`), not in the state folder, which a worker's sandbox cannot write: a random token, held by the `klyro prove` that runs and removed when it ends.
