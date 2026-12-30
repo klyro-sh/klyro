@@ -14,6 +14,7 @@ Run `klyro <command> --help` for each command's options.
 | See one ticket, its blockers and its track | `klyro ticket show <owner/repo#n>` |
 | See whether the branch a ticket's PRs go to requires signed commits (never a worker) | `klyro ticket signatures <ticket> [--json]` |
 | Read or check a brief | `klyro brief show <ticket>`, `klyro brief check <ticket>` |
+| Read the plan the owner approved for a ticket, when Klyro published its track from a draft; `--save` writes it to a file for a helper | `klyro brief show <ticket> --plan [--save]` |
 | Make a fresh checkout of the ticket's repo to check a brief's facts against (the owner or a track's manager) | `klyro brief checkout <ticket>` |
 | Print the brief template | `klyro brief template` |
 | Hash a brief for its review record | `klyro brief hash <ticket> --file <file>` |
@@ -64,7 +65,7 @@ Run `klyro <command> --help` for each command's options.
 | Read a PR's review threads, its comments and review texts, or its reviewers' verdicts and whether the head is approved | `klyro change threads <change>`, `klyro change comments <change>`, `klyro change reviews <change>` |
 | Open your own PR as a draft, change its title or body, or mark it ready (a worker only) | `klyro change open --title '...' --body-file <file>`, `klyro change edit [--title '...'] [--body-file <file>]`, `klyro change ready`; to change a part of the body, first save it to a new file with `klyro change view <change> --save-body <file>` |
 | Re-run the failed CI runs on your own PR's head (a worker only) | `klyro change rerun` |
-| Comment on your own PR, or answer and resolve one of its review threads (a worker only) | `klyro change comment --body-file <file>`, `klyro change reply <thread> --body-file <file>`, `klyro change resolve <thread>` |
+| Comment on your own PR, or answer and resolve one of its review threads (a worker only) | `klyro change comment --body-file <file> [--fixed <id>]`, `klyro change reply <thread> --body-file <file> [--fixed]`, `klyro change resolve <thread>` |
 | Read a ticket's text and comments, without its brief (a worker only) | `klyro worker issue [ticket]` |
 | List the secrets you can use, with each one's variable, header and hosts, never a value (a worker only) | `klyro worker secrets [--json]` |
 | Read any issue's text and comments the same way (not for a worker); `--trusted` prints only the failure reports of CI and the owner's comments | `klyro ticket text <issue>` |

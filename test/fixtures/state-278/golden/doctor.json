@@ -52,9 +52,11 @@
       "detail": "No GitHub token: set GITHUB_TOKEN, or sign in with `gh auth login`.",
       "fixes": [
         {
-          "kind": "command",
-          "command": "gh auth login",
-          "why": "signs you in to GitHub in a browser; only you can do that"
+          "kind": "page",
+          "page": "/settings",
+          "setting": "providers.codeHost",
+          "label": "Sign in to GitHub in Settings",
+          "command": "gh auth login"
         }
       ]
     },

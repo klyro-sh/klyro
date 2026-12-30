@@ -331,16 +331,16 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.upheldFindings": {
     title: "Review findings the AI review keeps",
-    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each one, and the pull request waits for your answer. It holds for every track; no track switch overrides it.",
-    when: "Set it to ask when you want to decide about each kept finding yourself.",
+    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each finding the worker contested, and the pull request waits for your answer; one the worker tried to fix goes back to the worker instead. It holds for every track; no track switch overrides it.",
+    when: "Set it to ask when you want to decide yourself about each kept finding the worker contested.",
     default: "fix: the worker fixes it, and nobody asks you.",
     options: [
       { value: "fix", text: "Klyro tells the worker to fix the finding. Only the track's manager can ask you about it." },
-      { value: "ask", text: "Each kept finding waits for your answer in the inbox: accept it, or have the worker fix it." },
+      { value: "ask", text: "Each kept finding the worker contested waits for your answer in the inbox: accept it, or have the worker fix it. One it tried to fix does not." },
     ],
     risk: "high",
     confirm: {
-      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one waits for you. Accepting a finding still needs your signature either way. Change it?",
+      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one the worker contested waits for you, but not one it tried to fix. Accepting a finding still needs your signature either way. Change it?",
     },
     takesEffect: "now",
     source: "src/pipeline/held-findings.ts",
@@ -930,13 +930,14 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Quality gate ----
   "qualityGate.requiredScanners": {
     title: "Required scanners",
-    what: "Scanners whose absence keeps klyro/security from passing. A scanner left out may be missing: the gap is written in the status and the PR body instead.",
+    what: "Scanners whose absence keeps klyro/security from passing. A scanner left out may be missing: the gap is written in the status and the PR body instead. cve-lite sends the names and versions of all packages in a changed lockfile, private ones included, to OSV and npm. As a required scanner it blocks a pull request whose requirements.txt has no exact versions, because it cannot check them.",
     when: "Add a scanner once it is installed, so a missing one blocks the merge.",
     default: "[\"gitleaks\"]: only gitleaks is required.",
     options: [
       { value: "gitleaks", text: "Finds secrets in the change." },
       { value: "osv-scanner", text: "Finds known vulnerabilities in dependencies." },
       { value: "semgrep", text: "Finds unsafe code patterns." },
+      { value: "cve-lite", text: "Finds known vulnerabilities in JavaScript and Python dependencies, with a fix command where it changes the found package itself. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli." },
     ],
     risk: "high",
     confirm: { text: "This changes which scanners must run before a PR can pass the security check. Change the list?" },

@@ -49,6 +49,7 @@ const healthView = (passkey: boolean): HealthView => ({
   at: "2026-12-14T10:00:00Z",
   passkey,
   fixes: [],
+  signals: [],
   checks: [
     { name: "bypass", status: "warn", detail: "a bypass", fixes: [{ kind: "setting", key: "github.acceptedBypass", value: '["o/r"]', label: "Keep the bypass", command: "klyro config set github.acceptedBypass", why: "You know it." }] },
     { name: "sandbox", status: "warn", detail: "no sandbox", fixes: [{ kind: "setting", key: "sessions.sandbox.enabled", value: "true", label: "Turn it on", command: "klyro config set sessions.sandbox.enabled true", why: "Workers run unconfined." }] },

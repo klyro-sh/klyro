@@ -1,16 +1,24 @@
 import { readdir } from "node:fs/promises";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodeHostSignIn } from "../src/codehost/sign-in-row.js";
 import { createAdminService } from "../src/commands/admin.js";
-import { PasskeyStore } from "../src/decisions/passkey.js";
+import { loadConfig } from "../src/config.js";
+import { activityLog, type ContextDeps, createInbox, eventBus, identityCodes, identityStore, openSessions, settingsService, signInConfig, trackRegistry } from "../src/context.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { runDoctor } from "../src/doctor.js";
 import type { RunOptions, RunResult } from "../src/exec.js";
 import { obtainCredentials } from "../src/github/codehost.js";
 import { githubSignIn, githubSignInPlan } from "../src/github/sign-in.js";
 import type { Env } from "../src/paths.js";
 import { Refusal } from "../src/refusal.js";
-import { codeHostViewSchema } from "../src/web/schemas-admin.js";
-import { FakeClock, tempPaths } from "./helpers.js";
+import { API_PREFIX } from "../src/web/api.js";
+import { codeHostViewSchema, healthSchema } from "../src/web/schemas-admin.js";
+import { dispatch, type Handling, localhostHandlers, recordingOf } from "../src/web/server.js";
+import { WebViews } from "../src/web/views.js";
+import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 /** The judge of the sign-in to GitHub, for each row of the table in SPEC.md's `GET /admin/code-host`. */
 
@@ -261,5 +269,58 @@ describe("the page's read of the sign-in", () => {
     expect(signIn).toMatchObject({ uses: "gh-cli", state: "ok", account: "octo-owner" });
     expect([starts, requests]).toEqual([3, 1]);
     expect(await readdir(paths.stateDir)).toEqual(["github-budget"]);
+  });
+});
+
+describe("Health after a sign-in", () => {
+  it("turns the github check from fail to ok on Check again, in the same server", async () => {
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    let gh = GH["signed out"];
+    const run = fakeRunner((program) => (program === "gh" ? gh : { code: 127 })).run;
+    const github = { fetch: (async () => takes(undefined)) as typeof fetch, throttle: false };
+    const deps: ContextDeps = { env: {}, paths, clock, run, github };
+    const { inbox, passkeys } = await createInbox(deps);
+    const settings = settingsService(deps);
+    const views = new WebViews({
+      registry: trackRegistry(paths),
+      tracks: async () => Promise.reject(new Error("no track is read here")),
+      sessions: async () => ({ list: async () => [] }),
+      store: inbox.store,
+      settled: async () => false,
+      events: eventBus(deps),
+      doctor: () => runDoctor({ env: deps.env, paths, clock, run, github, platform: "darwin", nodeVersion: "v26.13.1", keyExchange: async () => ({ protocol: "TLSv1.3", group: "X25519MLKEM768" }) }),
+      config: async () => (await loadConfig(paths.configFile)).config,
+      settings,
+      clock,
+    });
+    const origin = "http://localhost:6767";
+    const signIn = signInConfig(deps);
+    const handling: Handling = {
+      inbox, passkeys, clock, views, settings, port: 6767,
+      admin: createAdminService(deps, views, passkeys),
+      activity: activityLog(deps),
+      identity: identityStore(deps),
+      identityCodes: identityCodes(deps),
+      signInConfig: signIn,
+      openSessions: openSessions(deps, { signInConfig: signIn }),
+      signer: new Signer({ passkeys, clock, origin }),
+      page: { origin, onHost: () => true, peer: () => undefined, kind: "local-browser", passkey: async () => undefined, recovery: "" },
+    };
+    const check = async (query = "") => {
+      const url = `${API_PREFIX}/health${query}`;
+      // Node's own request and answer, on a socket that is never connected.
+      const req = Object.assign(new IncomingMessage(new Socket()), { method: "GET", url, headers: { "x-klyro": "1" } });
+      const res = new ServerResponse(req);
+      const end = vi.spyOn(res, "end").mockReturnValue(res);
+      await dispatch(req, res, new URL(url, origin), localhostHandlers(handling), "local", recordingOf(handling, handling.page));
+      return healthSchema.parse(JSON.parse(String(end.mock.calls[0]?.[0]))).checks.find((c) => c.name === "github");
+    };
+
+    expect(await check()).toMatchObject({ status: "fail", fixes: [{ kind: "page", setting: "providers.codeHost", command: LOGIN }] });
+    gh = GH["signed in"];
+    // The kept checks still say what they found before the sign-in.
+    expect(await check()).toMatchObject({ status: "fail" });
+    expect(await check("?refresh=1")).toMatchObject({ status: "ok", detail: expect.stringContaining("signed in as octo-owner") });
   });
 });

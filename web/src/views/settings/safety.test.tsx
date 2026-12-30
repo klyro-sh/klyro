@@ -306,7 +306,7 @@ describe("checking what is typed", () => {
 
   it("offers the scanners not yet in the list, each with what it finds", async () => {
     await open();
-    expect(optionsOf(addField(SCANNERS)).map((o) => o.label)).toEqual(["Choose…", "osv-scanner: Finds known vulnerabilities in dependencies.", "semgrep: Finds unsafe code patterns."]);
+    expect(optionsOf(addField(SCANNERS)).map((o) => o.label)).toEqual(["Choose…", "osv-scanner: Finds known vulnerabilities in dependencies.", "semgrep: Finds unsafe code patterns.", "cve-lite: Finds known vulnerabilities in JavaScript and Python dependencies, with a fix command where it changes the found package itself. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli."]);
     expect(rowOf(SCANNERS).querySelector("input")).toBeNull();
     add(SCANNERS, "semgrep");
     expect(barCommand()).toBe(`klyro config set ${SCANNERS} '["gitleaks","semgrep"]'`);
@@ -714,7 +714,7 @@ describe("links, search and drafts", () => {
   it.each([
     ["the add field of a list", HOSTS, {}, () => addField(HOSTS)],
     ["the guard's switch", GUARD, {}, () => field(GUARD)],
-    ["a Remove button when nothing can be added", SCANNERS, { [SCANNERS]: '["gitleaks","osv-scanner","semgrep"]' }, () => rowOf(SCANNERS).querySelector(".k-list-item button")],
+    ["a Remove button when nothing can be added", SCANNERS, { [SCANNERS]: '["gitleaks","osv-scanner","semgrep","cve-lite"]' }, () => rowOf(SCANNERS).querySelector(".k-list-item button")],
   ] as ReadonlyArray<[string, string, Record<string, string>, () => Element | null]>)("focuses %s and changes nothing", async (_, key, values, target) => {
     await open(`/settings?setting=${key}`, configView(values));
     expect(section()).toBe("Safety");

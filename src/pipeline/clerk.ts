@@ -38,6 +38,7 @@ import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
 import { misuseEvents } from "./secret-misuse.js";
+import { nextSignals, SignalStore } from "./signals.js";
 import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
@@ -417,6 +418,8 @@ export class Clerk {
     const heldAtStart = new Set(Object.keys(state.heldForMerge));
     /** What the stall watchdog needs of each track read this run, keyed by the lowercased track. */
     const facts = new Map<string, TrackFacts>();
+    /** The tickets, lowercased, this run skipped under the budget guard or failed to follow: their signals stay as they are. */
+    const skipped = new Set<string>();
     /** The CI runs each track's run found, written to ci-runs.json once at the end. */
     const ciRuns: CiRunFound[] = [];
     /** One ref in each repo of the tracks and their tickets, keyed by the repo. */
@@ -485,6 +488,7 @@ export class Clerk {
           run.keepOwnerMerge(ticket, error);
           readAll = false;
           unfollowed = formatTicketRef(ticket.ref);
+          skipped.add(key);
         }
         // Under the guard, a ticket whose linked PRs this run did not read (the read failed, or the owner holds it) keeps its PR on record,
         // so a later low run still reads it. A ticket read in full keeps only what that read found.
@@ -498,6 +502,7 @@ export class Clerk {
           run.keepOwnerMerge(ticket);
           readAll = false;
           unfollowed = formatTicketRef(ticket.ref);
+          skipped.add(key);
           continue;
         }
         await follow(ticket);
@@ -594,6 +599,17 @@ export class Clerk {
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
     const watched = kept.map((e) => ({ name: formatTicketRef(e.ref), paused: e.switches.paused }));
     await watchStalls(this.deps, state, report, left, watched, facts, told);
+    // Every event of this run has its key in `sent` by now. Without GitHub the run read nothing a signal could change by.
+    if (this.deps.dryRun !== true && viewer !== undefined) {
+      const store = new SignalStore({ stateDir: this.deps.stateDir });
+      const { signals } = await store.read();
+      try {
+        await store.write(nextSignals(signals, { now: this.deps.clock.now(), sent: state.sent, tickets: state.tickets, registered: entries, fresh, skipped }));
+      } catch (error) {
+        // The error code only: its message names a path on this machine.
+        note(`signals.json could not be written (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+      }
+    }
     if (this.deps.dryRun !== true && ciRuns.length > 0) {
       try {
         await new CiRunStore({ stateDir: this.deps.stateDir }).record(ciRuns, this.deps.clock.now());

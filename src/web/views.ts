@@ -23,7 +23,7 @@ import type { ShippedGitHub } from "../github/shipped-details.js";
 import type { SessionRole } from "../runtimes/choices.js";
 import { configRuntimeOf, missingHelperCapabilities, runtimeChoices, sessionRoleRuntime, sessionRuntimeIds } from "../runtimes/catalog.js";
 import { shown } from "../shown.js";
-import { withoutPaths } from "../text.js";
+import { cutAtWord, withoutPaths } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
@@ -40,6 +40,7 @@ import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } fr
 import { namedTracks } from "../tracks/names.js";
 import { keptTicketTitles, type TrackService, type TrackView } from "../tracks/service.js";
 import {
+  type ActivityJson,
   activityText,
   CLERK_TICK_MINUTES,
   type DecisionSetting,
@@ -283,7 +284,8 @@ export class WebViews {
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
       if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state) || onLoginItem(s)) continue;
-      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, ...names.stalled(s, s.activity.since), actions: sessionActions(s, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
+      const doing = shortActivityText(s.activity, now);
+      needsYou.push({ kind: "session", text: `${s.name} is ${doing}${doing.endsWith("…") ? "" : "."} ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, ...names.stalled(s, s.activity.since), actions: sessionActions(s, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
     }
     if (holdsRead.error !== undefined) {
       needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.`, ...names.clerkRecord(), related: [] });
@@ -974,7 +976,7 @@ export class WebViews {
         check: {
           name,
           status: "warn",
-          detail: `${manager.name} is ${activityText(manager.activity, this.deps.clock.now())}; it handles no events until this clears`,
+          detail: `${manager.name} is ${shortActivityText(manager.activity, this.deps.clock.now())}; it handles no events until this clears`,
           actions: sessionActions(manager, ["open-terminal", "peek", "send"]),
         },
         ...(manager.activity.since !== undefined ? { since: manager.activity.since } : {}),
@@ -1038,6 +1040,14 @@ function laidOut(before: string, ref: string, after: string, reason: readonly st
 
 /** Activity states of a manager or the triage that only the owner can clear. */
 const OWNER_NOW: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "quiet", "stalled"]);
+
+/** How much of a session's question or error an Inbox item shows; the session's terminal, which the item opens, has all of it. */
+const DETAIL_SHOWN = 200;
+
+/** `activityText` with its `detail` cut for an Inbox item. */
+function shortActivityText(activity: ActivityJson, now: number): string {
+  return activityText(activity.detail === undefined ? activity : { ...activity, detail: cutAtWord(activity.detail, DETAIL_SHOWN) }, now);
+}
 
 /** The track's manager session, live or ended. */
 function managerOf(entry: TrackEntry, rows: readonly SessionRow[]): SessionRow | undefined {

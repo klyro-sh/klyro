@@ -629,10 +629,10 @@ describe("the item that a release is due", () => {
   });
 });
 
-describe("the sign-in to a runtime", () => {
-  it.each([false, true])("is not served over Tailscale (remote.full %s)", async (full) => {
+describe("the pages that sign in to a runtime and to GitHub", () => {
+  it.each([false, true])("are not served over Tailscale (remote.full %s)", async (full) => {
     const r = await serve({ full });
-    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=codex&sessions=1"]) expect((await r.call(path)).status, path).toBe(404);
+    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=codex&sessions=1", "/code-host-sign-in"]) expect((await r.call(path)).status, path).toBe(404);
   });
 });
 

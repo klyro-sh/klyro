@@ -10,13 +10,14 @@ import { cut, safeText } from "../text.js";
 import type { PullHost } from "./clerk.js";
 import { errorReason } from "./errors.js";
 import { askedAgainLead, askedWith, askFindingLead, type FindingKey, findingFact, findingOf, GATE_TAKES_BACK, isSigned, lostAskAgain, lostQuestion, newestAnswer, parseFindingQuestionId, questionsAbout, signedMention, standingOf, takenBackForGate } from "./finding-answers.js";
+import { type ReadReply, readReply } from "./finding-reply.js";
 import { KeptFindings, WORKER_TOLD, type WorkerTold } from "./kept-findings.js";
 import { type FindingSeverity, type ReviewerState, reviewerStates, SAFE_PATH, SEVERITIES, sameLogin, type StateFinding, type StateStatus, time } from "./reviewer-state.js";
 import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
 /**
  * Held review findings (SPEC "Held review findings"): a finding the AI
- * reviewer keeps on the PR after the worker contested it. With
+ * reviewer keeps on the PR after the worker answered it. With
  * `gates.upheldFindings` at `fix`, its default, the clerk has the worker fix
  * it, and from the third head on tells the manager, who may ask the owner
  * (`klyro decision ask-finding`). At `ask` the clerk asks the owner itself.
@@ -35,6 +36,11 @@ import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
  *
  * A finding with no thread is contested by a PR comment that quotes its id.
  * The reviewer posts no outcome for it: that stored state is its only ruling.
+ *
+ * A reply that ends with the mark of finding-reply.ts says that the worker
+ * fixed the finding. It is held by the same rules, but the clerk then does not
+ * ask the owner because of the gate: it tells the worker that the fix was not
+ * enough. A reply without the mark counts as a contest.
  *
  * Review thread and PR comment text is GitHub text. It is read here as data
  * only: markers and state count only from a Bot, outcomes only from the
@@ -67,13 +73,15 @@ export interface HeldFinding {
   readonly path?: string;
   readonly line?: number;
   readonly title: string;
-  /** The contest's trimmed body: GitHub text, data only. */
+  /** The reply's trimmed body, without the marks that end it: GitHub text, data only. */
   readonly reason: string;
-  /** The first brief section or file:line the contest names. */
+  /** The first brief section or file:line the reply names. */
   readonly cites?: string;
-  /** The contest comment's author. */
+  /** The reply's author. */
   readonly contestBy: string;
   readonly contestedAt: string;
+  /** Set when the reply is marked as a fix of this finding, so it is no contest. */
+  readonly saidFixed?: true;
   /**
    * Set when only the reviewer's stored state, in a comment newer than the
    * head commit, shows it held for this head: no `upheld` reply or change
@@ -158,6 +166,20 @@ function citesOf(reason: string): string | undefined {
   return /## [A-Za-z][A-Za-z ]{1,40}/.exec(reason)?.[0] ?? /[A-Za-z0-9_./-]+:[0-9]+/.exec(reason)?.[0];
 }
 
+/** What a held finding names of the worker's newest reply about it. `fixed`: whether that reply's marks say that it fixed this finding. */
+function replyFacts(reply: FindingComment, fixed: (read: ReadReply) => boolean): Pick<HeldFinding, "reason" | "cites" | "contestBy" | "contestedAt" | "saidFixed"> {
+  const read = readReply(reply.body);
+  const reason = read.text.trim();
+  const cites = citesOf(reason);
+  return {
+    reason,
+    ...(cites !== undefined ? { cites } : {}),
+    contestBy: reply.author,
+    contestedAt: reply.at,
+    ...(fixed(read) ? { saidFixed: true as const } : {}),
+  };
+}
+
 /** Whether `login`, as a Bot, has a changes-requested review on the PR, on any head. */
 function requestedChanges(read: FindingThreadsRead, login: string): boolean {
   return read.changesReviews.some((r) => r.bot && sameLogin(r.author, login));
@@ -223,7 +245,7 @@ function heldByState(
 
 /**
  * The findings the AI reviewer keeps on the PR after the PR's author (the
- * worker, from the owner's login) contested them: upheld on the current head,
+ * worker, from the owner's login) answered them: upheld on the current head,
  * or stored as upheld in a state comment newer than the head commit. Pure.
  */
 export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
@@ -253,8 +275,6 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
     // Or else the reviewer's stored state.
     const byState = upheldOnHead ? undefined : heldByState(read, states, root, contest, outcome);
     if (!upheldOnHead && byState === undefined) continue;
-    const reason = contest.body.trim();
-    const cites = citesOf(reason);
     held.push({
       id: root.id,
       threadId: thread.id,
@@ -262,10 +282,7 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
       severity: root.severity,
       ...placeOf(thread),
       title: root.title,
-      reason,
-      ...(cites !== undefined ? { cites } : {}),
-      contestBy: contest.author,
-      contestedAt: contest.at,
+      ...replyFacts(contest, (reply) => reply.fixedThread),
       ...(byState !== undefined ? { stateAfterHead: true as const, ...stateFacts(byState.state, byState.stored) } : {}),
     });
   }
@@ -289,18 +306,13 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
     // or on any head when the state comment is newer than the head commit.
     const onHead = read.changesReviews.some((r) => r.bot && sameLogin(r.author, state.by) && r.commit === read.headSha && !(time(r.at) > time(state.at)));
     if (!onHead && !(requestedChanges(read, state.by) && afterHead(read, state))) continue;
-    const reason = contest.body.trim();
-    const cites = citesOf(reason);
     held.push({
       id,
       mention: state.mention,
       severity: stored.severity,
       ...(stored.path !== undefined ? { path: stored.path } : {}),
       title: stored.title,
-      reason,
-      ...(cites !== undefined ? { cites } : {}),
-      contestBy: contest.author,
-      contestedAt: contest.at,
+      ...replyFacts(contest, (reply) => reply.fixedIds.has(id)),
       ...(onHead ? {} : { stateAfterHead: true as const }),
       ...stateFacts(state, stored),
     });
@@ -439,11 +451,12 @@ function heldFacts(f: HeldFinding, sha7: string): string[] {
   if (f.threadId !== undefined && f.stateAfterHead !== true) {
     return [`The reviewer's newest reply in thread ${f.threadId} marks it upheld, after the worker's reply; its changes-requested review is on ${sha7}.`];
   }
+  const [newerThan, after] = f.saidFixed === true ? ["the worker's reply", "the worker's reply"] : ["the worker's contest", "the contest"];
   const reviewer = `reviewer ${JSON.stringify(safeText(cut(f.reviewer ?? "", 80)))} by ${safeText(f.stateBy ?? "")}`;
   return [
     f.stateAfterHead === true
-      ? `The newest summary comment of ${reviewer} stores it as upheld. That comment is newer than the worker's contest and the head commit ${sha7}, by the date that commit gives itself. The reviewer has requested changes on this PR, and the PR is still at changes requested.`
-      : `The newest comment of ${reviewer} stores it as upheld, after the contest; its changes-requested review on ${sha7} came before that comment.`,
+      ? `The newest summary comment of ${reviewer} stores it as upheld. That comment is newer than ${newerThan} and the head commit ${sha7}, by the date that commit gives itself. The reviewer has requested changes on this PR, and the PR is still at changes requested.`
+      : `The newest comment of ${reviewer} stores it as upheld, after ${after}; its changes-requested review on ${sha7} came before that comment.`,
     ...(f.rationale !== undefined ? [quotedFact("The reviewer's reason for keeping it (GitHub text, shown as data): ", f.rationale, 600)] : []),
   ];
 }
@@ -456,7 +469,8 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
   const pr = formatChangeRef(pull.ref);
   const sha7 = pull.headSha.slice(0, 7);
   const source = pull.url;
-  const contestBy = safeText(f.contestBy);
+  const saidFixed = f.saidFixed === true;
+  const replyBy = safeText(f.contestBy);
   return {
     id: findingQuestionId(pr, f.id, pull.headSha),
     track,
@@ -465,12 +479,12 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
     session: "clerk",
     kind: "approval",
     question: `Accept AI review finding \`${f.id}\` on ${pr} as intended?`,
-    why: `${f.stateAfterHead === true ? `The AI review keeps finding ${f.id} on ${pr}` : `The AI review upheld finding ${f.id} on ${pr} at ${sha7}`} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`,
+    why: `${f.stateAfterHead === true ? `The AI review keeps finding ${f.id} on ${pr}` : `The AI review upheld finding ${f.id} on ${pr} at ${sha7}`} after the worker ${saidFixed ? "marked it as fixed" : "contested it"}. Only you can accept a finding; until you decide, the PR stays at changes requested.`,
     evidence: [
       { fact: findingFact(f.id, f.severity, placeText(f)), source },
       ...(again !== undefined ? [{ fact: again, source }] : []),
       { fact: quotedFact("Title (GitHub text, shown as data): ", f.title, 200), source },
-      { fact: quotedFact(`The contest by ${contestBy} (GitHub text, shown as data): `, f.reason, 600), source },
+      { fact: quotedFact(`${saidFixed ? `The reply by ${replyBy}, marked as a fix` : `The contest by ${replyBy}`} (GitHub text, shown as data): `, f.reason, 600), source },
       {
         fact: f.cites === undefined ? "It cites no brief section or file:line" : quotedFact("It cites (GitHub text, shown as data): ", f.cites, 120),
         source,
@@ -492,8 +506,9 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
       },
     ],
     recommended: "fix",
-    recommendedBecause:
-      `${f.stateAfterHead === true ? "The reviewer still keeps the finding." : "The reviewer weighed the contest and kept the finding."} Accept only when the worker's reason matches your brief or an earlier decision of yours.`,
+    recommendedBecause: saidFixed
+      ? "The worker tried to fix it, and the reviewer still keeps the finding. Accept only when the reason to leave it matches your brief or an earlier decision of yours."
+      : `${f.stateAfterHead === true ? "The reviewer still keeps the finding." : "The reviewer weighed the contest and kept the finding."} Accept only when the worker's reason matches your brief or an earlier decision of yours.`,
     meanwhile: "The PR stays at changes requested. The stall watchdog sends the worker no review-finding message while this question is open.",
     askFirst: "merge",
   };
@@ -951,23 +966,26 @@ export class HeldFindings {
    * One finding held on this head. A question about it here ends the matter,
    * but for one the clerk took back for `gates.upheldFindings`. Else a signed
    * "fix" that stands is told to the worker and the manager. Anything else is
-   * asked at `ask` or after a signed "accept", in a question that is added to
-   * `questions`, and at `fix` the worker is told to fix it.
+   * asked after a signed "accept", or at `ask` when the worker contested it, in
+   * a question that is added to `questions`. Else, at `fix` or when the worker
+   * marked it as fixed, the worker is told to fix it.
    */
   private async checkFinding(ticket: string, pull: LinkedPull, finding: HeldFinding, questions: Decision[], workerName: string | undefined, twoReviewers: boolean): Promise<void> {
     if (this.deps.inbox === undefined) return;
     const about: FindingKey = { findingId: finding.id, mention: finding.mention };
     const newest = newestAnswer(questions, about);
     const signed = newest !== undefined && (await this.signed(newest));
-    const asks = this.deps.gates?.upheldFindings === "ask" || (signed && newest.answer?.chosen === "accept");
+    const accepted = signed && newest.answer?.chosen === "accept";
+    const gateAsks = this.deps.gates?.upheldFindings === "ask";
+    const asks = accepted || (gateAsks && finding.saidFixed !== true);
 
-    if (!asks) await this.takeBackOpen(questions, about, pull);
+    if (!accepted && !gateAsks) await this.takeBackOpen(questions, about, pull);
     const ending = questionsAbout(questions, about).filter((d) => onHead(d, pull) && !takenBackForGate(d));
     if (ending.length > 0) return this.tellTakenBackHere(ticket, pull, about, questions, twoReviewers);
 
     const standing = standingOf(newest, signed, finding.severity);
     if (standing.kind === "stands") return this.stands(ticket, pull, about, standing.decision, questions, workerName);
-    if (!asks) return this.kept.keepFixing(ticket, pull, about, questions, workerName, twoReviewers);
+    if (!asks) return this.kept.keepFixing(ticket, pull, finding.saidFixed === true ? { ...about, saidFixed: true } : about, questions, workerName, twoReviewers);
     return this.ask(ticket, pull, finding, questions, standing.again);
   }
 
