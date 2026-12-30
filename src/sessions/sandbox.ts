@@ -369,6 +369,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...PROTECTED_WRITES.map(edit),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => edit(`${d}/overlaps.json`)),
+    // The reasons of holds change only through `klyro ticket status`, which a worker may not run, and a clerk run.
+    ...states.map((d) => edit(`${d}/holds.json`)),
     // The triage's pull requests are recorded only through `klyro triage follow`, which checks each one.
     ...states.map((d) => edit(`${d}/triage-changes.json`)),
     // What the clerk keeps about them, for the Board and for its own items, changes only through a clerk run.
