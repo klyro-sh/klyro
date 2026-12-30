@@ -2191,7 +2191,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
             }
           }
         ],

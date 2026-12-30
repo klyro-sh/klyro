@@ -10,7 +10,8 @@ import { FindingStore, findingsFile } from "../src/findings.js";
 import { EventBus } from "../src/events/bus.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { API_PREFIX, API_ROUTES, apiPath, assertHandlers, buildOpenApi, matchRoute, openApiText } from "../src/web/api.js";
+import { API_PREFIX, API_ROUTES, apiPath, appScopeOf, assertHandlers, buildOpenApi, matchRoute, openApiText } from "../src/web/api.js";
+import { newPushId } from "../src/push/queue.js";
 import { FEED_HEARTBEAT_MS, FEED_POLL_MS, LiveFeed, type LiveFeedDeps, MAX_LISTENERS } from "../src/web/feed.js";
 import { answerBody, type FeedEvent, feedEventSchema } from "../src/web/schemas.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -74,6 +75,16 @@ describe("the versioned API", () => {
     for (const route of API_ROUTES.filter((r) => r.appScope === "read")) expect([route.method, route.remote], route.id).toEqual(["postPushPhone", "postPushPhoneRemove"].includes(route.id) ? ["POST", "remote-only"] : ["GET", "read"]);
     expect(API_ROUTES.filter((r) => r.appScope === "answer").map((r) => r.id).sort()).toEqual(["postDecisionAnswer", "postDecisionBatchAnswer", "postDecisionBatchChallenge", "postDecisionChallenge", "postDecisionWithdraw"]);
     expect(API_ROUTES.find((r) => r.id === "getMeta")).toMatchObject({ path: "/meta", remote: "read" });
+  });
+
+  it("takes every id a push can get, and for the app's token too", () => {
+    for (const id of ["-Fake_Push-Id_00000001", "_FAKE-PUSH_id-00000002", ...Array.from({ length: 50 }, newPushId)]) {
+      expect(matchRoute("GET", `/push/items/${id}`), id).toMatchObject({ route: { id: "getPushItems" }, params: { id } });
+      expect(appScopeOf("GET", `/api/v1/push/items/${id}`), id).toBe("read");
+    }
+    for (const id of ["", "a.b", "a%2Fb", "a".repeat(65)]) expect(matchRoute("GET", `/push/items/${id}`), id).toEqual({ status: 404 });
+    // Other routes keep the narrower rule.
+    expect(matchRoute("GET", "/drafts/ABC")).toEqual({ status: 404 });
   });
 
   it("describes both forms of an answer's assertion, and takes any object as before", () => {

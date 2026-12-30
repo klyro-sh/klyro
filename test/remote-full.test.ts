@@ -88,7 +88,7 @@ afterEach(async () => {
  * handlers of the local-only routes, as with `remote.full` on.
  */
 /** The id of the push `pushQueue` holds. */
-const PUSH_ID = "fake-push-id-000000001";
+const PUSH_ID = "-Fake_Push-Id_00000001";
 const OLD_PUSH_ID = "fake-push-id-000000002";
 
 /** A queue with a push of a minute ago, and one of more than 7 days ago. */
