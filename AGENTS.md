@@ -209,6 +209,7 @@ flowchart LR
   - `allowlist.ts`: whether a list allows a host and port.
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder, and doctor's read of one.
   - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, and what doctor finds wrong with its certificate; the only importer of `@peculiar/x509` and the packages it needs.
+  - `bounded-read.ts`: what the reads of a session's egress file and of its certificate share: what a failed open means, and a read up to a limit.
   - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body, and the one rule for which placeholders a text holds, which `src/secret-store/outgoing.ts` uses too.
   - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, the recorder that `serve.ts` hands each misuse to, and how the owner settles an entry, on the page or with `klyro secret misuse settle`; the Inbox item is in `src/web/needs.ts`.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.

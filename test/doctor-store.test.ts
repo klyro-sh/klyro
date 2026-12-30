@@ -456,6 +456,6 @@ it("klyro doctor runs both on what is on the machine", async () => {
 
 it("the lines of a session's shell load no certificate library: authority-files.ts does not import authority.ts", async () => {
   const text = stripComments(await readFile(join(import.meta.dirname, "../src/egress/authority-files.ts"), "utf8"));
-  expect(text).toContain('from "./session-file.js"');
+  expect(text).toContain('from "./bounded-read.js"');
   expect(text).not.toMatch(/["'][^"']*\/authority\.js["']/);
 });

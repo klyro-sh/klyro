@@ -2,7 +2,6 @@ import { randomBytes, randomInt } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import { lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
 import { createServer } from "node:net";
-import { constants as osConstants } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
@@ -14,6 +13,7 @@ import { SECRET_NAME } from "../secret-store/store.js";
 import { SAFE_NAME, sessionDir } from "../sessions/activity.js";
 import { SESSION_PORTS } from "./addresses.js";
 import { parseAllowlist } from "./allowlist.js";
+import { openProblem, readText } from "./bounded-read.js";
 
 /**
  * The file that tells Klyro's egress proxy about one session: its port, its
@@ -27,7 +27,7 @@ import { parseAllowlist } from "./allowlist.js";
 
 const PORT_COUNT = SESSION_PORTS.last - SESSION_PORTS.first + 1;
 const TOKEN_BYTES = 32;
-export const MAX_FILE_BYTES = 64 * 1024;
+const MAX_FILE_BYTES = 64 * 1024;
 const MAX_HOSTS = 1_000;
 const MAX_NAMES = 50;
 const LOCK_WAIT_MS = 10_000;
@@ -127,17 +127,6 @@ export function egressFile(stateDir: string, session: string): string {
   return join(sessionDir(stateDir, session), "egress.json");
 }
 
-/** What a failed open says about the file; undefined for an error of the machine, such as EMFILE. */
-export function openProblem(error: unknown): EgressFileProblem | undefined {
-  const { code, errno } = error as NodeJS.ErrnoException;
-  if (code === "EACCES" || code === "EPERM") return "no-access";
-  if (code === "ELOOP") return "link";
-  if (code === "ENOTDIR") return "not-in-a-folder";
-  // macOS answers EOPNOTSUPP for a socket, which Node has no code for.
-  if (code === "ENXIO" || errno === -osConstants.errno.EOPNOTSUPP) return "socket-or-device";
-  return undefined;
-}
-
 function statProblem(info: BigIntStats, uid: number): EgressFileProblem | undefined {
   if (info.isFIFO()) return "fifo";
   if (info.isDirectory()) return "folder";
@@ -146,18 +135,6 @@ function statProblem(info: BigIntStats, uid: number): EgressFileProblem | undefi
   if (info.uid !== BigInt(uid)) return "owner";
   if ((info.mode & 0o077n) !== 0n) return "mode";
   return info.size > BigInt(MAX_FILE_BYTES) ? "too-large" : undefined;
-}
-
-/** The handle's text, or undefined when the file grew past the limit since its stat. */
-export async function readText(handle: Pick<EgressFileHandle, "read">): Promise<string | undefined> {
-  const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
-  let length = 0;
-  while (length < buffer.length) {
-    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-    if (bytesRead === 0) break;
-    length += bytesRead;
-  }
-  return length > MAX_FILE_BYTES ? undefined : buffer.toString("utf8", 0, length);
 }
 
 type Parsed = ({ readonly kind: "ok" } & EgressFileContent) | { readonly kind: "bad"; readonly reason: EgressFileProblem; readonly port?: number };
@@ -208,7 +185,7 @@ export async function readEgressFile(stateDir: string, session: string, files: E
     const stat = await handle.stat({ bigint: true });
     const reason = statProblem(stat, files.uid());
     if (reason !== undefined) return { kind: "bad", reason, stat };
-    const text = await readText(handle);
+    const text = await readText(handle, MAX_FILE_BYTES);
     return text === undefined ? { kind: "bad", reason: "too-large", stat } : { ...parseContent(text), stat };
   } finally {
     await handle.close();
