@@ -8,7 +8,7 @@ import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
 import type { LocalModelSettings } from "./runtimes/codex/local-model.js";
-import { probeRuntimes } from "./runtimes/probes.js";
+import { probedRuntimeDeps, type ProbeDeps, probeRuntimes } from "./runtimes/probes.js";
 import { missingTextWithHint, probeText, roleRefusals, unusedText } from "./runtimes/status.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
@@ -106,13 +106,18 @@ export interface DoctorDeps {
   readonly linearFetch?: typeof fetch;
   /** Lets tests reach a fake local model server. */
   readonly localFetch?: typeof fetch;
-  /** The store whose names the push check reads; tests pass a fake one. Defaults to the one on this machine. */
+  /** What a test replaces of the `opencode` runtime. */
+  readonly openCode?: NonNullable<ProbeDeps["openCode"]>;
+  /** The store whose names the push check and an `opencode` runtime's probe read; tests pass a fake one. Defaults to the one on this machine. */
   readonly secretStore?: SecretStore;
   /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
   readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
   /** Node's OpenSSL version; defaults to process.versions.openssl. */
   readonly openssl?: string;
 }
+
+/** What a runtime's probe gets: doctor's own, with the secret store. */
+const probeDeps = (deps: DoctorDeps) => ({ ...deps, secrets: secretStore(deps) });
 
 const MIN_NODE: readonly [number, number] = [26, 0];
 
@@ -889,7 +894,7 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
     throw error;
   }
   const options = config.sessions.sandbox;
-  const workerRuntime = () => resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env, request: deps.localFetch });
+  const workerRuntime = () => resolveRuntime(config, roleRuntime(config, "worker"), probedRuntimeDeps(probeDeps(deps)));
   if (!options.enabled) {
     const fixes = [settingLink("sessions.sandbox.enabled", configCommand("sessions.sandbox.enabled", "true"))];
     let needing: KnownRuntime | undefined;
@@ -1146,10 +1151,10 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
   const used = runtimesInUse(config);
   const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (asksServerHere(entry) && !used.includes(id) ? [id] : []));
   const ids = [...used, ...unused];
-  const probes = probeRuntimes(deps, config, ids);
+  const probes = probeRuntimes(probeDeps(deps), config, ids);
   return ids.map((id) =>
     guard(`runtime ${id}`, async () => {
-      const runtime = resolveRuntime(config, id);
+      const runtime = resolveRuntime(config, id, probedRuntimeDeps(probeDeps(deps)));
       const probe = (await probes).get(id);
       if (probe === undefined) throw new Error("the probe did not run");
       if (probe.status === "rejected") throw probe.reason;

@@ -3,8 +3,10 @@ import { chmod, link, mkdir, readdir, readFile, stat, symlink, writeFile } from 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { bundleFile } from "../src/egress/authority-files.js";
+import { resolvePaths } from "../src/paths.js";
 import { SHELL_PREAMBLE } from "../src/runtimes/claude-code/shell.js";
-import { content, put, tokenOf } from "./egress-serve-fakes.js";
+import { content, part, put, tokenOf } from "./egress-serve-fakes.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** The lines the session-start hook adds for a session with an egress file. */
@@ -12,11 +14,13 @@ import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 const SESSION = "klyro-worker-a";
 const TOKEN = tokenOf(SESSION);
 const EGRESS_PORT = 26_123;
+/** The egress file of a session with an environment. */
+const WITH_PART = content(SESSION, EGRESS_PORT, { secrets: part() });
 const FAILED = "the hook set a failed exit code";
 
 /** Runs the hook on `file`, `times` times, for a session whose egress file holds `egress`; gives what it printed. */
-async function hook(file: string, { egress = content(SESSION, EGRESS_PORT), mode = 0o600, session = SESSION, times = 1 }: { egress?: string | null; mode?: number; session?: string; times?: number } = {}): Promise<string> {
-  const paths = await tempPaths();
+async function hook(file: string, { egress = content(SESSION, EGRESS_PORT), mode = 0o600, session = SESSION, stateDir, times = 1 }: { egress?: string | null; mode?: number; session?: string; stateDir?: string; times?: number } = {}): Promise<string> {
+  const paths = stateDir === undefined ? await tempPaths() : resolvePaths({ KLYRO_CONFIG_DIR: join(await tempDir(), "config"), KLYRO_STATE_DIR: stateDir });
   if (egress !== null) await put(paths.stateDir, SESSION, egress, mode);
   let printed = "";
   const note = (text: string) => void (printed += text);
@@ -40,6 +44,12 @@ async function hook(file: string, { egress = content(SESSION, EGRESS_PORT), mode
 
 const newFile = async (): Promise<string> => join(await tempDir(), "env.sh");
 const read = (file: string) => readFile(file, "utf8");
+/** The lines the hook adds to a new file. */
+const linesOf = async (options: Parameters<typeof hook>[1]): Promise<string> => {
+  const file = await newFile();
+  await hook(file, options);
+  return (await read(file)).slice(SHELL_PREAMBLE.length);
+};
 const modeOf = async (file: string) => (await stat(file)).mode & 0o777;
 
 describe("the file of the lines", () => {
@@ -75,6 +85,40 @@ describe("the file of the lines", () => {
     expect(text.startsWith("export A=1\nexport B=2\n: klyro-egress-begin of another kind\n")).toBe(true);
     expect(text).toContain(SHELL_PREAMBLE);
     expect(text).toContain(TOKEN);
+  });
+
+  it("holds these lines exactly for a session without an environment", async () => {
+    expect(await linesOf({})).toBe(`: klyro-egress-begin
+if [ "\${SANDBOX_RUNTIME-}" = 1 ]; then
+  case "\${HTTP_PROXY-}" in
+    http://localhost: | http://localhost:*[!0123456789]*) ;;
+    http://localhost:*)
+      export HTTP_PROXY="http://klyro:${TOKEN}@localhost:\${HTTP_PROXY#http://localhost:}"
+      export http_proxy="$HTTP_PROXY" HTTPS_PROXY="$HTTP_PROXY" https_proxy="$HTTP_PROXY" ALL_PROXY="$HTTP_PROXY" all_proxy="$HTTP_PROXY" GRPC_PROXY="$HTTP_PROXY" grpc_proxy="$HTTP_PROXY" DOCKER_HTTP_PROXY="$HTTP_PROXY" DOCKER_HTTPS_PROXY="$HTTP_PROXY"
+      export CLOUDSDK_PROXY_USERNAME=klyro CLOUDSDK_PROXY_PASSWORD=${TOKEN} GIT_HTTP_PROXY_AUTHMETHOD=basic
+      ;;
+  esac
+fi
+: klyro-egress-end
+`);
+  });
+
+  it("holds one block, that of the newest start, when the session gets or loses its environment", async () => {
+    const stateDir = join(await tempDir(), "state");
+    const plain = await linesOf({ stateDir });
+    const trusting = await linesOf({ stateDir, egress: WITH_PART });
+    expect(plain).not.toContain("DENO_CERT");
+    expect(trusting).toContain("DENO_CERT");
+    const file = await newFile();
+    for (const [egress, lines] of [[WITH_PART, trusting], [content(SESSION, EGRESS_PORT), plain], [WITH_PART, trusting]] as const) {
+      await hook(file, { stateDir, egress });
+      expect(await read(file)).toBe(`${SHELL_PREAMBLE}${lines}`);
+    }
+  });
+
+  it.each(["\n", "\r"])("holds no certificate variable when the state folder's name has the line break %j", async (lineBreak) => {
+    const stateDir = join(await tempDir(), `a${lineBreak}: klyro-egress-end${lineBreak}b`);
+    expect(await linesOf({ stateDir, egress: WITH_PART })).toBe(await linesOf({}));
   });
 
   it("is only the owner's to read, whether it was missing or open to others", async () => {
@@ -127,14 +171,22 @@ describe("the file of the lines", () => {
 
 const PROXIES = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "GRPC_PROXY"];
 const ADDRESSED = [...PROXIES, ...PROXIES.map((name) => name.toLowerCase()), "DOCKER_HTTP_PROXY", "DOCKER_HTTPS_PROXY"];
+const CERTIFICATES = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "AWS_CA_BUNDLE", "CARGO_HTTP_CAINFO", "DENO_CERT"];
+/** What the lines add for the address http://localhost:3128. */
+const ADDED: readonly (readonly [string, string])[] = [
+  ...ADDRESSED.map((name) => [name, `http://klyro:${TOKEN}@localhost:3128`] as const),
+  ["CLOUDSDK_PROXY_USERNAME", "klyro"],
+  ["CLOUDSDK_PROXY_PASSWORD", TOKEN],
+  ["GIT_HTTP_PROXY_AUTHMETHOD", "basic"],
+];
 
 for (const [shell, noFiles] of [["bash", "--norc"], ["zsh", "-f"]] as const) {
   const missing = spawnSync(shell, ["-c", ":"]).error !== undefined;
   describe.skipIf(missing)(`the lines in ${shell}${missing ? ` (skipped: no ${shell} on this machine)` : ""}`, () => {
     /** Every variable a program sees after `text` ran with `env`, and those only the shell has. */
-    const after = (text: string, env: Record<string, string>) => {
+    const after = (text: string, env: Record<string, string>, cwd?: string) => {
       const all = { PATH: process.env.PATH ?? "", ...env };
-      const ran = spawnSync(shell, [noFiles, "-c", `set -u\n${text}echo "--- $?"\nenv -0\necho ---\nset`], { env: all, encoding: "utf8" });
+      const ran = spawnSync(shell, [noFiles, "-c", `set -u\n${text}echo "--- $?"\nenv -0\necho ---\nset`], { env: all, encoding: "utf8", ...(cwd === undefined ? {} : { cwd }) });
       expect(ran.stderr).toBe("");
       expect(ran.status).toBe(0);
       const [, status, exported = "", own = ""] = /^--- (\d+)\n([\s\S]*?)---\n([\s\S]*)$/.exec(ran.stdout) ?? expect.fail(ran.stdout);
@@ -148,20 +200,26 @@ for (const [shell, noFiles] of [["bash", "--norc"], ["zsh", "-f"]] as const) {
       await hook(file);
       const env = { SANDBOX_RUNTIME: "1", HTTP_PROXY: "http://localhost:3128", NO_PROXY: "localhost" };
       const [before, now] = [after("", env), after(await read(file), env)];
-      const added = new Map([
-        ...ADDRESSED.map((name) => [name, `http://klyro:${TOKEN}@localhost:3128`] as const),
-        ["CLOUDSDK_PROXY_USERNAME", "klyro"],
-        ["CLOUDSDK_PROXY_PASSWORD", TOKEN],
-        ["GIT_HTTP_PROXY_AUTHMETHOD", "basic"],
-      ]);
+      const added = new Map(ADDED);
       expect(now.env).toEqual(new Map([...before.env, ...added]));
       expect([...now.names].filter((name) => !before.names.has(name) && !added.has(name))).toEqual([]);
     });
 
-    it("change nothing outside the sandbox, or for another address", async () => {
-      const file = await newFile();
-      await hook(file);
-      const text = await read(file);
+    it.each(["state", "a b\"c'd$(touch x)`touch x`\\e"])("also name the session's certificate file for one with an environment, in a state folder called %s", async (name) => {
+      const stateDir = join(await tempDir(), name);
+      const cwd = await tempDir();
+      const env = { SANDBOX_RUNTIME: "1", HTTP_PROXY: "http://localhost:3128", SSL_CERT_FILE: "/the/owners/own.pem" };
+      const [before, now] = [after("", env, cwd), after(await linesOf({ stateDir, egress: WITH_PART }), env, cwd)];
+      const bundle = `${stateDir}/egress-ca/${SESSION}/bundle.pem`;
+      expect(bundleFile(stateDir, SESSION)).toBe(bundle);
+      const added = new Map([...ADDED, ...CERTIFICATES.map((variable) => [variable, bundle] as const)]);
+      expect(now.env).toEqual(new Map([...before.env, ...added]));
+      expect([...now.names].filter((variable) => !before.names.has(variable) && !added.has(variable))).toEqual([]);
+      expect(await readdir(cwd)).toEqual([]);
+    });
+
+    it.each([["without", content(SESSION, EGRESS_PORT)], ["with", WITH_PART]])("change nothing outside the sandbox, or for another address, for a session %s an environment", async (_, egress) => {
+      const text = await linesOf({ egress });
       const unchanged: Record<string, string>[] = [
         {},
         { HTTP_PROXY: "http://localhost:3128" },

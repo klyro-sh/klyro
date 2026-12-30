@@ -10,6 +10,7 @@ import { resolveRuntime } from "../src/runtimes/index.js";
 import { CREDENTIAL_PATHS } from "../src/sessions/protected-paths.js";
 import { buildSecurityPolicy, ownMcpAddresses } from "../src/sessions/sandbox.js";
 import { type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 /**
  * Claude Code's settings for every role and option, byte for byte. The
@@ -290,7 +291,7 @@ describe("Claude Code's rendered settings", () => {
 });
 
 describe("credential paths", () => {
-  it("end with each runtime kind's own credential files, Claude Code's first, and then OpenCode's folders", () => {
+  it("end with each runtime kind's own credential files, Claude Code's first and OpenCode's folders last", () => {
     expect(CREDENTIAL_PATHS.slice(-8)).toEqual([
       "~/.claude/.credentials.json",
       "~/.codex/auth.json",
@@ -318,7 +319,7 @@ describe("credential paths", () => {
   });
 
   it("hold every runtime kind's own credential files", () => {
-    const config = parseConfig({ runtimes: { codex: { kind: "codex" }, "local-pi": { kind: "local-pi", local: { server: "rec", model: "flint" } } } });
+    const config = parseConfig({ runtimes: MINIMAL_ENTRIES });
     for (const kind of RUNTIME_KINDS) {
       const runtime = resolveRuntime(config, kind);
       expect(runtime.kind).toBe(kind);

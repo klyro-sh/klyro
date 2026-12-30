@@ -24,6 +24,11 @@ export type ReadAuthorities = (kind: "default" | "system") => readonly string[];
 /** The folder of all sessions' certificate files. */
 export const authorityRoot = (stateDir: string): string => join(stateDir, "egress-ca");
 
+const sessionFolder = (stateDir: string, session: string): string => join(authorityRoot(stateDir), session);
+
+/** The file with the usual authorities and the session's, which a session's tools are told to trust (src/runtimes/claude-code/shell.ts). */
+export const bundleFile = (stateDir: string, session: string): string => join(sessionFolder(stateDir, session), BUNDLE_FILE);
+
 const CERTIFICATE = /-----BEGIN CERTIFICATE-----([^-]*)-----END CERTIFICATE-----/g;
 
 /** The certificates in these texts, each once by its DER bytes, and nothing else of the texts. */
@@ -83,31 +88,32 @@ async function mustStand(folders: readonly Folder[]): Promise<void> {
 }
 
 export class AuthorityFiles {
-  private readonly root: string;
   /** Read once per process, when the first session needs them. */
   private usual: readonly string[] | undefined;
 
   constructor(
-    stateDir: string,
+    private readonly stateDir: string,
     /** Told once when the system's authorities cannot be read, with the error's code. */
     private readonly systemFailed: (code: string) => void,
     private readonly read: ReadAuthorities = getCACertificates,
-  ) {
-    this.root = authorityRoot(stateDir);
+  ) {}
+
+  private get root(): string {
+    return authorityRoot(this.stateDir);
   }
 
   /** Writes a session's two files, in the place of those of an earlier authority. */
   async write(session: string, certificate: string): Promise<void> {
     const bundle = eachOnce([...this.usualOnes(), certificate]);
-    const dir = join(this.root, session);
+    const dir = sessionFolder(this.stateDir, session);
     const folders = [await makeFolder(this.root), await makeFolder(dir)];
     const files = [
-      [CA_FILE, `${certificate.trimEnd()}\n`],
-      [BUNDLE_FILE, `${bundle.join("\n")}\n`],
+      [join(dir, CA_FILE), `${certificate.trimEnd()}\n`],
+      [bundleFile(this.stateDir, session), `${bundle.join("\n")}\n`],
     ] as const;
-    for (const [name, text] of files) {
+    for (const [file, text] of files) {
       await mustStand(folders);
-      await writeFileAtomic(join(dir, name), text);
+      await writeFileAtomic(file, text);
     }
     await mustStand(folders);
   }

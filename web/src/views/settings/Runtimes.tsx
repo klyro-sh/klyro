@@ -35,7 +35,7 @@ function runtimesOf(fields: readonly ConfigField[]): readonly Runtime[] {
 
 /** What a check of the runtimes depends on, as one text: each id with its kind and its program or server. */
 const configuredText = (runtimes: readonly Runtime[], fields: readonly ConfigField[]): string =>
-  JSON.stringify(runtimes.map(({ id, kind }) => [id, kind, ...["command", "local", "localModel"].map((setting) => fields.find((f) => f.key === `runtimes.${id}.${setting}`)?.value ?? null)]));
+  JSON.stringify(runtimes.map(({ id, kind }) => [id, kind, ...["command", "local", "localModel", "provider"].map((setting) => fields.find((f) => f.key === `runtimes.${id}.${setting}`)?.value ?? null)]));
 
 /** The Runtimes group of Safety: every configured runtime with its status and its own settings, then the form that adds one. The Tailscale page only shows them. */
 export function Runtimes({ fields, save, shown }: { fields: readonly ConfigField[]; save: Save; shown: boolean }) {
@@ -95,8 +95,8 @@ function RuntimeCard({ runtime: { id, kind }, checks, fields, save, onMac, onRem
   );
 }
 
-/** A codex runtime's model server on this machine: its value as text, with the command that changes it. */
-function LocalModelRow({ field: { key, value, set }, saved }: RowProps) {
+/** A setting the page only shows, a codex runtime's model server or an opencode one's provider: its value as text, with the command that changes it. */
+function TerminalOnlyRow({ field: { key, value, set }, saved }: RowProps) {
   return (
     <ShownSettingRow
       setting={key}
@@ -112,7 +112,7 @@ function LocalModelRow({ field: { key, value, set }, saved }: RowProps) {
 }
 
 /** The settings whose row is not the one of their type. */
-const OWN_ROWS: Readonly<Partial<Record<RuntimeSetting, ComponentType<RowProps>>>> = { local: LocalRow, localModel: LocalModelRow };
+const OWN_ROWS: Readonly<Partial<Record<RuntimeSetting, ComponentType<RowProps>>>> = { local: LocalRow, localModel: TerminalOnlyRow, provider: TerminalOnlyRow };
 
 /** Removes a runtime, once nothing names it: until then it links to each row that does. */
 function RemoveRuntime({ id, kind, fields, save, onRemoved }: Runtime & { fields: readonly ConfigField[]; save: Save; onRemoved: (result: SettingResult) => void }) {
@@ -244,6 +244,9 @@ function addQuestion(id: string, kind: RuntimeKind, program: string): string {
   return `Klyro may then run the program ${program} as you, for the runtime ${id}, and runs it at once to check it. ${until}${local}. Add it?`;
 }
 
+/** The kinds the form offers. An `opencode` runtime is added in a terminal, as a line there says. */
+const FORM_KINDS = RUNTIME_KINDS.filter((kind) => kind !== "opencode");
+
 /** The form that adds a runtime: an id, a kind and what that kind needs. The server decides; a refusal keeps what was typed. */
 function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Save; onAdd: () => void }) {
   const [idText, setId] = useState("");
@@ -286,8 +289,11 @@ function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Sa
       }}
     >
       <h4 id="add-runtime">Add a runtime</h4>
+      <p className="muted small setting-note">
+        Add an OpenCode runtime in a terminal: <code>{"klyro config set runtimes.<id> '<json>'"}</code>
+      </p>
       <TextField label="New runtime id" hint="Such as second or codex" error={id === "" ? undefined : idError} value={idText} disabled={busy} autoComplete="off" onChange={(e) => setId(e.target.value)} />
-      <Select label="New runtime kind" options={RUNTIME_KINDS.map((known) => ({ value: known, label: known }))} value={kind} disabled={busy} onChange={(next) => setKind(next as RuntimeKind)} />
+      <Select label="New runtime kind" options={FORM_KINDS.map((known) => ({ value: known, label: known }))} value={kind} disabled={busy} onChange={(next) => setKind(next as RuntimeKind)} />
       {kind === "local-pi" ? (
         <LocalFields of="New runtime" draft={local} onChange={setLocal} disabled={busy} />
       ) : (
