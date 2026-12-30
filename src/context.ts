@@ -51,6 +51,7 @@ import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
+import { briefSecretsCheck } from "./tickets/brief-secrets.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
 import { parseRepoText, type TicketRef } from "./refs.js";
 import { dueRelease, releaseNotNow, type ReminderReadDeps } from "./release-reminder.js";
@@ -566,6 +567,7 @@ function trackServiceFor(deps: ContextDeps, client: GitHubClient, linear: Linear
     registry: trackRegistry(deps.paths),
     cache: createReadCache(deps.paths.cacheDir, clock),
     clock,
+    briefSecrets: briefSecretsCheck({ environments: environmentStore(deps), store: secretStore(deps) }),
   });
 }
 

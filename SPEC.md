@@ -808,13 +808,17 @@ This section describes the GitHub Issues tracker and the GitHub code host, the d
 
 - **Brief:** a section of the ticket body between `<!-- klyro:brief -->` and `<!-- /klyro:brief -->`, with `## Goal`, `## Acceptance` (a list of checks), `## Scenario` (optional), `## Security`, `## Out of scope` and `## Accepted edge cases`.
   Text outside the markers is left alone.
-  Before the first section, a brief may carry three lines, outside a code fence, with case-insensitive keys and values: `size: small` (the brief names every file and every edit) or `size: large`, which is the same as no line and is dropped on write; `risk: medium` or `risk: high`; and `ships: none`.
-  `size: small`, then `risk: <level>` (stored lowercase), then `ships: none` are rendered before `## Goal`, one per line, and covered by the review hash; a brief without them renders and hashes as before.
+  Before the first section, a brief may carry four lines, outside a code fence, with case-insensitive keys, and case-insensitive values but for the last: `size: small` (the brief names every file and every edit) or `size: large`, which is the same as no line and is dropped on write; `risk: medium` or `risk: high`; `ships: none`; and `secrets: <name>, <name>`.
+  `size: small`, then `risk: <level>` (stored lowercase), then `ships: none`, then `secrets: <names>` (sorted) are rendered before `## Goal`, one per line, and covered by the review hash; a brief without them renders and hashes as before.
   With `size: small`, a worker the runner starts (a run, or claiming one ticket, as the page's Start worker does), when the owner last edited the issue, uses `sessions.worker.small`'s model and effort.
   The runner reads the brief again just before it starts the worker, and uses the small pair only if that read still says `size: small` with the owner as the issue's last editor; when someone else last edited it, at the scan or since, or the read fails, the line is ignored, with a note; a worker started by hand (`klyro session start worker`, the page's Start session) ignores it.
   `risk: high` marks a change a revert alone cannot undo (a migration, data a revert cannot restore, a contract other repos consume), `risk: medium` one a revert undoes that touches an auth, money or permission path; without the line the risk is low.
   With either, `klyro/review` needs a `## Rollback` section in the PR body (see "Quality gate") and the merge question names the risk.
   `ships: none` marks a ticket that opens no PR, whose result is an issue comment the owner accepts in the inbox (see "Pipeline"); it is read and written, refused with a scenario, and its worker posts the result with `klyro worker report`; other `ships:` values, a key given twice and other text before the first section are refused in every mode; a refusal quotes the value without control characters and cut to 40 characters.
+  `secrets: openai, stripe` names the secrets that the ticket's worker needs, 1 to 50 of them and never a value.
+  Each is a name as the secret store takes it, once, and none that looks like a key: a UUID, or a part between hyphens of 16 characters or more that has a digit.
+  Its refusal repeats nothing of the line, since somebody may have typed a secret there.
+  A ticket whose worker would not get a secret the line names does not become ready, and one that is ready takes no such revision ("[Placeholders](#placeholders)").
   `## Security` names, as `- <topic>: …` items, the change's inputs and who controls them, trust boundaries crossed, secrets or credentials touched, authorization (who may do what), data at risk, and the threats it must hold against; a change with no security surface writes `None: <reason>` or `N/A: <reason>`, and a bare "None" or "N/A", or one without the colon, is refused; so are items left with the template's text.
   `klyro brief write` refuses an incomplete brief, and acceptance items that are obviously not checkable: a single word without code, or vague wording ("works well", "is fast", "is secure") with nothing observable; it also refuses a `## Scenario` whose steps are not numbered.
   A brief written before `## Security` existed stays readable for the runner, the clerk and workers; its next write, or readying it, needs the section.
@@ -2841,7 +2845,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1151 | [Injection](#injection): the variables that make a session's tools trust its certificate authority, built |
 | klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and no worker outside the proxy beside a session with secrets, built |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders), built: one variable per secret in a worker's shell, `klyro worker secrets`, and what the playbooks say of secrets |
-| klyro-sh/klyro#1191 | [Placeholders](#placeholders): a brief names the secrets its ticket needs, and its check looks for them in the environment |
+| klyro-sh/klyro#1191 | [Placeholders](#placeholders), built: a brief names the secrets its ticket needs, and its check looks for them in the environment |
 | klyro-sh/klyro#1192 | [Placeholders](#placeholders): the refusal of "Text for the tracker and the code host" |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
@@ -3014,6 +3018,14 @@ This is built, but for the last item.
 - **After a change by the owner,** the command shows the new state at once, and the shell at the session's next start, compaction or restore.
 - **The playbooks** tell a worker to send the variable as it is, to ask its manager about a secret that is missing or refused, never to turn a certificate check off, and never to use a key it finds.
   They tell a manager to check the need and the host first, and never to ask for a value.
+- **A brief can name them:** a `secrets:` line has the names of the secrets that the ticket's worker needs ("Brief" in "[GitHub model](#github-model)"), and Klyro checks that the worker would get them (`src/tickets/brief-secrets.ts`).
+  - It looks in the environment that a worker on the ticket's parent, a track registered here, would get, and at the names in the secret store, and opens no value.
+    A secret counts when its entry counts or a broker command that counts uses it, and it needs a stored value.
+  - `klyro brief write` with `--ready` or on a ready ticket, and a move to ready from any status, by command or page, are refused with every problem and what to ask the owner, before anything is written.
+    Any other write of a brief goes through and prints the problems, and `klyro brief check` prints them and exits 1.
+  - What cannot be read, the environments, the secret store or the ticket's track, counts as a problem, never as "all there".
+  - The texts name only secrets that the brief names, and the environment: no other secret, host, header, variable or value, and not why an entry does not count.
+  - It checks nothing for a brief without the line, for a `klyro:ready` label set by hand, or again at the claim: the `claimed` event says which secrets a worker did not get.
 - **Text for the tracker and the code host** is not checked for placeholders yet (klyro-sh/klyro#1192, "Text for the tracker and the code host" in [Injection](#injection)).
 
 ### The egress proxy
