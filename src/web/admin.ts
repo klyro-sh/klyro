@@ -10,6 +10,7 @@ import { publicKeyKind } from "../crypto/passkey-algorithm.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { SESSION_ROLES } from "../runtimes/choices.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
+import { OPENCODE_DEFAULT_COMMAND } from "../runtimes/opencode/settings.js";
 import type { RuntimeKind } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
@@ -787,9 +788,10 @@ function runtimeFields(runtimes: JsonSchema, config: KlyroConfig, raw: RawConfig
   });
 }
 
-/** The settings of a runtime whose entry names only its kind; none for `local-pi`, which always names its server. */
+/** The settings of a runtime whose entry names only its kind; none for `local-pi`, which always names its server, and only the program for `opencode`, which always names its provider. */
 function kindDefaults(kind: RuntimeKind): object {
   if (kind === "local-pi") return {};
+  if (kind === "opencode") return { command: OPENCODE_DEFAULT_COMMAND };
   return runtimeEntries(parseConfig({ runtimes: { plain: { kind } } })).plain ?? {};
 }
 

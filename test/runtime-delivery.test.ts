@@ -13,6 +13,7 @@ import { hookAdapter } from "../src/runtimes/hook-adapters.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { RUNTIME_KINDS } from "../src/runtimes/types.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 /**
  * Delivery of the role's rules, skill, additions and helper agents as a
@@ -128,7 +129,7 @@ describe("the rules a session role sees", () => {
     const playbook = "\n# Klyro worker\n";
     const inText: string[] = [];
     for (const kind of RUNTIME_KINDS) {
-      const { delivery } = resolveRuntime(parseConfig({ runtimes: { [kind]: { kind, ...(kind === "local-pi" ? { local: { server: "rec", model: "flint" } } : {}) } } }), kind);
+      const { delivery } = resolveRuntime(parseConfig({ runtimes: { [kind]: MINIMAL_ENTRIES[kind] } }), kind);
       if (delivery.playbookInText === true) inText.push(kind);
       if (hookAdapter(kind) === undefined) {
         // Nothing prints a start context there, so its first prompt may not point to one.

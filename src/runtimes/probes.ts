@@ -4,18 +4,36 @@ import { z } from "zod";
 import type { KlyroConfig } from "../config.js";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
-import type { KlyroPaths } from "../paths.js";
-import { type KnownRuntime, resolveRuntime, type RuntimeProbe } from "./index.js";
+import type { Env, KlyroPaths } from "../paths.js";
+import { type KnownRuntime, resolveRuntime, type RuntimeDeps, type RuntimeProbe } from "./index.js";
 
 /** What a probe needs of its caller: `klyro doctor` and the status in src/runtimes/status.ts share one cache. */
 export interface ProbeDeps {
-  readonly paths: Pick<KlyroPaths, "cacheDir">;
+  readonly paths: Pick<KlyroPaths, "cacheDir" | "stateDir">;
   readonly run: Runner;
+  /** Where a runtime's program is looked for; this process's when left out. */
+  readonly env?: Env;
+  /** The account's home folder; the system's answer when left out. */
+  readonly home?: string;
+  /** The owner's secrets, of which a probe lists only the names. Without it, a runtime that needs a key says that nobody looked for it. */
+  readonly secrets?: NonNullable<RuntimeDeps["secrets"]>;
+  /** What a test replaces of the `opencode` runtime. */
+  readonly openCode?: NonNullable<RuntimeDeps["openCode"]>;
   /** Now, in epoch ms; defaults to the system's clock. */
   readonly now?: number;
   /** Lets tests reach a fake local model server. */
   readonly localFetch?: typeof fetch;
 }
+
+/** What a runtime that is probed or checked gets of its caller. */
+export const probedRuntimeDeps = ({ paths, env, home, localFetch, secrets, openCode }: Omit<ProbeDeps, "run" | "now">): RuntimeDeps => ({
+  stateDir: paths.stateDir,
+  request: localFetch,
+  ...(env === undefined ? {} : { env }),
+  home,
+  secrets,
+  openCode,
+});
 
 /** An `ok` runtime probe is kept this long, so doctor and the Health page do not run the CLI on every refresh. */
 export const RUNTIME_PROBE_CACHE_MS = 10 * 60_000;
@@ -62,7 +80,7 @@ export async function probeRuntimes(deps: ProbeDeps, config: KlyroConfig, ids: r
   };
   const settled = await Promise.allSettled(
     ids.map(async (id): Promise<RuntimeProbe> => {
-      const runtime = resolveRuntime(config, id, { request: deps.localFetch });
+      const runtime = resolveRuntime(config, id, probedRuntimeDeps(deps));
       const entry = freshEntry(id, runtime);
       if (entry !== undefined) return entry.probe;
       const { installed, version, requirement, versionOk, signedIn, problem, note } = await runtime.probe(deps.run);

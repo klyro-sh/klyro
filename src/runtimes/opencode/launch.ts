@@ -4,8 +4,7 @@ import { isInside } from "../../paths-inside.js";
 /**
  * What OpenCode is started with: its config file, its environment and its two
  * command lines. Written from the source of OpenCode v2.6.7; no real OpenCode
- * has run it. ./run.ts uses it, and nothing in Klyro starts such a run yet
- * (klyro-sh/klyro#982).
+ * has run it. ./run.ts uses it.
  */
 
 export interface OpenCodeLaunchInput {
@@ -64,7 +63,7 @@ const READ_TOOLS = ["read", "glob", "grep"] as const;
 const UNSAFE_IN_RULE = /[*?\\\n\r\0]/;
 const BASE_PATH = /^\/[A-Za-z0-9_-]+\/v1$/;
 /** `/` and `#` mean something in OpenCode's `--model`. */
-const MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /**
  * What to start `opencode serve` and `opencode run` with for one prompt. It

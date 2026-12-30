@@ -26,7 +26,7 @@ Today it runs Claude Code sessions and takes GitHub or Linear issues from a brie
   Nothing is hosted and no other service calls Klyro, except the owner's own devices over Tailscale when remote access is on.
 - GitHub Issues is the default tracker and Linear an optional one, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host.
   Claude Code is the default AI runtime and runs every session role; a worker can also run on Codex CLI, as a preview no real Codex has run.
-  Both are behind the interface SPEC.md's "AI runtime" describes; behind it too, `codex` answers the decision inbox's blind pick and runs the read-only helpers bound to it, and `local-pi` answers one-shot prompts on a local model.
+  Both are behind the interface SPEC.md's "AI runtime" describes; behind it too, `codex` answers the decision inbox's blind pick and runs the read-only helpers bound to it, `local-pi` answers one-shot prompts on a local model, and `opencode` answers the blind pick with the owner's API key.
   On GitHub a **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label.
   On Linear a ticket is keyed `linear:workspace:owner/repo:APP-123`, its status is a team workflow state, and its PR closes it with `Fixes APP-123`.
   A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body.
@@ -142,7 +142,7 @@ flowchart LR
   - `checks.ts`: the quality gate.
   - `comment-lines.ts`: prints other people's comments, marked and escaped, for `changes` and `klyro worker issue`.
   - `decisions.ts`: decision, inbox, passkey.
-  - `drafts.ts`: `klyro draft return`.
+  - `drafts.ts`: `klyro draft approve` and `return`.
   - `egress.ts`: the egress proxy of every session.
   - `extras.ts`: away, snapshot, friction, triage, scorecard, stats, daily.
   - `findings.ts`: `klyro finding`.
@@ -191,6 +191,7 @@ flowchart LR
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
   - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason.
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing.
+  - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
@@ -241,7 +242,7 @@ flowchart LR
 - `src/install.ts`: Scheduled jobs.
 - `src/janitor/`: Cleanup of worktrees, finished branches, session files and Klyro's Docker resources, and the closing of old findings (`FindingStore.expire`).
 - `src/job-failures.ts`: The count of scheduled job steps that keep failing and the friction entry each files (`job-failures.json`).
-- `src/key-relay/`: The key relay (SPEC.md "The key relay"), which one OpenCode run uses and nothing starts yet: it adds the owner's API key, outside a sandbox, to the requests of a program inside.
+- `src/key-relay/`: The key relay (SPEC.md "The key relay"), which an OpenCode run uses: it adds the owner's API key, outside a sandbox, to the requests of a program inside.
   - `answers.ts`: what of an answer goes back.
   - `body.ts`: the read and parse of a body.
   - `exchange.ts`: the state and count of one request.
@@ -296,7 +297,7 @@ flowchart LR
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.
-- `src/platform/`: Everything OS-specific: launchd, systemd, keep-awake, detached starts, Keychain lookups, and the sandbox Klyro supplies (SPEC.md "A sandbox Klyro supplies"), which one OpenCode run uses and nothing starts yet.
+- `src/platform/`: Everything OS-specific: launchd, systemd, keep-awake, detached starts, Keychain lookups, and the sandbox Klyro supplies (SPEC.md "A sandbox Klyro supplies"), which an OpenCode run uses.
   Nothing outside it calls an OS tool directly, except `src/secret-store/`, which keeps the calls to the OS keychain, and what they need on each system, with the store that alone may use them.
   - `keychain-lookup.ts`: the lookups in the macOS Keychain that ask for no password.
   - `open-path.ts`: the path an open file names.
@@ -378,11 +379,14 @@ flowchart LR
   - `last-entry.ts`: reads a transcript back to its last work line, for `claude-code/` and `codex/`.
   - `local-pi/`: sends one-shot prompts through Pi to a local model.
   - `local-server.ts`: reads a local server's model list, for `codex/` and `local-pi/`.
-  - `opencode/`: OpenCode's sign-ins, start, output and one whole run.
+  - `opencode/`: answers the blind pick with the owner's API key; no real OpenCode has run it.
     - `credentials.ts`: the folders of OpenCode's sign-ins, which every session is denied.
     - `events.ts`: what OpenCode's output means, used by `run.ts` and run by no real OpenCode.
+    - `index.ts`: the runtime: the search for the program, its version, the key from the secret store, the probe and the check of the isolation.
     - `launch.ts`: what OpenCode is started with, used by `run.ts` and run by no real OpenCode.
-    - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which nothing starts yet and no real OpenCode has run.
+    - `preview.ts`: the version whose source it is written from, and the text that no real OpenCode has run it.
+    - `run.ts`: one OpenCode run, from the prompt to the answer, with the key relay outside the sandbox and OpenCode inside it, which no real OpenCode has run.
+    - `settings.ts`: the settings' schema, the default command, the catalog and the capabilities, the one file here that the config and the catalog import.
   - `probes.ts`: the probes and their cache.
   - `session-needs.ts`: what a runtime's sessions need beside its probe, for doctor and the setup wizard.
   - `sign-in.ts`: the one place that builds a sign-in.
@@ -391,7 +395,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only five read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), and four to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only six read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), and four to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.

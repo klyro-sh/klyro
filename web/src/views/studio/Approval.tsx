@@ -213,7 +213,7 @@ function Draft({ id }: { id: string }) {
             )}
           </div>
           <p className="muted small">
-            Your passkey signs this revision only. If the draft changes first, nothing is signed. The command for a terminal, <code>klyro draft approve {id}</code>, is not available yet.
+            Your passkey signs this revision only. If the draft changes first, nothing is signed. In a terminal, <code>klyro draft approve {id}</code> prints a summary and the address of this page.
           </p>
         </div>
       </div>
