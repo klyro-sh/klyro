@@ -151,6 +151,12 @@ export interface PublishedTrack {
   readonly parent: NonNullable<PublishedStep["issue"]>;
 }
 
+export interface PublishedTracks {
+  readonly tracks: PublishedTrack[];
+  /** Each draft whose `draft.json` could not be read. While there is one, a track that is not in `tracks` may still be published. */
+  readonly problems: DraftProblem[];
+}
+
 export interface PublishedTickets {
   readonly tickets: PublishedTicket[];
   /** Each draft that could not be read. While there is one, a ticket that is not in `tickets` may still be published. */
@@ -443,13 +449,14 @@ export class DraftStore {
     return this.ticketsOf(await this.get(id));
   }
 
-  /** Every draft whose record of publishing says that its parent issue was opened, whatever became of it. A draft that cannot be read is left out: `publishedTickets` names it. */
-  async publishedTracks(): Promise<PublishedTrack[]> {
-    const { drafts } = await this.list();
-    return drafts.flatMap(({ id, state, publishing }) => {
+  /** Every draft whose record of publishing says that its parent issue was opened, whatever became of it. */
+  async publishedTracks(): Promise<PublishedTracks> {
+    const { drafts, problems } = await this.list();
+    const tracks = drafts.flatMap(({ id, state, publishing }) => {
       const parent = publishing?.steps.find(({ name, doneAt }) => stepKind(name) === "parent" && doneAt !== undefined)?.issue;
       return publishing === undefined || parent === undefined ? [] : [{ draft: id, state, revision: publishing.revision, parent }];
     });
+    return { tracks, problems };
   }
 
   /** What `draft.json` holds: a draft's state, its list of revisions, the owner's approvals and returns, and the record of publishing. */

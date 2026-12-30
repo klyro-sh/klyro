@@ -181,6 +181,7 @@ flowchart LR
   It reads names alone, and no host, header or variable is in its texts.
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
+  - `added-ticket.ts`: the mark on a ticket that `klyro ticket add` opens on a published track, and when that command refuses.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
   - `approved-sections.ts`: whether the approved section of a published ticket changed, and who changed it; the runner asks it through `src/pipeline/section-gate.ts`, and `plan.ts` calls it.
   - `check.ts`: the plain-code check of a revision.
@@ -198,6 +199,7 @@ flowchart LR
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`), and names the tickets and the parent issues Klyro published.
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
+  - `unread-drafts.ts`: whether a draft that cannot be read published a track, by the track's event log; `src/pipeline/section-gate.ts` and `added-ticket.ts` ask it.
   - `visible-line.ts`: one line of other people's text with its hidden characters as escapes, also so that no two lines look alike.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token and the placeholders of its secrets, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
@@ -292,6 +294,7 @@ flowchart LR
   - `ci-runs.ts`: `ci-runs.json`: each ticket's failed CI run URL, recorded by the clerk with its `ci-failed`, for the Related links in the Inbox and on the Board.
   - `closed-tickets.ts`: how the clerk follows a closed ticket whose tracker does not show its last status.
   - `finding-answers.ts`: which answer about a held review finding counts and whether a "fix" still stands.
+  - `finding-reply.ts`: the mark with which a worker's reply says that it fixed a review finding, written by `--fixed` of `klyro change reply` and `comment`; nothing else spells it; and the check of a finding id.
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
   - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
@@ -307,6 +310,8 @@ flowchart LR
   - `section-lines.ts`: the changed lines of a section as the question to the owner shows them, escaped and packed into its evidence.
   - `section-question.ts`: the question to the owner about a changed section: its id, its evidence, which answer counts, and when Klyro takes it back.
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
+  - `signal-kinds.ts`: the kinds of signals, which the web app loads too.
+  - `signals.ts`: the signals (SPEC.md "Signals"): the kinds with their thresholds, the pass the clerk makes over every track at the end of a run, their texts, and the store of `signals.json`, which System > Health reads.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.
@@ -347,11 +352,13 @@ flowchart LR
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
   - `cve-lite-fix.ts`: which fix commands of `cve-lite` Klyro shows.
   - `cve-lite-folder.ts`: the folder, copied files and environment `cve-lite` gets.
+  - `cve-lite-run.ts`: the name of `cve-lite` and the texts of a run that went wrong, which `cve-lite.ts` and `sbom.ts` share.
   - `cve-lite.ts`: the scanner `cve-lite`: its runs, its output, and the findings it shares with osv-scanner.
   - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
+  - `sbom.ts`: the SBOMs `klyro check scan` makes last, of the merge-base and the head of a pull request that changes a lockfile `cve-lite` reads, with their store and its reader `loadSbom`.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
   - `severity.ts`: the severities of findings and their order.
   - `stored-secrets.ts`: the scan's own check for values of the secret store, and the search of a repository's whole history for them, behind `klyro secret search`.
@@ -369,7 +376,7 @@ flowchart LR
   - `admin.ts`: remote setup, off and enroll, shared by the CLI and the page.
   - `keys.ts`: `klyro remote keys` and its `remove`, over the devices' passkeys and the app's signing keys.
 - `src/roles.ts`: Per-role settings and prompt additions.
-- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify` and an OpenCode run.
+- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify`, an OpenCode run and the version check before an SBOM.
 - `src/run-lines.ts`: The one reader of a run record, for `src/ask-runs.ts` and `src/helper-runs.ts`: the valid lines of a period from the file's last 4 MB.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
@@ -646,6 +653,7 @@ In short:
 - Every finding of an AI review keeps the PR at "changes requested", whatever its severity: a "Passed with findings" verdict and a low finding block the merge as much as a high one.
   The review's summary comment lists every open finding with its id, and that table is the list to settle, not the open threads: a finding can stand with its thread resolved.
   Settle each one by fixing it, or by contesting it in its thread or in a comment that quotes its id, until a review comes back with no findings.
+  A fix needs no reply when you never answered that finding; when you did, or want to write one, reply with `--fixed` right before the push (`klyro change reply <thread> --body-file <file> --fixed`, or `klyro change comment --body-file <file> --fixed <id>` for a finding with no thread), since a reply without it counts as a contest.
   That a finding is outside the ticket's scope is no reason alone to contest it when the fix is small.
   When the next review keeps a contested finding, fix it, also when the fix is large, unless it would break something or go against the brief or an owner decision: then tell the manager with `klyro worker ask`.
 - Every push to a PR starts an AI review that approves the PR or requests changes, so batch the fixes for a review's findings into one push.

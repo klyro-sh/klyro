@@ -3709,6 +3709,21 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro decision ask-again <id> --reason \"<why>\"`");
   });
 
+  it("has a worker mark a reply about a fix, right before the push", async () => {
+    const review = section(await read("skills", "worker", "SKILL.md"), "## 4. CI, then review", "## 5.");
+    const fix = review.split("\n").find((line) => line.includes("A fix needs no reply when you never answered that finding")) ?? "";
+    for (const phrase of [
+      "`klyro change reply <thread> --body-file <file> --fixed`",
+      "`klyro change comment --body-file <file> --fixed <id>`",
+      "then resolve the thread, as after a contest",
+      "Post it right before the push",
+      "A reply without the option counts as a contest",
+      "Never mark a finding you did not change code for",
+    ]) expect(fix, phrase).toContain(phrase);
+    const held = review.split("\n").find((line) => line.includes("If the next review still holds a finding you contested")) ?? "";
+    expect(held).toContain("That holds for a contested finding only: about one you marked with `--fixed`, Klyro tells you that the fix was not enough and asks nobody.");
+  });
+
   it("tells the manager how to settle a finding that cannot be fixed, and when to ask the owner", async () => {
     const manager = await read("skills", "manager", "SKILL.md");
     const row = manager.split("\n").find((line) => line.startsWith("| `finding-kept` |")) ?? "";
@@ -4170,8 +4185,8 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     const rows = (await text("skills", "klyro", "SKILL.md")).split("\n").filter((line) => line.startsWith("| "));
     for (const command of [
       "klyro change view <change>", "klyro change checks <change>", "klyro change list <ticket>", "klyro ticket text <issue>", "klyro change repo <owner/repo>", "klyro change threads <change>", "klyro change comments <change>", "klyro change reviews <change>",
-      "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file>",
-      "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>", "klyro triage follow <change>",
+      "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file> [--fixed <id>]",
+      "klyro change reply <thread> --body-file <file> [--fixed]", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>", "klyro triage follow <change>",
     ]) expect(rows.filter((row) => row.includes(`\`${command}\``)), command).toHaveLength(1);
   });
 
@@ -4260,6 +4275,9 @@ describe("the approved plan of a ticket (klyro-sh/klyro#706)", () => {
     const manager = await read("skills", "manager", "SKILL.md");
     const section = manager.slice(manager.indexOf("## A track with an approved plan"), manager.indexOf("## Answering workers"));
     for (const phrase of ["`klyro brief show <ticket> --plan`", "**How the work is done is yours.**", "It never widens it", "**What is done is the owner's.**", "A published draft takes no new revision", '"blocked by" link changes the order, not the scope', "**Never edit an approved section or a published issue's text by hand.**"]) expect(section).toContain(phrase);
+    const followUp = section.split("\n").find((line) => line.startsWith("- **A follow-up ticket inside the approved scope needs no question**")) ?? "";
+    for (const phrase of ["serves the approved objective and contradicts nothing the plan puts out of scope", "takes over a part of an approved ticket, when the brief of that ticket names it, so that the two together deliver what was approved", "Add it with `klyro ticket add`, which marks it", "Anything else is a decision for the owner first. In doubt, ask."]) expect(followUp).toContain(phrase);
+    expect(guardBash("klyro ticket add o/r#1 --title x --body-file f.md", "manager")).toBeUndefined();
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro brief show <ticket> --plan [--save]`");
   });
 });

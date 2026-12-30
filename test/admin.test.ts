@@ -32,6 +32,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
 import { nowSchema } from "../src/web/schemas.js";
+import { type Signal, signalsFile } from "../src/pipeline/signals.js";
 import { codeHostViewSchema, configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema, runtimesViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
@@ -437,6 +438,58 @@ describe("Health", () => {
       expect([unread.fixes, unread.fixesUnread]).toEqual([[], true]);
       expect(unread.checks.map((c) => c.name)).toEqual(none.checks.map((c) => c.name));
       expect(unread.checks.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe("the signals", () => {
+    const HOUR = 60 * 60_000;
+    const read = async (s: Awaited<ReturnType<typeof serve>>) => healthSchema.parse((await s.api("/api/health?refresh=1")).body);
+    const keep = (s: { stateDir: string }, signals: readonly unknown[], version = 1) => writeFile(signalsFile(s.stateDir), JSON.stringify({ version, signals }));
+    const conflicts = (n: number, raisedAt: number, over: Partial<Signal> = {}): Signal => ({ kind: "conflicted-often", ticket: `o/r#${n}`, track: "o/r#1", pr: `o/r#${n + 1000}`, count: 3, level: 3, since: raisedAt, raisedAt, ...over });
+
+    it("come with the newest change first, a title from the kept read of their track, and one sentence", async () => {
+      const s = await serve();
+      s.kept.set("track:o/r#1", { tickets: [{ ref: { owner: "o", repo: "r", number: 2 }, title: "<b>Fix</b> the build" }] });
+      const now = s.clock.now();
+      const at = (hours: number) => new Date(now - hours * HOUR).toISOString();
+      await keep(s, [
+        conflicts(3, now - 5 * HOUR),
+        conflicts(2, now - 9 * HOUR, { count: 5, level: 5, worseAt: now - HOUR }),
+        { kind: "holds-up-many", ticket: "o/other#7", count: 4, level: 4, since: now - 27 * HOUR, raisedAt: now - 3 * HOUR },
+        // Not raised yet: it waits for its 24 hours.
+        { kind: "holds-up-many", ticket: "o/r#8", track: "o/r#1", count: 6, since: now - HOUR },
+        { kind: "many-review-rounds", ticket: "o/r#4", track: "o/r#1", pr: "o/r#1004", count: 6, level: 5, since: now - 4 * HOUR, raisedAt: now - 4 * HOUR },
+      ]);
+      const { signals, signalsUnread } = await read(s);
+      expect(signalsUnread).toBeUndefined();
+      expect(signals).toEqual([
+        { kind: "conflicted-often", ticket: "o/r#2", title: "<b>Fix</b> the build", track: "o/r#1", pr: "o/r#1002", count: 5, since: at(9), worseAt: at(1), text: "o/r#1002 had merge conflicts on 5 different commits" },
+        { kind: "holds-up-many", ticket: "o/other#7", count: 4, since: at(27), text: "4 open tickets wait on o/other#7" },
+        { kind: "many-review-rounds", ticket: "o/r#4", track: "o/r#1", pr: "o/r#1004", count: 6, since: at(4), text: "Reviewers asked for changes 6 times on o/r#1004" },
+        { kind: "conflicted-often", ticket: "o/r#3", track: "o/r#1", pr: "o/r#1003", count: 3, since: at(5), text: "o/r#1003 had merge conflicts on 3 different commits" },
+      ]);
+    });
+
+    it("are the 100 with the newest change", async () => {
+      const s = await serve();
+      const now = s.clock.now();
+      await keep(s, Array.from({ length: 101 }, (_, i) => conflicts(i + 2, now - (101 - i) * HOUR)));
+      const { signals } = await read(s);
+      expect(signals).toHaveLength(100);
+      expect([signals[0]?.ticket, signals[99]?.ticket]).toEqual(["o/r#102", "o/r#3"]);
+    });
+
+    it("are none with no file, and say so when the file is there and cannot be used", async () => {
+      const s = await serve();
+      const none = await read(s);
+      expect(none.signals).toEqual([]);
+      expect(none).not.toHaveProperty("signalsUnread");
+      await writeFile(signalsFile(s.stateDir), "not json");
+      expect(await read(s)).toMatchObject({ signals: [], signalsUnread: true });
+      await keep(s, [conflicts(2, s.clock.now())], 2);
+      const other = await read(s);
+      expect(other).toMatchObject({ signals: [], signalsUnread: true });
+      expect(other.checks.length).toBeGreaterThan(0);
     });
   });
 

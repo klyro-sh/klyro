@@ -1,4 +1,4 @@
-/* The System page's Health tab: the result, what needs the owner, the passing groups, the automatic fixes and the maintenance rows. Classes start health-. */
+/* The System page's Health tab: the result, what needs the owner, what slows work down, the passing groups, the automatic fixes and the maintenance rows. Classes start health-. */
 .health-list { list-style: none; padding: 0; margin: 0; }
 .health-list > li { padding: var(--space-5) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .health-needs { margin: var(--space-6) 0; }
@@ -10,6 +10,9 @@
 .health-row > .k-button { flex: none; max-width: 50%; }
 .health-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin: var(--space-3) 0 0; }
 .health-setting { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
+
+.health-signal-age { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); color: var(--muted); font-size: var(--text-sm); }
+.health-signal .health-fix-link { flex: none; }
 
 .health-group { border-top: 1px solid var(--line); }
 .health-group > summary { display: grid; grid-template-columns: auto 9rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-5); min-height: var(--control-height); padding: var(--space-4) 0; cursor: pointer; list-style: none; }

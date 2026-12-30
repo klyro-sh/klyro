@@ -34,7 +34,7 @@ export async function approvedPlan(ref: TicketRef, { store, tracker }: PlanSourc
   const isIt = ({ key }: { readonly key: string }) => sameTicket(parseTicketRef(key), ref);
   const { tickets, problems } = await store.publishedTickets();
   let ticket = tickets.find(isIt);
-  const tracks = await store.publishedTracks();
+  const { tracks } = await store.publishedTracks();
   let track: PublishedTrack | undefined;
   if (ticket !== undefined) {
     const { draft } = ticket;
