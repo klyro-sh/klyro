@@ -628,7 +628,7 @@ describe("remote.full on", () => {
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(handlers)).toHaveLength(47);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postCodeHostSignIn", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -696,6 +696,14 @@ describe("remote.full on", () => {
     await r.registerLocal();
     expect((await change()).status).toBe(403);
     expect(await r.config()).toEqual(before);
+  });
+
+  it("refuses GitHub's sign-in to a signed-in device", async () => {
+    const r = await signInRig({ full: true });
+    const headers = r.bearer(await r.tokenOf(await r.registerPhone()));
+    expect((await r.call("/api/v1/admin/code-host", { headers })).status).toBe(200);
+    const far = await r.call("/api/v1/admin/code-host-sign-in", { headers, body: { provider: "github" } });
+    expect([far.status, far.json().error]).toEqual([403, NOT_SERVED]);
   });
 
   it("keeps the local-always routes off the listener, and the localhost page still serves them", async () => {
@@ -2144,7 +2152,7 @@ const CLOSED_TO_APP = [
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
   "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
-  "postRuntimeSignIn", "getRuntimeSignInTerminal",
+  "postRuntimeSignIn", "postCodeHostSignIn", "getRuntimeSignInTerminal",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };

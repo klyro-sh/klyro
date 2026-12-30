@@ -228,10 +228,10 @@ flowchart LR
   - `ref-json.ts`: refs in JSON as `{ owner, repo, number }`: the track cache's shape (`trackToJson`, `trackFromJson`) and the `refsAsJson` replacer the CLI prints refs with.
   - `refs.ts`: GitHub's ref codec: the only place that reads `owner/repo#n` or an issue link, with `TicketRefError` and the repo name rules.
   - `release-manifest.ts`: the manifest of `dist/` that a release of Klyro published, downloaded with `gh` and read only once `gh` verified its provenance, for `klyro verify`.
-  - `repo-access.ts`: with `release-manifest.ts`, the only place outside `src/github/token.ts` that starts `gh`, and no file outside `src/github` starts it (test/gh-boundary.test.ts checks the latter).
+  - `repo-access.ts`: with `release-manifest.ts`, the only place outside `src/github/token.ts` that starts `gh` itself (`sign-in.ts` names it for the sign-in terminal), and no file outside `src/github` starts it (test/gh-boundary.test.ts checks the latter).
   - `repo-labels.ts`: finds and creates a label in a repo.
   - `shipped-details.ts`: one display-only read for the web app, outside both interfaces, the code host's and the tracker's (SPEC.md "Providers").
-  - `sign-in.ts`: judges the sign-in to GitHub for `GET /admin/code-host` (where Klyro's token comes from, whether GitHub takes it, whether sessions have one) and holds the two sign-in commands doctor names too.
+  - `sign-in.ts`: judges the sign-in to GitHub for `GET /admin/code-host` (where Klyro's token comes from, whether GitHub takes it, whether sessions have one), holds the two sign-in commands doctor names too, and says what the localhost page's sign-in starts (`githubSignInPlan`).
   - `tracker.ts`: the GitHub Issues tracker, the only module that imports `src/github/issues.ts`, and the only importer of `src/github/search-cache.ts`.
   - `workflow-bot.ts`: the names GitHub gives the bot of a workflow's own token.
 - `src/helper-runs.ts`: The runs of `klyro helper` and their report (`helper-runs.jsonl`).
@@ -392,7 +392,7 @@ flowchart LR
     - `settings.ts`: the settings' schema, the default command, the catalog and the capabilities, the one file here that the config and the catalog import.
   - `probes.ts`: the probes and their cache.
   - `session-needs.ts`: what a runtime's sessions need beside its probe, for doctor and the setup wizard.
-  - `sign-in.ts`: the one place that builds a sign-in.
+  - `sign-in.ts`: the one place that builds a runtime's sign-in; GitHub's is in `src/github/sign-in.ts`.
   - `status-row.ts`: the status row's type and words, which the browser can load.
   - `status.ts`: the status of every configured runtime and the texts doctor shares.
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
@@ -421,7 +421,7 @@ flowchart LR
   - `safe-read.ts`: the one-time read of a file a worker named.
   - `sandbox.ts`: the per-session settings file and sandbox.
   - `session-secrets.ts`: which secrets a worker's egress file names, with the notes for the owner, and the rule that no worker outside the proxy runs beside a session with secrets.
-  - `sign-in-terminal.ts`: an AI runtime's own sign-in on a tmux server of its own, for the localhost page.
+  - `sign-in-terminal.ts`: an AI runtime's own sign-in, or GitHub's, on a tmux server of its own, for the localhost page.
   - `triage-change.ts`: the record of the pull requests the triage opened and `klyro triage follow` (`triage-changes.json`), which `klyro check --change` reads too.
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.
   - `triage-issue.ts`: the issue the triage opens, with the same steps as `follow-up.ts`.
@@ -473,7 +473,7 @@ flowchart LR
   - `pages.ts`: the old page addresses and where each leads.
   - `remote.ts`: the remote listener.
   - `runtime-checks.ts`: how reads of the runtimes' status share a check.
-  - `runtime-sign-ins.ts`: the sign-ins to AI runtimes the localhost page started, from the signed route to their terminal.
+  - `runtime-sign-ins.ts`: the sign-ins to AI runtimes and to GitHub the localhost page started, from the signed route to their terminal.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
   - `server.ts`: the localhost page's server, and the app's pages.

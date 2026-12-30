@@ -163,7 +163,7 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
   });
 }
 
-/** The sign-ins to AI runtimes that the localhost page starts: one object for the server and its terminals. */
+/** The sign-ins to AI runtimes and the code host that the localhost page starts: one object for the server and its terminals. */
 export function runtimeSignIns(deps: ContextDeps, options: Pick<SignInTmuxDeps, "log" | "spawn" | "after">): RuntimeSignIns {
   const { run, env, paths } = deps;
   return new RuntimeSignIns({
