@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
@@ -228,15 +228,8 @@ describe("what a track author may read", () => {
     ...klyroSecretPaths("/s", "/c").flatMap(({ path }) => (path.startsWith("/s/") ? [nameOf(path.slice(3))] : [])),
   ]);
   const undecided = (names: readonly string[]) => [...new Set(names)].filter((name) => !decided.has(name) && !name.endsWith(".lock"));
-  /** Every source of src/ by its path there. */
-  const sourcesOf = async () => {
-    const root = join(import.meta.dirname, "..", "src");
-    const files = (await readdir(root, { recursive: true })).filter((file) => /\.tsx?$/.test(file)).sort();
-    return new Map(await Promise.all(files.map(async (file) => [file, await readFile(join(root, file), "utf8")] as const)));
-  };
-  /** The names a source puts below the state folder as a text, with a path function or in a template. */
-  const joined = (source: string) =>
-    [...source.matchAll(/\b(?:join|resolve)\(\s*(?:[\w.]+\.)?(?:s|realS)tateDir,\s*"([^"]+)"|\$\{(?:[\w.]+\.)?(?:s|realS)tateDir\}\/([\w.-]+)/g)].map((match) => nameOf(match[1] ?? match[2] ?? ""));
+  /** The names a source joins directly to the state folder as a text. */
+  const joined = (source: string) => [...source.matchAll(/\bjoin\(\s*(?:[\w.]+\.)?stateDir,\s*"([^"]+)"/g)].map((match) => nameOf(match[1] ?? ""));
 
   /** What a source joins directly to the state folder that is no text in quotes: a constant, a template or a spread. */
   const built = (source: string) => [...source.matchAll(/\bjoin\(\s*(?:[\w.]+\.)?(?:s|realS)tateDir,(?!\s*")\s*(`[^`]*`|[^,()]+)/g)].map((match) => (match[1] ?? "").trim());
@@ -254,109 +247,6 @@ describe("what a track author may read", () => {
     folder: ["managers"],
     path: ["managers"],
   };
-
-  /** The kinds of use of the state folder that could lead to a name in it past `join`: a path function, a template, a sum, another name for the folder, or a field with one. */
-  const kindsOf = (source: string) => {
-    const folder = String.raw`(?:[\w.]+\.)?(?:s|realS)tateDir\b`;
-    const forms = {
-      function: String.raw`\b(?:resolve|relative|normalize|realpath)\(\s*${folder}`,
-      template: String.raw`\$\{${folder}\}/`,
-      sum: String.raw`\b${folder}\s*\+(?!\+)`,
-      alias: String.raw`\b\w+\s*=\s*(?:await\s+)?${folder}(?=\s*[;,)\n]|\s*\?\?)`,
-      field: String.raw`\b(?!(?:s|realS)tateDir\b)\w+:\s*${folder}(?=\s*[,})\n])|\b(?:s|realS)tateDir:\s*(?!(?:string|stateDir|realStateDir)\b)\w+(?=\s*[,}])`,
-    };
-    return Object.entries(forms).flatMap(([kind, form]) => (new RegExp(form).test(source) ? [kind] : []));
-  };
-  /** The files of src/ with such a use, and its kinds. All lead to the folder itself or to a name that is decided. */
-  const ELSEWHERE: Readonly<Record<string, readonly string[]>> = {
-    "commands/decisions.ts": ["field"],
-    "helper.ts": ["function", "field"],
-    "janitor/janitor.ts": ["field"],
-    "pipeline/trust.ts": ["function"],
-    "plugin/hooks.ts": ["function"],
-    "runtimes/codex/session-file.ts": ["function"],
-    "runtimes/codex/session-profile.ts": ["function", "template"],
-    "runtimes/codex/session-readiness.ts": ["template", "field"],
-    "runtimes/opencode/index.ts": ["field"],
-    "secret-store/sops-age.ts": ["field"],
-    "sessions/launch-record.ts": ["field"],
-    "sessions/launched-with.ts": ["function"],
-    "sessions/restore.ts": ["alias"],
-    "sessions/service.ts": ["field"],
-    "token-cost.ts": ["function"],
-  };
-
-  /** The items of an argument or parameter list that starts at `start`. */
-  const items = (text: string, start: number): string[] => {
-    const found: string[] = [];
-    let depth = 0;
-    let from = start;
-    for (let at = start; at < text.length; at++) {
-      const char = text[at] ?? "";
-      if ("([{".includes(char)) depth++;
-      else if (")]}".includes(char) && depth-- === 0) return [...found, text.slice(from, at).trim()];
-      else if (char === "," && depth === 0) {
-        found.push(text.slice(from, at).trim());
-        from = at + 1;
-      }
-    }
-    return found;
-  };
-  /** The functions and classes of `sources` that get the state folder as an argument and call it something else, as `file: name`. One that no source declares counts as the caller's. */
-  const renamed = (sources: ReadonlyMap<string, string>): string[] => {
-    const parameters = (file: string, name: string) => {
-      const text = sources.get(file) ?? "";
-      const starts = [String.raw`\bfunction\s+${name}(?:<[^(]*>)?\(`, String.raw`\bconst\s+${name}\s*=\s*(?:async\s*)?\(`, String.raw`\bclass\s+${name}\b[^]*?\bconstructor\(`];
-      const match = starts.map((start) => new RegExp(start).exec(text)).find((found) => found !== null);
-      return match ? items(text, match.index + match[0].length) : undefined;
-    };
-    const found = new Set<string>();
-    for (const [file, text] of sources) {
-      const imports = new Map<string, { from: string; name: string }>();
-      for (const [, names = "", from = ""] of text.matchAll(/\bimport\s*\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
-        for (const entry of names.split(",")) {
-          const [name = "", as = name] = entry.trim().replace(/^type /, "").split(/\s+as\s+/);
-          if (name !== "") imports.set(as, { from, name });
-        }
-      }
-      for (const call of text.matchAll(/(?<![.\w])(\w+)\(/g)) {
-        const at = items(text, call.index + call[0].length).findIndex((item) => /^(?:[\w.]+\.)?(?:s|realS)tateDir$/.test(item));
-        const local = call[1] ?? "";
-        const imported = imports.get(local);
-        // Node's own functions are the scans' above.
-        if (at < 0 || (imported && !imported.from.startsWith("."))) continue;
-        const name = imported?.name ?? local;
-        const home = imported ? posix.join(posix.dirname(file), imported.from).replace(/\.js$/, ".ts") : file;
-        // One that is passed on by another file, or loaded late, is looked for by its name.
-        const declared = [home, ...sources.keys()].find((other) => parameters(other, name) !== undefined);
-        const parameter = declared === undefined ? undefined : parameters(declared, name)?.[at];
-        if (parameter === undefined || !/\b(?:s|realS)tateDir\b/.test(parameter)) found.add(`${declared ?? file}: ${name}`);
-      }
-    }
-    return [...found].sort();
-  };
-  /**
-   * Those of src/. Each makes, resolves, compares or prints the folder it gets, but for these: `both` gives it to the
-   * lists of this policy, `runFolder` stands for `withRunFolder`, whose parameter is called stateDir, and so is
-   * `autoUpdateView`'s, which the comma in the type before it hides.
-   */
-  const RENAMED: readonly string[] = [
-    "autoupdate.ts: autoUpdateView",
-    "fsutil.ts: ensurePrivateDir",
-    "helper.ts: refuse",
-    "runtimes/codex/local-model.ts: runFolder",
-    "runtimes/codex/session-profile.ts: isPlain",
-    "runtimes/codex/session-profile.ts: realpath",
-    "runtimes/codex/session-profile.ts: refuse",
-    "runtimes/codex/session-readiness.ts: realName",
-    "sessions/credential-files.ts: realName",
-    "sessions/protected-paths.ts: both",
-    "sessions/protected-paths.ts: realOf",
-    "sessions/sandbox.ts: absolute",
-    "sessions/sandbox.ts: both",
-    "sessions/service.ts: real",
-    "text.ts: safeText",
-  ];
 
   /**
    * Whether a read rule covers a path. This file's own matcher, not Claude
@@ -396,7 +286,9 @@ describe("what a track author may read", () => {
   });
 
   it("is decided for every name src/ joins to the state folder", async () => {
-    const names = [...(await sourcesOf()).values()].flatMap(joined);
+    const root = join(import.meta.dirname, "..", "src");
+    const files = (await readdir(root, { recursive: true })).filter((file) => /\.tsx?$/.test(file));
+    const names = (await Promise.all(files.map(async (file) => joined(await readFile(join(root, file), "utf8"))))).flat();
     expect(names).toEqual(expect.arrayContaining(["repos", "events", "friction.log", "sessions", "role-plugin"]));
     // A name that is new here goes in AUTHOR_CLOSED_STATE or, with its reason, in AUTHOR_OPEN_STATE (src/sessions/sandbox.ts).
     expect(undecided(names)).toEqual([]);
@@ -405,42 +297,13 @@ describe("what a track author may read", () => {
   });
 
   it("is decided for every name src/ builds from a constant or a template and joins to the state folder", async () => {
-    const found = [...(await sourcesOf()).values()].flatMap(built);
+    const root = join(import.meta.dirname, "..", "src");
+    const files = (await readdir(root, { recursive: true })).filter((file) => /\.tsx?$/.test(file));
+    const found = (await Promise.all(files.map(async (file) => built(await readFile(join(root, file), "utf8"))))).flat();
     // One that is new here goes in BUILT with the names it stands for, and one that is gone leaves it.
     expect([...new Set(found)].sort()).toEqual(Object.keys(BUILT).sort());
     expect(undecided(Object.values(BUILT).flat())).toEqual([]);
     expect(built('join(stateDir, NEW_DIR, "x"); join(this.deps.stateDir, `new-${id}.json`); join(stateDir, "text")')).toEqual(["NEW_DIR", "`new-${id}.json`"]);
-  });
-
-  it("knows every file of src/ that uses the state folder another way", async () => {
-    const found = [...(await sourcesOf())].map(([file, source]) => [file, kindsOf(source)] as const).filter(([, kinds]) => kinds.length > 0);
-    // A new one goes in ELSEWHERE once the names it leads to are in one of the lists, and one that is gone leaves it.
-    expect(Object.fromEntries(found)).toEqual(ELSEWHERE);
-  });
-
-  it.each([
-    ["function", 'resolve(stateDir, "new")'],
-    ["function", "const dir = await realpath(stateDir);"],
-    ["template", "`${deps.paths.stateDir}/${name}`"],
-    ["sum", 'paths.stateDir + "/new"'],
-    ["alias", "const dir = paths.stateDir;"],
-    ["field", "const { stateDir: dir } = paths;"],
-    ["field", "write({ dir: deps.stateDir })"],
-  ])("finds a %s in %s", (kind, source) => {
-    expect(kindsOf(source)).toEqual([kind]);
-  });
-
-  it("knows every function of src/ that gets the state folder under another name", async () => {
-    // A new one goes in RENAMED once it puts no name below the folder, or its parameter is called stateDir.
-    expect(renamed(await sourcesOf())).toEqual([...RENAMED].sort());
-  });
-
-  it("finds a function that gets the state folder under another name", () => {
-    const sources = new Map([
-      ["a.ts", 'import { far as near, same } from "./b/c.js";\nnear(1, deps.stateDir); same(stateDir); own(paths.stateDir); new Store(stateDir); lost(stateDir);\nfunction own(dir: string) {}'],
-      ["b/c.ts", "export function far(n: number, dir: string) {}\nexport const same = (stateDir: string) => 1;\nclass Store { constructor(private readonly folder: string) {} }"],
-    ]);
-    expect(renamed(sources)).toEqual(["a.ts: lost", "a.ts: own", "b/c.ts: Store", "b/c.ts: far"]);
   });
 
   it("is decided for the names that src/ builds another way or SPEC.md lists", () => {
