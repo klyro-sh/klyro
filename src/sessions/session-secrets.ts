@@ -121,8 +121,8 @@ export interface WorkerLookup {
   readonly registry: Pick<SessionRegistry, "list" | "get">;
 }
 
-/** The first other worker that runs outside the proxy, if any. Throws when that cannot be told. */
-export async function workerOutside({ stateDir, tmux, registry }: WorkerLookup, self: string, runtimeOf: Resolve): Promise<{ readonly name: string; readonly record: SessionRecord | undefined } | undefined> {
+/** The first worker other than `self` that runs outside the proxy, if any; with no `self`, every running worker counts. Throws when that cannot be told. */
+export async function workerOutside({ stateDir, tmux, registry }: WorkerLookup, self: string | undefined, runtimeOf: Resolve): Promise<{ readonly name: string; readonly record: SessionRecord | undefined } | undefined> {
   const records = await registry.list();
   for (const { name, alive } of await tmux.list()) {
     if (!alive || name === self || !name.startsWith(WORKER_PREFIX)) continue;

@@ -143,7 +143,7 @@ async function withoutSecrets(deps: SecretsCheckDeps, there: readonly { readonly
   const folder = namedFolderProblem(CLAUDE_CODE_CONFIG_VARIABLE, deps.env[CLAUDE_CODE_CONFIG_VARIABLE]);
   if (folder !== undefined) return finding(withEntry, folder);
   try {
-    const outside = await workerOutside(deps.sessions, "", deps.runtimeOf);
+    const outside = await workerOutside(deps.sessions, undefined, deps.runtimeOf);
     return outside === undefined ? [] : finding(withEntry, `${outside.name} runs, and its network does not go through Klyro's proxy; stop it, then start the others again`);
   } catch {
     return finding(withEntry, "Klyro could not tell whether a worker outside its proxy runs");

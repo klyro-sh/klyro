@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
-import type { KlyroConfig } from "../config.js";
 import { codexHomeDir } from "../paths.js";
 import type { SessionRole } from "../runtimes/choices.js";
 import { CLAUDE_CODE_SESSION_ENV } from "../runtimes/credentials.js";
@@ -349,7 +348,7 @@ export type SandboxAtStart = { readonly kind: "on" | "off" | "without" } | { rea
  */
 export async function sandboxAtStart(
   role: "worker" | "track-author",
-  { enabled, whenUnavailable }: Pick<KlyroConfig["sessions"]["sandbox"], "enabled" | "whenUnavailable">,
+  { enabled, whenUnavailable }: { readonly enabled: boolean; readonly whenUnavailable: "guard-only" | "refuse" },
   runtime: Pick<AgentRuntime, "capabilities"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> },
   support: () => Promise<SandboxSupport>,
 ): Promise<SandboxAtStart> {
