@@ -5,7 +5,7 @@ import { isNotFound } from "../../fsutil.js";
 import { codexHomeDir } from "../../paths.js";
 import { NODE_FILES, scanBack, type TranscriptFileSystem } from "../last-entry.js";
 import type { WeeklyUsage } from "../types.js";
-import { candidatesIn, countedOf, OPEN_FLAGS, parseObject, payloadOf } from "./transcripts.js";
+import { type Candidate, candidatesIn, countedOf, OPEN_FLAGS, parseObject, payloadOf } from "./transcripts.js";
 
 /**
  * How much of the account's weekly usage is spent, from the `token_count`
@@ -56,7 +56,7 @@ function weeklyWindowIn(text: string, now: number): Found | undefined {
   return window === undefined || at > now ? undefined : { window, at };
 }
 
-/** The usage a window tells; undefined when its numbers make no sense or its week is over. */
+/** The usage a window tells; undefined when its numbers make no sense or its week is over. A percentage above 100 counts as Codex reports it. */
 function usageIn({ window, at }: Found, now: number): WeeklyUsage | undefined {
   const { used_percent: usedPercent, resets_at: seconds } = window;
   if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent) || usedPercent < 0) return undefined;
@@ -111,7 +111,8 @@ export async function codexWeeklyUsage(stateDir: string, now: number, fs: Transc
     if (isNotFound(error)) return undefined;
     throw new Error(`Codex's sessions folder cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
   }
-  const recent: { readonly candidate: Awaited<ReturnType<typeof candidatesIn>>[number]; readonly modified: number }[] = [];
+  // By the time of the last change and not by the date folder, which is that of the session's start: a resumed session writes on in its old file.
+  const recent: { readonly candidate: Candidate; readonly modified: number }[] = [];
   for (const candidate of await candidatesIn(sessions, ignore)) {
     const modified = await lstat(candidate.file).then((s) => s.mtimeMs, () => undefined);
     if (modified !== undefined && modified >= now - MAX_AWAY) recent.push({ candidate, modified });

@@ -69,6 +69,11 @@ describe("the weekly window of a line", () => {
     expect(await read()).toEqual({ usedPercent: 41.5, resetsAt: RESET, at: NOON + MINUTE });
   });
 
+  it.each([0, 100, 104.5])("keeps a percentage of %d as Codex reports it", async (percent) => {
+    await put(1, weekly(percent));
+    expect(await read()).toEqual({ usedPercent: percent, resetsAt: RESET, at: NOON });
+  });
+
   it.each([
     ["rate_limits null", event(null)],
     ["both windows null", event({ limit_id: "codex", primary: null, secondary: null })],
@@ -181,6 +186,11 @@ describe("the files that are read", () => {
     await put(1, weekly(40), { modified: NOW - 9 * DAY });
     expect(await read()).toBeUndefined();
     expect(opened).toEqual([]);
+  });
+
+  it("are found in an old date folder too, where a resumed session writes on", async () => {
+    await put(1, weekly(40), { day: "2026/09/01" });
+    expect(await read()).toMatchObject({ usedPercent: 40 });
   });
 
   it("are read back no further than TRANSCRIPT_SCAN_BYTES", async () => {

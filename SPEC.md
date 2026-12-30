@@ -542,7 +542,8 @@ The worker is a preview: everything about a session is written from Codex's sour
   A conversation is resumed only from the session's own file, when that file and the thread's newest one name the session's folder.
   Klyro also reads the account's weekly usage from them (`src/runtimes/codex/weekly-usage.ts`, from the same source; no real session file has confirmed it).
   It takes the 20 files modified last, none changed more than 8 days ago, and in each reads back at most 2 MB from the end to the last `token_count` event with a weekly window: 10080 minutes, give or take 5%, of the account's own limit (`limit_id` missing, null or `codex`).
-  A file whose window has no sensible percentage, or no reset within the next 8 days, gives nothing.
+  A file whose window has no percentage that is a finite number of 0 or more, or no reset within the next 8 days, gives nothing.
+  A percentage above 100 counts as Codex reports it.
   Helpers' files and every file of a thread count here.
   Codex repeats a session's last known limits with a new time, so the newest number can be an old one: Klyro answers with the highest percentage among the newest event, those at most an hour older, and older ones whose reset is within 10 minutes of the newest one's.
   Only that percentage and the times of its event and its reset leave this reader.

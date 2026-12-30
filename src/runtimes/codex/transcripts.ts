@@ -120,7 +120,7 @@ async function firstLineOf(file: string, thread: string, fs: TranscriptFileSyste
 }
 
 /** A file whose place and name are a session file's. */
-interface Candidate {
+export interface Candidate {
   readonly file: string;
   readonly name: string;
   readonly thread: string;
