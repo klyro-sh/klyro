@@ -39,7 +39,7 @@ import { GITHUB_TARGET, type RuntimeSignIns } from "./runtime-sign-ins.js";
 import { TERMINAL_PAGES } from "./shared-terminal-pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
-import { InvalidRequest, Refusal } from "../refusal.js";
+import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
 import { linearKeyDigest } from "../linear/key.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
@@ -417,6 +417,8 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
  */
 export function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
   if (error instanceof HttpError) return { status: error.status, message: error.message };
+  // Before Refusal, whose subclass it is: the change was made, so the activity log keeps it.
+  if (error instanceof IncompleteChange) return { status: 500, message: error.message };
   if (error instanceof DraftNotFoundError || error instanceof DraftIdError) return { status: 404, message: error.message };
   // Before SignatureError, whose subclass it is: no signature was wrong, and the owner has something to do first.
   if (error instanceof PasskeyMissingError || error instanceof DraftError) return { status: 409, message: error.message };

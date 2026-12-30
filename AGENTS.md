@@ -180,6 +180,7 @@ flowchart LR
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
+  - `approved-sections.ts`: whether the approved section of a published ticket changed, and who changed it; nothing calls it yet.
   - `check.ts`: the plain-code check of a revision.
   - `issue-text.ts`: the titles and bodies of the issues a published draft becomes, with every text of the draft as data, their length limits, and the approved section of a ticket, found and hashed.
   - `model.ts`: the schemas, limits, revision hash and table of state moves.
@@ -191,7 +192,7 @@ flowchart LR
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
   - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason.
-  - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing.
+  - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`), and names the tickets Klyro published.
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
@@ -288,6 +289,7 @@ flowchart LR
   - `closed-tickets.ts`: how the clerk follows a closed ticket whose tracker does not show its last status.
   - `finding-answers.ts`: which answer about a held review finding counts and whether a "fix" still stands.
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
+  - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
   - `main-failure.ts`: how the clerk gives a failure of CI on `main` to a triage session, which `src/triage-start.ts` starts for it as for pull requests, or to the owner when it cannot (`main-failures.json`).
   - `merge-hold.ts`: the clerk's own hold for a merge answer: when it ends, and the "Hold it" that keeps it.
@@ -341,7 +343,7 @@ flowchart LR
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
-  - `stored-secrets.ts`: the scan's own check for values of the secret store.
+  - `stored-secrets.ts`: the scan's own check for values of the secret store, and the search of a repository's whole history for them, behind `klyro secret search`.
 - `src/refs.ts`: `TicketRef` and `ChangeRef` and the provider-neutral helpers: refs are parsed, formatted, compared and turned into folder names and links only through these.
   It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host.
   It imports nothing from node, so the web app uses it too.
@@ -404,7 +406,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only eight read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and five to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only nine read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and six to look for them: `klyro check scan` in a pull request's commits, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for both), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
@@ -445,6 +447,7 @@ flowchart LR
 - `src/terminal-activity.ts`: The activity log's lines of the owner's terminal commands: the lists of commands that leave a line and that leave none, what each line names, the terminal check, and the one place that writes them, which only `buildProgram` in `src/cli.ts` calls.
   A new command goes in one of the two lists, except under `worker` and `hook`; `test/terminal-activity.test.ts` checks it.
 - `src/tickets/`: Ticket refs, statuses, briefs and their review hash.
+  - `brief-secrets.ts`: whether a worker would get the secrets its brief's `secrets:` line names, for `src/tracks/service.ts`; its texts name no other secret.
 - `src/token-cost.ts`: Token cost per role and helper.
   It and the triage cost read transcripts through the role's runtime's `TranscriptSource`; Claude Code's is `src/runtimes/claude-code/transcripts.ts`, with the ratios of its models' tokens in `src/runtimes/claude-code/token-weights.ts`, Codex's `src/runtimes/codex/transcripts.ts`.
 - `src/tracker/`: The `Tracker` interface every ticket read and write goes through.

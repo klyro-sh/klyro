@@ -23,6 +23,7 @@ import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isClerkFindingQuestion } from "../decisions/model.js";
 import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
 import { errorReason } from "./errors.js";
+import { holdKey, HoldStore } from "./holds.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, type GateRecord, managerKey, mergeQuestionKey, SENT_RETENTION_MS } from "./state.js";
 import { dependencyCount, type PullFile } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
@@ -266,7 +267,11 @@ export interface ClerkReport {
  * triage's PRs are followed too (./triage-changes.ts). It calls no model. One clerk runs at a time; a second exits at once.
  */
 export class Clerk {
-  constructor(private readonly deps: ClerkDeps) {}
+  private readonly holds: HoldStore;
+
+  constructor(private readonly deps: ClerkDeps) {
+    this.holds = new HoldStore(deps);
+  }
 
   async run(): Promise<ClerkReport> {
     try {
@@ -297,19 +302,58 @@ export class Clerk {
    * the page's "Set status"). A hold the clerk had on it becomes the caller's
    * too: with its record gone, the clerk leaves the ticket alone until it is
    * set back to review. `setHeld` changes the status, with the checks every
-   * status set by hand gets. Waits for a running clerk to finish, as
-   * `approveMerge` does: a clerk that runs could write the record back.
+   * status set by hand gets, and `record` keeps what the caller said of the
+   * hold. Waits for a running clerk to finish, as `approveMerge` does: a clerk
+   * that runs could write the record back.
    */
-  async holdByHand(ticket: TicketRef, setHeld: () => Promise<unknown>): Promise<void> {
+  async holdByHand(ticket: TicketRef, setHeld: () => Promise<unknown>, record: () => Promise<void>): Promise<void> {
     await withLock(this.lockFile(), { clock: this.deps.clock, waitMs: 5 * 60_000 }, async () => {
       // The label first: when it fails, the clerk's own hold stays as it was.
       await setHeld();
       const state = await this.deps.state.read();
       const key = formatTicketRef(ticket).toLowerCase();
-      if (state.heldForMerge[key] === undefined) return;
-      delete state.heldForMerge[key];
-      await this.deps.state.write(state, this.deps.clock.now());
+      if (state.heldForMerge[key] !== undefined) {
+        delete state.heldForMerge[key];
+        await this.deps.state.write(state, this.deps.clock.now());
+      }
+      // Last: when it fails, the hold is the caller's all the same.
+      await record();
     });
+  }
+
+  /** The hold notes this run started with; none, with one note, when they cannot be read, and none on a dry run, which removes nothing. */
+  private async holdNotes(note: (line: string) => void): Promise<Set<string>> {
+    if (this.deps.dryRun === true) return new Set();
+    try {
+      return new Set((await this.holds.read()).keys());
+    } catch (error) {
+      note(`the reasons of holds could not be read (${errorReason(error)})`);
+      return new Set();
+    }
+  }
+
+  /** Removes the hold notes of a track's tickets that are not on hold any more, also when their label was changed on GitHub. */
+  private async dropHoldNotes(tickets: readonly Ticket[], noted: Set<string>, note: (line: string) => void): Promise<void> {
+    const over = tickets.filter((t) => t.statusProblem === undefined && (t.closed || t.status !== "held")).map((t) => holdKey(t.ref));
+    await this.removeHoldNotes(over.filter((key) => noted.has(key)), noted, note);
+  }
+
+  /** Removes the hold notes of tickets on none of `tracks`, which are all the registered ones, read fresh: a track added again would show a note that may be out of date. With no track every note goes; with a ticket list that is cut, none does. */
+  private async dropUntrackedHoldNotes(tracks: readonly FreshTrack[], noted: Set<string>, note: (line: string) => void): Promise<void> {
+    if (tracks.some((t) => t.track.ticketsTruncated)) return;
+    const tracked = new Set(tracks.flatMap((t) => t.track.tickets.map((ticket) => holdKey(ticket.ref))));
+    await this.removeHoldNotes([...noted].filter((key) => !tracked.has(key)), noted, note);
+  }
+
+  /** A failure empties `noted`, so that the rest of the run neither waits for the lock again nor says the same twice. */
+  private async removeHoldNotes(keys: readonly string[], noted: Set<string>, note: (line: string) => void): Promise<void> {
+    if (keys.length === 0) return;
+    try {
+      await this.holds.remove(keys);
+    } catch (error) {
+      noted.clear();
+      note(`the reasons of ended holds could not be removed (${errorReason(error)}); tried again next run`);
+    }
   }
 
   /** Writes events an earlier run could not, oldest first. */
@@ -387,6 +431,7 @@ export class Clerk {
     const closedTracks = new Set<string>();
     const taken = new TakenFindings({ stateDir: this.deps.stateDir, clock: this.deps.clock, events: this.deps.events, dryRun: this.deps.dryRun === true, act, note });
     const links = viewer === undefined ? [] : await taken.links();
+    const holdNotes = viewer === undefined ? new Set<string>() : await this.holdNotes(note);
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
@@ -406,6 +451,7 @@ export class Clerk {
         continue;
       }
       fresh.push({ entry, track: view.track });
+      await this.dropHoldNotes(view.track.tickets, holdNotes, note);
       // Under the budget guard, the tickets this run still reads: those whose last read had an open PR, with that PR.
       const withPull = new Map<string, NonNullable<ClerkState["tickets"][string]["pull"]>>();
       if (low !== undefined) {
@@ -501,6 +547,9 @@ export class Clerk {
         note(`${name}: whether it is finished could not be followed (${errorReason(error)}); tried again next run`);
       }
     }
+    // Not `readAll`: that is also false when only a ticket's PRs were not read.
+    const everyTrack = fresh.length === entries.length;
+    if (everyTrack) await this.dropUntrackedHoldNotes(fresh, holdNotes, note);
     try {
       await finished?.dropUnlisted(entries.map((e) => e.ref), { act, note });
     } catch (error) {
@@ -526,8 +575,6 @@ export class Clerk {
       const key = formatTicketRef(ref).toLowerCase();
       return heldAtStart.has(key) || state.heldForMerge[key] !== undefined;
     };
-    // Not `readAll`: that is also false when only a ticket's PRs were not read.
-    const everyTrack = fresh.length === entries.length;
     await this.sendByTrack(state, report, blockerEvents(state.sent, { tracks: fresh, everyTrack, clerkHolds, now: this.deps.clock.now() }), "blocker");
     const kept = entries.filter((e) => !closedTracks.has(formatTicketRef(e.ref).toLowerCase()));
     const trackNames = kept.map((e) => formatTicketRef(e.ref));
