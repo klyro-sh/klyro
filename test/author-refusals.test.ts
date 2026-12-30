@@ -276,7 +276,7 @@ describe("a track author's start text", () => {
   const cases = ["startup", "resume", "clear", "compact"].flatMap((source) => [false, true].map((away) => ({ source, away })));
 
   it.each(cases)("has the role, the draft and the skill after the shared rules ($source, away: $away)", async ({ source, away }) => {
-    const text = await sessionStartContext(env, { source }, undefined, away);
+    const text = await sessionStartContext(env, { source }, undefined, { away });
     const [rules = "", session = ""] = text.split("\n## This session\n\n");
     expect(rules.startsWith("# Klyro rules")).toBe(true);
     expect(session.split("\n")).toEqual([

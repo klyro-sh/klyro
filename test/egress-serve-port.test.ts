@@ -317,7 +317,7 @@ describe("a session with an environment, on real ports", () => {
     expect(notes).toEqual([]);
     const { port } = JSON.parse(await readFile(egressFile(stateDir, record.name), "utf8")) as { port: number };
     const lineFile = join(await tempDir(), "env.sh");
-    await prepareShell({ CLAUDE_ENV_FILE: lineFile, KLYRO_SESSION: record.name }, stateDir);
+    await prepareShell({ CLAUDE_ENV_FILE: lineFile, KLYRO_SESSION: record.name }, stateDir, async () => []);
     const program = `require("node:https").get({ host: "${HOST}", port: ${hostPort}, path: "/", headers: { authorization: "Bearer klyro-secret:openai" } }, (r) => { console.log(r.statusCode); r.pipe(process.stdout); }).on("error", (e) => { console.log(e); });`;
     const child = spawn("bash", ["-c", '. "$1"; env; node -e "$2"', "bash", lineFile, program], {
       // The Node that runs this test comes first.

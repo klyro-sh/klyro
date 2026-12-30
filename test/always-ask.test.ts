@@ -231,6 +231,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/sessions/own-change.ts",
       "src/sessions/own-artifact.ts",
       "src/sessions/worker-self.ts",
+      "src/sessions/worker-secrets.ts",
       "src/sessions/new-file.ts",
       "src/sessions/follow-up.ts",
       "src/sessions/report.ts",
