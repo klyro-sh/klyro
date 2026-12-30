@@ -328,6 +328,7 @@ flowchart LR
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
 - `src/push/queue.ts`: What waits for a push and which pushes were made (`identity/push-queue.json`): its schema, limits and store, and what `GET /push/items/{id}` answers.
 - `src/push/send.ts`: `PushSender`, whose `send` is the one way to send a push: its checks, tries and waits, and the removal of a dead address; `src/push/notify.ts` and `klyro push test` call it.
+- `src/push/sources.ts`: What the notifier reads, the open decisions and the tracks' event logs, each again only once it changed, and whether an item still stands by them.
 - `src/push/title.ts`: The title of a push: the fixed words, the group's, and the check and cleaning of a decision's question.
 - `src/push/transport.ts`: The requests to Apple and Google: the four fixed hosts, TLS, the time limit, and how much of an answer is read.
 - `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.

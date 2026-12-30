@@ -1,25 +1,19 @@
 import { inWindow } from "../away.js";
-import { type Clock, DAY } from "../clock.js";
+import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
-import { type Decision, isTrustDecision } from "../decisions/model.js";
-import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
-import type { EventBus, KlyroEvent } from "../events/bus.js";
-import { fileStamp } from "../fsutil.js";
 import { fileExists } from "../identity/common.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { isAnyClerkMergeQuestion } from "../pipeline/merge-hold.js";
-import { isQuestionReminder } from "../pipeline/reminders.js";
-import { changeIdentity, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketIdentity, type TicketRef } from "../refs.js";
+import { formatTicketRef } from "../refs.js";
 import type { StoredSecretCheck } from "../secret-store/outgoing.js";
-import { SAFE_NAME } from "../sessions/activity.js";
 import { safeText } from "../text.js";
 import { PUSH_PLATFORM_WORDS, type PushPlatform } from "../web/shared-push.js";
 import type { PushCredentials } from "./credentials.js";
 import type { CountingPhones, PushPhone } from "./phones.js";
-import { countOf, type EventItem, keptPushes, type MadePush, MAX_ITEMS, newPushId, type PushItem, type PushQueue, PushQueueDamagedError, type PushQueueStore, queueText } from "./queue.js";
-import { InvalidPushError, type PushResult, type PushSender } from "./send.js";
+import { countOf, keptPushes, type MadePush, MAX_ITEMS, newPushId, type PushItem, type PushQueue, PushQueueDamagedError, type PushQueueStore, queueText } from "./queue.js";
+import { endText, InvalidPushError, type PushResult, type PushSender, waitAfter } from "./send.js";
+import { AGAIN_MS, isOf, keyOf, type LogEvent, passed, PushSources, type PushSourcesDeps, type Standing } from "./sources.js";
 import { groupTitle, itemTitle, type KindCounts, PUSH_KINDS, type PushKind } from "./title.js";
-import { MINUTE, type PushNetwork } from "./transport.js";
+import { closable, type ClosableNetwork, MINUTE, type PushNetwork } from "./transport.js";
 
 /**
  * Sends a push for each new decision, merge question, worker's question and
@@ -34,15 +28,11 @@ import { MINUTE, type PushNetwork } from "./transport.js";
 export const PASS_MS = 5_000;
 /** How long a new push waits for more items, and after the push before it. */
 const GROUP_MS = MINUTE;
-/** A decision folder or log that could not be read is read again after this, and the last look is written this often. */
-const AGAIN_MS = MINUTE;
 /** No push is made or tried for this long after the phones, the clients or the keys could not be read. */
 const HOLD_MS = 10 * MINUTE;
 /** The least wait after each try but the last. */
 const WAITS_MS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 60 * MINUTE] as const;
 const MAX_TRIES = WAITS_MS.length + 1;
-/** Klyro makes a new JWT for Apple after a refusal at the earliest then. */
-const REFUSED_MS = 20 * MINUTE;
 /** How long the server's stop waits for the requests under way. */
 export const CUT_MS = 3_000;
 
@@ -58,14 +48,9 @@ const DAMAGED_LINE = "push notifications: the list of what waits was damaged, so
 
 type Settings = Pick<KlyroConfig, "push" | "awayHours" | "timeZone">;
 
-export interface PushNotifierDeps {
+export interface PushNotifierDeps extends PushSourcesDeps {
   readonly queue: PushQueueStore;
   readonly phones: () => Promise<CountingPhones>;
-  readonly decisions: Pick<DecisionStore, "ids" | "list" | "get">;
-  readonly decisionsDir: string;
-  /** The registered tracks. */
-  readonly tracks: () => Promise<readonly TicketRef[]>;
-  readonly events: Pick<EventBus, "read" | "fileFor">;
   /** Read afresh by each pass. */
   readonly settings: () => Promise<Settings>;
   readonly credentials: () => Promise<PushCredentials>;
@@ -76,52 +61,6 @@ export interface PushNotifierDeps {
   readonly clock: Clock;
   readonly log: (line: string) => void;
 }
-
-/** What was read of a folder or file, kept until its stamp changes. */
-interface Kept<T> {
-  readonly stamp: string;
-  readonly readAt: number;
-  /** Undefined when it could not be read. */
-  readonly value: T | undefined;
-  /** False when it, or a part of it, has to be read again though nothing changed. */
-  readonly whole: boolean;
-  readonly error?: unknown;
-}
-
-interface OpenDecision {
-  readonly kind: "decision" | "merge";
-  readonly at: string;
-  readonly question: string;
-  readonly trustFolder: boolean;
-}
-
-interface DecisionsRead {
-  readonly open: ReadonlyMap<string, OpenDecision>;
-  /** The ids whose file cannot be read. */
-  readonly unread: ReadonlySet<string>;
-}
-
-/** An event with its refs in the form they are compared by, and the item it makes, if any. */
-interface LogEvent {
-  readonly id: number;
-  readonly at: string;
-  readonly type: string;
-  readonly ticket: string | undefined;
-  readonly pr: string | undefined;
-  readonly item: Omit<EventItem, "seen"> | undefined;
-}
-
-interface LogRead {
-  readonly oldest: number;
-  readonly newest: number;
-  /** Only those of ENDING and those with an item. */
-  readonly events: readonly LogEvent[];
-}
-
-/** The events that end an item, or may. */
-const ENDING: ReadonlySet<string> = new Set(["merged", "ticket-closed", "pr-closed", "ci-failed"]);
-
-type Standing = "stands" | "ended" | "unread";
 
 interface DueTry {
   readonly push: MadePush;
@@ -148,10 +87,7 @@ export class PushNotifier {
   private cancelTimer = (): void => {};
   /** The lines logged since a pass last went well. */
   private readonly said = new Set<string>();
-
-  private decisions: Kept<DecisionsRead> | undefined;
-  /** By the track's identity. */
-  private logs = new Map<string, Kept<LogRead>>();
+  private readonly sources: PushSources;
   /** The last look before a log could no longer be read, by the track's identity: what came since is still new if the log was replaced meanwhile. */
   private readonly lookBefore = new Map<string, number>();
 
@@ -164,6 +100,7 @@ export class PushNotifier {
   private unsaved: { readonly onDisk: string | undefined; readonly next: string } | undefined;
 
   constructor(private readonly deps: PushNotifierDeps) {
+    this.sources = new PushSources(deps);
     this.network = closable(deps.network);
     this.sender = deps.sender({ credentials: () => (this.keys ??= deps.credentials()), network: this.network.network });
   }
@@ -285,55 +222,21 @@ export class PushNotifier {
 
   /** Notes all that is there as seen, so that nothing old is ever sent. */
   private async firstLook(start: number): Promise<void> {
-    this.decisions = undefined;
-    this.logs = new Map();
+    this.sources.forget();
     this.lookBefore.clear();
-    const { tracks, decisions } = await this.read([], start);
+    const { tracks, decisions } = await this.sources.read([], start);
     if (decisions.value === undefined) throw decisions.error;
     const { open, unread } = decisions.value;
     const logs = [...tracks].map(([key, track]) => {
-      const log = this.logs.get(key)?.value;
+      const log = this.sources.log(key);
       return log === undefined ? { track: formatTicketRef(track), from: start } : { track: formatTicketRef(track), after: log.newest };
     });
     await this.deps.queue.write(queueText({ version: 1, lookedAt: start, decisions: [...open.keys(), ...unread], logs, waiting: { items: [] }, pushes: [] }));
   }
 
-  /** Reads again what changed. Gives the registered tracks by their identity, and what is known of the decisions. */
-  private async read(noted: readonly string[], now: number): Promise<{ readonly tracks: ReadonlyMap<string, TicketRef>; readonly decisions: Kept<DecisionsRead> }> {
-    const tracks = new Map((await this.deps.tracks()).map((ref) => [ticketIdentity(ref), ref]));
-    const decisions = await readAgain(this.decisions, this.deps.decisionsDir, now, () => this.readDecisions(noted));
-    const logs = new Map<string, Kept<LogRead>>();
-    for (const [key, track] of tracks) {
-      const { events } = this.deps;
-      logs.set(key, await readAgain(this.logs.get(key), events.fileFor(track), now, async () => ({ value: logOf(track, await events.read(track)), whole: true })));
-    }
-    this.decisions = decisions;
-    this.logs = logs;
-    return { tracks, decisions };
-  }
-
-  private async readDecisions(noted: readonly string[]): Promise<{ value: DecisionsRead; whole: boolean }> {
-    const { decisions } = this.deps;
-    const listed = await decisions.list();
-    const open = new Map(listed.filter((d) => d.status === "open").map((d) => [d.posted.id, openDecision(d)]));
-    const known = new Set(listed.map((d) => d.posted.id));
-    const unread = new Set<string>();
-    // The ids after the list: one posted between the two is read here. `list` leaves out what it cannot read.
-    for (const id of new Set([...(await decisions.ids()), ...noted])) {
-      if (known.has(id)) continue;
-      try {
-        const decision = await decisions.get(id);
-        if (decision.status === "open") open.set(id, openDecision(decision));
-      } catch (error) {
-        if (!(error instanceof DecisionNotFoundError)) unread.add(id);
-      }
-    }
-    return { value: { open, unread }, whole: unread.size === 0 };
-  }
-
   /** Brings the queue up to date: what ended goes, and what is new comes. It works on what is kept in memory too, since another process may have written the queue. */
   private async look({ queue, start, settings, phones }: Pass): Promise<void> {
-    const { tracks, decisions: { value: decisions } } = await this.read(queue.decisions, start);
+    const { tracks, decisions: { value: decisions } } = await this.sources.read(queue.decisions, start);
     const fresh: PushItem[] = [];
 
     if (decisions !== undefined) {
@@ -350,7 +253,7 @@ export class PushNotifier {
     queue.logs = [...tracks].map(([key, ref]) => {
       const track = formatTicketRef(ref);
       const place = places.get(key) ?? { track, from: queue.lookedAt };
-      const log = this.logs.get(key)?.value;
+      const log = this.sources.log(key);
       if (log === undefined) {
         if (!this.lookBefore.has(key)) this.lookBefore.set(key, queue.lookedAt);
         return place;
@@ -393,31 +296,9 @@ export class PushNotifier {
     }
   }
 
-  /** Whether an item is still to be sent, by what this pass read. */
+  /** Whether an item is still to be sent: its setting is on, and what this pass read does not end it. */
   private standing(item: PushItem, { push }: Settings, now: number): Standing {
-    if (!push[SETTING[item.kind]]) return "ended";
-    if ("decision" in item) {
-      const read = this.decisions?.value;
-      if (read === undefined || read.unread.has(item.decision)) return "unread";
-      return read.open.has(item.decision) ? "stands" : "ended";
-    }
-    const key = keyOf(item.track);
-    const kept = this.logs.get(key);
-    // Not registered, or too old.
-    if (kept === undefined || passed(Date.parse(item.at), DAY, now)) return "ended";
-    const log = kept.value;
-    if (log === undefined) return "unread";
-    const own = log.events.find((event) => event.id === item.event);
-    // Missing below the oldest event, it was trimmed; anywhere else, or with another time, the log is not the one it came from.
-    if (own === undefined ? !(item.event < log.oldest) : own.at !== item.at) return "ended";
-    const ticket = keyOf(item.ticket);
-    const pr = changeKeyOf(item.pr);
-    const ends = ({ id, type, ...event }: LogEvent): boolean => {
-      if (id <= item.event) return false;
-      if (type === "merged" || type === "ticket-closed") return ticket !== undefined && event.ticket === ticket;
-      return item.kind === "failed-checks" && (type === "pr-closed" || type === "ci-failed") && pr !== undefined && event.pr === pr;
-    };
-    return log.events.some(ends) ? "ended" : "stands";
+    return push[SETTING[item.kind]] ? this.sources.standing(item, now) : "ended";
   }
 
   // ---- sending ----
@@ -479,7 +360,7 @@ export class PushNotifier {
   private async titleOf(item: PushItem, look: StoredSecretCheck["look"]): Promise<string> {
     if (!("decision" in item)) return itemTitle({ kind: item.kind, ticket: item.ticket, pr: item.pr }, look);
     // It stands, so it was read.
-    const { question = "", trustFolder = true } = this.decisions?.value?.open.get(item.decision) ?? {};
+    const { question = "", trustFolder = true } = this.sources.decision(item.decision) ?? {};
     return itemTitle({ kind: item.kind, question, trustFolder }, look);
   }
 
@@ -530,103 +411,6 @@ export class PushNotifier {
   }
 }
 
-/** How long the result asks to wait before the next try; undefined when there is none. A phone that is gone may have registered again by the next pass, which else ends it. */
-function waitAfter(result: PushResult): number | undefined {
-  if (result.state === "later") return result.waitMs;
-  if (result.state === "refused") return REFUSED_MS;
-  return result.state === "gone" ? 0 : undefined;
-}
-
-/** Why a push ended without being accepted, in fixed words; undefined when nothing went wrong. */
-function endText(result: PushResult): string | undefined {
-  switch (result.state) {
-    case "delivered":
-    case "gone":
-      return undefined;
-    case "dropped":
-      return "the phone's address is dead";
-    case "no-key":
-      return result.text;
-    case "refused":
-      return `the key was refused (${result.code})`;
-    case "failed":
-    case "later":
-      return result.reason;
-  }
-}
-
-/** Whether `ms` passed since then. A time later than now says that the clock was set back, and nothing about its age. */
-const passed = (since: number, ms: number, now: number): boolean => since > now || now - since >= ms;
-
-async function readAgain<T>(kept: Kept<T> | undefined, path: string, now: number, read: () => Promise<{ readonly value: T; readonly whole: boolean }>): Promise<Kept<T>> {
-  // Before the read: a change during it then shows at the next pass.
-  const stamp = await fileStamp(path);
-  if (kept !== undefined && kept.stamp === stamp && (kept.whole || !passed(kept.readAt, AGAIN_MS, now))) return kept;
-  try {
-    return { stamp, readAt: now, ...(await read()) };
-  } catch (error) {
-    return { stamp, readAt: now, value: undefined, whole: false, error };
-  }
-}
-
-const openDecision = (decision: Decision): OpenDecision => ({
-  kind: isAnyClerkMergeQuestion(decision) ? "merge" : "decision",
-  at: decision.postedAt,
-  question: decision.posted.question,
-  trustFolder: isTrustDecision(decision),
-});
-
-function logOf(track: TicketRef, events: readonly KlyroEvent[]): LogRead {
-  const ids = events.map(({ id }) => id);
-  const shown = formatTicketRef(track);
-  return {
-    // Of an empty log nothing was trimmed.
-    oldest: ids.reduce((a, b) => Math.min(a, b), ids[0] ?? 0),
-    newest: ids.reduce((a, b) => Math.max(a, b), 0),
-    events: events.flatMap((event) => {
-      const item = itemOf(shown, event);
-      if (item === undefined && !ENDING.has(event.type)) return [];
-      return [{ id: event.id, at: event.at, type: event.type, ticket: keyOf(event.ticket), pr: changeKeyOf(event.pr), item }];
-    }),
-  };
-}
-
-/** The item an event makes. Its detail is not in it, and its refs only when each of them parses. */
-function itemOf(track: string, event: KlyroEvent): LogEvent["item"] {
-  const kind = event.type === "ci-failed" ? "failed-checks" : event.type === "worker-question" && !isQuestionReminder(event) ? "question" : undefined;
-  if (kind === undefined) return undefined;
-  return { kind, at: event.at, track, event: event.id, ...refsOf(event), ...(event.session !== undefined && SAFE_NAME.test(event.session) ? { session: event.session } : {}) };
-}
-
-function refsOf({ ticket, pr }: KlyroEvent): { ticket?: string; pr?: string } {
-  try {
-    return { ...(ticket !== undefined ? { ticket: formatTicketRef(parseTicketRef(ticket)) } : {}), ...(pr !== undefined ? { pr: formatChangeRef(parseChangeRef(pr)) } : {}) };
-  } catch {
-    return {};
-  }
-}
-
-/** The text two refs of one ticket share; undefined for none, or one that does not parse. */
-function keyOf(ticket: string): string;
-function keyOf(ticket: string | undefined): string | undefined;
-function keyOf(ticket: string | undefined): string | undefined {
-  try {
-    return ticket === undefined ? undefined : ticketIdentity(parseTicketRef(ticket));
-  } catch {
-    return undefined;
-  }
-}
-
-function changeKeyOf(pr: string | undefined): string | undefined {
-  try {
-    return pr === undefined ? undefined : changeIdentity(parseChangeRef(pr));
-  } catch {
-    return undefined;
-  }
-}
-
-const isOf = (item: PushItem, track: string, event: LogEvent): boolean => "event" in item && item.event === event.id && item.at === event.at && keyOf(item.track) === track;
-
 /** The counts without the kinds whose setting is off. */
 const withSettings = (counts: KindCounts, { push }: Settings): KindCounts => Object.fromEntries(PUSH_KINDS.flatMap((kind) => (counts[kind] !== undefined && push[SETTING[kind]] ? [[kind, counts[kind]]] : [])));
 
@@ -644,51 +428,5 @@ function lookOnce(look: StoredSecretCheck["look"]): StoredSecretCheck["look"] {
     const looked = await look(payload);
     if ("unread" in looked) unread = looked;
     return looked;
-  };
-}
-
-interface ClosableNetwork {
-  readonly network: PushNetwork;
-  /** From now on every connection is refused. */
-  close(): void;
-  /** Destroys the connections still open, with their sockets. */
-  cut(): void;
-}
-
-function closable(real: PushNetwork): ClosableNetwork {
-  let closed = false;
-  let isCut = false;
-  const open = new Set<{ destroy(): unknown }>();
-  const keep = (part: { destroy(): unknown; once(event: "close", listener: () => void): unknown }): void => {
-    open.add(part);
-    part.once("close", () => open.delete(part));
-    if (isCut) part.destroy();
-  };
-  const refuse = (): void => {
-    if (closed) throw new Error("the server stops");
-  };
-  return {
-    network: {
-      after: real.after,
-      http2: (authority, options) => {
-        refuse();
-        const session = real.http2(authority, options);
-        keep(session);
-        session.once("connect", (_session, socket) => keep(socket));
-        return session;
-      },
-      https: (options) => {
-        refuse();
-        const request = real.https(options);
-        keep(request);
-        request.once("socket", keep);
-        return request;
-      },
-    },
-    close: () => void (closed = true),
-    cut: () => {
-      isCut = true;
-      for (const part of [...open]) part.destroy();
-    },
   };
 }

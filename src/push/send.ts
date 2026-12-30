@@ -4,7 +4,7 @@ import { AppleSender } from "./apple.js";
 import { type AppleEnvironment, type PushCredentials, PUSH_SETUP, type Stored } from "./credentials.js";
 import { GoogleSender } from "./google.js";
 import { type PushPhone, type PushPhoneStore, samePhone } from "./phones.js";
-import type { Outcome, PushNetwork } from "./transport.js";
+import { MINUTE, type Outcome, type PushNetwork } from "./transport.js";
 
 /**
  * Sends one push to one registered phone (SPEC "Push notifications"),
@@ -134,4 +134,32 @@ function checkPush({ title, id }: Push): void {
 function usable<T>(stored: Stored<T>, which: AppleEnvironment | "google"): T | string {
   if (stored.state === "set") return stored;
   return stored.state === "problem" ? stored.message : `no key is set for it; set one with \`${PUSH_SETUP[which]}\``;
+}
+
+/** Klyro makes a new JWT for Apple after a refusal at the earliest then. */
+const REFUSED_MS = 20 * MINUTE;
+
+/** How long the result asks to wait before the next try; undefined when there is none. A phone that is gone may have registered again by the next pass, which else ends it. */
+export function waitAfter(result: PushResult): number | undefined {
+  if (result.state === "later") return result.waitMs;
+  if (result.state === "refused") return REFUSED_MS;
+  return result.state === "gone" ? 0 : undefined;
+}
+
+/** Why a push ended without being accepted, in fixed words; undefined when nothing went wrong. */
+export function endText(result: PushResult): string | undefined {
+  switch (result.state) {
+    case "delivered":
+    case "gone":
+      return undefined;
+    case "dropped":
+      return "the phone's address is dead";
+    case "no-key":
+      return result.text;
+    case "refused":
+      return `the key was refused (${result.code})`;
+    case "failed":
+    case "later":
+      return result.reason;
+  }
 }
