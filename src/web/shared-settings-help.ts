@@ -1271,7 +1271,7 @@ const CONFIG_HELP: SettingsHelp = {
     risk: "high",
     confirm: { value: true, text: "Klyro will make a branch and open a pull request in releaseReminder.repo by itself, in your name, whenever a release is due whose version is not on main. You still merge it and sign the tag. Turn it on?" },
     takesEffect: "now",
-    source: "src/release-reminder.ts",
+    source: "src/release-pull.ts",
     related: ["releaseReminder.repo", "releaseReminder.afterDays"],
   },
 
