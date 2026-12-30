@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { Runner, RunResult } from "./exec.js";
 import { cut, redactUrl, safeText } from "./text.js";
 
@@ -90,4 +91,28 @@ export function commandsFor(deps: ReleaseDeps): Commands {
 
 export function failed(args: readonly string[], result: RunResult): Unavailable {
   return new Unavailable(`git ${args[0] ?? ""} failed: ${quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`)}`);
+}
+
+/** What git prints with these lines on its standard input. */
+export function readWith(deps: ReleaseDeps, lines: readonly string[], args: readonly string[]): Promise<string> {
+  const run: ReleaseDeps["run"] = (program, all, options) => deps.run(program, all, { ...options, input: `${lines.join("\n")}\n` });
+  return commandsFor({ ...deps, run }).read(args);
+}
+
+/** The texts of the blobs of at most `maxBytes`. One git process gives their sizes, and one reads those that are small enough. `what` names one of them. */
+export async function readSmallBlobs(deps: ReleaseDeps, blobs: readonly string[], maxBytes: number, what: string): Promise<ReadonlyMap<string, string>> {
+  if (blobs.length === 0) return new Map();
+  const lines = (await readWith(deps, blobs, ["cat-file", "--batch-check=%(objectname) %(objectsize)"])).trimEnd().split("\n");
+  const sizes = new Map(lines.map((line) => /^([0-9a-f]+) (\d+)$/.exec(line)).map((match) => [match?.[1], Number(match?.[2])]));
+  const small = blobs.filter((blob) => {
+    const size = sizes.get(blob);
+    if (size === undefined) throw new Unavailable(`git cat-file did not give the size of every ${what}`);
+    return size <= maxBytes;
+  });
+  if (small.length === 0) return new Map();
+  // Each text starts after a line none of them can hold, since it is drawn now.
+  const mark = randomBytes(16).toString("hex");
+  const sections = (await readWith(deps, small, ["cat-file", `--batch=${mark} %(objectname)`])).split(`${mark} `).slice(1);
+  if (sections.length !== small.length) throw new Unavailable(`git cat-file did not give every ${what}`);
+  return new Map(sections.map((section) => [section.slice(0, section.indexOf("\n")), section.slice(section.indexOf("\n") + 1)]));
 }

@@ -338,7 +338,7 @@ flowchart LR
   It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host.
   It imports nothing from node, so the web app uses it too.
 - `src/refusal.ts`: `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400.
-- `src/release-git.ts`: `commandsFor`, the one way the release check and the survey run git.
+- `src/release-git.ts`: `commandsFor`, the one way the release check and the survey run git, and the reads of many objects in one git process for the release reminder.
 - `src/release-reminder.ts`: the reminder that a release is due (the daily step, `release-reminder.json`, the Inbox item and its "Not now").
 - `src/release-steps.ts`: what a release that is due would bring, which version to use, which commit to tag (it reads CI on `main`) and the commands for the tag, for that record and item.
 - `src/release-text.ts`: `releaseSentence`, the one text of the update's readers on `release`.

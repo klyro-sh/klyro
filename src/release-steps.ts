@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { CHANGE_TYPES, type RawChange } from "./changelog.js";
 import type { After } from "./clock.js";
@@ -6,7 +5,7 @@ import type { CiJob, CodeHost, PushRun } from "./codehost/codehost.js";
 import { COMMIT_ID } from "./patterns.js";
 import { MACOS_JOB } from "./pipeline/macos-rerun.js";
 import { isHigherRelease, type LastRelease, SIGNERS_FILE, versionOf } from "./release.js";
-import { type Commands, commandsFor, type ReleaseDeps, Unavailable } from "./release-git.js";
+import { type Commands, commandsFor, readSmallBlobs, readWith, type ReleaseDeps, Unavailable } from "./release-git.js";
 import { shown } from "./shown.js";
 import { UBUNTU_JOB } from "./tracks/failure-report.js";
 import type { NeedRelease } from "./web/shared.js";
@@ -320,30 +319,6 @@ function stateOf(name: string, jobs: readonly CiJob[], run: PushRun | undefined)
   if (job.status !== "completed") return "running";
   if (job.conclusion === "success") return "passed";
   return job.conclusion === "skipped" ? "did-not-run" : "failed";
-}
-
-/** What git prints with these lines on its standard input. */
-function readWith(deps: ReleaseDeps, lines: readonly string[], args: readonly string[]): Promise<string> {
-  const run: ReleaseDeps["run"] = (program, all, options) => deps.run(program, all, { ...options, input: `${lines.join("\n")}\n` });
-  return commandsFor({ ...deps, run }).read(args);
-}
-
-/** The texts of the blobs of at most `maxBytes`. One git process gives their sizes, and one reads those that are small enough. `what` names one of them. */
-export async function readSmallBlobs(deps: ReleaseDeps, blobs: readonly string[], maxBytes: number, what: string): Promise<ReadonlyMap<string, string>> {
-  if (blobs.length === 0) return new Map();
-  const lines = (await readWith(deps, blobs, ["cat-file", "--batch-check=%(objectname) %(objectsize)"])).trimEnd().split("\n");
-  const sizes = new Map(lines.map((line) => /^([0-9a-f]+) (\d+)$/.exec(line)).map((match) => [match?.[1], Number(match?.[2])]));
-  const small = blobs.filter((blob) => {
-    const size = sizes.get(blob);
-    if (size === undefined) throw new Unavailable(`git cat-file did not give the size of every ${what}`);
-    return size <= maxBytes;
-  });
-  if (small.length === 0) return new Map();
-  // Each text starts after a line none of them can hold, since it is drawn now.
-  const mark = randomBytes(16).toString("hex");
-  const sections = (await readWith(deps, small, ["cat-file", `--batch=${mark} %(objectname)`])).split(`${mark} `).slice(1);
-  if (sections.length !== small.length) throw new Unavailable(`git cat-file did not give every ${what}`);
-  return new Map(sections.map((section) => [section.slice(0, section.indexOf("\n")), section.slice(section.indexOf("\n") + 1)]));
 }
 
 interface Entry extends AddedEntry {
