@@ -2832,9 +2832,18 @@ These rules hold across the whole section.
   It can move another track's ticket under its own track first, and then gets its own track's environment.
   And it can start another track's manager with a first message of its own, or send a message to another track's running manager or worker.
   Such a worker still sees only placeholders, and the proxy sends a secret only to the hosts the owner signed.
-- A worker that may not get secrets by these rules starts without them, and `klyro doctor` will name its track (klyro-sh/klyro#334).
+- A worker that may not get secrets by these rules starts without them.
   So does one whose binding does not count, one with no entry that counts, one that starts while `CLAUDE_CONFIG_DIR` in Klyro's own environment is relative or holds a character that deny rules read as a pattern, and one that starts while a worker outside the proxy runs ("The ports" in [The egress proxy](#the-egress-proxy)).
   The start says why ("A start" there).
+- `klyro doctor` and System > Health show an `environments` check (`src/doctor-secrets.ts`).
+  It looks at the environments bound to a repo or to a registered track.
+  One finding names the tracks and repos whose workers get no secrets, with the first cause that holds: `sessions.network.egressProxy` is off, the workers' runtime cannot use the proxy, `sessions.sandbox.enabled` is off, the sandbox cannot run and `whenUnavailable` is `guard-only`, `CLAUDE_CONFIG_DIR` is one that deny rules cannot name, or a worker outside the proxy runs.
+  The last two name only bindings whose environment has an entry that counts.
+  Where no worker starts at all, the `sandbox` or `runtime` check says so, and this one names no cause.
+  The other findings are a binding, an entry or a broker command that does not count, a secret without a value in the store, an entry with a host that the workers' allowlist does not have, and an environment where nothing counts.
+  All of these warn; environments, or anything else it needs, that cannot be read fail it.
+  It names at most 8 findings, and offers no button that changes a setting.
+  Of the store it reads only the names, its texts hold no host, header or variable of an entry, and in a Klyro session it checks nothing.
 - A worker whose network does not go through the proxy does not start, and is not restored, while another session has secrets ("The ports" there).
 - A worker that may get them does not start, and is not restored, while the proxy cannot serve it or the environments or the store cannot be read, and the owner is told why.
 - When the proxy stops during a session, that session's commands have no network until it is back.
@@ -2913,7 +2922,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1198 | [The secret store](#the-secret-store), built: `klyro secret search`, which looks for the stored values in a repository's whole history ("[Quality gate](#quality-gate)", **Stored secrets**) |
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
-| klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
+| klyro-sh/klyro#334 | The `environments` check of `klyro doctor`, built: the tracks and repos whose workers get no secrets, and why, and what is wrong with a bound environment |
 | klyro-sh/klyro#335 | [The secret store](#the-secret-store): the contract test suite that every store passes (`test/secret-store-contract.ts`), and an in-memory store for other tests (`test/fake-secret-store.ts`) |
 | klyro-sh/klyro#336 | Tests with a hostile worker against every heading, from [The secret store](#the-secret-store) to [Audit](#audit), and what they add to [Known limits](#known-limits) |
 | klyro-sh/klyro#337 | The owner's documentation of the whole section, from [The secret store](#the-secret-store) to [Known limits](#known-limits), once the feature ships |
