@@ -16,14 +16,49 @@ const MAX_DEPTH = 100;
 const FIRST_BUFFER = 64 * 1024;
 
 /**
+ * Bytes in one buffer that grows up to a limit. Chunks are copied into it,
+ * since bytes that come one at a time would otherwise cost a hundred times
+ * their size.
+ */
+export class ByteBuffer {
+  private buffer: Buffer;
+  size = 0;
+
+  constructor(private readonly limit: number) {
+    this.buffer = Buffer.allocUnsafe(Math.min(FIRST_BUFFER, limit));
+  }
+
+  /** Adds `chunk`, or nothing and says so when that would pass the limit. */
+  add(chunk: Buffer): boolean {
+    const size = this.size + chunk.length;
+    if (size > this.limit) return false;
+    if (size > this.buffer.length) {
+      const larger = Buffer.allocUnsafe(Math.min(this.limit, Math.max(this.buffer.length * 2, size)));
+      this.buffer.copy(larger, 0, 0, this.size);
+      this.buffer = larger;
+    }
+    chunk.copy(this.buffer, this.size);
+    this.size = size;
+    return true;
+  }
+
+  /** What is in it, until the next change. */
+  bytes(): Buffer {
+    return this.buffer.subarray(0, this.size);
+  }
+
+  clear(): void {
+    this.size = 0;
+  }
+}
+
+/**
  * Reads a body, and no further than `take` allows: it gets the size of each
- * chunk and throws to stop. The chunks are copied into one buffer, since a
- * body sent a byte at a time would otherwise cost a hundred times its size.
+ * chunk and throws to stop.
  */
 export function readBody(request: IncomingMessage, limit: number, take: (bytes: number) => void): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    let buffer = Buffer.allocUnsafe(Math.min(FIRST_BUFFER, limit));
-    let size = 0;
+    const body = new ByteBuffer(limit);
     const stop = (error: Error): void => {
       request.off("data", onData);
       request.pause();
@@ -32,19 +67,13 @@ export function readBody(request: IncomingMessage, limit: number, take: (bytes: 
     const onData = (chunk: Buffer): void => {
       try {
         take(chunk.length);
-        if (size + chunk.length > limit) throw new Refused(413, "The key relay refused the request: its body is too long");
+        if (!body.add(chunk)) throw new Refused(413, "The key relay refused the request: its body is too long");
       } catch (error) {
         return stop(error as Error);
       }
-      if (size + chunk.length > buffer.length) {
-        const larger = Buffer.allocUnsafe(Math.min(limit, Math.max(buffer.length * 2, size + chunk.length)));
-        buffer.copy(larger, 0, 0, size);
-        buffer = larger;
-      }
-      size += chunk.copy(buffer, size);
     };
     request.on("data", onData);
-    request.once("end", () => resolve(buffer.subarray(0, size)));
+    request.once("end", () => resolve(body.bytes()));
     request.once("close", () => reject(new Error("the program went away")));
   });
 }

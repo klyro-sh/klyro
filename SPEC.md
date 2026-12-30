@@ -3548,7 +3548,8 @@ How a session's commands get to it:
 
 The key relay (`src/key-relay/`) stands between a program in a sandbox of Klyro's and the one AI provider it calls, so that the owner's API key never enters that sandbox.
 A run of the `opencode` runtime uses it ("OpenCode" under [AI runtime](#ai-runtime)).
-It is not the egress proxy, which passes a worker's traffic to many hosts and reads nothing inside a tunnel: a relay serves one run, knows one provider and reads every request.
+It is not the egress proxy, which passes a worker's traffic to many hosts and reads nothing inside a tunnel: a relay serves one run or one session, knows one provider and reads every request.
+Nothing starts a relay for a session yet; it is for a worker on OpenCode.
 It serves Klyro's own calls to a provider and gives no session a secret, so the rules of "Who gets secrets" in [Secrets](#secrets) stay as they are.
 
 - **Where.**
@@ -3569,9 +3570,20 @@ It serves Klyro's own calls to a provider and gives no session a secret, so the 
   A 401 or 403 is replaced by a text of the relay's own.
 - **Limits of one run,** which a caller can only lower: 200 requests, 4 at once, 16 MiB for a body and 64 MiB for all, 32,000 output tokens and 10 minutes for a request.
   It has no limit in money: the owner sets that at the provider.
+- **Limits of one session,** which a caller can only lower too: 50,000 requests, 8 at once and 64 GiB for all bodies, and for one request the same as in a run.
+  A `budget_tokens` for thinking is held to the output limit as well.
+  A session also has two limits in tokens, which the caller must choose: one for new tokens (input that did not come from the provider's cache, input written to that cache, and output) and one for input read from the cache.
+  It has no limit in money either.
+  Once one of the two is reached, the relay sends nothing more and answers 402; requests that are open at that moment may finish, at most 8.
+- **What a session counts** (`src/key-relay/usage.ts`).
+  A command in the sandbox can use the relay by itself, so nothing the program reports counts: the relay reads the provider's own counts in each 2xx answer while it passes.
+  It reads an answer to its end also when the program has gone, its time is over, or it took no byte for 30 seconds and was cut; the request keeps its place among those open at once until then, at most 20 minutes after it was sent.
+  When the provider breaks off or its counts cannot be read, the relay counts what was reported, and for the rest one new token for each byte of the request's body and all the output the request allowed.
+  An answer outside 2xx and a request whose connection to the provider never stood count nothing.
+  The counts are in memory only and end with the relay.
 - **Its end.**
   Closing it ends every open request on both sides, removes its socket and forgets the key, which is in memory only.
-  It writes no log, and counts only how many requests it had, refused and saw fail.
+  It writes no log, and counts only how many requests it had, refused and saw fail, and the tokens of a session.
 
 ### Injection
 

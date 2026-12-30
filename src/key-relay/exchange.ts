@@ -1,6 +1,9 @@
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import type { After } from "../clock.js";
 import { Refused } from "./body.js";
 import { errorType, type Provider } from "./providers.js";
+import type { Estimate, Tokens, UsageReader } from "./usage.js";
 
 /** How the requests of one relay ended (`RelayCounts` in relay.ts). */
 export interface Tally {
@@ -9,19 +12,49 @@ export interface Tally {
   failed: number;
 }
 
+/** How a session counts the tokens of one request. Without it, nothing is counted. */
+export interface Metering {
+  readonly usage: UsageReader;
+  readonly estimate: Estimate;
+  /** Called once, when the provider's answer has ended or was closed. */
+  readonly add: (tokens: Tokens) => void;
+}
+
+/** From sending a request until the relay stops waiting for the end of its answer, in a session. */
+const ANSWER_MS = 20 * 60_000;
+/** How long bytes may wait for a program that takes none, in a session. */
+const STALL_MS = 30_000;
+/** What waits for the program at once, so that a slow one that still takes bytes is not cut. */
+const PIECE_BYTES = 16 * 1024;
+
 /**
- * One request with the right token and its answer. It moves one way: from
- * `checking`, over `sent` once the provider is asked, to `over`. Only `finish`
- * makes the last step, and only once, so a request is counted at most once.
+ * One request with the right token and its answer. The program's side moves one
+ * way: from `checking`, over `sent` once the provider is asked, to `over`. Only
+ * `finish` makes the last step, and only once, so a request is counted at most
+ * once. The provider's side ends once, in `settle`: together with the program's,
+ * but in a session only when the provider's answer has ended.
  */
 export class Exchange {
   private state: "checking" | "sent" | "over" = "checking";
   private upstream: ClientRequest | undefined;
+  private metering: Metering | undefined;
+  /** Nothing is open at the provider: it was not asked yet, or its side has ended. */
+  private settled = true;
+  /** The connection to the provider stood, so it can have got the request. */
+  private stood = false;
+  /** The provider answered with a status outside 2xx, which costs nothing. */
+  private failed = false;
+  /** The program's connection has closed. */
+  private gone = false;
+  private cancel = (): void => {};
 
   constructor(
     private readonly response: ServerResponse,
     private readonly provider: Provider,
     private readonly tally: Tally,
+    private readonly after: After,
+    /** Called once, when both sides have ended. */
+    private readonly free: () => void,
   ) {}
 
   get over(): boolean {
@@ -29,15 +62,55 @@ export class Exchange {
   }
 
   /** Asks the provider, and gives its answer once the head of it is there. */
-  send(start: () => ClientRequest, body: Buffer): Promise<IncomingMessage> {
+  send(start: () => ClientRequest, body: Buffer, metering?: Metering): Promise<IncomingMessage> {
     this.state = "sent";
+    this.settled = false;
+    this.metering = metering;
     return new Promise((resolve, reject) => {
       const upstream = start();
       this.upstream = upstream;
-      upstream.on("response", resolve);
+      if (metering !== undefined) {
+        this.cancel = this.after(ANSWER_MS, () => this.settle());
+        upstream.on("socket", (socket: Socket) => socket.once("encrypted" in socket ? "secureConnect" : "connect", () => (this.stood = true)));
+      }
+      upstream.on("response", (reply) => {
+        this.stood = true;
+        this.failed = reply.statusCode! < 200 || reply.statusCode! >= 300;
+        if (this.over && !this.readsOn) this.settle();
+        resolve(reply);
+      });
       upstream.on("error", reject);
       upstream.on("close", () => reject(new Error("the provider closed the connection")));
       upstream.end(body);
+    });
+  }
+
+  /**
+   * Passes a 2xx answer on in a session and reads its counts. It reads to the
+   * end also when the program has gone, and rejects when the provider breaks off.
+   */
+  async passOn(reply: IncomingMessage, { usage }: Metering): Promise<void> {
+    for await (const chunk of reply as AsyncIterable<Buffer>) {
+      usage.read(chunk);
+      for (let at = 0; at < chunk.length && !this.over; at += PIECE_BYTES) await this.give(chunk.subarray(at, at + PIECE_BYTES));
+    }
+    usage.end();
+    // Before the program can see the end, so that its next request meets the new sums.
+    this.settle();
+    if (!this.over) this.response.end();
+  }
+
+  /** Writes to the program, and resolves once it took the bytes or is gone. */
+  private give(bytes: Buffer): Promise<void> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        cancel();
+        this.response.off("close", done);
+        resolve();
+      };
+      const cancel = this.after(STALL_MS, () => this.end(new Error("the program takes no bytes")));
+      this.response.once("close", done);
+      this.response.write(bytes, done);
     });
   }
 
@@ -65,14 +138,37 @@ export class Exchange {
     else this.answerOwn(400, "The key relay could not read the request");
   }
 
+  /** The program's connection has closed. */
+  leave(): void {
+    this.closed();
+    this.gone = true;
+    if (this.settled) this.free();
+  }
+
+  /** Ends the provider's side: closes what is still open there and, in a session, adds the tokens. */
+  settle(): void {
+    if (this.settled) return;
+    const { metering } = this;
+    if (metering !== undefined && this.stood && !this.failed) metering.add(metering.usage.tokens(metering.estimate));
+    this.settled = true;
+    this.cancel();
+    this.upstream?.destroy();
+    if (this.gone) this.free();
+  }
+
+  /** Whether the provider's answer is read to its end without the program, because it costs tokens. */
+  private get readsOn(): boolean {
+    return this.metering !== undefined && this.stood && !this.failed;
+  }
+
   /** The answer has ended or is cut: one that was sent on and did not end whole has failed. */
-  closed(): void {
+  private closed(): void {
     this.finish(this.state === "sent" && !this.response.writableFinished ? "failed" : undefined);
   }
 
   private finish(as: "refused" | "failed" | undefined): void {
     if (!this.over && as !== undefined) this.tally[as]++;
     this.state = "over";
-    this.upstream?.destroy();
+    if (!this.readsOn) this.settle();
   }
 }

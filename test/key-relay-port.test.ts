@@ -5,9 +5,11 @@ import type { RequestOptions } from "node:https";
 import { type AddressInfo, connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect as tlsConnect, createServer as createTlsServer, type TLSSocket } from "node:tls";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { After } from "../src/clock.js";
+import { type After, systemClock } from "../src/clock.js";
+import { createEgressAuthority } from "../src/egress/authority.js";
 import { type KeyRelay, type KeyRelayOptions, type RelayLimits, startKeyRelay } from "../src/key-relay/relay.js";
 
 // These bind a local port, which a worker's sandbox refuses (test/local-port-suites.json).
@@ -491,6 +493,368 @@ describe("the limits", () => {
     for (const [name, most] of Object.entries(defaults)) {
       await expect(start({ limits: { [name]: value === "above" ? most + 1 : value } })).rejects.toThrow(`limit ${name} must be a whole number`);
     }
+  });
+});
+
+describe("a session", () => {
+  const PLENTY = { newTokens: 1_000_000, cachedTokens: 1_000_000 };
+  const REQUEST_MS = 10 * 60_000;
+  const ANSWER_MS = 20 * 60_000;
+  const STALL_MS = 30_000;
+  const LIMIT_TEXT = "The key relay refused the request: this session has used all the tokens it may";
+  const CLOSING_CHUNK = "\r\n0\r\n\r\n";
+
+  const event = (value: { type: string; [field: string]: unknown }): string => `event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`;
+  const INPUT = { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 30 };
+  const START = event({ type: "message_start", message: { usage: { ...INPUT, output_tokens: 1 } } });
+  const END = event({ type: "message_delta", delta: {}, usage: { output_tokens: 7 } }) + event({ type: "message_stop" });
+  const STREAMED = JSON.stringify({ ...REQUEST, stream: true });
+  const DONE = { new: 37, cached: 30, limitReached: false };
+  const NONE = { new: 0, cached: 0, limitReached: false };
+
+  const openSession = (options: Partial<KeyRelayOptions> = {}): Promise<KeyRelay> => start({ session: PLENTY, ...options });
+  const openStream = (relay: KeyRelay, body = STREAMED): Promise<Program> => open(relay.port!, whole(`${relay.basePath}/messages`, body));
+  const begin = (response: ServerResponse): boolean => response.writeHead(200, { "content-type": "text/event-stream" }).write(START);
+  const complete = (response: ServerResponse): void => void response.writeHead(200).end(START + END);
+  const tokensAre = (relay: KeyRelay, tokens: unknown): Promise<void> => vi.waitFor(() => expect(relay.counts().tokens).toEqual(tokens));
+
+  const openaiBody = (text: string, more: object = {}): string =>
+    JSON.stringify({ model: "the-model", max_output_tokens: 100, store: false, input: [{ role: "user", content: text }], ...more });
+
+  it("counts an answer of each provider, streamed or not, and passes its bytes on", async () => {
+    const usage = { input_tokens: 40, input_tokens_details: { cached_tokens: 30 }, output_tokens: 7 };
+    const cases = [
+      ["anthropic", BODY, JSON.stringify({ usage: { ...INPUT, output_tokens: 7 } }), 37],
+      ["anthropic", STREAMED, START + END, 37],
+      ["openai", openaiBody("hi"), JSON.stringify({ usage }), 17],
+      ["openai", openaiBody("hi", { stream: true }), event({ type: "response.completed", response: { usage } }), 17],
+      ["anthropic", BODY, "no JSON", BODY.length + 100],
+      ["anthropic", STREAMED, `data: {"type":"message_delta","usage":{"output_tokens":-1}}\n\n${START}${END}`, STREAMED.length + 100],
+    ] as const;
+    for (const [name, body, answer, sum] of cases) {
+      const { request } = await provider((response) => void response.writeHead(200).end(answer));
+      const relay = await openSession({ request, provider: name });
+      const program = await send(relay, whole(`${relay.basePath}/${name === "openai" ? "responses" : "messages"}`, body));
+      expect(program.body).toBe(`${chunk(answer)}0\r\n\r\n`);
+      expect(relay.counts()).toEqual({ requests: 1, refused: 0, failed: 0, tokens: { new: sum, cached: sum === 37 || sum === 17 ? 30 : 0, limitReached: false } });
+    }
+  });
+
+  it("passes the first bytes on before the provider has sent the rest", async () => {
+    const { arrived, request } = await provider(begin);
+    const relay = await openSession({ request });
+    const program = await openStream(relay);
+    await program.until("message_start");
+    expect(relay.counts().tokens).toEqual(NONE);
+    arrived[0]!.response.end(END);
+    await program.closed;
+    expect(program.received).toContain("message_stop");
+    expect(relay.counts().tokens).toEqual(DONE);
+  });
+
+  describe("reads an answer to its end and keeps its place", () => {
+    async function readsOn(answer: (response: ServerResponse) => void, leave: (program: Program, timers: Timers) => unknown): Promise<void> {
+      const timers = new Timers();
+      const { sent, arrived, request } = await provider(answer);
+      const relay = await openSession({ request, after: timers.after, limits: { atOnce: 1 } });
+      const program = await openStream(relay);
+      await vi.waitFor(() => expect(arrived).toHaveLength(1));
+      await leave(program, timers);
+      await program.closed;
+      await vi.waitFor(() => expect(relay.counts().failed).toBe(1));
+      expect((await post(relay)).status).toBe(429);
+      expect(sent[0]!.request.destroyed).toBe(false);
+      expect(relay.counts().tokens).toEqual(NONE);
+
+      const { response } = arrived[0]!;
+      if (!response.headersSent) begin(response);
+      response.end(END);
+      await tokensAre(relay, DONE);
+      const next = await openStream(relay);
+      await vi.waitFor(() => expect(arrived).toHaveLength(2));
+      arrived[1]!.response.end(END);
+      await next.closed;
+      expect(relay.counts()).toMatchObject({ requests: 3, refused: 1, failed: 1 });
+      await vi.waitFor(() => expect(timers.waiting.size).toBe(0));
+    }
+
+    it("when the program leaves after message_start", () =>
+      readsOn(begin, async (program) => {
+        await program.until("message_start");
+        program.socket.destroy();
+      }));
+
+    it("when the program leaves before any event", () => readsOn(() => {}, (program) => program.socket.destroy()));
+
+    it("when the time of the request is over before an answer", () =>
+      readsOn(() => {}, async (program, timers) => {
+        timers.fire(REQUEST_MS);
+        await program.closed;
+        expect(program.status).toBe(504);
+      }));
+
+    it("when the time of the request is over during the answer", () =>
+      readsOn(begin, async (program, timers) => {
+        await program.until("message_start");
+        timers.fire(REQUEST_MS);
+        await program.closed;
+        expect(program.received).not.toContain(CLOSING_CHUNK);
+      }));
+  });
+
+  it("cuts a program that takes no byte for 30 seconds, and reads the long answer to its end", async () => {
+    const timers = new Timers();
+    const filler = event({ type: "content_block_delta", delta: { type: "text_delta", text: "x".repeat(MiB) } });
+    const { arrived, request } = await provider((response) => {
+      begin(response);
+      for (let i = 0; i < 30; i++) response.write(filler);
+      response.end(END);
+    });
+    const relay = await openSession({ request, after: timers.after });
+    const program = await openStream(relay);
+    await program.until("message_start");
+    program.socket.pause();
+    // Fired until it cuts: before the buffers between the two are full, every piece is taken at once.
+    await vi.waitFor(() => {
+      timers.fire(STALL_MS);
+      expect(relay.counts().failed).toBe(1);
+    });
+    expect(arrived[0]!.response.writableFinished).toBe(false);
+    expect(relay.counts().tokens).toEqual(NONE);
+    await tokensAre(relay, DONE);
+    program.socket.resume();
+    await program.closed;
+    expect(program.received).not.toContain("message_stop");
+    await vi.waitFor(() => expect(timers.waiting.size).toBe(0));
+  });
+
+  describe("adds an estimate for what was not reported", () => {
+    const breaking = (response: ServerResponse): void => void response.writeHead(200).write(START, () => response.destroy());
+
+    it("when the provider breaks off", async () => {
+      const { request } = await provider(breaking);
+      const relay = await openSession({ request });
+      const program = await openStream(relay);
+      await program.closed;
+      expect(program.received).toContain("message_start");
+      expect(relay.counts()).toEqual({ requests: 1, refused: 0, failed: 1, tokens: { new: 130, cached: 30, limitReached: false } });
+      await (await openStream(relay, JSON.stringify({ ...REQUEST, stream: true, thinking: { type: "enabled", budget_tokens: 500 } }))).closed;
+      expect(relay.counts().tokens).toEqual({ new: 130 + 530, cached: 60, limitReached: false });
+    });
+
+    const body = openaiBody("x".repeat(1_000 - openaiBody("").length));
+    const ESTIMATED = { new: 1_100, cached: 0, limitReached: false };
+
+    it.each<[string, (response: ServerResponse) => void]>([
+      ["closes without an answer", (response) => void response.destroy()],
+      ["answers in gzip", (response) => void response.writeHead(200, { "content-encoding": "gzip" }).end(gzipSync("{}"))],
+    ])("when the provider %s", async (_, answer) => {
+      expect(body).toHaveLength(1_000);
+      const { request } = await provider(answer);
+      const relay = await openSession({ request, provider: "openai" });
+      expect((await send(relay, whole(`${relay.basePath}/responses`, body))).status).toBe(502);
+      expect(relay.counts()).toEqual({ requests: 1, refused: 0, failed: 1, tokens: ESTIMATED });
+    });
+
+    it("when the provider is silent for 20 minutes", async () => {
+      const timers = new Timers();
+      const { sent, arrived, request } = await provider(() => {});
+      const relay = await openSession({ request, provider: "openai", after: timers.after });
+      const program = await open(relay.port!, whole(`${relay.basePath}/responses`, body));
+      await vi.waitFor(() => expect(arrived).toHaveLength(1));
+      timers.fire(REQUEST_MS);
+      await program.closed;
+      expect(relay.counts().tokens).toEqual(NONE);
+      const ended = ends(sent[0]!);
+      timers.fire(ANSWER_MS);
+      expect(relay.counts().tokens).toEqual(ESTIMATED);
+      await ended;
+      expect(timers.waiting.size).toBe(0);
+    });
+  });
+
+  describe("adds nothing", () => {
+    it.each([400, 429, 500])("for a %i of the provider, also when the program has gone", async (status) => {
+      const usage = JSON.stringify({ usage: { ...INPUT, output_tokens: 7 } });
+      let wait = false;
+      const { sent, arrived, request } = await provider((response) => {
+        if (!wait) response.writeHead(status).end(usage);
+      });
+      const relay = await openSession({ request });
+      expect((await post(relay)).status).toBe(status);
+      wait = true;
+      const program = await openStream(relay);
+      await vi.waitFor(() => expect(arrived).toHaveLength(2));
+      program.socket.destroy();
+      await vi.waitFor(() => expect(relay.counts().failed).toBe(2));
+      const ended = ends(sent[1]!);
+      arrived[1]!.response.writeHead(status).write("a part");
+      await ended;
+      expect(relay.counts().tokens).toEqual(NONE);
+    });
+
+    it("for a refused connection, a request that throws and one the relay refuses", async () => {
+      const free = createServer().listen(0, "127.0.0.1");
+      await once(free, "listening");
+      const { port } = free.address() as AddressInfo;
+      free.close();
+      await once(free, "close");
+      const refused = await openSession({ request: ({ headers }) => httpRequest({ host: "127.0.0.1", port, method: "POST", headers: headers!, agent: false }) });
+      const throwing = await openSession({
+        request: () => {
+          throw new Error(KEY);
+        },
+      });
+      for (const relay of [refused, throwing]) {
+        expect((await post(relay)).status).toBe(502);
+        expect((await post(relay, "{}")).status).toBe(400);
+        expect(relay.counts()).toEqual({ requests: 2, refused: 1, failed: 1, tokens: NONE });
+      }
+    });
+  });
+
+  it.each([["trusts", 1], ["does not trust", 0]])("counts a silent provider over TLS whose certificate the relay %s for %i request", async (_, stood) => {
+    const HOST = "provider.example";
+    const authority = await createEgressAuthority({ hosts: [HOST], clock: systemClock });
+    const accepted: TLSSocket[] = [];
+    const server = createTlsServer(await authority.credentialsFor(HOST), (socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => accepted.push(socket));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    cleanups.push(() => {
+      for (const socket of accepted) socket.destroy();
+      server.close();
+    });
+    const { port } = server.address() as AddressInfo;
+    const createConnection = () => tlsConnect({ socket: connect(port, "127.0.0.1"), servername: HOST, ...(stood === 1 ? { ca: authority.certificate } : {}) });
+    const relay = await openSession({ request: ({ method, path, headers }) => httpRequest({ method, path, headers, createConnection } as RequestOptions) });
+    const program = await openStream(relay);
+    if (stood === 1) {
+      await vi.waitFor(() => expect(accepted).toHaveLength(1));
+      program.socket.destroy();
+      await vi.waitFor(() => expect(relay.counts().failed).toBe(1));
+      expect(relay.counts().tokens).toEqual(NONE);
+      accepted[0]!.destroy();
+    } else {
+      await program.closed;
+      expect(program.status).toBe(502);
+    }
+    await tokensAre(relay, { new: stood * (STREAMED.length + 100), cached: 0, limitReached: false });
+    expect(accepted).toHaveLength(stood);
+  });
+
+  describe("at its limit", () => {
+    it.each([
+      ["newTokens", "message_stop", CLOSING_CHUNK],
+      ["cachedTokens", "message_stop", CLOSING_CHUNK],
+      ["newTokens", "message_start", undefined],
+    ])("of %s answers 402 to a request sent when the end of an answer is seen", async (name, last, closing) => {
+      const { arrived, request } = await provider((response) => {
+        if (closing !== undefined) complete(response);
+        else response.writeHead(200).write(START, () => response.destroy());
+      });
+      const relay = await openSession({ request, session: { ...PLENTY, [name]: name === "newTokens" ? 37 : 30 } });
+      expect(relay.counts().tokens?.limitReached).toBe(false);
+      const first = await openStream(relay);
+      await first.until(last);
+      await (closing === undefined ? first.closed : first.until(closing));
+      const second = await post(relay);
+      expect(second.status).toBe(402);
+      expect(JSON.parse(second.body)).toEqual({ type: "error", error: { type: "billing_error", message: LIMIT_TEXT } });
+      expect(arrived).toHaveLength(1);
+      expect(relay.counts()).toMatchObject({ requests: 2, refused: 1, tokens: { limitReached: true } });
+    });
+
+    it("answers in OpenAI's form", async () => {
+      const { request } = await provider((response) => void response.writeHead(200).end("{}"));
+      const relay = await openSession({ request, provider: "openai", session: { ...PLENTY, newTokens: 1 } });
+      const text = whole(`${relay.basePath}/responses`, openaiBody("hi"));
+      expect((await send(relay, text)).status).toBe(200);
+      const program = await send(relay, text);
+      expect(program.status).toBe(402);
+      expect(JSON.parse(program.body)).toEqual({ error: { message: LIMIT_TEXT, type: "billing_error", param: null, code: null } });
+    });
+
+    it("answers 402 to a request whose body was held back until then", async () => {
+      const { arrived, request } = await provider(complete);
+      const relay = await openSession({ request, session: { ...PLENTY, newTokens: 37 } });
+      const text = whole(`${relay.basePath}/messages`);
+      const held = await open(relay.port!, text.slice(0, -5));
+      await vi.waitFor(() => expect(relay.counts().requests).toBe(1));
+      await (await openStream(relay)).closed;
+      held.socket.write(text.slice(-5));
+      await held.closed;
+      expect(held.status).toBe(402);
+      expect(arrived).toHaveLength(1);
+      expect(relay.counts()).toMatchObject({ requests: 2, refused: 1, failed: 0 });
+    });
+  });
+
+  it("serves more than 200 requests, and 8 but not 9 at once", async () => {
+    let hold = false;
+    const { arrived, request } = await provider((response) => {
+      if (!hold) complete(response);
+    });
+    const relay = await openSession({ request });
+    for (let i = 0; i < 201; i++) expect((await post(relay)).status).toBe(200);
+    hold = true;
+    const eight = await Promise.all(Array.from({ length: 8 }, () => openStream(relay)));
+    await vi.waitFor(() => expect(arrived).toHaveLength(209));
+    expect((await post(relay)).status).toBe(429);
+    for (const { response } of arrived.slice(201)) complete(response);
+    await Promise.all(eight.map((program) => program.closed));
+    expect(eight.map((program) => program.status)).toEqual(Array.from({ length: 8 }, () => 200));
+  });
+
+  it("refuses a limit that is not allowed, without the key", async () => {
+    const highest = { requests: 50_000, atOnce: 8, bodyBytes: 16 * MiB, totalBytes: 64 * 1024 * MiB, outputTokens: 32_000, requestMs: REQUEST_MS };
+    await openSession({ limits: highest });
+    for (const [name, most] of Object.entries(highest)) {
+      await expect(openSession({ limits: { [name]: most + 1 } })).rejects.toThrow(`limit ${name} must be a whole number`);
+    }
+    for (const name of ["newTokens", "cachedTokens"]) {
+      for (const value of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+        const error = await openSession({ session: { ...PLENTY, [name]: value } }).then(() => undefined, (e: Error) => e);
+        expect(error?.message).toBe(`The key relay's session limit ${name} must be a whole number from 1 to 9007199254740991`);
+      }
+    }
+  });
+
+  it("limits budget_tokens as the output, which a run does not", async () => {
+    const { request } = await provider(complete);
+    const [session, run] = [await openSession({ request }), await start({ request })];
+    const thinking = (more: object): string => JSON.stringify({ ...REQUEST, thinking: { type: "enabled", ...more } });
+    for (const budget_tokens of [0, 1.5, 32_001]) {
+      const refused = await post(session, thinking({ budget_tokens }));
+      expect(refused.status).toBe(400);
+      expect(refused.body).toContain("thinking.budget_tokens must be a whole number from 1 to 32000");
+      expect((await post(run, thinking({ budget_tokens }))).status).toBe(200);
+    }
+    for (const relay of [session, run]) for (const more of [{}, { budget_tokens: 32_000 }]) expect((await post(relay, thinking(more))).status).toBe(200);
+  });
+
+  it("closes every open request, adds each once and leaves no timer", async () => {
+    const timers = new Timers();
+    const { sent, arrived, request } = await provider((response) => {
+      if (arrived.length === 1) begin(response);
+    });
+    const relay = await openSession({ request, after: timers.after });
+    const left = await openStream(relay);
+    await left.until("message_start");
+    left.socket.destroy();
+    await vi.waitFor(() => expect(relay.counts().failed).toBe(1));
+    const waiting = await openStream(relay);
+    await vi.waitFor(() => expect(arrived).toHaveLength(2));
+    const ended = Promise.all(sent.map(ends));
+    await relay.close();
+    const tokens = { new: 130 + STREAMED.length + 100, cached: 30, limitReached: false };
+    expect(relay.counts()).toEqual({ requests: 2, refused: 0, failed: 2, tokens });
+    await Promise.all([ended, waiting.closed]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(relay.counts().tokens).toEqual(tokens);
+    expect(timers.waiting.size).toBe(0);
   });
 });
 
