@@ -22,10 +22,16 @@ const fast: Clock = { now: () => performance.now() * 10, sleep: (ms) => delay(ms
 
 const check = (stateDir: string) => checkEgressProxy({ env: {}, stateDir, logsDir: "/klyro-test/logs", egressProxy: true, clock: fast });
 
-/** Another program on a port, which keeps the headers of each request. */
-async function otherServer(seen: string[][]): Promise<number> {
+/** A request that another program got: on which port, with which headers. */
+interface Seen {
+  readonly port: number | undefined;
+  readonly headers: readonly string[];
+}
+
+/** Another program on a port, which keeps each request. */
+async function otherServer(seen: Seen[]): Promise<number> {
   const server = createServer((request, response) => {
-    seen.push(request.rawHeaders);
+    seen.push({ port: request.socket.localPort, headers: request.rawHeaders });
     response.writeHead(200).end();
   });
   server.listen(0, "127.0.0.1");
@@ -47,11 +53,17 @@ it("is ok for a session whose proxy answers", async () => {
 
 it("fails for two sessions with another program on their ports after one wait, and sends it no token", async () => {
   const stateDir = await tempDir();
-  const seen: string[][] = [];
-  for (const session of ["a", "b"]) await put(stateDir, session, content(session, await otherServer(seen)));
-  const from = fast.now();
+  const seen: Seen[] = [];
+  const [a, b] = [await otherServer(seen), await otherServer(seen)];
+  await put(stateDir, "a", content("a", a));
+  await put(stateDir, "b", content("b", b));
   const { status, detail } = await check(stateDir);
-  expect(fast.now() - from).toBeLessThan(18_000);
+  // Each port is asked before the wait for the other one is over.
+  const ports = seen.map(({ port }) => port);
+  expect(ports).toContain(a);
+  expect(ports).toContain(b);
+  expect(ports.indexOf(b)).toBeLessThan(ports.lastIndexOf(a));
+  expect(ports.indexOf(a)).toBeLessThan(ports.lastIndexOf(b));
   expect(status).toBe("fail");
   expect(detail).toMatch(/^the proxy does not answer for a, .+; the proxy does not answer for b, /);
   expect(seen.length).toBeGreaterThan(2);

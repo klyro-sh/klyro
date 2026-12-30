@@ -2,8 +2,8 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type After, type Clock, realAfter } from "./clock.js";
 import type { CheckResult, CheckStatus } from "./doctor.js";
-import { certificateProblem } from "./egress/authority.js";
-import { readCertificate } from "./egress/authority-files.js";
+import { type CertificateProblem, certificateProblem } from "./egress/authority.js";
+import { type CertificateRead, readCertificate } from "./egress/authority-files.js";
 import { waitForProxy } from "./egress/ready.js";
 import { type EgressFileRead, type EgressFileSystem, readEgressFile } from "./egress/session-file.js";
 import { isNotFound } from "./fsutil.js";
@@ -98,6 +98,9 @@ interface Finding {
 type SessionFile = EgressFileRead | { readonly kind: "error" };
 type GoodFile = Extract<EgressFileRead, { kind: "ok" }>;
 
+/** What is wrong with a session's certificate, or that this could not be checked. */
+type CertificateFault = { readonly kind: "problem"; readonly word: CertificateProblem | Exclude<CertificateRead["kind"], "text"> } | { readonly kind: "unchecked" };
+
 /** What one look at a session with an egress file found. */
 interface Look {
   readonly session: string;
@@ -105,20 +108,19 @@ interface Look {
   /** Only for a good file: whether the proxy answers on its port. */
   readonly answers?: boolean;
   /** Only for a good file with secrets: what is wrong with its certificate, if anything is. */
-  readonly certificate?: string | undefined;
+  readonly certificate?: CertificateFault | undefined;
 }
-
-const COULD_NOT = "could not be checked";
 
 const readFile = (deps: ProxyCheckDeps, session: string): Promise<SessionFile> => readEgressFile(deps.stateDir, session, deps.files).catch(() => ({ kind: "error" }));
 
-async function certificateOf(deps: ProxyCheckDeps, session: string, { secrets }: GoodFile): Promise<string | undefined> {
+async function certificateOf(deps: ProxyCheckDeps, session: string, { secrets }: GoodFile): Promise<CertificateFault | undefined> {
   if (secrets === undefined) return undefined;
   try {
     const read = await readCertificate(deps.stateDir, session);
-    return read.kind === "text" ? certificateProblem(read.text, secrets.hosts, deps.clock.now()) : read.kind;
+    const word = read.kind === "text" ? certificateProblem(read.text, secrets.hosts, deps.clock.now()) : read.kind;
+    return word === undefined ? undefined : { kind: "problem", word };
   } catch {
-    return COULD_NOT;
+    return { kind: "unchecked" };
   }
 }
 
@@ -138,7 +140,7 @@ async function secondLook(deps: ProxyCheckDeps, first: Look): Promise<Look | "st
   if (file.kind === "missing") return undefined;
   // Nobody asked this session's port, so a file that can be read by now proves nothing.
   if (before.kind === "error") return first;
-  if (file.kind === "error") return first.certificate === undefined ? first : { ...first, certificate: COULD_NOT };
+  if (file.kind === "error") return first.certificate === undefined ? first : { ...first, certificate: { kind: "unchecked" } };
   if (file.kind === "bad") return { session, file };
   if (before.kind === "bad" || file.port !== before.port || file.secrets?.environment !== before.secrets?.environment) return "started";
   return first.certificate === undefined ? first : { ...first, file, certificate: await certificateOf(deps, session, file) };
@@ -146,15 +148,15 @@ async function secondLook(deps: ProxyCheckDeps, first: Look): Promise<Look | "st
 
 function findingsOf({ session, file, answers, certificate }: Look, logsDir: string): Finding[] {
   const name = safeText(session);
-  const unchecked: Finding = { status: "warn", text: `${name} ${COULD_NOT}` };
+  const unchecked: Finding = { status: "warn", text: `${name} could not be checked` };
   if (file.kind === "error") return [unchecked];
   if (file.kind === "bad") return [{ status: "warn", text: `the egress file of ${name} is bad (${file.reason})` }];
   const findings: Finding[] = [];
   if (answers !== true) {
     findings.push({ status: "fail", text: `the proxy does not answer for ${name}, so its commands have no network; run klyro install, and see ${join(logsDir, "egress.out.log")}` });
   }
-  if (certificate === COULD_NOT) findings.push(unchecked);
-  else if (certificate !== undefined) findings.push({ status: "warn", text: `the certificate of ${name} is ${certificate}; stop the session and start its ticket again` });
+  if (certificate?.kind === "unchecked") findings.push(unchecked);
+  else if (certificate !== undefined) findings.push({ status: "warn", text: `the certificate of ${name} is ${certificate.word}; stop the session and start its ticket again` });
   return findings;
 }
 
