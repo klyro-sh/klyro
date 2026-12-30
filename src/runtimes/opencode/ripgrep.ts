@@ -1,10 +1,11 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { type Clock, systemClock } from "../../clock.js";
-import { runSandboxed, SANDBOX_NOT_FOUND, type SandboxedRun } from "../../platform/process-sandbox.js";
+import { runSandboxed, SANDBOX_NOT_FOUND } from "../../platform/process-sandbox.js";
 import { withRunFolder } from "../../run-folder.js";
 import { DEFAULT_TEMP_ROOTS, placeInRoots, safeCommand, safePath, sessionWritableRoots } from "../../runtime-command.js";
 import { safeText } from "../../text.js";
+import { saysSandboxMissing } from "./sandbox-missing.js";
 
 /**
  * The search for an `rg` that starts in the sandbox Klyro supplies, for an
@@ -46,17 +47,10 @@ const RUN_MS = 15_000;
 const MAX_LIBRARIES = 10;
 /** The line of macOS's loader. A longer path than the system opens is no path. */
 const MISSING_LIBRARY = /^dyld\[\d+\]: Library not loaded: (.{1,1024})$/m;
-/** What the sandbox gives as `stderr` when its own program is missing. */
-const SANDBOX_MISSING = /^(?:bwrap|\/usr\/bin\/sandbox-exec|\/(?:.*\/)?bwrap): not found$/;
 
 const NOT_FOUND = "rg (ripgrep) was not found on PATH outside the folders a session can write; install ripgrep";
 const NOT_TRIED = "Klyro could not try rg in its sandbox; klyro doctor says whether the sandbox works";
 const STOPPED = "the search for rg was stopped";
-
-/** Whether a run in the sandbox did not begin because the sandbox's own program is missing. */
-export function sandboxMissing({ code, stderr }: Pick<SandboxedRun, "code" | "stderr">): boolean {
-  return code === SANDBOX_NOT_FOUND && SANDBOX_MISSING.test(stderr);
-}
 
 /**
  * The owner's own `rg`, never one a session could have planted, with the
@@ -115,7 +109,7 @@ async function tryUntilItStarts(
     signal?.throwIfAborted();
     if (run.timedOut) return tooSlow;
     if (run.code === 0 && run.stdout.startsWith("ripgrep ")) return { file, libraries };
-    if (sandboxMissing(run)) return { reason: NOT_TRIED };
+    if (run.code === SANDBOX_NOT_FOUND && saysSandboxMissing(run.stderr)) return { reason: NOT_TRIED };
     const named = platform === "darwin" ? MISSING_LIBRARY.exec(run.stderr)?.[1] : undefined;
     if (named === undefined || libraries.length === MAX_LIBRARIES) return noStart;
     const library = await checkedLibrary(named, roots, libraries);

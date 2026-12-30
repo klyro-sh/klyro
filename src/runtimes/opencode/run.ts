@@ -5,13 +5,13 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../../clock.js";
 import { type KeyRelay, startKeyRelay } from "../../key-relay/relay.js";
-import { PROGRAM_NOT_STARTED, runSandboxedWithServer, type SandboxedRun, SERVER_FAILED, SERVER_RUN_FAILURES } from "../../platform/process-sandbox.js";
+import { PROGRAM_NOT_STARTED, runSandboxedWithServer, SANDBOX_NOT_FOUND, type SandboxedRun, SERVER_FAILED, SERVER_RUN_FAILURES } from "../../platform/process-sandbox.js";
 import { withRunFolder } from "../../run-folder.js";
 import { safeText } from "../../text.js";
 import type { AskResult } from "../types.js";
 import { openCodeReply } from "./events.js";
 import { openCodeLaunch, type OpenCodeLaunchInput, openCodeTools } from "./launch.js";
-import { sandboxMissing } from "./ripgrep.js";
+import { saysSandboxMissing } from "./sandbox-missing.js";
 
 /**
  * One OpenCode run, from the prompt to the answer (SPEC.md "OpenCode"): the
@@ -150,7 +150,7 @@ function resultOf(run: SandboxedRun, timeoutMs: number, tools: readonly string[]
 function sandboxFailure({ code, stderr }: SandboxedRun): string | undefined {
   const reason = Object.values(SERVER_RUN_FAILURES).find((why) => `\n${stderr}`.endsWith(`\nKlyro: ${why}\n`));
   if (reason !== undefined && (code === SERVER_FAILED || code === PROGRAM_NOT_STARTED)) return reason;
-  return sandboxMissing({ code, stderr }) ? "the sandbox's own program was not found" : undefined;
+  return code === SANDBOX_NOT_FOUND && saysSandboxMissing(stderr) ? "the sandbox's own program was not found" : undefined;
 }
 
 /**

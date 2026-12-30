@@ -263,6 +263,6 @@ it("imports nothing that starts a program but the sandbox", async () => {
   const source = await readFile(join(import.meta.dirname, "../src/runtimes/opencode/ripgrep.ts"), "utf8");
   const imported = [...source.matchAll(/(?:from|import)\s*\(?\s*"([^"]+)"/g)].map(([, name]) => name);
   expect(imported.sort()).toEqual([
-    "../../clock.js", "../../platform/process-sandbox.js", "../../run-folder.js", "../../runtime-command.js", "../../text.js", "node:fs/promises", "node:path",
+    "../../clock.js", "../../platform/process-sandbox.js", "../../run-folder.js", "../../runtime-command.js", "../../text.js", "./sandbox-missing.js", "node:fs/promises", "node:path",
   ]);
 });
