@@ -349,7 +349,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       if (reason !== undefined) print(adapter.reply("ask", { kind: "deny", reason }));
     });
 
-  // bin.ts runs these five without loading the CLI; registered here too so `klyro hook --help` lists them.
+  // bin.ts runs these three, stop-failure, status-line and the guards without loading the CLI; registered here too so `klyro hook --help` lists them.
   const activityHooks: ReadonlyArray<readonly [string, string]> = [
     ["notification", "Notification: record that the session shows a prompt or waits for input"],
     ["stop", "Stop: record that the session ended its turn"],

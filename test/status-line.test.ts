@@ -269,6 +269,13 @@ describe("klyro hook status-line as a process", () => {
     expect(await o.run(big)).toEqual({ code: 4, signal: null, stdout: "quick", stderr: "" });
   });
 
+  it("records nothing from more than 1 MiB of stdin, and still gives all of it to the owner's command", async () => {
+    const o = await owner(commandOf("wc -c | tr -d ' '"));
+    const big = JSON.stringify({ ...(JSON.parse(input()) as object), pad: "x".repeat(1024 * 1024) });
+    expect(await o.run(big)).toEqual({ code: 0, signal: null, stdout: `${big.length}\n`, stderr: "" });
+    expect(await readdir(o.stateDir)).toEqual([]);
+  });
+
   it.each([
     ["no user settings file", undefined],
     ["one that is no JSON", '{ "env": { "SECRET": "sk-owner" }'],

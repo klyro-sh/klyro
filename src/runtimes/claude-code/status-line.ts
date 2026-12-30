@@ -21,6 +21,9 @@ import { CLAUDE_CODE_CONFIG_VARIABLE } from "./credentials.js";
 /** Set for the owner's command, so that one that names Klyro's own does not start itself again and again. */
 const NESTED_VARIABLE = "KLYRO_STATUS_LINE";
 
+/** The most of stdin that is parsed: Claude Code's JSON is a few KB. The owner's command gets all of it, whatever its size. */
+const MAX_PARSED_BYTES = 1024 * 1024;
+
 const MINUTE = 60_000;
 /** The farthest a week's reset can lie ahead, with a day to spare. */
 const MAX_RESET_AHEAD = 8 * DAY;
@@ -69,6 +72,7 @@ export async function claudeWeeklyUsage(stateDir: string, now: number): Promise<
 
 /** The weekly usage in Claude Code's JSON; undefined when there is none that makes sense. */
 function reportIn(input: Buffer, now: number): Report | undefined {
+  if (input.length > MAX_PARSED_BYTES) return undefined;
   const parsed = reportSchema.safeParse(parseJson(input.toString("utf8")));
   if (!parsed.success) return undefined;
   const { used_percentage: usedPercent, resets_at: seconds } = parsed.data.rate_limits.seven_day;
