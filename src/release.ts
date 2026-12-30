@@ -285,7 +285,7 @@ export async function lastRelease(deps: ReleaseDeps): Promise<LastRelease> {
   const tracked = await trackedRemote(commands);
   if (tracked === undefined) throw new Unavailable(NO_UPSTREAM, "no-upstream");
   const onRemote = new Set((await read(["ls-remote", "--tags", "--refs", "--", tracked.remote])).split("\n"));
-  const remoteTags = releasesIn([...onRemote].map((line) => line.replace("\t", " ")));
+  const remoteTags = releasesIn([...onRemote]);
   const tags = await releaseTags(commands);
   const top = tags[0]?.tag;
   const found = { upstream, ...(top !== undefined ? { highest: { tag: top, onRemote: [...onRemote].some((line) => line.endsWith(`\trefs/tags/${top}`)) } } : {}) };
@@ -365,7 +365,8 @@ interface Candidate {
 }
 
 const RELEASE_NAME = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const TAG_REF = /^([0-9a-f]+) refs\/tags\/(.+)$/;
+/** A line of `git for-each-ref` as `releaseTags` asks for it, or of `git ls-remote`. */
+const TAG_REF = /^([0-9a-f]+)[ \t]refs\/tags\/(.+)$/;
 
 interface SplitTags {
   /** The highest release tag that HEAD does not already hold. A tag that leads to no commit counts. */
