@@ -824,7 +824,7 @@ This section describes the GitHub Issues tracker and the GitHub code host, the d
   A brief written before `## Security` existed stays readable for the runner, the clerk and workers; its next write, or readying it, needs the section.
   A later revision is edited in place and needs a note, which Klyro posts as a comment saying what changed.
   Writing the same text again affirms the brief after someone else edited the issue: a `<!-- klyro:affirmed at=… -->` line in the block makes the body differ, so GitHub records the owner as its last editor.
-- **Brief review:** before a ticket moves from `klyro:new` to `klyro:ready`, the manager checks the brief's factual claims about the code with the `klyro-premise-checker` helper and reviews it with the `klyro-brief-reviewer` helper, both read-only Opus agents it starts on a new brief or a revision with only the claims, or the brief, the ticket and the line ranges it names.
+- **Brief review:** before a ticket moves from `klyro:new` to `klyro:ready`, the manager checks the brief's factual claims about the code with the `klyro-premise-checker` helper and reviews it with the `klyro-brief-reviewer` helper, both read-only Opus agents it starts on a new brief or a revision with only the claims, or the brief, the ticket, the line ranges it names and, when there is one, the [approved plan](#after-publishing).
   The claims are checked against a fresh checkout: `klyro brief checkout <ticket>` makes a shallow one of the default branch of the ticket's repo in a new folder `code-<id>`, in the manager's own folder or, outside a session, the current one, and prints the folder, the branch and the commit.
   It is `git clone` over HTTPS with the owner's sign-in and none of the repo's symlinks (each is a plain file that holds its target), submodules or LFS files, and no hook or template; a folder of that name is refused, never overwritten, and a failed checkout is removed.
   Only the owner and a manager session may run it.
@@ -1913,7 +1913,7 @@ The clerk does nothing with the two results yet.
   Filters are off, so a file a filter such as Git LFS changes can look uncommitted until `git status` runs again; the error says so.
 - **Reviews (model).**
   The worker starts two plugin helpers on Opus with only Read, Grep and Glob (no shell, since they read text others wrote), `klyro-security-reviewer` and `klyro-code-reviewer`.
-  Each gets only a file holding the diff and a file holding the brief, and treats all repo and issue text as data.
+  Each gets only a file holding the diff and a file holding the brief, and the code reviewer also a file holding the [approved plan](#after-publishing) when the ticket has one; both treat all repo and issue text as data.
   The worker writes the diff in a folder of its own session under the temp folder, which other workers share, and the brief with `klyro brief show <ticket> --save`: run outside the sandbox, it writes what it would print to `handoff/<session>/brief-<owner>-<repo>-<n>.md` in Klyro's state folder and prints the path.
   It removes the copies it saved before first, so a refused or failed save leaves no old brief there.
   The folder is that of the session `KLYRO_SESSION` names, which must match the session name pattern and be in `sessions.json` with `KLYRO_REF` as its ticket or track; otherwise `--save` refuses.
@@ -2338,7 +2338,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and the manager's event, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
-| klyro-sh/klyro#706 | The approved plan for the reviewers and the playbooks, and the follow-up tickets, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#706 | The approved plan for the reviewers and the manager's playbook, with `klyro brief show --plan`, in [After publishing](#after-publishing). Built |
+| klyro-sh/klyro#1213 | The mark on a follow-up ticket, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
 
 ### The author role
@@ -2675,8 +2676,8 @@ A part with nothing in it, and an empty field, says "None".
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
 Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
-Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below.
-Not built yet: klyro-sh/klyro#1212 shows the owner's edits in the Inbox, klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#706 shows the approved plan to the reviewers and adds the follow-up tickets.
+Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so is the approved plan for the reviewers (`src/drafts/plan.ts`).
+Not built yet: klyro-sh/klyro#1212 shows the owner's edits in the Inbox, klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#1213 marks the follow-up tickets.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2729,6 +2730,30 @@ What follows depends on who changed the section:
   When the folder of the drafts cannot be read, that goes for every track with such an event, and when the log cannot be read, the ticket is held with a note.
   Tickets of other tracks go on.
 - A worker started by hand (`klyro session start worker`) is not checked, and neither is an edit made after the claim.
+
+**The approved plan.**
+`klyro brief show <ticket> --plan` prints, in place of the brief, what the owner approved (`src/drafts/plan.ts`): the draft, the number and hash of the published revision, the parent issue and the ticket's id in the draft; the objective and what is out of scope for the whole track, from the published revision; and the ticket's approved section.
+
+- **Only a published draft has a plan**, and which draft that is comes from Klyro's own record, never from a marker in an issue.
+  A ticket names no draft to the command, and it gives nothing of one that is not published.
+- **The section** is printed when it is unchanged, or when the owner changed it, and then a line says when.
+  The body is judged and printed from one read of its history.
+  When somebody else or an unknown editor changed it, or it is missing, the command says so.
+- **Every text of the draft or the issue** stands behind the mark `| `, with control and invisible characters escaped; a line without the mark is Klyro's own.
+- **A ticket added to a published track** gets the same without an id and a section, and a line that says so.
+  Its track is its parent on the tracker.
+- **Any other ticket** has no approved plan, which one line says.
+- **It exits with 1**, prints no text of the plan and saves nothing when the section is not the owner's, when publishing is not finished or the draft was abandoned, and when it cannot read what it needs: the published revision, the history of the issue, or, for a ticket whose parent is on no record either, any draft.
+- **`--save`** writes it to `plan-<owner>-<repo>-<n>.md` in the session's handoff folder, by the rules of a saved brief, and removes an earlier copy first.
+  `--plan` goes with neither `--json` nor `--acceptance`.
+- **It records nothing**, and shows the plan as it was when it ran.
+
+The brief reviewer gets the plan beside the brief, and reports as high what the brief adds to it or drops from it.
+An approved criterion may be missing from a brief only when its `## Out of scope` names the ticket that delivers it or the owner's decision that drops it.
+The code reviewer gets it too: the brief still decides what is built, and a change that contradicts an approved criterion, or builds what the plan puts out of scope, is a finding.
+When the command exits with 1, a manager leaves the ticket `new` and asks the owner, and a worker goes on without the plan and tells its manager.
+A worker never quotes the objective or the track's out-of-scope text in a pull request, a comment or a findings file, since the parent issue can be in a private repository.
+The manager's playbook says that how the work is done and its order are the manager's, and that what is done is the owner's.
 
 A manager may add a follow-up ticket inside the approved scope, marked as added.
 Any other change of scope is a decision for the owner, and a published draft takes no new revision for it.
