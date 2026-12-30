@@ -1963,12 +1963,14 @@ The clerk does nothing with the two results yet.
     `klyro check report --kind security` compares the two SBOMs of the scan and writes what differs into its block of the PR body, after the open problems and before the findings: per changed lockfile the packages added, removed and changed, with their versions and, where known, licences (`src/quality/sbom-changes.ts`).
     Plain code does it, and no model runs.
     A package is known by the type of its purl and its name, and its versions on each side are a set, so an upgrade and a downgrade both count as changed.
+    A changed package shows both licences when they differ; a licence that changes while the versions stay the same is not listed.
     Only lockfiles that differ between the two commits are compared, since the two records can come from different versions of the tool.
     The list names each changed lockfile that was not compared, with its problem, each changed one that the tool does not read, and each that it read only in part, and says when a path is withheld.
     It says `no package changes` only when nothing of this applies.
     It shows at most 30 packages per line, 10 lockfiles and 8,000 characters, and says how many more there are or that it is cut.
     A pull request that changes no lockfile the tool reads, a head without a scan and a withheld report get no list and no line about one.
     When an SBOM is missing or does not parse, or the list cannot be made, one fixed line says so.
+    The command prints why it could not be made or did not pass the check for stored secrets, without a text of a record.
     The list never changes the result of the gate: no failure in making it stops the report, sets another state or adds an open problem.
     Every text of a record stands in a code span, cut, without backticks, comment marks and hidden characters, and an @name in it notifies nobody.
     Before the list goes in, everything that differs, what the limits cut included, is checked for stored secrets by itself; when that check refuses, a fixed line stands in place of the whole list.

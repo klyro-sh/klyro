@@ -473,13 +473,18 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       const changes = compareSboms(before, after, files);
       text = renderSbomChanges(changes);
       source = [changes, text];
-    } catch {
+    } catch (error) {
+      // Only its code or class: its own text could hold a text of a record.
+      const { code, name } = error as NodeJS.ErrnoException;
+      print(`The pull request gets no list of packages: it could not be made (${safeText(code ?? name)})`);
       return { text: noList("it could not be made.") };
     }
     try {
       // By itself, so that a text of a lockfile stops only the list and never the report.
       await outgoingCheck(deps).check("GitHub", source);
-    } catch {
+    } catch (error) {
+      // A NotSentError says whether a secret was found or the store could not be read, and holds no value.
+      print(`The pull request gets no list of packages. ${error instanceof NotSentError ? safeText(error.message) : "The check for stored secrets failed."}`);
       return { text: noList("its texts did not pass the check for stored secrets.") };
     }
     return { text, source };

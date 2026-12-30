@@ -127,6 +127,7 @@ function comparePackages(file: string, before: ReadonlyMap<string, PackageOn>, a
   const byName = (a: { readonly name: string }, b: { readonly name: string }) => byText(a.name, b.name);
   const added = [...after].flatMap(([key, is]) => (before.has(key) ? [] : [is]));
   const removed = [...before].flatMap(([key, was]) => (after.has(key) ? [] : [was]));
+  // By the versions alone: a licence that changes without them is not listed.
   const changed = [...after].flatMap(([key, is]) => {
     const was = before.get(key);
     return was === undefined || sameTexts(was.versions, is.versions) ? [] : [{ name: is.name, before: was, after: is }];

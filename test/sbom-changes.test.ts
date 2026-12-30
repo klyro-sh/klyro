@@ -40,6 +40,10 @@ describe("what differs between two SBOMs", () => {
     for (const part of ["`both 1.0.0, 2.0.0 (GPL-3.0-only, MIT)`", "`gone 1.0.0 (MIT)`", "`moved 1.0.0 → 2.0.0 (MIT → GPL-3.0-only)`", "`lost 1.0.0 → 2.0.0`", "`found 1.0.0 → 2.0.0 (MIT)`"]) expect(text).toContain(part);
   });
 
+  it("does not list a package whose licence alone differs", () => {
+    expect(oneFile([pkg("a", "1.0.0", MIT)], [pkg("a", "1.0.0", GPL)])).toBe(NONE);
+  });
+
   it("lists all packages of a lockfile that is added or deleted", () => {
     const [none, some] = [record([]), record([read("web/yarn.lock", [pkg("a"), pkg("b")])])];
     expect(list(none, some, ["web/yarn.lock"])).toBe("Packages:\n\n- `web/yarn.lock`\n  - Added (2): `a 1.0.0`, `b 1.0.0`");

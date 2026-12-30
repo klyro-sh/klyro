@@ -1874,7 +1874,11 @@ describe("klyro check report", () => {
       });
       try {
         const w = await listWorld();
-        expect((await w.report("security", await w.file([]))).failed).toBe(false);
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        // Only the class of the error, never its text.
+        expect(output).toContain("The pull request gets no list of packages: it could not be made (Error)\n");
+        expect(output).not.toContain("boom");
         expect(blockOf(w)).toContain(`\n\n${NOT_MADE}\n\n`);
         expect(spy).toHaveBeenCalled();
       } finally {
@@ -1893,7 +1897,10 @@ describe("klyro check report", () => {
       const hidden = Array.from({ length: 40 }, (_, i) => pkg(`a${String(i).padStart(2, "0")}`, "1.0.0", "MIT"));
       for (const packages of [[pkg(SECRET, "1.0.0", "MIT")], [...hidden, pkg(`z-${SECRET}`, "1.0.0", "MIT")]]) {
         const w = await listWorld({ secretStore, after: entry(packages) });
-        expect((await w.report("security", await w.file([]))).failed).toBe(false);
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        expect(output).toContain("The pull request gets no list of packages. This was not sent to GitHub: it holds the stored secret mail (plain).");
+        expect(output).not.toContain(SECRET);
         expect(blockOf(w)).toContain("\n\nPackages: no list, its texts did not pass the check for stored secrets.\n\n");
         expect(JSON.stringify(w.gh.requests)).not.toContain(SECRET);
         expect(bodyOf(w)).not.toContain("a00");
