@@ -10,7 +10,7 @@ import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, Passkey
 import { trustQuestion } from "../src/pipeline/trust.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../src/runtimes/default-screen.js";
 import { DecisionStore } from "../src/decisions/store.js";
-import { ONE_SHOT_TIMEOUT_MS } from "../src/decisions/blind.js";
+import { ONE_SHOT_TIMEOUT_MS } from "../src/one-shot-ask.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { trackRegistry } from "../src/context.js";
 import { TrackRegistry } from "../src/tracks/registry.js";

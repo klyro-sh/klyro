@@ -163,6 +163,7 @@ describe("the files that always ask in a pull request of the triage", () => {
     expect(TRIAGE_ALWAYS_ASK).toEqual([
       "src/pipeline/**",
       "src/decisions/**",
+      "src/one-shot-ask.ts",
       "src/codehost/**",
       "src/github/**",
       "src/identity/**",

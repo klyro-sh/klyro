@@ -283,6 +283,7 @@ flowchart LR
 - `src/memory-digest.ts`: The repo memory's daily digest (`klyro memory-digest`, a `daily` step registered in `extras`).
 - `src/memory.ts`: The repo memory (`klyro remember`, `klyro recall` and `klyro forget`).
 - `src/no-echo.ts`: A question at the terminal that shows nothing typed, for any secret the owner types.
+- `src/one-shot-ask.ts`: One prompt of Klyro's own to a fresh agent without tools, with its time limit, its environment and its record: the blind pick's and the lookout's.
 - `src/outside-commands.ts`: `klyro outside-commands`: the MCP server over stdio that runs the commands of `EXCLUDED_COMMANDS` for one worker session, for a runtime that cannot run them outside its own sandbox (SPEC.md "Session sandbox").
   The settings file of a worker's session on Codex registers it, and Codex starts it.
   Which text it takes is in `src/plugin/listed-commands.ts`, which the guard asks too.

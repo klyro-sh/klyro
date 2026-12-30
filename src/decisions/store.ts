@@ -5,7 +5,7 @@ import type { Clock } from "../clock.js";
 import { type ChangeWaiter, watchForChange } from "../events/bus.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { changeIdentity, parseChangeRef, parseTicketRef, ticketIdentity } from "../refs.js";
+import { changeIdentity, parseChangeRef, parseTicketRef, sameRef, ticketIdentity } from "../refs.js";
 import {
   type AnswerSignature,
   type BlindPick,
@@ -318,13 +318,4 @@ export function normalise(input: ReturnType<typeof postSchema.parse>): Omit<Post
     ...(input.ticket !== undefined ? { ticket: ticket(input.ticket) } : {}),
     ...(input.pr !== undefined ? { pr: changeIdentity(parseChangeRef(input.pr)) } : {}),
   };
-}
-
-/** Whether two texts name the same ticket or change; false when one is no ref. */
-export function sameRef(a: string, b: string): boolean {
-  try {
-    return ticketIdentity(parseTicketRef(a)) === ticketIdentity(parseTicketRef(b));
-  } catch {
-    return false;
-  }
 }

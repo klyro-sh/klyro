@@ -4,7 +4,7 @@ import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { DeviceKeyStore } from "../identity/device-keys.js";
-import { ONE_SHOT_TIMEOUT_MS } from "./blind.js";
+import { ONE_SHOT_TIMEOUT_MS } from "../one-shot-ask.js";
 import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isSectionQuestion, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, TRIAGE_QUESTION_PREFIX } from "./model.js";
 import { SECTION_QUESTION_PREFIX } from "./section-question-id.js";
 import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";

@@ -6,7 +6,7 @@ import { askRunsFile } from "../src/ask-runs.js";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { type ContextDeps, lookoutDeps } from "../src/context.js";
-import { askOnce } from "../src/decisions/blind.js";
+import { askOnce } from "../src/one-shot-ask.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import type { Runner, RunOptions } from "../src/exec.js";
 import { ASKS_PER_DAY, type LookoutDeps, lookoutFile, runLookout, SIGNALS_PER_ASK } from "../src/pipeline/lookout.js";

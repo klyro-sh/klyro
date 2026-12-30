@@ -127,6 +127,15 @@ export function sameTicket(a: TicketRef, b: TicketRef): boolean {
   return a.provider === b.provider && ticketIdentity(a) === ticketIdentity(b);
 }
 
+/** Whether two texts name the same ticket or change; false when one is no ref. */
+export function sameRef(a: string, b: string): boolean {
+  try {
+    return ticketIdentity(parseTicketRef(a)) === ticketIdentity(parseTicketRef(b));
+  } catch {
+    return false;
+  }
+}
+
 export function sameChange(a: ChangeRef, b: ChangeRef): boolean {
   return a.provider === b.provider && changeIdentity(a) === changeIdentity(b);
 }
