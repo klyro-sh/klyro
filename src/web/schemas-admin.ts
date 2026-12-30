@@ -32,7 +32,6 @@ import {
   type MemoryView,
   type PasskeyStatus,
   type RemoteView,
-  SIGNAL_KINDS,
   SIGNAL_ROWS,
   STALL_FIX_ACTIONS,
   STALL_FIX_CAUSES,
@@ -42,6 +41,7 @@ import {
 } from "./shared-admin.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
 import { PUSH_PLATFORMS } from "./shared-push.js";
+import { SIGNAL_KINDS } from "../pipeline/signal-kinds.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 
 /**

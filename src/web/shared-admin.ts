@@ -7,6 +7,7 @@
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
+import type { SignalKind } from "../pipeline/signal-kinds.js";
 import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
 import type { TeamMapping } from "./shared-linear-connect.js";
@@ -122,10 +123,6 @@ export interface StallFixRow {
   /** On a raise: the messages or restarts before it. */
   readonly count?: number;
 }
-
-/** What a signal can be about: each kind's threshold is in src/pipeline/signals.ts. */
-export const SIGNAL_KINDS = ["conflicted-often", "holds-up-many", "many-review-rounds"] as const;
-export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
 /** The signals the Health page gets, at most. */
 export const SIGNAL_ROWS = 100;

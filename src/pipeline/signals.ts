@@ -2,12 +2,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef } from "../refs.js";
+import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
 import type { Ticket } from "../tickets/model.js";
 import { waitingCounts } from "../tracks/claim-order.js";
 import type { TrackEntry } from "../tracks/registry.js";
-import { SIGNAL_KINDS, type SignalKind } from "../web/shared-admin.js";
 import type { FreshTrack } from "./blocker-events.js";
+import { SIGNAL_KINDS, type SignalKind } from "./signal-kinds.js";
 import type { ClerkState } from "./state.js";
 
 /*
@@ -65,24 +65,43 @@ const changeText = z.string().refine(
 const time = z.number().int().min(0).max(8.64e15);
 const count = z.number().int().min(1);
 
-const signalSchema = z
-  .strictObject({
-    kind: z.enum(SIGNAL_KINDS),
-    ticket: ticketText,
-    /** The registered track the ticket is on. */
-    track: ticketText.optional(),
-    pr: changeText.optional(),
-    count,
-    /** The count that raised it or last made it worse. */
-    level: count.optional(),
-    /** When a run first saw the count at the threshold. */
-    since: time,
-    /** Absent while the count has not stood long enough. */
-    raisedAt: time.optional(),
-    worseAt: time.optional(),
-  })
-  .refine((s) => (s.kind === "holds-up-many" ? s.pr === undefined : s.pr !== undefined && s.track !== undefined && s.raisedAt !== undefined), "fields of another kind")
-  .refine((s) => (s.level === undefined) === (s.raisedAt === undefined) && (s.worseAt === undefined || s.raisedAt !== undefined), "raised only in part");
+const signalFields = z.strictObject({
+  kind: z.enum(SIGNAL_KINDS),
+  ticket: ticketText,
+  /** The registered track the ticket is on. */
+  track: ticketText.optional(),
+  pr: changeText.optional(),
+  count,
+  /** The count that raised it or last made it worse. */
+  level: count.optional(),
+  /** When a run first saw the count at the threshold. */
+  since: time,
+  /** Absent while the count has not stood long enough. */
+  raisedAt: time.optional(),
+  worseAt: time.optional(),
+});
+type SignalFields = z.infer<typeof signalFields>;
+
+/** A kind about a pull request names it and its track, and is raised at once; `holds-up-many` names none. */
+function hasFieldsOfItsKind({ kind, pr, track, raisedAt }: SignalFields): boolean {
+  if (kind === "holds-up-many") return pr === undefined;
+  return pr !== undefined && track !== undefined && raisedAt !== undefined;
+}
+
+/** `level` and `raisedAt` are set together. */
+function hasLevelOnceRaised({ level, raisedAt }: SignalFields): boolean {
+  return (level === undefined) === (raisedAt === undefined);
+}
+
+/** Only a raised signal gets worse. */
+function isWorseOnlyOnceRaised({ worseAt, raisedAt }: SignalFields): boolean {
+  return worseAt === undefined || raisedAt !== undefined;
+}
+
+const signalSchema = signalFields
+  .refine(hasFieldsOfItsKind, "fields of another kind")
+  .refine(hasLevelOnceRaised, "level and raisedAt are not set together")
+  .refine(isWorseOnlyOnceRaised, "worse before it was raised");
 
 /** The file as a whole; each signal is checked on its own, so one bad record drops only itself. */
 const fileSchema = z.strictObject({ version: z.literal(1), signals: z.array(z.unknown()) });
@@ -118,43 +137,61 @@ interface Placed extends FreshTrack {
 /** The signals after a run: raised, kept, grown worse or gone. */
 export function nextSignals(before: readonly Signal[], facts: SignalFacts): Signal[] {
   const placed = new Map<string, Placed>();
-  for (const { entry, track } of facts.fresh) for (const ticket of track.tickets) placed.set(formatTicketRef(ticket.ref).toLowerCase(), { entry, track, ticket });
+  for (const { entry, track } of facts.fresh) {
+    for (const ticket of track.tickets) placed.set(keyOf(ticket.ref), { entry, track, ticket });
+  }
   const ofPulls = before.filter((s) => s.kind !== "holds-up-many");
   const ofBlockers = before.filter((s) => s.kind === "holds-up-many");
   return [...pullSignals(ofPulls, facts, placed), ...blockerSignals(ofBlockers, facts, placed)];
 }
 
+function keyOf(ref: TicketRef): string {
+  return formatTicketRef(ref).toLowerCase();
+}
+
+/** Whether a ticket has an open PR this run could follow, on a track that is worked on. */
+function isFollowed(key: string, { entry, track, ticket }: Placed, facts: SignalFacts): boolean {
+  if (entry.switches.paused || track.closed) return false;
+  if (ticket.closed || facts.tickets[key]?.closed === true) return false;
+  return !facts.skipped.has(key);
+}
+
 function pullSignals(before: readonly Signal[], facts: SignalFacts, placed: ReadonlyMap<string, Placed>): Signal[] {
   const known = new Map(before.map((s) => [identity(s), s]));
   const found = new Map<string, Signal>();
-  for (const [key, { entry, track, ticket }] of placed) {
-    const info = facts.tickets[key];
-    if (entry.switches.paused || track.closed || ticket.closed || facts.skipped.has(key) || info?.pull === undefined || info.closed) continue;
+  for (const [key, at] of placed) {
+    const pr = facts.tickets[key]?.pull?.pr;
+    if (pr === undefined || !isFollowed(key, at, facts)) continue;
     for (const kind of PULL_KINDS) {
-      const about = { kind, ticket: formatTicketRef(ticket.ref), track: formatTicketRef(entry.ref), pr: info.pull.pr };
-      const signal = counted(known.get(identity(about)), about, PULL_COUNTS[kind](facts.sent, info.pull.pr), facts.now);
+      const about = { kind, ticket: formatTicketRef(at.ticket.ref), track: formatTicketRef(at.entry.ref), pr };
+      const signal = counted(known.get(identity(about)), about, PULL_COUNTS[kind](facts.sent, pr), facts.now);
       if (signal !== undefined) found.set(identity(about), signal);
     }
   }
-  const active = new Set(facts.registered.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
-  const read = new Set(facts.fresh.map((f) => formatTicketRef(f.entry.ref).toLowerCase()));
+  const active = new Set(facts.registered.filter((e) => !e.switches.paused).map((e) => keyOf(e.ref)));
+  const read = new Set(facts.fresh.map((f) => keyOf(f.entry.ref)));
   // What this run did not read stays as it is, unless the registry alone ends it.
   const unread = ({ ticket, track = "" }: Signal) => {
     const key = ticket.toLowerCase();
     const at = placed.get(key);
-    const name = (at === undefined ? track : formatTicketRef(at.entry.ref)).toLowerCase();
+    const name = at === undefined ? track.toLowerCase() : keyOf(at.entry.ref);
     return active.has(name) && (!read.has(name) || facts.skipped.has(key));
   };
   return [...before.filter((s) => !found.has(identity(s)) && unread(s)), ...found.values()];
 }
 
 function blockerSignals(before: readonly Signal[], facts: SignalFacts, placed: ReadonlyMap<string, Placed>): Signal[] {
-  const isClosed = (key: string) => placed.get(key)?.ticket.closed === true || (placed.has(key) && facts.tickets[key]?.closed === true);
+  const isClosed = (key: string) => {
+    const at = placed.get(key);
+    return at !== undefined && (at.ticket.closed || facts.tickets[key]?.closed === true);
+  };
   // A track that was not read may hold waiting tickets, so no count is right.
   if (facts.fresh.length < facts.registered.length) return before.filter((s) => !isClosed(s.ticket.toLowerCase()));
   const known = new Map(before.map((s) => [identity(s), s]));
   const blockers = new Map<string, string>();
-  for (const { track } of facts.fresh) for (const ticket of track.tickets) for (const { ref } of ticket.blockedBy) blockers.set(formatTicketRef(ref).toLowerCase(), formatTicketRef(ref));
+  for (const { ref } of facts.fresh.flatMap((f) => f.track.tickets).flatMap((t) => t.blockedBy)) {
+    blockers.set(keyOf(ref), formatTicketRef(ref));
+  }
   const signals: Signal[] = [];
   for (const [key, waiting] of waitingCounts(facts.fresh)) {
     const ticket = blockers.get(key);
