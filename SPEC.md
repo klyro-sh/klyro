@@ -2284,7 +2284,10 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1032 | The record of publishing, its steps in order and the move to `published`, in [Draft states](#draft-states) and [Publishing a draft](#publishing-a-draft), as a library. Built |
 | klyro-sh/klyro#1015 | The run that publishes by that record, and the plan it shows, in [Publishing a draft](#publishing-a-draft), as a library. Built |
 | klyro-sh/klyro#1014 | The texts of the issues, in [Publishing a draft](#publishing-a-draft), finding and hashing the approved section, in [After publishing](#after-publishing), and the lengths in [Tracker limits](#tracker-limits). Built |
-| klyro-sh/klyro#706 | [After publishing](#after-publishing) |
+| klyro-sh/klyro#1193 | Who changed an approved section, the tickets Klyro published and the hashes approved after publishing, in [After publishing](#after-publishing), as a library. Built |
+| klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and its Inbox notice, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#706 | The approved plan for the reviewers and the playbooks, and the follow-up tickets, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
 
 ### The author role
@@ -2620,7 +2623,8 @@ A part with nothing in it, and an empty field, says "None".
 
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
-Finding and hashing the section is built (`approvedSection` in `src/drafts/issue-text.ts`); the rest is klyro-sh/klyro#706.
+Built is a library that nothing calls yet: finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
+klyro-sh/klyro#1194 makes the runner check the section, records the owner's edits and shows them in the Inbox, klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#706 shows the approved plan to the reviewers and adds the follow-up tickets.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2630,13 +2634,20 @@ A track with no draft behind it works as it does today.
   The body is split at CRLF and LF alike.
   A marker counts only on a line of its own, outside code fences and outside the brief block, so a brief never changes the section.
   A marker that stands twice, alone or in the wrong order, or a brief that starts and does not end, makes the section unreadable.
+  So does a brief block between the two markers, since Klyro's next write of that brief would change the section with the owner's login.
 - **A material change** is any change to the text inside the section, line endings aside.
   A missing, duplicated or unreadable section on a ticket Klyro published is one too.
   A change to the title, the labels, the comments, the brief block or other text is not, and neither is a change to a "blocked by" link, which changes the order and not the scope.
 - **Who made it.**
   Klyro compares the section's hash with the last approved one, and credits the change to whoever made the edit that changed the section, not to the body's last editor.
   An owner's edit elsewhere in the body never approves an earlier change to the section by someone else.
+  Klyro goes back from the newest edit to the last body whose section it can read and which is another than now, and every edit on that way that changed the section counts: the change is the owner's only when all of them are.
+  So an owner who only makes the section readable again, by repairing a marker or closing a code fence, does not approve what somebody else put into it; their next edit of the section's text does.
+  While the section is missing or unreadable Klyro cannot compare its text, so every edit made meanwhile counts as one that changed it, wherever in the body it was.
+  An app is never the owner, whatever its login.
   When Klyro cannot tell which edit changed the section, the editor counts as unknown.
+  On GitHub that is so when the edit has no editor any more, when the text of an edit on that way was deleted or is missing, when the newest edit does not give the body as it is now, and when the way is longer than the newest 50 edits.
+  Linear gives no text per edit, so there every change has an unknown editor.
 
 What follows depends on who changed the section:
 
@@ -2645,6 +2656,7 @@ What follows depends on who changed the section:
 - **Anyone else, or an editor Klyro cannot tell:** the runner does not claim the ticket until the owner approves the section again.
   The owner does so with a passkey-signed decision over the ticket and the hash of the section as it is now, or by editing the section themselves.
 - **Klyro's own writes** to the issue never approve a change that was already there.
+  `klyro brief write` refuses a write that would change the section, with nothing written.
 
 A manager may add a follow-up ticket inside the approved scope, marked as added.
 Any other change of scope is a decision for the owner, and a published draft takes no new revision for it.
@@ -6578,6 +6590,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   A step that opens an issue also has the sha256 of the body sent, when Klyro learned that an attempt may or may not have opened it, and the issue with its link; a ticket's step has the hash of its approved section too.
   It holds no text of the draft but ids and repository names.
   While a run publishes, `drafts/<id>/publish.lock` holds its process id.
+  `drafts/<id>/sections.json` holds the sections the owner approved after publishing (see [After publishing](#after-publishing)), in a list that only grows: the ticket's id in the draft, the sha256 of its section, the time, and how it was approved, today only `owner-edit` with the time of that edit.
   Beside it stands `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it.
   An id is `dr-` and 8 hex characters.
   Folders are 0700 and files 0600, written atomically, the revision before `draft.json`, under one lock for all drafts, `drafts/.lock`.
