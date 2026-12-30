@@ -1007,7 +1007,9 @@ export class HeldFindings {
     const accepted = signed && newest.answer?.chosen === "accept";
     const fixes = (this.deps.gates?.upheldFindings ?? "fix") === "fix";
     const here = questionsAbout(questions, about).filter((d) => onHead(d, pull));
-    if (await this.endedBy(here, fixes && !accepted)) {
+    const takenBack = fixes && !accepted ? await this.takeBackOpen(here) : new Set<Decision>();
+    const ended = here.some((d) => !takenBackForGate(d) && !takenBack.has(d));
+    if (ended) {
       // The manager's own question, taken back on this very head: only the manager hears of it.
       const lost = lostQuestion(questions, about);
       if (lost !== undefined && askedWith(lost.decision) === "ask-finding" && onHead(lost.decision, pull)) this.tellLost(ticket, pull, about, lost, twoReviewers);
@@ -1028,18 +1030,13 @@ export class HeldFindings {
     }
   }
 
-  /**
-   * Whether one of the questions about a finding on this head ends the matter.
-   * Each open one that the clerk asked itself is taken back first when
-   * `takeBack` is set; one taken back for the gate ends nothing.
-   */
-  private async endedBy(here: readonly Decision[], takeBack: boolean): Promise<boolean> {
-    let ended = false;
-    for (const decision of here) {
-      const takenBack = takenBackForGate(decision) || (takeBack && (await this.takeBackForGate(decision)));
-      if (!takenBack) ended = true;
+  /** Withdraws each open question that the clerk asked itself, for the gate, and returns those it withdrew. */
+  private async takeBackOpen(questions: readonly Decision[]): Promise<Set<Decision>> {
+    const withdrawn = new Set<Decision>();
+    for (const question of questions) {
+      if (await this.takeBackForGate(question)) withdrawn.add(question);
     }
-    return ended;
+    return withdrawn;
   }
 
   /**
