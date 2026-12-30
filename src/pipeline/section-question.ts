@@ -192,7 +192,10 @@ export class SectionQuestions {
       for (const id of (await this.inbox.store.ids()).filter((one) => one.startsWith(SECTION_QUESTION_PREFIX))) {
         try {
           const decision = await this.inbox.store.get(id);
-          if (isSectionQuestion(decision)) found.push(decision);
+          if (!isSectionQuestion(decision)) continue;
+          // A ref that does not parse stops here, with a note, and not the whole run.
+          for (const ref of [decision.posted.track, decision.posted.ticket]) if (ref !== undefined) parseTicketRef(ref);
+          found.push(decision);
         } catch {
           notes.push(`${id}: the question could not be read`);
         }

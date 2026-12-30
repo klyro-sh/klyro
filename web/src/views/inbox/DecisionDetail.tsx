@@ -319,7 +319,7 @@ function Checked({ view }: { view: DecisionViewJson }) {
 
 /** Whether Klyro's runner asked it, about a changed approved section; `isSectionQuestion` in src/decisions/model.ts, which the browser cannot load. */
 function isSectionQuestion({ session, id }: DecisionViewJson["decision"]["posted"]): boolean {
-  return session === "clerk" && id.startsWith("approve-section-");
+  return session === "clerk" && id.toLowerCase().startsWith("approve-section-");
 }
 
 function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["facts"] {

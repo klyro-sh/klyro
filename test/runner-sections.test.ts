@@ -14,7 +14,7 @@ import type { Runner } from "../src/exec.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { SectionGate } from "../src/pipeline/section-gate.js";
-import { sectionQuestionId } from "../src/pipeline/section-question.js";
+import { SectionQuestions, sectionQuestionId } from "../src/pipeline/section-question.js";
 import { formatTicketRef, parseTicketRef } from "../src/refs.js";
 import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
 import { createTrackers } from "../src/tracker/registry.js";
@@ -740,6 +740,21 @@ describe("the question about a changed section", () => {
     const counted = { ...unreadable, published: () => ((reads += 1), unreadable.published()) };
     expect((await w.go({ sections: counted })).notes.join()).not.toContain(id);
     expect(reads).toBe(0);
+  });
+
+  it("is named and left alone when its file holds a ref that does not parse, and the run goes on", async () => {
+    const w = await asking();
+    w.mallory(change("B"));
+    await w.go();
+    const [good] = await w.questions();
+    if (good === undefined) expect.fail("no question");
+    const { store } = w.inbox;
+    const id = "approve-section-0000000000-x";
+    const broken = { withdraw: store.withdraw.bind(store), ids: async () => [...(await store.ids()), id], get: async (one: string) => (one === id ? { ...good, posted: { ...good.posted, id, ticket: "no ref" } } : store.get(one)) };
+    const notes: string[] = [];
+    await new SectionQuestions({ store: broken } as unknown as ConstructorParameters<typeof SectionQuestions>[0]).sweep({ ref: parseTicketRef(good.posted.track), tickets: [], ticketsTruncated: false }, async () => [], notes);
+    expect(notes).toEqual([`${id}: the question could not be read`]);
+    expect((await store.get(good.posted.id)).status).toBe("withdrawn");
   });
 
   it("goes through on Linear, where every editor is unknown", async () => {
