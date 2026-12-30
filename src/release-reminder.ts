@@ -136,7 +136,8 @@ async function check(deps: ReminderDeps, repo: string): Promise<string> {
   // One time for both, so that a release is never due without its details having been tried.
   const now = deps.clock.now();
   const why = whyDue(last, sinceRelease, now, deps.settings.afterDays);
-  const details = why === undefined ? undefined : await detailsOf(deps, last, sinceRelease);
+  const found = why === undefined ? undefined : await detailsOf(deps, last, sinceRelease);
+  const [details, problem] = typeof found === "string" ? [undefined, NO_DETAILS[found]] : [found, undefined];
 
   // git never runs under the lock. A "Not now" given meanwhile is looked at again.
   for (let look = 0; look < MAX_LOOKS; look += 1) {
@@ -148,7 +149,7 @@ async function check(deps: ReminderDeps, repo: string): Promise<string> {
       overtaken = own?.notNow?.commit !== before?.commit || own?.notNow?.at !== before?.at;
       return overtaken ? undefined : judged({ own, repo, last, sinceRelease, after, now, why, details });
     });
-    if (!overtaken) return line(record, now);
+    if (!overtaken) return line(record, now, problem);
   }
   throw new Unavailable("its record kept changing; the next run checks again");
 }
@@ -170,12 +171,15 @@ async function requireRemote(deps: ReminderDeps, repo: string): Promise<void> {
   }
 }
 
-/** What the release would bring; undefined when that cannot be worked out, which changes nothing about why it is due. */
-async function detailsOf(deps: ReleaseDeps, last: LastRelease, sinceRelease: Changes | undefined): Promise<ReleaseDetails | undefined> {
+/** What the step's line says when the details could not be worked out: git or a limit failed, or, for any other error, Klyro itself did. */
+const NO_DETAILS = { failed: "what it would bring could not be worked out", bug: "what it would bring could not be worked out, by an error in Klyro" } as const;
+
+/** What the release would bring, or why that could not be worked out, which changes nothing about why it is due and never fails the step. */
+async function detailsOf(deps: ReleaseDeps, last: LastRelease, sinceRelease: Changes | undefined): Promise<ReleaseDetails | keyof typeof NO_DETAILS> {
   try {
     return await releaseDetails(deps, last, sinceRelease?.added ?? (await addedEntries(deps, last.upstream)));
-  } catch {
-    return undefined;
+  } catch (error) {
+    return error instanceof Unavailable || error instanceof z.ZodError ? "failed" : "bug";
   }
 }
 
@@ -346,10 +350,9 @@ function whyDue({ release }: LastRelease, changes: Changes | undefined, now: num
 const LINES = { "no-release": "no valid release was found", security: "a security fix is in no release", days: "the last release is old enough" } as const;
 
 /** What the step prints: fixed words only. */
-function line(record: ReminderRecord | undefined, now: number): string {
+function line(record: ReminderRecord | undefined, now: number, problem: string | undefined): string {
   if (record?.due === undefined) return "no release is due";
-  const unknown = record.due.details === undefined ? "; what it would bring could not be worked out" : "";
-  return `a release is due, since ${LINES[record.due.why]}${unknown}${hides(record.notNow, now) ? "; hidden by Not now" : "; see the Inbox"}`;
+  return `a release is due, since ${LINES[record.due.why]}${problem === undefined ? "" : `; ${problem}`}${hides(record.notNow, now) ? "; hidden by Not now" : "; see the Inbox"}`;
 }
 
 // ---- The Inbox item ----

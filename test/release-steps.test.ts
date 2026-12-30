@@ -205,6 +205,12 @@ describe("details that cannot be worked out", () => {
       expect([await r.text(), (await r.item())?.release, (await r.record()).due.why]).toEqual([text, undefined, "days"]);
       expect(await r.file()).not.toContain("MARKER");
     }
+    r.answers((_, args) => {
+      if (args.includes("--long")) throw new TypeError("MARKER");
+      return undefined;
+    });
+    expect(await r.step()).toBe("release reminder: a release is due, since the last release is old enough; what it would bring could not be worked out, by an error in Klyro; see the Inbox");
+    expect([await r.text(), await r.item()]).toEqual([text, expect.not.objectContaining({ release: expect.anything() })]);
     r.answers(() => undefined);
     expect(await r.details()).toBeDefined();
     const before = await r.file();
@@ -223,7 +229,7 @@ describe("details that cannot be worked out", () => {
     expect((await r.details())?.version).toBe("0.1.0");
     // The next minor number would be short.
     await git(r.remote, "tag", `v1.2.${"9".repeat(61)}`);
-    expect(await r.step()).toContain("could not be worked out");
+    expect(await r.step()).toContain("could not be worked out; see the Inbox");
     expect(await r.item()).not.toHaveProperty("release");
   });
 

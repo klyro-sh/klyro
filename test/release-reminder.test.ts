@@ -41,11 +41,18 @@ describe("when a release is due", () => {
     expect(await r.item()).toBeUndefined();
     r.clock.time = tagged + 14 * DAY;
     await r.step();
-    expect(await r.item()).toMatchObject({
+    expect(await r.item()).toEqual({
       repo: REPO,
       commit: await git(r.remote, "rev-parse", "HEAD"),
       since: new Date(tagged + 14 * DAY).toISOString(),
       text: "The last release is 14 days old. 1 change waits for a release. The steps are in docs/releasing.md.",
+      release: {
+        version: "1.0.1",
+        sentences: ["First set version 1.0.1 in package.json on main, by a pull request."],
+        sinceRelease: true,
+        entries: [{ type: "fix", security: false, by: "#7", text: "Something changed." }],
+        more: 0,
+      },
     });
   });
 
