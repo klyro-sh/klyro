@@ -1448,7 +1448,33 @@ const phoneNow = {
       related: [],
       release: {
         version: "1.3.0",
-        sentences: ["First set version 1.3.0 in package.json on main, by a pull request.", "The tag v1.2.9 is in Klyro's clone and not on GitHub, and its number counts as used."],
+        sentences: [
+          "package.json on main has version 1.3.0 already.",
+          "The commit to tag is 0a1b2c3.",
+          "2 later changes are not in it.",
+          "They add a security fix.",
+          "Run the commands in a clone of your own, not in the one Klyro runs from.",
+          "Use the path of your own public key in place of $HOME/.ssh/release.pub.",
+          "Only your key can sign, so Klyro cannot run them.",
+          "Do not push the tag when a check differs from what docs/releasing.md says.",
+        ],
+        commands: [
+          { title: "Get main", command: "git fetch origin main" },
+          { title: "Sign the tag", command: `git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/release.pub" \\\n  tag -s v1.3.0 -m 'Klyro v1.3.0' ${"0a1b2c3".padEnd(40, "0")}` },
+          {
+            title: "Check the tag",
+            command: [
+              'signers="$(mktemp)"',
+              'git show v1.2.9:.github/allowed_signers > "$signers"',
+              'git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.3.0',
+              "git cat-file tag v1.3.0 | head -4",
+              "git merge-base --is-ancestor v1.3.0 origin/main && echo 'on main'",
+              "git merge-base --is-ancestor v1.2.9 v1.3.0 && echo 'follows v1.2.9'",
+              'rm "$signers"',
+            ].join("\n"),
+          },
+          { title: "Push that one tag", command: "git push origin refs/tags/v1.3.0" },
+        ],
         sinceRelease: true,
         // Every entry is as long as one can be, half of them without a place to break.
         entries: Array.from({ length: 20 }, (_, i) => ({

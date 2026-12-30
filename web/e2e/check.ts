@@ -1176,8 +1176,8 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
 }
 
 /**
- * `release-open`: the Inbox at 360px with the item open that a release is due, with its 20 entries, must not scroll
- * sideways, let nothing past its edge, and break no axe rule. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * `release-open`: the Inbox at 360px with the item open that a release is due, with its 20 entries and the four
+ * blocks of commands, each with a Copy button THUMB high, must not scroll sideways, let nothing past its edge, and break no axe rule. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function releaseOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -1195,6 +1195,10 @@ async function releaseOpenProblems(browser: Browser): Promise<string[]> {
       const count = await entries.count();
       // With fewer, the checks below prove less.
       if (count !== 20) found.push({ selector: ".inbox-need-reason", detail: `has ${count} entries, not 20` });
+      const blocks = page.locator(".inbox-need .inbox-command");
+      const [shown, withCopy] = [await blocks.locator("code:visible").count(), await blocks.filter({ has: page.getByRole("button", { name: /^Copy: / }) }).count()];
+      if (shown !== 4 || withCopy !== 4) found.push({ selector: ".inbox-need .inbox-command", detail: `${shown} commands, ${withCopy} with a Copy button, not 4 with 4` });
+      found.push(...(await lowControls(page, ".inbox-need .inbox-command button")));
       return [...found, ...(await layoutProblems(page, 360))];
     });
     for (const p of problems) lines.push(`/inbox ${theme} 360 release-open ${p.selector} ${p.detail}`);
