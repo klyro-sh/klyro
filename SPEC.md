@@ -2744,7 +2744,7 @@ A secret store keeps the values, each under a name.
 It is an interface with a registry keyed by store id, in the pattern of the tracker, the code host and the AI runtime (see "[Providers](#providers)").
 
 It is built (`src/secret-store/`).
-The quality gate's scan and the check of what Klyro sends to GitHub and Linear read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
+The quality gate's scan, the check of what Klyro sends to GitHub and Linear and the check of a push's title read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
 `klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment, which none does yet; the broker will read them too.
 Klyro itself keeps values there as well: the owner's Apple and Google push keys, under the three names that start with `klyro-push-`, which `klyro push` writes, reads and removes ("[Push notifications](#push-notifications)").
 
@@ -3345,6 +3345,8 @@ This is the second line of defence, for a value that got past the rules above.
     `klyro session peek` and the web app's peek leave out each line that holds a value, and the whole screen when a value in base64 is wrapped over several lines.
     The command's last line, on the input box, is always printed: it is one of Klyro's fixed texts, and a last line that is not one of them is cleaned with the rest.
     While the store cannot be read, both show the screen, and the command says so on standard error.
+  - **A push's title.**
+    A decision's question that holds a value is replaced with a fixed title before it goes to Apple or Google, and so is one that could not be checked ("[Push notifications](#push-notifications)").
   - **Klyro's own texts,** such as job errors, `klyro doctor` and the clerk's notes, are not checked: the code that reads the store repeats no value in an error, and what sessions hand in is checked before it can reach such a text.
 - The quality gate's scan fails on a pull request whose commits hold one.
   This part is built: "[Quality gate](#quality-gate)", **Stored secrets**.
@@ -3412,7 +3414,7 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
 | Auto update | scheduled, every 10 minutes | Code only, no model. Acts per `updates.*`: with `updates.auto` on, it checks what `updates.channel` follows once a check is due, and starts an update when there is something newer (see "Updating"). |
 | Sessions | `claude` CLI under tmux | Managers and workers are terminal sessions that Klyro starts, messages, and stops. Each starts with its own settings file (`--settings`): see "Session sandbox". |
 | Event bus | files under the state directory | The clerk appends events; a manager waits on them with a cheap blocking wait instead of polling with model calls. |
-| Web server | scheduled, kept alive (`klyro inbox serve`) | Serves the web UI and its JSON API (see "API") on the loopback addresses as `http://localhost:<inbox.port>` (6767), and with remote access on, a second listener behind `tailscale serve` (see "Remote access"). |
+| Web server | scheduled, kept alive (`klyro inbox serve`) | Serves the web UI and its JSON API (see "API") on the loopback addresses as `http://localhost:<inbox.port>` (6767), and with remote access on, a second listener behind `tailscale serve` (see "Remote access"). Sends the push notifications (see "Push notifications"). |
 | Claude Code plugin | inside each session | `plugin/` in this repo, loaded with `--plugin-dir` (setting `runtimes.claude-code.plugin`). The rules each session starts with, the `klyro:manager`, `klyro:worker`, `klyro:brief` and `klyro:klyro` skills, a `klyro` command on the session's PATH, and a guard that refuses merges, approvals, force-pushes, pushes to the default branch and hand-set commit statuses (and, for a worker, edits to its brief or labels), downloads piped into a shell, credential paths and `.env` files outside the session's folder, printing the GitHub token, pushes to another host, global git or registry config changes, and starting `claude` with other permissions or settings. The `klyro:decision-brief` skill says how to ask the owner. Its hooks also refuse `AskUserQuestion` while the owner is away (and always for a worker), mark the owner's own prompts, tell a session that starts while the owner is away, and record each session's activity for the session watch. The `klyro:triage` skill runs the daily friction triage, and the `klyro:gripe` skill files a problem the owner reports in a session. Three helper agent types take a session's mechanical work on a smaller model with only the tools it needs: `klyro:klyro-lookup` (Haiku, single-pass read-only lookups), `klyro:klyro-gatherer` (Sonnet, multi-step read-only gathering) and `klyro:klyro-editor` (Sonnet, bulk edits in named files, no commits); judgement work stays on the default agent. The `klyro:klyro-premise-checker` and `klyro:klyro-brief-reviewer` agents are the read-only Opus helpers of the brief review. The `klyro:klyro-security-reviewer` and `klyro:klyro-code-reviewer` agents are the read-only Opus reviewers of the quality gate. |
 
 ### Janitor
@@ -4950,7 +4952,7 @@ One route table lists every route with its method, path, zod body and answer sch
 
   | Route group | Remote rule | Credentials | Scope | Signature or step-up |
   | --- | --- | --- | --- | --- |
-  | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
+  | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/push/items/{id}`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
   | The app's phone (see "Push notifications"): `POST /push/phone`, `/push/phone/remove` | `remote-only` | mobile token | `read` | none |
   | Event stream: `GET /events` | `read` | session token or mobile token | `read` | none |
   | Decision challenges and answers: `POST /decisions/{id}/challenge`, `/decisions/{id}/answer`, `/decisions/{id}/withdraw` | `allowed` | session token or mobile token | `answer` | per-action signature where the answer needs one (`askFirst` with `require_signature` on, trust-folder, repo-trust, and once the Mac has a passkey a merge question whatever the switch says, over Tailscale and in the app always one about a pull request of the triage: the view's `signOnPage`); withdrawing a decision whose answer counts only when signed stays on the localhost page, and no route withdraws a trust-folder decision |
@@ -4973,9 +4975,7 @@ One route table lists every route with its method, path, zod body and answer sch
 
 The mobile app gives Klyro the address at which its phone takes pushes, and Klyro keeps it for as long as the app has access.
 The owner gives Klyro their own keys for Apple's and Google's push services.
-Built today: the registration, its store and what the owner sees of it, the owner's keys, and sending one push to one phone, which only `klyro push test` does.
-**No event sends a push yet.**
-Planned: which events send one, with their settings (klyro-sh/klyro#1078).
+Klyro then sends a push to those phones for each new decision, each merge that asks for approval, each worker's question and each failed CI run on a ticket.
 
 - **The routes** are `POST /push/phone`, with `{ "platform": "ios", "token", "environment" }` (`sandbox` or `production`) or `{ "platform": "android", "token" }`, and `POST /push/phone/remove`, with an empty body, which also succeeds when there is nothing to remove.
   Both answer 200 with whether the app has a phone registered afterwards: `{ "registered": true }` and `{ "registered": false }`.
@@ -5065,6 +5065,46 @@ Planned: which events send one, with their settings (klyro-sh/klyro#1078).
   No result, error, log line or output holds an address, a token, a JWT, a key or other text of an answer.
 - **`klyro push test`** sends the title `Klyro test push` to every phone that counts, without a second try, and prints a line for each: the platform, for iOS the environment, when it was registered, and the result.
   It exits with 0 only when every push was accepted, and with 1 also when no phone counts.
+- **What sends a push** (`src/push/notify.ts`): one item for each of these, sent only while it stands.
+
+  | Kind | Setting | What makes it | It ends when |
+  | --- | --- | --- | --- |
+  | `merge` | `push.merges` | a merge question of the clerk | it is answered or withdrawn |
+  | `decision` | `push.decisions` | any other decision | it is answered or withdrawn |
+  | `question` | `push.questions` | a `worker-question` event, but not the clerk's reminder of one | its ticket was merged or closed, its track is no longer registered, or it is 24 hours old |
+  | `failed-checks` | `push.failedChecks` | a `ci-failed` event | the same, or its pull request was closed or failed again |
+
+  Every setting is on by default.
+  An item that comes while its setting is off is never sent, and one that waits then is dropped.
+- **Who sends.**
+  Only `klyro inbox serve`, in a pass every 5 seconds that starts once its port is bound; commands and the clerk write their decisions and events as before.
+  A pass takes a lock without waiting, so two servers on one state folder send each item once.
+  A pass that fails logs one line, and the same line again only after a pass went well.
+  When the server stops, no connection is opened any more, and those still open are cut after 3 seconds; what was cut goes out after the restart.
+- **What is kept** (`src/push/queue.ts`): `identity/push-queue.json` holds the ids of the decisions seen, the place in each registered track's event log, the waiting items, and the pushes made, each with its id, its items' refs and the tries of each client.
+  It holds no title, question, event detail, push token or key.
+  With no file, or a damaged one, the first pass notes all that is there as seen and sends nothing.
+  While no phone counts there is no file, and what comes then is never pushed.
+  At most 100 items wait, and further ones are only counted; at most 1,000 pushes are kept, for 7 days each.
+- **Grouping.**
+  A push is made once the oldest waiting item was seen a minute ago, and at most once a minute.
+  One item gives a push with its own title; more give one push such as `Klyro: 2 decisions, 1 merge, 1 question, 3 failed checks`.
+- **Quiet hours.**
+  With `push.quietHours` on (off by default), nothing is sent inside `awayHours`, and one push follows after them for all that still waits.
+  `klyro away on` alone does not make it quiet, since the owner then has the phone and not the Mac.
+- **Tries of a push.**
+  Before each try the items are checked again and the title is made of those left; with none left the push is finished.
+  Each client has at most 5 tries, with at least 1, 5, 15 and 60 minutes between them, at least 20 minutes after `refused`, and as long as the service asks for after `later`.
+  While the phones, the sign-ins or the keys cannot be read, no push is made or tried for 10 minutes, and no try is counted.
+  An end without `delivered` logs the platform and a fixed text or code.
+  A crash between a request and the save of its result sends the push again with the same id: on iOS it takes the place of the first, on Android it can show twice.
+- **Titles** (`src/push/title.ts`).
+  A decision or a merge has its question as title; a worker's question and a failed check have fixed words with the ticket or pull request, and never the worker's text or the event's detail.
+  Apple and Google can read the title.
+  So a question that holds a value of the secret store, in any form [the check of what leaves](#redaction-and-leak-detection) knows, or a text that looks like a secret gives a fixed title, as does one of 12 characters or more while the store cannot be read, and every folder-trust decision.
+  Invisible characters, credentials in a URL and paths under the folders `withoutPaths` knows are taken out, and a title is cut at 200 characters.
+- **What an id stands for:** `GET /push/items/{id}` answers `{ "items": [...] }`, each with `kind`, `at` and its refs (`decision`; or `track`, `ticket`, `pr` and `session`), and `more`, the number of those that were only counted.
+  An unknown id, one of more than 7 days ago and `test` answer 404, and a file that cannot be read 500, each with a fixed text.
 - **Doctor's `push` check** warns when a registered phone has no key set for its platform and environment, and names the command that sets it.
   It reads only the names in the secret store and the phones, asks neither Apple nor Google, and checks nothing in a Klyro session.
 - **Not verified until the app and the owner's Apple and Google accounts exist:** that a push reaches a real phone, that a real phone's token fits the rules above, and that a real app registers.
@@ -6361,6 +6401,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   Sign-in on both pages: `identity/`, owner-only, with `devices.json` (each browser that signed in, or registered its passkey with a code, and that passkey), `sessions.json` (each session's token as SHA-256 only, its origin, the tailnet address it is bound to, if any, and times) `enroll.json` (the hash of an outstanding code from `klyro identity code`) and `oauth.json` (OAuth clients: name, redirect URIs, approval, and the SHA-256 of their tokens; under its own lock, never held with the others') and `notices.json` (the ids of the devices and approved clients the owner knows of, under its own lock too).
   Its `device-keys.json` (the mobile app's signing keys: public keys, labels and counters, under its own lock) holds the keys the owner registered on the localhost page (see "Native app keys").
   Its `push-phones.json` (where the mobile app's phones take pushes, with each one's push token, under its own lock) holds one record per app (see "Push notifications").
+  Its `push-queue.json` (what waits for a push and the pushes made, as ids and refs, under its own lock) is there only while a phone counts.
 - Drafts of tracks (see [The draft](#the-draft)): `drafts/<id>/draft.json`, a draft's state, the list of its revisions, and two lists that only grow, `approvals` (the revision, its hash, the time and the passkey signature) and `returns` (the revision, its hash, the time and the owner's reason), and, once publishing began, `publishing`: the approved revision's number and hash, when it began, the target (the tracker, who is signed in there, on Linear the team, and the parent's repository), and the steps begun so far, each with its first and latest attempt, their number and when it was done.
   A step that opens an issue also has the sha256 of the body sent, when Klyro learned that an attempt may or may not have opened it, and the issue with its link; a ticket's step has the hash of its approved section too.
   It holds no text of the draft but ids and repository names.
