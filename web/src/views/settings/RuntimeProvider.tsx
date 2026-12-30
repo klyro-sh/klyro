@@ -5,7 +5,7 @@ import { PLAIN, readEnvironments } from "../environments/words";
 import type { RowProps } from "./ConfigSection";
 import { useResult } from "./drafts";
 import { helpOf, SettingRow, settingLabel, useDraft } from "./SettingRow";
-import { invalidProvider, isOwnSecret, PROVIDER_APIS, type ProviderApi, type ProviderDraft, providerValue } from "./validate";
+import { invalidProvider, isOwnSecret, PROVIDER_APIS, type ProviderDraft, providerValue } from "./validate";
 
 /** What the page knows of the stored secrets' names, which alone it reads: never a value. */
 type NamesState =
@@ -106,6 +106,10 @@ export function ProviderFields({ of, draft, onChange, disabled }: { of: string; 
   const errors = invalidProvider(draft);
   const secret = draft.secret.trim();
   const shared = { label: `${of} key`, error: secret === "" ? undefined : errors.secret, describedBy: `${id}-never ${id}-names` };
+  const setApi = (next: string) => {
+    const api = PROVIDER_APIS.find((known) => known === next);
+    if (api !== undefined) onChange({ ...draft, api });
+  };
   const setSecret = (next: string) => onChange({ ...draft, secret: next });
   const names = state.kind === "read" ? state.names : [];
   // A value the list does not have stays: a saved name, or one typed while the names could not be read.
@@ -117,7 +121,7 @@ export function ProviderFields({ of, draft, onChange, disabled }: { of: string; 
         options={PROVIDER_APIS.map((value) => ({ value, label: value }))}
         value={draft.api}
         disabled={disabled}
-        onChange={(api) => onChange({ ...draft, api: api as ProviderApi })}
+        onChange={setApi}
       />
       <TextField
         {...PLAIN}
