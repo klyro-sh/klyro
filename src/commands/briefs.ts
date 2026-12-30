@@ -13,6 +13,7 @@ import { awayMode, type ContextDeps, createTrackService, environmentStore, planS
 import { approvedPlan } from "../drafts/plan.js";
 import { sessionStartContext } from "../plugin/hooks.js";
 import { prepareShell } from "../runtimes/claude-code/shell.js";
+import { runStatusLine } from "../runtimes/claude-code/status-line.js";
 import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
 import type { HookAdapter, HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, NO_HOOK_KIND } from "../plugin/hook-arguments.js";
@@ -348,7 +349,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       if (reason !== undefined) print(adapter.reply("ask", { kind: "deny", reason }));
     });
 
-  // bin.ts runs these four without loading the CLI; registered here too so `klyro hook --help` lists them.
+  // bin.ts runs these five without loading the CLI; registered here too so `klyro hook --help` lists them.
   const activityHooks: ReadonlyArray<readonly [string, string]> = [
     ["notification", "Notification: record that the session shows a prompt or waits for input"],
     ["stop", "Stop: record that the session ended its turn"],
@@ -372,6 +373,14 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .addOption(runtimeOption())
     .action(async (options: { runtime: string }) => {
       await runStopFailureHook(deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now(), carryOnLauncher(deps), { kind: options.runtime });
+    });
+
+  hook
+    .command("status-line")
+    .description("Claude Code's status line: record the weekly usage it reports, then run the owner's own status line")
+    .addOption(runtimeOption())
+    .action(async (options: { runtime: string }) => {
+      await runStatusLine({ env: deps.env, paths: deps.paths, clock: deps.clock ?? systemClock, kind: options.runtime });
     });
 
   const guardTexts: Readonly<Record<string, string>> = {

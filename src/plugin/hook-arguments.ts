@@ -14,8 +14,8 @@ export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-fi
 export const TOOL_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-tool", "ask"]);
 /** The one guard for every tool, only for a kind that fails closed: Claude Code has a hook per tool. */
 export const EVERY_TOOL_HOOK = "guard-tool";
-/** Every other hook but `guard-helper`. Never exit code 2: after a stop Codex reads it as "go on", and on a prompt as a refusal. */
-export const OTHER_HOOKS: ReadonlySet<string> = new Set(["session-start", "prompt", "notification", "stop", "stop-failure", "session-end"]);
+/** Every other hook but `guard-helper`, and Claude Code's status line command, which is no hook event. Never exit code 2: after a stop Codex reads it as "go on", and on a prompt as a refusal. */
+export const OTHER_HOOKS: ReadonlySet<string> = new Set(["session-start", "prompt", "notification", "stop", "stop-failure", "session-end", "status-line"]);
 
 /** The kinds with an adapter in src/runtimes/hook-adapters.ts; test/hook-arguments.test.ts keeps the two the same. */
 export const HOOK_KINDS: readonly string[] = ["claude-code", "codex"];
