@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { ArtifactDownloadError, ChangeWriteUnconfirmedError, type CodeHost, type DownloadLimits, type LinkedPull, type ListedChange, type OpenChangesRead } from "../src/codehost/codehost.js";
+import { ArtifactDownloadError, BaseMovedError, BranchExistsError, BranchNotFoundError, ChangeWriteUnconfirmedError, type CodeHost, type DownloadLimits, type LinkedPull, type ListedChange, type OpenChangesRead } from "../src/codehost/codehost.js";
 import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type ChangeRef, type TicketRef } from "../src/refs.js";
@@ -161,12 +161,13 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
     return artifact.answer(init?.signal);
   };
   /** What happens to the next request that writes. */
-  let fault: { readonly refuse?: string } | undefined;
+  let fault: { readonly refuse?: string; readonly to?: "branch" | "change" | undefined } | undefined;
   const fetch: typeof gh.fetch = async (input, init) => {
     // As a real fetch does.
     init?.signal?.throwIfAborted();
     if (fault === undefined || !writes(input, init)) return gh.fetch(input, init);
-    const { refuse } = fault;
+    const { refuse, to } = fault;
+    if (to !== undefined && !new URL(String(input)).pathname.endsWith(to === "branch" ? "/git/refs" : "/pulls")) return gh.fetch(input, init);
     fault = undefined;
     if (refuse !== undefined) return new Response(JSON.stringify({ message: refuse }), { status: 403, headers: { "content-type": "application/json" } });
     await gh.fetch(input, init);
@@ -323,8 +324,8 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
       pull.threads = [...(pull.threads ?? []), { id: `PRRT_${id}`, resolved, comments, ...(path !== undefined ? { path } : {}), ...(line !== undefined ? { line } : {}) }];
     },
     reruns: () => gh.reruns,
-    loseNextAnswer(): void {
-      fault = {};
+    loseNextAnswer(to): void {
+      fault = { to };
     },
     refuseNextWrite(reason): void {
       fault = { refuse: reason };
@@ -356,7 +357,7 @@ function fakeWorld(host: FakeCodeHost = new FakeCodeHost()): CodeHostWorld {
     setChecks: (change, seed) => host.setChecks(change, seed),
     addThread: (change, thread) => host.addThread(change, thread),
     reruns: () => host.reruns(),
-    loseNextAnswer: () => host.loseNextAnswer(),
+    loseNextAnswer: (to) => host.loseNextAnswer(to),
     refuseNextWrite: (reason) => host.refuseNextWrite(reason),
   };
 }
@@ -940,7 +941,7 @@ const COMMENT_MUTATIONS: readonly Mutation[] = [
 ];
 
 /** The optional methods of `CodeHost`, and the hooks of a world that belong to them. */
-const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact", "ciJob", "ciJobLog", "pushRuns", "runJobs"] as const;
+const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact", "ciJob", "ciJobLog", "pushRuns", "runJobs", "openFilesChange"] as const;
 const OPTIONAL_HOOKS = ["seedCiRun", "seedArtifact", "seedJob", "reruns"] as const;
 
 /** One broken host, and the case it fails. */
@@ -974,6 +975,33 @@ const FAILURE_MUTATIONS: readonly Mutation[] = [
       fails: `${method}: refused`,
     },
   ]),
+];
+
+const FILES_MUTATIONS: readonly Mutation[] = [
+  {
+    broken: "openFilesChange opens a draft",
+    make: (client) => {
+      const create = client.rest.pulls.create;
+      Object.defineProperty(client.rest.pulls, "create", { value: (params: object) => create({ ...params, draft: true } as Parameters<typeof create>[0]) });
+      return new GitHubCodeHost(client);
+    },
+    fails: "openFilesChange",
+  },
+  { broken: "openFilesChange tries again after a lost answer", make: wrapping("openFilesChange", onFailure("lost", (call) => call())), fails: "openFilesChange: lost answer to the branch" },
+  { broken: "openFilesChange resolves after a lost answer", make: wrapping("openFilesChange", onFailure("lost", hidden("openDraftChange"))), fails: "openFilesChange: lost answer to the change" },
+  { broken: "openFilesChange resolves after a refusal", make: wrapping("openFilesChange", onFailure("refused", hidden("openDraftChange"))), fails: "openFilesChange: refused" },
+  { broken: "openFilesChange resolves when the branch is there", make: wrapping("openFilesChange", onFailure("refused", hidden("openDraftChange"))), fails: "openFilesChange: the branch is there" },
+  { broken: "openFilesChange resolves when the base moved", make: wrapping("openFilesChange", onFailure("refused", hidden("openDraftChange"))), fails: "openFilesChange: the base moved" },
+  {
+    broken: "openFilesChange ignores the signal",
+    make: (client, plain) => {
+      const host = githubHost(client, plain);
+      const real = host.openFilesChange.bind(host);
+      host.openFilesChange = (repo, change) => real(repo, change, new AbortController().signal);
+      return host;
+    },
+    fails: "openFilesChange: aborted",
+  },
 ];
 
 type FakeDownload = Parameters<FakeCodeHost["downloadCiArtifact"]>;
@@ -1026,6 +1054,103 @@ class RepeatsItsHost extends FakeCodeHost {
     });
   }
 }
+
+describe("GitHub's requests for a change made from files", () => {
+  const PARENT = "a".repeat(40);
+  const FILES = [{ path: "package.json", text: '{ "version": "1.4.0" }\n' }, { path: "changes/version-1.4.0.md", text: "Ünïcode — kept.\n" }];
+  const CHANGE = { parent: PARENT, branch: "version-1.4.0", base: "main", files: FILES, message: "chore: message", title: "chore: title", body: "Body." };
+  const [BASE, LOOK, TREE, COMMIT, REF, PULL] = ["GET /branches/main", "GET /branches/version-1.4.0", "POST /git/trees", "POST /git/commits", "POST /git/refs", "POST /pulls"];
+
+  function setup() {
+    const gh = new FakeGitHub();
+    gh.branches.set("o/r", new Set(["main"]));
+    // The client's own retries and rate limit waits stay on, so that a repeated request would show.
+    const host = new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: "fake-test-token", fetch: gh.fetch, throttle: false, onWarn: () => {} }));
+    const limit = new AbortController();
+    const open = () => host.openFilesChange("o/r", CHANGE, limit.signal);
+    const sent = () => gh.requests.map((r) => `${r.method} ${r.path.replace("/repos/o/r", "")}`);
+    const answer = (status: number, message: string) => new Response(JSON.stringify({ message }), { status, headers: { "content-type": "application/json", ...(status === 403 ? { "retry-after": "0" } : {}) } });
+    /** Answers one request, by its method and the end of its path. */
+    const on = (request: string, then: () => Response | Promise<Response | undefined> | undefined) => {
+      gh.intercept = (method, path) => (`${method} ${path.replace("/repos/o/r", "")}` === request ? then() : undefined);
+    };
+    return { gh, limit, open, sent, on, answer };
+  }
+
+  it("are two reads, then the tree, the commit, the branch and the pull request, once each", async () => {
+    const s = setup();
+    expect(formatChangeRef(await s.open())).toBe("o/r#1");
+    expect(s.sent()).toEqual([BASE, LOOK, TREE, COMMIT, REF, PULL]);
+    const [sha, commit] = [...s.gh.commits][0] ?? [];
+    // No author is named, and the texts are sent as they are.
+    expect(commit).toEqual({ parents: [PARENT], message: "chore: message", files: FILES.map(({ path, text }) => ({ path, mode: "100644", type: "blob", content: text })) });
+    expect(s.gh.requests.map((r) => r.body).slice(2)).toEqual([
+      expect.objectContaining({ base_tree: `tree-of-${PARENT}` }),
+      { message: "chore: message", tree: expect.any(String), parents: [PARENT] },
+      { ref: "refs/heads/version-1.4.0", sha },
+      { head: "version-1.4.0", base: "main", title: "chore: title", body: "Body.", draft: false },
+    ]);
+  });
+
+  it.each([
+    [TREE, 500], [TREE, 403], [COMMIT, 500], [COMMIT, 403], [REF, 502], [REF, 403], [PULL, 502], [PULL, 403],
+  ])("send %s once when GitHub answers %i, and no write after it", async (request, status) => {
+    const s = setup();
+    s.on(request, () => s.answer(status, "You have exceeded a secondary rate limit"));
+    const error: unknown = await s.open().catch((e: unknown) => e);
+    expect(error instanceof ChangeWriteUnconfirmedError).toBe(status >= 500 && (request === REF || request === PULL));
+    const writes = s.sent().filter((line) => line.startsWith("POST"));
+    expect(writes).toEqual([TREE, COMMIT, REF, PULL].slice(0, [TREE, COMMIT, REF, PULL].indexOf(request) + 1));
+    expect(s.gh.branches.get("o/r")?.has("version-1.4.0")).toBe(request === PULL);
+    expect(s.gh.pulls).toEqual([]);
+  });
+
+  it("look at the branch once more when GitHub refuses it", async () => {
+    const taken = setup();
+    taken.on(REF, () => {
+      taken.gh.branches.get("o/r")?.add("version-1.4.0");
+      return undefined;
+    });
+    await expect(taken.open()).rejects.toBeInstanceOf(BranchExistsError);
+    expect(taken.sent()).toEqual([BASE, LOOK, TREE, COMMIT, REF, LOOK]);
+
+    const refused = setup();
+    refused.on(REF, () => refused.answer(422, "a rule forbids it"));
+    await expect(refused.open()).rejects.toThrow("a rule forbids it");
+    expect(refused.sent()).toEqual([BASE, LOOK, TREE, COMMIT, REF, LOOK]);
+  });
+
+  it("stop before the first write when the base is elsewhere or gone, or the branch is there", async () => {
+    const moved = setup();
+    moved.gh.branches.get("o/r")?.add("version-1.4.0");
+    moved.gh.branchHeads.set("o/r:main", "b".repeat(40));
+    await expect(moved.open()).rejects.toBeInstanceOf(BaseMovedError);
+    expect(moved.sent()).toEqual([BASE]);
+
+    const gone = setup();
+    gone.gh.branches.get("o/r")?.delete("main");
+    await expect(gone.open()).rejects.toBeInstanceOf(BranchNotFoundError);
+    expect(gone.sent()).toEqual([BASE]);
+
+    const there = setup();
+    there.gh.branches.get("o/r")?.add("version-1.4.0");
+    await expect(there.open()).rejects.toBeInstanceOf(BranchExistsError);
+    expect(there.sent()).toEqual([BASE, LOOK]);
+  });
+
+  it.each([BASE, LOOK, TREE, COMMIT, REF, PULL])("end with the signal: none follows %s when it fires there", async (request) => {
+    const s = setup();
+    s.on(request, () => {
+      s.limit.abort();
+      return undefined;
+    });
+    const done = s.open().then(() => "opened", () => "failed");
+    // Only a request that was sent already may still have worked.
+    expect(await done).toBe(request === PULL ? "opened" : "failed");
+    const all = [BASE, LOOK, TREE, COMMIT, REF, PULL];
+    expect(s.sent()).toEqual(all.slice(0, all.indexOf(request) + 1));
+  });
+});
 
 describe("with the network off", () => {
   /** The delays of 500 ms or more a real timer was asked for. */
@@ -1172,6 +1297,7 @@ describe("with the network off", () => {
       ...CI_MUTATIONS,
       ...VERDICT_MUTATIONS,
       ...COMMENT_MUTATIONS,
+      ...FILES_MUTATIONS,
     ];
     for (const { broken, make, fails } of mutations) {
       it(`${broken}: "${fails}" fails`, async () => {

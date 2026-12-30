@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJob, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, OpenChangesRead, PushRun, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJob, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FilesChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, OpenChangesRead, PushRun, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
@@ -23,6 +23,7 @@ import {
   markPullReady,
   markTriagePull,
   openDraftPull,
+  openFilesPull,
   postPullComment,
   postPullCommentOnce,
   readChangeChecks,
@@ -118,6 +119,10 @@ export class GitHubCodeHost implements CodeHost {
 
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef> {
     return openDraftPull(this.client, at, draft);
+  }
+
+  async openFilesChange(repo: string, change: FilesChange, signal: AbortSignal): Promise<ChangeRef> {
+    return openFilesPull(this.client, parseRepo(repo), change, signal);
   }
 
   readChange(change: ChangeRef): Promise<ChangeRead> {

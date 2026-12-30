@@ -304,6 +304,31 @@ describe("a write that was not sent", () => {
     expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
   });
 
+  it("stops a change made from files where the value is, and nothing is written after it", async () => {
+    const change = { parent: "a".repeat(40), branch: "version-1.4.0", base: "main", files: [{ path: "package.json", text: "{}" }], message: "chore: a message", title: "chore: a title", body: "Body." };
+    const cases = [
+      { with: { files: [{ path: "package.json", text: `{ "a": ${FORMS.json} }` }] }, sent: [], branch: false },
+      { with: { message: `chore: ${VALUE}` }, sent: ["/repos/o/r/git/trees"], branch: false },
+      { with: { title: `chore: ${VALUE}` }, sent: ["/repos/o/r/git/trees", "/repos/o/r/git/commits", "/repos/o/r/git/refs"], branch: true },
+      { with: { body: VALUE }, sent: ["/repos/o/r/git/trees", "/repos/o/r/git/commits", "/repos/o/r/git/refs"], branch: true },
+    ];
+    for (const { with: secret, sent, branch } of cases) {
+      const gh = new FakeGitHub();
+      gh.branches.set("o/r", new Set(["main"]));
+      const host = new GitHubCodeHost(createGitHubClient({ outgoing: fakeStore().outgoing, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} }));
+      expect((await refusal(host.openFilesChange("o/r", { ...change, ...secret }, new AbortController().signal))).message).toContain("openai");
+      expect(gh.requests.filter((r) => r.method !== "GET").map((r) => r.path)).toEqual(sent);
+      expect(gh.branches.get("o/r")?.has("version-1.4.0")).toBe(branch);
+      expect(gh.pulls).toEqual([]);
+    }
+    // The branch itself is refused with the value in its name, and GitHub is not asked again whether it is there.
+    const { client, sent } = github({ check: async (_to, payload) => (JSON.stringify(payload).includes("refs/heads/") ? Promise.reject(new NotSentError("no")) : undefined) }, [
+      { body: { name: "main", commit: { sha: "a".repeat(40), commit: { tree: { sha: "b".repeat(40) } } } } }, { status: 404 }, { body: { sha: "c".repeat(40) } },
+    ]);
+    await refusal(new GitHubCodeHost(client).openFilesChange("o/r", change, new AbortController().signal));
+    expect(sent.map((r) => r.method)).toEqual(["GET", "GET", "POST", "POST"]);
+  });
+
   it("reaches the caller of createUnlinked, in a repo that has every label", async () => {
     const gh = new FakeGitHub();
     gh.repoLabels.set("o/r", new Set(KLYRO_LABELS.map((label) => label.name)));

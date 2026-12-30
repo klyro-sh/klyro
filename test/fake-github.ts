@@ -287,6 +287,13 @@ export class FakeGitHub {
   readonly pulls: FakePull[] = [];
   /** Branches a branch read finds, keyed `owner/repo` in lower case. */
   readonly branches = new Map<string, Set<string>>();
+  /** The commit a branch is at, keyed `owner/repo:branch` with the repo in lower case; forty times "a" for one that is not here. */
+  readonly branchHeads = new Map<string, string>();
+  /** The commits made over the git routes, by their id: what each stands on and the files of its tree that differ from there. */
+  readonly commits = new Map<string, { readonly parents: readonly string[]; readonly message: string; readonly author?: unknown; readonly files: ReadonlyArray<{ readonly path: string; readonly mode: string; readonly content: string }> }>();
+  private readonly trees = new Map<string, ReadonlyArray<{ readonly path: string; readonly mode: string; readonly content: string }>>();
+  /** Runs before a request is answered: it may answer it itself, throw as a lost connection does, or wait. */
+  intercept: (method: string, path: string) => Promise<Response | undefined> | Response | undefined = () => undefined;
   /** Default branches, keyed `owner/repo` in lower case; `main` for a repo that is not here. */
   readonly defaultBranches = new Map<string, string>();
   /** What guards a repo's branch, keyed `owner/repo` in lower case; the protection routes answer only for a repo that is here. */
@@ -468,7 +475,8 @@ export class FakeGitHub {
       ...(body !== undefined ? { body } : {}),
       ...(url.pathname.includes("/actions/") ? { query: url.search } : {}),
     });
-    return this.rest(method, decodeURIComponent(url.pathname), body, url.search);
+    const path = decodeURIComponent(url.pathname);
+    return (await this.intercept(method, path)) ?? this.rest(method, path, body, url.search);
   }) as typeof fetch;
 
   private graphql(body: { query: string; variables: Record<string, unknown> }): Response {
@@ -1227,8 +1235,11 @@ export class FakeGitHub {
     if (m && method === "GET") {
       const branch = m[3] ?? "";
       if (this.branches.get(`${m[1]}/${m[2]}`.toLowerCase())?.has(branch) !== true) return json(404, { message: "Branch not found" });
-      return json(200, { name: branch, commit: { sha: "a".repeat(40) } });
+      const sha = this.branchHeads.get(`${m[1]}/${m[2]}`.toLowerCase() + `:${branch}`) ?? "a".repeat(40);
+      return json(200, { name: branch, commit: { sha, commit: { tree: { sha: `tree-of-${sha}` } } } });
     }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/git\/(trees|commits|refs)$/.exec(path);
+    if (m && method === "POST") return this.gitObject(`${m[1]}/${m[2]}`.toLowerCase(), m[3] ?? "", body ?? {});
     m = /^\/repos\/([^/]+)\/([^/]+)\/pulls$/.exec(path);
     if (m && method === "GET") {
       // The state, the order by creation and the pages are honoured, the `head` filter is not: a caller must not rely on it.
@@ -1259,6 +1270,7 @@ export class FakeGitHub {
         author: this.viewer,
         isDraft: body?.draft === true,
         headRefName: String(body?.head),
+        ...this.headOf(`${owner}/${repo}`.toLowerCase(), String(body?.head)),
         baseRefName: String(body?.base),
         title: String(body?.title),
         body: text,
@@ -1439,6 +1451,36 @@ export class FakeGitHub {
   }
 
   /** A pull request as the REST list and create calls give it, with the ids of its head and base repos. */
+  /** The commit a made branch is at, with the files of that commit. */
+  private headOf(repo: string, branch: string): Partial<Pick<FakePull, "headRefOid" | "files">> {
+    const headRefOid = this.branchHeads.get(`${repo}:${branch}`);
+    const commit = headRefOid === undefined ? undefined : this.commits.get(headRefOid);
+    return { ...(headRefOid !== undefined ? { headRefOid } : {}), ...(commit !== undefined ? { files: commit.files.map(({ path }) => ({ filename: path, status: "modified" })) } : {}) };
+  }
+
+  /** Makes a tree, a commit or a branch, as GitHub's git routes do. */
+  private gitObject(repo: string, kind: string, body: Record<string, unknown>): Response {
+    const made = (this.trees.size + this.commits.size + 1).toString(16).padStart(40, "e");
+    if (kind === "trees") {
+      if (!/^tree-of-/.test(String(body.base_tree))) return json(422, { message: "fake: base_tree is no tree" });
+      this.trees.set(made, body.tree as Array<{ path: string; mode: string; content: string }>);
+      return json(201, { sha: made });
+    }
+    if (kind === "commits") {
+      const files = this.trees.get(String(body.tree));
+      if (files === undefined) return json(422, { message: "Tree SHA does not exist" });
+      this.commits.set(made, { parents: body.parents as string[], message: String(body.message), ...(body.author !== undefined ? { author: body.author } : {}), files });
+      return json(201, { sha: made });
+    }
+    const branch = /^refs\/heads\/(.+)$/.exec(String(body.ref))?.[1];
+    if (branch === undefined || !this.commits.has(String(body.sha))) return json(422, { message: "Object does not exist" });
+    const there = this.branches.get(repo) ?? new Set<string>();
+    if (there.has(branch)) return json(422, { message: "Reference already exists" });
+    this.branches.set(repo, there.add(branch));
+    this.branchHeads.set(`${repo}:${branch}`, String(body.sha));
+    return json(201, { ref: body.ref, object: { sha: body.sha } });
+  }
+
   private restPull(p: FakePull): Record<string, unknown> {
     const base = `${p.owner}/${p.repo}`;
     const head = p.headRepo === undefined ? base : p.headRepo;
