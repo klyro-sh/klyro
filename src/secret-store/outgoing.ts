@@ -116,8 +116,7 @@ export function createOutgoingCheck({ store, clock }: { readonly store: SecretSt
       const values = await valuesIn([text]);
       if ("unread" in values) return { text, unread: values.unread };
       const { stored } = values;
-      if (stored === undefined) return { text };
-      return { text: stored.clean(text.split("\n").map((line) => stored.clean(line)).join("\n")) };
+      return { text: stored === undefined ? text : stored.cleanLines(text) };
     },
   };
 }

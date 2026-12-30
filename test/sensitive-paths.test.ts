@@ -84,6 +84,7 @@ describe("sensitiveFiles", () => {
       "src/commands/helper.ts": "src/commands/helper.ts",
       "src/outside-commands.ts": "src/outside-commands.ts",
       "src/commands/outside-commands.ts": "src/commands/outside-commands.ts",
+      "src/program-starter.ts": "src/program-starter.ts",
       "src/runtime-command.ts": "src/runtime-command.ts",
       "src/sessions/safe-git.ts": "src/sessions/safe-git.ts",
       "plugin/hooks/**": "plugin/hooks/hooks.json",

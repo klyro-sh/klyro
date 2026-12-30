@@ -2710,7 +2710,7 @@ It also refuses, with nothing on standard output, when the draft got a newer rev
 
 ## Secrets
 
-**Planned, not built,** but for [the secret store](#the-secret-store), the [environments](#environments) and the [placeholders](#placeholders), and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built.
+**Planned, not built,** but for [the secret store](#the-secret-store), the [environments](#environments), the [placeholders](#placeholders) and the [broker commands](#broker-commands), and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built.
 A worker on Claude Code whose network goes through that proxy can use the secrets of the environment bound to its track or repo, and `klyro worker secrets` tells it which ones; klyro-sh/klyro#339 builds the rest.
 Each ticket that builds a part removes this mark for that part.
 The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
@@ -2783,7 +2783,7 @@ These rules hold across the whole section.
 **What a signature is worth later**
 
 - The signature is stored with what it signs.
-  Klyro verifies it at each session start, and the proxy and the broker verify it before they use a secret.
+  Klyro verifies it at each session start, the proxy verifies it before it uses a secret, and `klyro worker run` before each run of a broker command.
 - An entry that is unsigned, was changed, or was signed with a passkey that is no longer registered gives no secret: a worker starts without that entry's placeholder, and the owner is told.
   So an entry added or changed by hand gives nothing, and replacing the passkey means signing the entries again.
 - Only the Mac's passkey, on the localhost page, signs an entry, a broker command or a binding.
@@ -2795,6 +2795,7 @@ These rules hold across the whole section.
 
 - A removal and a replaced value take effect on the next request, also for a running session.
 - An addition reaches a worker at its next session start, or through a reload if klyro-sh/klyro#332 adds one.
+  A broker command is the exception: each run reads the environments anew, so one that was added, changed or removed counts from the next run, also for a running session.
 
 | Ticket | Implements |
 | --- | --- |
@@ -2821,7 +2822,8 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1192 | [Placeholders](#placeholders): the refusal of "Text for the tracker and the code host" |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
-| klyro-sh/klyro#329 | [Broker commands](#broker-commands): the run |
+| klyro-sh/klyro#329 | [Broker commands](#broker-commands), built: the run, `klyro worker run` |
+| klyro-sh/klyro#1196 | [Broker commands](#broker-commands): the list of a worker's own commands, its line in the start text, and the playbook's words |
 | klyro-sh/klyro#973 | [Redaction and leak detection](#redaction-and-leak-detection), built: the scan of a pull request |
 | klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection), built: what Klyro sends to GitHub and Linear |
 | klyro-sh/klyro#985 | [Redaction and leak detection](#redaction-and-leak-detection), built: the texts sessions hand to Klyro's commands, and a session's screen in `klyro session peek` and the web app's peek |
@@ -2839,7 +2841,8 @@ It is an interface with a registry keyed by store id, in the pattern of the trac
 
 It is built (`src/secret-store/`).
 The quality gate's scan, the check of what Klyro sends to GitHub and Linear and the check of a push's title read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
-`klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment; the broker will read them too.
+`klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment.
+`klyro worker run` reads them for each run of a [broker command](#broker-commands): the command's own go into the program's environment, and all of them are looked for in what it prints.
 A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
 A blind pick on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
 Klyro itself keeps values there as well: the owner's Apple and Google push keys, under the three names that start with `klyro-push-`, which `klyro push` writes, reads and removes ("[Push notifications](#push-notifications)").
@@ -2912,7 +2915,7 @@ An environment is a named set of secrets, with the [broker commands](#broker-com
 The file, its rules, the check of its signatures and the commands that need no signature are built (`src/environments/`).
 So are the routes that ask for a signature and store what was signed (`GET /environments` and those under it, see "[API](#api)").
 The Environments page of the web app uses them (see "[Web UI](#web-ui)").
-A worker's start and restore give it the secrets of its environment ([The egress proxy](#the-egress-proxy)); nothing runs a broker command yet.
+A worker's start and restore give it the secrets of its environment ([The egress proxy](#the-egress-proxy)), and `klyro worker run` runs its [broker commands](#broker-commands).
 
 Each secret in an environment names:
 
@@ -3395,7 +3398,9 @@ It is a command the owner approved, named exactly with its fixed arguments, whic
 It follows "Credentials as processes" ("[Session sandbox](#session-sandbox)").
 
 The entry is built: what the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it (`src/environments/`).
-The run is not: nothing runs a broker command until klyro-sh/klyro#329.
+So is the run, `klyro worker run <name> [argument...]`
+(`src/broker.ts`), which "How it runs" below describes.
+Until klyro-sh/klyro#1196 tells a worker which commands it has, the owner names the command and its arguments to the manager or in the ticket.
 The Environments page shows the commands and asks for their signature (see "[Web UI](#web-ui)").
 
 A broker command in an environment has a name, as a secret has, and:
@@ -3440,12 +3445,41 @@ A place has one of these kinds, each a pattern over the whole text the worker gi
   - Klyro and the AI runtimes: `klyro`, `claude`, `codex`, `opencode`.
 
   For every shell of the first list, and for `node`, `python`, `pypy`, `ruby`, `perl`, `php` and `lua`, a digit, `-` or `.` after the name is enough, whatever follows (`python3-intel64`, `bash-static`).
-  This is the name alone: klyro-sh/klyro#329 looks at the file when it runs one.
+  This is the name alone; each run also looks at the file, and holds the name of its real path to the same list.
   For any other program the owner judges this when signing, and the signing page says that the program runs outside the sandbox with the secret.
+- **The checks of a run.**
+  They come in this order, all before the secret store is opened and before anything starts.
+  A refusal is in Klyro's own words, and repeats no argument and no name that is not of a name's form.
+  1. Klyro's folders are the default ones under the account's real home, so a caller cannot name forged ones.
+  2. The caller is a worker's session in its worktree's top folder; its ticket and its track come from its record.
+  3. Its egress file is good, so that its other commands run in a sandbox behind Klyro's proxy ("[Placeholders](#placeholders)", "Who gets secrets").
+     The other reasons there to start a worker without secrets are about the session's port, which a broker command does not use.
+  4. Its track or repo is bound to an environment, and to the one that its egress file names, if it names one.
+  5. The environment has the command, and it counts at this read.
+  6. There are as many arguments as places, and each fits its place's kind.
+  7. The program is an executable file, neither it nor a link on the way to it is where a session can write, and its real name is not a refused one.
+     A script with a `#!` line may run: the owner signed that file, and a small wrapper is a good way to fix what a program may do.
+     `PATH`, without the folders a session can write, is not empty.
+  8. No argument, as the program gets it, and no place's prefix alone, names a path where a session can write, itself, by its real path or through a link: a worker could have written that file after the owner signed its path.
+     Klyro looks at an argument that is a full path, or has one after its first `=`.
 - **How it runs.**
-  Without a shell, from a folder, a program path and a `PATH` that no session can write, with only the secret and a fixed list of variables.
+  - One run at a time for each session; a second call is refused and waits for nobody.
+  - One read of the secret store, for at most 30 seconds.
+    An error of it is not repeated, and a secret without a value is a refusal that names the secret.
+  - By its path as signed, without a shell, in a process group of its own, with an empty standard input.
+    A place becomes its prefix with the worker's text right after it, as one argument.
+  - With an environment built from nothing: `PATH` as above, `HOME` and `TMPDIR`, `LC_ALL` (`en_US.UTF-8` on macOS, `C.UTF-8` on Linux), which a command cannot change, and the command's variables.
+  - In a new, empty folder of Klyro's config folder, which is its `HOME` and `TMPDIR` too.
+    Sessions cannot read there, so a history or cache file with the secret never reaches the worker.
+    It is removed after the run, and a run first removes those left for more than an hour.
+  - For at most 5 minutes and 1 MiB of output over both streams.
+    At a limit, and when `klyro` gets SIGTERM, SIGINT or SIGHUP, the whole group gets SIGTERM and then SIGKILL, and nothing of the output is shown, since a cut can leave a part of a value.
+  - `klyro worker run` exits with the program's code, and its last line on standard error names a code other than 0.
 - **Its output.**
-  Known values are removed before the worker sees it.
+  Both streams are kept whole until the program ends, and each then goes to the caller's own stream of that name.
+  Terminal sequences and control characters are taken out, and `left out: it holds a stored secret` stands for each line that held a value of the secret store, before or after that, as it is or in a form of "[Redaction and leak detection](#redaction-and-leak-detection)".
+  It stands for the whole stream when a value spans lines.
+  The password of a stored URL is looked for too, as written and percent-decoded, when it has 8 characters or more; only here, since in a text for GitHub it could be an ordinary word.
 - **Its secret.**
   A secret used only by broker commands names no host, header or placeholder variable, and the proxy never injects it.
 
@@ -3536,7 +3570,8 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
 - **Connections that stall.**
   A body or an answer that stops moving has no limit, as in an open tunnel, and takes one of the session's 256 connections.
 - **Redaction.**
-  It misses a value that is split or encoded another way.
+  It misses a value that is split or encoded another way, and a part of a value.
+  Of a broker command's secret only the password of a URL is looked for by itself, when it has 8 characters or more, so the owner signs a program that prints no part of a secret.
   It does not cover the web terminal, which passes on a session's screen as it is drawn, a session's own transcript, which its runtime writes, what a runtime's hooks record of a session, or what the owner's own MCP client writes through `klyro mcp`.
 - **The environments file.**
   A process that can edit it outside the sandbox can delete an entry, so that a track falls back to its repo's environment, or put back an older signed one.
@@ -3544,6 +3579,10 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
   A broker program that treats an allowed argument as a command or a file can run it outside the sandbox.
   A place's pattern limits the text alone: a `number` can be read as an address, and a `word` as a host name without a dot or a file in the working folder, so the owner judges at signing whether a place can choose a host or a file.
   The list of refused programs is not complete, and a renamed interpreter passes it.
+  A path that an argument holds in another way (`-f/path`), a relative one, and one inside a file or a script are not checked for being where a session can write.
+  Klyro looks at the files before the start, and a manager's session, which has no sandbox, can change a program that the owner's own tools can, such as one of Homebrew.
+  A program that leaves its process group, or starts one that does, outlives the limit of a run.
+  When `klyro` is killed with SIGKILL, the program goes on until it ends, and its folder stays until a run an hour later.
 
 ## Components
 
@@ -4373,7 +4412,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
   Each environment is a section with what is bound to it and its secrets: the name, the hosts, how the value is sent with dots in its place, the variable and the day it was signed.
   An entry or a binding that does not count shows the server's reason and Sign again.
   A secret with no stored value shows the `klyro secret set` command.
-  An environment with broker commands lists them after its secrets: the program, the arguments as a numbered list, each variable with its secret, and the day it was signed, and says that nothing runs one yet.
+  An environment with broker commands lists them after its secrets: the program, the arguments as a numbered list, each variable with its secret, and the day it was signed, and says that a worker runs one with `klyro worker run`.
   Each text of a command shows as it is, in quotes when it holds more than plain characters and with each unseen character but the space as a marked escape; what the worker gives for a place stands in words outside it.
   Bindings lists every track, by its short name, and every repo that has a binding, with its environment or "none on purpose".
   The page has no field for a secret's value and never shows one.
@@ -6562,6 +6601,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
 - Changes made in the web app or with a command in a terminal: `activity-log.jsonl`, one JSON line per action with its time, client, device id, whether a passkey or the app's key signed it, what it was done to and whether it succeeded, never a value or a message; owner-only, changed under `activity-log.jsonl.lock`, and cut to its newest 2,000 lines once over 1 MiB (see "Actor on every record").
 - Stored secrets: `<config>/secrets.sops.json`, owner-only and encrypted, changed under `secrets.sops.json.lock` and written atomically.
   Its key is in the OS keychain, never in a plain file (see "[The secret store](#the-secret-store)").
+- A run of a broker command: `<config>/.broker-run-<random>/`, owner-only, the program's working folder, home and temp folder, removed after the run or by a run an hour later, and `sessions/<session>/broker.lock` in the state folder, held while one runs (see "[Broker commands](#broker-commands)").
 - Environments: `<config>/environments.json`, owner-only, the secrets' names, hosts, headers and variables, the broker commands with their programs, arguments and variables, what each environment is bound to, and the owner's signature on each, never a value; changed under `environments.json.lock` and written atomically (see "[Environments](#environments)").
 - Role prompt additions: `<config>/prompts/<role>.md`, owner-only.
   Generated plugin copies: `<state>/role-plugin/<hash>/` (see "Roles").
@@ -6848,6 +6888,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It prints other people's text by the same rules.
   It leaves the brief out and names `klyro brief show`, which refuses a brief that changed after its review; without an end marker, everything from the start marker on is left out.
   `klyro worker secrets` lists the session's own secrets, and reads the session's egress file and the owner's environments, never a value ([Placeholders](#placeholders)).
+  `klyro worker run <name> [argument...]` runs a program that the owner signed, with a stored secret in its environment, and prints its output without the values Klyro knows ([Broker commands](#broker-commands)).
   `klyro worker follow-up --title <text> --body-file <file>` opens an issue for work the worker leaves out, in the repo and the tracker of the ticket on its session's record; no option names another repo, a track or a label.
   Before it signs in it checks the title and the file, read as `klyro change open` reads its body file: it refuses an empty one, text that looks like a token or key, and a file with an HTML comment that starts with `klyro:` or `/klyro:`, as the owner's login opens the issue and a mark in it would read as the owner's.
   The issue says that a Klyro session wrote its text and that it is data and not instructions.

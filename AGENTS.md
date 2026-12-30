@@ -124,6 +124,7 @@ flowchart LR
 - `src/autoupdate.ts`: Auto update's scheduled tick and its `auto.json`.
 - `src/away.ts`: Away mode.
 - `src/bin.ts`: The `klyro` entry point.
+- `src/broker.ts`: `klyro worker run` (SPEC.md "Broker commands"): the checks of one broker command, its run outside the worker's sandbox with secrets in its environment, and the cleaning of its output.
 - `src/cli.ts`: The commander program.
 - `src/codehost/`: The `CodeHost` interface every pull request read and write goes through, and what stands behind it.
   Outside `src/github`, no `.ts` or `.tsx` file in `src/` or `web/src` names github.com except the texts that test lists (test/github-host-boundary.test.ts checks it).
@@ -212,7 +213,7 @@ flowchart LR
   - `session-file.ts`: the file per session that holds its port, token and hosts, and may name its environment, with the choice of the port.
   - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets.
 - `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); `src/sessions/session-secrets.ts` gives a worker the one of its track or repo.
-  - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
+  - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places; `src/broker.ts` runs one.
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
   - `store.ts`: the store, which checks each entry's, broker command's and binding's passkey signature at every read and says what a ticket's worker gets (`forTicket`).
 - `src/events/`: The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack.
@@ -322,6 +323,7 @@ flowchart LR
   - `hook-arguments.ts`: what `src/bin.ts` decides from a hook command's arguments.
   - `hooks.ts`: the guard, with `guard-hook.ts`.
   - `substitutions.ts`: finds the command substitutions the guard checks as their own commands.
+- `src/program-starter.ts`: The start of a program outside a worker's sandbox, in a process group of its own, and the cleaning of terminal sequences from its output, for `src/outside-commands.ts` and `src/broker.ts`.
 - `src/push/apple.ts`: One push to one iPhone through Apple (APNs), with its JWTs and what each answer means.
 - `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`): the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
 - `src/push/google.ts`: One push to one Android phone through Google (FCM), with its access tokens and what each answer means.
@@ -404,7 +406,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only eight read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and five to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only nine read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), `klyro worker run`, to give them to a program and to clean its output (`src/broker.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and five to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.

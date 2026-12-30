@@ -199,7 +199,7 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
 /** The folders the session can write, and the caller's `PATH` without them: where a program it asks for may be looked up. */
 export async function programFolders(
   deps: Pick<HelperDeps, "config" | "env" | "home" | "stateDir" | "tempRoots">,
-  record: SessionRecord,
+  record: Pick<SessionRecord, "cwd">,
 ): Promise<{ readonly roots: readonly string[]; readonly path: string }> {
   const roots = await sessionWritableRoots({
     cwd: record.cwd,

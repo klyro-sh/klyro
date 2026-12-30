@@ -1,11 +1,13 @@
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
+import { type BrokerDeps, runBrokerCommand } from "../broker.js";
 import { systemClock } from "../clock.js";
 import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, environmentStore, eventBus, outgoingCheck, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
+import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, environmentStore, eventBus, outgoingCheck, secretStore, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
 import type { StartedRole } from "../runtimes/choices.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
@@ -275,8 +277,42 @@ function formatView(v: SessionView & { readonly launchedWith?: LaunchedWith }, n
   return `${v.record.name}  ${state}${doing}  ${v.record.role} ${v.record.ref}  since ${v.record.startedAt}\n  ${v.record.cwd}${v.launchedWith !== undefined ? `  ${launchedText(v.launchedWith)}` : ""}${ended}`;
 }
 
+export interface WorkerCommandIo extends ErrIo {
+  /** Sets the exit code this process ends with. */
+  readonly exit: (code: number) => void;
+  /** Ends this process soon after a failure, also while a read of the secret store that nobody waits for any more keeps it alive. */
+  readonly endSoon: () => void;
+  /** Stands in for this machine in `klyro worker run`; only tests set it. */
+  readonly broker?: Partial<BrokerDeps>;
+}
+
+/** `runBrokerCommand`'s deps from this process. The home folder is the account's, never `$HOME`. */
+function brokerDeps(deps: ContextDeps, own: Partial<BrokerDeps> = {}): BrokerDeps {
+  const { stateDir, configDir, configFile } = deps.paths;
+  return {
+    env: deps.env,
+    home: userInfo().homedir,
+    stateDir,
+    configDir,
+    cwd: () => deps.cwd ?? process.cwd(),
+    config: async () => (await loadConfig(configFile)).config,
+    environments: environmentStore(deps),
+    store: secretStore(deps),
+    clock: deps.clock ?? systemClock,
+    platform: process.platform,
+    onSignal: (handler) => {
+      const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+      for (const signal of signals) process.on(signal, handler);
+      return () => {
+        for (const signal of signals) process.off(signal, handler);
+      };
+    },
+    ...own,
+  };
+}
+
 /** `klyro worker …`: commands only a worker session runs. */
-export function registerWorkerCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
+export function registerWorkerCommands(program: Command, deps: ContextDeps, io: WorkerCommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const worker = program.command("worker").description("Commands a Klyro worker session runs");
 
@@ -344,6 +380,23 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const safe = safePrinter(io);
       if (options.json === true) return safe.printJson(found);
       for (const line of workerSecretsLines(found)) safe.print(line);
+    });
+
+  worker
+    .command("run <name> [arguments...]")
+    .description("Run a broker command of this worker's environment outside the sandbox: a program the owner signed, with a stored secret in its environment. The arguments fill the places the owner left (run from the worktree's top folder)")
+    // An argument that starts with a hyphen reaches the check of its place, which refuses it without repeating it.
+    .allowUnknownOption()
+    .action(async (name: string, given: string[]) => {
+      const { code, stdout, stderr } = await runBrokerCommand(brokerDeps(deps, io.broker), name, given).catch((error: unknown) => {
+        io.endSoon();
+        throw error;
+      });
+      io.out(stdout);
+      io.err(stderr);
+      if (code === 0) return;
+      io.err(`${stderr === "" || stderr.endsWith("\n") ? "" : "\n"}klyro: ${name} ended with exit code ${code}\n`);
+      io.exit(code);
     });
 
   worker

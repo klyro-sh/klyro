@@ -236,7 +236,15 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
 
   registerTrackCommands(program, deps, { out: deps.out, err, fail: deps.fail });
   registerSessionCommands(program, deps, { out: deps.out, err, fail: deps.fail, interactive: deps.interactive });
-  registerWorkerCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerWorkerCommands(program, deps, {
+    out: deps.out,
+    err,
+    fail: deps.fail,
+    exit: (code) => {
+      process.exitCode = code;
+    },
+    endSoon: () => void setTimeout(() => process.exit(), 2_000).unref(),
+  });
   registerChangeCommands(program, deps, { out: deps.out, fail: deps.fail });
   const install: InstallDeps = deps.install ?? {
     scheduler: () => detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).scheduler,

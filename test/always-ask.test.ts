@@ -189,6 +189,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/web/api.ts",
       "src/web/actions.ts",
       "src/secret-store/**",
+      "src/broker.ts",
       "src/egress/**",
       "src/remote/**",
       "src/key-relay/**",
