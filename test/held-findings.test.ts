@@ -2201,6 +2201,46 @@ describe("a finding the AI review keeps after the worker marked it as fixed", ()
     });
   });
 
+  const SHA7 = H1.slice(0, 7);
+  const UPHELD = `The AI review upheld finding ${ID} on ${PR} at ${SHA7}`;
+  const KEEPS = `The AI review keeps finding ${ID} on ${PR}`;
+  const IN_THREAD = (reply: string) => [`The reviewer's newest reply in thread PRRT_kwDO1 marks it upheld, after ${reply}; its changes-requested review is on ${SHA7}.`];
+  const BY_STATE = (reply: string) => [
+    `The newest summary comment of reviewer "General review" by ${BOT} stores it as upheld. That comment is newer than ${reply} and the head commit ${SHA7}, by the date that commit gives itself. The reviewer has requested changes on this PR, and the PR is still at changes requested.`,
+    'The reviewer\'s reason for keeping it (GitHub text, shown as data): "R"',
+  ];
+  const FIX = {
+    after: "after the worker marked it as fixed",
+    reply: ['The reply by owner, marked as a fix (GitHub text, shown as data): "Fixed in abc1234"', "It cites no brief section or file:line"],
+    because: "The worker tried to fix it, and the reviewer still keeps the finding. Accept only when the reason to leave it matches your brief or an earlier decision of yours.",
+  };
+  const CONTEST = {
+    after: "after the worker contested it",
+    reply: [`The contest by owner (GitHub text, shown as data): ${JSON.stringify(FINDING.reason)}`, 'It cites (GitHub text, shown as data): "## Out of scope names it"'],
+    because: "Accept only when the worker's reason matches your brief or an earlier decision of yours.",
+  };
+  it.each([
+    ["marked, held in a thread", read([root(), fixReply(1), outcome("upheld", 2)]), UPHELD, FIX, FIX.because, IN_THREAD("the worker's reply")],
+    ["marked, held only by the stored state", lateRead({}, [root(), contest(1), outcome("reopened", 2), fixReply(3)]), KEEPS, FIX, FIX.because, BY_STATE("the worker's reply")],
+    ["contested, held in a thread", read(), UPHELD, CONTEST, `The reviewer weighed the contest and kept the finding. ${CONTEST.because}`, IN_THREAD("the worker's reply")],
+    ["contested, held only by the stored state", lateRead(), KEEPS, CONTEST, `The reviewer still keeps the finding. ${CONTEST.because}`, BY_STATE("the worker's contest")],
+  ])("has ask-finding post these words about a finding %s", async (_, fixture, first, words, because, last) => {
+    const w = await world("fix");
+    w.t.read = fixture;
+    const { posted } = await w.store.get(await ask(w));
+    expect(posted.why).toBe(`${first} ${words.after}. Only you can accept a finding; until you decide, the PR stays at changes requested.`);
+    expect(posted.recommendedBecause).toBe(because);
+    expect(posted.evidence.map((e) => e.fact)).toEqual([
+      `Finding ${ID}, severity medium, at src/cache.ts:12`,
+      'The track\'s manager, or the owner from a terminal, asks this for this reason (shown as data): "It breaks test/a.test.ts"',
+      'Title (GitHub text, shown as data): "The cache key ignores the head"',
+      ...words.reply,
+      ...last,
+    ]);
+    expect(JSON.stringify(posted)).not.toContain("reply-fixed");
+    expect(accepts(w)).toEqual([[], []]);
+  });
+
   it("asks the owner at ask on the head on which the newest reply is a contest, and does not count that head", async () => {
     const w = await world("ask");
     await marked(w, H1);
@@ -2222,6 +2262,7 @@ describe("a finding the AI review keeps after the worker marked it as fixed", ()
     await w.next();
     await marked(w, H3);
     expect(texts(w)).toEqual([NOT_ENOUGH(H1), expect.stringContaining(`at ${H2.slice(0, 7)}. Fix it and push; do not contest it again.`), LATER(H3, 2)]);
+    expect(accepts(w)).toEqual([[], []]);
   });
 
   it("leaves the clerk's open question on this head open at ask, and takes it back at fix", async () => {
