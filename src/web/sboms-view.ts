@@ -1,8 +1,8 @@
 import { parseRepo } from "../github/refs.js";
-import { type DefaultSbom, defaultSbomList, loadDefaultSbom } from "../quality/sbom-default.js";
+import { type DefaultSbom, defaultSbomList, type DefaultSbomRow, loadDefaultSbom } from "../quality/sbom-default.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { HttpError } from "./api.js";
-import { SBOM_FORMATS, type SbomRepoRow, type SbomsView } from "./shared-admin.js";
+import { SBOM_FORMATS, type SbomsView } from "./shared-admin.js";
 
 const UNREAD = "The SBOM could not be read; Klyro's log has the reason";
 
@@ -15,7 +15,7 @@ export interface SbomSources {
 /** The SBOMs tab's two answers: the newest SBOM of each repo's default branch, and one document of it. It makes none. */
 export class SbomPages {
   readonly #sources: SbomSources;
-  readonly #list: () => Promise<SbomRepoRow[]>;
+  readonly #list: () => Promise<DefaultSbomRow[]>;
   /** The records being read, by repo and commit: a record can be 64 MB, so requests that come together share one, and none is kept. */
   readonly #reading = new Map<string, Promise<DefaultSbom | undefined>>();
 

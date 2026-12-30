@@ -11,7 +11,6 @@ import type { SecretStore } from "../secret-store/store.js";
 import { remoteDefaultBranch } from "../sessions/git.js";
 import type { WorktreeGit } from "../sessions/safe-git.js";
 import { withoutPaths } from "../text.js";
-import type { SbomRepoRow } from "../web/shared-admin.js";
 import { type CheckedRepo, openChecked } from "./checked.js";
 import { ScanError } from "./diff.js";
 import { changedLockfiles, codeOf, loadSbom, makeSbom, NOT_READ, OUT_OF_TIME, prepareSbomTool, readSbom, SBOM_TIME_MS, type SbomLockfile, type SbomRecord, type SbomTool, shownCause } from "./sbom.js";
@@ -94,7 +93,17 @@ export async function loadDefaultSbom(stateDir: string, repo: string): Promise<D
 const isSameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What the list keeps of a record: no package and no document. */
-type RecordSummary = Pick<Extract<SbomRepoRow, { state: "made" }>, "repo" | "commit" | "at" | "lockfiles" | "leftOut" | "leftOutMore">;
+interface RecordSummary {
+  readonly repo: string;
+  readonly commit: string;
+  readonly at: string;
+  readonly lockfiles: readonly ({ readonly file: string; readonly packages: number; readonly incomplete?: readonly string[] } | { readonly file: string; readonly problem: string })[];
+  readonly leftOut: readonly string[];
+  readonly leftOutMore?: number;
+}
+
+/** A repo in the list: with its current SBOM, with none yet, or with files that could not be read. */
+export type DefaultSbomRow = (RecordSummary & { readonly state: "made"; readonly branch: string }) | { readonly repo: string; readonly state: "none" | "unread" };
 
 /** What was read from a record's file, or why it does not parse, while the file has this time and size. */
 interface KeptSummary {
@@ -110,12 +119,12 @@ interface KeptSummary {
  * share one reading. `report` gets why something could not be read, which can
  * name a path of this machine, and gets it again only once a listing was without it.
  */
-export function defaultSbomList(stateDir: string, report: (line: string) => void): () => Promise<SbomRepoRow[]> {
+export function defaultSbomList(stateDir: string, report: (line: string) => void): () => Promise<DefaultSbomRow[]> {
   let kept = new Map<string, KeptSummary>();
   let reported = new Set<string>();
-  let running: Promise<SbomRepoRow[]> | undefined;
+  let running: Promise<DefaultSbomRow[]> | undefined;
 
-  const listAll = async (): Promise<SbomRepoRow[]> => {
+  const listAll = async (): Promise<DefaultSbomRow[]> => {
     // Only what this reading used is kept for the next one.
     const used = new Map<string, KeptSummary>();
     const told = new Set<string>();
@@ -145,7 +154,7 @@ export function defaultSbomList(stateDir: string, report: (line: string) => void
       if (read instanceof ScanError) throw read;
       return read;
     };
-    const rows: SbomRepoRow[] = [];
+    const rows: DefaultSbomRow[] = [];
     for (const name of await folderNames(stateDir)) {
       const row = await rowOf(stateDir, name, summaryOf, reportNew);
       if (row !== undefined) rows.push(row);
@@ -180,7 +189,7 @@ function summarized({ repo, commit, at, lockfiles, leftOut, leftOutMore }: SbomR
 }
 
 /** One folder's row, or undefined for a folder whose repo is not known, which `report` names. */
-async function rowOf(stateDir: string, name: string, summaryOf: (file: string) => Promise<RecordSummary | undefined>, report: (line: string) => void): Promise<SbomRepoRow | undefined> {
+async function rowOf(stateDir: string, name: string, summaryOf: (file: string) => Promise<RecordSummary | undefined>, report: (line: string) => void): Promise<DefaultSbomRow | undefined> {
   const dir = join(stateDir, "sboms", name);
   const opened = await openFolder(stateDir, dir, summaryOf);
   if ("problem" in opened) {
