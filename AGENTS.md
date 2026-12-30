@@ -192,7 +192,7 @@ flowchart LR
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `section-edits.ts`: the words for a recorded edit of an approved section, for the Inbox item and `klyro draft changes`.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
-  - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason.
+  - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason, and the form of an edit's number.
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`) with which of them the owner settled (`section-notices.json`), and names the tickets Klyro published.
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.

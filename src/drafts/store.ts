@@ -478,6 +478,7 @@ export class DraftStore {
 
   /** Records that the owner settled the edit with this number. `settled` is false, with nothing written, when they had before. */
   async settleEdit(id: string, number: number): Promise<{ readonly edit: SectionEdit; readonly settled: boolean }> {
+    // Refuses an unknown draft before the lock, which writes in the folder of the drafts. The read under the lock is the one that counts.
     await this.get(id);
     return this.locked(async () => {
       const edit = this.editsOf(await this.get(id), await this.readSections(id)).find((recorded) => recorded.number === number);

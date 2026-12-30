@@ -8,6 +8,7 @@ import { publishSteps } from "../drafts/publish-steps.js";
 import { audienceLines, issueText, openAudienceLines, planLines } from "../drafts/publish-text.js";
 import type { DraftsService, DraftView } from "../drafts/service.js";
 import { editLines, settledText } from "../drafts/section-edits.js";
+import { EDIT_NUMBER } from "../drafts/shared-rules.js";
 import { DraftError } from "../drafts/store.js";
 import { approvalSummary, notInReviewReport } from "../drafts/summary.js";
 import type { TerminalInput } from "../no-echo.js";
@@ -97,13 +98,10 @@ export function registerDraftCommands(program: Command, deps: ContextDeps, io: D
     .description("Settle one of those edits, once it was yours or you dealt with it; it approves nothing")
     .action(async (id: string, number: string) => {
       refuseInSession(deps.env, DRAFT_OWNER_ONLY);
-      if (!CHANGE_NUMBER.test(number)) throw new InvalidRequest("use `klyro draft settle <draft> <number>`, with a number as `klyro draft changes` prints it");
+      if (!EDIT_NUMBER.test(number)) throw new InvalidRequest("use `klyro draft settle <draft> <number>`, with a number as `klyro draft changes` prints it");
       print([settledText(await draftsService(deps).settleEdit(id, Number(number)))]);
     });
 }
-
-/** The number of a recorded edit, as it is typed. */
-const CHANGE_NUMBER = /^[1-9]\d{0,8}$/;
 
 /** Where the parent goes, for the calls that take it. */
 const parentOf = ({ parentRepo }: PublishFlags): { readonly parentRepo?: string } => (parentRepo === undefined ? {} : { parentRepo });
