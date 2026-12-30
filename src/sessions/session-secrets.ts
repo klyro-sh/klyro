@@ -8,7 +8,7 @@ import { isNotFound } from "../fsutil.js";
 import { parseRepoName } from "../github/refs.js";
 import type { Env } from "../paths.js";
 import { type TicketRef, ticketIdentity, ticketRepo } from "../refs.js";
-import { CLAUDE_CODE_ENV_CREDENTIALS } from "../runtimes/credentials.js";
+import { CLAUDE_CODE_CONFIG_VARIABLE } from "../runtimes/credentials.js";
 import type { KnownRuntime } from "../runtimes/index.js";
 import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { SecretStore } from "../secret-store/store.js";
@@ -77,8 +77,7 @@ export async function lookUpSecrets(sources: SecretSources, worker: { readonly t
   if (found.kind === "refused") return { notes: [`no secrets: ${found.why}`] };
   const refused = found.refused.map(({ secret, why }) => `no secret ${secret}: ${why}`);
   if (found.secrets.length === 0) return { notes: refused };
-  const [{ variable }] = CLAUDE_CODE_ENV_CREDENTIALS;
-  const problem = namedFolderProblem(variable, worker.env[variable]);
+  const problem = namedFolderProblem(CLAUDE_CODE_CONFIG_VARIABLE, worker.env[CLAUDE_CODE_CONFIG_VARIABLE]);
   if (problem !== undefined) return { notes: [...refused, `no secrets: ${problem}`] };
   const stored = await storedNames(sources, found.name);
   const allowed = parseAllowlist(worker.hosts);
