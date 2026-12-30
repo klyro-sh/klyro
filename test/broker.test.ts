@@ -540,7 +540,8 @@ wait`);
     expect(await run(["orders", "42"], { over: { start, goneWaitMs: 1 } })).toEqual({ out: "", err: "", code: 0, error: undefined });
   });
 
-  it.each([["listed", 0o300], ["written to", 0o500]])("is not started when the config folder cannot be %s, and the refusal names no path", async (_, mode) => {
+  // Root can read and write a folder whatever its mode is.
+  it.skipIf(process.getuid?.() === 0).each([["listed", 0o300], ["written to", 0o500]])("is not started when the config folder cannot be %s, and the refusal names no path", async (_, mode) => {
     await chmod(w.paths.configDir, mode);
     try {
       const { error } = await run(["orders", "42"]);
