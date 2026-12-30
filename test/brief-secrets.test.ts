@@ -336,7 +336,7 @@ describe("the commands and the page", () => {
 });
 
 describe("TrackService", () => {
-  async function world(briefSecrets: BriefSecretsCheck, options: Parameters<typeof tracker>[0] = {}) {
+  async function world(briefSecrets: BriefSecretsCheck | undefined, options: Parameters<typeof tracker>[0] = {}) {
     const t = await tracker(options);
     const clock = new FakeClock();
     const service = new TrackService({
@@ -344,7 +344,7 @@ describe("TrackService", () => {
       registry: t.registry,
       cache: new SearchCache({ dir: await tempDir(), clock, spacingMs: 0 }),
       clock,
-      briefSecrets,
+      ...(briefSecrets !== undefined ? { briefSecrets } : {}),
     });
     return { ...t, service };
   }
@@ -365,6 +365,17 @@ describe("TrackService", () => {
     await w.service.setStatusChecked(ref, "ready");
     expect(await w.service.secretProblems(ref, parseBrief(PLAIN))).toEqual([]);
     expect(check).not.toHaveBeenCalled();
+  });
+
+  it("refuses ready without the check, and only for a brief with the line", async () => {
+    const w = await world(undefined);
+    const missing = refusal("Klyro cannot tell which secrets there are: it has no check for them here");
+    await expect(w.service.writeBrief(ref, NAMING, { ready: true, review: review(NAMING) })).rejects.toThrow(missing);
+    w.gh.issue(TICKET).body = reviewed(NAMING);
+    await expect(w.service.setStatusChecked(ref, "ready")).rejects.toThrow(missing);
+    expect(w.writes()).toEqual([]);
+    w.gh.issue(TICKET).body = reviewed(PLAIN);
+    expect(await w.service.setStatusChecked(ref, "ready")).toBe("ready");
   });
 
   it("asks only after the checks of the call", async () => {

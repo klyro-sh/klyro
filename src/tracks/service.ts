@@ -3,7 +3,7 @@ import { readByProvider } from "../batch.js";
 import type { Clock } from "../clock.js";
 import { approvedSection, sameSection } from "../drafts/issue-text.js";
 import { type Brief, BriefMarkerError, briefHash, extractBrief, parseBrief, RESULT_MARKER, renderBrief, withBrief } from "../tickets/brief.js";
-import { type BriefSecretsCheck, NO_TRACK_PROBLEM, secretsRefusal, TRACK_UNREAD_PROBLEM } from "../tickets/brief-secrets.js";
+import { type BriefSecretsCheck, NO_CHECK_PROBLEM, NO_TRACK_PROBLEM, secretsRefusal, TRACK_UNREAD_PROBLEM } from "../tickets/brief-secrets.js";
 import type { ReviewRecord } from "../tickets/review.js";
 import { isTicketStatus, STATUSES } from "../tickets/status.js";
 import type { ReadCache, ReadResult } from "../tracker/tracker.js";
@@ -30,7 +30,7 @@ export interface TrackServiceDeps {
    */
   readonly cache: ReadCache;
   readonly clock: Clock;
-  /** Whether a worker would get the secrets a brief names; asked only for a brief that names some. */
+  /** Whether a worker would get the secrets a brief names; asked only for a brief that names some, whose ticket cannot be ready without it. */
   readonly briefSecrets?: BriefSecretsCheck;
 }
 
@@ -273,8 +273,9 @@ export class TrackService {
    * that names none.
    */
   async secretProblems(ref: TicketRef, brief: Brief): Promise<readonly string[]> {
+    if (brief.secrets === undefined) return [];
     const check = this.deps.briefSecrets;
-    if (check === undefined || brief.secrets === undefined) return [];
+    if (check === undefined) return [NO_CHECK_PROBLEM];
     let track: TicketRef | undefined;
     try {
       const { parent } = await this.readTicket(ref);

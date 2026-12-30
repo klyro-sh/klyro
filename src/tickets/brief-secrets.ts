@@ -22,6 +22,8 @@ const cannotTell = (what: string): string => `Klyro cannot tell which secrets th
 
 export const NO_TRACK_PROBLEM = "the ticket is on no track here, so its worker gets no secrets";
 export const TRACK_UNREAD_PROBLEM = cannotTell("the ticket's track");
+/** For a service built without the check: a gate that is not wired in refuses. */
+export const NO_CHECK_PROBLEM = "Klyro cannot tell which secrets there are: it has no check for them here";
 
 /** The sentence before the problems. */
 export const SECRETS_MISSING = "Its worker would not get these secrets:";
