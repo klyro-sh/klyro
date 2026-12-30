@@ -42,6 +42,10 @@ export interface TrackerWorld {
   /** The login the tracker reads and writes with. */
   owner: string;
   seed(key: string, ticket?: SeedTicket): TicketRef;
+  /** Whether the tracker gives the text of each edit of a body. */
+  hasBodyHistory: boolean;
+  /** Changes a ticket's body. */
+  editBodyAs(ref: TicketRef, login: string, body: string): void;
   commentAs(ref: TicketRef, login: string, body: string): { id: number };
   /** The name `readConversation` shows for an account: to be read, and not always what `owner()` gives. */
   shownName(login: string): string;
@@ -251,6 +255,27 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
     },
   },
   {
+    name: "body history",
+    async run(world) {
+      const { tracker, owner } = world;
+      const edited = world.seed("Zed/App#100", { body: "seeded", editedBy: "mallory" });
+      const authored = world.seed("Zed/App#101", { body: "theirs", author: "mallory" });
+      const { ref } = await tracker.createUnlinked(REPO, "Ticket", "first");
+      await tracker.writeBody(ref, "second");
+      world.editBodyAs(ref, "mallory", "third");
+      const read = async (ticket: TicketRef) => {
+        const { body, viewer, edits } = await tracker.readBodyHistory(ticket);
+        expect(viewer).toBe(owner);
+        return { body, edits: edits.map((edit) => [edit.body, edit.editor?.login, edit.editor?.isUser]) };
+      };
+      const history = (...edits: unknown[]) => (world.hasBodyHistory ? edits : []);
+      expect(await read(ref)).toEqual({ body: "third", edits: history(["third", "mallory", true], ["second", owner, true], ["first", owner, true]) });
+      expect(await read(authored)).toEqual({ body: "theirs", edits: history(["theirs", "mallory", true]) });
+      // What was there before the seeded edit is not known.
+      expect(await read(edited)).toEqual({ body: "seeded", edits: history(["seeded", "mallory", true], [undefined, owner, true]) });
+    },
+  },
+  {
     name: "result comment",
     async run(world) {
       const { tracker } = world;
@@ -420,6 +445,7 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
         ["readText", () => tracker.readText(ref)],
         ["readConversation", () => tracker.readConversation(ref)],
         ["readBrief", () => tracker.readBrief(ref)],
+        ["readBodyHistory", () => tracker.readBodyHistory(ref)],
         ["readResult", () => tracker.readResult(ref)],
       ];
       for (const [name, read] of reads) {

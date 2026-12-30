@@ -205,7 +205,7 @@ describe("the scan for stored secrets on real commits", () => {
       if (answer !== undefined) return own(answer);
       return runProcess("git", ["-C", dir, ...args], { env: safeGitEnv(), ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(maxOutputBytes !== undefined ? { maxOutputBytes } : {}) });
     };
-    const checked = (): CheckedRepo => ({ git: copyGit, fetch: async () => undefined, historyEnv: {}, withFiles: (_, use) => use("/files") });
+    const checked = (): CheckedRepo => ({ git: copyGit, fetch: async () => undefined, fetchHistory: async () => ({ branches: 0, tags: 0, pulls: 0 }), historyEnv: {}, withFiles: (_, use) => use("/files") });
     return runScan({
       run: async (program, args) => own(scanners(program, args) ?? { code: 127 }),
       change: { owner: "o", repo: "r", head, baseRef: "main" },
