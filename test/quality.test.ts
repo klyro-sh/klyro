@@ -34,6 +34,7 @@ import {
   severityOfScore,
   suppressions,
 } from "../src/quality/scan.js";
+import * as sbomChanges from "../src/quality/sbom-changes.js";
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
 import { checkRunOutput } from "../src/quality/check-run.js";
 import { trackerClosings, trackerLinks } from "../src/tracker/closings.js";
@@ -1096,7 +1097,7 @@ describe("hasRollbackSection", () => {
 });
 
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string; home?: string; env?: Record<string, string>; secretStore?: SecretStore } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; differing?: Partial<RunResult>; body?: string; home?: string; env?: Record<string, string>; secretStore?: SecretStore } = {}) {
     const gh = new FakeGitHub();
     // Never the owner's own home: the protected-path checks read it.
     const home = options.home ?? (await tempDir());
@@ -1113,6 +1114,8 @@ describe("klyro check report", () => {
       if (args[0] === "config") return {};
       if (command[0] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
       if (command[0] === "merge-base") return {};
+      // The files between the two commits of the scan.
+      if (command.join(" ") === `diff --name-only --no-renames -z ${MB} ${HEAD}`) return options.differing ?? { stdout: "src/a.ts\0" };
       // Klyro's copy, fetched from GitHub.
       if (["init", "fetch", "cat-file"].includes(command[0] ?? "")) return {};
       if (command[0] === "ls-files") return { stdout: options.hidden ?? "H src/a.ts\0" };
@@ -1771,6 +1774,160 @@ describe("klyro check report", () => {
     const w = await world({ proof: {} });
     await expect(w.report("prove", await w.proofFile())).rejects.toThrow('--kind must be one of security, review, proof, scenario, not "prove"');
     expect(w.gh.statuses).toEqual([]);
+  });
+
+  describe("with the packages a pull request changes", () => {
+    const LOCK = "package-lock.json";
+    const DIFFERING = { stdout: `src/a.ts\0${LOCK}\0` };
+    const SECRET = "correct-horse-battery-staple";
+    const LISTED = "Packages:\n\n- `package-lock.json`\n  - Added (1): `left-pad 1.3.0 (WTFPL)`\n  - Changed (1): `lodash 4.17.20 → 4.17.21 (MIT)`";
+    const NOT_MADE = "Packages: no list, it could not be made.";
+    const NO_ROOM = "Packages: no list, the pull request's body has no room for it.";
+    const pkg = (name: string, version: string, licence: string) => ({ name, version, purl: `pkg:npm/${name}@${version}`, licence });
+    const BEFORE = [pkg("lodash", "4.17.20", "MIT")];
+    const AFTER = [pkg("lodash", "4.17.21", "MIT"), pkg("left-pad", "1.3.0", "WTFPL")];
+
+    async function store(w: { paths: { stateDir: string } }, commit: string, lockfiles: unknown): Promise<void> {
+      const folder = join(w.paths.stateDir, "sboms", "o__r");
+      await mkdir(folder, { recursive: true });
+      const text = typeof lockfiles === "string" ? lockfiles : JSON.stringify({ version: 1, repo: "o/r", commit, at: "2026-12-10T12:00:00.000Z", tool: "1.51.0", lockfiles, leftOut: [] });
+      await writeFile(join(folder, `${commit}.json`), text);
+    }
+    const entry = (packages: unknown) => [{ file: LOCK, packages, cyclonedx: {}, spdx: {} }];
+
+    /** A world with a scan and an SBOM of both commits; null leaves one out, a string is the file's own text. */
+    async function listWorld(options: Parameters<typeof world>[0] & { before?: unknown; after?: unknown } = {}) {
+      const { before = entry(BEFORE), after = entry(AFTER), ...rest } = options;
+      const w = await world({ differing: DIFFERING, ...rest });
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      if (before !== null) await store(w, MB, before);
+      if (after !== null) await store(w, HEAD, after);
+      return w;
+    }
+    const bodyOf = (w: { gh: FakeGitHub }) => w.gh.pulls[0]?.body ?? "";
+    /** Between the markers of `security`. */
+    const blockOf = (w: { gh: FakeGitHub }) => /<!-- klyro:security -->\n([^]*)\n<!-- \/klyro:security -->/.exec(bodyOf(w))?.[1] ?? "";
+    const statuses = (w: { gh: FakeGitHub }) => w.gh.statuses.map((s) => [s.context, s.state, s.description]);
+    const plainBlock = async (list: unknown[] = []) => {
+      const w = await world();
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      await w.report("security", await w.file(list));
+      return { block: blockOf(w), statuses: statuses(w) };
+    };
+
+    it("writes the list before the findings, replaces it with the next report, and leaves the review block without one", async () => {
+      const w = await listWorld();
+      expect((await w.report("security", await w.file([REVIEW_FINDING]))).failed).toBe(false);
+      const plain = await plainBlock([REVIEW_FINDING]);
+      expect(blockOf(w)).toBe(plain.block.replace("- **R1**", `${LISTED}\n\n- **R1**`));
+      expect(statuses(w)).toEqual(plain.statuses);
+
+      await store(w, HEAD, entry([...BEFORE, pkg("other", "1.0.0", "MIT")]));
+      await w.report("security", await w.file([REVIEW_FINDING]));
+      expect(bodyOf(w)).not.toContain("left-pad");
+      expect(bodyOf(w).split("Packages:")).toHaveLength(2);
+      expect(blockOf(w)).toContain("Added (1): `other 1.0.0 (MIT)`");
+      await w.report("review", await w.file([]));
+      expect(bodyOf(w).split("Packages:")).toHaveLength(2);
+    });
+
+    it("puts the list after the open problems, with an empty line on each side", async () => {
+      const w = await listWorld();
+      await saveScan(w.paths.stateDir, scan([{ tool: "gitleaks", status: "error", detail: "broken", findings: [] }]));
+      expect((await w.report("security", await w.file([]))).failed).toBe(true);
+      expect(blockOf(w)).toMatch(/\n- Open: gitleaks failed [^\n]*\n\nPackages:\n[^]*\(MIT\)`\n\nNo security findings/);
+    });
+
+    it("keeps the block as it was without a changed lockfile that cve-lite reads, without a scan, and when it is withheld", async () => {
+      const w = await listWorld({ differing: { stdout: "go.mod\0node_modules/x/package-lock.json\0" } });
+      await w.report("security", await w.file([]));
+      expect(blockOf(w)).toBe((await plainBlock()).block);
+
+      const unscanned = await listWorld();
+      await rm(join(unscanned.paths.stateDir, "checks"), { recursive: true });
+      expect((await unscanned.report("security", await unscanned.file([]))).failed).toBe(true);
+      expect(blockOf(unscanned)).toContain("no scan of this head");
+      expect(blockOf(unscanned)).not.toContain("Packages");
+
+      const withheld = await listWorld();
+      await saveScan(withheld.paths.stateDir, scan([{ tool: "secret-store", status: "error", detail: "x", findings: [], cause: "store" }]));
+      await withheld.report("security", await withheld.file([]));
+      expect(blockOf(withheld)).toBe("### Security: not passed\n\nThe check of this pull request for stored secrets failed.");
+    });
+
+    it.each<[string, Parameters<typeof listWorld>[0], string]>([
+      ["the merge base has no SBOM", { before: null }, "Packages: no list, since there is no SBOM of ccccccc."],
+      ["neither commit has one", { before: null, after: null }, "Packages: no list, since there is no SBOM of ccccccc and aaaaaaa."],
+      ["one does not parse", { after: "{" }, "Packages: no list, since there is no SBOM of aaaaaaa."],
+      ["git cannot list the files", { differing: { code: 1, stderr: "fatal" } }, NOT_MADE],
+    ])("says why there is no list and keeps the result when %s", async (_what, options, line) => {
+      const w = await listWorld(options);
+      expect((await w.report("security", await w.file([]))).failed).toBe(false);
+      const plain = await plainBlock();
+      expect(blockOf(w)).toBe(plain.block.replace("No security findings", `${line}\n\nNo security findings`));
+      expect(statuses(w)).toEqual(plain.statuses);
+    });
+
+    it("keeps the result when the comparison throws, and when a record cannot be read", async () => {
+      const spy = vi.spyOn(sbomChanges, "compareSboms").mockImplementation(() => {
+        throw new Error("boom");
+      });
+      try {
+        const w = await listWorld();
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        // Only the class of the error, never its text.
+        expect(output).toContain("The pull request gets no list of packages: it could not be made (Error)\n");
+        expect(output).not.toContain("boom");
+        expect(blockOf(w)).toContain(`\n\n${NOT_MADE}\n\n`);
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+      const w = await listWorld({ after: null });
+      // A folder in place of the file: an error other than a missing one.
+      await mkdir(join(w.paths.stateDir, "sboms", "o__r", `${HEAD}.json`));
+      expect((await w.report("security", await w.file([]))).failed).toBe(false);
+      expect(blockOf(w)).toContain(`\n\n${NOT_MADE}\n\n`);
+    });
+
+    it("leaves the whole list out for a stored secret in it, also one that the limits cut", async () => {
+      const secretStore = new FakeSecretStore();
+      await secretStore.write("mail", SECRET);
+      const hidden = Array.from({ length: 40 }, (_, i) => pkg(`a${String(i).padStart(2, "0")}`, "1.0.0", "MIT"));
+      for (const packages of [[pkg(SECRET, "1.0.0", "MIT")], [...hidden, pkg(`z-${SECRET}`, "1.0.0", "MIT")]]) {
+        const w = await listWorld({ secretStore, after: entry(packages) });
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        expect(output).toContain("The pull request gets no list of packages. This was not sent to GitHub: it holds the stored secret mail (plain).");
+        expect(output).not.toContain(SECRET);
+        expect(blockOf(w)).toContain("\n\nPackages: no list, its texts did not pass the check for stored secrets.\n\n");
+        expect(JSON.stringify(w.gh.requests)).not.toContain(SECRET);
+        expect(bodyOf(w)).not.toContain("a00");
+        expect(statuses(w)).toEqual((await plainBlock()).statuses);
+      }
+    });
+
+    it("writes the body without the list when it has no room for it, and without the line when that has none either", async () => {
+      const long = entry(Array.from({ length: 120 }, (_, i) => pkg(`${String(i).padStart(3, "0")}${"n".repeat(90)}`, "1.0.0", "MIT")));
+      const plain = await plainBlock();
+      const attempt = async (length: number, printed?: string) => {
+        const w = await listWorld({ after: [...long, { ...long[0], file: "x/yarn.lock" }], differing: { stdout: `${LOCK}\0x/yarn.lock\0` }, body: "Closes o/r#2\n".padEnd(length, "x") });
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        if (printed === undefined) expect(output).not.toContain("gets no list");
+        else expect(output).toContain(`The pull request gets no list of packages: its body has no room for it${printed} Shorten the body and report again.\n`);
+        expect(statuses(w)).toEqual(plain.statuses);
+        return w;
+      };
+      expect(blockOf(await attempt(50_000))).toContain("Packages:\n\n- `package-lock.json`");
+      const w = await attempt(60_000, ".");
+      expect(blockOf(w)).toBe(plain.block.replace("No security findings", `${NO_ROOM}\n\nNo security findings`));
+      expect(bodyOf(w).length).toBeLessThan(65_000);
+      const full = await attempt(65_150, ", nor for a line that says so.");
+      expect(blockOf(full)).toBe(plain.block);
+      expect(bodyOf(full).length).toBeLessThanOrEqual(65_536);
+    });
   });
 
   describe("with the owner's Klyro GitHub App", () => {
