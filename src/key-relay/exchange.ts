@@ -156,6 +156,12 @@ export class Exchange {
     if (this.gone) this.free();
   }
 
+  /** Ends both sides at once, when the relay closes: what the connections still do counts nothing more. */
+  stop(): void {
+    this.settle();
+    this.closed();
+  }
+
   /** Whether the provider's answer is read to its end without the program, because it costs tokens. */
   private get readsOn(): boolean {
     return this.metering !== undefined && this.stood && !this.failed;

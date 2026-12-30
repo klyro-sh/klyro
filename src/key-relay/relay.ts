@@ -274,7 +274,7 @@ export async function startKeyRelay(options: KeyRelayOptions): Promise<KeyRelay>
         });
         for (const socket of heads.keys()) socket.destroy();
         // Also those whose program has gone, and at once, so that no count comes after the end.
-        for (const exchange of open) exchange.settle();
+        for (const exchange of open) exchange.stop();
       })),
   };
 }
