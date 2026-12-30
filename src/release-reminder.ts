@@ -1,10 +1,9 @@
-import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { CHANGES_DIR, isEntryFile, prNumber, type RawChange, readEntry } from "./changelog.js";
-import { type Clock, DAY } from "./clock.js";
-import { repoAccessForRepo } from "./codehost/registry.js";
+import { type After, type Clock, DAY } from "./clock.js";
+import { type CodeHosts, codeHostForRepo, repoAccessForRepo } from "./codehost/registry.js";
 import type { KlyroConfig } from "./config.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
@@ -12,7 +11,7 @@ import { COMMIT_ID, REPO_NAME } from "./patterns.js";
 import { Refusal } from "./refusal.js";
 import { fetchReleaseTags, isHigherRelease, lastRelease, type LastRelease, trackedRemote } from "./release.js";
 import { commandsFor, NO_UPSTREAM, quoted, type ReleaseDeps, Unavailable } from "./release-git.js";
-import { type AddedEntry, CREDIT, type ReleaseDetails, releaseDetails, releaseDetailsSchema, releaseNeedDetails } from "./release-steps.js";
+import { type AddedEntry, CREDIT, readSmallBlobs, type ReleaseDetails, releaseDetails, releaseDetailsSchema, releaseNeedDetails } from "./release-steps.js";
 import { isClone } from "./update-survey.js";
 import { type IsAlive, updateRunning } from "./updates.js";
 import type { NeedRelease } from "./web/shared.js";
@@ -104,6 +103,10 @@ export interface ReminderDeps extends ReleaseDeps {
   readonly settings: ReminderSettings;
   /** Which code host holds the repository, for the check of the remote's URL. */
   readonly providers: KlyroConfig["providers"];
+  /** The owner's sign-in, asked for only when CI on the branch is read. */
+  readonly signIn: () => Promise<CodeHosts>;
+  /** The timer of the time limit on GitHub. */
+  readonly after: After;
   readonly alive?: IsAlive;
 }
 
@@ -136,8 +139,7 @@ async function check(deps: ReminderDeps, repo: string): Promise<string> {
   // One time for both, so that a release is never due without its details having been tried.
   const now = deps.clock.now();
   const why = whyDue(last, sinceRelease, now, deps.settings.afterDays);
-  const found = why === undefined ? undefined : await detailsOf(deps, last, sinceRelease);
-  const [details, problem] = typeof found === "string" ? [undefined, NO_DETAILS[found]] : [found, undefined];
+  const { details, problem }: Found = why === undefined ? {} : await detailsOf(deps, repo, last, sinceRelease);
 
   // git never runs under the lock. A "Not now" given meanwhile is looked at again.
   for (let look = 0; look < MAX_LOOKS; look += 1) {
@@ -174,12 +176,19 @@ async function requireRemote(deps: ReminderDeps, repo: string): Promise<void> {
 /** What the step's line says when the details could not be worked out: git or a limit failed, or, for any other error, Klyro itself did. */
 const NO_DETAILS = { failed: "what it would bring could not be worked out", bug: "what it would bring could not be worked out, by an error in Klyro" } as const;
 
+interface Found {
+  readonly details?: ReleaseDetails;
+  /** What could not be worked out, in fixed words. */
+  readonly problem?: string | undefined;
+}
+
 /** What the release would bring, or why that could not be worked out, which changes nothing about why it is due and never fails the step. */
-async function detailsOf(deps: ReleaseDeps, last: LastRelease, sinceRelease: Changes | undefined): Promise<ReleaseDetails | keyof typeof NO_DETAILS> {
+async function detailsOf(deps: ReminderDeps, repo: string, last: LastRelease, sinceRelease: Changes | undefined): Promise<Found> {
+  const ci = { repo, after: deps.after, host: async () => codeHostForRepo(await deps.signIn(), deps.providers, repo) };
   try {
-    return await releaseDetails(deps, last, sinceRelease?.added ?? (await addedEntries(deps, last.upstream)));
+    return await releaseDetails(deps, last, sinceRelease?.added ?? (await addedEntries(deps, last.upstream)), ci);
   } catch (error) {
-    return error instanceof Unavailable || error instanceof z.ZodError ? "failed" : "bug";
+    return { problem: NO_DETAILS[error instanceof Unavailable || error instanceof z.ZodError ? "failed" : "bug"] };
   }
 }
 
@@ -214,7 +223,7 @@ function securityFixes(added: readonly AddedEntry[]): string[] {
 }
 
 /**
- * The changelog entries that the commits of `range` added, newest first. Three
+ * The changelog entries that the commits of `range` added, newest first, without the text of those that cannot be read. Three
  * processes at most, however many entries there are.
  */
 async function addedEntries(deps: ReleaseDeps, range: string): Promise<AddedEntry[]> {
@@ -224,30 +233,32 @@ async function addedEntries(deps: ReleaseDeps, range: string): Promise<AddedEntr
   ]);
   const added = loggedEntries(log);
   if (added.length === 0) return [];
-  const changes = await readBlobs(deps, [...new Set(added.map((entry) => entry.blob))]);
-  return added.map(({ path, by, blob }) => {
+  const texts = await readSmallBlobs(deps, [...new Set(added.map((entry) => entry.blob))], MAX_ENTRY_BYTES, "changelog entry");
+  const changes = new Map([...texts].map(([blob, text]) => [blob, readable(text)]));
+  return added.map(({ path, by, commit, blob }) => {
     const change = changes.get(blob);
-    return { path, by, ...(change !== undefined ? { change } : {}) };
+    return { path, by, commit, ...(change !== undefined ? { change } : {}) };
   });
 }
 
 /** Reads `git log -z --raw`. No commit message or path holds a NUL, so neither can pose as another part. */
-function loggedEntries(log: string): Array<{ readonly path: string; readonly by: string; readonly blob: string }> {
-  const found: Array<{ path: string; by: string; blob: string }> = [];
+function loggedEntries(log: string): Array<Omit<AddedEntry, "change"> & { readonly blob: string }> {
+  const found: Array<Omit<AddedEntry, "change"> & { readonly blob: string }> = [];
   const parts = log.split("\0");
   let by = "";
+  let inCommit = "";
   for (let i = 0; i < parts.length; i += 1) {
     const part = (parts[i] ?? "").replace(/^\n/, "");
     const change = /^:\d{6} (\d{6}) [0-9a-f]+ ([0-9a-f]+) A$/.exec(part);
     if (change === null) {
       const [commit = "", subject = ""] = part.split("\x1f", 2);
-      if (/^[0-9a-f]{40,64}$/.test(commit)) by = nameOf(commit, subject);
+      if (/^[0-9a-f]{40,64}$/.test(commit)) [by, inCommit] = [nameOf(commit, subject), commit];
       continue;
     }
     i += 1;
     // Only a regular file: a submodule's id is no object of this clone.
     const path = parts[i] ?? "";
-    if (/^100/.test(change[1] ?? "") && isEntryFile(path)) found.push({ path, by, blob: change[2] ?? "" });
+    if (/^100/.test(change[1] ?? "") && isEntryFile(path)) found.push({ path, by, commit: inCommit, blob: change[2] ?? "" });
   }
   return found;
 }
@@ -255,40 +266,6 @@ function loggedEntries(log: string): Array<{ readonly path: string; readonly by:
 function nameOf(commit: string, subject: string): string {
   const pr = prNumber(subject);
   return pr !== undefined && Number.isSafeInteger(pr) && pr > 0 ? `#${pr}` : commit.slice(0, 7);
-}
-
-/** The entries in the blobs, without those that cannot be read. One git process gives their sizes, and one reads those that are small enough. */
-async function readBlobs(deps: ReleaseDeps, blobs: readonly string[]): Promise<ReadonlyMap<string, RawChange>> {
-  const small = await smallBlobs(deps, blobs);
-  if (small.length === 0) return new Map();
-  // Each entry starts after a line no entry can hold, since it is drawn now.
-  const mark = randomBytes(16).toString("hex");
-  const sections = (await catFile(deps, `--batch=${mark} %(objectname)`, small)).split(`${mark} `).slice(1);
-  if (sections.length !== small.length) throw new Unavailable("git cat-file did not give every changelog entry");
-  const changes = new Map<string, RawChange>();
-  for (const section of sections) {
-    const end = section.indexOf("\n");
-    const change = readable(section.slice(end + 1));
-    if (change !== undefined) changes.set(section.slice(0, end), change);
-  }
-  return changes;
-}
-
-/** The blobs of at most `MAX_ENTRY_BYTES`, by the size git has for them. */
-async function smallBlobs(deps: ReleaseDeps, blobs: readonly string[]): Promise<string[]> {
-  const lines = (await catFile(deps, "--batch-check=%(objectname) %(objectsize)", blobs)).trimEnd().split("\n");
-  const sizes = new Map(lines.map((line) => /^([0-9a-f]+) (\d+)$/.exec(line)).map((match) => [match?.[1], Number(match?.[2])]));
-  return blobs.filter((blob) => {
-    const size = sizes.get(blob);
-    if (size === undefined) throw new Unavailable("git cat-file did not give the size of every changelog entry");
-    return size <= MAX_ENTRY_BYTES;
-  });
-}
-
-/** What one `git cat-file` with this batch option prints for the objects. */
-function catFile(deps: ReleaseDeps, option: string, objects: readonly string[]): Promise<string> {
-  const run: ReleaseDeps["run"] = (program, args, options) => deps.run(program, args, { ...options, input: `${objects.join("\n")}\n` });
-  return commandsFor({ ...deps, run }).read(["cat-file", option]);
 }
 
 /** An entry, whatever the length of its text; undefined for one whose form `readEntry` refuses. */
@@ -386,7 +363,7 @@ export async function dueRelease({ stateDir, clock, settings }: ReminderReadDeps
     commit: record.commit,
     since,
     text: itemText(record, record.due, now),
-    ...(details !== undefined ? { release: releaseNeedDetails(details, record.release !== undefined) } : {}),
+    ...(details !== undefined ? { release: releaseNeedDetails(details, record.release?.tag) } : {}),
   };
 }
 

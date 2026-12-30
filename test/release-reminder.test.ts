@@ -429,11 +429,11 @@ describe("a check that cannot be made", () => {
     const r = await rig({ url: "https://user:fake-test-token@github.com/o/other.git" });
     await expect(r.step()).rejects.toThrow(/^release reminder: the checked-out branch tracks the remote origin, which is not klyro-sh\/klyro/);
     const elsewhere = { ...providers, repoCodeHosts: { [REPO]: "other" as typeof providers.codeHost } };
-    const other = checkReleaseReminder({ root: r.root, run: r.run, stateDir: r.stateDir, env: QUIET_GIT_ENV, clock: r.clock, settings: r.settings, providers: elsewhere });
+    const other = checkReleaseReminder({ root: r.root, run: r.run, stateDir: r.stateDir, env: QUIET_GIT_ENV, clock: r.clock, settings: r.settings, providers: elsewhere, signIn: r.ci.signIn, after: r.ci.after });
     await expect(other).rejects.toThrow("the settings name a code host Klyro does not have");
     const inside = join(r.root, "inside");
     await mkdir(inside);
-    const step = checkReleaseReminder({ root: inside, run: r.run, stateDir: r.stateDir, env: QUIET_GIT_ENV, clock: r.clock, settings: r.settings, providers });
+    const step = checkReleaseReminder({ root: inside, run: r.run, stateDir: r.stateDir, env: QUIET_GIT_ENV, clock: r.clock, settings: r.settings, providers, signIn: r.ci.signIn, after: r.ci.after });
     await expect(step).rejects.toThrow("is not a git clone of its own");
     expect(r.calls.filter((call) => call.includes("fetch"))).toEqual([]);
     expect(await r.file()).toBeUndefined();
