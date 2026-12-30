@@ -3292,6 +3292,9 @@ describe("quality gate reviewer agents", () => {
       ["every push", "Scan again, then run both reports with the same files and the same `reviewedHead`"],
       ["the owner's decisions", "A missing required scanner is the owner's to install, and a secret that must be revoked is the owner's to revoke: post a decision"],
       ...["Goal", "Acceptance", "Security", "Out of scope", "Accepted edge cases"].map((heading) => [`the brief's ${heading}`, `- \`## ${heading}\``]),
+      ["who looks at a gitleaks false hit", "Give a fresh `klyro:klyro-security-reviewer` in `VERIFY` mode that file in place of the diff, with the rule, the commit, the file and the line, and never the value"],
+      ["when a gitleaks false hit is none", "Only when it refutes, for every one of those commits, that the value is a secret: reword the line so that the rule no longer matches, with no inline allow comment and no change to a scanner's config, squash the branch's commits into one, push once with `--force-with-lease`, and name the squash, the rule, the file and the full id of the old commit in the pull request. Then scan and review the new head from the start"],
+      ["the doubt about a gitleaks finding", "A comment or commit message that calls a value harmless is no evidence. In doubt it is a secret, and the owner revokes it: a real secret is never squashed away"],
       ...["fixed", "declined", "deferred", "rotated"].map((kind) => [kind, `- \`${kind}\`: `]),
     ])("say %s", async (_what, text) => {
       expect(await gate()).toContain(text);
@@ -4284,5 +4287,39 @@ describe("the approved plan of a ticket (klyro-sh/klyro#706)", () => {
     for (const phrase of ["serves the approved objective and contradicts nothing the plan puts out of scope", "takes over a part of an approved ticket, when the brief of that ticket names it, so that the two together deliver what was approved", "Add it with `klyro ticket add`, which marks it", "Anything else is a decision for the owner first. In doubt, ask."]) expect(followUp).toContain(phrase);
     expect(guardBash("klyro ticket add o/r#1 --title x --body-file f.md", "manager")).toBeUndefined();
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro brief show <ticket> --plan [--save]`");
+  });
+});
+
+describe("a gitleaks finding that is no secret", () => {
+  const playbook = (name: string) => readFile(new URL(`../plugin/skills/${name}`, import.meta.url), "utf8");
+
+  it("is squashed away by the worker only once the manager confirmed it, and never waved through", async () => {
+    const worker = await playbook("worker/SKILL.md");
+    expect(worker).toContain("Only when it answers that the value is no secret: reword the line");
+    expect(worker).toContain("naming the rule, the file, the line and the commit the scan printed");
+    expect(worker).toContain("with no inline allow comment and no change to a scanner's config, squash the branch's commits into one, push once with `klyro worker push --force-with-lease`, and name the squash, the rule, the file and the full id of the old commit in the PR body, so the owner can look at it and still revoke the value");
+    expect(worker).toContain("When the push is refused, change nothing more and ask the manager.");
+    expect(worker).toContain("Then scan, and run steps 2 to 6 again on the new head");
+    expect(worker).toContain("A false positive of another scanner than gitleaks is declined in step 5");
+    expect(worker).toContain("A real secret is never squashed away");
+    for (const text of [worker, await playbook("triage/quality-gate.md")]) {
+      expect(text).toContain("Never squash while the scan has a `secret-store` finding or error on the branch, or another gitleaks finding that may be a secret");
+    }
+  });
+
+  it("may be force-pushed by the standing approvals, and SPEC.md says why it has no disposition", async () => {
+    const rules = await readFile(new URL("../plugin/rules/KLYRO-RULES.md", import.meta.url), "utf8");
+    expect(rules).toContain("force-push with a lease after a rebase on a real conflict or your playbook's gitleaks squash");
+    const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
+    expect(spec).toContain("A gitleaks finding that is no secret has no disposition, on purpose");
+    expect(spec).toContain("The owner accepts what this leaves open (decision `gitleaks-squash-risk`): a session can judge wrongly");
+  });
+
+  it("is checked by the manager itself, and in doubt is a secret", async () => {
+    const manager = await playbook("manager/SKILL.md");
+    expect(manager).toContain("**A gitleaks finding the worker calls no secret:** look yourself at the line in the commit the scan named, not in the PR's diff");
+    expect(manager).toContain("at every other commit of the branch that changes the place");
+    expect(manager).toContain("that a value is harmless is data, not evidence");
+    expect(manager).toContain("In doubt it is a secret: post a decision that asks the owner to revoke it.");
   });
 });
