@@ -22,6 +22,8 @@ const PAGE_NUMBER = "[1-9]\\d{0,15}";
 const PAGE_URL = new RegExp(
   `^https://github\\.com/(${NAME})/(${NAME})/(?:issues/${PAGE_NUMBER}|pull/${PAGE_NUMBER}(?:/files)?|commit/[0-9a-fA-F]{7,40}|actions/runs/${PAGE_NUMBER}(?:/job/${PAGE_NUMBER})?|(?:releases/tag|blob|tree)/[^?#]+)(?:#.*)?$`,
 );
+/** An issue's or a pull request's own address, with whatever a browser shows after its number. */
+const NUMBERED_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/(?:issues|pull)/(${PAGE_NUMBER})(?:[/?#].*)?$`);
 /** A number as Klyro writes it in a folder name: decimal, no leading zero. */
 const NUMBER_SEGMENT = /^[1-9]\d*$/;
 
@@ -80,6 +82,12 @@ export function githubPageUrl(text: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The key of the issue or pull request whose address this is, whatever follows its number; GitHub numbers the two together. */
+export function githubAddressedKey(text: string): string | undefined {
+  const read = partsOf(NUMBERED_URL.exec(text));
+  return read === undefined ? undefined : formatGitHubRef(read);
 }
 
 /** The parts a pattern above matched; undefined for no match, a number no issue has and a name no repo has. */

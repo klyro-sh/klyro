@@ -9,7 +9,7 @@
  * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the tabs, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
- * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), and with the long question of a worker (`longQuestionProblems`), Shipped with an
+ * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), with the long question of a worker (`longQuestionProblems`) and during a search (`boardSearchProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
@@ -1143,7 +1143,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
  * at each width; before it opens, one card's name ends in its two numbers (`BOARD_NUMBERS`). From 768px on, before it opens, each track is a block (`trackBlocks`), the triage's pull requests are one more after them, the first is clear of the
  * buttons of the head and of the jobs' strip (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
- * (`boardInside`), and the ticket starts at the height of the first block (`boardPanelTop`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
+ * (`boardInside`), and the ticket starts at the height of the search field (`boardPanelTop`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
  * ticket is a screen of its own, with its link to the Inbox, Change and its own link, all THUMB high, and neither the
  * picker, a stage nor the page's buttons show. No ticket opens by itself, so the view's own check sees only the board.
  * Not in CHECKS, so known-issues.json cannot allowlist it.
@@ -1190,6 +1190,54 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
       });
       for (const p of problems) lines.push(`/board ${theme} ${width} board-open ${p.selector} ${p.detail}`);
       console.log(`board-open /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/** A shipped ticket of the first track, which stands behind the count of done ones. */
+const SEARCHED_NUMBER = "117";
+
+/**
+ * `board-search`: /board during a search that finds a ticket behind a count, and during one that finds nothing, at each
+ * width. Each must pass the checks of a view. At 360px the field and "Clear the search" are THUMB high, and the field's
+ * text is at least 16px. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function boardSearchProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/board", theme, width, async (page) => {
+        const found: Problem[] = [];
+        const card = page.locator(`.now-ticket[title="klyro-sh/klyro#${SEARCHED_NUMBER}"]`);
+        const clear = page.getByRole("button", { name: "Clear the search", exact: true });
+        const measure = async (during: string, controls: readonly string[]) => {
+          await settle(page);
+          if (width <= 720) {
+            for (const selector of controls) found.push(...(await lowControls(page, selector)));
+            found.push(...(await page.evaluate(smallFieldText, 16)));
+          }
+          const layout = [...(await layoutProblems(page, width)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap, "body"))];
+          found.push(...layout.map((p) => ({ selector: p.selector, detail: `${during}: ${p.detail}` })));
+        };
+        if ((await card.count()) > 0) found.push({ selector: ".now-ticket", detail: `#${SEARCHED_NUMBER} shows before the search, so it stands behind no count` });
+        try {
+          const field = page.getByRole("searchbox", { name: "Find a ticket" });
+          await field.fill(SEARCHED_NUMBER, { timeout: STEP_MS });
+          await card.waitFor({ timeout: STEP_MS });
+          await measure("with a match", [".now-search input", ".now-ticket"]);
+          await field.fill("no ticket says this", { timeout: STEP_MS });
+          await clear.waitFor({ timeout: STEP_MS });
+          await measure("with no match", [".now-search input", ".now-clear"]);
+          await clear.click({ timeout: STEP_MS });
+          await page.locator('[data-part="count"]').first().waitFor({ timeout: STEP_MS });
+        } catch {
+          found.push({ selector: ".now-search", detail: `a search for ${SEARCHED_NUMBER}, then for nothing on the Board, then "Clear the search" does not work` });
+        }
+        return found;
+      });
+      for (const p of problems) lines.push(`/board ${theme} ${width} board-search ${p.selector} ${p.detail}`);
+      console.log(`board-search /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
     }
   }
   return lines;
@@ -2698,6 +2746,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await boardOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await boardSearchProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

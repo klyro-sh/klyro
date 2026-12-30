@@ -4117,13 +4117,30 @@ Only what needs the operating system or another tool (installing a scanner, `log
     A press on a count shows its first 20 cards under it, "N more" the next 20, and a second press closes them.
     What is opened stays open while new answers come, and is kept nowhere.
     The focus stays on the pressed button; when that goes, it moves to the count or the other button of its stage, else to the page's heading.
+  - **The search.**
+    A field at the top of the list, "Find a ticket", takes a number, a pull request, an address or words, once the answer holds a track or a pull request of the triage.
+    It works in the browser on the answer of `GET /now` the page has: it sends no request, uses no model, and keeps its text nowhere but in the open page.
+    The text is split into words and compared ignoring case, and a card matches when every word does.
+    A word matches in the title or in the track's name as the page shows it.
+    `978` and `#978` also match the start of the number of the issue or of the pull request the card shows, `klyro#978` and `klyro-sh/klyro#978` the same in that repository, and `APP-12` the start of a Linear key, whose digits count as the issue's number, but as one of no repository.
+    The address of an issue or a pull request on GitHub, or of an issue on Linear, matches that one alone, whatever follows the number or key (`addressedId` in `src/refs.ts`); on GitHub `/issues/978` and `/pull/978` find the same.
+    A match is exact when a word names the whole number, ref, key or address.
+    During a search each stage shows its matches as cards, also those that stand behind its count, the exact ones first; no count, no "Last merged" line and no "Show fewer" is there.
+    It shows 20, and "N more" the next 20; another text starts again at 20.
+    Only tracks with a match show, those with an exact one first, each with all four stages.
+    The triage's pull requests are found by title, number, ref and address, and by "Triage" as their track; their block shows only with a match, after the tracks with an exact match when one of its own is exact, else last.
+    A line under the field, a status for a screen reader, says "1 match." or "12 matches.", or "Nothing on the Board matches." with a button "Clear the search"; it adds that Klyro could not read every track, or the triage's pull requests, while that is so.
+    Escape in the field clears it, and with the text gone the Board is as it was, with what was opened still open.
+    Cmd+K and Ctrl+K give the field the focus and select its text, but not while a dialog is open, and Ctrl+K not from a text field, where it deletes to the end of the line on a Mac.
+    An open ticket stays open whether it matches or not.
+    When a new answer takes away a card or a button of the search that has the focus, the focus goes to the field.
   - **A row** is headed by the track's short name, a link to its issue.
     Under it stand "Paused", its manager's state, Open terminal while the manager runs, and a menu, Options.
     The manager's state says what it does and for how long ("manager waiting for an answer 5 min"), here and on a phone, never the question, the prompt's or the error's text.
     From 56rem of the list's own width on, the columns stand side by side; below that the track stands above its stages, and they wrap.
     Every row shows the headings of its stages, and a line divides the track's own part from them.
     An empty track, a paused one and one that could not be read are the same kind of block, and no colour tells one track from another.
-  - **On a phone** (up to 720px) a picker, "Track", comes first: "All tracks", where it starts, or one track.
+  - **On a phone** (up to 720px) a picker, "Track", comes first under the search field: "All tracks", where it starts, or one track.
     It is kept nowhere, stays while a ticket opens and closes, and goes back to "All tracks" when the picked track leaves the answer.
     Under it stands what Klyro could not read, with the track's name under "All tracks", and with one picked the link "Open its issue".
     Then come the stages over the tracks shown together, each headed by its name and the number of its cards; one with no card and no count is left out, and with none left the page says "No tickets.", but not when nothing is known of a track shown.
@@ -4142,6 +4159,8 @@ Only what needs the operating system or another tool (installing a scanner, `log
     The last merge is the newest of the tracks shown, left out when the events of one could not be read.
     With "All tracks" and more than one track, the track's name stands after a card's state ("Building, PortalRedesign").
     Under the stages stand the picked track's options, or, with "All tracks", the triage's pull requests (below), then a line for each track that is paused or whose manager is missing or not at work ("Portal: paused, no manager running"), then the jobs' sentence and its two buttons, "Start ready tickets" and "Check and merge pull requests", and under a line "Add a track"; none of them is in the head.
+    The search field stands above the picker, and goes away with the list while a ticket is open.
+    A search looks in all tracks, whatever is picked: the picker and everything under the stages but the triage's matches go away, only stages with a match show, those with an exact one first, and the number in a heading is that of its matches; the pick comes back after it.
     When a control outside a stage goes away with the focus, the focus moves to the picker, or to the page's heading when there is none.
   - **The triage's pull requests** stand in a block of their own, "Triage", after the last track, with the line "Klyro's own fixes, on no track".
     Its cards fill the width beside each other where a track has its stages, and all of them show; it has no menu.

@@ -32,7 +32,7 @@ function read<T>(parse: (text: string) => T, text: string): T | undefined {
 }
 
 /** A pull request's ref in the one form Klyro writes. The parser takes an issue's link too, which names no pull request. */
-function readPull(text: string): ChangeRef | undefined {
+export function readPull(text: string): ChangeRef | undefined {
   const ref = read(parseChangeRef, text);
   return ref !== undefined && formatChangeRef(ref) === text ? ref : undefined;
 }
@@ -50,16 +50,23 @@ function issueText(ref: TicketRef, track: string): string {
   return `Issue ${numbered(ticketShortId(ref), named ? ticketRepo(ref) : undefined)}`;
 }
 
+/** A ticket's ref and that of the pull request Klyro knows for it, each only where it can be read. Without the first there is no second. */
+export function refsOf(card: Pick<TicketCard, "ref" | "related">): { readonly ticket?: TicketRef; readonly pull?: ChangeRef } {
+  const ticket = read(parseTicketRef, card.ref);
+  if (ticket === undefined) return {};
+  const label = card.related?.find((entry) => entry.kind === "change" && entry.href !== undefined)?.label;
+  const pull = label === undefined ? undefined : readPull(label);
+  return { ticket, ...(pull !== undefined ? { pull } : {}) };
+}
+
 /**
  * The numbers of a ticket and of the pull request Klyro knows for it. Each
  * names its repository only where that is another one: the issue's than its
  * track's, the pull request's than its ticket's.
  */
 export function numbersOf({ card, board }: Pick<Place, "card" | "board">): CardNumbers {
-  const ticket = read(parseTicketRef, card.ref);
+  const { ticket, pull } = refsOf(card);
   if (ticket === undefined) return {};
-  const label = card.related?.find((entry) => entry.kind === "change" && entry.href !== undefined)?.label;
-  const pull = label === undefined ? undefined : readPull(label);
   return {
     issue: issueText(ticket, board.ref),
     ...(pull !== undefined ? { pull: pullText(pull, changeRepoKey(pull) !== ticketRepoKey(ticket)) } : {}),

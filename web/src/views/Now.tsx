@@ -1,4 +1,4 @@
-import { type RefObject, useId, useLayoutEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import type { NeedItem, NowView, SessionRow, ShippedView, TrackBoard } from "../../../src/web/shared";
 import { useActions } from "../action-dialog";
 import { ago, api } from "../api";
@@ -12,7 +12,9 @@ import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
 import { useOpenTicket } from "./now/open-ticket";
 import { PhoneBoard } from "./now/PhoneBoard";
-import { type CardsProps, type Part, StageCards, useExpandedStages } from "./now/StageCards";
+import { type FoundTrack, findStages, findTracks, foundText, placed, wordsOf } from "./now/search";
+import { SearchField } from "./now/SearchField";
+import { type CardsProps, FoundCards, type Paging, type Part, StageCards, useExpandedStages } from "./now/StageCards";
 import { lastMerged, stagesOf, trusted, unknownStages } from "./now/stages";
 import { TicketPanel } from "./now/TicketPanel";
 import { TrackOptions } from "./now/TrackOptions";
@@ -29,18 +31,25 @@ function closer(): HTMLElement | null {
 }
 
 const keepsFocus = (at: Element) => at.closest(`.k-list-detail-item, ${OPEN_CARD}`) !== null;
-/** An open card that moved to another stage hands the focus to its new one. */
-const focusTarget = (lost: Element) => (lost.closest(".now-ticket") === null ? null : document.querySelector<HTMLElement>(OPEN_CARD)) ?? closer();
+/** An open card that moved to another stage hands the focus to its new one; one that a search no longer finds, to the search field. */
+function focusTarget(lost: Element, search: HTMLElement | null): HTMLElement | null {
+  if (lost.closest(".now-ticket") === null) return closer();
+  return document.querySelector<HTMLElement>(OPEN_CARD) ?? search ?? closer();
+}
 
-const keepsInList = (at: Element) => at.closest("[data-stage], .now-board .k-menu-root, .now-triage, .now-picker, .now-aside, .now-tools, .now-jobs") !== null;
+const keepsInList = (at: Element) => at.closest("[data-stage], .now-board .k-menu-root, .now-triage, .now-picker, .now-aside, .now-tools, .now-jobs, .now-search") !== null;
+/** What hands the focus to the search field during a search: a card, "N more" and "Clear the search". */
+const FOUND = ".now-ticket, [data-stage], .now-clear";
 
 /**
- * Where the focus goes from a control of the list that is gone. From a stage's: another button of its stage, else the
+ * Where the focus goes from a control of the list that is gone. During a search, whose field `search` is then, from
+ * what it found to that field. From a stage's: another button of its stage, else the
  * page's heading. From any other: a phone's track picker, else the heading.
  */
-function targetInList(lost: Element, heading: HTMLElement | null): HTMLElement | null {
+function targetInList(lost: Element, heading: HTMLElement | null, search: HTMLElement | null): HTMLElement | null {
   // Something else has taken it: the open ticket, or the item that ListDetail chose.
   if (document.activeElement !== null && document.activeElement !== document.body) return null;
+  if (search !== null && lost.closest(FOUND) !== null) return search;
   const { stage, part } = lost instanceof HTMLElement ? lost.dataset : {};
   if (stage === undefined) return document.querySelector<HTMLElement>(".now-picker .k-select") ?? heading;
   const left = [...document.querySelectorAll<HTMLElement>("[data-stage]")].filter((b) => b.dataset.stage === stage);
@@ -82,12 +91,42 @@ export function Now() {
   const expanded = useExpandedStages();
   const heading = useRef<HTMLHeadingElement>(null);
   useHeadingOnClose(heading, opened !== undefined);
+  const [typed, setTyped] = useState("");
+  /** How often "N more" was pressed for this text, by stage. */
+  const [pressed, setPressed] = useState<ReadonlyMap<string, number>>(new Map());
+  const field = useRef<HTMLInputElement>(null);
 
   const tracks = data?.tracks ?? [];
   const refs = tracks.map((t) => t.ref);
   const nameOn = (ref: string) => nameAmong(ref, refs, names);
   const sessions = data?.sessionsError === undefined ? data?.sessions : undefined;
   const merges = shipped.error === undefined ? shipped.data : undefined;
+
+  const canSearch = tracks.length > 0 || (data?.triage?.pulls.length ?? 0) > 0;
+  const words = canSearch ? wordsOf(typed) : [];
+  const searched = data !== undefined && words.length > 0 ? data : undefined;
+  const wide = searched !== undefined && !narrow ? findTracks(searched, words, nameOn) : undefined;
+  const phone = searched !== undefined && narrow ? findStages(searched, words, nameOn) : undefined;
+  const count = (wide ?? phone)?.count;
+  const paging: Paging = { of: (key) => pressed.get(key) ?? 0, more: (key) => setPressed((now) => new Map(now).set(key, (now.get(key) ?? 0) + 1)) };
+  /** Where the focus goes from what a search found; null without one. */
+  const searchField = () => (searched === undefined ? null : field.current);
+  const row = (board: TrackBoard, found?: FoundTrack) => (
+    <Track
+      key={board.ref}
+      board={board}
+      name={nameOn(board.ref)}
+      needsYou={data?.needsYou ?? []}
+      sessions={sessions}
+      now={Date.parse(data?.at ?? "")}
+      merged={lastMerged(merges, board.ref)}
+      expanded={expanded}
+      found={found}
+      paging={paging}
+      isOpen={isOpen}
+      onOpen={open}
+    />
+  );
   return (
     <section className={opened === undefined ? "view now" : "view now now-open"}>
       <div className="view-head">
@@ -106,38 +145,41 @@ export function Now() {
       </p>
       {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
-        <FocusKeeper keeps={keepsInList} target={(lost) => targetInList(lost, heading.current)}>
+        <FocusKeeper keeps={(at) => keepsInList(at) || (searched !== undefined && at.closest(FOUND) !== null)} target={(lost) => targetInList(lost, heading.current, searchField())}>
           <ListDetail
             shape="panel"
             listLabel="Board"
             list={
-              narrow ? (
-                <PhoneBoard view={data} sessions={sessions} shipped={merges} nameOn={nameOn} expanded={expanded} isOpen={isOpen} onOpen={open} />
-              ) : (
-                <div className="now-tracks">
-                  {data.sessionsError !== undefined && <ErrorState title="Could not list sessions" message={data.sessionsError} />}
-                  {tracks.length === 0 && <EmptyState title="No tracks yet. Add a parent issue to run it as a track." />}
-                  {tracks.map((t) => (
-                    <Track
-                      key={t.ref}
-                      board={t}
-                      name={nameOn(t.ref)}
-                      needsYou={data.needsYou}
-                      sessions={sessions}
-                      now={Date.parse(data.at)}
-                      merged={lastMerged(merges, t.ref)}
-                      expanded={expanded}
-                      isOpen={isOpen}
-                      onOpen={open}
-                    />
-                  ))}
-                  <TriageBlock triage={data.triage} />
-                </div>
-              )
+              <>
+                {canSearch && (
+                  <SearchField
+                    field={field}
+                    text={typed}
+                    onChange={(text) => {
+                      setTyped(text);
+                      setPressed(new Map());
+                    }}
+                    said={count === undefined ? undefined : foundText(count, data)}
+                    nothing={count === 0}
+                    shown={!narrow || opened === undefined}
+                  />
+                )}
+                {narrow ? (
+                  <PhoneBoard view={data} sessions={sessions} shipped={merges} nameOn={nameOn} expanded={expanded} found={phone} paging={paging} isOpen={isOpen} onOpen={open} />
+                ) : (
+                  <div className="now-tracks">
+                    {data.sessionsError !== undefined && <ErrorState title="Could not list sessions" message={data.sessionsError} />}
+                    {tracks.length === 0 && wide === undefined && <EmptyState title="No tracks yet. Add a parent issue to run it as a track." />}
+                    {wide === undefined
+                      ? [...tracks.map((t) => row(t)), <TriageBlock key="triage" triage={data.triage} />]
+                      : placed(wide.groups.map((track) => row(track.board, track)), <TriageBlock key="triage" triage={data.triage} shown={wide.pulls} />, wide)}
+                  </div>
+                )}
+              </>
             }
             detail={
               opened !== undefined && (
-                <FocusKeeper keeps={keepsFocus} target={focusTarget}>
+                <FocusKeeper keeps={keepsFocus} target={(lost) => focusTarget(lost, searchField())}>
                   <TicketPanel key={`${opened.place.board.ref} ${opened.ref}`.toLowerCase()} ticket={opened} onClose={close} />
                 </FocusKeeper>
               )
@@ -159,10 +201,13 @@ interface TrackProps extends CardsProps {
   /** When it last merged something, where Klyro knows. */
   readonly merged: string | undefined;
   readonly expanded: ReturnType<typeof useExpandedStages>;
+  /** Its matches during a search. */
+  readonly found: FoundTrack | undefined;
+  readonly paging: Paging;
 }
 
 /** One track, a block of its own: its name, its manager and options, and its tickets in four stages. */
-function Track({ board, name, needsYou, sessions, merged, expanded, ...cards }: TrackProps) {
+function Track({ board, name, needsYou, sessions, merged, expanded, found, paging, ...cards }: TrackProps) {
   const id = useId();
   return (
     <article className="now-board track-block" aria-labelledby={id}>
@@ -178,17 +223,34 @@ function Track({ board, name, needsYou, sessions, merged, expanded, ...cards }: 
       </header>
       {!unknownStages(board) && (
         <div className="now-stages">
-          {stagesOf(board, needsYou).map((stage) => {
-            const key = `${board.ref} ${stage.id}`;
-            return (
-              <section key={stage.id} className="now-stage" aria-label={`${stage.name}, ${name}`}>
-                <h3>{stage.name}</h3>
-                <StageCards id={key} stage={stage} expanded={expanded.of(key)} onChange={(next) => expanded.set(key, next)} merged={stage.id === "shipped" ? merged : undefined} {...cards} />
-              </section>
-            );
-          })}
+          {found === undefined
+            ? stagesOf(board, needsYou).map((stage) => {
+                const key = `${board.ref} ${stage.id}`;
+                return (
+                  <TrackStage key={stage.id} stage={stage} track={name}>
+                    <StageCards id={key} stage={stage} expanded={expanded.of(key)} onChange={(next) => expanded.set(key, next)} merged={stage.id === "shipped" ? merged : undefined} {...cards} />
+                  </TrackStage>
+                );
+              })
+            : found.stages.map((stage) => {
+                const key = `${board.ref} ${stage.id}`;
+                return (
+                  <TrackStage key={stage.id} stage={stage} track={name}>
+                    <FoundCards id={key} found={stage.cards} presses={paging.of(key)} onMore={() => paging.more(key)} {...cards} />
+                  </TrackStage>
+                );
+              })}
         </div>
       )}
     </article>
+  );
+}
+
+function TrackStage({ stage, track, children }: { readonly stage: { readonly name: string }; readonly track: string; readonly children: ReactNode }) {
+  return (
+    <section className="now-stage" aria-label={`${stage.name}, ${track}`}>
+      <h3>{stage.name}</h3>
+      {children}
+    </section>
   );
 }

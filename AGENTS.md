@@ -550,6 +550,8 @@ flowchart LR
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
+    - `SearchField.tsx`: the Board's search field, its keys and the line that says how much it found.
+    - `search.ts`: decides what the Board's search finds and in what order, without React.
     - `stages.ts`: decides the Board's stages.
   - `src/views/settings/CodeHostSignIn.tsx`: the row of the sign-in to GitHub in General, and the read of its status.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
