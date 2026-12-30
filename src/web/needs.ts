@@ -90,13 +90,13 @@ export class NeedNames {
     };
   }
 
-  /** An issue about a failure on `main` that nobody works on. */
+  /** An issue about a failure on `main` that nobody works on, or that names a new cause the triage is told no more of. */
   mainFailure(e: Escalation, issue: TicketRef | undefined): NeedAbout {
     const repo = issue === undefined ? undefined : ticketRepo(issue);
     return {
       id: issue === undefined ? MAIN_FAILURE : mainFailureKey(issue),
       label: "Failure on main",
-      title: `Nobody fixes the failure on main${repo === undefined ? "" : ` of ${shown(repo)}`}`,
+      title: `A failure on main needs you${repo === undefined ? "" : ` in ${shown(repo)}`}`,
       ...sinceField(e.since),
     };
   }

@@ -32,7 +32,7 @@ import type { SettingsService } from "../settings.js";
 import type { TriageStandingsRead } from "../triage-standing.js";
 import { TRIAGE_STUCK } from "../triage-trouble.js";
 import type { HoldNote } from "../pipeline/holds.js";
-import { MAIN_FAILURE } from "../pipeline/main-failure.js";
+import { isMainFailureState } from "../pipeline/main-failure.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
@@ -756,7 +756,7 @@ export class WebViews {
    * failing run writes them again, so their age shows a clerk that stopped.
    * A pull request of the triage that stands still (`triage-stuck`) is on no
    * track, and the clerk's text already says what to do.
-   * A failure on `main` that nobody works on (`main-failure`) links its issue.
+   * A failure on `main` that needs the owner (`main-failure`, `main-failure-cause`) links its issue.
    * A PR stuck in review (`review-stuck`) is its manager's to move, so it is no
    * item in any form, an older clerk's owner entry included.
    */
@@ -799,7 +799,7 @@ export class WebViews {
         });
         continue;
       }
-      if (e.session === CLERK_SESSION && e.state === MAIN_FAILURE) {
+      if (e.session === CLERK_SESSION && isMainFailureState(e.state)) {
         const issue = ticketOf(e.ticket);
         items.push({
           kind: "ticket",
