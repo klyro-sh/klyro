@@ -74,6 +74,7 @@ extends = ":workspace"
 "/home/owner/.local/state/klyro/triage-changes.json" = "read"
 "/home/owner/.local/state/klyro/triage-standing.json" = "read"
 "/home/owner/.local/state/klyro/triage-trouble.json" = "read"
+"/home/owner/.local/state/klyro/weekly-usage.json" = "read"
 "/home/owner/.local/state/opencode" = "deny"
 "/home/owner/.netrc" = "deny"
 "/home/owner/.npm" = "write"
@@ -121,6 +122,7 @@ extends = ":workspace"
 "/srv/klyro-state/triage-changes.json" = "read"
 "/srv/klyro-state/triage-standing.json" = "read"
 "/srv/klyro-state/triage-trouble.json" = "read"
+"/srv/klyro-state/weekly-usage.json" = "read"
 
 [permissions.klyro-0123456789abcdef.network]
 enabled = true

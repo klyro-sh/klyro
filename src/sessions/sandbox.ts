@@ -412,6 +412,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
     // What slows work down, for System > Health, changes only through a clerk run.
     ...states.map((d) => edit(`${d}/signals.json`)),
+    // The weekly usage that sessions report is written only by their status line command.
+    ...states.map((d) => edit(`${d}/weekly-usage.json`)),
     // What the lookout found, and what bounds its asks, changes only through its own run.
     ...states.map((d) => edit(`${d}/lookout.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
