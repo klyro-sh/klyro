@@ -276,6 +276,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/web/schemas-environments.ts",
   "src/doctor.ts",
   "src/doctor-secrets.ts",
+  "src/doctor-store.ts",
   "src/activity-log.ts",
   "src/terminal-activity.ts",
   "src/web/activity.ts",

@@ -4,6 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView, SessionRow } from "../../src/web/shared";
 import { App } from "./App";
+import { changed } from "./live";
 import { options } from "./test-board";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
 import { choose, chosen } from "./test-select";
@@ -663,6 +664,49 @@ describe("settling a misuse of a secret", () => {
     await press(within(screen.getByText(TITLE, { selector: "article h2" }).closest("article") as HTMLElement));
     await press(within(screen.getByRole("dialog")));
     expect(posts().map(({ body }) => body)).toEqual([{ session, seen: FIRST_SEEN }, { session, seen: newer }]);
+  });
+
+  it("shows no Settle over Tailscale while remote.full is off", async () => {
+    const need = await show(true, false);
+    await act(async () => {});
+    expect(need.queryByRole("button", { name: "Settle" })).toBeNull();
+  });
+});
+
+describe("settling an edit of an approved section", () => {
+  const TITLE = "Did you make the changes to the approved section of o/r#2?";
+  const PATH = "/api/drafts/dr-0a1b2c3d/changes/settle";
+  let open: boolean;
+  const show = async (remote: boolean, full: boolean) => {
+    open = true;
+    at("/inbox");
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: true, ...(remote ? { remote, full } : {}) },
+      [`POST ${PATH}`]: () => ((open = false), { command: "klyro draft settle dr-0a1b2c3d 2", text: "Settled." }),
+      "GET /api/now": () => nowView({ needsYou: open ? [{ kind: "ticket", id: "section-edit:dr-0a1b2c3d:2", label: "Section edit", title: TITLE, text: "Changed.", actions: [{ id: "settle-section-edit", label: "Settle", issue: "o/r#2", draft: "dr-0a1b2c3d", number: 2 }] }] : [] }),
+    };
+    render(<App remote={remote} />);
+    return within((await screen.findByText(TITLE, { selector: "article h2" })).closest("article") as HTMLElement);
+  };
+
+  it("says what settling does and what to do first, names the command, and the item goes without a reload", async () => {
+    fireEvent.click(await (await show(false, false)).findByRole("button", { name: "Settle" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("The item goes away, and a later edit makes a new one. It approves nothing. If an edit was not yours, first stop the ticket's worker if one runs and put the approved text back on GitHub.")).toBeTruthy();
+    expect(dialog.getByText("klyro draft settle dr-0a1b2c3d 2")).toBeTruthy();
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+    fireEvent.click(dialog.getByRole("button", { name: "Settle" }));
+    expect(await dialog.findByText("Settled.")).toBeTruthy();
+    expect(calls.filter((c) => c.method === "POST").map(({ path, body }) => ({ path, body }))).toEqual([{ path: PATH, body: { number: 2 } }]);
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    expect(await screen.findByText("This no longer needs you.")).toBeTruthy();
+  });
+
+  it("goes from an open Inbox on the live event of a settling in the terminal", async () => {
+    await show(false, false);
+    open = false;
+    await act(async () => changed(false, "drafts"));
+    expect(await screen.findByText("This no longer needs you.")).toBeTruthy();
   });
 
   it("shows no Settle over Tailscale while remote.full is off", async () => {

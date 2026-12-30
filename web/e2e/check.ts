@@ -11,7 +11,7 @@
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), and with the long question of a worker (`longQuestionProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
+ * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the Inbox item about an edit of an approved section with its dialog (`sectionEditProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
@@ -75,6 +75,7 @@ import {
   TAILSCALE_READ_FIXTURES,
   TAILSCALE_SIGN_IN_FIXTURES,
   TRACK,
+  SECTION_EDIT,
 } from "./fixtures.ts";
 import {
   axeCheck,
@@ -1055,35 +1056,78 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
   return heights.filter((h) => h < THUMB).map((h) => ({ selector, detail: `height: ${h}px high, under ${THUMB}px` }));
 }
 
+/** What fills the form that adds a runtime, by kind, each at its longest. */
+const RUNTIME_FORMS: Readonly<Record<string, (page: Page) => Promise<Problem[]>>> = {
+  "local-pi": async (page) => {
+    await page.getByLabel("New runtime id").fill("n".repeat(32));
+    await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
+    await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
+    await page.getByLabel("New runtime model").fill("m".repeat(160));
+    await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+    return [];
+  },
+  opencode: runtimeKeyProblems,
+};
+
+/** Fills the form for an `opencode` runtime with the keys alone: Tab goes from each field to the next one, and at the end to "Add runtime". */
+async function runtimeKeyProblems(page: Page): Promise<Problem[]> {
+  const found: Problem[] = [];
+  const at = async (label: string) => {
+    await settle(page);
+    const name = await page.evaluate(() => {
+      const element = document.activeElement;
+      return (element instanceof HTMLInputElement || element instanceof HTMLButtonElement ? element.labels?.[0]?.textContent : undefined) ?? element?.textContent ?? "";
+    });
+    if (name.trim() !== label) found.push({ selector: `form.setting-form "${label}"`, detail: `keys: the focus is on "${name.trim()}"` });
+  };
+  /** Types into a text field, or opens a dropdown on the option that starts so and takes it; then goes on. */
+  const enter = async (label: string, text: string, dropdown = false) => {
+    await at(label);
+    await page.keyboard.type(text);
+    if (dropdown) await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+  };
+  await page.getByLabel("New runtime id").focus();
+  await enter("New runtime id", "n".repeat(32));
+  await enter("New runtime kind", "opencode", true);
+  await enter("New runtime command", `/${"c".repeat(199)}`);
+  await enter("New runtime provider", "openai", true);
+  await enter("New runtime model", "m".repeat(160));
+  await enter("New runtime key", "openai", true);
+  await at("Read the names again");
+  await page.keyboard.press("Tab");
+  await at("Add runtime");
+  return found;
+}
+
 /**
- * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, must not
- * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, "Check
- * again", each Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, for a local
+ * server and for OpenCode, must not scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit
+ * each control of the form, "Check again", each Remove and each link to what names a runtime. The form for OpenCode is
+ * filled in with the keys alone. With `shoot` a picture of that form and of the card of such a runtime goes to OUT_DIR,
+ * with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
-async function runtimeFormProblems(browser: Browser): Promise<string[]> {
+async function runtimeFormProblems(browser: Browser, shoot: boolean): Promise<string[]> {
   const lines: string[] = [];
-  for (const theme of THEMES) {
+  for (const [kind, fill, theme] of Object.entries(RUNTIME_FORMS).flatMap(([kind, fill]) => THEMES.map((theme) => [kind, fill, theme] as const))) {
     const problems = await readPage(browser, "/settings/safety", theme, 360, async (page) => {
-      await page.getByLabel("New runtime id").fill("n".repeat(32));
-      await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
-      await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
-      await page.getByLabel("New runtime model").fill("m".repeat(160));
-      await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+      const found: Array<[string, Problem[]]> = [["fill", await fill(page)]];
       await settle(page);
       await toEnd(page, 360);
-      const found: Array<[string, Problem[]]> = [
-        ["page-scroll", await page.evaluate(pageScroll)],
-        ["escapes", await page.evaluate(escapes)],
-      ];
+      found.push(["page-scroll", await page.evaluate(pageScroll)], ["escapes", await page.evaluate(escapes)]);
       for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-runtimes-head button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
       await page.evaluate(axeCore.source);
       found.push(["axe", await page.evaluate(axeCheck)]);
       // A form the page does not take as filled in would hide its command, the longest text here.
       if (await page.getByRole("button", { name: "Add runtime" }).isDisabled()) found.push(["form", [{ selector: "form.setting-form", detail: "is not ready to send" }]]);
+      if (shoot && kind === "opencode") {
+        const parts = { form: page.locator("form.setting-form"), card: page.locator('.setting-runtime[aria-labelledby="runtime-oc"]') };
+        for (const [part, target] of Object.entries(parts)) await target.screenshot({ path: join(OUT_DIR, `runtime-${part}-${theme}-360.png`), animations: "disabled", caret: "hide", scale: "css" });
+      }
       return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
     });
-    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${p.selector} ${p.detail}`);
-    console.log(`runtime-form /settings/safety ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${kind} ${p.selector} ${p.detail}`);
+    console.log(`runtime-form /settings/safety ${kind} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -2071,6 +2115,53 @@ async function sendDialogProblems(page: Page, width: number): Promise<Problem[]>
 }
 
 /**
+ * `section-edit`: the Inbox item about an edit of an approved section and the dialog of its "Settle", on a phone and at 1280px:
+ * the dialog stays inside the window, on a phone a thumb hits each control, and nothing is sent. With `shoot` a picture of
+ * each goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function sectionEditProblems(browser: Browser, shoot: boolean): Promise<string[]> {
+  const lines: string[] = [];
+  const view = `/inbox?id=${encodeURIComponent(SECTION_EDIT)}`;
+  for (const theme of THEMES) {
+    for (const width of [360, 1280]) {
+      const label = `${view} ${theme} ${width}`;
+      const { context, page, errors } = await open(browser, theme, width);
+      const picture = async (part: string) => {
+        if (shoot) await page.screenshot({ path: join(OUT_DIR, `section-edit-${part}-${theme}-${width}.png`), animations: "disabled", caret: "hide", scale: "css" });
+      };
+      try {
+        await context.route(`${ORIGIN}/**`, (route) => answer(route, "/inbox", label));
+        await page.goto(`${ORIGIN}${view}`, { waitUntil: "networkidle" });
+        const problems: Problem[] = [];
+        page.on("request", (request) => {
+          if (request.method() !== "GET") problems.push({ selector: "dialog", detail: `sent ${request.method()} ${new URL(request.url()).pathname}` });
+        });
+        const item = page.locator(".inbox-need");
+        try {
+          await item.waitFor({ timeout: STEP_MS });
+          await settle(page);
+          await picture("item");
+          await item.getByRole("button", { name: "Settle", exact: true }).click({ timeout: STEP_MS });
+          await page.locator("dialog[open]").waitFor({ timeout: STEP_MS });
+          await settle(page);
+          await picture("dialog");
+          problems.push(...(await page.evaluate(dialogProblems)));
+          if (width <= 720) problems.push(...(await lowControls(page, DIALOG_CONTROLS)));
+        } catch (error) {
+          problems.push({ selector: ".inbox-need", detail: `the item or its dialog did not open: ${(error as Error).message.split("\n")[0]}` });
+        }
+        problems.push(...errors.map((detail) => ({ selector: "page", detail })));
+        for (const p of problems) lines.push(`${label} section-edit ${p.selector} ${p.detail}`);
+        console.log(`section-edit ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  return lines;
+}
+
+/**
  * `action-dialog`: Send a message, opened from More of the open session, on a phone and at 1280px: the dialog stays inside the
  * window, does not scroll sideways, has its field focused, sends nothing, breaks no axe rule, and on a phone a thumb hits each
  * control. With `shoot` its picture goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
@@ -2692,7 +2783,7 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
-    for (const l of await runtimeFormProblems(browser)) {
+    for (const l of await runtimeFormProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }
@@ -2772,6 +2863,10 @@ async function main(): Promise<number> {
     }
 
     for (const l of await actionDialogProblems(browser, compared)) {
+      problems.push(l);
+      console.error(l);
+    }
+    for (const l of await sectionEditProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }

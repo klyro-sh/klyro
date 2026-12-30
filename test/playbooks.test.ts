@@ -3183,6 +3183,9 @@ describe("quality gate reviewer agents", () => {
       "withdraw it once the ticket is claimed",
       "compare the brief with the section as it is now",
       "tell the owner, with the file",
+      "When the detail names a decision (`approve-section-...`), Klyro asked the owner itself: post none, and withdraw your own about that ticket",
+      "Only when it says that Klyro asked nothing or could not ask, post a decision",
+      "The owner's own edit or signed approval",
     ]) expect(changed).toContain(rule);
     expect(worker).toContain("klyro check report --kind scenario");
   });
@@ -3246,6 +3249,11 @@ describe("quality gate reviewer agents", () => {
       ["what closes the issue", "Only the last one has `Closes <owner/repo#n>` in its body"],
       ["the comments again", "Read the comments again, with `--trusted`, right before that last one leaves draft, and before you close the issue"],
       ["a new cause", "A new cause comes first"],
+      ["both kinds of notice", "nobody works on it, or it names a new cause since you were last told"],
+      ["what a line about a new cause asks", "Read the issue again as in step 1, add the new cause to your list, and fix it in a pull request of its own"],
+      ["a pull request that is ready already", "has `Closes` for this issue and has left draft already, first take that line out of its body, and put it into the last pull request"],
+      ["a pull request of someone else", "Leave a pull request that the triage did not open as it is. Fix the new cause in one of your own, with its own `Closes`"],
+      ["an issue closed too early", "merged already and closed the issue, still fix the new cause"],
       ["a later green run", "A later green run does not settle a test that fails sometimes"],
       ["nothing left to fix", "say so with the evidence in a comment on the issue, and close it with `gh issue close`"],
       ["the owner's part", "post a decision whose `ticket` is the issue"],
@@ -3775,7 +3783,7 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(review).not.toContain("the manager settles it");
     const manager = await read("skills", "manager", "SKILL.md");
     const answeredRow = manager.split("\n").find((line) => line.startsWith("| `decision-answered` |")) ?? "";
-    for (const phrase of ["finding-", "Never post `@klyro-worker-bee accept`"]) expect(answeredRow, phrase).toContain(phrase);
+    for (const phrase of ["finding-", "Never post `@klyro-worker-bee accept`", "(id `approve-section-...`) is the runner's"]) expect(answeredRow, phrase).toContain(phrase);
     expect(answeredRow).not.toContain("For a held finding with no thread");
     const ready = section(worker, "## 7. Ready", "## Asking");
     for (const phrase of [

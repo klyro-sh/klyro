@@ -1191,27 +1191,40 @@ After it followed the triage's pull requests, and before it tells the triage of 
   Nothing is given while it is a sub-issue of a registered track that is open and not paused, an open pull request of the owner that is no draft closes it, an open decision names it in its `ticket`, or the session that got the last notice (by name and start) is there and not at rest.
   At rest means that for 60 minutes, counted from the notice at the earliest, its activity has been anything but `working`, `retrying` or an `idle` with background shells that still run; an activity that cannot be read counts from the notice.
   A pull request of another login never counts, since anyone can open one.
+- **A new cause.**
+  An issue that the session of its last notice or such a pull request has in hands is due once more when it names something it did not name at that notice: a test file, or a job that has no file under it.
+  One on an open track or in an open decision is not.
+  Its names are those of its own text and of the failure reports among its comments, by the check of `klyro ticket text --trusted` (see "Providers"); only a comment of the workflow's bot counts here, and one of the owner that quotes a report does not.
+  A new cause in a file that was named before, or in one that a report only counts (`and <n> more`), is not seen.
+  The comments are read only with `selfImprovement.fixes` at `prs`, for an issue that had a notice and that no open track or decision has, and right before a notice for an issue that nobody has.
 - **A read that fails.**
   When the list, the push right, an issue's parent or its pull requests cannot be read, nothing is given on that run, and the items and the record stay as they were.
+  When only the conversation of an issue cannot be read, that issue is not given for a new cause on that run, and a note says so; one that nobody has in hands is given all the same.
 - **The notice.**
-  Every other such issue is due, and one notice names all that are.
+  Every other such issue is due, and one notice names all that are, those with a new cause included.
   A triage session that is there gets one message, only into an empty input box; with none there the clerk starts one, unless `selfImprovement.enabled` is off or the stop rule paused the triage.
-  A comment on the issue sends and starts nothing.
-  The text is Klyro's own words with one line per issue: its ref and the number of the notice.
-  No title, text or comment crosses into it.
+  A comment on the issue sends or starts something only when it is a failure report of the workflow's bot that names a new cause.
+  The text is Klyro's own words with one line per issue: its ref, whether it names a cause it did not name before, and the number of the notice.
+  No title, text, comment or name of a test file or job crosses into it.
   The prompt of a session it starts holds the text about the quality gate too, while `selfImprovement.qualityGate` is off (see "What the triage is told").
   It points to the playbook's `main-failure.md`, which has the session read the issue (`klyro ticket text --trusted`) and the logs itself, as data, and never merge.
 - **The limits,** all constants.
-  One issue gets at most 3 notices, and at most 3 sessions start for failures in 24 hours over all issues, counted from `triage-runs.jsonl`; when that file cannot be read, none starts.
+  One issue gets at most 3 notices, for both reasons together, and at most 3 sessions start for failures in 24 hours over all issues, counted from `triage-runs.jsonl`; when that file cannot be read, none starts.
   A message to a session that is there does not count.
 - **The record.**
-  `main-failures.json` holds the count, the last notice and what stands since when, for open issues only.
-  The higher count is saved first; when that fails, nothing is sent or started.
-  When the notice does not go out, the count goes back and the next run tries again.
+  `main-failures.json` holds the count, the last notice, the names the issue had then and what stands since when, for open issues only.
+  The higher count and the names are saved first; when that fails, nothing is sent or started.
+  When the notice does not go out, both go back and the next run tries again.
+  When the names could not be read before a notice, the ones on the record stay, or none are noted, so that a cause is at worst told once more.
+  An entry of an older Klyro without names gets the ones there are, with no notice.
   A file that cannot be read or does not parse is left as it is, and nothing is given.
 - **The owner's item.**
   One per issue, under `main-failure:<ref>` in `escalated` of `clerk.json`, while the issue is due and one of these holds: it had its 3 notices; no triage session is there, and the last try to start one found the triage off or paused or met the limit of 3 starts; `selfImprovement.fixes` is `issues`, with which nothing is given; the record cannot be read or saved; or it has been due for 60 minutes.
   It goes when the issue is in hands, was given or is closed, and only on a run that read the issue.
+  An issue that is due only for a new cause gets an item in one case: its 3 notices are used up.
+  That item has the same key, the state `main-failure-cause` in place of `main-failure`, and says that the issue has a new cause and that the triage was told 3 times.
+  It stays as it is while the cause stands, and on a run that cannot read the conversation or the record.
+  It goes when the issue is closed, on an open track that is not paused or named by an open decision, when its reports name nothing new any more, and with `selfImprovement.fixes` at `issues`; when nobody has the issue in hands any more, the item above takes its place.
   It also goes once `selfImprovement.repo` names another repository and a run could list the issues there.
 
 **Waits no one works on.**
@@ -1808,22 +1821,35 @@ The thresholds are constants, with no setting:
 
 | Kind | Number | Raised at | Worse at each further |
 | --- | --- | --- | --- |
+| `approved-not-merged` | full hours since a clerk run first saw the ticket's open pull request approved, and not merging, without a break | 3 | 6 |
 | `conflicted-often` | different head commits of the ticket's open pull request that had a merge conflict | 3 | 2 |
 | `holds-up-many` | open tickets that wait on an open ticket, directly or through a chain, over all tracks; tickets on a paused, closed or unregistered track do not count as waiting | 3, once it has been 3 or more for 24 hours | 3 |
 | `many-review-rounds` | different reviews that asked for changes on the ticket's open pull request; a review that still stands after a push counts once, and one the clerk does not know does not count | 5 | 3 |
 
 - **What it counts.**
-  The two kinds about a pull request count the keys of the events the clerk sent (`conflicts` and `changes-requested`), which it forgets after 30 days.
+  `conflicted-often` and `many-review-rounds` count the keys of the events the clerk sent (`conflicts` and `changes-requested`), which it forgets after 30 days.
+  `approved-not-merged` counts time, also time in which the clerk did not run.
+  The approval can be older than the first run that saw it, so its sentence says "at least" that many hours.
+- **When `approved-not-merged` counts a pull request.**
+  It is the open pull request the clerk follows for the ticket, its reviews let it merge, and the run ended without merging it.
+  Its checks are green, or it is no draft and either no check ever reported, or its checks are pending while GitHub's merge state is `blocked`, as with a required check that never reports.
+  It does not wait for the owner: a ticket the clerk holds for a merge answer does not count, whatever else is wrong with its pull request, and neither does one whose merge question is open, answered with a hold or without the signature it needs, or could not be posted.
+  A held ticket's pull request counts only when the owner's go-ahead was there and the merge did not go through.
+- **Why it did not merge.**
+  `why` is one code of a fixed list, set by the clerk where it stopped, from what the run had read by then; nothing is read to find a better one, and nothing merges, waits or asks differently because of it.
+  The first that applies is taken: `draft` (it is a draft), `closes-several` (it does not close exactly one ticket), `other-base` (it does not go into the default branch), `conflicts`, `quality-gate` (it has not passed), `scenario` (it has not passed), `checks` (a check it needs has not reported), `merge-state` (GitHub has not said whether it can merge), `blocked` (GitHub's merge state does not allow the merge), `settling` (its settle time is not over), `ships-none` (its brief says that it ships nothing), `unread` (the scenario, the brief, the file list or the pull request's text could not be read) and `refused` (the merge failed, or its gate record could not be saved).
+  Each run writes the present code; a new code alone neither starts the time over nor makes the signal worse.
 - **Identity.**
   A signal is one per kind and ticket, and per pull request for the kinds about one, compared without case.
 - **Start.**
-  `since` is the first run that saw the number at its threshold, and `raisedAt` the run that raised the signal: the same run, except for `holds-up-many`, which waits its 24 hours on record and does not show until then.
+  `since` is the first run that saw the number at its threshold, and `raisedAt` the run that raised the signal: the same run, except for the two kinds that wait on record and do not show until then: `holds-up-many`, for its 24 hours, and `approved-not-merged`, whose `since` is the first run that saw the cause, at 0 hours.
 - **Worse.**
   `level` is the number that raised it.
   Once the number reaches `level` plus the step, `level` becomes that number and `worseAt` that run's time.
   Any other change of the number changes only `count`.
+  When the computer's clock went back, the hours of `approved-not-merged` are never below 0, nor below `level` once it is raised.
 - **End.**
-  A signal about a pull request is removed when its number is below the threshold, its ticket closed, the ticket has another open pull request or none, or its track is paused, closed or no longer registered.
+  A signal about a pull request is removed when its number is below the threshold (for `approved-not-merged`, when a run read the ticket and does not count its pull request), its ticket closed, the ticket has another open pull request or none, or its track is paused, closed or no longer registered.
   A `holds-up-many` signal is removed only when its number is below 3 or its ticket closed, so it also stands for a ticket on a paused track or on no track.
   A cause that comes back is a new signal.
 - **What a run did not read changes nothing.**
@@ -1959,6 +1985,22 @@ The clerk does nothing with the two results yet.
     When the store cannot be opened, no SBOM is made.
     User name and password are taken out of every address, percent-encoded ones included.
     Everything else is kept as the tool wrote it, so whatever shows it escapes and cuts it.
+  - *The list in the pull request.*
+    `klyro check report --kind security` compares the two SBOMs of the scan and writes what differs into its block of the PR body, after the open problems and before the findings: per changed lockfile the packages added, removed and changed, with their versions and, where known, licences (`src/quality/sbom-changes.ts`).
+    Plain code does it, and no model runs.
+    A package is known by the type of its purl and its name, and its versions on each side are a set, so an upgrade and a downgrade both count as changed.
+    A changed package shows both licences when they differ; a licence that changes while the versions stay the same is not listed.
+    Only lockfiles that differ between the two commits are compared, since the two records can come from different versions of the tool.
+    The list names each changed lockfile that was not compared, with its problem, each changed one that the tool does not read, and each that it read only in part, and says when a path is withheld.
+    It says `no package changes` only when nothing of this applies.
+    It shows at most 30 packages per line, 10 lockfiles and 8,000 characters, and says how many more there are or that it is cut.
+    A pull request that changes no lockfile the tool reads, a head without a scan and a withheld report get no list and no line about one.
+    When an SBOM is missing or does not parse, or the list cannot be made, one fixed line says so.
+    The command prints why it could not be made, did not pass the check for stored secrets or had no room in the body, without a text of a record.
+    The list never changes the result of the gate: no failure in making it stops the report, sets another state or adds an open problem.
+    Every text of a record stands in a code span, cut, without backticks, comment marks and hidden characters, and an @name in it notifies nobody.
+    Before the list goes in, everything that differs, what the limits cut included, is checked for stored secrets by itself; when that check refuses, a fixed line stands in place of the whole list.
+    A body that would be over 65,000 characters with the list gets a fixed line instead, and not even that where GitHub would refuse the body for it.
   - *The default branch.*
     The last step of the hourly `klyro daily`, `daily/sbom` (`src/quality/sbom-default.ts`), keeps an SBOM of the current code of each repo's default branch, for every repo with a folder below `sboms/`, so once a scan made one for it.
     No merge waits for it, and no model runs.
@@ -2033,6 +2075,7 @@ The clerk does nothing with the two results yet.
   `klyro check report --kind security|review --file <findings.json>` validates the file: every finding has a disposition, `fixed` (with a commit in the head), `declined` (with a reason), `deferred` (with a reason and a follow-up `issue`: a GitHub issue's number or, for a ticket on Linear, the id of another issue of the ticket's own team, such as `ABC-12`; the report refuses an id that does not fit the ticket, and a title or reason that would close that issue when the PR merges or link the PR to it, before it reads or writes anything on the code host; with `--change` only the number of a GitHub issue fits, not the pull request's own, and a finding whose title or reason would close an issue when the pull request merges is refused) or, only and always for a gitleaks finding, `rotated` (with where the secret was revoked).
   It writes the findings into the PR body's `## Security and review` section, between Klyro's markers (text in a block that would open or close an HTML comment is taken out, so no finding, path or scanner output can forge a marker), and sets the `klyro/security` or `klyro/review` commit status on the head: success only when all is settled and, for security, the head was scanned from the PR's merge-base with its base branch (or earlier) on a clean worktree, no high or critical scanner finding is unrecorded, no scanner in `qualityGate.requiredScanners` (default `gitleaks`) is missing, and the `secret-store` result has no finding and is no error, whatever that setting says.
   While it has or is one, the status, the block in the body and the check run hold one fixed text and nothing else of the report (no finding, name, path or commit, and no annotation), since the pull request can be public and the secret still works; `klyro check scan` shows the rest.
+  The security block also lists the packages the pull request adds, removes and changes (see **SBOM** above).
   A findings file with an entry of the tool `secret-store` or the file `(file name)` is refused.
   An optional scanner that is missing is written in the status and the body as a gap.
   A diff that changes a scanner's config or ignore file, or adds a `gitleaks:allow` or `nosemgrep` suppression, is itself a high finding that needs a disposition.
@@ -2439,8 +2482,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1014 | The texts of the issues, in [Publishing a draft](#publishing-a-draft), finding and hashing the approved section, in [After publishing](#after-publishing), and the lengths in [Tracker limits](#tracker-limits). Built |
 | klyro-sh/klyro#1193 | Who changed an approved section, the tickets Klyro published and the hashes approved after publishing, in [After publishing](#after-publishing), as a library. Built |
 | klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and the manager's event, in [After publishing](#after-publishing). Built |
-| klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing) |
-| klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing). Built |
+| klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#706 | The approved plan for the reviewers and the manager's playbook, with `klyro brief show --plan`, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1213 | Built: the mark on a follow-up ticket, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
@@ -2779,8 +2822,8 @@ A part with nothing in it, and an empty field, says "None".
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
 Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
-Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so are the approved plan for the reviewers (`src/drafts/plan.ts`) and the mark on a ticket added later (`src/drafts/added-ticket.ts`).
-Not built yet: klyro-sh/klyro#1212 shows the owner's edits in the Inbox, and klyro-sh/klyro#1195 adds the signed approval of a changed section.
+Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so are the signed approval of a changed section (`src/pipeline/section-question.ts`), the approved plan for the reviewers (`src/drafts/plan.ts`) and the mark on a ticket added later (`src/drafts/added-ticket.ts`).
+Built too is the Inbox item for each edit with the owner's login (`src/drafts/section-edits.ts`, klyro-sh/klyro#1212), described below.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2810,13 +2853,13 @@ What follows depends on who changed the section:
 - **The owner's login:** the change counts as approved.
   The runner writes the event `section-changed` for the manager, records the hash with the time of the edit, and goes on with the ticket.
   When either cannot be written, the ticket is not claimed, and the next run tries again.
-  klyro-sh/klyro#1212 will also show the change once in the Inbox.
+  The Inbox shows the change too, until the owner settles it (see "The notice of an edit" below).
   When the section is missing or unreadable after the owner's edit, there is no text to approve: the ticket is held as below.
 - **Anyone else, or an editor Klyro cannot tell:** the runner does not claim the ticket until the owner approves the section again.
   The owner does so with a passkey-signed decision over the ticket and the hash of the section as it is now, or by editing the section themselves.
-  The signed decision is klyro-sh/klyro#1195 and not built yet; until then the owner edits the section, or the approved text is put back.
+  Klyro asks for that decision itself, as "The question about a changed section" below says; the approved text put back releases the ticket too.
   When the section is missing or unreadable, the approved text put back between its markers releases the ticket; for another text the owner first makes the section readable, and then edits its text in a second edit.
-  On Linear, where every editor is unknown, only the approved text put back releases it until klyro-sh/klyro#1195.
+  On Linear, where every editor is unknown, only the signed decision or the approved text put back releases it.
   An owner's edit whose time the tracker does not give counts as one by an unknown editor.
 - **Klyro's own writes** to the issue never approve a change that was already there.
   `klyro brief write` refuses a write that would change the section, with nothing written.
@@ -2824,9 +2867,11 @@ What follows depends on who changed the section:
 **The runner's check** comes before the brief is read, in every run and in `klyro runner --ticket` (the page's Start worker on a ready ticket), and no switch turns it off.
 
 - It costs one request for each published ticket it looks at, and none for another.
+  A question it has to post costs one more, once per change.
   `klyro runner --peek` checks the same and writes nothing.
 - A held ticket stays `klyro:ready`, holds no other ticket, and gets no `brief-not-reviewed` event.
   The manager hears with `section-changed` once per ticket and change: who changed the section and when, whether it is missing or unreadable, and what releases the ticket, never a text of the ticket.
+  The event also names the decision the owner was asked with, or says why none was asked, and a second question about the same change is told too.
 - When the history of the body cannot be read, the ticket is not claimed in that run, with a note and no event.
 - **A draft that cannot be read** may have published a ticket that Klyro then does not know.
   So a ticket on no record is held while its track's log has a `track-published` event that names such a draft, and the manager hears once which file it is.
@@ -2834,12 +2879,53 @@ What follows depends on who changed the section:
   Tickets of other tracks go on.
 - A worker started by hand (`klyro session start worker`) is not checked, and neither is an edit made after the claim.
 
+**The question about a changed section.**
+When a ready ticket's section can be read, is not the approved text, and was changed by somebody else or an unknown editor, the runner asks the owner in the decision inbox (`src/pipeline/section-question.ts`).
+
+- **It asks once per ticket and text.**
+  The id is `approve-section-<t>-<s>`: the first 10 hex characters of the sha256 of the ticket's identity, and the whole hash of the section.
+  The options are `approve` and `keep`, and `keep` is recommended, since Klyro cannot judge the change.
+- **It shows every changed line, or is not asked.**
+  The lines from the first that differs to the last stand in the evidence, the old ones behind `Removed: ` and then the new ones behind `Added: `.
+  Hidden characters, backticks, backslashes, spaces at a line's ends and each space after another are escapes such as `\u0020`, so that two different lines never show as the same text.
+  When the lines do not fit the limits of a decision, Klyro asks nothing, and the ticket is held.
+  The approved text comes from the published revision, else from an edit in the body's history; when neither has it, every line shows as added and the question says so.
+- **Only a signed `approve` counts**, whatever `require_signature` and the gates say.
+  On its next run the runner checks the answer and its signature again, writes `section-changed`, records the hash with the decision's id in `sections.json`, marks the decision acted on, and goes on with the ticket's other checks.
+  When the event or the record cannot be written, the ticket is not claimed and the next run tries again; a mark that fails is made up for later.
+  An answer counts once: when its text comes back after another was approved, the owner is asked again.
+- **`keep`, or a question the owner withdrew**, holds the ticket, and Klyro does not ask again about that text.
+  The owner can still change `keep` to `approve`.
+- **Klyro takes it back** when the section is another by then, and when the ticket is closed, `working`, `review` or `done`, or left its track; the same change later is asked about again.
+  An answer of `keep` stays.
+- **A missing or unreadable section** is not asked about: there is no text to sign.
+
+`test/runner-sections.test.ts` proves these, and `web/src/views/inbox/SectionQuestion.test.tsx` what the page shows of a changed line.
+
+**The notice of an edit** (`test/section-edits.test.ts`).
+Each `owner-edit` entry of a draft's `sections.json` that is not settled gives one item in the Inbox, named by the draft and the entry's place in that file, counted from 1.
+
+- An entry of the kind `signed-decision` gives none: the owner answered that question already.
+- It asks whether the owner made the changes.
+  One entry can cover several edits, all since the text approved before, so it asks about every edit up to the time of the newest.
+- It names the ticket by its ref alone and holds no text of the ticket, its title included.
+  It links to the issue on GitHub, which shows each edit.
+- When an edit was not the owner's, or GitHub no longer has its text, the owner stops the ticket's worker if one runs, puts the approved text back, and settles the item then.
+- It shows whatever became of the ticket or its track, and only once the runner recorded the edit.
+- **Settling** is the item's one button (`settle-section-edit`), `POST /drafts/{id}/changes/settle` and `klyro draft settle <draft> <number>`; `klyro draft changes` lists the edits not settled.
+  It approves nothing and gives no access, so it needs no passkey.
+  It is for the owner alone: the guard and both commands refuse in every session, and the activity log keeps each settling.
+- What was settled stands in `section-notices.json`, with the number, the hash and the time of the entry.
+  All three must match, so a `sections.json` put back from an older copy hides no later edit.
+  A file that is missing or cannot be read settles nothing.
+- A draft whose `draft.json` or `sections.json` cannot be read gives one item that names the draft, and so does the folder of the drafts when it cannot be read; the other items stay.
+
 **The approved plan.**
 `klyro brief show <ticket> --plan` prints, in place of the brief, what the owner approved (`src/drafts/plan.ts`): the draft, the number and hash of the published revision, the parent issue and the ticket's id in the draft; the objective and what is out of scope for the whole track, from the published revision; and the ticket's approved section.
 
 - **Only a published draft has a plan**, and which draft that is comes from Klyro's own record, never from a marker in an issue.
   A ticket names no draft to the command, and it gives nothing of one that is not published.
-- **The section** is printed when it is unchanged, or when the owner changed it, and then a line says when.
+- **The section** is printed when it is unchanged, or when the owner changed it or approved a change with a signed decision, and then a line says which and when.
   The body is judged and printed from one read of its history.
   When somebody else or an unknown editor changed it, or it is missing, the command says so.
 - **Every text of the draft or the issue** stands behind the mark `| `, with control and invisible characters escaped; a line without the mark is Klyro's own.
@@ -2881,7 +2967,7 @@ Any other change of scope is a decision for the owner, and a published draft tak
 **Known limit.**
 A manager writes to the tracker with the owner's login, so Klyro cannot tell a manager's edit of an approved section from the owner's, and counts it as approved.
 The Inbox notice makes such an edit visible; it does not stop it.
-That notice is klyro-sh/klyro#1212 and not built yet; until then only the manager hears of such an edit.
+That notice is "The notice of an edit" above (klyro-sh/klyro#1212); the ticket's worker may start before the owner sees it.
 The owner accepted this on 24 December 2026.
 
 ### Tracker limits
@@ -2906,14 +2992,14 @@ A draft over a limit is refused before its review, and each run that calls the t
 
 `klyro author` is the conversation and `klyro draft` is the artifact.
 Flags, output and the names of the session's own subcommands are left to the ticket that builds each.
-Built so far: `klyro draft publish <draft>` (klyro-sh/klyro#704), described in [Publishing a draft](#publishing-a-draft); `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842); and `klyro draft approve <draft>` (klyro-sh/klyro#1012), described under the table.
+Built so far: `klyro draft publish <draft>` (klyro-sh/klyro#704), described in [Publishing a draft](#publishing-a-draft); `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842); `klyro draft approve <draft>` (klyro-sh/klyro#1012), described under the table; and `klyro draft changes` and `klyro draft settle <draft> <number>` (klyro-sh/klyro#1212), described in [After publishing](#after-publishing).
 
 | Command | Who runs it |
 | --- | --- |
 | `klyro author start`, `continue` | Only the owner |
 | `klyro author`, the session's own subcommands: tell or ask the owner, wait for an answer, propose a change | The author, on its own draft only |
 | `klyro draft list`, `show`, `diff`, `check` | The owner, and the author on its own draft only |
-| `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon` | Only the owner |
+| `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon`, `changes` (the edits of approved sections not settled), `settle` | Only the owner |
 
 The commands that are only the owner's are refused in every Klyro session, whatever its role.
 
@@ -3070,6 +3156,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
 | klyro-sh/klyro#334 | The `environments` check of `klyro doctor`, built: the tracks and repos whose workers get no secrets, and why, and what is wrong with a bound environment |
+| klyro-sh/klyro#1200 | The `secret store` and `egress proxy` checks of `klyro doctor`, built: whether [the secret store](#the-secret-store) opens, and whether [the egress proxy](#the-egress-proxy) answers for its sessions, with a certificate limited to their hosts |
 | klyro-sh/klyro#335 | [The secret store](#the-secret-store): the contract test suite that every store passes (`test/secret-store-contract.ts`), and an in-memory store for other tests (`test/fake-secret-store.ts`) |
 | klyro-sh/klyro#336 | Tests with a hostile worker against every heading, from [The secret store](#the-secret-store) to [Audit](#audit), and what they add to [Known limits](#known-limits) |
 | klyro-sh/klyro#337 | The owner's documentation of the whole section, from [The secret store](#the-secret-store) to [Known limits](#known-limits), once the feature ships |
@@ -3084,6 +3171,7 @@ The quality gate's scan, `klyro secret search`, the check of what Klyro sends to
 `klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment.
 `klyro worker run` reads them for each run of a [broker command](#broker-commands): the command's own go into the program's environment, and all of them are looked for in what it prints.
 A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
+`klyro doctor` and System > Health read it once per run to see that it opens, keep only the number of values, and drop the values.
 A blind pick on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
 Klyro itself keeps values there as well: the owner's Apple and Google push keys, under the three names that start with `klyro-push-`, which `klyro push` writes, reads and removes ("[Push notifications](#push-notifications)").
 
@@ -3150,6 +3238,13 @@ Klyro itself keeps values there as well: the owner's Apple and Google push keys,
   No key file exists.
 - **Other stores,** such as OpenBao or Infisical, are named here only as examples of what the interface makes possible.
   `test/secret-store-contract.ts` is what every store passes, the rotation of its key included.
+- **The check.**
+  `klyro doctor` and System > Health show a `secret store` check (`src/doctor-store.ts`).
+  Without a stored name it is `ok` and decrypts nothing.
+  Else it reads every value once, which proves that `sops` is fit, that the key is in the keychain and that it opens the file, and says how many there are.
+  It fails, which reaches the Inbox, with the store's own words when the store refuses, with fixed words at any other error, and after 30 seconds without an answer.
+  At most one such read runs at a time in a process for one config folder: a run that finds one waits for that one, within its own 30 seconds, so an open Health page never queues reads behind a locked keychain.
+  In a Klyro session it checks nothing.
 
 ### Environments
 
@@ -3400,6 +3495,16 @@ Which sessions use it, and when (`src/sessions/service.ts`):
   With it off, the job stays, or comes back, while a session's file is left, and `klyro install` says so; once none is, `klyro install` removes the job.
   With a config that cannot be read, `klyro install` leaves this job as it is and says so.
 - **While the proxy is down,** or restarts in an update, the workers that use it have no network, and their open connections end.
+- **The check.**
+  `klyro doctor` and System > Health show an `egress proxy` check (`src/doctor-store.ts`).
+  It looks at every session with an egress file, whatever the setting says, and sends no token.
+  It fails for a session whose port does not answer in the wait below, and when the sessions cannot be listed.
+  It warns for a bad file, for files the machine could not read, and for the certificate of a session with secrets that is `missing`, `not readable`, `expired` (also with less than a day left, or not valid yet) or `not limited to its hosts`: exactly the hosts of the file's part `secrets`, and no address.
+  It reads the certificate without following a link.
+  When one is not right it looks again after 3 seconds, since the proxy makes a new one after a restore changed the hosts.
+  A session with a finding whose egress file is then gone, or names another port or environment, was stopped or started meanwhile and is no finding.
+  It names at most 5 findings, those that fail first, and no host, port, token or name of a secret.
+  In a Klyro session it checks nothing.
 
 How a session's commands get to it:
 
@@ -4032,6 +4137,9 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 - A `finding-` decision asks the owner whether to accept a held AI review finding (see "Held review findings").
   Only Klyro's clerk posts and acts on one (`Inbox.post` refuses the prefix from anyone else); `klyro decision ask-again` posts the clerk's own question once more after a signed "fix", `klyro decision ask-finding` posts it for the track's manager, and neither does anything else.
   Its answer always needs a passkey signature, whatever `require_signature` says.
+- An `approve-section-` decision asks the owner whether a published ticket may be claimed with its changed section (see "[After publishing](#after-publishing)").
+  Klyro's runner posts it under the session name `clerk`, acts on it and takes it back; `Inbox.post` refuses the prefix from a session, in any letter case, and `klyro decision acted` and `klyro decision withdraw` refuse such a decision.
+  Its answer always needs a passkey signature, whatever `require_signature` says, and its `decision-answered` event tells the manager to do nothing.
 - A `merge-triage-` decision is the clerk's merge question for a pull request of the triage, which belongs to no track and no ticket; "Triage pull requests" says when the clerk asks, withdraws and acts on it.
   It carries `triage: true`, which is allowed only with `session: "clerk"`, `kind: "approval"`, `askFirst: "merge"`, a `pr`, a `track` that is that pull request's own ref, and no `ticket`; an id with the prefix needs the mark, and the mark needs the prefix.
   `Inbox.post` refuses both from a session, the prefix in any letter case.
@@ -4139,7 +4247,7 @@ While sign-in is off it says so and asks for no request, and while `GET /identit
 The owner never needs a terminal for what the page can do.
 Every action runs through the same service or function as its `klyro` command, and the page shows that command before it runs (in a dialog with Run and Cancel) and after (`Ran: …`, with what it printed).
 Two actions have no command, so their dialogs show none: confirming a new device or client (`settle-notice`, see "Identity") and putting off the reminder that a release is due (`release-not-now`, see "The release reminder").
-Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, or the commit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
+Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `settle-section-edit`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, the commit, or the draft and the number of the edit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
 Text that is also printed in a terminal, such as the clerk's events for the managers and its log, keeps its commands.
 Only what needs the operating system or another tool (installing a scanner, `loginctl enable-linger`, signing and pushing a release's tag) is shown as a command to copy, with why the page cannot run it.
 
@@ -4493,9 +4601,12 @@ Only what needs the operating system or another tool (installing a scanner, `log
     On the Tailscale page a prompt addition is signed with the device's passkey once the Mac has one, a role's model and effort change as every other settings change there, and the runtime rows (`defaultRuntime`, `sessions.manager.runtime`, `sessions.worker.runtime` and the switch `sessions.worker.allowPreviewRuntime` below it, `sessions.triage.runtime`, `sessions.track-author.runtime`, `inbox.blindPickRuntime` and each read-only helper's `sessions.agentRuntimes.<name>`) stay on the Mac.
   - **Safety:** each change asks the catalogue's question first, turning the sandbox or the guard on excepted, and is signed with the passkey; the row shows the new value only once the server has accepted it, and says on the row what came of it.
     The page checks what is typed, and the server's own checks decide.
-    Its Runtimes group lists every configured runtime under its id with its kind, `claude-code` first and the others in the config's order, each with a row per setting its kind has: the guard, the permission mode and the command for `claude-code`, the command for `codex`, the server and model for `local-pi`, the command and, as text, the provider for `opencode`.
+    Its Runtimes group lists every configured runtime under its id with its kind, `claude-code` first and the others in the config's order, each with a row per setting its kind has: the guard, the permission mode and the command for `claude-code`, the command for `codex`, the server and model for `local-pi`, the command and the provider, model and key's name for `opencode`.
+    A `codex` runtime's `localModel` is shown as text, with the command that changes it.
+    The key's name is picked from the names of the stored secrets, without those that start with `klyro-`, which `GET /environments` gives the localhost page: read when Safety comes to show and something there needs them, and on a press, never on a timer; when they cannot be read, the owner types the name.
+    No page asks for a key, shows one or sends one: `klyro secret set` in a terminal stores it, and the page refuses a model or a name that starts with `sk-`, which looks like a key.
     The rows of the runtime `claude-code` show the value in use, an old key's included.
-    Below them a form adds a runtime of any kind but `opencode`, which is added in a terminal, from an id, a kind and what that kind needs, after one question that names the program Klyro may then run and says that Klyro runs it at once to check it.
+    Below them a form adds a runtime of any kind from an id, a kind and what that kind needs, after one question that names the program Klyro may then run and says that Klyro runs it at once to check it, and for `opencode` also names the provider, the model and the secret.
     Under its heading each runtime shows its row of `klyro runtime list`, from `GET /admin/runtimes`: a badge ("Ready", "Not found", "Signed out", "Too old", "Not ready", "Cannot be used" or "Cannot tell", without a warning colour for a runtime nothing uses), the sentence, where to get a missing program, the version, its sign-in, and its sessions' where they have one of their own.
     A sign-in that is missing has a Sign in link to the page `/runtime-sign-in?runtime=<id>`, with `&sessions=1` for the sessions' own, and its `klyro runtime sign-in` command beside it; on the Tailscale page "Change this on Klyro's Mac." stands there instead.
     That page is in no navigation, and marks Settings while it is open.
@@ -4879,6 +4990,7 @@ Every one has the remote rule `local-only`, and none has an `appScope`, so the m
 | `POST /drafts/{id}/messages` | Send a message as the owner; a stopped author is resumed in the same call, and when it cannot start, nothing is stored | klyro-sh/klyro#710 |
 | `POST /drafts/{id}/continue` | Resume a stopped author without a message (`klyro author continue`) | klyro-sh/klyro#710 |
 | `POST /drafts/{id}/abandon` | Abandon the draft (`klyro draft abandon`) | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/changes/settle` | Settle a recorded edit of an approved section (`klyro draft settle`). Built, for the localhost page only | klyro-sh/klyro#1212 |
 | `GET /drafts/{id}/revisions` | The revisions, without their content | klyro-sh/klyro#710 |
 | `GET /drafts/{id}/revisions/{n}` | One revision | klyro-sh/klyro#710 |
 | `POST /drafts/{id}/revisions` | Save a change made on a named revision (`klyro draft edit`); 409 with the newest revision's number when that is not the newest, which the page then reads with `GET /drafts/{id}/revisions/{n}` | klyro-sh/klyro#710 |
@@ -4900,7 +5012,7 @@ Every one has the remote rule `local-only`, and none has an `appScope`, so the m
   klyro-sh/klyro#712 alone builds the list of drafts, New track and the Studio's links in the navigation and More.
   Every other `/studio` address opens the Inbox until klyro-sh/klyro#712 merges.
 - **Live updates.**
-  Built: a new revision and a change of a draft's state send a `changed` event with `what: "drafts"` (see [API](#api), Live updates).
+  Built: a new revision, a change of a draft's state, and a recorded or settled edit of an approved section send a `changed` event with `what: "drafts"` (see [API](#api), Live updates).
   klyro-sh/klyro#710 sends the same one for a new message, and for a change of what the author does or of a publishing step.
   It carries no text of a draft.
   The page reads the draft again on each, its cost included, so nothing polls.
@@ -5236,7 +5348,7 @@ One route table lists every route with its method, path, zod body and answer sch
   They are untrusted.
   A client that formats them, such as the mobile app, keeps the rules of "The formatting of a decision's text" (see [Web UI](#web-ui)): what is formatted, where a link may lead, when there is no Copy, and that all else is plain text with its control and invisible characters shown.
   The digest a client sends with an answer, and what the owner signs, are over the text as it was posted.
-- **Drafts** (see [Approving a draft](#approving-a-draft)): five routes over `src/drafts/service.ts`, all with the remote rule `local-only` and none with an `appScope`.
+- **Drafts** (see [Approving a draft](#approving-a-draft)): six routes over `src/drafts/service.ts`, all with the remote rule `local-only` and none with an `appScope`.
   The page that approves a draft uses them (see [Web UI](#web-ui), Studio).
   - `GET /drafts/{id}` answers the state and since when, the newest revision with its whole content, and the last approval, if there is one: its revision, hash and time, whether it counts, why not, and the lines that changed since.
     Without those lines Klyro could not compute them; an empty list means that nothing changed.
@@ -5249,6 +5361,8 @@ One route table lists every route with its method, path, zod body and answer sch
     On the localhost page a missing or unreadable passkey is 409, and a missing, wrong or used signature 403.
   - `POST /drafts/{id}/return` takes the newest revision's number and hash and a reason, and sends the draft back.
     It and `approve` answer as `GET /drafts/{id}` does.
+  - `POST /drafts/{id}/changes/settle` takes the number of a recorded edit of an approved section and settles it (see [After publishing](#after-publishing)).
+    It answers as the owner's other actions do, with the command and what it did; a number without such an edit is 409, and one settled before is a success that writes nothing.
   - An unknown draft, and an id that is none, is 404; any other refusal of a draft is 409.
     A status below 500 means that nothing was written.
   - The draft's texts are answered exactly as stored and are untrusted: whoever shows them makes control and invisible characters visible.
@@ -5782,7 +5896,8 @@ A window may cross midnight.
 - The triage is a model step on a schedule, so it follows `AGENTS.md`'s "Token cost":
   - **Threshold:** it starts only when friction entries wait, at most once a day.
     An owner-reported entry newer than the last start can force another one the same day, at most 3 times a day.
-    Apart from that, the clerk starts one for a pull request of the triage only when a cause stands that was not told yet and no triage session is there (see "Triage pull requests"), or for a failure on `main` that nobody has in hands (see "A failure on `main`"): a new failure, never a clock, and a later comment on the same issue starts nothing.
+    Apart from that, the clerk starts one for a pull request of the triage only when a cause stands that was not told yet and no triage session is there (see "Triage pull requests"), or for a failure on `main` that nobody has in hands (see "A failure on `main`"): a new failure, never a clock.
+    A later comment on the same issue starts one only when it is a failure report of CI that names a test file or job the issue did not name at its last notice, no triage session is there, and the issue had fewer than 3 notices.
     Such a run does not count as the day's, so the daily one still comes.
   - **Pull requests in the daily prompt:** the daily step's prompt also names each pull request on which a cause stands and which was told fewer than 5 times, since the step may have ended the session that was told.
     It reads them from the record and changes nothing there.
@@ -6916,12 +7031,13 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   A step that opens an issue also has the sha256 of the body sent, when Klyro learned that an attempt may or may not have opened it, and the issue with its link; a ticket's step has the hash of its approved section too.
   It holds no text of the draft but ids and repository names.
   While a run publishes, `drafts/<id>/publish.lock` holds its process id.
-  `drafts/<id>/sections.json` holds the sections the owner approved after publishing (see [After publishing](#after-publishing)), in a list that only grows: the ticket's id in the draft, the sha256 of its section, the time, and how it was approved, today only `owner-edit` with the time of that edit.
+  `drafts/<id>/sections.json` holds the sections the owner approved after publishing (see [After publishing](#after-publishing)), in a list that only grows: the ticket's id in the draft, the sha256 of its section, the time, and how it was approved, `owner-edit` with the time of that edit, or `signed-decision` with the decision's id and the time of its answer.
+  `drafts/<id>/section-notices.json` holds which of those entries the owner settled, each with its number, hash and time.
   Beside it stands `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it.
   An id is `dr-` and 8 hex characters.
   Folders are 0700 and files 0600, written atomically, the revision before `draft.json`, under one lock for all drafts, `drafts/.lock`.
   At most 1,000 revisions per draft and 1 MiB of content per revision; nothing is pruned, and abandoned drafts stay.
-  A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over.
+  A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over, except `section-notices.json`: it then settles nothing, and the next settling writes it new.
   No command makes a draft yet.
 - The check of the hooks of a worker on Codex: `sessions/<session>/canary.json`, with the held prompt and how the check stands ("Codex CLI").
   A start that needs no check removes it.
@@ -6953,7 +7069,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
 - `chat-questions.jsonl`: when a manager's turn was sent back for a question in chat, and its session (see "Managers ask in the inbox").
   About 100 bytes a turn, never pruned yet; the scorecard reads its last 1 MiB.
 - Away mode: `away` (the owner's flag), `last-owner-prompt`, and `sent/` (digests of the messages Klyro typed into each session that the prompt hook has not seen yet, the last 32 at most).
-  The friction log is `friction.log`, the findings are in `findings.json` (owner-only, changed under `findings.lock` and written atomically; a file that does not parse is never overwritten), the pairs of tickets accepted to run together despite sharing files are in `overlaps.json` (`{ "version": 1, "accepted": [{ "pair", "at", "reason" }] }`, refs lowercased and sorted; owner-only, changed under `overlaps.lock` and written atomically; a file that does not parse counts as no pair accepted, with a note, and is never overwritten), what managers said of their holds is in `holds.json` (`{ "version": 1, "holds": [{ "ticket", "at", "reason"?, "until"? }] }`, one entry per ticket with its ref in lower case, `until` in UTC, and at least one of the two; for the Board alone; owner-only, changed under `holds.lock` by `klyro ticket status`, the page's status change and the clerk's run, which removes the entry of a ticket that is closed or no longer on hold and, when it read every registered track fresh and none has more sub-issues than Klyro reads, of a ticket on none of them, and written atomically; a file that does not parse is never overwritten, and gets an Inbox item), the pull requests recorded as the triage's are in `triage-changes.json` (`{ "version": 1, "changes": [{ "change", "at", "by" }] }`, `change` as `owner/repo#n` with the repo's name as the config writes it, `by` `triage` or `owner`, and no text from GitHub; owner-only, changed under `triage-changes.lock` and written atomically; a file that does not parse is refused and never overwritten), what stands against each of those is in `triage-trouble.json` (`{ "version": 1, "changes": [{ "change", "head", "causes": { "checks"?, "changes"?, "conflict"? }, "raisedAt"?, "untold"?, "noStart"?, "notices"?, "toldOn"?, "toldReview"?, "changedAt"? }] }`: when the clerk first saw each standing cause on that head, when it raised the item, the standing causes the triage was not told of and why no session could start for them (`off` or `paused`), then how many notices the triage got, the head each cause was last told on, the id of the last request for changes told, and when such an entry last changed; an unknown field of an entry is kept; owner-only, changed only by the clerk under `triage-trouble.lock` and written atomically; a file that does not parse is never overwritten, and gets an Inbox item), where each of those stands is in `triage-standing.json` (`{ "version": 1, "changes": [{ "change", "head", "title"?, "standing"? }] }`: what the clerk's last run saw, for the Board alone, with the title from GitHub escaped and cut, and none on one Klyro does not follow; owner-only, written atomically and only by the clerk; a file that is missing, cannot be read or does not parse counts as empty and is written anew, since the next run finds it all again, and the Board says when it is there but cannot be used), what the triage was told of each open failure on `main` is in `main-failures.json` (`{ "version": 1, "issues": { "<owner/repo#n>": { "notices", "toldAt"?, "session"?: { "name", "startedAt" }, "dueSince"?, "noStart"? } } }`, keyed by the lowercased ref: how many notices went out, when the last one did and to which session, since when nobody has the issue in hands, and the last `off` or `paused` that kept a session from starting; an unknown field of an entry is kept; owner-only, written atomically and only by the clerk under `clerk.lock`; a file that does not parse is never overwritten, and gets an Inbox item), whether a release is due is in `release-reminder.json` ("The release reminder"; owner-only, changed under `release-reminder.lock` and written atomically; a file that is missing or cannot be read counts as none), when the runner job last started a run is in `runner-tick.json` (`{ "lastRunAt" }`; missing or malformed counts as never), the ready tickets the runner last found held behind a stalled worker are in `runner-waits.json` (`{ "version": 1, "at", "waits": [{ "track", "ticket", "other", "pull"?, "session", "cause", "since" }] }`; written atomically by each runner run, which keeps only the waits that still stand while every slot is full; a missing or invalid file, or a wait that does not parse, reads as no wait, so losing it only hides those lines in the Inbox until the next runner run), what slows work down is in `signals.json` (`{ "version": 1, "signals": [{ "kind", "ticket", "track"?, "pr"?, "count", "level"?, "since", "raisedAt"?, "worseAt"? }] }`, times in epoch milliseconds, with refs, numbers and times only and no text from GitHub; owner-only, written atomically and only by the clerk under `clerk.lock`; a record that does not parse is dropped alone, and a file that cannot be read counts as no signals and is written anew; see "Signals"), the failed CI run of each ticket's newest `ci-failed` that the clerk sent after reading its run is in `ci-runs.json` (`{ "version": 1, "runs": { "<ticket>": { "pr", "head", "url", "at" } } }`, keyed by the lowercased ticket ref; written atomically and owner-only by the clerk under `clerk.lock`, at most 200 records, none older than 30 days; a missing or invalid file, or a record that does not parse, reads as no run, so losing it only hides the CI run links in the Inbox and on the Board until the next `ci-failed`), the repo memory is in `memory/<owner>/<repo>.json` (`{ "version": 1, "repo", "facts": [{ "id", "text", "seen": [{ "at", "by" }], "retired"?: { "at", "by", "reason" }, "recalled"?: { "count", "at" } }] }`; owner-only, changed under `memory.lock` and written atomically; a file that does not parse, fails the schema or names another repo is refused and never overwritten; see "Memory"), the memory digest's state in `memory-digest.json` (`{ "version": 1, "checkedOn", "repos": { "<owner/repo>": { "sentAt", "recalls" } } }`; owner-only, changed under `memory-digest.lock` and written atomically; a file that does not parse is never overwritten) and its reports in `reports/memory-<YYYY-MM-DD>.md` (owner-only, removed after 14 days), the triage runs in `triage/` and stamps `triage.last`, a due triage that an earlier one's session holds back is in `triage-held.json` (`{ "since", "startedAt", "reason" }`: when the hold began, when that session started, and one of a fixed list of reasons; owner-only, changed under `triage-held.lock` and written atomically; other keys are dropped, and a file that does not parse, names an unknown reason or begins in the future counts as no hold), the steps of scheduled jobs that failed in their last run are in `job-failures.json` (`{ "version": 1, "steps": { "<job>/<step>": { "failures", "firstAt", "lastAt", "error", "passing", "filedAt"?, "entry"? } } }`: how many runs in a row failed, when the first and the last did, the newest error's redacted first line, whether that is a rate limit or a network error, and when its friction entry was filed and the entry's id; owner-only, changed under `job-failures.lock` and written atomically; a file that does not parse counts as empty and is written anew; see "Self-improvement loop"), each start is a line in `triage-runs.jsonl` (`at`, `pending`, `forced: true` when an owner-reported entry started it past the once-a-day limit, `runtime`, the runtime id it started on, `pulls`, the number of pull requests on a run the clerk started for them, and `failures`, the number of issues on one it started for failures on `main`), each fresh session start is a line in `session-runtimes.jsonl` (`at`, `cwd`, `runtime`; written by `SessionService.launch`, owner-only, never pruned yet, and read only by the cost reports, which trust none of it and read at most its last 4 MB; a failed write never stops a start), each `klyro helper` call that reached the helper's checks is a line in `helper-runs.jsonl` (`at`, `ms`, `session`, `role`, `ref`, `helper`, `runtime` and `result`, one of `ok`, `failed` (the runtime gave an error), `stopped` (a signal ended a started run) and `refused` (nothing started: a check refused it, or Klyro could not prepare it, as when the helper plugin cannot be built); a call whose `--runtime` is not a runtime id, or that a signal ends before the start, leaves no line; never the prompt, the reply, a path or an error's text; owner-only, never pruned, and read only by `klyro stats` and the scorecard, which check every field and read at most its last 4 MB; a failed write is one line on standard error and never costs the reply), each one-shot call Klyro makes for itself is a line in `ask-runs.jsonl` (`at`, `ms`, `purpose`, only `blind-pick` today, `runtime`, `model` as configured or null, `result`, `ok` or `failed`, of the call and not of what its reply was worth, and, when the runtime says it, `spent` with `newInput`, `cachedInput` and `output`; never the prompt, the reply, an error's text or the decision's id; owner-only, never pruned, and read only by `klyro stats --cost` and the scorecard, which check every field and read at most its last 4 MB; a failed write says nothing and never changes the pick), and scorecards go to `reports/`.
+  The friction log is `friction.log`, the findings are in `findings.json` (owner-only, changed under `findings.lock` and written atomically; a file that does not parse is never overwritten), the pairs of tickets accepted to run together despite sharing files are in `overlaps.json` (`{ "version": 1, "accepted": [{ "pair", "at", "reason" }] }`, refs lowercased and sorted; owner-only, changed under `overlaps.lock` and written atomically; a file that does not parse counts as no pair accepted, with a note, and is never overwritten), what managers said of their holds is in `holds.json` (`{ "version": 1, "holds": [{ "ticket", "at", "reason"?, "until"? }] }`, one entry per ticket with its ref in lower case, `until` in UTC, and at least one of the two; for the Board alone; owner-only, changed under `holds.lock` by `klyro ticket status`, the page's status change and the clerk's run, which removes the entry of a ticket that is closed or no longer on hold and, when it read every registered track fresh and none has more sub-issues than Klyro reads, of a ticket on none of them, and written atomically; a file that does not parse is never overwritten, and gets an Inbox item), the pull requests recorded as the triage's are in `triage-changes.json` (`{ "version": 1, "changes": [{ "change", "at", "by" }] }`, `change` as `owner/repo#n` with the repo's name as the config writes it, `by` `triage` or `owner`, and no text from GitHub; owner-only, changed under `triage-changes.lock` and written atomically; a file that does not parse is refused and never overwritten), what stands against each of those is in `triage-trouble.json` (`{ "version": 1, "changes": [{ "change", "head", "causes": { "checks"?, "changes"?, "conflict"? }, "raisedAt"?, "untold"?, "noStart"?, "notices"?, "toldOn"?, "toldReview"?, "changedAt"? }] }`: when the clerk first saw each standing cause on that head, when it raised the item, the standing causes the triage was not told of and why no session could start for them (`off` or `paused`), then how many notices the triage got, the head each cause was last told on, the id of the last request for changes told, and when such an entry last changed; an unknown field of an entry is kept; owner-only, changed only by the clerk under `triage-trouble.lock` and written atomically; a file that does not parse is never overwritten, and gets an Inbox item), where each of those stands is in `triage-standing.json` (`{ "version": 1, "changes": [{ "change", "head", "title"?, "standing"? }] }`: what the clerk's last run saw, for the Board alone, with the title from GitHub escaped and cut, and none on one Klyro does not follow; owner-only, written atomically and only by the clerk; a file that is missing, cannot be read or does not parse counts as empty and is written anew, since the next run finds it all again, and the Board says when it is there but cannot be used), what the triage was told of each open failure on `main` is in `main-failures.json` (`{ "version": 1, "issues": { "<owner/repo#n>": { "notices", "toldAt"?, "session"?: { "name", "startedAt" }, "named"?, "dueSince"?, "noStart"? } } }`, keyed by the lowercased ref: how many notices went out, when the last one did and to which session, the test files and jobs the issue named then, since when nobody has the issue in hands, and the last `off` or `paused` that kept a session from starting; an unknown field of an entry is kept; owner-only, written atomically and only by the clerk under `clerk.lock`; a file that does not parse is never overwritten, and gets an Inbox item), whether a release is due is in `release-reminder.json` ("The release reminder"; owner-only, changed under `release-reminder.lock` and written atomically; a file that is missing or cannot be read counts as none), when the runner job last started a run is in `runner-tick.json` (`{ "lastRunAt" }`; missing or malformed counts as never), the ready tickets the runner last found held behind a stalled worker are in `runner-waits.json` (`{ "version": 1, "at", "waits": [{ "track", "ticket", "other", "pull"?, "session", "cause", "since" }] }`; written atomically by each runner run, which keeps only the waits that still stand while every slot is full; a missing or invalid file, or a wait that does not parse, reads as no wait, so losing it only hides those lines in the Inbox until the next runner run), what slows work down is in `signals.json` (`{ "version": 1, "signals": [{ "kind", "ticket", "track"?, "pr"?, "count", "level"?, "why"?, "since", "raisedAt"?, "worseAt"? }] }`, times in epoch milliseconds, `why` one of a fixed list and only on `approved-not-merged`, with refs, numbers, times and that code only and no text from GitHub; owner-only, written atomically and only by the clerk under `clerk.lock`; a record that does not parse is dropped alone, and a file that cannot be read counts as no signals and is written anew; see "Signals"), the failed CI run of each ticket's newest `ci-failed` that the clerk sent after reading its run is in `ci-runs.json` (`{ "version": 1, "runs": { "<ticket>": { "pr", "head", "url", "at" } } }`, keyed by the lowercased ticket ref; written atomically and owner-only by the clerk under `clerk.lock`, at most 200 records, none older than 30 days; a missing or invalid file, or a record that does not parse, reads as no run, so losing it only hides the CI run links in the Inbox and on the Board until the next `ci-failed`), the repo memory is in `memory/<owner>/<repo>.json` (`{ "version": 1, "repo", "facts": [{ "id", "text", "seen": [{ "at", "by" }], "retired"?: { "at", "by", "reason" }, "recalled"?: { "count", "at" } }] }`; owner-only, changed under `memory.lock` and written atomically; a file that does not parse, fails the schema or names another repo is refused and never overwritten; see "Memory"), the memory digest's state in `memory-digest.json` (`{ "version": 1, "checkedOn", "repos": { "<owner/repo>": { "sentAt", "recalls" } } }`; owner-only, changed under `memory-digest.lock` and written atomically; a file that does not parse is never overwritten) and its reports in `reports/memory-<YYYY-MM-DD>.md` (owner-only, removed after 14 days), the triage runs in `triage/` and stamps `triage.last`, a due triage that an earlier one's session holds back is in `triage-held.json` (`{ "since", "startedAt", "reason" }`: when the hold began, when that session started, and one of a fixed list of reasons; owner-only, changed under `triage-held.lock` and written atomically; other keys are dropped, and a file that does not parse, names an unknown reason or begins in the future counts as no hold), the steps of scheduled jobs that failed in their last run are in `job-failures.json` (`{ "version": 1, "steps": { "<job>/<step>": { "failures", "firstAt", "lastAt", "error", "passing", "filedAt"?, "entry"? } } }`: how many runs in a row failed, when the first and the last did, the newest error's redacted first line, whether that is a rate limit or a network error, and when its friction entry was filed and the entry's id; owner-only, changed under `job-failures.lock` and written atomically; a file that does not parse counts as empty and is written anew; see "Self-improvement loop"), each start is a line in `triage-runs.jsonl` (`at`, `pending`, `forced: true` when an owner-reported entry started it past the once-a-day limit, `runtime`, the runtime id it started on, `pulls`, the number of pull requests on a run the clerk started for them, and `failures`, the number of issues on one it started for failures on `main`), each fresh session start is a line in `session-runtimes.jsonl` (`at`, `cwd`, `runtime`; written by `SessionService.launch`, owner-only, never pruned yet, and read only by the cost reports, which trust none of it and read at most its last 4 MB; a failed write never stops a start), each `klyro helper` call that reached the helper's checks is a line in `helper-runs.jsonl` (`at`, `ms`, `session`, `role`, `ref`, `helper`, `runtime` and `result`, one of `ok`, `failed` (the runtime gave an error), `stopped` (a signal ended a started run) and `refused` (nothing started: a check refused it, or Klyro could not prepare it, as when the helper plugin cannot be built); a call whose `--runtime` is not a runtime id, or that a signal ends before the start, leaves no line; never the prompt, the reply, a path or an error's text; owner-only, never pruned, and read only by `klyro stats` and the scorecard, which check every field and read at most its last 4 MB; a failed write is one line on standard error and never costs the reply), each one-shot call Klyro makes for itself is a line in `ask-runs.jsonl` (`at`, `ms`, `purpose`, only `blind-pick` today, `runtime`, `model` as configured or null, `result`, `ok` or `failed`, of the call and not of what its reply was worth, and, when the runtime says it, `spent` with `newInput`, `cachedInput` and `output`; never the prompt, the reply, an error's text or the decision's id; owner-only, never pruned, and read only by `klyro stats --cost` and the scorecard, which check every field and read at most its last 4 MB; a failed write says nothing and never changes the pick), and scorecards go to `reports/`.
 - The last `klyro install` or `uninstall` System > Health started: `admin/jobs.json` (the command and when) and `admin/jobs.log` (its output), replaced by the next.
 - Klyro's own short-lived folders: `run/<name>-<random>/`, one per use, owner-only like `run/` itself, for Local Pi (`pi`), the working folder of Claude Code's ask (`claude-ask`), a draft's secret check (`draft-check`), the signers file of the release check (`release`), the packages of `klyro verify`, the place of the index it gives git and the manifest it downloads (`verify`) and Codex: the working folder of an ask (`codex-ask`), the files of the ask's check (`codex-probe`), of the check before a helper run (`codex-check`) and of the check of a session's profile (`codex-session`), and the Codex home of a run on a local model (`codex-local`), and for OpenCode: one for a run and one for each call that reads its version (`opencode`).
   Each is removed when its use ends; one a killed Klyro left stays.
@@ -7027,7 +7143,7 @@ It reads that issue with `klyro ticket text --trusted`, which leaves out in code
 What is left: a path in a report that names no file, which another workflow of the repository could post in the whole form of a report; the logs of the failed jobs, which hold what the code on `main` and its dependencies print; the owner's comments, one a session posted with the owner's sign-in included; the comments on the pull requests the triage opened, which anyone can write and which it reads as before (`klyro change threads` and `comments`); and that no code stops the session from reading a comment another way, since the playbook's rule is an instruction to a model, not a boundary.
 A text that the session obeys could have its shell run any command with the owner's rights: read files, send them to any host, and act on GitHub with the owner's sign-in.
 The guard refuses a merge there, but it is a seatbelt that a script gets past; the branch protection of `main` still asks for an approval and green checks.
-What limits this: only an issue the workflow's own token filed starts a session, and a comment never does; it happens only on a machine whose owner may push to the repository, with `selfImprovement.fixes` at `prs`; no text of the issue is in the prompt; and at most 3 sessions start for failures in 24 hours.
+What limits this: only an issue the workflow's own token filed starts a session, and of its comments only one of the workflow's bot in the whole form of a failure report that names a new test file or job; another workflow of the repository could post such a report with invented names, which the limit of 3 notices for an issue bounds; it happens only on a machine whose owner may push to the repository, with `selfImprovement.fixes` at `prs`; no text of the issue is in the prompt, the names in a report included; and at most 3 sessions start for failures in 24 hours.
 The clerk merges a pull request on no track only with the owner's answer, signed unless the owner turned `selfImprovement.requireSignature` off, unless `selfImprovement.autoMerge` is on, auto update does not follow the branch and nothing in it asks (see "Triage pull requests"): one that such a session opened then merges with no question too, by the same rules as every other fix of the triage, once a reviewer other than its author approved it, which the owner accepted, and with `selfImprovement.qualityGate` off without Klyro's scan and review too; one that closes a ticket of a registered track follows that track's switches.
 
 ### Session sandbox
@@ -7098,7 +7214,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It reads the value of a git option too, so a folder named `credential` or `credential-<something>` must be written with `./` before it.
 - **Owner-only commands, every session.**
   `klyro track set`, `klyro track remove`, `klyro decision answer`, `klyro ticket approve-merge`, `klyro ticket priority` and `klyro config set` of `gates` or a `gates.*` key, or of `sessions.worker.allowPreviewRuntime` or a parent that holds it, are the owner's, in their own terminal or on the web page, and `klyro linear key` with its `status`, `set` and `remove`, `klyro linear teams`, `klyro linear connect` and `klyro linear disconnect`, `klyro env` with all its commands, and `klyro push` with its `setup`, `status`, `remove` and `test`, in their own terminal only.
-  So are `klyro draft edit`, `approve`, `return`, `publish` and `abandon`, of which `approve`, `return` and `publish` exist yet; the guard refuses all five.
+  So are `klyro draft edit`, `approve`, `return`, `publish`, `abandon`, `changes` and `settle`, of which all but `edit` and `abandon` exist yet; the guard refuses all seven.
   So is `klyro runtime sign-in`, in their own terminal alone: it also refuses without a terminal, since a session that signs a runtime in could move Klyro's sessions to another account.
   The localhost page starts the same sign-in only with the passkey's signature (see "API", Sign-in terminal).
   `klyro runtime list` stays open to sessions.

@@ -24,7 +24,15 @@ An `opencode` runtime is an entry of `runtimes` in `~/.config/klyro/config.json`
 - `provider` is required. `api` is `anthropic` or `openai`. `model` is the model's id at that provider. `secret` is the name of the key in the secret store, never the key. A name that starts with `klyro-` is refused, since those are Klyro's own secrets.
 - `command` is optional: OpenCode's program, a name on `PATH` or an absolute path. Without it, Klyro looks for `opencode`.
 
-Set it up in a terminal, with your model's id in place of `your-model-id`:
+Store the key first, in a terminal. No page asks for a key, shows one or sends one:
+
+```bash
+klyro secret set opencode-key
+```
+
+Then add the runtime on the localhost page, in Settings > Safety > Runtimes, under "Add a runtime": pick the kind `opencode`, the provider and the key by its name, and type the model's id. The page signs the change with your Mac's passkey. If you store a key while the page is open, press "Read the names again". Pick the runtime for the blind pick in Settings > Roles. The runtime's card under Runtimes changes its provider, model and key later.
+
+Or do it all in a terminal, with your model's id in place of `your-model-id`:
 
 ```bash
 klyro secret set opencode-key
@@ -33,14 +41,14 @@ klyro config set inbox.blindPickRuntime oc
 klyro doctor
 ```
 
-To go back, first take the blind pick off it, then remove the entry:
+To go back, first take the blind pick off it, then remove the entry, on the same page or in a terminal:
 
 ```bash
 klyro config set inbox.blindPickRuntime null
 klyro config set runtimes.oc null
 ```
 
-Settings > Safety > Runtimes shows the runtime, and lets you change its `command`. The form there does not add one. The config does not load when `defaultRuntime`, a session role or a helper agent names an `opencode` runtime, or when `inbox.blindPickModel` differs from its model. Leave `inbox.blindPickModel` at null.
+The page refuses a model or a name that starts with `sk-`, since that looks like an API key. On the Tailscale page the runtime is only shown. The config does not load when `defaultRuntime`, a session role or a helper agent names an `opencode` runtime, or when `inbox.blindPickModel` differs from its model. Leave `inbox.blindPickModel` at null.
 
 ## What leaves your machine, and what it costs
 

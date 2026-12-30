@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { algorithmKind } from "../crypto/passkey-algorithm.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import { isClerkCloseQuestion, isClerkFindingQuestion, isSectionQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, PasskeyMissingError, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
@@ -26,6 +26,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, type AppCaller, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteContext, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { DraftsService } from "../drafts/service.js";
+import { settledText } from "../drafts/section-edits.js";
 import { DraftError, DraftIdError, DraftNotFoundError } from "../drafts/store.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
@@ -70,7 +71,7 @@ import type {
   trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
-import type { draftApproveBody, draftChallengeBody, draftReturnBody } from "./schemas-drafts.js";
+import type { draftApproveBody, draftChallengeBody, draftReturnBody, draftSettleBody } from "./schemas-drafts.js";
 import { actionCommand, type CommandResult } from "./shared-actions.js";
 import type { AdminService, RulingSigner } from "./admin.js";
 import type {
@@ -850,6 +851,11 @@ function draftHandlers(drafts: DraftsService | undefined, none: RouteHandler, si
       return drafts.approve({ draft: params.id ?? "", ...signed }, assertionOf(assertion ?? {}), signer);
     },
     postDraftReturn: async ({ params, body }) => drafts.sendBack(params.id ?? "", body as z.infer<typeof draftReturnBody>),
+    postDraftChangeSettle: async ({ params, body }) => {
+      const { number } = body as z.infer<typeof draftSettleBody>;
+      const settled = await drafts.settleEdit(params.id ?? "", number);
+      return { command: actionCommand({ kind: "settle-section-edit", draft: settled.edit.draft, number }), text: settledText(settled) } satisfies CommandResult;
+    },
   };
 }
 
@@ -866,10 +872,11 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
   if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
   // The store checks under its lock that the owner did not answer "ask-each-time", so a late answer cannot slip past.
   const decision = await inbox.store.withdraw(id, reason, { keepDeclined: true });
-  // The CLI refuses to withdraw these three, so the page names no command line for them.
+  // The CLI refuses to withdraw these four, so the page names no command line for them.
   let command = actionCommand({ kind: "decision-withdraw", id, reason });
   if (isClerkFindingQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw a held-finding question)";
   if (isClerkCloseQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)";
+  if (isSectionQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question about a changed approved section)";
   if (isTriageQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to merge a pull request of the triage)";
   return { command, text: `Withdrew ${id}.` };
 }
