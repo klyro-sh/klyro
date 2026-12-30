@@ -483,7 +483,7 @@ describe("Health", () => {
           pr: "o/r#1003",
           count: 4,
           since: new Date(now - 4 * HOUR).toISOString(),
-          text: "o/r#1003 has been approved for 4 hours and has not merged: the quality gate has not passed",
+          text: "o/r#1003 has been approved for at least 4 hours and has not merged: the quality gate has not passed",
         },
       ]);
     });

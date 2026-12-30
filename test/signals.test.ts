@@ -194,7 +194,7 @@ describe("approved-not-merged", () => {
       refused: "the merge did not go through",
     };
     for (const [why, text] of Object.entries(words)) {
-      expect(signalText({ ...raised, why: why as NotMergedCode, count: 5 })).toBe(`o/r#10 has been approved for 5 hours and has not merged: ${text}`);
+      expect(signalText({ ...raised, why: why as NotMergedCode, count: 5 })).toBe(`o/r#10 has been approved for at least 5 hours and has not merged: ${text}`);
     }
   });
 

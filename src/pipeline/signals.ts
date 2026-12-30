@@ -301,7 +301,7 @@ function reviewRounds(sent: ClerkState["sent"], pr: string): number {
 
 /** The signal in one sentence for the owner. */
 export function signalText({ kind, ticket, pr = "", count, why }: Signal): string {
-  if (kind === "approved-not-merged") return `${pr} has been approved for ${count} hours and has not merged${why === undefined ? "" : `: ${NOT_MERGED_WORDS[why]}`}`;
+  if (kind === "approved-not-merged") return `${pr} has been approved for at least ${count} hours and has not merged${why === undefined ? "" : `: ${NOT_MERGED_WORDS[why]}`}`;
   if (kind === "conflicted-often") return `${pr} had merge conflicts on ${count} different commits`;
   if (kind === "holds-up-many") return `${count} open tickets wait on ${ticket}`;
   return `Reviewers asked for changes ${count} times on ${pr}`;

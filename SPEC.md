@@ -1829,6 +1829,7 @@ The thresholds are constants, with no setting:
 - **What it counts.**
   `conflicted-often` and `many-review-rounds` count the keys of the events the clerk sent (`conflicts` and `changes-requested`), which it forgets after 30 days.
   `approved-not-merged` counts time, also time in which the clerk did not run.
+  The approval can be older than the first run that saw it, so its sentence says "at least" that many hours.
 - **When `approved-not-merged` counts a pull request.**
   It is the open pull request the clerk follows for the ticket, its reviews let it merge, and the run ended without merging it.
   Its checks are green, or it is no draft and either no check ever reported, or its checks are pending while GitHub's merge state is `blocked`, as with a required check that never reports.
