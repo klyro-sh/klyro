@@ -176,6 +176,7 @@ flowchart LR
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
   - `decision-text.ts`: the one place that reads the formatting of a decision's text (paragraphs, lists, commands, inline code and links to GitHub); it imports nothing from node, so the web app uses it too.
   - `device-answers.ts`: the answers the mobile app's key signs.
+  - `section-question-id.ts`: the id prefix of the question about a changed approved section and the check for such a question; it imports nothing from node, so the web app uses it too.
 - `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
 - `src/doctor-secrets.ts`: Doctor's `environments` check: which workers get no secrets and why, and what is wrong with a bound environment.
   It reads names alone, and no host, header or variable is in its texts.

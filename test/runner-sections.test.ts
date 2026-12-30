@@ -751,9 +751,18 @@ describe("the question about a changed section", () => {
     const { store } = w.inbox;
     const id = "approve-section-0000000000-x";
     const broken = { withdraw: store.withdraw.bind(store), ids: async () => [...(await store.ids()), id], get: async (one: string) => (one === id ? { ...good, posted: { ...good.posted, id, ticket: "no ref" } } : store.get(one)) };
-    const notes: string[] = [];
-    await new SectionQuestions({ store: broken } as unknown as ConstructorParameters<typeof SectionQuestions>[0]).sweep({ ref: parseTicketRef(good.posted.track), tickets: [], ticketsTruncated: false }, async () => [], notes);
-    expect(notes).toEqual([`${id}: the question could not be read`]);
+    let reads = 0;
+    const counted = { ...broken, ids: () => ((reads += 1), broken.ids()) };
+    const questions = new SectionQuestions({ store: counted } as unknown as ConstructorParameters<typeof SectionQuestions>[0]);
+    const track = { ref: parseTicketRef(good.posted.track), tickets: [], ticketsTruncated: false };
+    // Read once per run, and named in the notes of each track, once in each.
+    const [first, second]: string[][] = [[], []];
+    if (first === undefined || second === undefined) expect.fail();
+    await questions.sweep({ ...track, ref: parseTicketRef("o/r#999") }, async () => [], first);
+    await questions.sweep(track, async () => [], second);
+    await questions.settle(parseTicketRef("o/r#998"), undefined, [], second);
+    expect([first, second]).toEqual([[`${id}: the question could not be read`], [`${id}: the question could not be read`]]);
+    expect(reads).toBe(1);
     expect((await store.get(good.posted.id)).status).toBe("withdrawn");
   });
 

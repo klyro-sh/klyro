@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isRepoName } from "../patterns.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
+import { asksAboutSection } from "./section-question-id.js";
 
 /**
  * A question for the owner, posted by a session (or the clerk) instead of
@@ -323,15 +324,9 @@ export function isClerkCloseQuestion(decision: Pick<Decision, "posted">): boolea
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("close-track-");
 }
 
-/** What the id of the question about a changed approved section starts with. */
-export const SECTION_QUESTION_PREFIX = "approve-section-";
-
-/**
- * Whether Klyro's runner asked this decision: may a published ticket be claimed with its approved section as it is now
- * (src/pipeline/section-question.ts)? `Inbox.post` keeps the prefix for Klyro.
- */
+/** Whether Klyro's runner asked this decision, about a changed approved section. */
 export function isSectionQuestion(decision: Pick<Decision, "posted">): boolean {
-  return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith(SECTION_QUESTION_PREFIX);
+  return asksAboutSection(decision.posted);
 }
 
 /**

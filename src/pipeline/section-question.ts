@@ -8,7 +8,8 @@
  */
 import { createHash } from "node:crypto";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, isSectionQuestion, MAX_EVIDENCE, MAX_FACT, SECTION_QUESTION_PREFIX } from "../decisions/model.js";
+import { type Decision, isSectionQuestion, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
+import { SECTION_QUESTION_PREFIX } from "../decisions/section-question-id.js";
 import type { SectionTexts } from "../drafts/approved-sections.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketUrl } from "../refs.js";
 import { safeText } from "../text.js";
@@ -94,7 +95,7 @@ const PAST_CLAIM: ReadonlySet<string> = new Set(["working", "review", "done"]);
 
 /** The questions as one run of the runner sees them. */
 export class SectionQuestions {
-  private questions: Promise<Decision[]> | undefined;
+  private questions: Promise<{ readonly found: readonly Decision[]; readonly problems: readonly string[] }> | undefined;
 
   constructor(private readonly inbox: Pick<Inbox, "post" | "viewOf" | "store">) {}
 
@@ -181,13 +182,16 @@ export class SectionQuestions {
     }
   }
 
-  /** Every question about a section, read once per run. One that cannot be read is named and left alone. */
-  private listed(notes: string[]): Promise<Decision[]> {
-    return (this.questions ??= this.read(notes));
+  /** Every question about a section, read once per run. One that cannot be read is left alone, and named once in the notes of each caller. */
+  private async listed(notes: string[]): Promise<readonly Decision[]> {
+    const { found, problems } = await (this.questions ??= this.read());
+    notes.push(...problems.filter((problem) => !notes.includes(problem)));
+    return found;
   }
 
-  private async read(notes: string[]): Promise<Decision[]> {
+  private async read(): Promise<{ readonly found: readonly Decision[]; readonly problems: readonly string[] }> {
     const found: Decision[] = [];
+    const problems: string[] = [];
     try {
       for (const id of (await this.inbox.store.ids()).filter((one) => one.startsWith(SECTION_QUESTION_PREFIX))) {
         try {
@@ -197,12 +201,12 @@ export class SectionQuestions {
           for (const ref of [decision.posted.track, decision.posted.ticket]) if (ref !== undefined) parseTicketRef(ref);
           found.push(decision);
         } catch {
-          notes.push(`${id}: the question could not be read`);
+          problems.push(`${id}: the question could not be read`);
         }
       }
     } catch (error) {
-      notes.push(`the questions about changed sections could not be listed (${safeText(errorMessage(error))})`);
+      problems.push(`the questions about changed sections could not be listed (${safeText(errorMessage(error))})`);
     }
-    return found;
+    return { found, problems };
   }
 }

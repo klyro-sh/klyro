@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { asksAboutSection } from "../../../../src/decisions/section-question-id";
 import { type DecisionSetting, type DecisionViewJson, MANAGER_GATES, type NeedItem } from "../../../../src/web/shared";
 import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { useActions } from "../../action-dialog";
@@ -119,7 +120,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
             </p>
             {view.signature.state === "signed" && <p>Signed with your passkey.</p>}
             {d.answer?.note && <p>Note: {d.answer.note}</p>}
-            <p className="muted">{isSectionQuestion(p) ? "Klyro's runner acts on it on its next run, within about 15 minutes." : p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
+            <p className="muted">{asksAboutSection(p) ? "Klyro's runner acts on it on its next run, within about 15 minutes." : p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
             <div className="inbox-buttons">
               {!localhostOnly && (
                 <Button
@@ -315,11 +316,6 @@ function Checked({ view }: { view: DecisionViewJson }) {
       {blind?.state === "failed" && <p className="muted">The second pick failed: {blind.error}</p>}
     </>
   );
-}
-
-/** Whether Klyro's runner asked it, about a changed approved section; `isSectionQuestion` in src/decisions/model.ts, which the browser cannot load. */
-function isSectionQuestion({ session, id }: DecisionViewJson["decision"]["posted"]): boolean {
-  return session === "clerk" && id.toLowerCase().startsWith("approve-section-");
 }
 
 function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["facts"] {
