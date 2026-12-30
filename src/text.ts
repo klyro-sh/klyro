@@ -114,3 +114,6 @@ export function commandText(argv: readonly string[], env: Readonly<Record<string
   const variables = Object.entries(env).map(([name, value]) => `${name}=${commandWord(value)}`);
   return [...variables, ...argv.map(commandWord)].join(" ");
 }
+
+/** The longest error reason the clerk shows the owner, in UTF-16 units (src/pipeline/errors.ts). A refusal that lists names keeps within it (src/secret-store/outgoing.ts). */
+export const MAX_REASON = 300;

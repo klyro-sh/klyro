@@ -1,7 +1,7 @@
 import type { Clock } from "../clock.js";
 import { namesIn, placeholderOf } from "../egress/injection.js";
-import { MAX_REASON } from "../pipeline/errors.js";
 import { Refusal } from "../refusal.js";
+import { MAX_REASON } from "../text.js";
 import { type SecretForm, StoredValues } from "./forms.js";
 import type { SecretStore } from "./store.js";
 

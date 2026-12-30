@@ -11,7 +11,6 @@ import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { KLYRO_LABELS } from "../src/github/labels.js";
 import { operations } from "../src/linear/operations.js";
-import { MAX_REASON } from "../src/pipeline/errors.js";
 import { Refusal } from "../src/refusal.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { LEFT_OUT, SECRET_FORMS } from "../src/secret-store/forms.js";
@@ -19,6 +18,7 @@ import { createOutgoingCheck, NotSentError, onlyReads, type OutgoingCheck } from
 import type { SecretStore } from "../src/secret-store/store.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
+import { MAX_REASON } from "../src/text.js";
 import { createTrackers } from "../src/tracker/registry.js";
 import { content, failingOpenOf, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";

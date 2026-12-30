@@ -2970,7 +2970,7 @@ A secret that only broker commands use names no host, header or variable (see [B
 A placeholder stands in the worker's environment where the value would be, and names the secret, such as `OPENAI_API_KEY=klyro-secret:openai`.
 It is not a secret, and it gives nobody access: only the proxy turns it into a value, for a session that has the secret and by the rules of [Injection](#injection).
 
-This is built, but for the last item.
+This is built.
 
 - **Which secrets.**
   Those that the session's egress file names and whose entries count now, in the environment that the file names and that is still bound to the track or repo.
