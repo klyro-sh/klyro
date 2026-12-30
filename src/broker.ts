@@ -1,5 +1,5 @@
 import { lstat, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { type After, type Clock, realAfter } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import { readEgressFile } from "./egress/session-file.js";
@@ -11,7 +11,7 @@ import { LockTimeoutError, withLock } from "./lock.js";
 import { bytesAsText, GRACE_MS, programStarter, type StartedProgram, type StartProgram, withoutTerminalSequences } from "./program-starter.js";
 import { Refusal } from "./refusal.js";
 import { ticketRepo } from "./refs.js";
-import { placeInRoots, safeCommand } from "./runtime-command.js";
+import { placeInRoots, safeCommand, safePath } from "./runtime-command.js";
 import { StoredValues } from "./secret-store/forms.js";
 import { SECRET_NAME, type SecretStore } from "./secret-store/store.js";
 import { sessionDir } from "./sessions/activity.js";
@@ -35,6 +35,12 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 const STOPPED_GRACE_MS = 1_000;
 /** How long the end of a run waits, after the last SIGKILL can have been sent, to see the group gone. */
 const GONE_WAIT_MS = 1_000;
+/**
+ * Where a program finds the programs it starts by their bare name: Klyro's own
+ * list, in this order, and nothing of the caller's `PATH`. A worker that chose
+ * the folders or their order could choose what runs with the secret.
+ */
+const PROGRAM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"].join(delimiter);
 const RUN_FOLDER = ".broker-run-";
 const LEFT_FOLDER_MS = 60 * 60_000;
 /** The shortest password of a URL that is looked for by itself: a shorter one would garble ordinary text. */
@@ -118,10 +124,12 @@ async function planOf(deps: BrokerDeps, name: string, given: readonly string[]):
   const self = await workerSelf({ env: deps.env, stateDir: deps.stateDir, cwd: deps.cwd() }, CALLER);
   const command = commandOf(await environmentOf(deps, self), name);
   const args = argumentsOf(command, given);
-  const { roots, path } = await programFolders({ ...deps, config: await deps.config() }, { cwd: self.worktree.path });
+  // Only the roots: its `path` is the caller's.
+  const { roots } = await programFolders({ ...deps, config: await deps.config() }, { cwd: self.worktree.path });
   await checkProgram(command, roots);
+  const path = await safePath(PROGRAM_PATH, roots);
   // An empty PATH means the current folder to some programs.
-  if (path === "") throw new Refusal("PATH names no folder outside the ones a session can write, so nothing was started");
+  if (path === "") throw new Refusal(`a session can write every folder of the PATH that Klyro gives a broker command, so nothing was started; ${ASK}`);
   await checkFiles(command, args, roots);
   return { session: self.session, program: command.program, args, path, variables: command.variables };
 }
@@ -249,14 +257,18 @@ async function withFolder<T>({ configDir, clock }: BrokerDeps, work: (folder: st
   }
 }
 
-/** The program's environment, built from nothing. Klyro's own four come last, so a command cannot change them. */
-function programEnv({ platform }: BrokerDeps, { path, variables }: Plan, values: ReadonlyMap<string, string>, folder: string): Record<string, string> {
+/**
+ * The program's environment, built from nothing. Klyro's own four come last, so
+ * a command cannot change them. Node gives every child its own process's
+ * `NODE_V8_COVERAGE`, a folder to write to, unless the key is here.
+ */
+function programEnv({ platform }: BrokerDeps, { path, variables }: Plan, values: ReadonlyMap<string, string>, folder: string): Record<string, string | undefined> {
   const secrets = variables.map(({ variable, secret }) => {
     const value = values.get(secret);
     if (value === undefined) throw new Refusal(`the secret ${secret} has no value, so nothing was started; ${ASK}`);
     return [variable, value] as const;
   });
-  return { ...Object.fromEntries(secrets), PATH: path, HOME: folder, TMPDIR: folder, LC_ALL: platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" };
+  return { ...Object.fromEntries(secrets), PATH: path, HOME: folder, TMPDIR: folder, LC_ALL: platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8", NODE_V8_COVERAGE: undefined };
 }
 
 async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<string, string>, folder: string, stop: Stop): Promise<BrokerResult> {

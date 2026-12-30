@@ -3498,7 +3498,7 @@ A place has one of these kinds, each a pattern over the whole text the worker gi
   6. There are as many arguments as places, and each fits its place's kind.
   7. The program is an executable file, neither it nor a link on the way to it is where a session can write, and its real name is not a refused one.
      A script with a `#!` line may run: the owner signed that file, and a small wrapper is a good way to fix what a program may do.
-     `PATH`, without the folders a session can write, is not empty.
+     At least one folder of the program's `PATH`, which "How it runs" names, is left.
   8. No argument, as the program gets it, and no place's prefix alone, names a path where a session can write, itself, by its real path or through a link: a worker could have written that file after the owner signed its path.
      Klyro looks at an argument that is a full path, or has one after its first `=`.
 - **How it runs.**
@@ -3507,7 +3507,9 @@ A place has one of these kinds, each a pattern over the whole text the worker gi
     An error of it is not repeated, and a secret without a value is a refusal that names the secret.
   - By its path as signed, without a shell, in a process group of its own, with an empty standard input.
     A place becomes its prefix with the worker's text right after it, as one argument.
-  - With an environment built from nothing: `PATH` as above, `HOME` and `TMPDIR`, `LC_ALL` (`en_US.UTF-8` on macOS, `C.UTF-8` on Linux), which a command cannot change, and the command's variables.
+  - With an environment built from nothing: `PATH`, `HOME` and `TMPDIR`, `LC_ALL` (`en_US.UTF-8` on macOS, `C.UTF-8` on Linux), which a command cannot change, and the command's variables.
+  - With a fixed `PATH` of Klyro's own: `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/opt/homebrew/bin` and `/usr/local/bin`, in this order, without those that are missing or that a session can write.
+    Nothing of the caller's `PATH` gets in, neither a folder nor the order, so a worker cannot choose which program a signed one starts by its bare name.
   - In a new, empty folder of Klyro's config folder, which is its `HOME` and `TMPDIR` too.
     Sessions cannot read there, so a history or cache file with the secret never reaches the worker.
     It is removed after the run, and a run first removes those left for more than an hour.
@@ -3618,8 +3620,7 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
   A broker program that treats an allowed argument as a command or a file can run it outside the sandbox.
   A place's pattern limits the text alone: a `number` can be read as an address, and a `word` as a host name without a dot or a file in the working folder, so the owner judges at signing whether a place can choose a host or a file.
   The list of refused programs is not complete, and a renamed interpreter passes it.
-  The `PATH` of a broker program is the worker's, without the folders a session can write, so the worker still chooses which others are in it and in what order.
-  A script that starts a program by its bare name can get another one of that name, so the owner signs one that uses full paths, as the signing dialog says.
+  A program, a script or not, that starts another one by its bare name gets the first of that name in the fixed folders of "[Broker commands](#broker-commands)", which can be another one than the owner means, so the owner signs one that uses full paths.
   A path that an argument holds in another way (`-f/path`), a relative one, and one inside a file or a script are not checked for being where a session can write.
   Klyro looks at the files before the start, and a manager's session, which has no sandbox, can change a program that the owner's own tools can, such as one of Homebrew.
   While a program runs, any process of the owner's OS user that is outside a sandbox can read its environment, and so the secret: a manager's or the triage's session could.

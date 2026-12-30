@@ -660,7 +660,7 @@ describe("an environment that holds broker commands", () => {
 
   it("says in each signing dialog that the program runs outside the sandbox, and of places only with one", async () => {
     await show(WITH);
-    const outside = /^Klyro runs this program outside the sandbox, with the secrets below in its environment, whenever a worker with this environment asks\. .*Klyro refuses to run it while the program, or a file that an argument names by its full path, is where a worker can write\. A script must name the programs it starts by their full path, .*Sign only for a program you know\.$/;
+    const outside = /^Klyro runs this program outside the sandbox, with the secrets below in its environment, whenever a worker with this environment asks\. .*Klyro refuses to run it while the program, or a file that an argument names by its full path, is where a worker can write\. A program that it starts by its bare name is searched only in \/usr\/bin, \/bin, \/usr\/sbin, \/sbin, \/opt\/homebrew\/bin and \/usr\/local\/bin, in this order, without those that are missing or that a worker can write\. Sign only for a program you know\.$/;
     const places = /^The worker chooses what goes into each place\. .*a number can be read as an address/;
     const says = async (place: boolean) => {
       expect(dialog().getByText(outside)).toBeTruthy();

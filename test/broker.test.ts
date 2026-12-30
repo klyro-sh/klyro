@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { Command } from "commander";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BrokerDeps } from "../src/broker.js";
+import { parseConfig } from "../src/config.js";
 import type { After } from "../src/clock.js";
 import { UNCHECKED_COMMANDS } from "../src/commands/session-texts.js";
 import { registerWorkerCommands } from "../src/commands/sessions.js";
@@ -119,6 +120,9 @@ async function run(words: readonly string[], { env = {}, cwd, session = SESSION,
 
 /** The names Klyro's own folder of a run has in the config folder. */
 const runFolders = async () => (await readdir(w.paths.configDir)).filter((name) => name.startsWith(".broker-run-"));
+/** The program's PATH: these six in this order, without the folders this machine does not have. */
+const FOLDERS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"];
+const fixedPath = async () => (await Promise.all(FOLDERS.map(async (folder) => ((await exists(folder)) ? [folder] : [])))).flat().join(":");
 const exists = (path: string) => stat(path).then(() => true, () => false);
 
 let made = 0;
@@ -156,14 +160,14 @@ cat > '${seen}/input'
 mkdir left; echo x > left/file; echo y > history`);
     await w.owner.putCommand("prod", { ...ORDERS, command: "look", program });
     const hostile = { HTTP_PROXY: "http://x", NODE_OPTIONS: "x", LD_PRELOAD: "x", DYLD_INSERT_LIBRARIES: "x", PGHOST: "evil" };
-    expect(await run(["look", "42"], { env: { ...hostile, PATH: `${w.writable}:${SYSTEM}:relative` } })).toEqual({ out: "", err: "", code: 0, error: undefined });
+    expect(await run(["look", "42"], { env: { ...hostile, PATH: `${w.safe}:${w.writable}:relative` } })).toEqual({ out: "", err: "", code: 0, error: undefined });
     const read = (name: string) => readFile(join(seen, name), "utf8");
     expect(await read("args")).toBe("--report\nid=42\n");
     const env = Object.fromEntries((await read("env")).trim().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
     // What sh sets by itself.
     for (const name of ["PWD", "OLDPWD", "SHLVL", "_"]) delete env[name];
     const folder = (await read("pwd")).trim();
-    expect(env).toEqual({ PATH: SYSTEM, HOME: folder, TMPDIR: folder, LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8", DATABASE_URL: VALUE });
+    expect(env).toEqual({ PATH: await fixedPath(), HOME: folder, TMPDIR: folder, LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8", DATABASE_URL: VALUE });
     expect(dirname(folder)).toBe(w.paths.configDir);
     expect(await read("files")).toBe("");
     expect(await read("mode")).toMatch(/^drwx------/);
@@ -394,8 +398,38 @@ describe("the program", () => {
     await refuses([await withProgram(link)], "is a link to a shell, an interpreter");
   });
 
-  it("is not started without a PATH outside the folders a session can write", async () => {
-    for (const PATH of [w.writable, "", ".", undefined]) await refuses(["orders", "42"], "PATH names no folder", { env: { PATH } });
+  it("gets Klyro's own PATH, whatever the caller's is", async () => {
+    // A folder that no session can write, with a program of a name that the signed one starts.
+    const own = join(w.safe, "own");
+    await w.script("date", "echo planted", own);
+    const name = await signed(`echo "$PATH"; command -v date; date`);
+    for (const PATH of [`${own}:${SYSTEM}:${own}`, "/sbin:/bin", w.writable, "", ".", undefined]) {
+      const { out, error } = await run([name], { env: { PATH } });
+      expect(error).toBeUndefined();
+      expect(out.split("\n")[0]).toBe(await fixedPath());
+      expect(out.split("\n")[1]).toMatch(/^(\/usr)?\/bin\/date$/);
+      expect(out).not.toContain("planted");
+    }
+  });
+
+  it("does not see NODE_V8_COVERAGE of klyro's own process, which Node would hand on", async () => {
+    vi.stubEnv("NODE_V8_COVERAGE", join(w.writable, "coverage"));
+    try {
+      expect((await run([await signed('echo "[$NODE_V8_COVERAGE]"')])).out).toBe("[]\n");
+      // Without the key in the environment it is given, a program does see it.
+      let seen = "";
+      await programStarter()("/bin/sh", ["-c", "echo $NODE_V8_COVERAGE"], { cwd: w.safe, env: {}, output: (chunk) => (seen += String(chunk)) }).done;
+      expect(seen).toBe(`${join(w.writable, "coverage")}\n`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("gets no folder of that PATH that a session can write, and is not started when none is left", async () => {
+    const writable = (folders: string[]) => async () => parseConfig({ sessions: { sandbox: { writable: folders } } });
+    const { out } = await run([await signed(`echo "$PATH"`)], { over: { config: writable(["/usr/local"]) } });
+    expect(out).toBe(`${(await fixedPath()).split(":").filter((folder) => folder !== "/usr/local/bin").join(":")}\n`);
+    await refuses(["orders", "42"], "a session can write every folder of the PATH", { over: { config: writable(["/usr", "/bin", "/sbin", "/opt"]) } });
   });
 
   it("is not started with an argument that names a path where a session can write", async () => {
@@ -561,7 +595,7 @@ wait`);
     for (const at of ["config", "store"] as const) {
       const { onSignal, send } = signals();
       const store = { readAll: async () => { if (at === "store") send(); return new Map([["db-url", VALUE]]); } };
-      const config = async () => { if (at === "config") send(); return (await import("../src/config.js")).parseConfig({}); };
+      const config = async () => { if (at === "config") send(); return parseConfig({}); };
       expect((await run(["orders", "42"], { over: { onSignal, store, config, start: never } })).error, at).toContain("was stopped");
       expect(await runFolders()).toEqual([]);
       expect(await exists(join(w.paths.stateDir, "sessions", SESSION, "broker.lock"))).toBe(false);

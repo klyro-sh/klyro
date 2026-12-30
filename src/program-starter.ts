@@ -28,7 +28,8 @@ export function withoutTerminalSequences(text: string): string {
 
 export interface StartOptions {
   readonly cwd: string;
-  readonly env: Readonly<Record<string, string>>;
+  /** Exactly what the program gets. A name with `undefined` is one it does not get, also where Node would add it. */
+  readonly env: Readonly<Record<string, string | undefined>>;
   /** Gets both output streams as they come, and which of them a chunk is from; `programStarter` always says so. */
   readonly output: (chunk: Buffer, stream?: "stdout" | "stderr") => void;
 }
