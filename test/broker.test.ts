@@ -18,7 +18,7 @@ import { registerWorkerCommands } from "../src/commands/sessions.js";
 import type { EnvironmentCommand } from "../src/environments/store.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { guardBash } from "../src/plugin/hooks.js";
-import { programStarter } from "../src/program-starter.js";
+import { programStarter, type StartProgram } from "../src/program-starter.js";
 import { LEFT_OUT } from "../src/secret-store/forms.js";
 import { createOutgoingCheck } from "../src/secret-store/outgoing.js";
 import { type SessionRecord, SessionRegistry } from "../src/sessions/registry.js";
@@ -533,6 +533,22 @@ wait`);
     await new Promise((resolve) => dead.once("exit", resolve));
     await writeFile(join(w.paths.stateDir, "sessions", SESSION, "broker.lock"), `${dead.pid}\n`);
     expect((await run(["orders", "42"])).error).toBeUndefined();
+  });
+
+  it("does not wait without end for a group that never goes", async () => {
+    const start: StartProgram = () => ({ done: Promise.resolve(0), gone: new Promise(() => undefined), end: () => undefined });
+    expect(await run(["orders", "42"], { over: { start, goneWaitMs: 1 } })).toEqual({ out: "", err: "", code: 0, error: undefined });
+  });
+
+  it.each([["listed", 0o300], ["written to", 0o500]])("is not started when the config folder cannot be %s, and the refusal names no path", async (_, mode) => {
+    await chmod(w.paths.configDir, mode);
+    try {
+      const { error } = await run(["orders", "42"]);
+      expect(error).toContain("Klyro cannot make the folder that the program runs in, so nothing was started");
+      expect(error).not.toContain(w.paths.configDir);
+    } finally {
+      await chmod(w.paths.configDir, 0o700);
+    }
   });
 
   it("is ended with its children after 5 minutes, and nothing of its output is shown", async () => {

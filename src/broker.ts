@@ -59,6 +59,8 @@ export interface BrokerDeps extends Pick<HelperDeps, "env" | "home" | "stateDir"
   readonly onSignal: (handler: () => void) => () => void;
   /** Runs the limits of the store's read and of the program; `realAfter`, unless a test passes its own. */
   readonly after?: After;
+  /** How long a run waits for the last of the program's group; `GRACE_MS + GONE_WAIT_MS`, unless a test passes its own. */
+  readonly goneWaitMs?: number;
   /** Defaults to `programStarter()`. */
   readonly start?: StartProgram;
 }
@@ -180,8 +182,9 @@ function argumentsOf({ command, args }: EnvironmentCommand, given: readonly stri
 async function checkProgram({ command, program }: EnvironmentCommand, roots: readonly string[]): Promise<void> {
   const found = await safeCommand(program, "", roots, "");
   // Klyro's own text: safeCommand's names a runtime's setting.
-  if ("reason" in found) throw new Refusal(`the program of ${command} is not an executable file, or it is where a session can write, so it was not started; ${ASK}`);
-  if (refusedProgram(basename(await realpath(found.file)))) {
+  const real = "file" in found ? await realpath(found.file).catch(() => undefined) : undefined;
+  if (real === undefined) throw new Refusal(`the program of ${command} is not an executable file, or it is where a session can write, so it was not started; ${ASK}`);
+  if (refusedProgram(basename(real))) {
     throw new Refusal(`the program of ${command} is a link to a shell, an interpreter or another program that is never a broker command, so it was not started; ${ASK}`);
   }
 }
@@ -240,21 +243,30 @@ async function readValues({ store, after = realAfter }: BrokerDeps, stop: Stop):
  * sandbox closes: a history or cache file the program writes there never
  * reaches the worker.
  */
-async function withFolder<T>({ configDir, clock }: BrokerDeps, work: (folder: string) => Promise<T>): Promise<T> {
-  // One that cannot be removed is tried again by a run an hour later.
-  const remove = (folder: string) => rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+async function withFolder<T>(deps: BrokerDeps, work: (folder: string) => Promise<T>): Promise<T> {
+  const folder = await newFolder(deps).catch(() => {
+    // The error is dropped: its text names a path.
+    throw new Refusal(`Klyro cannot make the folder that the program runs in, so nothing was started; ${ASK}`);
+  });
+  try {
+    return await work(folder);
+  } finally {
+    await removeFolder(folder);
+  }
+}
+
+/** One that cannot be removed is tried again by a run an hour later. */
+const removeFolder = (folder: string) => rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+
+/** A new folder for a run, after the removal of those that earlier runs left. */
+async function newFolder({ configDir, clock }: BrokerDeps): Promise<string> {
   for (const name of await readdir(configDir)) {
     if (!name.startsWith(RUN_FOLDER)) continue;
     const left = join(configDir, name);
     const info = await lstat(left).catch(() => undefined);
-    if (info !== undefined && clock.now() - info.mtimeMs > LEFT_FOLDER_MS) await remove(left);
+    if (info !== undefined && clock.now() - info.mtimeMs > LEFT_FOLDER_MS) await removeFolder(left);
   }
-  const folder = await mkdtemp(join(configDir, RUN_FOLDER));
-  try {
-    return await work(folder);
-  } finally {
-    await remove(folder);
-  }
+  return mkdtemp(join(configDir, RUN_FOLDER));
 }
 
 /**
@@ -272,7 +284,7 @@ function programEnv({ platform }: BrokerDeps, { path, variables }: Plan, values:
 }
 
 async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<string, string>, folder: string, stop: Stop): Promise<BrokerResult> {
-  const { start = programStarter(), after = realAfter } = deps;
+  const { start = programStarter(), after = realAfter, goneWaitMs = GRACE_MS + GONE_WAIT_MS } = deps;
   const env = programEnv(deps, plan, values, folder);
   const chunks: Record<"stdout" | "stderr", Buffer[]> = { stdout: [], stderr: [] };
   let bytes = 0;
@@ -298,7 +310,7 @@ async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<stri
   const cancel = after(RUN_LIMIT_MS, () => end(new Refusal("the program ran for more than 5 minutes, so it was ended and nothing of the output is shown"), GRACE_MS));
   const code = await program.done;
   cancel();
-  await gone(program);
+  await gone(program, goneWaitMs);
   if (ended !== undefined) throw ended;
   if (code === undefined) throw new Refusal(`the program could not be started; ${ASK}`);
   const stored = new StoredValues(values);
@@ -311,10 +323,10 @@ async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<stri
   return { code, stdout: shown("stdout"), stderr: shown("stderr") };
 }
 
-/** Waits until nothing of the program's group is left. The timer also keeps this process alive until what ignores SIGTERM got its SIGKILL. */
-async function gone(program: StartedProgram): Promise<void> {
+/** Waits until nothing of the program's group is left, for `waitMs` at most. The timer is a real one, not `after`'s, since it also keeps this process alive until what ignores SIGTERM got its SIGKILL. */
+async function gone(program: StartedProgram, waitMs: number): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([program.gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, GRACE_MS + GONE_WAIT_MS)))]);
+  await Promise.race([program.gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
   clearTimeout(timer);
 }
 
