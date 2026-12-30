@@ -3506,6 +3506,7 @@ A place has one of these kinds, each a pattern over the whole text the worker gi
   - One read of the secret store, for at most 30 seconds.
     An error of it is not repeated, and a secret without a value is a refusal that names the secret.
   - By its path as signed, without a shell, in a process group of its own, with an empty standard input.
+    Right before the start Klyro looks once more whether that path still leads to the file that the checks looked at, neither replaced nor written to since, and refuses when it does not.
     A place becomes its prefix with the worker's text right after it, as one argument.
   - With an environment built from nothing: `PATH`, `HOME` and `TMPDIR`, `LC_ALL` (`en_US.UTF-8` on macOS, `C.UTF-8` on Linux), which a command cannot change, and the command's variables.
   - With a fixed `PATH` of Klyro's own: `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/opt/homebrew/bin` and `/usr/local/bin`, in this order, without those that are missing or that a session can write.
@@ -3622,7 +3623,8 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
   The list of refused programs is not complete, and a renamed interpreter passes it.
   A program, a script or not, that starts another one by its bare name gets the first of that name in the fixed folders of "[Broker commands](#broker-commands)", which can be another one than the owner means, so the owner signs one that uses full paths.
   A path that an argument holds in another way (`-f/path`), a relative one, and one inside a file or a script are not checked for being where a session can write.
-  Klyro looks at the files before the start, and a manager's session, which has no sandbox, can change a program that the owner's own tools can, such as one of Homebrew.
+  Klyro looks at the files before the start, and at the program once more right before it, but what changes in the moment after that is not seen, and the files that arguments name are not looked at again.
+  A manager's session, which has no sandbox, can change a program that the owner's own tools can, such as one of Homebrew.
   While a program runs, any process of the owner's OS user that is outside a sandbox can read its environment, and so the secret: a manager's or the triage's session could.
   A worker's sandboxed command cannot: on macOS its sandbox refuses the read (`kern.procargs2`) for a process it did not start.
   That was tried by hand and has no test, and it was not tried on Linux.

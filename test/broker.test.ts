@@ -5,7 +5,7 @@
  * tests' own list of roots leaves out; the secret store is one in memory.
  */
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Command } from "commander";
@@ -389,6 +389,35 @@ describe("the program", () => {
     await chmod(plain, 0o644);
     await refuses([await withProgram(plain)], refusal);
     await refuses([await withProgram(join(w.safe, "gone"))], refusal);
+  });
+
+  it("is started by its signed path, and not when the file is another one after the checks", async () => {
+    const link = join(w.safe, "changing");
+    await symlink(await w.script("checked", 'echo "$0"'), link);
+    const name = await withProgram(link);
+    expect(await run([name])).toMatchObject({ out: `${link}\n`, error: undefined });
+    const ran = join(w.root, "other-ran");
+    const other = await w.script("other", `touch "${ran}"`);
+    const changes: (() => Promise<void>)[] = [
+      // Another file in the place of the one the link leads to, that file written to, and the link pointed elsewhere.
+      async () => rename(await w.script("moved", `touch "${ran}"`), join(w.safe, "checked")),
+      async () => writeFile(join(w.safe, "checked"), `#!/bin/sh\ntouch "${ran}"\n`),
+      async () => rm(link).then(() => symlink(other, link)),
+    ];
+    for (const change of changes) {
+      const readAll = () => change().then(() => fullStore().readAll());
+      const { out, error } = await run([name], { over: { store: { readAll } } });
+      expect(out).toBe("");
+      expect(error).toContain("the program changed while Klyro checked it, so it was not started");
+      expect(await exists(ran)).toBe(false);
+    }
+  });
+
+  it("is not started after a file error in a check, and the refusal does not repeat it", async () => {
+    const broken = { forTicket: () => readdir(join(w.safe, "no such folder")).then(() => ({ kind: "none" as const })) };
+    const { error } = await run(["orders", "42"], { over: { environments: broken } });
+    expect(error).toContain("Klyro cannot use a file that it needs for a broker command");
+    expect(error).not.toContain("no such folder");
   });
 
   it.each(["bash", "python3.13"])("is not started when its real name is %s", async (name) => {

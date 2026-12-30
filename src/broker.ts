@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { type After, type Clock, realAfter } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
@@ -72,10 +72,19 @@ export interface BrokerResult {
   readonly stderr: string;
 }
 
+/** The file a path leads to: its real path, and what differs when it is replaced or written to. */
+interface ProgramFile {
+  readonly real: string;
+  readonly mark: string;
+}
+
 /** What a run starts, once every check passed. */
 interface Plan {
   readonly session: string;
+  /** As the owner signed it, and as it is started: some programs, such as Debian's `psql`, choose what to do from the name of a link to them. */
   readonly program: string;
+  /** What `fileAt` gave for it when the checks looked at it. */
+  readonly file: ProgramFile;
   readonly args: readonly string[];
   readonly path: string;
   readonly variables: EnvironmentCommand["variables"];
@@ -98,6 +107,10 @@ export async function runBrokerCommand(deps: BrokerDeps, name: string, given: re
       const values = await readValues(deps, stop);
       return withFolder(deps, (folder) => runProgram(deps, plan, values, folder, stop));
     });
+  } catch (error) {
+    // The error of a system call is dropped: its text names a path.
+    if (error instanceof Error && "syscall" in error) throw new Refusal(`Klyro cannot use a file that it needs for a broker command, so there is no output to show; ${ASK}`);
+    throw error;
   } finally {
     release();
   }
@@ -128,12 +141,12 @@ async function planOf(deps: BrokerDeps, name: string, given: readonly string[]):
   const args = argumentsOf(command, given);
   // Only the roots: its `path` is the caller's.
   const { roots } = await programFolders({ ...deps, config: await deps.config() }, { cwd: self.worktree.path });
-  await checkProgram(command, roots);
+  const file = await checkProgram(command, roots);
   const path = await safePath(PROGRAM_PATH, roots);
   // An empty PATH means the current folder to some programs.
   if (path === "") throw new Refusal(`a session can write every folder of the PATH that Klyro gives a broker command, so nothing was started; ${ASK}`);
   await checkFiles(command, args, roots);
-  return { session: self.session, program: command.program, args, path, variables: command.variables };
+  return { session: self.session, program: command.program, file, args, path, variables: command.variables };
 }
 
 type Environment = Extract<Awaited<ReturnType<EnvironmentStore["forTicket"]>>, { kind: "environment" }>;
@@ -178,15 +191,27 @@ function argumentsOf({ command, args }: EnvironmentCommand, given: readonly stri
   });
 }
 
-/** Looks at the program as a file. At signing only its name was looked at. */
-async function checkProgram({ command, program }: EnvironmentCommand, roots: readonly string[]): Promise<void> {
+/** The file that `path` leads to now; undefined when there is none. */
+async function fileAt(path: string): Promise<ProgramFile | undefined> {
+  try {
+    const real = await realpath(path);
+    const { dev, ino, ctimeNs } = await stat(real, { bigint: true });
+    return { real, mark: [dev, ino, ctimeNs].join(" ") };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Looks at the program as a file, and gives that file. At signing only its name was looked at. */
+async function checkProgram({ command, program }: EnvironmentCommand, roots: readonly string[]): Promise<ProgramFile> {
   const found = await safeCommand(program, "", roots, "");
   // Klyro's own text: safeCommand's names a runtime's setting.
-  const real = "file" in found ? await realpath(found.file).catch(() => undefined) : undefined;
-  if (real === undefined) throw new Refusal(`the program of ${command} is not an executable file, or it is where a session can write, so it was not started; ${ASK}`);
-  if (refusedProgram(basename(real))) {
+  const file = "file" in found ? await fileAt(found.file) : undefined;
+  if (file === undefined || (await placeInRoots(file.real, roots)) !== undefined) throw new Refusal(`the program of ${command} is not an executable file, or it is where a session can write, so it was not started; ${ASK}`);
+  if (refusedProgram(basename(file.real))) {
     throw new Refusal(`the program of ${command} is a link to a shell, an interpreter or another program that is never a broker command, so it was not started; ${ASK}`);
   }
+  return file;
 }
 
 /** Refuses when an argument names a file where a session can write: a worker could have written it after the owner signed its path. */
@@ -295,6 +320,9 @@ async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<stri
     ended ??= why;
     program?.end(graceMs);
   };
+  // The read of the store can take long, and the file can be another one by now.
+  const now = await fileAt(plan.program);
+  if (now?.real !== plan.file.real || now.mark !== plan.file.mark) throw new Refusal(`the program changed while Klyro checked it, so it was not started; ${ASK}`);
   // Nothing is awaited from here to the start, so a signal that came before starts nothing.
   if (stop.came()) throw stopped();
   program = start(plan.program, plan.args, {
