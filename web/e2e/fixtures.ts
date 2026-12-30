@@ -743,9 +743,10 @@ const stallFixes: readonly StallFixRow[] = [
 ];
 
 const hoursBefore = (hours: number): string => new Date(Date.parse(AT) - hours * 60 * 60_000).toISOString();
-/** One that got worse with the longest names, one without a title and one on no track. */
+/** One that got worse with the longest names, one with the longest sentence, one without a title and one on no track. */
 const signals: readonly SignalRow[] = [
   { kind: "conflicted-often", ticket: LONG_REF, title: LONG_TITLE, track: LONG_REF, pr: LONG_REF, count: 5, since: hoursBefore(30), worseAt: hoursBefore(1), text: `${LONG_REF} had merge conflicts on 5 different commits` },
+  { kind: "approved-not-merged", ticket: "klyro-sh/klyro#340", title: "Keep the settle time", track: TRACK, pr: LONG_REF, count: 128, since: hoursBefore(128), text: `${LONG_REF} has been approved for at least 128 hours and has not merged: GitHub's merge state does not allow the merge` },
   { kind: "many-review-rounds", ticket: "klyro-sh/klyro#341", track: TRACK, pr: "klyro-sh/klyro#741", count: 6, since: hoursBefore(20), text: "Reviewers asked for changes 6 times on klyro-sh/klyro#741" },
   { kind: "holds-up-many", ticket: "klyro-sh/klyro#342", count: 4, since: hoursBefore(72), text: "4 open tickets wait on klyro-sh/klyro#342" },
 ];

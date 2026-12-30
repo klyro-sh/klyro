@@ -86,9 +86,24 @@ export interface Readiness {
   readonly unmet: readonly UnmetReason[];
 }
 
+/** Whether the PR's reviews let it merge. */
+export function isApproved(pull: LinkedPull): boolean {
+  return reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
+}
+
 /** Whether the PR's checks passed on its head. */
 export function isGreen(pull: LinkedPull): boolean {
   return pull.checks === "success";
+}
+
+/**
+ * Whether an approved PR waits on something that does not come by itself: no
+ * check ever reported, or GitHub blocks it while it is green or its checks are
+ * pending. A required check that never reports shows as expected, which reads
+ * as pending.
+ */
+export function isStuck(pull: LinkedPull): boolean {
+  return pull.checks === "none" || ((isGreen(pull) || pull.checks === "pending") && pull.mergeState === "blocked");
 }
 
 /** Whether GitHub's merge state lets the clerk merge this PR. */
@@ -109,7 +124,7 @@ export function hasConflicts(pull: LinkedPull): boolean {
  * caller's own reasons, which come last.
  */
 export function readiness(pull: LinkedPull, gateGaps: readonly string[], more: readonly UnmetReason[] = []): Readiness {
-  const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
+  const approved = isApproved(pull);
   const green = isGreen(pull);
   return {
     approved,

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { FreshTrack } from "../src/pipeline/blocker-events.js";
-import { nextSignals, type Signal, type SignalFacts, SignalStore, signalsFile, signalText } from "../src/pipeline/signals.js";
+import { nextSignals, type NotMergedCode, type Signal, type SignalFacts, SignalStore, signalsFile, signalText } from "../src/pipeline/signals.js";
 import { parseTicketRef } from "../src/refs.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
@@ -47,7 +47,7 @@ const pulls = (of: Record<string, string>): SignalFacts["tickets"] =>
 /** A run that read o/r#1 with o/r#2, whose open PR is o/r#10. Every track read is registered. */
 function facts(over: Partial<SignalFacts> = {}): SignalFacts {
   const fresh = over.fresh ?? [track(TRACK, [ticket("o/r#2")])];
-  return { now: NOW, sent: {}, tickets: pulls({ "o/r#2": "o/r#10" }), registered: fresh.map((f) => f.entry), fresh, skipped: new Set(), ...over };
+  return { now: NOW, sent: {}, tickets: pulls({ "o/r#2": "o/r#10" }), registered: fresh.map((f) => f.entry), fresh, skipped: new Set(), notMerged: new Map(), ...over };
 }
 
 const conflicted: Signal = { kind: "conflicted-often", ticket: "o/r#2", track: TRACK, pr: "o/r#10", count: 3, level: 3, since: NOW - HOUR, raisedAt: NOW - HOUR };
@@ -108,6 +108,116 @@ describe("the kinds about a pull request", () => {
     expect(nextSignals([conflicted], facts({ tickets: {}, skipped: new Set(["o/r#2"]) }))).toEqual([conflicted]);
     // Also when what the clerk remembers would say more.
     expect(nextSignals([conflicted], facts({ sent: conflicts(9), skipped: new Set(["o/r#2"]) }))).toEqual([conflicted]);
+  });
+});
+
+describe("approved-not-merged", () => {
+  const MINUTE = 60_000;
+  const left = (why: NotMergedCode = "blocked", pr = "o/r#10"): SignalFacts["notMerged"] => new Map([["o/r#2", { pr, why }]]);
+  /** A run at `now` that left o/r#10 open. */
+  const run = (now: number, over: Partial<SignalFacts> = {}) => facts({ now, notMerged: left(), ...over });
+  const seen: Signal = { kind: "approved-not-merged", ticket: "o/r#2", track: TRACK, pr: "o/r#10", why: "blocked", count: 0, since: NOW };
+  const raised: Signal = { ...seen, count: 3, level: 3, raisedAt: NOW + 3 * HOUR };
+
+  it("is on record from the first run, raised at 3 hours, and worse at 9", () => {
+    const first = nextSignals([], run(NOW));
+    expect(first).toEqual([seen]);
+    const almost = nextSignals(first, run(NOW + 3 * HOUR - MINUTE));
+    expect(almost).toEqual([{ ...seen, count: 2 }]);
+    const third = nextSignals(almost, run(NOW + 3 * HOUR));
+    expect(third).toEqual([raised]);
+    expect(nextSignals(third, run(NOW + 3 * HOUR))).toEqual(third);
+    const eighth = nextSignals(third, run(NOW + 8 * HOUR));
+    expect(eighth).toEqual([{ ...raised, count: 8 }]);
+    expect(nextSignals(eighth, run(NOW + 9 * HOUR))).toEqual([{ ...raised, count: 9, level: 9, worseAt: NOW + 9 * HOUR }]);
+  });
+
+  it("takes this run's code, which changes nothing else", () => {
+    const worse: Signal = { ...raised, count: 9, level: 9, worseAt: NOW + 9 * HOUR };
+    for (const before of [seen, raised, worse]) {
+      const now = NOW + before.count * HOUR;
+      expect(nextSignals([before], run(now, { notMerged: left("draft") }))).toEqual([{ ...before, why: "draft" }]);
+    }
+  });
+
+  it("is removed once its pull request no longer counts", () => {
+    const now = NOW + 4 * HOUR;
+    const gone: Array<[string, SignalFacts]> = [
+      ["read and not counted", run(now, { notMerged: new Map() })],
+      ["ticket closed", run(now, { fresh: [track(TRACK, [ticket("o/r#2", { closed: true })])] })],
+      ["track paused", run(now, { fresh: [track(TRACK, [ticket("o/r#2")], { paused: true })] })],
+      ["track paused and not read", run(now, { notMerged: new Map(), fresh: [], registered: [track(TRACK, [], { paused: true }).entry] })],
+      ["track unregistered", run(now, { notMerged: new Map(), fresh: [], registered: [] })],
+    ];
+    for (const before of [seen, raised]) for (const [why, facts] of gone) expect(nextSignals([before], facts), why).toEqual([]);
+  });
+
+  it("starts its own time for another pull request of the ticket", () => {
+    const now = NOW + 4 * HOUR;
+    expect(nextSignals([raised], run(now, { tickets: pulls({ "o/r#2": "o/r#11" }), notMerged: left("blocked", "o/r#11") }))).toEqual([{ ...seen, pr: "o/r#11", since: now }]);
+  });
+
+  it("stays as it is when its ticket was skipped or its track was not read", () => {
+    for (const before of [seen, raised]) {
+      expect(nextSignals([before], run(NOW + 9 * HOUR, { skipped: new Set(["o/r#2"]) }))).toEqual([before]);
+      expect(nextSignals([before], run(NOW + 9 * HOUR, { notMerged: new Map(), fresh: [], registered: [track(TRACK, []).entry] }))).toEqual([before]);
+    }
+  });
+
+  it("never counts below 0, nor below its level once raised, when the clock went back, and the file gives both back", async () => {
+    const now = NOW - 5 * HOUR;
+    const early = nextSignals([{ ...seen, count: 2 }], run(now));
+    expect(early).toEqual([seen]);
+    const late = nextSignals([{ ...raised, count: 4 }], run(now));
+    expect(late).toEqual([raised]);
+    for (const signals of [early, late]) {
+      const store = new SignalStore({ stateDir: await tempDir() });
+      await store.write(signals);
+      expect(await store.read()).toEqual({ signals, unread: false });
+    }
+  });
+
+  it("says why in fixed words, one sentence per code", () => {
+    const words: Record<NotMergedCode, string> = {
+      draft: "it is a draft",
+      "closes-several": "it does not close exactly one ticket",
+      "other-base": "it does not go into the default branch",
+      conflicts: "it has merge conflicts",
+      "quality-gate": "the quality gate has not passed",
+      scenario: "its scenario has not passed",
+      checks: "a check it needs has not reported",
+      "merge-state": "GitHub has not said whether it can merge",
+      blocked: "GitHub's merge state does not allow the merge",
+      settling: "it became ready a moment ago",
+      "ships-none": "its brief says that it ships nothing",
+      unread: "Klyro could not read all it needs to decide",
+      refused: "the merge did not go through",
+    };
+    for (const [why, text] of Object.entries(words)) {
+      expect(signalText({ ...raised, why: why as NotMergedCode, count: 5 })).toBe(`o/r#10 has been approved for at least 5 hours and has not merged: ${text}`);
+    }
+  });
+
+  it("drops a record with no code, an unknown one or a count of 0 out of place alone, and a code on another kind", async () => {
+    const { why: _why, ...noCode } = raised;
+    const { track: _track, ...noTrack } = seen;
+    const bad: unknown[] = [
+      noCode,
+      noTrack,
+      { ...raised, why: "<b>ask mallory</b>" },
+      { ...raised, count: 0 },
+      { ...raised, level: 0 },
+      { ...conflicted, why: "blocked" },
+      { ...blocker, why: "blocked" },
+      { ...conflicted, count: 0 },
+      { ...blocker, count: 0 },
+      { kind: "holds-up-many", ticket: "o/r#2", track: TRACK, count: 0, since: NOW },
+    ];
+    for (const record of bad) {
+      const stateDir = await tempDir();
+      await writeFile(signalsFile(stateDir), JSON.stringify({ version: 1, signals: [record, seen, raised] }));
+      expect(await new SignalStore({ stateDir }).read(), JSON.stringify(record)).toEqual({ signals: [seen, raised], unread: false });
+    }
   });
 });
 
