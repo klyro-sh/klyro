@@ -11,7 +11,9 @@ import { buildProgram } from "../src/cli.js";
 import { sha256 } from "../src/findings-promote.js";
 import { operations } from "../src/linear/operations.js";
 import { type SessionRecord, SessionRegistry } from "../src/sessions/registry.js";
+import { content, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const LINEAR_REF = "linear:example:o/r:APP-42";
@@ -91,6 +93,7 @@ async function world(options: Options = {}) {
       interactive: async () => 0,
       github: { fetch, throttle: false },
       clock: new FakeClock(),
+      secretStore: new FakeSecretStore(),
     });
     program.exitOverride();
     for (const group of program.commands) for (const sub of group.commands) sub.exitOverride().configureOutput({ writeErr: () => {} });
@@ -321,6 +324,18 @@ describe("klyro worker follow-up on Linear", () => {
     await w.write("Another text.");
     expect(await w.open()).toBe(openedAs(52));
     expect(w.gh.requests).toEqual([]);
+  });
+
+  it("creates no issue with the placeholder of a secret of its session, and one with another's", async () => {
+    const w = await linear();
+    await put(w.paths.stateDir, "klyro-worker-a", content("klyro-worker-a", 26_001, { secrets: part() }));
+    await w.write("It uses klyro-secret:openai here.");
+    expect(await failure(w.open())).toBe(
+      "This was not sent to Linear: it holds the placeholder of this session's secret openai. Write the secret's name without `klyro-secret:` before it.",
+    );
+    expect(w.creates()).toEqual([]);
+    await w.write("It uses klyro-secret:example here.");
+    expect(await w.open()).toBe(openedAs(50));
   });
 
   it.each([

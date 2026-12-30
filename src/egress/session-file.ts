@@ -9,6 +9,7 @@ import type { Clock } from "../clock.js";
 import { DNS_NAME, ENVIRONMENT_NAME, isRepoKey, isTrackKey } from "../environments/model.js";
 import { isNotFound, PRIVATE_DIR_MODE, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import type { Env } from "../paths.js";
 import { SECRET_NAME } from "../secret-store/store.js";
 import { SAFE_NAME, sessionDir } from "../sessions/activity.js";
 import { SESSION_PORTS } from "./addresses.js";
@@ -211,6 +212,23 @@ export async function readEgressFile(stateDir: string, session: string, files: E
     return text === undefined ? { kind: "bad", reason: "too-large", stat } : { ...parseContent(text), stat };
   } finally {
     await handle.close();
+  }
+}
+
+/**
+ * The names of the secrets that the egress file of the worker's session in
+ * `env` names, whether or not their entries still count: its shell can still
+ * hold their placeholders. None for any other caller, and none when the file
+ * cannot be read: a placeholder opens nothing, so that must stop no work.
+ */
+export async function workerSecretNames(stateDir: string, env: Env, files?: EgressFileSystem): Promise<readonly string[]> {
+  const session = env.KLYRO_SESSION;
+  if (env.KLYRO_ROLE !== "worker" || session === undefined || !SAFE_NAME.test(session)) return [];
+  try {
+    const read = await readEgressFile(stateDir, session, files);
+    return read.kind === "ok" ? (read.secrets?.names ?? []) : [];
+  } catch {
+    return [];
   }
 }
 

@@ -357,7 +357,8 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       try {
         await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
       } catch (error) {
-        // The body already holds the value, so Klyro cannot write it. The gate has to fail all the same.
+        // The body already holds the value, or the placeholder of a secret of this session, so Klyro cannot
+        // write it. The gate has to fail all the same.
         if (!withheld || !(error instanceof NotSentError)) throw error;
         bodyNotSent = error;
       }

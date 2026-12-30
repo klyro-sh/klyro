@@ -15,6 +15,7 @@ import { SessionService } from "../src/sessions/service.js";
 import { RECORDED_COMMANDS } from "../src/terminal-activity.js";
 import { portalActions } from "../src/web/actions.js";
 import { sampleDecision } from "./decision-fixtures.js";
+import { content, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { EMPTY_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
@@ -223,6 +224,15 @@ describe("a store that cannot be read", () => {
 });
 
 describe("a text without a stored secret", () => {
+  it("may hold a placeholder of the session, so that a worker can say which one does not work", async () => {
+    const w = await world();
+    await put(w.deps.paths.stateDir, S, content(S, 26_001, { secrets: part() }));
+    await w.klyro(["worker", "ask", "klyro-secret:openai gets a 403"], WORKER);
+    expect(w.seen.out).toMatch(/^Asked the manager of o\/r#1 \(event \d/);
+    const files = Object.values(await w.kept()).map((text) => Buffer.from(text, "base64").toString());
+    expect(files.some((text) => text.includes("klyro-secret:openai gets a 403"))).toBe(true);
+  });
+
   it.each(WORK)("works as before, and an empty store decrypts nothing: %s", async (_name, run, done) => {
     for (const empty of [false, true]) {
       const w = await world({ empty });

@@ -2789,6 +2789,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1151 | [Injection](#injection): the variables that make a session's tools trust its certificate authority, built |
 | klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and no worker outside the proxy beside a session with secrets, built |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
+| klyro-sh/klyro#1192 | [Injection](#injection): a worker's text for the tracker and the code host is refused when it holds a placeholder of its session, built |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands): the run |
@@ -3336,6 +3337,20 @@ What leaves there is the name, never the value.
 **Text for the tracker and the code host.**
 A worker's Klyro commands that post text there refuse text that holds the exact placeholder of a secret in its environment.
 An example with another name passes.
+klyro-sh/klyro#1192 built this, in the check that every request that writes passes (`src/secret-store/outgoing.ts`, "[Redaction and leak detection](#redaction-and-leak-detection)"), so no command has a check of its own.
+
+- **Whose.**
+  Only in a worker's session, and only the names in that session's egress file, whether or not the owner's entries still count, since its shell can still hold the placeholders.
+  The owner, the clerk, the runner, a manager and the triage are not checked for placeholders.
+- **What is found.**
+  A placeholder as "What a placeholder is" above says, anywhere in a text.
+  One that is split, encoded or in other letter case goes out.
+- **On a hit** the whole request is not sent, and the error names the secrets and says to write a name without `klyro-secret:` before it.
+  A quality gate report made from a text that holds one sets no status, so the head keeps the one it had.
+- **When it lets a text pass.**
+  The file is read only for a text that holds `klyro-secret:`.
+  When it is missing, bad, cannot be read or names no environment, the text goes out: a placeholder opens nothing, so this must not stop a worker's pull request.
+- **Not checked:** what `klyro worker push` pushes, since code may name an example, and what a session hands to Klyro, such as `klyro worker ask`, since a worker has to be able to say which placeholder does not work.
 
 ### Broker commands
 
@@ -3420,7 +3435,9 @@ This is the second line of defence, for a value that got past the rules above.
     The names are listed at every check, so an added or removed secret counts at once; a value that another process replaced can be missed for that time.
   - **A report.**
     `klyro check report` cuts and changes texts, so what it was made from is checked first, as it was read.
-    A report withheld for a stored secret still fails `klyro/security` when the pull request's body already holds the value and so cannot be written.
+    A report withheld for a stored secret still fails `klyro/security` when the pull request's body already holds the value, or a placeholder of the worker's session, and so cannot be written.
+  - **A second check, for placeholders,** comes after this one in a worker's session: "Text for the tracker and the code host" in [Injection](#injection).
+    Unlike this one, it lets the text pass when it cannot read what it needs.
 - **What a session hands to Klyro** is refused when it holds a stored value, in one of the same forms, before it gets into Klyro's records or another session.
   klyro-sh/klyro#985 built this part (`src/commands/session-texts.ts`).
   - **The commands.**
