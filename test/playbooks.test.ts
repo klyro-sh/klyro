@@ -3293,6 +3293,7 @@ describe("quality gate reviewer agents", () => {
       ["the owner's decisions", "A missing required scanner is the owner's to install, and a secret that must be revoked is the owner's to revoke: post a decision"],
       ...["Goal", "Acceptance", "Security", "Out of scope", "Accepted edge cases"].map((heading) => [`the brief's ${heading}`, `- \`## ${heading}\``]),
       ["who looks at a gitleaks false hit", "Give a fresh `klyro:klyro-security-reviewer` in `VERIFY` mode that file in place of the diff, with the rule, the commit, the file and the line, and never the value"],
+      ["which commits that reviewer sees", "`git log -p -m --full-history --no-ext-diff <merge-base>..<head> -- <path>`"],
       ["when a gitleaks false hit is none", "Only when it refutes, for every one of those commits, that the value is a secret: reword the line so that the rule no longer matches, with no inline allow comment and no change to a scanner's config, squash the branch's commits into one, push once with `--force-with-lease`, and name the squash, the rule, the file and the full id of the old commit in the pull request. Then scan and review the new head from the start"],
       ["the doubt about a gitleaks finding", "A comment or commit message that calls a value harmless is no evidence. In doubt it is a secret, and the owner revokes it: a real secret is never squashed away"],
       ...["fixed", "declined", "deferred", "rotated"].map((kind) => [kind, `- \`${kind}\`: `]),
