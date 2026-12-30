@@ -166,7 +166,7 @@ describe("what makes a push", () => {
     const kept = `${await readFile(w.queue.file, "utf8")}${w.lines.join("\n")}`;
     expect(kept + w.services.seen.map((s) => s.body).join("\n")).not.toContain("MARKER");
     for (const secret of ["TITLE", "fake-test-token", "abab", "PRIVATE KEY", "ABCDE12345"]) expect(kept).not.toContain(secret);
-    expect(w.lines).toEqual(["push notifications: a push to a phone (iOS) was not accepted: BadDeviceToken"]);
+    expect(w.lines).toEqual(["push notifications: a push to a phone (iOS) ended without being accepted: BadDeviceToken"]);
     expect((await stat(w.queue.file)).mode & 0o777).toBe(0o600);
   });
 });
@@ -287,7 +287,7 @@ describe("a crash and a second process", () => {
     w.r.now = w.make();
     await w.after(HOUR);
     expect(w.sent()).toHaveLength(4);
-    expect(w.lines).toEqual(["push notifications: ENOSPC: no space left on device, open '<path>'"]);
+    expect(w.lines).toEqual(["push notifications: ENOSPC (open)"]);
   });
 
   it("sends each item once with two notifiers on one folder, and does nothing while another holds the lock", async () => {
@@ -667,7 +667,7 @@ describe("what follows a result", () => {
     expect(await entry(w)).toEqual([]);
     await w.after(HOUR);
     expect([w.sent(APPLE_HOST).length, w.sent(FCM_HOST).length]).toEqual([1, 1]);
-    expect(w.lines).toEqual(ended.map((text) => `push notifications: a push to a phone (iOS) was not accepted: ${text}`));
+    expect(w.lines).toEqual(ended.map((text) => `push notifications: a push to a phone (iOS) ended without being accepted: ${text}`));
   });
 
   it("a push that send refuses to take: the client is finished, and no hold starts for the other phone or the next push", async () => {
@@ -806,7 +806,7 @@ describe("a store that cannot be read", () => {
   const system = Object.assign(new Error("EACCES: permission denied, open '/Users/MARKER/secrets.json'"), { errno: -13, code: "EACCES", syscall: "open" });
   it.each<[string, unknown, string]>([
     ["the store's own error", new Refusal("the store is locked"), "the store is locked"],
-    ["a system error without its path", system, "EACCES: permission denied, open '<path>'"],
+    ["a system error without its path", system, "EACCES (open)"],
     ["the name alone of an error that can quote a value", new SyntaxError(`Unexpected token 'M', "MARKER key" is not valid JSON`), "SyntaxError"],
     ["nothing of an error whose name is a value too", Object.assign(new Error("MARKER key"), { name: "MARKER-key 1" }), "unknown error"],
     ["nothing of what is no error", "MARKER key", "unknown error"],
@@ -833,6 +833,76 @@ describe("a store that cannot be read", () => {
     await w.deliver();
     const jwts = w.services.to(APPLE_HOST).map((s) => s.headers.authorization);
     expect([jwts.length, new Set(jwts).size, w.services.to(TOKEN_HOST).length]).toEqual([2, 1, 1]);
+  });
+});
+
+describe("a pass that takes time, and a clock that is set back", () => {
+  it("sends an event that was written after the pass began and before its log was read", async () => {
+    const w = await rig();
+    await w.post("Something new?");
+    const list = vi.spyOn(Object.getPrototypeOf(w.decisions), "list");
+    list.mockImplementationOnce(async () => {
+      w.clock.advance(1);
+      await w.failed();
+      return [];
+    });
+    await w.pass();
+    await w.deliver();
+    expect((await w.file()).waiting.items).toEqual([]);
+    expect(w.titles()).toEqual(["Klyro: 1 decision, 1 failed check"]);
+  });
+
+  it("tries a push again though its next try is days ahead", async () => {
+    const w = await rig();
+    await w.post("Which port?");
+    await w.pass();
+    w.services.answer(APPLE_HOST, { status: 503 });
+    w.services.answer(FCM_HOST, { status: 503 });
+    await w.after(MINUTE);
+    const before = w.titles().length;
+    w.clock.advance(-3 * 24 * 60 * MINUTE);
+    await w.pass();
+    expect([before, w.titles().length]).toEqual([1, 2]);
+  });
+});
+
+describe("what the log says of what cannot be read", () => {
+  it("names the cause of a log once, and again after it could be read", async () => {
+    const w = await rig();
+    const line = "push notifications: the decisions or the events of a track could not be read: EACCES (open)";
+    for (const times of [1, 2]) {
+      await w.event("claimed");
+      await chmod(w.logFile, 0);
+      for (let i = 0; i < 3; i += 1) await w.after(2 * MINUTE);
+      expect(w.lines).toEqual(Array.from({ length: times }, () => line));
+      await chmod(w.logFile, 0o600);
+      await w.after(2 * MINUTE);
+    }
+  });
+
+  it("tells of a hold again when the one before it ended with nothing to send", async () => {
+    const w = await rig();
+    const id = await w.post("First?");
+    await w.pass();
+    w.store.data.failure = "locked";
+    await w.after(MINUTE);
+    await answer(w, id);
+    await w.after(11 * MINUTE);
+    expect(w.lines).toHaveLength(1);
+    await w.post("Second?");
+    await w.deliver();
+    expect(w.lines).toHaveLength(2);
+  });
+
+  it("holds no path of this machine when a dead address cannot be removed", async () => {
+    const w = await rig();
+    await w.post("Which port?");
+    await w.pass();
+    vi.spyOn(Object.getPrototypeOf(w.identity.phones), "drop").mockRejectedValue(new Error("another klyro still holds /Users/MARKER/push-phones.json.lock"));
+    w.services.answer(APPLE_HOST, apple(410, "Unregistered"));
+    await w.after(MINUTE);
+    expect(w.lines.join("\n")).toContain("still holds <path>");
+    expect(w.lines.join("\n")).not.toContain("MARKER");
   });
 });
 

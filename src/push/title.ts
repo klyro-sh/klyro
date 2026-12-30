@@ -2,6 +2,7 @@ import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef } from
 import type { StoredSecretCheck } from "../secret-store/outgoing.js";
 import { SECRET_PATTERNS } from "../secrets.js";
 import { cut, dropUnsafe, redactUrl, withoutPaths } from "../text.js";
+import { MAX_TITLE } from "./send.js";
 
 /**
  * The title of a push (SPEC "Push notifications"). Apple and Google can read
@@ -36,7 +37,6 @@ const GROUP_WORDS: Readonly<Record<PushKind, readonly [one: string, several: str
   "failed-checks": ["failed check", "failed checks"],
 };
 
-const MAX_TITLE = 200;
 /** Characters that show nothing, and halves of surrogate pairs: with the flag `u`, a whole pair is one character of another kind. */
 const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Surrogate}]/gu;
 const SPACE_BUT_PLAIN = /[^\S ]/g;
@@ -75,7 +75,7 @@ function ownTitle(source: TitleSource): string | undefined {
 async function safeTitle(text: string, look: StoredSecretCheck["look"]): Promise<string | undefined> {
   const visible = text.replace(INVISIBLE, "");
   const clean = dropUnsafe(visible.replace(/\s+/g, " "));
-  // The second is for a secret with a line end or an invisible character inside: the cleaned text has a space there.
+  // The second is for a secret with a line end or other white space inside: the cleaned text has a space there.
   const forms = [text, dropUnsafe(visible.replace(SPACE_BUT_PLAIN, "")), clean];
   if (forms.some((form) => SECRET_PATTERNS.some((pattern) => form.includes(pattern)))) return undefined;
   const looked = await look(forms);

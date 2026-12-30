@@ -36,7 +36,6 @@ const eventItem = z.strictObject({
   session: z.string().regex(SAFE_NAME).optional(),
 });
 const itemSchema = z.union([decisionItem, eventItem]);
-export type DecisionItem = z.infer<typeof decisionItem>;
 export type EventItem = z.infer<typeof eventItem>;
 export type PushItem = z.infer<typeof itemSchema>;
 

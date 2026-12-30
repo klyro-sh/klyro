@@ -92,6 +92,11 @@ export class PushSources {
     return this.logs.get(key)?.value;
   }
 
+  /** Why the decision folder or a log could not be read last. */
+  errors(): unknown[] {
+    return [this.decisions, ...this.logs.values()].flatMap((kept) => (kept !== undefined && kept.value === undefined ? [kept.error] : []));
+  }
+
   decision(id: string): OpenDecision | undefined {
     return this.decisions?.value?.open.get(id);
   }
@@ -138,8 +143,8 @@ export class PushSources {
     }
     const key = keyOf(item.track);
     const kept = key === undefined ? undefined : this.logs.get(key);
-    // Not registered, or too old.
-    if (kept === undefined || passed(Date.parse(item.at), DAY, now)) return "ended";
+    // Not registered, or too old. An event written since the pass began is later than `now`, and stands.
+    if (kept === undefined || now - Date.parse(item.at) >= DAY) return "ended";
     const log = kept.value;
     if (log === undefined) return "unread";
     const own = log.events.find((event) => event.id === item.event);

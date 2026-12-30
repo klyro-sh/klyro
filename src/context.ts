@@ -93,6 +93,7 @@ import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { FrictionLog, frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js";
+import { safeText, withoutPaths } from "./text.js";
 
 /** The state files (`stateDir`) and the track list (`configDir`) this module opens its stores on, so the live feed watches the same paths. */
 export const klyroFiles = {
@@ -721,7 +722,7 @@ export function pushNotifier(deps: ContextDeps, log: (line: string) => void): Pu
     settings: async () => (await loadConfig(deps.paths.configFile)).config,
     credentials: () => readPushCredentials(secretStore(deps)),
     look: (payload) => outgoingCheck(deps).look(payload),
-    sender: ({ credentials, network }) => pushSender({ ...deps, pushNetwork: network }, { credentials, report: log }),
+    sender: ({ credentials, network }) => pushSender({ ...deps, pushNetwork: network }, { credentials, report: (line) => log(safeText(withoutPaths(line))) }),
     network: deps.pushNetwork ?? REAL_PUSH_NETWORK,
     clock: deps.clock ?? systemClock,
     log,

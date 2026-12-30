@@ -1,5 +1,5 @@
 import { inWindow } from "../away.js";
-import type { Clock } from "../clock.js";
+import { type Clock, DAY } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import { fileExists, IdentityStoreError } from "../identity/common.js";
 import { LockTimeoutError, withLock } from "../lock.js";
@@ -29,7 +29,7 @@ import { closable, type ClosableNetwork, MINUTE, type PushNetwork } from "./tran
 export const PASS_MS = 5_000;
 /** How long a new push waits for more items, and after the push before it. */
 const GROUP_MS = MINUTE;
-/** No push is made or tried for this long after the phones, the clients or the keys could not be read. */
+/** No push is made or tried for this long after one could not be sent, since `send` rejected. */
 const HOLD_MS = 10 * MINUTE;
 /** The least wait after each try but the last. */
 const WAITS_MS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 60 * MINUTE] as const;
@@ -132,7 +132,7 @@ export class PushNotifier {
 
   private async guarded(): Promise<void> {
     try {
-      if (await this.whole()) this.said.clear();
+      if ((await this.whole()) && this.sources.errors().length === 0) this.said.clear();
     } catch (error) {
       this.logOnce(`push notifications: ${causeOf(error)}`);
     }
@@ -221,12 +221,18 @@ export class PushNotifier {
 
   // ---- what is new ----
 
+  /** Says why decisions or events do not come: the pass goes on without what cannot be read. */
+  private tellUnread(): void {
+    for (const error of this.sources.errors()) this.logOnce(`push notifications: the decisions or the events of a track could not be read: ${causeOf(error)}`);
+  }
+
   /** Notes all that is there as seen, so that nothing old is ever sent. */
   private async firstLook(start: number): Promise<void> {
     this.sources.forget();
     this.lookBefore.clear();
     const { tracks, decisions } = await this.sources.read([], start);
     if (decisions.value === undefined) throw decisions.error;
+    this.tellUnread();
     const { open, unread } = decisions.value;
     const logs = [...tracks].map(([key, track]) => {
       const log = this.sources.log(key);
@@ -238,6 +244,7 @@ export class PushNotifier {
   /** Brings the queue up to date: what ended goes, and what is new comes. It works on what is kept in memory too, since another process may have written the queue. */
   private async look({ queue, start, settings, phones }: Pass): Promise<void> {
     const { tracks, decisions: { value: decisions } } = await this.sources.read(queue.decisions, start);
+    this.tellUnread();
     const fresh: PushItem[] = [];
 
     if (decisions !== undefined) {
@@ -316,6 +323,8 @@ export class PushNotifier {
       const made = this.newPush(pass);
       if (made !== undefined) due.push(...(await this.dueTries(pass, [made], look)));
     }
+    // The hold is over and nothing is tried: a later one does not follow it directly.
+    if (this.hold !== undefined && due.length === 0) this.outage = false;
     this.hold = undefined;
     // Before the first request: after a crash the push goes out with the id it has here.
     await save();
@@ -339,7 +348,8 @@ export class PushNotifier {
   private async dueTries({ start, settings, phones }: Pass, pushes: readonly MadePush[], look: StoredSecretCheck["look"]): Promise<DueTry[]> {
     const tries: DueTry[] = [];
     for (const push of pushes) {
-      const clients = push.clients.filter(({ next }) => next <= start);
+      // No wait is longer than a day, so a later time says that the clock was set back.
+      const clients = push.clients.filter(({ next }) => next <= start || next - start > DAY);
       if (clients.length === 0) continue;
       const states = push.items.map((item) => this.standing(item, settings, start));
       const live = push.items.filter((_, i) => states[i] === "stands");
@@ -406,7 +416,7 @@ export class PushNotifier {
       const least = WAITS_MS[tries - 1];
       if (wait !== undefined && least !== undefined && tries < MAX_TRIES) return [{ client, tries, next: now + Math.max(wait, least) }];
       const text = endText(result);
-      if (text !== undefined) this.deps.log(`push notifications: a push to a phone (${PUSH_PLATFORM_WORDS[platform]}) was not accepted: ${text}`);
+      if (text !== undefined) this.deps.log(`push notifications: a push to a phone (${PUSH_PLATFORM_WORDS[platform]}) ended without being accepted: ${text}`);
       return [];
     });
   }
@@ -414,15 +424,17 @@ export class PushNotifier {
 
 /**
  * Why a pass failed or `send` rejected, for the log. The phones', the clients' and the secret
- * store's own errors, and the system's, hold no key, push token or title. Any
- * other error can quote what it was given, as a `SyntaxError` does, so only its
+ * store's own errors hold no key, push token or title, and of the system's the
+ * code and the call are told. Any other error can quote what it was given, as a `SyntaxError` does, so only its
  * name is told.
  */
 function causeOf(error: unknown): string {
   if (!(error instanceof Error)) return "unknown error";
-  const { errno, syscall } = error as NodeJS.ErrnoException;
-  const known = error instanceof Refusal || error instanceof IdentityStoreError || error instanceof PushPhonesUnreadableError || (typeof errno === "number" && typeof syscall === "string");
+  const { errno, code, syscall } = error as NodeJS.ErrnoException;
+  const known = error instanceof Refusal || error instanceof IdentityStoreError || error instanceof PushPhonesUnreadableError;
   if (known) return safeText(withoutPaths(error.message));
+  // Not its message: that names the file, and a temporary one has another name each time.
+  if (typeof errno === "number" && syscall !== undefined) return safeText(withoutPaths(`${code} (${syscall})`));
   return /^[A-Za-z]{1,60}$/.test(error.name) ? error.name : "unknown error";
 }
 
