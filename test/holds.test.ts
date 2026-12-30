@@ -1,6 +1,6 @@
 /** Why a ticket is on hold and until when: `klyro ticket status <issue> held --reason --until`, the page's status change and the clerk's cleanup. */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -252,6 +252,21 @@ describe("the clerk's run", () => {
     expect(await w.left()).toEqual([T, "o/r#21"]);
     await w.klyro("clerk");
     expect(await w.left()).toEqual([T]);
+  });
+
+  it("tries once and notes it once when the record cannot be changed, and removes the entries on its next run", async () => {
+    const w = await twoTracks();
+    await w.write([T, "o/r#21", "x/y#1"]);
+    for (const ref of [T, "o/r#21"]) w.gh.issue(ref).labels = ["klyro:new"];
+    const lock = join(w.paths.stateDir, "holds.lock");
+    await writeFile(lock, `${process.pid}\n`);
+    const { out, error } = await w.klyro("clerk");
+    expect(error).toBeUndefined();
+    expect(out.split("\n").filter((line) => line.includes("the reasons of ended holds could not be removed"))).toHaveLength(1);
+    expect(await w.left()).toEqual([T, "o/r#21", "x/y#1"]);
+    await rm(lock);
+    await w.klyro("clerk");
+    expect(await w.left()).toEqual([]);
   });
 
   it("keeps every entry of a ticket on no track it read while one track cannot be read", async () => {

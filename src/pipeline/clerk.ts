@@ -321,7 +321,7 @@ export class Clerk {
   }
 
   /** The hold notes this run started with; none, with one note, when they cannot be read, and none on a dry run, which removes nothing. */
-  private async holdNotes(note: (line: string) => void): Promise<ReadonlySet<string>> {
+  private async holdNotes(note: (line: string) => void): Promise<Set<string>> {
     if (this.deps.dryRun === true) return new Set();
     try {
       return new Set((await this.holds.read()).keys());
@@ -332,23 +332,25 @@ export class Clerk {
   }
 
   /** Removes the hold notes of a track's tickets that are not on hold any more, also when their label was changed on GitHub. */
-  private async dropHoldNotes(tickets: readonly Ticket[], noted: ReadonlySet<string>, note: (line: string) => void): Promise<void> {
+  private async dropHoldNotes(tickets: readonly Ticket[], noted: Set<string>, note: (line: string) => void): Promise<void> {
     const over = tickets.filter((t) => t.statusProblem === undefined && (t.closed || t.status !== "held")).map((t) => holdKey(t.ref));
-    await this.removeHoldNotes(over.filter((key) => noted.has(key)), note);
+    await this.removeHoldNotes(over.filter((key) => noted.has(key)), noted, note);
   }
 
   /** Removes the hold notes of tickets on none of `tracks`, which are all the registered ones, read fresh: a track added again would show a note that may be out of date. With no track every note goes; with a ticket list that is cut, none does. */
-  private async dropUntrackedHoldNotes(tracks: readonly FreshTrack[], noted: ReadonlySet<string>, note: (line: string) => void): Promise<void> {
+  private async dropUntrackedHoldNotes(tracks: readonly FreshTrack[], noted: Set<string>, note: (line: string) => void): Promise<void> {
     if (tracks.some((t) => t.track.ticketsTruncated)) return;
     const tracked = new Set(tracks.flatMap((t) => t.track.tickets.map((ticket) => holdKey(ticket.ref))));
-    await this.removeHoldNotes([...noted].filter((key) => !tracked.has(key)), note);
+    await this.removeHoldNotes([...noted].filter((key) => !tracked.has(key)), noted, note);
   }
 
-  private async removeHoldNotes(keys: readonly string[], note: (line: string) => void): Promise<void> {
+  /** A failure empties `noted`, so that the rest of the run neither waits for the lock again nor says the same twice. */
+  private async removeHoldNotes(keys: readonly string[], noted: Set<string>, note: (line: string) => void): Promise<void> {
     if (keys.length === 0) return;
     try {
       await this.holds.remove(keys);
     } catch (error) {
+      noted.clear();
       note(`the reasons of ended holds could not be removed (${errorReason(error)}); tried again next run`);
     }
   }
