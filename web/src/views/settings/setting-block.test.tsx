@@ -63,9 +63,8 @@ async function open(section: string, settings: Partial<SettingsView["settings"]>
   return document.querySelector<HTMLElement>(".settings-body > div:not([hidden])")!;
 }
 
-const ABOVE = '.setting-access > section:not([aria-labelledby="access-settings"])';
 /** The elements of a tab that have the look of a block, in their order. */
-const blocksOf = (tab: HTMLElement) => [...tab.querySelectorAll<HTMLElement>(`.setting-block, ${ABOVE}`)];
+const blocksOf = (tab: HTMLElement) => [...tab.querySelectorAll<HTMLElement>(".setting-block")];
 /** A block's heading, and the line under it. */
 function headOf(block: HTMLElement): readonly [name: string | null | undefined, about: string | undefined] {
   const heading = block.querySelector(":scope > .setting-block-head > h3, :scope > h2, :scope > .setting-track > summary > strong") ?? block.querySelector(":scope > summary");
@@ -116,6 +115,7 @@ describe("the blocks of Settings", () => {
       expect(element.getAttribute("role")).toBe("group");
       expect(document.getElementById(element.getAttribute("aria-labelledby") ?? "")).toBe(heading);
       expect(heading?.children).toHaveLength(0);
+      expect(document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent).toBe(headOf(element)[1]);
     }
   });
 });

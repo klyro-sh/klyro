@@ -12,7 +12,7 @@ import { settingLabel } from "./SettingRow";
 import { barButton, barCommand, barError, barLine, flipKey, saveKey, saveOf } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
 import { SETTINGS_DEFAULTS, SETTINGS_VIEW } from "./test-defaults";
-import { CHANGED } from "./test-row";
+import { CHANGED, CONTROL } from "./test-row";
 
 const server = useConfigServer();
 const TRACK = "o/r#1";
@@ -52,7 +52,7 @@ async function open(path: string, { switches = {}, values = {}, remote = false, 
 
 const TRACKS = "/settings?section=tracks";
 const HOUSEKEEPING = "/settings?section=housekeeping";
-const box = (key: string, scope?: string) => screen.getByLabelText(settingLabel(key, scope), { selector: ":not([role=group])" }) as HTMLInputElement;
+const box = (key: string, scope?: string) => screen.getByLabelText(settingLabel(key, scope), CONTROL) as HTMLInputElement;
 const sent = () => server.calls.filter((c) => c.body !== undefined).map(({ path, body }) => [path, body]);
 const resetOf = (key: string, scope?: string) => within(rowOf(key)).getByRole("button", { name: `Reset ${settingLabel(key, scope)} to default`, hidden: true });
 const question = (key: string) => SETTINGS_HELP[key]!.confirm!.text;

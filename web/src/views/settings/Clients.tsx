@@ -37,7 +37,7 @@ export function Clients({ clients, ...row }: RowProps & { clients: readonly Clie
   // Without the clients nobody can say that a key's client is gone.
   const lone = clients === undefined ? [] : (signingKeys ?? []).filter((k) => !clients.some((c) => c.id === k.client));
   return (
-    <section aria-labelledby="approved-clients">
+    <section aria-labelledby="approved-clients" className="setting-block">
       <h2 id="approved-clients">Approved clients</h2>
       <p className="muted small">The programs you approved to use Klyro.</p>
       {clients === undefined ? (

@@ -69,7 +69,7 @@ h1 + .k-tabs { margin-top: var(--space-5); }
 .status.error { color: var(--bad); }
 .notice { background: var(--warn-soft); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
 /* One track among other tracks, or one group of a tab of Settings, as a block of its own. Its padding is the view's. */
-.track-block, .setting-block, .setting-access > section:not([aria-labelledby="access-settings"]) { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.track-block, .setting-block { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .track-block + .track-block, .setting-block + .setting-block { margin-top: var(--space-7); }
 /* A dialog may stand between two sections. */
 .setting-access > section ~ section { margin-top: var(--space-7); }

@@ -859,7 +859,7 @@ export function viewWidth({ held, expected, fills, parts }: ViewWidth): Problem[
 
 /** `settings-section`: two blocks of the open tab of Settings that follow each other do not stand `--space-7` apart, or no two do. */
 export function blockGaps(): Problem[] {
-  const block = '.setting-block, .setting-access > section:not([aria-labelledby="access-settings"])';
+  const block = ".setting-block";
   const wanted = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-7"));
   const gaps = [...document.querySelectorAll(block)].flatMap((above) => {
     const below = above.nextElementSibling;

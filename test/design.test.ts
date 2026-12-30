@@ -800,21 +800,18 @@ describe("a button without the page's own rules", () => {
 });
 
 describe("a block of Settings", () => {
-  const SECTION = '.setting-access > section:not([aria-labelledby="access-settings"])';
-
   it("looks as a track's, with its padding, width and heading in settings.css and nothing set in both", async () => {
     const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
     const settings = await readFile(join(WEB_SRC, "views", "settings", "settings.css"), "utf8");
-    for (const block of [".setting-block", SECTION]) {
-      expect(declsFor(styles, block), block).toEqual(declsFor(styles, ".track-block"));
-      const own = rules(settings).filter((r) => r.selectors.includes(block)).flatMap((r) => Object.keys(r.decls));
-      expect(own.filter((p) => /^(background|border|margin)/.test(p)), block).toEqual([]);
-      const wide = declsFor(settings.slice(0, settings.indexOf("@media")), block);
-      expect([wide.padding, wide["max-width"]], block).toEqual(["var(--space-6)", "calc(var(--row-width) + 2 * var(--space-6))"]);
-      expect(declsFor(mediaBody(settings, "max-width: 720px"), block), block).toEqual({ padding: "var(--space-5)" });
-    }
+    const block = ".setting-block";
+    expect(declsFor(styles, block)).toEqual(declsFor(styles, ".track-block"));
+    const own = rules(settings).filter((r) => r.selectors.includes(block)).flatMap((r) => Object.keys(r.decls));
+    expect(own.filter((p) => /^(background|border|margin)/.test(p))).toEqual([]);
+    const wide = declsFor(settings.slice(0, settings.indexOf("@media")), block);
+    expect([wide.padding, wide["max-width"]]).toEqual(["var(--space-6)", "calc(var(--row-width) + 2 * var(--space-6))"]);
+    expect(declsFor(mediaBody(settings, "max-width: 720px"), block)).toEqual({ padding: "var(--space-5)" });
     for (const next of [".setting-block + .setting-block", ".setting-access > section ~ section"]) expect(declsFor(styles, next), next).toEqual({ "margin-top": "var(--space-7)" });
-    for (const heading of [".setting-block-head > h3", `${SECTION} > h2`, ".setting-track > summary > strong", ".setting-config > summary"]) {
+    for (const heading of [".setting-block-head > h3", ".setting-block > h2", ".setting-track > summary > strong", ".setting-config > summary"]) {
       expect(declsFor(settings, heading), heading).toMatchObject({ "font-size": "var(--text-lead)", "font-weight": "var(--weight-section)" });
     }
     // A part of a block that has a line of its own would draw a second edge.

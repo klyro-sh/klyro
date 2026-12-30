@@ -6,12 +6,14 @@
 .setting-row, .setting-bar, form.setting-form, .setting-prompt, .setting-history, .setting-note, .setting-runtime-status { max-width: var(--row-width); }
 .setting-list > h3 { margin: var(--space-6) 0 var(--space-2); }
 /* A group of a tab as a block, and each section of Access: the surface, the edge and the space between two are in styles.css, which loads after this file. */
-.setting-block, .setting-access > section:not([aria-labelledby="access-settings"]) { grid-template-columns: minmax(0, 1fr); max-width: calc(var(--row-width) + 2 * var(--space-6)); padding: var(--space-6); }
+.setting-block { grid-template-columns: minmax(0, 1fr); max-width: calc(var(--row-width) + 2 * var(--space-6)); padding: var(--space-6); }
 .setting-block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
-.setting-block-head > h3, .setting-access > section:not([aria-labelledby="access-settings"]) > h2 { margin: 0; }
-.setting-block-head > h3, .setting-access > section:not([aria-labelledby="access-settings"]) > h2, .setting-track > summary > strong, .setting-config > summary { font-size: var(--text-lead); font-weight: var(--weight-section); }
+.setting-block-head > h3, .setting-block > h2 { margin: 0; }
+.setting-block-head > h3, .setting-block > h2, .setting-track > summary > strong, .setting-config > summary { font-size: var(--text-lead); font-weight: var(--weight-section); }
 /* The line that says what the block is for. */
-.setting-block-head + p, .setting-access > section:not([aria-labelledby="access-settings"]) > h2 + p { margin: var(--space-2) 0 0; }
+.setting-block-head + p, .setting-block > h2 + p { margin: var(--space-2) 0 0; }
+/* The line for what a section of Access did takes no room while it says nothing. */
+.setting-block > .status:empty { min-height: 0; margin: 0; }
 .setting-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(20rem, 45%)); gap: var(--space-3) var(--space-6); align-items: start; padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
 .setting-row > * { grid-column: 1 / -1; }
 .setting-row:last-child { border-bottom: none; }
@@ -87,7 +89,7 @@
 .setting-page > .view-head { margin-bottom: var(--space-6); }
 .k-field.setting-search { flex: 0 1 18rem; }
 @media (max-width: 720px) {
-  .setting-block, .setting-access > section:not([aria-labelledby="access-settings"]) { padding: var(--space-5); }
+  .setting-block { padding: var(--space-5); }
   .setting-filters { grid-template-columns: minmax(0, 1fr); }
   .k-field.setting-search { flex-basis: 100%; }
   /* Only a switch, a number and a short value stay beside the text. */

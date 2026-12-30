@@ -27,16 +27,19 @@ export function CountedChanges({ children }: { children: (badge: ReactNode) => R
 
 /** One group of a tab: its heading with the number of changed settings beside it, one line that says what it is for, and its rows. */
 export function SettingBlock({ title, about, children }: { title: string; about: string; children: ReactNode }) {
-  const heading = useId();
+  const id = useId();
+  const [heading, line] = [`${id}-heading`, `${id}-line`];
   return (
     <CountedChanges>
       {(badge) => (
-        <div className="setting-list setting-block" role="group" aria-labelledby={heading}>
+        <div className="setting-list setting-block" role="group" aria-labelledby={heading} aria-describedby={line}>
           <div className="setting-block-head">
             <h3 id={heading}>{title}</h3>
             {badge}
           </div>
-          <p className="muted small">{about}</p>
+          <p id={line} className="muted small">
+            {about}
+          </p>
           {children}
         </div>
       )}
