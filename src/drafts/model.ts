@@ -323,6 +323,14 @@ export const sectionsSchema = z.strictObject({
 });
 export type DraftSections = z.infer<typeof sectionsSchema>;
 
+/** `section-notices.json`: the entries of `sections.json` the owner settled. One counts as settled only while its number, counted from 1, its hash and its time all match. */
+export const sectionNoticesSchema = z.strictObject({
+  version: z.literal(DRAFT_VERSION),
+  draft: z.string().regex(DRAFT_ID, "must be a draft id"),
+  settled: z.array(z.strictObject({ number: z.number().int().min(1), hash, at: time })),
+});
+export type DraftSectionNotices = z.infer<typeof sectionNoticesSchema>;
+
 /** The most problems one message lists. */
 const MAX_PROBLEMS = 20;
 

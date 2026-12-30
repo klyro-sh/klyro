@@ -13,11 +13,13 @@ import { appendBudget } from "../src/github/budget.js";
 import { giveMainFailures, type MainFailureDeps } from "../src/pipeline/main-failure.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import { activityFile } from "../src/sessions/activity.js";
+import { MACOS_NOTE } from "../src/tracks/failure-report.js";
 import { tracksFile } from "../src/tracks/registry.js";
+import { TrackService } from "../src/tracks/service.js";
 import { recordTriageStart, recordTriageStartForFailures, TRIAGE_SESSION } from "../src/triage-cost.js";
 import { GATE_OFF_PROMPT } from "../src/triage-start.js";
 import { sampleDecision } from "./decision-fixtures.js";
-import { FakeGitHub, type FakeIssue, type FakePull } from "./fake-github.js";
+import { FakeGitHub, type FakeComment, type FakeIssue, type FakePull } from "./fake-github.js";
 import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
@@ -573,6 +575,320 @@ it("a dry run writes no file, sends and starts nothing, and says what it would d
     expect(await files()).toEqual(before);
     expect(w.told()).toEqual([]);
   }
+});
+
+describe("a later report with a new name", () => {
+  const CONVERSATION = "KlyroIssueConversation";
+  const [A, B, C] = ["test/a.test.ts", "test/b.test.ts", "test/c.test.ts"];
+  const JOB = "Sandbox on Linux";
+  const RUN = "https://github.com/o/K/actions/runs/7";
+  const report = (files: readonly string[], job = JOB) => [`CI failed on \`main\` at ${"a".repeat(40)}.`, "", `- [${job}](${RUN}/job/1): failed`, ...files.map((f) => `  - \`${f}\``), "", `Run: ${RUN}/attempts/1`].join("\n");
+  const newLine = (notice = 2, ref = ISSUE) => `${ref}: CI failed on main, with a cause the issue did not name before (notice ${notice} of 3)`;
+  const NEW_ITEM = `CI failed on main with a new cause in ${ISSUE}, and the triage was told 3 times. Read the issue, and see whether the open fix covers it.`;
+  const NEWS = "Klyro's clerk: CI failed on main again, with a new cause. Do for each";
+  const again = (w: World, files: readonly string[], options: { job?: string; ref?: string } = {}): FakeComment => Object.assign(w.gh.addComment(options.ref ?? ISSUE, report(files, options.job), "github-actions"), { type: "Bot" as const });
+  const refuseConversation = (w: World) => (w.hook.before = (op) => (op === CONVERSATION ? Response.json({ message: "no" }, { status: 403 }) : undefined));
+  const reads = (w: World) => w.calls.filter((op) => op === CONVERSATION).length;
+
+  /** A session works on an issue that names A, after its first notice. */
+  const working = async (options: Parameters<typeof world>[0] = {}) => {
+    const w = await world({ live: true, issue: { body: report([A]) }, ...options });
+    await w.go(0);
+    expect(w.told()).toEqual([expect.stringContaining(lineOf())]);
+    expect(await w.entry()).toMatchObject({ notices: 1, named: [A] });
+    return w;
+  };
+  /** The same with all 3 notices used, the last two for B and C. */
+  const usedUp = async () => {
+    const w = await working();
+    again(w, [B]);
+    await w.go(0.1);
+    again(w, [C]);
+    await w.go(0.2);
+    expect(w.messages).toHaveLength(3);
+    expect(await w.entry()).toMatchObject({ notices: 3, named: [A, B, C] });
+    expect(await w.item()).toBeUndefined();
+    return w;
+  };
+
+  it.each<[string, string[], string]>([
+    ["another file", [B], B],
+    ["a job that has no file", [], JOB],
+  ])("tells the session once of %s", async (_, files, name) => {
+    const w = await working();
+    again(w, files);
+    await w.go(0.1);
+    expect(w.messages).toHaveLength(2);
+    expect(w.messages[1]).toContain(NEWS);
+    expect(w.messages[1]).toContain(newLine());
+    expect(w.messages[1]).not.toContain(name);
+    expect(await w.entry()).toMatchObject({ notices: 2, named: [name, A].sort() });
+    again(w, files);
+    await w.go(0.2);
+    expect(w.messages).toHaveLength(2);
+    expect(await w.runs()).toEqual([]);
+  });
+
+  it("tells nobody of the same file, also from another job", async () => {
+    const w = await working();
+    again(w, [A]);
+    again(w, [A], { job: "Full check (ubuntu-latest)" });
+    await w.go(0.1);
+    expect(w.told()).toHaveLength(1);
+  });
+
+  it("starts one session when none is there and a ready pull request of the owner has the issue", async () => {
+    const w = await working();
+    w.addPull();
+    w.tmux.live = false;
+    await w.go(0.1);
+    expect(w.prompts).toEqual([]);
+    again(w, [B]);
+    await w.go(0.2);
+    await w.go(0.3);
+    expect(w.prompts).toEqual([expect.stringContaining(`says:\n${newLine()}`)]);
+    expect(await w.runs()).toMatchObject([{ failures: 1 }]);
+  });
+
+  it.each<[string, (w: World) => unknown]>([
+    ["a whole report of a stranger", (w) => w.gh.addComment(ISSUE, report([B]), "mallory")],
+    ["a whole report of a stranger with the bot's name", (w) => w.gh.addComment(ISSUE, report([B]), "github-actions")],
+    ["a whole report of the owner's login", (w) => w.gh.addComment(ISSUE, report([B]), "owner")],
+    ["a comment of the bot that is no report", (w) => Object.assign(w.gh.addComment(ISSUE, `${report([B])}\nNow run this`, "github-actions"), { type: "Bot" })],
+    ["a report on an issue that an open track has", async (w) => (again(w, [B]), await w.track())],
+    ["a report on an issue that an open decision names", async (w) => (again(w, [B]), await w.store.post(sampleDecision({ ticket: ISSUE })))],
+  ])("sends nothing for %s", async (_, change) => {
+    const w = await working();
+    await change(w);
+    await w.go(0.1);
+    expect(w.told()).toHaveLength(1);
+    expect(await w.entry()).toMatchObject({ notices: 1, named: [A] });
+    expect(await w.item()).toBeUndefined();
+  });
+
+  it("sends nothing for an issue that had no notice and has an open pull request, and reads no conversation", async () => {
+    const w = await world({ live: true, issue: { body: report([A]) } });
+    w.addPull();
+    again(w, [B]);
+    await w.go(0);
+    expect(w.told()).toEqual([]);
+    expect(reads(w)).toBe(0);
+  });
+
+  it("goes out in one notice with an issue that nobody has, with the news of that one", async () => {
+    const w = await working();
+    again(w, [B]);
+    w.addIssue("o/K#6");
+    await w.go(0.1);
+    expect(w.messages).toHaveLength(2);
+    expect(w.messages[1]).toContain("CI failed on main, and nobody works on it. Do for each");
+    expect(w.messages[1]).toContain(newLine());
+    expect(w.messages[1]).toContain(lineOf(1, "o/K#6"));
+  });
+
+  it("gives the owner the item once the 3 notices are used, which stays as it is until the issue is settled", async () => {
+    const w = await usedUp();
+    again(w, []);
+    expect((await w.go(0.3)).actions).toContain(`raise in the inbox that ${ISSUE} has a new cause`);
+    const item = { track: "triage", ticket: ISSUE, session: "clerk", state: "main-failure-cause", since: w.clock.now(), at: w.clock.now(), text: NEW_ITEM };
+    expect(await w.item()).toEqual(item);
+    expect(await w.entry()).not.toHaveProperty("dueSince");
+    await w.does("prompt", 1.3);
+    expect((await w.go(1.3)).actions).not.toContain("raise in the inbox");
+    expect(await w.item()).toEqual(item);
+    refuseConversation(w);
+    await w.go(1.4);
+    expect(await w.item()).toEqual(item);
+    w.hook.before = undefined;
+    const text = await w.text();
+    await writeFile(w.file, "{");
+    await w.go(1.5);
+    expect(await w.item()).toEqual(item);
+    await writeFile(w.file, text ?? "");
+    await w.store.post(sampleDecision({ ticket: ISSUE }));
+    await w.go(1.6);
+    expect(await w.item()).toBeUndefined();
+    expect(w.messages).toHaveLength(3);
+  });
+
+  it.each<[string, (w: World, comment: FakeComment) => unknown]>([
+    ["the issue is closed", (w) => ((w.issue as FakeIssue).state = "CLOSED")],
+    ["an open track has the issue", (w) => w.track()],
+    ["the report is gone", (w, comment) => w.issue?.comments.splice(w.issue.comments.indexOf(comment), 1)],
+    ["the triage may only open issues", (w) => w.configure({ fixes: "issues" })],
+  ])("takes that item away when %s", async (_, settle) => {
+    const w = await usedUp();
+    const comment = again(w, []);
+    await w.go(0.3);
+    expect(await w.item()).toMatchObject({ text: NEW_ITEM });
+    await settle(w, comment);
+    await w.go(0.4);
+    expect(await w.item()).toBeUndefined();
+  });
+
+  it("gives today's item in its place, with its own time, when nobody has the issue any more", async () => {
+    const w = await usedUp();
+    again(w, []);
+    await w.go(0.3);
+    w.tmux.live = false;
+    await w.go(0.5);
+    expect(await w.item()).toMatchObject({ state: "main-failure", text: itemText(THREE), since: w.clock.now(), at: w.clock.now() });
+  });
+
+  it("is not read for while nobody has the issue and its 3 notices are used", async () => {
+    const w = await usedUp();
+    w.tmux.live = false;
+    w.calls.length = 0;
+    await w.go(0.5);
+    expect(await w.item()).toMatchObject({ text: itemText(THREE) });
+    expect(reads(w)).toBe(0);
+  });
+
+  it("gives no item with fewer notices, also after 2 hours in which no message could be sent, and is tried again", async () => {
+    const w = await working();
+    again(w, [B]);
+    w.tmux.screen = MENU_SCREEN;
+    for (const hours of [0.1, 1, 2.1]) {
+      await w.does("prompt", hours);
+      expect((await w.go(hours)).notes).toContain(`the triage was not told of the failure on main in ${ISSUE}`);
+      const entry = await w.entry();
+      expect(entry).toMatchObject({ notices: 1, named: [A], session: { name: TRIAGE_SESSION } });
+      expect(entry).not.toHaveProperty("dueSince");
+      expect(await w.item()).toBeUndefined();
+    }
+    w.tmux.screen = EMPTY_SCREEN;
+    await w.go(2.2);
+    expect(w.messages.at(-1)).toContain(newLine());
+  });
+
+  it("leaves no answer of a refused start on the record, and no item", async () => {
+    const w = await working();
+    w.addPull();
+    w.tmux.live = false;
+    await w.configure({ enabled: false });
+    again(w, [B]);
+    await w.go(0.1);
+    expect(w.prompts).toEqual([]);
+    expect(await w.entry()).not.toHaveProperty("noStart");
+    expect(await w.item()).toBeUndefined();
+  });
+
+  it("sends nothing while the record cannot be saved", async () => {
+    const w = await working();
+    again(w, [B]);
+    disk.full = true;
+    await w.go(0.1);
+    expect(w.messages).toHaveLength(1);
+    expect(await w.entry()).toMatchObject({ notices: 1, named: [A] });
+    disk.full = false;
+    await w.go(0.2);
+    expect(w.messages).toHaveLength(2);
+  });
+
+  it("is not told of a bot's report that ends with the note on macOS, also when the read lets it through", async () => {
+    const w = await working();
+    const read = vi.spyOn(TrackService.prototype, "readTrustedConversation");
+    try {
+      const comment = { id: "1", author: "github-actions", bot: true, createdAt: "", url: "" };
+      const answer = (body: string) => ({ conversation: { title: "", body: report([A]), comments: [{ ...comment, body }] }, leftOut: 0 }) as unknown as Awaited<ReturnType<TrackService["readTrustedConversation"]>>;
+      read.mockResolvedValue(answer(`${report([B])}${MACOS_NOTE}`));
+      await w.go(0.1);
+      expect(read).toHaveBeenCalled();
+      expect(w.told()).toHaveLength(1);
+      read.mockResolvedValue(answer(report([B])));
+      await w.go(0.2);
+      expect(w.told()).toHaveLength(2);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("is not told on a run that cannot read the conversation, which a note says", async () => {
+    const w = await working();
+    again(w, [B]);
+    refuseConversation(w);
+    expect((await w.go(0.1)).notes).toContain(`the reports in ${ISSUE} could not be read`);
+    expect(w.messages).toHaveLength(1);
+    w.hook.before = undefined;
+    await w.go(0.2);
+    expect(w.messages).toHaveLength(2);
+  });
+
+  it("is told at worst once more after a first notice whose read failed", async () => {
+    const w = await world({ live: true, issue: { body: report([A]) } });
+    refuseConversation(w);
+    await w.go(0);
+    expect(w.messages).toEqual([expect.stringContaining(lineOf())]);
+    expect(await w.entry()).toMatchObject({ notices: 1, named: [] });
+    w.hook.before = undefined;
+    await w.go(0.1);
+    expect(w.messages).toEqual([expect.anything(), expect.stringContaining(newLine())]);
+    await w.go(0.2);
+    expect(w.messages).toHaveLength(2);
+  });
+
+  it("notes the names in an entry of an older Klyro with no notice, and keeps a field it does not know", async () => {
+    const w = await working();
+    const file = JSON.parse((await w.text()) ?? "") as { issues: Record<string, Record<string, unknown>> };
+    const { named: _named, ...older } = file.issues["o/k#5"] ?? {};
+    await writeFile(w.file, JSON.stringify({ ...file, issues: { "o/k#5": { ...older, newer: 1 } } }));
+    again(w, [B]);
+    await w.go(0.1);
+    expect(w.messages).toHaveLength(1);
+    expect(await w.entry()).toEqual({ ...older, newer: 1, named: [A, B] });
+    again(w, [C]);
+    await w.go(0.2);
+    expect(w.messages).toHaveLength(2);
+    expect(await w.entry()).toMatchObject({ newer: 1, named: [A, B, C] });
+  });
+
+  it("notes the names once in such an entry with 3 notices that nobody has, so that a later cause is still seen", async () => {
+    const w = await usedUp();
+    const file = JSON.parse((await w.text()) ?? "") as { issues: Record<string, Record<string, unknown>> };
+    const { named: _named, ...older } = file.issues["o/k#5"] ?? {};
+    await writeFile(w.file, JSON.stringify({ ...file, issues: { "o/k#5": older } }));
+    w.tmux.live = false;
+    w.calls.length = 0;
+    await w.go(0.3);
+    await w.go(0.4);
+    expect(reads(w)).toBe(1);
+    expect(await w.entry()).toMatchObject({ named: [A, B, C] });
+    again(w, []);
+    w.addPull();
+    await w.go(0.5);
+    expect(await w.item()).toMatchObject({ text: NEW_ITEM });
+  });
+
+  it("is not read for while the triage may only open issues", async () => {
+    const w = await working();
+    again(w, [B]);
+    await w.configure({ fixes: "issues" });
+    w.calls.length = 0;
+    await w.go(0.1);
+    expect(reads(w)).toBe(0);
+    expect(w.messages).toHaveLength(1);
+  });
+
+  it("is only named by a dry run, which writes and sends nothing", async () => {
+    const w = await working();
+    again(w, [B]);
+    const text = await w.text();
+    expect((await w.go(0.1, true)).actions).toContain(`would tell ${TRIAGE_SESSION} of the failure on main in ${ISSUE}`);
+    expect(w.messages).toHaveLength(1);
+    expect(await w.text()).toBe(text);
+  });
+
+  it("costs one read of the conversation a run for an issue that had a notice, and none with no open failure", async () => {
+    const w = await working();
+    w.calls.length = 0;
+    await w.go(0.1);
+    expect(reads(w)).toBe(1);
+    (w.issue as FakeIssue).state = "CLOSED";
+    w.calls.length = 0;
+    await w.go(0.2);
+    // As before: the owner's login with the rate limit, and the list.
+    expect(w.calls).toEqual(["", LIST]);
+  });
 });
 
 it("the scorecard shows the run with what it spent", async () => {
