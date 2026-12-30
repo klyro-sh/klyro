@@ -52,7 +52,7 @@ async function open(path: string, { switches = {}, values = {}, remote = false, 
 
 const TRACKS = "/settings?section=tracks";
 const HOUSEKEEPING = "/settings?section=housekeeping";
-const box = (key: string, scope?: string) => screen.getByLabelText(settingLabel(key, scope)) as HTMLInputElement;
+const box = (key: string, scope?: string) => screen.getByLabelText(settingLabel(key, scope), { selector: ":not([role=group])" }) as HTMLInputElement;
 const sent = () => server.calls.filter((c) => c.body !== undefined).map(({ path, body }) => [path, body]);
 const resetOf = (key: string, scope?: string) => within(rowOf(key)).getByRole("button", { name: `Reset ${settingLabel(key, scope)} to default`, hidden: true });
 const question = (key: string) => SETTINGS_HELP[key]!.confirm!.text;

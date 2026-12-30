@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
 import { DEFAULT_RUNTIME_ID, rolesText, SESSION_ROLES, type SessionRole, STARTED_ROLES } from "../../../src/runtimes/choices";
 import { BLIND_PICK, roleHelp, roleHelpParts } from "../../../src/web/shared-role-help";
@@ -15,6 +15,7 @@ import { ConfigFieldRow } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
 import { useStaysOnMac } from "./settings/on-mac";
 import { SectionHeading } from "./settings/SectionHeading";
+import { CountedChanges, SettingBlock } from "./settings/SettingBlock";
 import { DraftRow, MacSettingRow, useDraft } from "./settings/SettingRow";
 
 /**
@@ -76,6 +77,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
   const sessionValues = { manager: settings.manager, worker: settings.worker, triage: settings.triage, "track-author": settings["track-author"] } as const;
   const { runtimes } = settings;
   const blindPickModel = config.view?.fields?.find((f) => f.key === "inbox.blindPickModel");
+  const helpers = (view?.roles ?? []).filter((r) => r.kind === "agent");
   const byName = new Map((view?.roles ?? []).map((r) => [r.name, r]));
   return (
     <section aria-labelledby="roles">
@@ -88,24 +90,19 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
         {result?.text ?? ""}
       </p>
       {error !== undefined && <ErrorState title="Could not load the prompts" message={error} />}
-      <h3>Sessions</h3>
-      {view !== undefined && (
-        <div className="setting-list">
-          <DefaultRuntimeRow saved={runtimes.default} ids={runtimes.sessionIds} roleIds={runtimes.roleIds} save={(key, value) => changeRuntime(key, value, view.passkey)} />
-        </div>
-      )}
-      {SESSION_ROLES.map((name) => {
-        const role = byName.get(name);
-        return (
-          <details className="setting-role" key={name}>
-            <RoleSummary
+      <SettingBlock title="Sessions" about="The roles Klyro starts sessions for, and the blind pick.">
+        {view !== undefined && <DefaultRuntimeRow saved={runtimes.default} ids={runtimes.sessionIds} roleIds={runtimes.roleIds} save={(key, value) => changeRuntime(key, value, view.passkey)} />}
+        {SESSION_ROLES.map((name) => {
+          const role = byName.get(name);
+          return (
+            <RoleDetails
+              key={name}
               name={name}
               role={name}
               says={[sessionValues[name].choices.runtime, sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]}
               edited={role !== undefined && role.additions !== ""}
-            />
-            <RoleAbout role={name} />
-            <div className="setting-list">
+              prompt={role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
+            >
               {view !== undefined && (
                 <RuntimeRow
                   setting={`sessions.${name}.runtime`}
@@ -118,16 +115,11 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
               )}
               {name === "worker" && view !== undefined && <PreviewRow saved={settings.worker.allowPreviewRuntime} save={(key, value) => changeRuntime(key, value, view.passkey)} />}
               <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
-            </div>
-            {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
-          </details>
-        );
-      })}
-      {view !== undefined && (
-        <details className="setting-role">
-          <RoleSummary name="Blind pick" role={BLIND_PICK} says={[runtimes.blindPick ?? runtimes.default]} edited={false} />
-          <RoleAbout role={BLIND_PICK} />
-          <div className="setting-list">
+            </RoleDetails>
+          );
+        })}
+        {view !== undefined && (
+          <RoleDetails name="Blind pick" role={BLIND_PICK} says={[runtimes.blindPick ?? runtimes.default]} edited={false}>
             <RuntimeRow
               setting="inbox.blindPickRuntime"
               configured={runtimes.blindPick}
@@ -136,17 +128,20 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
               save={(key, value) => changeRuntime(key, value, view.passkey)}
             />
             {blindPickModel !== undefined && <ConfigFieldRow field={blindPickModel} fields={config.view?.fields ?? []} save={config.save} />}
-          </div>
-        </details>
-      )}
-      {view?.roles.some((r) => r.kind === "agent") && <h3>Helper agents</h3>}
-      {(view?.roles ?? [])
-        .filter((r) => r.kind === "agent")
-        .map((role) => (
-          <details className="setting-role" key={role.name}>
-            <RoleSummary name={role.name} role={role.name} says={[...(typeof role.runtime === "string" ? [role.runtime] : []), role.model ?? unsetModel(role) ?? "runtime's default"]} edited={role.additions !== ""} />
-            <RoleAbout role={role.name} />
-            <div className="setting-list">
+          </RoleDetails>
+        )}
+      </SettingBlock>
+      {view !== undefined && helpers.length > 0 && (
+        <SettingBlock title="Helper agents" about="The agents a session calls for one task.">
+          {helpers.map((role) => (
+            <RoleDetails
+              key={role.name}
+              name={role.name}
+              role={role.name}
+              says={[...(typeof role.runtime === "string" ? [role.runtime] : []), role.model ?? unsetModel(role) ?? "runtime's default"]}
+              edited={role.additions !== ""}
+              prompt={<Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
+            >
               {role.runtime !== undefined && (
                 <RuntimeRow
                   setting={`sessions.agentRuntimes.${role.name}`}
@@ -154,31 +149,54 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
                   configured={role.runtime}
                   fallbackText="In the session that calls it"
                   ids={runtimes.helperIds}
-                  save={(key, value) => changeRuntime(key, value, view?.passkey === true)}
+                  save={(key, value) => changeRuntime(key, value, view.passkey)}
                 />
               )}
               <AgentModel role={role} save={setModel} />
               <p className="setting-tools">
                 <span>Tools</span> <code>{role.tools ?? "all"}</code>
               </p>
-            </div>
-            <Prompt role={role} max={view?.maxAdditions ?? 0} save={savePrompt} />
-          </details>
-        ))}
+            </RoleDetails>
+          ))}
+        </SettingBlock>
+      )}
     </section>
   );
 }
 
-/** A role's line, which stays while it is open: its name, what it runs on, whether its prompt has the owner's additions, and what it does. */
-function RoleSummary({ name, role, says, edited }: { name: string; role: string; says: readonly string[]; edited: boolean }) {
+interface RoleDetailsProps {
+  name: string;
+  /** The role's key in the texts of what each does. */
+  role: string;
+  /** What it runs on. */
+  says: readonly string[];
+  /** Whether its prompt has the owner's additions. */
+  edited: boolean;
+  /** Its rows. */
+  children: ReactNode;
+  prompt?: ReactNode;
+}
+
+/** One role: a line that stays while it is open, with its name, what it runs on, what is changed and what it does, and under it the role's rows and its prompt. */
+function RoleDetails({ name, role, says, edited, children, prompt }: RoleDetailsProps) {
   const help = roleHelp(role);
   return (
-    <summary>
-      <strong>{name}</strong>
-      <span className="muted small">{says.join(", ")}</span>
-      {edited && <Badge>prompt additions</Badge>}
-      {help !== undefined && <span className="muted small setting-does">{help.does}</span>}
-    </summary>
+    <CountedChanges>
+      {(changed) => (
+        <details className="setting-role">
+          <summary>
+            <strong>{name}</strong>
+            <span className="muted small">{says.join(", ")}</span>
+            {edited && <Badge>prompt additions</Badge>}
+            {changed}
+            {help !== undefined && <span className="muted small setting-does">{help.does}</span>}
+          </summary>
+          <RoleAbout role={role} />
+          <div className="setting-list">{children}</div>
+          {prompt}
+        </details>
+      )}
+    </CountedChanges>
   );
 }
 

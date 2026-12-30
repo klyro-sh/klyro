@@ -40,7 +40,7 @@ export const saveKey = (key: string, scope?: string) => saveLabel(settingLabel(k
 
 /** Presses the switch labelled `label`, then the bar's Save. */
 export async function flipLabel(label: string): Promise<void> {
-  await act(async () => void fireEvent.click(screen.getByLabelText(label)));
+  await act(async () => void fireEvent.click(screen.getByLabelText(label, { selector: "[role=switch]" })));
   await saveLabel(label);
 }
 export const flipKey = (key: string, scope?: string) => flipLabel(settingLabel(key, scope));

@@ -5,6 +5,13 @@
 .setting-list { display: grid; }
 .setting-row, .setting-bar, form.setting-form, .setting-prompt, .setting-history, .setting-note, .setting-runtime-status { max-width: var(--row-width); }
 .setting-list > h3 { margin: var(--space-6) 0 var(--space-2); }
+/* A group of a tab as a block, and each section of Access: the surface, the edge and the space between two are in styles.css, which loads after this file. */
+.setting-block, .setting-access > section:not([aria-labelledby="access-settings"]) { grid-template-columns: minmax(0, 1fr); max-width: calc(var(--row-width) + 2 * var(--space-6)); padding: var(--space-6); }
+.setting-block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
+.setting-block-head > h3, .setting-access > section:not([aria-labelledby="access-settings"]) > h2 { margin: 0; }
+.setting-block-head > h3, .setting-access > section:not([aria-labelledby="access-settings"]) > h2, .setting-track > summary > strong, .setting-config > summary { font-size: var(--text-lead); font-weight: var(--weight-section); }
+/* The line that says what the block is for. */
+.setting-block-head + p, .setting-access > section:not([aria-labelledby="access-settings"]) > h2 + p { margin: var(--space-2) 0 0; }
 .setting-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(20rem, 45%)); gap: var(--space-3) var(--space-6); align-items: start; padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
 .setting-row > * { grid-column: 1 / -1; }
 .setting-row:last-child { border-bottom: none; }
@@ -14,6 +21,7 @@
 .setting-text > p { margin: 0; }
 .setting-name { font-weight: var(--weight-strong); }
 .setting-help, .setting-line { color: var(--muted); font-size: var(--text-sm); }
+.setting-text > .setting-changed { color: var(--text); font-weight: var(--weight-strong); }
 .setting-text > .setting-looser { color: var(--warn); font-weight: var(--weight-strong); }
 .setting-text > .setting-error { color: var(--bad); font-weight: var(--weight-strong); }
 .setting-control { min-width: 0; }
@@ -57,9 +65,10 @@
 .setting-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; margin: var(--space-4) 0; }
 .setting-prompt { display: grid; gap: var(--space-3); margin: var(--space-4) 0 var(--space-6); }
 /* A track, a role, a helper agent or General's config file: a line that opens to what it holds. */
-.setting-track, .setting-role, .setting-config { border-bottom: 1px solid var(--line); }
+.setting-role { border-bottom: 1px solid var(--line); }
+.setting-role:last-child { border-bottom: none; }
 .setting-track > summary, .setting-role > summary, .setting-config > summary, .setting-role > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--control-height); padding: var(--space-3) 0; }
-.setting-track > summary > *, .setting-role > summary > * { min-width: 0; overflow-wrap: anywhere; }
+.setting-track > summary > *, .setting-role > summary > * { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 /* What a role does, on a line of its own. */
 .setting-role > summary > .setting-does { flex: 1 0 100%; }
 .setting-role > details { margin: var(--space-4) 0; }
@@ -78,6 +87,7 @@
 .setting-page > .view-head { margin-bottom: var(--space-6); }
 .k-field.setting-search { flex: 0 1 18rem; }
 @media (max-width: 720px) {
+  .setting-block, .setting-access > section:not([aria-labelledby="access-settings"]) { padding: var(--space-5); }
   .setting-filters { grid-template-columns: minmax(0, 1fr); }
   .k-field.setting-search { flex-basis: 100%; }
   /* Only a switch, a number and a short value stay beside the text. */
@@ -108,8 +118,7 @@
 .setting-bar-list .k-button[aria-current="true"] { font-weight: var(--weight-strong); }
 /* A value longer than its field shows that it is cut. In every section, not in forms alone: a row's field, such as a runtime's command, holds long values too. */
 .settings-body input { text-overflow: ellipsis; }
-/* General's config file, below the last group. */
-.setting-config { margin-top: var(--space-6); border-top: 1px solid var(--line); }
+/* General's config file, the last block. */
 .setting-paths > .k-fact { align-items: baseline; }
 .setting-paths dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-5); }
 .setting-paths code { min-width: 0; }
@@ -117,6 +126,7 @@
 .setting-file { margin: var(--space-6) 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-sm); }
 /* Safety's runtimes: each under its id, then the form that adds one. */
 .setting-runtime { padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
+.setting-runtime:last-child { border-bottom: none; }
 .setting-runtime > h4 { margin: var(--space-5) 0 0; overflow-wrap: anywhere; }
 /* The one check of all runtimes, then what it said of each. */
 .setting-runtimes-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); padding-top: var(--space-4); }

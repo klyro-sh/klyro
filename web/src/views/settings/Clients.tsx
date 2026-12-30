@@ -39,7 +39,7 @@ export function Clients({ clients, ...row }: RowProps & { clients: readonly Clie
   return (
     <section aria-labelledby="approved-clients">
       <h2 id="approved-clients">Approved clients</h2>
-      <p>The programs you approved to use Klyro.</p>
+      <p className="muted small">The programs you approved to use Klyro.</p>
       {clients === undefined ? (
         <ErrorState
           title="The clients could not be read"

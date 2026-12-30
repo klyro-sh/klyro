@@ -104,7 +104,7 @@ export function AccessSection({
     },
   };
   return (
-    <div hidden={section !== "access"}>
+    <div className="setting-access" hidden={section !== "access"}>
       <SignOut />
       <Devices shown={section === "access"} passkey={remote?.passkey.registered} changes={passkeyChanges} />
       <PasskeySection remote={remote} reload={passkeyChanged} />
@@ -178,6 +178,7 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   return (
     <section aria-labelledby="passkey">
       <h2 id="passkey">Passkey</h2>
+      <p className="muted small">What proves that a risky answer or change is yours.</p>
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
       </p>
@@ -299,6 +300,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
   return (
     <section aria-labelledby="remote">
       <h2 id="remote">Remote access</h2>
+      <p className="muted small">Reach Klyro from your phone and other devices on your tailnet.</p>
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
       </p>

@@ -496,6 +496,15 @@ describe("what stays on the Mac", () => {
     expect(document.querySelector("img[src='x']")).toBeNull();
   });
 
+  it("counts a changed row without a control in its block", async () => {
+    serve(true, configView({ "runtimes.claude-code.plugin": "false" }));
+    await open("/settings?section=safety");
+    expect(controls(rowOf("runtimes.claude-code.plugin"))).toBe(0);
+    const badge = (name: string) => screen.getByRole("group", { name }).querySelector(".setting-block-head > .k-badge")?.textContent;
+    expect(badge("Runtimes")).toBe("1 changed");
+    expect(badge("Sandbox")).toBeUndefined();
+  });
+
   it.each([true, false])("says that a value with no default is changed only when the config file sets it (%s)", async (set) => {
     const view = configView();
     serve(true, { ...view, fields: view.fields.map((f) => {

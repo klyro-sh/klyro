@@ -56,7 +56,7 @@ async function open(path = "/settings", { values = {}, remote = false, narrow = 
   await waitFor(() => rowOf("defaultRuntime"));
 }
 
-const field = (key: string, scope?: string) => screen.getByLabelText(settingLabel(key, scope)) as HTMLInputElement;
+const field = (key: string, scope?: string) => screen.getByLabelText(settingLabel(key, scope), { selector: ":not([role=group])" }) as HTMLInputElement;
 const type = (key: string, value: string) => fill(field(key), value);
 const undoOf = (key: string) => rowOf(key).querySelector<HTMLButtonElement>(".pending button");
 const resultOf = (key: string) => rowOf(key).querySelector("p.status");

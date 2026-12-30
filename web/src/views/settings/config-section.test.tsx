@@ -94,7 +94,7 @@ const resetOf = (key: string) => button(key, `Reset ${settingLabel(key)} to defa
 const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status');
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const press = saveKey;
-const field = (key: string) => screen.getByLabelText(settingLabel(key)) as HTMLInputElement;
+const field = (key: string) => screen.getByLabelText(settingLabel(key), { selector: ":not([role=group])" }) as HTMLInputElement;
 const type = (key: string, value: string) => fill(field(key), value);
 const addField = (key: string) => screen.getByLabelText(`Add to ${settingLabel(key)}`) as HTMLInputElement;
 function add(key: string, item: string) {
@@ -116,7 +116,7 @@ async function open(path = "/settings?section=housekeeping", view?: ConfigView) 
   if (view !== undefined) routes["GET /api/admin/config"] = view;
   at(path);
   const page = render(<App />);
-  await screen.findByLabelText("Janitor");
+  await screen.findByLabelText("Janitor", { selector: "[role=switch]" });
   return page;
 }
 
@@ -133,7 +133,7 @@ describe("the Housekeeping section", () => {
   it.each(["housekeeping", "feedback"])("shows its groups and a row per key at ?section=%s, with its help, default, Reset and Link", async (id) => {
     await open(`/settings?section=${id}`);
     expect(section()).toBe("Housekeeping");
-    expect([...part().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(GROUPS);
+    expect([...part().querySelectorAll(".setting-block-head > h3")].map((h) => h.textContent)).toEqual(GROUPS);
     expect([...part().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
     for (const key of KEYS) {
       expectRow(rowOf(key), key);
@@ -376,7 +376,7 @@ describe("over Tailscale with the full portal on", () => {
     routes["GET /api/admin/config"] = configView({}, passkey);
     at("/settings?section=housekeeping");
     render(<App remote />);
-    await screen.findByLabelText("Janitor");
+    await screen.findByLabelText("Janitor", { selector: "[role=switch]" });
   }
 
   it("changes a key without an assertion while no passkey is registered", async () => {

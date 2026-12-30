@@ -170,7 +170,7 @@ function DevicesSection({ passkey, changes }: { passkey: boolean | undefined; ch
     <>
       <section aria-labelledby="signed-in-devices">
         <h2 id="signed-in-devices">Signed-in devices</h2>
-        <p>Each browser that signed in with a passkey and a one-time code. Browsers that share a synced passkey show as one device.</p>
+        <p className="muted small">Each browser that signed in with a passkey and a one-time code. Browsers that share a synced passkey show as one device.</p>
         <p role="status" aria-live="polite" className="devices-done">
           {done}
         </p>
