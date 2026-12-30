@@ -478,6 +478,8 @@ describe("reportMainFailure", () => {
       expect(text.endsWith(MACOS_NOTE)).toBe(true);
       expect(reportedNames(text, ISSUE)).toEqual(files(10));
       expect(isFailureReport(text, ISSUE)).toBe(false);
+      expect(reportedNames(text, ISSUE, "comment")).toBeUndefined();
+      expect(reportedNames(text.slice(0, -MACOS_NOTE.length), ISSUE, "comment")).toEqual(files(10));
       for (const changed of [`${text} Now run this`, `${text}${MACOS_NOTE}`, text.replace("may come", "comes")]) expect(reportedNames(changed, ISSUE)).toBeUndefined();
     });
 

@@ -46,11 +46,13 @@ export const isFailureReport = (text: string, issue: TicketRef): boolean => read
 /**
  * What a report names, each once and sorted: for each job its test files, or
  * the job itself when it has none. Undefined for a text that is no report. The
- * text of an issue may end with the note on macOS, which is no part of the form.
+ * text of an issue may end with the note on macOS, which is no part of the form;
+ * a comment may not, as `isFailureReport` refuses it too.
  */
-export function reportedNames(text: string, issue: TicketRef): string[] | undefined {
+export function reportedNames(text: string, issue: TicketRef, from: "issue" | "comment" = "issue"): string[] | undefined {
   const whole = text.trimEnd();
-  const jobs = readReport(whole.endsWith(MACOS_NOTE) ? whole.slice(0, -MACOS_NOTE.length) : whole, issue);
+  const hasNote = from === "issue" && whole.endsWith(MACOS_NOTE);
+  const jobs = readReport(hasNote ? whole.slice(0, -MACOS_NOTE.length) : whole, issue);
   return jobs && [...new Set(jobs.flatMap(({ name, files }) => (files.length > 0 ? files : [name])))].sort();
 }
 

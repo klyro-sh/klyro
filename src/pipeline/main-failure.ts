@@ -270,8 +270,9 @@ class MainFailures {
     try {
       const { conversation } = await this.deps.tracks.readTrustedConversation(ref);
       // The owner's comments are in there too, and one that quotes a report does not count.
-      const texts = [conversation.body, ...conversation.comments.filter((comment) => comment.bot).map((comment) => comment.body)];
-      return { names: [...new Set(texts.flatMap((text) => reportedNames(text, ref) ?? []))].sort(), unread: false };
+      const reports = conversation.comments.filter((comment) => comment.bot);
+      const named = [reportedNames(conversation.body, ref, "issue"), ...reports.map((comment) => reportedNames(comment.body, ref, "comment"))];
+      return { names: [...new Set(named.flatMap((names) => names ?? []))].sort(), unread: false };
     } catch (error) {
       this.run.note(`the reports in ${formatTicketRef(ref)} could not be read (${errorReason(error)}); a new cause there is told once they can be`);
       return { names: undefined, unread: true };
