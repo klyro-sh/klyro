@@ -61,7 +61,8 @@ async function storedNames({ store, after = realAfter }: SecretSources, environm
   }
 }
 
-const reaches = (list: Allowlist, host: string): boolean => (host.startsWith("*.") ? list.allowsBelow(host.slice(1), HTTPS_PORT) : list.allows(host, HTTPS_PORT));
+/** Whether `list` lets a request go to a secret's host, which may be a wildcard. */
+export const reaches = (list: Allowlist, host: string): boolean => (host.startsWith("*.") ? list.allowsBelow(host.slice(1), HTTPS_PORT) : list.allows(host, HTTPS_PORT));
 
 const sortedOnce = (texts: readonly string[]): string[] => [...new Set(texts)].sort();
 

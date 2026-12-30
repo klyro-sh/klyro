@@ -6,6 +6,8 @@ import { COMMIT_ID } from "../patterns.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import { CLIENT_SCOPES } from "../identity/oauth.js";
 import { phoneAddress } from "../push/phones.js";
+import type { PushItems } from "../push/queue.js";
+import { PUSH_KINDS } from "../push/title.js";
 import {
   AUTO_OUTCOMES,
   CHANGE_TYPES,
@@ -603,6 +605,19 @@ export const pushPhoneBody = phoneAddress.meta({ id: "PushPhoneRequest" });
 /** What is so after the request: whether the calling app has a phone registered. */
 export const pushPhoneResult = z.strictObject({ registered: z.boolean() }).meta({ id: "PushPhoneResult" });
 
+const pushItem = z.strictObject({
+  kind: z.enum(PUSH_KINDS),
+  at: iso,
+  decision: z.string().optional().describe("The id in GET /decisions"),
+  track: z.string().optional(),
+  ticket: z.string().optional(),
+  pr: z.string().optional(),
+  session: z.string().optional(),
+});
+export const pushItemsSchema = z
+  .strictObject({ items: z.array(pushItem), more: z.int().min(1).optional().describe("How many further items the push only counted; absent when there are none") })
+  .meta({ id: "PushItems" });
+
 export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
 
 /** The query of the authorization URL a client opened, as the browser has it; the server checks it anew each time. */
@@ -673,6 +688,7 @@ export type SchemaChecks = [
   Assert<Matches<z.infer<typeof identitySchema>, IdentityView>>,
   Assert<Matches<z.infer<typeof oauthRequestSchema>, OAuthRequestView>>,
   Assert<Matches<z.infer<typeof metaSchema>, MetaView>>,
+  Assert<Matches<z.infer<typeof pushItemsSchema>, PushItems>>,
   // Decisions are open objects: only the schema's side must fit the type.
   Assert<[Mutable<z.infer<typeof decisionsSchema>>] extends [Mutable<DecisionsResponse>] ? true : false>,
   Assert<[Mutable<z.infer<typeof decisionViewSchema>>] extends [Mutable<DecisionViewJson>] ? true : false>,

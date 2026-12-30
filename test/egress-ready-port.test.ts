@@ -88,7 +88,7 @@ describe.skipIf(noCurl)(`a command with the lines of its session${noCurl ? " (sk
     const stateDir = await tempDir();
     const file = join(stateDir, "env.sh");
     await put(stateDir, session, content(session, port));
-    await prepareShell({ CLAUDE_ENV_FILE: file, KLYRO_SESSION: session }, stateDir);
+    await prepareShell({ CLAUDE_ENV_FILE: file, KLYRO_SESSION: session }, stateDir, async () => []);
     const command = `${await readFile(file, "utf8")}curl -q --silent --max-time 10 --output /dev/null --write-out '%{http_code}' '${url}'`;
     const env = { PATH: process.env.PATH, SANDBOX_RUNTIME: "1", HTTP_PROXY: `http://localhost:${port}`, NO_PROXY: "", no_proxy: "" };
     const child = spawn("bash", ["--norc", "-c", command], { env, stdio: ["ignore", "pipe", "inherit"] });

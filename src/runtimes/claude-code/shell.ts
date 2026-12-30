@@ -1,8 +1,10 @@
 import { constants } from "node:fs";
 import { appendFile, open, readFile } from "node:fs/promises";
 import { bundleFile } from "../../egress/authority-files.js";
+import { placeholderOf } from "../../egress/injection.js";
 import { EGRESS_USER } from "../../egress/proxy.js";
 import { type EgressFileSecrets, readEgressFile } from "../../egress/session-file.js";
+import type { EnvironmentSecret } from "../../environments/store.js";
 import { PRIVATE_FILE_MODE } from "../../fsutil.js";
 import type { Env } from "../../paths.js";
 import { singleQuoted } from "../../text.js";
@@ -50,6 +52,9 @@ export const CERTIFICATE_VARIABLES: readonly string[] = [
 /** The characters of `createEgressFile`'s tokens. None means anything to a shell or in a URL. */
 const PLAIN_TOKEN = /^[A-Za-z0-9_-]+$/;
 
+/** What the lines need of a secret: its name and the variable that holds its placeholder. */
+export type ShellSecret = Pick<EnvironmentSecret, "secret" | "variable">;
+
 /** Commands that do nothing, around the lines below, so that a later version of Klyro finds them whatever is between. A comment would be a command in an interactive zsh. */
 const EGRESS_BEGIN = ": klyro-egress-begin\n";
 const EGRESS_END = ": klyro-egress-end\n";
@@ -68,10 +73,15 @@ const EGRESS_END = ": klyro-egress-end\n";
  *   unless `GIT_HTTP_PROXY_AUTHMETHOD` names the method.
  * - With `bundle`, the path of the session's certificate file, its tools also
  *   trust the authority the proxy ends their TLS with.
+ * - Each of `secrets` has its placeholder in its variable, in place of a value
+ *   the owner's own shell has under that name. The model lets no name through
+ *   that is more than capital letters, digits and underscores, that the lines
+ *   set themselves or that a shell keeps for itself (`src/environments/model.ts`).
  */
-function egressLines(token: string, bundle: string | undefined): string {
+function egressLines(token: string, bundle: string | undefined, secrets: readonly ShellSecret[]): string {
   const [first, ...others] = PROXY_VARIABLES;
   const trust = bundle === undefined ? "" : `      export ${CERTIFICATE_VARIABLES.map((name) => `${name}=${singleQuoted(bundle)}`).join(" ")}\n`;
+  const placeholders = secrets.map(({ secret, variable }) => `      export ${variable}=${singleQuoted(placeholderOf(secret))}\n`).join("");
   return `${EGRESS_BEGIN}if [ "\${SANDBOX_RUNTIME-}" = 1 ]; then
   case "\${HTTP_PROXY-}" in
     http://localhost: | http://localhost:*[!0123456789]*) ;;
@@ -79,7 +89,7 @@ function egressLines(token: string, bundle: string | undefined): string {
       export ${first}="http://${EGRESS_USER}:${token}@localhost:\${HTTP_PROXY#http://localhost:}"
       export ${others.map((name) => `${name}="$HTTP_PROXY"`).join(" ")}
       export CLOUDSDK_PROXY_USERNAME=${EGRESS_USER} CLOUDSDK_PROXY_PASSWORD=${token} GIT_HTTP_PROXY_AUTHMETHOD=basic
-${trust}      ;;
+${trust}${placeholders}      ;;
   esac
 fi
 ${EGRESS_END}`;
@@ -107,19 +117,21 @@ async function addPreamble(file: string): Promise<void> {
  * Adds `lines`, in place of those of an earlier start, only to a regular file with one link
  * that belongs to the user, and only once nobody else can read it. Checks and
  * writes go through one handle, so the file cannot be swapped in between.
+ * Gives whether the file now holds them.
  */
-async function addPrivately(file: string, lines: string): Promise<void> {
+async function addPrivately(file: string, lines: string): Promise<boolean> {
   const { O_RDWR, O_APPEND, O_CREAT, O_NOFOLLOW, O_NONBLOCK } = constants;
   const handle = await open(file, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, PRIVATE_FILE_MODE);
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.()) return;
+    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.()) return false;
     await handle.chmod(PRIVATE_FILE_MODE);
     const now = await handle.readFile("utf8");
-    if (now.includes(lines)) return;
+    if (now.includes(lines)) return true;
     const others = withoutEgressLines(now);
     if (others !== now) await handle.truncate(0);
     await handle.appendFile(`${others === now ? "" : others}${others === "" || others.endsWith("\n") ? "" : "\n"}${lines}`);
+    return true;
   } finally {
     await handle.close();
   }
@@ -130,17 +142,23 @@ async function addPrivately(file: string, lines: string): Promise<void> {
  * `CLAUDE_ENV_FILE` and runs before each Bash command, and after it, for a
  * session with an egress file, the lines that add its token to the proxy's
  * address and, when the file names an environment, make its tools trust the
- * session's certificate authority (SPEC.md "The egress proxy"). Appends, since other hooks may write
+ * session's certificate authority (SPEC.md "The egress proxy") and give each
+ * secret that `secretsNow` names its placeholder. Appends, since other hooks may write
  * there too, and each only once. Never fails: a session without them still
  * works, though without the token's lines its commands have no network.
+ *
+ * Gives whether the file now holds this session's lines with a placeholder.
+ * `secretsNow` is asked only for a session whose egress file names an
+ * environment; when it fails, the lines stand without placeholders, since the
+ * network of the session's commands must not depend on the environments.
  *
  * Claude Code 2.1.358 reads the file itself, outside the sandbox, and puts its
  * text into the command line of each Bash command.
  * https://code.claude.com/docs/en/hooks#persist-environment-variables
  */
-export async function prepareShell(env: Env, stateDir: string): Promise<void> {
+export async function prepareShell(env: Env, stateDir: string, secretsNow: (part: EgressFileSecrets) => Promise<readonly ShellSecret[]>): Promise<boolean> {
   const file = env.CLAUDE_ENV_FILE;
-  if (file === undefined || file === "") return;
+  if (file === undefined || file === "") return false;
   try {
     await addPreamble(file);
   } catch {
@@ -149,8 +167,13 @@ export async function prepareShell(env: Env, stateDir: string): Promise<void> {
   try {
     const session = env.KLYRO_SESSION ?? "";
     const read = await readEgressFile(stateDir, session);
-    if (read.kind === "ok" && PLAIN_TOKEN.test(read.token)) await addPrivately(file, egressLines(read.token, trustedBundle(stateDir, session, read.secrets)));
+    if (read.kind !== "ok" || !PLAIN_TOKEN.test(read.token)) return false;
+    // Its error is dropped, since the text could hold anything; `klyro worker secrets` says why.
+    const secrets = read.secrets === undefined ? [] : await secretsNow(read.secrets).catch(() => []);
+    const written = await addPrivately(file, egressLines(read.token, trustedBundle(stateDir, session, read.secrets), secrets));
+    return written && secrets.length > 0;
   } catch {
     // Dropped, since its text could name the file's content. The proxy then answers the session's commands with 407.
+    return false;
   }
 }

@@ -31,6 +31,13 @@ export interface SessionStartInput {
   readonly source?: string;
 }
 
+export interface SessionStartOptions {
+  readonly away?: boolean;
+  readonly kind?: "claude-code" | "codex";
+  /** Whether a worker's shell has placeholders of secrets. */
+  readonly secrets?: boolean;
+}
+
 /**
  * What a Klyro session learns when it starts or resumes: the shared rules,
  * its runtime's appendix to them, its role, its issue, and its playbook. On
@@ -45,8 +52,7 @@ export async function sessionStartContext(
   env: Env,
   input: SessionStartInput,
   rulesFile = join(pluginDir(), "rules", "KLYRO-RULES.md"),
-  away = false,
-  kind: "claude-code" | "codex" = "claude-code",
+  { away = false, kind = "claude-code", secrets = false }: SessionStartOptions = {},
 ): Promise<string> {
   const playbookInText = kind === "codex";
   const appendixFile = join(pluginDir(), "rules", playbookInText ? CODEX_RULES_APPENDIX : CLAUDE_CODE_RULES_APPENDIX);
@@ -61,6 +67,7 @@ export async function sessionStartContext(
     "",
     `- Role: ${role}. Session: ${env.KLYRO_SESSION ?? "(unknown)"}.`,
     { manager: `- Track: ${ref}.`, triage: "- You triage the friction log.", "track-author": `- Draft: ${ref}.`, worker: `- Ticket: ${ref}.` }[role],
+    ...(secrets && role === "worker" ? [SECRETS_LINE] : []),
     ...(playbookInText
       ? [`- Before anything else, read the ${role} playbook below and follow it.`, `- The skills are in \`${skills}\`, the \`<folder>\` of the section above.`]
       : [`- Before anything else, load the \`klyro:${role}\` skill and follow it.`]),
@@ -75,6 +82,8 @@ export async function sessionStartContext(
   return text.length > CLAUDE_CODE_CONTEXT_LIMIT ? `${text.slice(0, CLAUDE_CODE_CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
 }
 
+/** Short, since a compacted worker's text while the owner is away has under 100 characters left below Claude Code's cap. */
+const SECRETS_LINE = "- Secrets: `klyro worker secrets` lists yours.";
 const ASK_IN_INBOX = "- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.";
 const BACK_TO_THE_BRIEF = "- You were just compacted: re-read the brief (`klyro brief show`) and your PR's state before going on.";
 

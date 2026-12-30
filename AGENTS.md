@@ -195,7 +195,7 @@ flowchart LR
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
-  A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
+  A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token and the placeholders of its secrets, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
@@ -207,6 +207,7 @@ flowchart LR
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.
   - `serve-secrets.ts`: the secrets of a session whose file names an environment, from the owner's environments, and the one place where the process reads the secret store.
+    Its `countingSecrets` says which of them count now, for the proxy, the session's shell and `klyro worker secrets`.
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
   - `session-file.ts`: the file per session that holds its port, token and hosts, and may name its environment, with the choice of the port.
   - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets.
@@ -293,6 +294,7 @@ flowchart LR
   - `merge-rules.ts`: the clerk's merge rules that need only the pull request (the settle time, what its files hold, whether it is ready, the quality gate and the evidence of a merge question).
   - `overlaps.ts`: the overlap check: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`.
   - `owner-merge.ts`: when a pull request waits only for the owner's own merge on GitHub, because the AI reviewer approves none with an accepted finding, and the texts of its Inbox item.
+  - `reminders.ts`: the words with which the clerk repeats an event that still stands, and what tells a worker's question from its reminder.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
   - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
@@ -323,10 +325,14 @@ flowchart LR
 - `src/push/apple.ts`: One push to one iPhone through Apple (APNs), with its JWTs and what each answer means.
 - `src/push/credentials.ts`: The owner's own Apple and Google push keys (SPEC.md "Push notifications"), behind `klyro push` (`src/commands/push.ts`): the checks of the file each comes in, the value the secret store keeps of it with its three names (`PUSH_SECRETS`), and `readPushCredentials`, the one reader of those values.
 - `src/push/google.ts`: One push to one Android phone through Google (FCM), with its access tokens and what each answer means.
+- `src/push/notify.ts`: `PushNotifier`, which `klyro inbox serve` alone runs: what is new in the decisions and event logs, whether it still stands, the grouping, the quiet hours and the tries of each push.
 - `src/push/phones.ts`: Where the mobile app's phones take push notifications (SPEC.md "Push notifications"), in `identity/push-phones.json`: the rules of a push token (`PUSH_TOKENS`), the store, and `counting`, the one reader that says which records count, for all that sends or shows.
   The platforms and what the page shows of a phone are in `src/web/shared-push.ts`.
   The two routes are in `src/web/remote.ts` (`phoneHandlers`), and the removals of `src/identity/store.ts` drop the records of a client that went.
-- `src/push/send.ts`: `PushSender`, whose `send` is the one way to send a push: its checks, tries and waits, and the removal of a dead address; only `klyro push test` calls it yet, and no event does.
+- `src/push/queue.ts`: What waits for a push and which pushes were made (`identity/push-queue.json`): its schema, limits and store, and what `GET /push/items/{id}` answers.
+- `src/push/send.ts`: `PushSender`, whose `send` is the one way to send a push: its checks, tries and waits, and the removal of a dead address; `src/push/notify.ts` and `klyro push test` call it.
+- `src/push/sources.ts`: What the notifier reads, the open decisions and the tracks' event logs, each again only once it changed, and whether an item still stands by them.
+- `src/push/title.ts`: The title of a push: the fixed words, the group's, and the check and cleaning of a decision's question.
 - `src/push/transport.ts`: The requests to Apple and Google: the four fixed hosts, TLS, the time limit, and how much of an answer is read.
 - `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
@@ -398,7 +404,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only seven read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and four to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only eight read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and five to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
@@ -426,6 +432,7 @@ flowchart LR
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.
   - `triage-issue.ts`: the issue the triage opens, with the same steps as `follow-up.ts`.
   - `within-time.ts`: the total time limit of a download.
+  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets.
 - `src/settings.ts`: The settings service the CLI and the page share (lock and `settings.log`).
 - `src/setup/`: The `./zuke setup` wizard.
   It is a build target, not a `klyro` command.
@@ -490,10 +497,11 @@ flowchart LR
   - `fake-github.ts`: the fake GitHub.
   - `fake-linear.ts`: the fake Linear workspace.
   - `fake-runtime.ts`: the fake runtime.
-  - `fake-secret-store.ts`: the in-memory secret store.
+  - `fake-secret-store.ts`: the in-memory secret store, and one that no code may open.
   - `push-world.ts`: the fake Apple and Google push services, in memory, with signed-in phones.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
+  - `signed-environments.ts`: a real environments file, signed with a passkey in software.
 - `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale), the page that signs in to GitHub (`/code-host-sign-in`, the same) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.

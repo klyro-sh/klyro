@@ -24,6 +24,7 @@ import {
   oauthRequestSchema,
   passkeyOptionsBody,
   pushPhoneBody,
+  pushItemsSchema,
   pushPhoneResult,
   promptBody,
   promptChallengeBody,
@@ -173,6 +174,8 @@ interface RouteBase {
   readonly remoteNote?: string;
   /** The scope with which the mobile app's access token opens this route on the Tailscale page; absent, no access token does. */
   readonly appScope?: AppScope;
+  /** What the parameter of the path may look like, where PARAM does not fit: the id of a push has capitals and can start with `-` or `_`. */
+  readonly param?: RegExp;
 }
 
 /** With the JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade and what the document says of it. */
@@ -260,6 +263,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   // Where the mobile app's phone takes pushes (src/push/phones.ts).
   { id: "postPushPhone", method: "POST", path: "/push/phone", summary: "Register the address at which the calling app's phone takes push notifications, in place of the one it registered before", body: pushPhoneBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
   { id: "postPushPhoneRemove", method: "POST", path: "/push/phone/remove", summary: "Forget the calling app's phone; it succeeds too when there is none", body: emptyBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
+  { id: "getPushItems", method: "GET", path: "/push/items/{id}", summary: "What the id of a push notification stands for: its items, and how many more it only counted; 404 for an id that is unknown or older than 7 days", response: pushItemsSchema, remote: "read", appScope: "read", param: /^[A-Za-z0-9_-]{1,64}$/ },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
@@ -460,7 +464,7 @@ export type RouteMatch = { readonly route: ApiRoute; readonly params: RouteParam
 export function matchRoute(method: string, path: string, routes: readonly ApiRoute[] = API_ROUTES): RouteMatch {
   let pathMatched = false;
   for (const route of routes) {
-    const params = matchPath(route.path, path);
+    const params = matchPath(route.path, path, route.param);
     if (params === undefined) continue;
     pathMatched = true;
     if (route.method === method) return { route, params };
@@ -468,7 +472,7 @@ export function matchRoute(method: string, path: string, routes: readonly ApiRou
   return { status: pathMatched ? 405 : 404 };
 }
 
-function matchPath(template: string, path: string): RouteParams | undefined {
+function matchPath(template: string, path: string, param = PARAM): RouteParams | undefined {
   const want = template.split("/");
   const got = path.split("/");
   if (want.length !== got.length) return undefined;
@@ -477,7 +481,7 @@ function matchPath(template: string, path: string): RouteParams | undefined {
     const w = want[i] ?? "";
     const g = got[i] ?? "";
     if (w.startsWith("{") && w.endsWith("}")) {
-      if (!PARAM.test(g)) return undefined;
+      if (!param.test(g)) return undefined;
       params[w.slice(1, -1)] = g;
     } else if (w !== g) return undefined;
   }
@@ -564,7 +568,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
   const paths: Record<string, Record<string, unknown>> = {};
   for (const route of routes) {
     const parameters = [
-      ...[...route.path.matchAll(/\{([a-z]+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string", pattern: PARAM.source } })),
+      ...[...route.path.matchAll(/\{([a-z]+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string", pattern: (route.param ?? PARAM).source } })),
       ...Object.entries(route.query ?? {}).map(([name, description]) => ({ name, in: "query", required: route.requiredQuery?.includes(name) === true, description, schema: { type: "string" } })),
       ...(route.response === "websocket"
         ? [

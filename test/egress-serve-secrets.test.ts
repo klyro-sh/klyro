@@ -1,6 +1,6 @@
 import { setImmediate as turn } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { type EgressSecretSources, EgressSourceError, sessionSecrets, SharedStoreReader } from "../src/egress/serve-secrets.js";
+import { countingSecrets, type EgressSecretSources, EgressSourceError, sessionSecrets, SharedStoreReader } from "../src/egress/serve-secrets.js";
 import { entry, fakeSources, FakeEnvironments, part } from "./egress-serve-fakes.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock } from "./helpers.js";
@@ -180,5 +180,14 @@ describe("a secret's value", () => {
     await turn();
     reads[1]!.end();
     expect(await next).toBe(VALUES.openai);
+  });
+});
+
+describe("the secrets of a part that count now", () => {
+  it("leave out one that names no variable or no host, as one only broker commands use would", async () => {
+    const environments = new FakeEnvironments();
+    environments.give("prod", entry("openai"), entry("no-variable", { variable: "" }), entry("no-host", { hosts: [] }));
+    const counting = await countingSecrets(part({ names: ["no-host", "no-variable", "openai"] }), environments);
+    expect(counting.map(({ secret }) => secret)).toEqual(["openai"]);
   });
 });

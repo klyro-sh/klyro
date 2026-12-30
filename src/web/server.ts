@@ -13,6 +13,7 @@ import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
 import { IdentityRemovalError, keysRemain } from "../identity/removal.js";
 import type { IdentityStore } from "../identity/store.js";
+import type { PushItems, PushQueueStore } from "../push/queue.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
@@ -148,6 +149,8 @@ export interface InboxServerDeps {
   readonly drafts?: DraftsService;
   /** The environments; absent, their routes answer 404. */
   readonly environments?: EnvironmentsService;
+  /** What the ids of push notifications stand for; absent, their route answers 404. */
+  readonly pushes?: Pick<PushQueueStore, "items">;
   /** Sign-in devices and sessions. */
   readonly identity: IdentityStore;
   /** Takes the codes `klyro identity code` makes. */
@@ -342,6 +345,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;
   }
+}
+
+/** What a push's id stands for, for both pages. Neither answer says more than its fixed text. */
+export async function pushItems({ pushes, clock }: Pick<InboxServerDeps, "pushes" | "clock">, id = ""): Promise<PushItems> {
+  const found = await pushes?.items(id, clock.now()).catch(() => {
+    throw new HttpError(500, "what this push notification stands for could not be read; the Inbox shows what waits for you");
+  });
+  if (found === undefined) throw new HttpError(404, "no push notification of the last 7 days has this id");
+  return found;
 }
 
 /** How the mobile app's access token let a request in. */
@@ -692,6 +704,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     ...actionHandlers(deps.actions, none, signed),
     postDecisionWithdraw: async ({ params, body }) => withdraw(deps.inbox, params.id ?? "", (body as z.infer<typeof withdrawBody>).reason),
+    getPushItems: async ({ params }) => pushItems(deps, params.id),
     getAway: async () => {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       return deps.away.view();

@@ -41,6 +41,7 @@ import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
+import { REMINDER } from "./reminders.js";
 import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { acceptedOnly, isOwnerMergeKey, mayWaitForOwner, ownerMergeEntry, ownerMergeKey } from "./owner-merge.js";
 import { giveMainFailures, isMainFailureKey } from "./main-failure.js";
@@ -2386,9 +2387,6 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
       return undefined;
   }
 }
-
-/** Starts the detail of every reminder event. */
-const REMINDER = "Reminder, this still stands: ";
 
 /** What the manager reads when a worker it was told about is still stuck. */
 function reminderText(cause: WorkerCause, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {

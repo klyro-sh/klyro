@@ -2710,8 +2710,8 @@ It also refuses, with nothing on standard output, when the draft got a newer rev
 
 ## Secrets
 
-**Planned, not built,** but for [the secret store](#the-secret-store) and the [environments](#environments), and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built.
-A worker on Claude Code whose network goes through that proxy can use the secrets of the environment bound to its track or repo; Klyro does not tell it which ones until klyro-sh/klyro#328, and klyro-sh/klyro#339 builds the rest.
+**Planned, not built,** but for [the secret store](#the-secret-store), the [environments](#environments) and the [placeholders](#placeholders), and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built.
+A worker on Claude Code whose network goes through that proxy can use the secrets of the environment bound to its track or repo, and `klyro worker secrets` tells it which ones; klyro-sh/klyro#339 builds the rest.
 Each ticket that builds a part removes this mark for that part.
 The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
 
@@ -2816,7 +2816,9 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1118 | [Injection](#injection): the "Needs you" item about a misuse, and how the owner settles it, built |
 | klyro-sh/klyro#1151 | [Injection](#injection): the variables that make a session's tools trust its certificate authority, built |
 | klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and no worker outside the proxy beside a session with secrets, built |
-| klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
+| klyro-sh/klyro#328 | [Placeholders](#placeholders), built: one variable per secret in a worker's shell, `klyro worker secrets`, and what the playbooks say of secrets |
+| klyro-sh/klyro#1191 | [Placeholders](#placeholders): a brief names the secrets its ticket needs, and its check looks for them in the environment |
+| klyro-sh/klyro#1192 | [Placeholders](#placeholders): the refusal of "Text for the tracker and the code host" |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands): the run |
@@ -2836,7 +2838,7 @@ A secret store keeps the values, each under a name.
 It is an interface with a registry keyed by store id, in the pattern of the tracker, the code host and the AI runtime (see "[Providers](#providers)").
 
 It is built (`src/secret-store/`).
-The quality gate's scan and the check of what Klyro sends to GitHub and Linear read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
+The quality gate's scan, the check of what Klyro sends to GitHub and Linear and the check of a push's title read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
 `klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment; the broker will read them too.
 A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
 A blind pick on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
@@ -2928,7 +2930,7 @@ Each secret in an environment names:
 - **Hosts a secret cannot name:** a host of any code host or tracker Klyro knows, whichever is configured, any name below one, or a wildcard that covers one, since a worker writes there only through Klyro's own commands.
   A local name (`localhost`, `.local`, `.internal`) neither.
 - **Headers a secret cannot name,** in any case: `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Expect` and every `Proxy-*`.
-- **Variables a secret cannot name,** since they change how programs run or sign in: `PATH`, `HOME`, `SHELL`, `ENV`, `IFS`, `TMPDIR`, `ZDOTDIR`, `PROMPT_COMMAND`, `PS4`, `MAKEFLAGS`, `OPENSSL_CONF`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE`, `DENO_CERT`, `EDITOR`, `VISUAL`, `PAGER`, `BROWSER`, `BASH_ENV`, `SANDBOX_RUNTIME`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `GRPC_PROXY`, and every name that starts with `KLYRO_`, `GIT_`, `GH_`, `GITHUB_`, `LINEAR_`, `CLAUDE_`, `ANTHROPIC_`, `CODEX_`, `LD_`, `DYLD_`, `NODE_`, `NPM_`, `PYTHON`, `RUBY`, `PERL`, `JAVA_`, `BASH_`, `ZSH_`, `XDG_`, `SSH_`, `SSL_`, `CURL_`, `SOPS_`, `DOCKER_`, `CLOUDSDK_`, `CARGO_`, `RUSTC_`, `PIP_`, `UV_`, `YARN_`, `PNPM_` or `NIX_`.
+- **Variables a secret cannot name,** since they change how programs run or sign in: `PATH`, `HOME`, `SHELL`, `ENV`, `IFS`, `TMPDIR`, `ZDOTDIR`, `PROMPT_COMMAND`, `PS4`, `MAKEFLAGS`, `OPENSSL_CONF`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE`, `DENO_CERT`, `EDITOR`, `VISUAL`, `PAGER`, `BROWSER`, `BASH_ENV`, `SANDBOX_RUNTIME`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `GRPC_PROXY`; the names a shell keeps for itself, where an `export` of a text fails, and in zsh ends the whole command line, or a program sees another value: `UID`, `EUID`, `GID`, `EGID`, `PPID`, `USERNAME`, `SECONDS`, `RANDOM`, `SRANDOM`, `LINENO`, `SHLVL`, `SHELLOPTS`, `BASHOPTS`, `BASHPID`, `HISTCMD`, `HISTSIZE`, `SAVEHIST`, `HISTCHARS`, `OPTIND`, `FUNCNAME`, `GROUPS`, `DIRSTACK`, `PIPESTATUS`, `COLUMNS`, `LINES`, `MAILCHECK`, `TTYIDLE`, `KEYTIMEOUT`, `LISTMAX`, `ERRNO`, `ARGC`, `FUNCNEST`, `TRY_BLOCK_ERROR`, `TRY_BLOCK_INTERRUPT`, `ZLE_RPROMPT_INDENT`, `EPOCHSECONDS`, `EPOCHREALTIME`, `KEYBOARD_HACK`, `ARGV0`; those that change how a shell runs commands: `TMOUT`, `PWD`, `OLDPWD`, `CDPATH`, `FPATH`, `NULLCMD`, `READNULLCMD`; and every name that starts with `KLYRO_`, `GIT_`, `GH_`, `GITHUB_`, `LINEAR_`, `CLAUDE_`, `ANTHROPIC_`, `CODEX_`, `LD_`, `DYLD_`, `NODE_`, `NPM_`, `PYTHON`, `RUBY`, `PERL`, `JAVA_`, `BASH_`, `ZSH_`, `XDG_`, `SSH_`, `SSL_`, `CURL_`, `SOPS_`, `DOCKER_`, `CLOUDSDK_`, `CARGO_`, `RUSTC_`, `PIP_`, `UV_`, `YARN_`, `PNPM_` or `NIX_`.
 - **When the rules hold.**
   When an entry is stored and again each time it is read, so an entry that a later Klyro refuses gives nothing.
   An entry that does not count never affects another.
@@ -2967,6 +2969,25 @@ A secret that only broker commands use names no host, header or variable (see [B
 
 A placeholder stands in the worker's environment where the value would be, and names the secret, such as `OPENAI_API_KEY=klyro-secret:openai`.
 It is not a secret, and it gives nobody access: only the proxy turns it into a value, for a session that has the secret and by the rules of [Injection](#injection).
+
+This is built, but for the last item.
+
+- **Which secrets.**
+  Those that the session's egress file names and whose entries count now, in the environment that the file names and that is still bound to the track or repo.
+  One function says so for the proxy, the variables and the command (`countingSecrets` in `src/egress/serve-secrets.ts`).
+  The variables and the command never open the secret store.
+- **The variables** are in the lines that Claude Code runs before each command ("The lines" in [The egress proxy](#the-egress-proxy)), so only a sandboxed command has them, and a Klyro command, which runs outside the sandbox, never does.
+  A placeholder takes the place of a value that the owner's own shell has under that name.
+  When the environments cannot be read, the lines stand without placeholders, and the session's commands keep their network.
+- **The start text** of a worker that got a placeholder has one line more, which names `klyro worker secrets`.
+- **`klyro worker secrets`** lists each secret with its variable and placeholder, the header and prefix it goes in, and its hosts, and says which hosts the session's own list closes and which secrets do not count now.
+  `--json` prints the same as data.
+  It runs only in a worker's session, from its worktree's top folder, and takes no name of a session, track or environment.
+  A bad egress file and environments that cannot be read are errors, never "no secrets", and the first names only what is wrong with the file.
+- **After a change by the owner,** the command shows the new state at once, and the shell at the session's next start, compaction or restore.
+- **The playbooks** tell a worker to send the variable as it is, to ask its manager about a secret that is missing or refused, never to turn a certificate check off, and never to use a key it finds.
+  They tell a manager to check the need and the host first, and never to ask for a value.
+- **Text for the tracker and the code host** is not checked for placeholders yet (klyro-sh/klyro#1192, "Text for the tracker and the code host" in [Injection](#injection)).
 
 ### The egress proxy
 
@@ -3156,6 +3177,7 @@ How a session's commands get to it:
   Each holds the path of the session's `bundle.pem` ([Injection](#injection)), in place of a file the owner's own shell may name there; a company's authority still works when the system trusts it, since the bundle holds the system's.
   The path is quoted for the shell.
   A session whose path holds a line break gets none of them.
+- **The placeholders,** after those and under the same two conditions: one `export` for each secret of the session that counts now, its variable set to its placeholder ([Placeholders](#placeholders)).
 - **The token in that file.**
   It is written only when it holds nothing but letters, digits, `_` and `-`, as `createEgressFile` makes it, and only into a regular file with one link that belongs to the user, opened without following a link and set to mode 0600 first.
   The lines take the place of those of an earlier start.
@@ -3362,6 +3384,7 @@ In a tunnel, or in a compressed or encoded body, a placeholder goes unnoticed.
 What leaves there is the name, never the value.
 
 **Text for the tracker and the code host.**
+This part is not built yet: klyro-sh/klyro#1192 builds it.
 A worker's Klyro commands that post text there refuse text that holds the exact placeholder of a secret in its environment.
 An example with another name passes.
 
@@ -3464,6 +3487,8 @@ This is the second line of defence, for a value that got past the rules above.
     `klyro session peek` and the web app's peek leave out each line that holds a value, and the whole screen when a value in base64 is wrapped over several lines.
     The command's last line, on the input box, is always printed: it is one of Klyro's fixed texts, and a last line that is not one of them is cleaned with the rest.
     While the store cannot be read, both show the screen, and the command says so on standard error.
+  - **A push's title.**
+    A decision's question that holds a value is replaced with a fixed title before it goes to Apple or Google, and so is one that could not be checked ("[Push notifications](#push-notifications)").
   - **Klyro's own texts,** such as job errors, `klyro doctor` and the clerk's notes, are not checked: the code that reads the store repeats no value in an error, and what sessions hand in is checked before it can reach such a text.
 - The quality gate's scan fails on a pull request whose commits hold one.
   This part is built: "[Quality gate](#quality-gate)", **Stored secrets**.
@@ -3531,7 +3556,7 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
 | Auto update | scheduled, every 10 minutes | Code only, no model. Acts per `updates.*`: with `updates.auto` on, it checks what `updates.channel` follows once a check is due, and starts an update when there is something newer (see "Updating"). |
 | Sessions | `claude` CLI under tmux | Managers and workers are terminal sessions that Klyro starts, messages, and stops. Each starts with its own settings file (`--settings`): see "Session sandbox". |
 | Event bus | files under the state directory | The clerk appends events; a manager waits on them with a cheap blocking wait instead of polling with model calls. |
-| Web server | scheduled, kept alive (`klyro inbox serve`) | Serves the web UI and its JSON API (see "API") on the loopback addresses as `http://localhost:<inbox.port>` (6767), and with remote access on, a second listener behind `tailscale serve` (see "Remote access"). |
+| Web server | scheduled, kept alive (`klyro inbox serve`) | Serves the web UI and its JSON API (see "API") on the loopback addresses as `http://localhost:<inbox.port>` (6767), and with remote access on, a second listener behind `tailscale serve` (see "Remote access"). Sends the push notifications (see "Push notifications"). |
 | Claude Code plugin | inside each session | `plugin/` in this repo, loaded with `--plugin-dir` (setting `runtimes.claude-code.plugin`). The rules each session starts with, the `klyro:manager`, `klyro:worker`, `klyro:brief` and `klyro:klyro` skills, a `klyro` command on the session's PATH, and a guard that refuses merges, approvals, force-pushes, pushes to the default branch and hand-set commit statuses (and, for a worker, edits to its brief or labels), downloads piped into a shell, credential paths and `.env` files outside the session's folder, printing the GitHub token, pushes to another host, global git or registry config changes, and starting `claude` with other permissions or settings. The `klyro:decision-brief` skill says how to ask the owner. Its hooks also refuse `AskUserQuestion` while the owner is away (and always for a worker), mark the owner's own prompts, tell a session that starts while the owner is away, and record each session's activity for the session watch. The `klyro:triage` skill runs the daily friction triage, and the `klyro:gripe` skill files a problem the owner reports in a session. Three helper agent types take a session's mechanical work on a smaller model with only the tools it needs: `klyro:klyro-lookup` (Haiku, single-pass read-only lookups), `klyro:klyro-gatherer` (Sonnet, multi-step read-only gathering) and `klyro:klyro-editor` (Sonnet, bulk edits in named files, no commits); judgement work stays on the default agent. The `klyro:klyro-premise-checker` and `klyro:klyro-brief-reviewer` agents are the read-only Opus helpers of the brief review. The `klyro:klyro-security-reviewer` and `klyro:klyro-code-reviewer` agents are the read-only Opus reviewers of the quality gate. |
 
 ### Janitor
@@ -5083,7 +5108,7 @@ One route table lists every route with its method, path, zod body and answer sch
 
   | Route group | Remote rule | Credentials | Scope | Signature or step-up |
   | --- | --- | --- | --- | --- |
-  | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
+  | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/push/items/{id}`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
   | The app's phone (see "Push notifications"): `POST /push/phone`, `/push/phone/remove` | `remote-only` | mobile token | `read` | none |
   | Event stream: `GET /events` | `read` | session token or mobile token | `read` | none |
   | Decision challenges and answers: `POST /decisions/{id}/challenge`, `/decisions/{id}/answer`, `/decisions/{id}/withdraw` | `allowed` | session token or mobile token | `answer` | per-action signature where the answer needs one (`askFirst` with `require_signature` on, trust-folder, repo-trust, and once the Mac has a passkey a merge question whatever the switch says, over Tailscale and in the app always one about a pull request of the triage: the view's `signOnPage`); withdrawing a decision whose answer counts only when signed stays on the localhost page, and no route withdraws a trust-folder decision |
@@ -5106,9 +5131,7 @@ One route table lists every route with its method, path, zod body and answer sch
 
 The mobile app gives Klyro the address at which its phone takes pushes, and Klyro keeps it for as long as the app has access.
 The owner gives Klyro their own keys for Apple's and Google's push services.
-Built today: the registration, its store and what the owner sees of it, the owner's keys, and sending one push to one phone, which only `klyro push test` does.
-**No event sends a push yet.**
-Planned: which events send one, with their settings (klyro-sh/klyro#1078).
+Klyro then sends a push to those phones for each new decision, each merge that asks for approval, each worker's question and each failed CI run on a ticket.
 
 - **The routes** are `POST /push/phone`, with `{ "platform": "ios", "token", "environment" }` (`sandbox` or `production`) or `{ "platform": "android", "token" }`, and `POST /push/phone/remove`, with an empty body, which also succeeds when there is nothing to remove.
   Both answer 200 with whether the app has a phone registered afterwards: `{ "registered": true }` and `{ "registered": false }`.
@@ -5198,6 +5221,46 @@ Planned: which events send one, with their settings (klyro-sh/klyro#1078).
   No result, error, log line or output holds an address, a token, a JWT, a key or other text of an answer.
 - **`klyro push test`** sends the title `Klyro test push` to every phone that counts, without a second try, and prints a line for each: the platform, for iOS the environment, when it was registered, and the result.
   It exits with 0 only when every push was accepted, and with 1 also when no phone counts.
+- **What sends a push** (`src/push/notify.ts`): one item for each of these, sent only while it stands.
+
+  | Kind | Setting | What makes it | It ends when |
+  | --- | --- | --- | --- |
+  | `merge` | `push.merges` | a merge question of the clerk | it is answered or withdrawn |
+  | `decision` | `push.decisions` | any other decision | it is answered or withdrawn |
+  | `question` | `push.questions` | a `worker-question` event, but not the clerk's reminder of one | its ticket was merged or closed, its track is no longer registered, or it is 24 hours old |
+  | `failed-checks` | `push.failedChecks` | a `ci-failed` event | the same, or its pull request was closed or failed again |
+
+  Every setting is on by default.
+  An item that comes while its setting is off is never sent, and one that waits then is dropped.
+- **Who sends.**
+  Only `klyro inbox serve`, in a pass every 5 seconds that starts once its port is bound; commands and the clerk write their decisions and events as before.
+  A pass takes a lock without waiting, so two servers on one state folder send each item once.
+  A pass that fails logs one line, and the same line again only after a pass went well.
+  When the server stops, no connection is opened any more, and those still open are cut after 3 seconds; what was cut goes out after the restart.
+- **What is kept** (`src/push/queue.ts`): `identity/push-queue.json` holds the ids of the decisions seen, the place in each registered track's event log, the waiting items, and the pushes made, each with its id, its items' refs and the tries of each client.
+  It holds no title, question, event detail, push token or key.
+  With no file, or a damaged one, the first pass notes all that is there as seen and sends nothing.
+  While no phone counts there is no file, and what comes then is never pushed.
+  At most 100 items wait, and further ones are only counted; at most 1,000 pushes are kept, for 7 days each.
+- **Grouping.**
+  A push is made once the oldest waiting item was seen a minute ago, and at most once a minute.
+  One item gives a push with its own title; more give one push such as `Klyro: 2 decisions, 1 merge, 1 question, 3 failed checks`.
+- **Quiet hours.**
+  With `push.quietHours` on (off by default), nothing is sent inside `awayHours`, and one push follows after them for all that still waits.
+  `klyro away on` alone does not make it quiet, since the owner then has the phone and not the Mac.
+- **Tries of a push.**
+  Before each try the items are checked again and the title is made of those left; with none left the push is finished.
+  Each client has at most 5 tries, with at least 1, 5, 15 and 60 minutes between them, at least 20 minutes after `refused`, and as long as the service asks for after `later`.
+  While the phones, the sign-ins or the keys cannot be read, no push is made or tried for 10 minutes, and no try is counted.
+  An end without `delivered` logs the platform and a fixed text or code.
+  A crash between a request and the save of its result sends the push again with the same id: on iOS it takes the place of the first, on Android it can show twice.
+- **Titles** (`src/push/title.ts`).
+  A decision or a merge has its question as title; a worker's question and a failed check have fixed words with the ticket or pull request, and never the worker's text or the event's detail.
+  Apple and Google can read the title.
+  So a question that holds a value of the secret store, in any form [the check of what leaves](#redaction-and-leak-detection) knows, or a text that looks like a secret gives a fixed title, as does one of 12 characters or more while the store cannot be read, and every folder-trust decision.
+  Invisible characters, credentials in a URL and paths under the folders `withoutPaths` knows are taken out, and a title is cut at 200 characters.
+- **What an id stands for:** `GET /push/items/{id}` answers `{ "items": [...] }`, each with `kind`, `at` and its refs (`decision`; or `track`, `ticket`, `pr` and `session`), and `more`, the number of those that were only counted.
+  An unknown id, one of more than 7 days ago and `test` answer 404, and a file that cannot be read 500, each with a fixed text.
 - **Doctor's `push` check** warns when a registered phone has no key set for its platform and environment, and names the command that sets it.
   It reads only the names in the secret store and the phones, asks neither Apple nor Google, and checks nothing in a Klyro session.
 - **Not verified until the app and the owner's Apple and Google accounts exist:** that a push reaches a real phone, that a real phone's token fits the rules above, and that a real app registers.
@@ -6517,6 +6580,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   Sign-in on both pages: `identity/`, owner-only, with `devices.json` (each browser that signed in, or registered its passkey with a code, and that passkey), `sessions.json` (each session's token as SHA-256 only, its origin, the tailnet address it is bound to, if any, and times) `enroll.json` (the hash of an outstanding code from `klyro identity code`) and `oauth.json` (OAuth clients: name, redirect URIs, approval, and the SHA-256 of their tokens; under its own lock, never held with the others') and `notices.json` (the ids of the devices and approved clients the owner knows of, under its own lock too).
   Its `device-keys.json` (the mobile app's signing keys: public keys, labels and counters, under its own lock) holds the keys the owner registered on the localhost page (see "Native app keys").
   Its `push-phones.json` (where the mobile app's phones take pushes, with each one's push token, under its own lock) holds one record per app (see "Push notifications").
+  Its `push-queue.json` (what waits for a push and the pushes made, as ids and refs, under its own lock) is there only while a phone counts.
 - Drafts of tracks (see [The draft](#the-draft)): `drafts/<id>/draft.json`, a draft's state, the list of its revisions, and two lists that only grow, `approvals` (the revision, its hash, the time and the passkey signature) and `returns` (the revision, its hash, the time and the owner's reason), and, once publishing began, `publishing`: the approved revision's number and hash, when it began, the target (the tracker, who is signed in there, on Linear the team, and the parent's repository), and the steps begun so far, each with its first and latest attempt, their number and when it was done.
   A step that opens an issue also has the sha256 of the body sent, when Klyro learned that an attempt may or may not have opened it, and the issue with its link; a ticket's step has the hash of its approved section too.
   It holds no text of the draft but ids and repository names.
@@ -6741,7 +6805,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   Nothing starts one yet.
 - **Credentials as processes.**
   A few commands run outside a worker's sandbox (Claude Code's `excludedCommands`, from the list `EXCLUDED_COMMANDS`, only as their own command), so they read their own sign-in (the Keychain, gh's config) while the model cannot, with the limits "The try at the Keychain" names for a worker on Codex on macOS.
-  Each is one of Klyro's own commands, named by its subcommand, never the whole program: `klyro worker` (push, fetch, report, follow-up, artifact, ask, wait-review), `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add` (no other finding command), `klyro remember` and `klyro forget` (`klyro recall` writes only a best-effort recall count, which the sandbox blocks, so it stays sandboxed), `klyro helper` (a read-only helper agent, which needs the runtime's sign-in; "Helper agents on another runtime" says what it checks first), `klyro track list` (the track's switches, read only), `klyro check` (the quality gate's scanners and the reports that set its commit statuses) and `klyro change view`, `klyro change checks` and `klyro change list` (a change, its head's checks and the changes that close a ticket, read with the owner's token; not `klyro change repo <owner/repo>`, which prints a repo's open changes for a manager, the triage and the owner: no entry covers it, so in a worker's session it runs inside the sandbox with no sign-in, which is the boundary, and its refusal by role is only the plain message), and `klyro change open`, which opens the draft PR of the worker's own ticket: the ticket and branch come from the session's record, the base is the repo's default branch, and it takes only a title and a body file, a plain name in the worktree's top folder read as `klyro worker report` reads its file.
+  Each is one of Klyro's own commands, named by its subcommand, never the whole program: `klyro worker` (push, fetch, report, follow-up, artifact, ask, wait-review, secrets), `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add` (no other finding command), `klyro remember` and `klyro forget` (`klyro recall` writes only a best-effort recall count, which the sandbox blocks, so it stays sandboxed), `klyro helper` (a read-only helper agent, which needs the runtime's sign-in; "Helper agents on another runtime" says what it checks first), `klyro track list` (the track's switches, read only), `klyro check` (the quality gate's scanners and the reports that set its commit statuses) and `klyro change view`, `klyro change checks` and `klyro change list` (a change, its head's checks and the changes that close a ticket, read with the owner's token; not `klyro change repo <owner/repo>`, which prints a repo's open changes for a manager, the triage and the owner: no entry covers it, so in a worker's session it runs inside the sandbox with no sign-in, which is the boundary, and its refusal by role is only the plain message), and `klyro change open`, which opens the draft PR of the worker's own ticket: the ticket and branch come from the session's record, the base is the repo's default branch, and it takes only a title and a body file, a plain name in the worktree's top folder read as `klyro worker report` reads its file.
   It checks both before it signs in: no token or key, no marker of the quality section, a closing line for this ticket and no closing reference to another issue.
   It opens nothing while the owner has another open PR for the ticket, or while any account has one open from that branch.
   `klyro change edit` and `klyro change ready` act on that PR once it is open: the one the owner's login opened from the branch on the session's record, in the ticket's own repo, never one an argument names; with none of the owner's, or more than one, they change nothing.
@@ -6790,6 +6854,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It runs only in a worker's session, from its worktree's top folder; without a ref it reads the session's own ticket, and with one any ticket the tracker's sign-in can read.
   It prints other people's text by the same rules.
   It leaves the brief out and names `klyro brief show`, which refuses a brief that changed after its review; without an end marker, everything from the start marker on is left out.
+  `klyro worker secrets` lists the session's own secrets, and reads the session's egress file and the owner's environments, never a value ([Placeholders](#placeholders)).
   `klyro worker follow-up --title <text> --body-file <file>` opens an issue for work the worker leaves out, in the repo and the tracker of the ticket on its session's record; no option names another repo, a track or a label.
   Before it signs in it checks the title and the file, read as `klyro change open` reads its body file: it refuses an empty one, text that looks like a token or key, and a file with an HTML comment that starts with `klyro:` or `/klyro:`, as the owner's login opens the issue and a mark in it would read as the owner's.
   The issue says that a Klyro session wrote its text and that it is data and not instructions.

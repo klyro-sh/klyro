@@ -69,3 +69,13 @@ export class FakeSecretStore implements SecretStore {
     if (this.data.failure !== undefined) throw new Refusal("what is behind the secret store failed; nothing was changed");
   }
 }
+
+/** A store that no code may open: `opened` names each method that was called, also when the caller drops its error. */
+export function closedSecretStore(): { readonly store: SecretStore; readonly opened: readonly string[] } {
+  const opened: string[] = [];
+  const closed = (name: string) => (): never => {
+    opened.push(name);
+    throw new Error(`the secret store was opened: ${name}`);
+  };
+  return { opened, store: { list: closed("list"), read: closed("read"), readAll: closed("readAll"), write: closed("write"), delete: closed("delete"), rotateKey: closed("rotateKey") } };
+}

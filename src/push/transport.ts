@@ -179,3 +179,50 @@ export function waitAtLeast(ms: number, reason: string, answer?: Answer): Outcom
   const asked = /^\d+$/.test(answer?.retryAfter ?? "") ? Math.min(Number(answer?.retryAfter) * 1000, DAY) : 0;
   return { state: "wait", ms: Math.max(ms, asked), reason };
 }
+
+export interface ClosableNetwork {
+  readonly network: PushNetwork;
+  /** From now on every connection is refused. */
+  close(): void;
+  /** Destroys the connections still open, with their sockets. */
+  cut(): void;
+}
+
+/** A network whose connections can be refused and cut, for the end of the server. */
+export function closable(real: PushNetwork): ClosableNetwork {
+  let closed = false;
+  let isCut = false;
+  const open = new Set<{ destroy(): unknown }>();
+  const keep = (part: { destroy(): unknown; once(event: "close", listener: () => void): unknown }): void => {
+    open.add(part);
+    part.once("close", () => open.delete(part));
+    if (isCut) part.destroy();
+  };
+  const refuse = (): void => {
+    if (closed) throw new Error("the server stops");
+  };
+  return {
+    network: {
+      after: real.after,
+      http2: (authority, options) => {
+        refuse();
+        const session = real.http2(authority, options);
+        keep(session);
+        session.once("connect", (_session, socket) => keep(socket));
+        return session;
+      },
+      https: (options) => {
+        refuse();
+        const request = real.https(options);
+        keep(request);
+        request.once("socket", keep);
+        return request;
+      },
+    },
+    close: () => void (closed = true),
+    cut: () => {
+      isCut = true;
+      for (const part of [...open]) part.destroy();
+    },
+  };
+}

@@ -122,6 +122,7 @@ export const CRYPTO_INVENTORY = [
       "src/key-relay/relay.ts",
       "src/mcp/server.ts",
       "src/memory.ts",
+      "src/push/queue.ts",
       "src/quality/ci-proof.ts",
       "src/quality/prove-queue.ts",
       "src/release-git.ts", // A separator between the files git prints that no file's text can match: no key, no secret.
