@@ -181,6 +181,18 @@ describe("the item of an edit", () => {
     expect((await stat(w.file(id, "section-notices.json"))).mode & 0o777).toBe(0o600);
   });
 
+  it("gives none for a section approved with a signed decision, and keeps the numbers of the edits around it", async () => {
+    const w = await world();
+    const id = await w.published();
+    await w.store.recordSection(id, { ticket: "a", hash: sha("signed"), approved: { kind: "signed-decision", decision: "approve-section-x", answeredAt: EDITED } });
+    expect(await w.items()).toEqual([]);
+    expect((await w.klyro(["changes"])).out).toContain("No edit of an approved section waits for you.");
+    await w.edit(id, "two");
+    expect((await w.items()).map((n) => n.id)).toEqual([`section-edit:${id}:2`]);
+    await expect(w.store.settleEdit(id, 1)).rejects.toThrow("no edit of an approved section with that number");
+    expect((await w.store.settleEdit(id, 2)).settled).toBe(true);
+  });
+
   it("shows a new entry 2 after an older sections.json was put back, though the first entry 2 is settled", async () => {
     const w = await world();
     const id = await w.published();

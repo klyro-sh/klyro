@@ -176,6 +176,7 @@ flowchart LR
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
   - `decision-text.ts`: the one place that reads the formatting of a decision's text (paragraphs, lists, commands, inline code and links to GitHub); it imports nothing from node, so the web app uses it too.
   - `device-answers.ts`: the answers the mobile app's key signs.
+  - `section-question-id.ts`: the id prefix of the question about a changed approved section and the check for such a question; it imports nothing from node, so the web app uses it too.
 - `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
 - `src/doctor-secrets.ts`: Doctor's `environments` check: which workers get no secrets and why, and what is wrong with a bound environment.
   It reads names alone, and no host, header or variable is in its texts.
@@ -203,6 +204,7 @@ flowchart LR
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
   - `unread-drafts.ts`: whether a draft that cannot be read published a track, by the track's event log; `src/pipeline/section-gate.ts` and `added-ticket.ts` ask it.
+  - `visible-line.ts`: one line of other people's text with its hidden characters as escapes, also so that no two lines look alike.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token and the placeholders of its secrets, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
@@ -311,7 +313,9 @@ flowchart LR
   - `reminders.ts`: the words with which the clerk repeats an event that still stands, and what tells a worker's question from its reminder.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
   - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
-  - `section-gate.ts`: the runner's check that a ticket published from a draft still has the approved section, before it claims it: it holds a changed one, records the owner's own edit as approved, and writes the `section-changed` events.
+  - `section-gate.ts`: the runner's check that a ticket published from a draft still has the approved section, before it claims it: it holds a changed one, records the owner's own edit or signed yes as approved, and writes the `section-changed` events.
+  - `section-lines.ts`: the changed lines of a section as the question to the owner shows them, escaped and packed into its evidence.
+  - `section-question.ts`: the question to the owner about a changed section: its id, its evidence, which answer counts, and when Klyro takes it back.
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
   - `signal-kinds.ts`: the kinds of signals, which the web app loads too.
   - `signals.ts`: the signals (SPEC.md "Signals"): the kinds with their thresholds, the pass the clerk makes over every track at the end of a run, their texts, and the store of `signals.json`, which System > Health reads.

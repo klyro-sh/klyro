@@ -140,6 +140,8 @@ export interface PublishedTicket {
   readonly approvedHash: string;
   /** How that hash was approved after publishing; absent when the draft's approval stands for it. */
   readonly approved?: DraftSections["sections"][number]["approved"];
+  /** The decisions whose signed answers approved a section of this draft: each counts once. Absent when there are none. */
+  readonly usedDecisions?: readonly string[];
 }
 
 /** A draft whose parent issue Klyro opened. */
@@ -432,6 +434,7 @@ export class DraftStore {
   /**
    * Records that the owner approved the section of a published ticket as it is
    * now. False, with nothing written, when that hash is the one approved last.
+   * A signed answer counts once: a decision that is on record already is refused.
    */
   async recordSection(id: string, input: z.input<typeof newSectionSchema>): Promise<boolean> {
     const section = checkFor(id, newSectionSchema, input);
@@ -440,6 +443,8 @@ export class DraftStore {
       const kept = await this.readSections(id);
       const ticket = publishedOf(draft, kept).find((published) => published.id === section.ticket);
       if (ticket === undefined) throw new DraftError(`draft ${id} has published no such ticket, so no section of it is recorded`);
+      const { approved } = section;
+      if (approved.kind === "signed-decision" && usedDecisions(kept).includes(approved.decision)) throw new DraftError(`the answer to ${approved.decision} approved a section of draft ${id} already, and it counts once`);
       if (ticket.approvedHash === section.hash) return false;
       await this.write(this.sectionsFile(id), { version: DRAFT_VERSION, draft: id, sections: [...kept, { ...section, at: this.time() }] });
       return true;
@@ -730,14 +735,18 @@ export function newestOf(draft: Draft): DraftEntry {
 /** Whether publishing began. A record with no step counts as none: nothing was opened. */
 const hasSteps = (draft: Draft): boolean => (draft.publishing?.steps.length ?? 0) > 0;
 
+/** The decisions whose signed answers approved one of these sections. */
+const usedDecisions = (sections: DraftSections["sections"]): string[] => sections.flatMap(({ approved }) => (approved.kind === "signed-decision" ? [approved.decision] : []));
+
 /** The tickets of a draft whose step is done, each with the hash approved last: its newest of `sections`, else the one published. */
 function publishedOf({ id: draft, state, publishing }: Draft, sections: DraftSections["sections"]): PublishedTicket[] {
+  const used = usedDecisions(sections);
   return (publishing?.steps ?? []).flatMap(({ name, doneAt, issue, sectionHash }) => {
     const id = openedTicket(name);
     // The schema gives a ticket's step a `sectionHash`, and once it is done an issue.
     if (id === undefined || doneAt === undefined || issue === undefined || sectionHash === undefined || publishing === undefined) return [];
     const later = sections.findLast(({ ticket }) => ticket === id);
-    return [{ key: issue.key, draft, state, revision: publishing.revision, id, approvedHash: later?.hash ?? sectionHash, ...(later === undefined ? {} : { approved: later.approved }) }];
+    return [{ key: issue.key, draft, state, revision: publishing.revision, id, approvedHash: later?.hash ?? sectionHash, ...(later === undefined ? {} : { approved: later.approved }), ...(used.length === 0 ? {} : { usedDecisions: used }) }];
   });
 }
 

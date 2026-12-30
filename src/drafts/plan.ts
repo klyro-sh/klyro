@@ -84,13 +84,21 @@ async function sectionLines(ref: TicketRef, ticket: PublishedTicket, tracker: Pl
   const change = sectionChange(history, ticket.approvedHash);
   if (change.kind === "changed" && (change.by !== "owner" || change.section.kind !== "found")) return refused(notApproved(name, change));
   const lines = approvedSectionLines(history.body) ?? [];
-  // Approved by an edit that Klyro has not recorded yet, or by one it has.
-  const later = change.kind === "changed" ? { at: change.at } : ticket.approved === undefined ? undefined : { at: ticket.approved.editedAt };
   return [
     `The approved section of ${name}:`,
-    ...(later === undefined ? [] : [`The owner changed it after publishing${later.at === undefined ? "" : `, at ${safeText(later.at)}`}, which approves it as it stands here.`]),
+    ...approvedLater(change, ticket),
     ...lines.flatMap(markedLines),
   ];
+}
+
+/** How the owner approved the section after publishing: by an edit that Klyro has not recorded yet, or as it has on record. No line when the draft's approval stands for it. */
+function approvedLater(change: SectionChange, { approved }: PublishedTicket): string[] {
+  if (change.kind === "unchanged" && approved === undefined) return [];
+  if (change.kind === "unchanged" && approved?.kind === "signed-decision") {
+    return [`It was changed after publishing, and the owner approved it as it stands here with a signed decision, ${approved.decision}, at ${safeText(approved.answeredAt)}.`];
+  }
+  const at = change.kind === "changed" ? change.at : approved?.kind === "owner-edit" ? approved.editedAt : undefined;
+  return [`The owner changed it after publishing${at === undefined ? "" : `, at ${safeText(at)}`}, which approves it as it stands here.`];
 }
 
 function notApproved(name: string, { section, by, login }: Extract<SectionChange, { kind: "changed" }>): string {

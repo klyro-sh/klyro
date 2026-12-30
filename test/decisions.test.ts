@@ -436,6 +436,11 @@ describe("trust-folder decisions", () => {
     await expect(inbox.post({ ...sampleDecision(), id: "close-track-1-x" })).rejects.toThrow('a session cannot post a decision whose id starts with "close-track-"');
     await expect(inbox.post({ ...sampleDecision(), id: "Close-Track-1-x" })).rejects.toThrow('starts with "close-track-"');
     expect((await inbox.post({ ...sampleDecision(), id: "close-track-1-x" }, { clerk: true })).created).toBe(true);
+    // And the question about a changed section, whose answer is always signed.
+    await expect(inbox.post({ ...sampleDecision(), id: "approve-section-x" })).rejects.toThrow('a session cannot post a decision whose id starts with "approve-section-"');
+    await expect(inbox.post({ ...sampleDecision(), id: "Approve-Section-x" })).rejects.toThrow('starts with "approve-section-"');
+    const { decision: section } = await inbox.post(sampleDecision({ id: "approve-section-x", session: "clerk", kind: "approval", askFirst: undefined }), { clerk: true });
+    expect(needsSignature(section, false)).toBe(true);
   });
 
   it("stops counting as signed when the file is edited after signing, for every kind", async () => {
