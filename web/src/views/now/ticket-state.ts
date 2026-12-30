@@ -1,7 +1,7 @@
 // What the board says of a ticket, on its card and in its panel, in fixed words and without React. No model writes them.
 import { type ChangeRef, changeRepo, changeRepoKey, changeShortId, formatChangeRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo, ticketRepoKey, ticketShortId } from "../../../../src/refs";
 import { blockersText, heldBlockersText } from "../../../../src/tickets/priority-text";
-import { type ActivityJson, activityState, activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
+import { type ActivityJson, activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
 import { timeOf } from "../../by-day";
 import { byTime } from "../../by-time";
 import { type DayPlace, dayOf } from "../../day";
@@ -131,7 +131,7 @@ function stateIn(words: ActivityWords, { card, status }: Pick<Place, "card" | "s
 
 /** Where a ticket stands, in a few words for its card. `dayPlace` is the reader's own when left out. */
 export function ticketState(place: Pick<Place, "card" | "status">, now: number, dayPlace?: DayPlace): string {
-  return stateIn(activityState, place, now, dayPlace);
+  return stateIn(activityText, place, now, dayPlace);
 }
 
 /** A ticket's status in words, for the row that changes it. */
