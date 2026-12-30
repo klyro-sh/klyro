@@ -137,7 +137,7 @@ export class PushSources {
       return read.open.has(item.decision) ? "stands" : "ended";
     }
     const key = keyOf(item.track);
-    const kept = this.logs.get(key);
+    const kept = key === undefined ? undefined : this.logs.get(key);
     // Not registered, or too old.
     if (kept === undefined || passed(Date.parse(item.at), DAY, now)) return "ended";
     const log = kept.value;
@@ -208,8 +208,6 @@ function refsOf({ ticket, pr }: KlyroEvent): { ticket?: string; pr?: string } {
 }
 
 /** The text two refs of one ticket share; undefined for none, or one that does not parse. */
-export function keyOf(ticket: string): string;
-export function keyOf(ticket: string | undefined): string | undefined;
 export function keyOf(ticket: string | undefined): string | undefined {
   try {
     return ticket === undefined ? undefined : ticketIdentity(parseTicketRef(ticket));
