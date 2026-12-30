@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import { dropUnsafe } from "../text.js";
 import { ticketIdentity, type TicketRef } from "../refs.js";
+import { SECRET_NAME } from "../secret-store/store.js";
 
 export const BRIEF_START = "<!-- klyro:brief -->";
 export const BRIEF_END = "<!-- /klyro:brief -->";
@@ -81,18 +82,24 @@ export interface Brief {
    * Undefined without the line.
    */
   readonly ships?: "none";
+  /**
+   * From a `secrets: <name>, <name>` line before the first section, sorted:
+   * the secrets the ticket's worker needs, by name and never by value (see
+   * brief-secrets.ts). Undefined without the line.
+   */
+  readonly secrets?: readonly string[];
 }
 
 export { RESULT_MARKER } from "./result-marker.js";
 
 /**
- * A brief line: `size:`, `risk:` or `ships:`, before the first `##` heading
- * and outside a code fence. `size`, `risk` and `ships: none` are read, in
- * both modes. Any other value is refused, so a line is never silently ignored.
+ * A brief line: `size:`, `risk:`, `ships:` or `secrets:`, before the first
+ * `##` heading and outside a code fence, read in both modes. Any value but
+ * those a key takes is refused, so a line is never silently ignored.
  */
 // The value must start with a non-space, so `\\s*` and the value never match the same spaces:
 // overlapping, a long run of spaces before a character `.` cannot match backtracks quadratically.
-const BRIEF_LINE = /^\s*(size|risk|ships)\s*:\s*(\S.*)?$/i;
+const BRIEF_LINE = /^\s*(size|risk|ships|secrets)\s*:\s*(\S.*)?$/i;
 /** How many characters of a brief line's value a refusal quotes. */
 const MAX_ECHO = 40;
 
@@ -107,10 +114,32 @@ function echo(value: string): string {
 }
 
 /** A key BRIEF_LINE matches, lowercased. */
-type BriefLineKey = "size" | "risk" | "ships";
+type BriefLineKey = "size" | "risk" | "ships" | "secrets";
+
+/** How many secrets a brief names at most. */
+const MAX_BRIEF_SECRETS = 50;
+/** A part of a name between hyphens that only a key has: 16 characters or more, one of them a digit. */
+const KEY_PART = /^(?=.*\d).{16,}$/;
+const UUID = /(?:^|-)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:-|$)/;
+/** Repeats nothing of the line: a secret may have been typed in its place. */
+const SECRETS_PROBLEM =
+  '"secrets:" takes 1 to 50 different names of secrets, separated by commas, never a value; ' +
+  "a name is 1 to 63 lowercase letters, digits and hyphens, and starts with a letter, and one that looks like a key is refused";
+
+function looksLikeKey(name: string): boolean {
+  return UUID.test(name) || name.split("-").some((part) => KEY_PART.test(part));
+}
+
+/** The names a `secrets:` line gives, sorted; undefined when it is refused. */
+function secretNames(value: string): readonly string[] | undefined {
+  const names = value.split(",").map((name) => name.trim());
+  if (names.length > MAX_BRIEF_SECRETS || new Set(names).size !== names.length) return undefined;
+  return names.every((name) => SECRET_NAME.test(name) && !looksLikeKey(name)) ? names.sort() : undefined;
+}
 
 /** Why a brief line is refused, or undefined when it is accepted. */
 function briefLineProblem(key: BriefLineKey, value: string): string | undefined {
+  if (key === "secrets") return secretNames(value) === undefined ? SECRETS_PROBLEM : undefined;
   const quoted = `"${key}: ${echo(value)}"`;
   const lower = value.toLowerCase();
   if (key === "size") {
@@ -254,6 +283,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   let size: "small" | undefined;
   let risk: "medium" | "high" | undefined;
   let ships: "none" | undefined;
+  let secrets: readonly string[] | undefined;
   const briefLines = new Set<string>();
   const close = () => {
     if (current === undefined) return;
@@ -287,6 +317,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
       else if (key === "size" && value.toLowerCase() === "small") size = "small";
       else if (key === "risk") risk = value.toLowerCase() as "medium" | "high";
       else if (key === "ships") ships = "none";
+      else if (key === "secrets") secrets = secretNames(value);
     } else if (!seenHeading && line.trim() !== "") {
       if (!problems.some((p) => p.startsWith("text before"))) problems.push("text before the first section would be lost; put it under a section");
     }
@@ -313,7 +344,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   }
   if (problems.length > 0) throw new BriefError(problems);
   const all = Object.fromEntries(SECTIONS.map((name) => [name, sections.get(name) ?? ""])) as Record<SectionName, string>;
-  return { sections: all, acceptance, ...(size !== undefined ? { size } : {}), ...(risk !== undefined ? { risk } : {}), ...(ships !== undefined ? { ships } : {}) };
+  return { sections: all, acceptance, ...(size !== undefined ? { size } : {}), ...(risk !== undefined ? { risk } : {}), ...(ships !== undefined ? { ships } : {}), ...(secrets !== undefined ? { secrets } : {}) };
 }
 
 /** Why a `## Security` section would not tell a worker and a reviewer what the change must hold against. */
@@ -403,11 +434,16 @@ function words(text: string): number {
 
 /**
  * The brief as it goes between the markers: the brief lines when set, one
- * per line (`size: small`, then `risk: <level>`, then `ships: none`), a blank line, then each
- * section's text as written. `size: large` renders as no line.
+ * per line (`size: small`, then `risk: <level>`, then `ships: none`, then
+ * `secrets: <names>`), a blank line, then each section's text as written. `size: large` renders as no line.
  */
 export function renderBrief(brief: Brief): string {
-  const lines = [...(brief.size === "small" ? ["size: small"] : []), ...(brief.risk !== undefined ? [`risk: ${brief.risk}`] : []), ...(brief.ships === "none" ? ["ships: none"] : [])];
+  const lines = [
+    ...(brief.size === "small" ? ["size: small"] : []),
+    ...(brief.risk !== undefined ? [`risk: ${brief.risk}`] : []),
+    ...(brief.ships === "none" ? ["ships: none"] : []),
+    ...(brief.secrets !== undefined ? [`secrets: ${brief.secrets.join(", ")}`] : []),
+  ];
   return (lines.length > 0 ? `${lines.join("\n")}\n\n` : "") + SECTIONS.filter((name) => !OPTIONAL.includes(name) || brief.sections[name] !== "")
     .map((name) => `## ${name}\n\n${brief.sections[name]}`)
     .join("\n\n");
