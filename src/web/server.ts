@@ -7,15 +7,17 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { algorithmKind } from "../crypto/passkey-algorithm.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import { isClerkCloseQuestion, isClerkFindingQuestion, isSectionQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, PasskeyMissingError, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
 import { IdentityRemovalError, keysRemain } from "../identity/removal.js";
 import type { IdentityStore } from "../identity/store.js";
+import type { PushItems, PushQueueStore } from "../push/queue.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
+import { githubSignInPlan } from "../github/sign-in.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
 import { safeText, withoutPaths } from "../text.js";
 import { RegistryError } from "../tracks/registry.js";
@@ -24,6 +26,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, type AppCaller, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteContext, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { DraftsService } from "../drafts/service.js";
+import { settledText } from "../drafts/section-edits.js";
 import { DraftError, DraftIdError, DraftNotFoundError } from "../drafts/store.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
@@ -33,11 +36,11 @@ import { movedPage } from "./pages.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, type releaseNotNowBody, roleSetBody, settingsBody } from "./schemas.js";
 import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
-import type { RuntimeSignIns } from "./runtime-sign-ins.js";
+import { GITHUB_TARGET, type RuntimeSignIns } from "./runtime-sign-ins.js";
 import { TERMINAL_PAGES } from "./shared-terminal-pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
-import { InvalidRequest, Refusal } from "../refusal.js";
+import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
 import { linearKeyDigest } from "../linear/key.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
@@ -68,12 +71,13 @@ import type {
   trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
-import type { draftApproveBody, draftChallengeBody, draftReturnBody } from "./schemas-drafts.js";
+import type { draftApproveBody, draftChallengeBody, draftReturnBody, draftSettleBody } from "./schemas-drafts.js";
 import { actionCommand, type CommandResult } from "./shared-actions.js";
 import type { AdminService, RulingSigner } from "./admin.js";
 import type {
   adminActionBody,
   adminChallengeBody,
+  codeHostSignInBody,
   configSetBody,
   devicesBody,
   healthActionBody,
@@ -88,6 +92,7 @@ import type {
   signedBody,
 } from "./schemas-admin.js";
 import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
+import type { SbomPages } from "./sboms-view.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
 import type { ShownPhone } from "./shared-push.js";
@@ -101,7 +106,7 @@ export { HttpError, SECURITY_HEADERS, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/runtime-sign-in", "/oauth/authorize"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/runtime-sign-in", "/code-host-sign-in", "/oauth/authorize"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -132,7 +137,7 @@ export interface InboxServerDeps {
   readonly feed?: LiveFeed;
   /** The web terminal: sessions' screens and their WebSocket; absent, its routes answer 404. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "upgrade" | "close">;
-  /** The sign-ins to AI runtimes, the same object the terminal has; absent, their routes answer 404. */
+  /** The sign-ins to AI runtimes and the code host, the same object the terminal has; absent, their routes answer 404. */
   readonly signIns?: RuntimeSignIns;
   /** The owner's actions (tracks, sessions, tickets, jobs); absent, their routes answer 404. */
   readonly actions?: PortalActions;
@@ -146,6 +151,8 @@ export interface InboxServerDeps {
   readonly drafts?: DraftsService;
   /** The environments; absent, their routes answer 404. */
   readonly environments?: EnvironmentsService;
+  /** What the ids of push notifications stand for; absent, their route answers 404. */
+  readonly pushes?: Pick<PushQueueStore, "items">;
   /** Sign-in devices and sessions. */
   readonly identity: IdentityStore;
   /** Takes the codes `klyro identity code` makes. */
@@ -158,6 +165,8 @@ export interface InboxServerDeps {
   readonly mcp?: McpHttp;
   /** Who made each change on the page, one for both listeners; absent, no line is written and the Activity tab's route answers 404. */
   readonly activity?: Pick<ActivityLog, "append" | "read">;
+  /** The SBOMs of the default branches, one for both listeners; absent, their routes answer 404. */
+  readonly sboms?: Pick<SbomPages, "list" | "document">;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
   readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
@@ -342,6 +351,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   }
 }
 
+/** What a push's id stands for, for both pages. Neither answer says more than its fixed text. */
+export async function pushItems({ pushes, clock }: Pick<InboxServerDeps, "pushes" | "clock">, id = ""): Promise<PushItems> {
+  const found = await pushes?.items(id, clock.now()).catch(() => {
+    throw new HttpError(500, "what this push notification stands for could not be read; the Inbox shows what waits for you");
+  });
+  if (found === undefined) throw new HttpError(404, "no push notification of the last 7 days has this id");
+  return found;
+}
+
 /** How the mobile app's access token let a request in. */
 export interface AppEntry {
   readonly caller: AppCaller;
@@ -403,6 +421,8 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
  */
 export function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
   if (error instanceof HttpError) return { status: error.status, message: error.message };
+  // Before Refusal, whose subclass it is: the change was made, so the activity log keeps it.
+  if (error instanceof IncompleteChange) return { status: 500, message: error.message };
   if (error instanceof DraftNotFoundError || error instanceof DraftIdError) return { status: 404, message: error.message };
   // Before SignatureError, whose subclass it is: no signature was wrong, and the owner has something to do first.
   if (error instanceof PasskeyMissingError || error instanceof DraftError) return { status: 409, message: error.message };
@@ -690,6 +710,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     ...actionHandlers(deps.actions, none, signed),
     postDecisionWithdraw: async ({ params, body }) => withdraw(deps.inbox, params.id ?? "", (body as z.infer<typeof withdrawBody>).reason),
+    getPushItems: async ({ params }) => pushItems(deps, params.id),
     getAway: async () => {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       return deps.away.view();
@@ -833,6 +854,11 @@ function draftHandlers(drafts: DraftsService | undefined, none: RouteHandler, si
       return drafts.approve({ draft: params.id ?? "", ...signed }, assertionOf(assertion ?? {}), signer);
     },
     postDraftReturn: async ({ params, body }) => drafts.sendBack(params.id ?? "", body as z.infer<typeof draftReturnBody>),
+    postDraftChangeSettle: async ({ params, body }) => {
+      const { number } = body as z.infer<typeof draftSettleBody>;
+      const settled = await drafts.settleEdit(params.id ?? "", number);
+      return { command: actionCommand({ kind: "settle-section-edit", draft: settled.edit.draft, number }), text: settledText(settled) } satisfies CommandResult;
+    },
   };
 }
 
@@ -849,10 +875,11 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
   if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
   // The store checks under its lock that the owner did not answer "ask-each-time", so a late answer cannot slip past.
   const decision = await inbox.store.withdraw(id, reason, { keepDeclined: true });
-  // The CLI refuses to withdraw these three, so the page names no command line for them.
+  // The CLI refuses to withdraw these four, so the page names no command line for them.
   let command = actionCommand({ kind: "decision-withdraw", id, reason });
   if (isClerkFindingQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw a held-finding question)";
   if (isClerkCloseQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)";
+  if (isSectionQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question about a changed approved section)";
   if (isTriageQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to merge a pull request of the triage)";
   return { command, text: `Withdrew ${id}.` };
 }
@@ -894,7 +921,7 @@ function clientRow(client: OAuthClient, phones: ReadonlyMap<string, ShownPhone>)
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<boolean>;
 
 /**
- * The admin routes: Health, Improve, Activity, and the config rows, the config file, Passkey
+ * The admin routes: Health, Improve, Activity, SBOMs, and the config rows, the config file, Passkey
  * and Remote access of Settings. All are local-only or local-always.
  * Each change that weakens a safety check is signed once a passkey is
  * registered: with it on the localhost page, with the device's own over Tailscale.
@@ -1115,6 +1142,14 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (deps.activity === undefined) throw new HttpError(404, "not found");
       return activityView({ log: deps.activity, identity: deps.identity, report: deps.log ?? toStandardError }, activityFilter(query), mode.by === "remote");
     },
+    getSboms: async () => {
+      if (deps.sboms === undefined) throw new HttpError(404, "not found");
+      return deps.sboms.list();
+    },
+    getSbomDocument: async ({ query }) => {
+      if (deps.sboms === undefined) throw new HttpError(404, "not found");
+      return deps.sboms.document(query);
+    },
     getSettingsHistory: async () => {
       try {
         return await deps.settings.history(SETTINGS_HISTORY_READ);
@@ -1241,12 +1276,28 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       // Every refusal but the signature's own comes before it, so none uses up a challenge; and no program starts for a request with no assertion.
       await needPasskey(what);
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
-      signIns.refuseOpen(request.runtime);
+      const target = { kind: "runtime", id: request.runtime } as const;
+      signIns.refuseOpen(target);
       const plan = await signIns.plan(request);
       const action = { id: "runtime-sign-in", ...request } as const;
       // As for the Linear key: false means that the passkey went after the first look.
       if (!(await signedAdmin({ kind: "admin", action }, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
-      return { run: signIns.keep(request.runtime, plan), command: adminCommand(action), sentence: plan.sentence };
+      return { run: signIns.keep(target, plan), command: adminCommand(action), sentence: plan.sentence };
+    },
+    postCodeHostSignIn: async ({ body }) => {
+      const { signIns } = deps;
+      if (signIns === undefined) throw new HttpError(404, "not found");
+      await signIns.ready;
+      const { assertion, provider } = body as z.infer<typeof codeHostSignInBody>;
+      const what = "signing in to GitHub";
+      // In the order of postRuntimeSignIn, for its reasons; here GitHub too is asked nothing without an assertion.
+      await needPasskey(what);
+      if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
+      signIns.refuseOpen(GITHUB_TARGET);
+      const { signIn } = await admin.codeHost();
+      const { plan, command } = githubSignInPlan(signIn);
+      await signedStrictly({ kind: "admin", action: { id: "code-host-sign-in", provider } }, assertion, what);
+      return { run: signIns.keep(GITHUB_TARGET, plan), command, sentence: plan.sentence };
     },
     getRuntimeSignInTerminal: async () => {
       if (deps.signIns === undefined) throw new HttpError(404, "not found");
@@ -1294,7 +1345,7 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
 export const LOCAL_PAGE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-in to a runtime show a terminal. */
+/** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-ins to a runtime and to GitHub show a terminal. */
 export const pagePolicy = (path: string): string | undefined => (TERMINAL_PAGES.has(path) ? LOCAL_PAGE_CSP : undefined);
 
 export function send(res: ServerResponse, status: number, body: unknown): void {

@@ -33,14 +33,16 @@ import { capabilitySettings } from "../runtimes/catalog.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
 import { safeText } from "../text.js";
-import { type EgressUse, type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
+import { launchRecordFile, type LaunchRecord, SessionError } from "./launch-file.js";
+import { type EgressUse, type LaunchCurrent, SETTINGS_CHANGED } from "./launch-record.js";
 import type { SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { credentialFiles, recordCredentialFiles, sessionEnvFolders } from "./credential-files.js";
-import { buildSecurityPolicy, ownMcpAddresses, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildSecurityPolicy, ownMcpAddresses, sandboxAtStart, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
+import { lookUpSecrets, NO_SECRETS, onSandboxedCodex, refuseBesideSecrets, type SecretSources, type SecretsLookup, withoutWorkersOutside } from "./session-secrets.js";
 import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
@@ -48,12 +50,7 @@ import type { Tmux, TmuxSession } from "./tmux.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
 export { TRIAGE_SESSION };
 
-export class SessionError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "SessionError";
-  }
-}
+export { launchRecordFile, SessionError };
 
 export type SessionState = "running" | "needs-trust" | "needs-attention" | "exited" | "gone";
 
@@ -94,6 +91,11 @@ export interface SessionView {
   readonly activity?: SessionActivity;
   /** Why Klyro ended this run (`endUnproven`), for an exited or gone session. Set by `list`. */
   readonly endedReason?: string;
+}
+
+/** A worker that was started, with what the owner should know about its secrets (src/sessions/session-secrets.ts). */
+export interface StartedWorker extends SessionView {
+  readonly notes: readonly string[];
 }
 
 /** What a session's screen says about its input box, right before a line is typed into it. */
@@ -167,6 +169,8 @@ export interface SessionServiceDeps {
   readonly roles?: RolesHost;
   /** The owner's environment, from which a runtime finds its transcripts and its credential files (read, never written); default none. */
   readonly env?: Env;
+  /** Where a worker's secrets come from; without it no session gets any. */
+  readonly secrets?: SecretSources;
   /** The owner's home folder, for a `~/` path on a session's screen and in the deny rules. */
   readonly home?: string;
   /** The screen reader and display name of the runtime a session runs on, as one pair; default `sessionScreen`. Tests pass stubs. */
@@ -343,12 +347,23 @@ export class SessionService {
     return withLock(join(this.deps.stateDir, "sessions.lock"), { clock: this.deps.clock }, fn);
   }
 
-  /** Starts the worker for a ticket in the ticket's own worktree. */
-  startWorker(ref: TicketRef, options: StartOptions = {}): Promise<SessionView> {
-    return this.locked(() => this.startWorkerLocked(ref, options));
+  /** Starts the worker for a ticket in the ticket's own worktree. Its secrets are looked up before the lock, since their store can keep it waiting. */
+  async startWorker(ref: TicketRef, options: StartOptions = {}): Promise<StartedWorker> {
+    const found = await this.secretsAtStart(ref, options);
+    return this.locked(() => this.startWorkerLocked(ref, options, found));
   }
 
-  private async startWorkerLocked(ref: TicketRef, options: StartOptions): Promise<SessionView> {
+  private async secretsAtStart(ticket: TicketRef, { track, size }: StartOptions): Promise<SecretsLookup> {
+    const { deps } = this;
+    // Asked before anything is probed: a session that cannot use the proxy starts as if there were no secrets.
+    if (deps.secrets === undefined || track === undefined || !deps.config.sessions.network.egressProxy) return NO_SECRETS;
+    const runtime = this.runtimeOf(roleRuntime(deps.config, "worker", size));
+    if (runtime.security.egressProxy !== true) return NO_SECRETS;
+    const hosts = egressHosts(deps, await sessionSecurityPolicy(deps, "worker", runtime), runtime);
+    return hosts === undefined ? NO_SECRETS : lookUpSecrets(deps.secrets, { track, ticket, hosts, env: deps.env ?? {} });
+  }
+
+  private async startWorkerLocked(ref: TicketRef, options: StartOptions, found: SecretsLookup): Promise<StartedWorker> {
     const name = SessionService.nameFor("worker", ref);
     await this.refuseIfRunning(name);
     const limit = this.deps.config.maxWorkingSessions;
@@ -360,9 +375,10 @@ export class SessionService {
     }
     const runtime = this.runtimeOf(roleRuntime(this.deps.config, "worker", options.size));
     // Before the worktree: a worker refused for its runtime or a missing sandbox leaves nothing behind.
-    const settings = await writeSessionSettings(this.deps, name, "worker", runtime);
+    const settings = await writeSessionSettings(this.deps, name, "worker", runtime, found);
     const rest = () => this.startInWorktree(ref, options, name, runtime, settings);
-    return settings.egress ? orDropEgressFile(this.deps, name, rest) : rest();
+    const started = await (settings.egress ? orDropEgressFile(this.deps, name, rest) : rest());
+    return { ...started, notes: settings.notes };
   }
 
   private async startInWorktree(ref: TicketRef, options: StartOptions, name: string, runtime: KnownRuntime, settings: WrittenSettings): Promise<SessionView> {
@@ -939,8 +955,10 @@ export class SessionService {
    * What a restore compares a launch record with (`checkLaunchRecord`): what
    * a start of this session would use now, from the same deps. Writes
    * nothing. Throws when the owner's additions are not valid, the role's
-   * runtime lacks a capability it needs, a worker's sandbox is refused, or a
-   * session that should use the egress proxy has no good egress file.
+   * runtime lacks a capability it needs, a worker's sandbox is refused, a
+   * session that should use the egress proxy has no good egress file, or its
+   * secrets cannot be looked up, which can take a while: call it without the
+   * sessions lock.
    */
   async launchCurrent(registryRecord: SessionRecord): Promise<LaunchCurrent> {
     const deps = this.deps;
@@ -949,7 +967,7 @@ export class SessionService {
     const runtimeId = roleRuntime(config, role);
     const runtime = this.runtimeOf(runtimeId);
     const policy = await sessionSecurityPolicy(deps, role, runtime);
-    const egress = await egressNow(deps, registryRecord.name, policy, runtime);
+    const egress = await egressNow(deps, registryRecord, policy, runtime);
     const settings = runtime.security.render(egress === undefined ? policy : withEgressPort(policy, egress.port));
     const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
     const shipped = deps.pluginDir;
@@ -1001,7 +1019,7 @@ export class SessionService {
       let first: FirstPrompt;
       try {
         runtime = this.resumeRuntime(start);
-        await this.renewEgress(name, start);
+        await this.renewEgress(record, start);
         await this.prepareAgain(runtime, record, start);
         first = await this.firstPromptAgain(record, start, runtime);
       } catch (error) {
@@ -1044,7 +1062,7 @@ export class SessionService {
       let prepared: boolean;
       try {
         runtime = this.resumeRuntime(start);
-        const waited = await this.renewEgress(name, start);
+        const waited = await this.renewEgress(record, start);
         prepared = (await this.prepareAgain(runtime, record, start)) || waited;
       } catch (error) {
         return { kind: "prepare-failed", message: (error as Error).message };
@@ -1131,12 +1149,18 @@ export class SessionService {
   /**
    * Brings the egress file of a session that starts again up to date and waits
    * for its proxy; false, with nothing done, for a session without one. Throws
-   * with the reason nothing may start.
+   * with the reason nothing may start, such as another session's secrets.
    */
-  private async renewEgress(name: string, { egress }: ResumeStart): Promise<boolean> {
-    if (egress === undefined) return false;
+  private async renewEgress({ name, role }: SessionRecord, { egress }: ResumeStart): Promise<boolean> {
     const { stateDir, clock } = this.deps;
-    const { port } = await renewEgressFile({ stateDir, session: name, hosts: egress.hosts, clock });
+    const runtimeOf = (id: string) => this.runtimeOf(id);
+    if (egress === undefined) {
+      if (role === "worker") await refuseBesideSecrets(this.deps, name, () => onSandboxedCodex(stateDir, name, runtimeOf));
+      return false;
+    }
+    const { secrets, notes } = await withoutWorkersOutside(this.deps, name, egress.found, runtimeOf);
+    const { port } = await renewEgressFile({ stateDir, session: name, hosts: egress.hosts, secrets, clock });
+    for (const note of notes) this.warn(`${name}: ${safeText(note)}`);
     if (port !== egress.port) throw new SessionError("its egress file names another port than its settings; start it again");
     await egressAnswers(this.deps, port);
     return true;
@@ -1495,26 +1519,14 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
   const { autoCompactPercent, remoteControl } = capabilitySettings(config.sessions[role], runtime.capabilities);
   const base = { autoCompactPercent, remoteControl, ownMcpAddresses: ownMcpAddresses(config.inbox.port) };
   if (host === undefined || !options.enabled) return { role, ...base, rules: null, sandbox: null };
-  let sandbox = false;
-  let failIfUnavailable = false;
-  // Without `os-sandbox` (let through by "guard-only") the machine's support says nothing: this runtime has no sandbox.
-  if ((role === "worker" || author) && runtime.capabilities.has("os-sandbox")) {
-    const support = await host.support();
-    if (support.ok) {
-      sandbox = true;
-      failIfUnavailable = true;
-    } else if (support.cause === "model-server") {
-      throw new SessionError(`no worker starts on runtime ${runtime.id}: ${support.detail}`);
-    } else if (author) {
-      throw new SessionError(`no track-author starts without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
-    } else if (runtime.security.sandboxRequired === true) {
-      throw new SessionError(`no worker starts on runtime ${runtime.id} without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
-    } else if (options.whenUnavailable === "refuse") {
-      throw new SessionError(
-        `no worker starts without the Bash sandbox: ${support.detail}; or set sessions.sandbox.whenUnavailable to "guard-only" to run workers with the guard alone`,
-      );
-    }
+  const start = role === "worker" || role === "track-author" ? await sandboxAtStart(role, options, runtime, () => host.support()) : undefined;
+  if (start !== undefined && "detail" in start) {
+    if (start.kind === "model-server") throw new SessionError(`no worker starts on runtime ${runtime.id}: ${start.detail}`);
+    if (author) throw new SessionError(`no track-author starts without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${start.detail}`);
+    if (start.kind === "required") throw new SessionError(`no worker starts on runtime ${runtime.id} without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${start.detail}`);
+    throw new SessionError(`no worker starts without the Bash sandbox: ${start.detail}; or set sessions.sandbox.whenUnavailable to "guard-only" to run workers with the guard alone`);
   }
+  const sandbox = start?.kind === "on";
   // Seatbelt matches real paths: a state or config folder behind a symlink is denied by both names.
   const real = async (path: string) => {
     const resolved = await realpath(path).catch(() => path);
@@ -1528,7 +1540,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
     credentialFiles: credentialFiles(stateDir, deps.env),
     sessionEnvFolders: sessionEnvFolders(stateDir, deps.home ?? homedir(), deps.env),
     sandbox,
-    failIfUnavailable,
+    failIfUnavailable: sandbox,
     allowDomains: config.sessions.network.allow,
     writable: options.writable,
     ...base,
@@ -1554,11 +1566,6 @@ export function settingsBytes(settings: Record<string, unknown>): string {
   return `${JSON.stringify(settings, null, 2)}\n`;
 }
 
-/** Where a session's launch record is written: beside its settings, removed when the session stops. */
-export function launchRecordFile(stateDir: string, session: string): string {
-  return join(stateDir, "sessions", session, "launch.json");
-}
-
 /** A settings file as written: its path, its bytes and their sha256, and whether it turns the Bash sandbox on. */
 interface WrittenSettings {
   readonly file: string;
@@ -1567,6 +1574,8 @@ interface WrittenSettings {
   readonly sandbox: boolean;
   /** Whether the session uses the egress proxy, so that its egress file is there. */
   readonly egress: boolean;
+  /** What the owner should know about its secrets. */
+  readonly notes: readonly string[];
 }
 
 /** The hosts a session with this policy reaches through the egress proxy, or undefined when it does not use it: only a sandboxed worker does, on a runtime that can. */
@@ -1579,15 +1588,17 @@ function withEgressPort(policy: SecurityPolicy, egressPort: number): SecurityPol
   return policy.sandbox === null ? policy : { ...policy, sandbox: { ...policy.sandbox, egressPort } };
 }
 
-/** What a restore of this session needs of the egress proxy, read from its file, or undefined when it does not use it. Throws when the file is missing or bad. */
-async function egressNow(deps: SessionServiceDeps, name: string, policy: SecurityPolicy, runtime: KnownRuntime): Promise<EgressUse | undefined> {
+/** What a restore of this session needs of the egress proxy, from its file and a new lookup of its secrets, or undefined when it does not use it. Throws when the file is missing or bad, or the lookup fails. */
+async function egressNow(deps: SessionServiceDeps, { name, ref, track }: SessionRecord, policy: SecurityPolicy, runtime: KnownRuntime): Promise<EgressUse | undefined> {
   const hosts = egressHosts(deps, policy, runtime);
   if (hosts === undefined) return undefined;
   const read = await readEgressFile(deps.stateDir, name);
   if (read.kind !== "ok") {
     throw new SessionError(`the egress proxy is on and this session has no usable egress file (${read.kind === "bad" ? read.reason : "missing"}); start it again`);
   }
-  return { port: read.port, hosts };
+  const { secrets, env = {} } = deps;
+  const found = secrets === undefined || track === undefined ? NO_SECRETS : await lookUpSecrets(secrets, { track: parseTicketRef(track), ticket: parseTicketRef(ref), hosts, env });
+  return { port: read.port, hosts, found };
 }
 
 /** Waits until the egress proxy answers on a session's port; throws with what to do when it does not. */
@@ -1622,31 +1633,36 @@ async function orDropEgressFile<T>(deps: SessionServiceDeps, name: string, rest:
 /**
  * Writes the settings a session starts with. For one that uses the egress
  * proxy it first makes the egress file and waits for its port; for any other
- * it removes the egress file an earlier run left.
+ * it removes the egress file an earlier run left. A worker outside the proxy
+ * is refused while another session has secrets, and a worker with secrets in
+ * `found` gets none while one outside runs.
  */
-async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: StartedRole, runtime: KnownRuntime): Promise<WrittenSettings> {
+async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: StartedRole, runtime: KnownRuntime, found = NO_SECRETS): Promise<WrittenSettings> {
   // Before the policy, and with the deny rules off too: the guard and `klyro check report` read the record.
   await recordCredentialFiles(deps.stateDir, deps.env ?? {}, deps.clock);
   const policy = await sessionSecurityPolicy(deps, role, runtime);
-  const write = async (rendered: SecurityPolicy, egress: boolean): Promise<WrittenSettings> => {
+  const write = async (rendered: SecurityPolicy, egress: boolean, notes: readonly string[] = []): Promise<WrittenSettings> => {
     const bytes = settingsBytes(runtime.security.render(rendered));
     const file = settingsFile(deps.stateDir, name);
     await ensurePrivateDir(dirname(file));
     await writeFileAtomic(file, bytes);
-    return { file, bytes, sha256: sha256(bytes), sandbox: policy.sandbox !== null, egress };
+    return { file, bytes, sha256: sha256(bytes), sandbox: policy.sandbox !== null, egress, notes };
   };
   const hosts = egressHosts(deps, policy, runtime);
   if (hosts === undefined) {
     await removeEgressFile(deps.stateDir, name);
+    // Codex's sandbox takes no local address, so a worker in it reaches no session's port.
+    if (role === "worker" && !(runtime.kind === "codex" && policy.sandbox !== null)) await refuseBesideSecrets(deps, name);
     return write(policy, false);
   }
   const { stateDir, clock, egressPorts } = deps;
-  const { port } = await createEgressFile({ stateDir, session: name, hosts, clock, portFree: egressPorts?.free ?? portFree }).catch((error: unknown) => {
+  const { secrets, notes } = await withoutWorkersOutside(deps, name, found, (id) => runtimeFrom(deps, id));
+  const { port } = await createEgressFile({ stateDir, session: name, hosts, secrets, clock, portFree: egressPorts?.free ?? portFree }).catch((error: unknown) => {
     throw new SessionError(`no egress proxy for ${name}: ${(error as Error).message}`, { cause: error });
   });
   return orDropEgressFile(deps, name, async () => {
     await egressAnswers(deps, port);
-    return write(withEgressPort(policy, port), true);
+    return write(withEgressPort(policy, port), true, notes);
   });
 }
 

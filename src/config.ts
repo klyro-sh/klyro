@@ -162,6 +162,14 @@ export const configSchema = z.strictObject({
        */
       acceptResults: z.enum(["ask", "auto"]).default("ask"),
       /**
+       * `fix`: the clerk has the worker fix a review finding the AI review
+       * keeps after a contest; `ask`: it asks the owner whether to accept it
+       * (src/pipeline/held-findings.ts). One the worker marked as fixed goes
+       * back to the worker at both. Accepting one needs the owner's signature
+       * at both, so neither is looser. It has no track switch.
+       */
+      upheldFindings: z.enum(["fix", "ask"]).default("fix"),
+      /**
        * Globs of files on the built-in sensitive list whose change needs no
        * question (src/pipeline/sensitive-paths.ts); any entry is looser. One
        * that starts with `owner/repo:` holds for that repo only. The owner's
@@ -329,6 +337,20 @@ export const configSchema = z.strictObject({
       minActivity: z.number().int().min(1).max(1000).default(3),
     })
     .prefault({}),
+  push: z
+    .strictObject({
+      /** Send a push to the owner's phones for each new decision but a merge's. */
+      decisions: z.boolean().default(true),
+      /** The same for each merge that asks for the owner's approval. */
+      merges: z.boolean().default(true),
+      /** The same for each question of a worker. */
+      questions: z.boolean().default(true),
+      /** The same for each failed CI run on a ticket. */
+      failedChecks: z.boolean().default(true),
+      /** Send nothing inside awayHours, and one push for all that still waits after them. */
+      quietHours: z.boolean().default(false),
+    })
+    .prefault({}),
   remote: z
     .strictObject({
       /** Serve Klyro to the owner's other devices over Tailscale, through `tailscale serve`. */
@@ -369,7 +391,7 @@ export const configSchema = z.strictObject({
        * left out of this list may be missing: the gap is written in the
        * status and the PR body instead.
        */
-      requiredScanners: z.array(z.enum(["gitleaks", "osv-scanner", "semgrep"])).default(["gitleaks"]),
+      requiredScanners: z.array(z.enum(["gitleaks", "osv-scanner", "semgrep", "cve-lite"])).default(["gitleaks"]),
       /** The ruleset `klyro check scan` passes to semgrep as --config. `auto` needs semgrep's metrics on, so it is not the default. */
       semgrepConfig: z.string().min(1).default("p/default"),
     })
@@ -515,7 +537,7 @@ export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature
 export type GateName = (typeof GATE_NAMES)[number];
 
 /** The gates of the `gates` section with no track switch: they hold for every track. */
-export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges", "folderTrust"] as const;
+export const GLOBAL_GATE_NAMES = ["acceptResults", "upheldFindings", "sensitiveExcept", "messagePeople", "breakingChanges", "folderTrust"] as const;
 export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
 
 /** The `askFirst` items a manager may decide itself, each with the gate that lets it. Every other item always asks. */
@@ -524,9 +546,9 @@ export type DecidableAskFirst = keyof typeof ASK_FIRST_GATES;
 
 const DEFAULT_GATES: Readonly<KlyroConfig["gates"]> = configSchema.shape.gates.parse(undefined);
 
-/** Whether a gate set to `value` lets more go ahead than its default does. */
+/** Whether a gate set to `value` lets more go ahead than its default does. Never for `upheldFindings`: neither of its values lets anything go ahead that needs the owner. */
 export function gateLooser<N extends GateName | GlobalGateName>(name: N, value: KlyroConfig["gates"][N]): boolean {
-  return !isDeepStrictEqual(value, DEFAULT_GATES[name]);
+  return name !== "upheldFindings" && !isDeepStrictEqual(value, DEFAULT_GATES[name]);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { configSchema, GATE_NAMES, gateLooser, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS } from "../src/config.js";
 import { settingHelp } from "../src/web/shared-settings-help.js";
-import { LOOSENS, loosens, ruleKey } from "../web/src/views/settings/history-words.js";
+import { LOOSENS, loosens, NO_DIRECTION, ruleKey } from "../web/src/views/settings/history-words.js";
 
 /**
  * Settings > History marks a change that loosened a safety check by its own
@@ -23,7 +23,15 @@ const listed = Object.entries(LOOSENS).flatMap(([key, rule]) => (typeof rule ===
 
 describe("what History marks as loosening", () => {
   it("has a rule for every gate", () => {
-    expect(gates.map((name) => `gates.${name}`).filter((key) => !Object.hasOwn(LOOSENS, key))).toEqual([]);
+    expect(gates.map((name) => `gates.${name}`).filter((key) => !Object.hasOwn(LOOSENS, key) && key !== "gates.upheldFindings")).toEqual([]);
+  });
+
+  it("marks neither value of gates.upheldFindings, as the server calls neither looser", () => {
+    expect([NO_DIRECTION.has("gates.upheldFindings"), Object.hasOwn(LOOSENS, "gates.upheldFindings")]).toEqual([true, false]);
+    for (const value of ["fix", "ask"] as const) {
+      expect(gateLooser("upheldFindings", value)).toBe(false);
+      expect(loosens({ setting: "gates.upheldFindings", before: "another", after: value })).toBe(false);
+    }
   });
 
   it.each(GATE_NAMES.map((name) => [name] as const))("marks the gate %s exactly when the server calls its value looser", (name) => {

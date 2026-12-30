@@ -1,15 +1,18 @@
 import type { Clock } from "../clock.js";
+import { namesIn, placeholderOf } from "../egress/injection.js";
 import { Refusal } from "../refusal.js";
+import { MAX_REASON } from "../text.js";
 import { type SecretForm, StoredValues } from "./forms.js";
 import type { SecretStore } from "./store.js";
 
 /**
  * The check of what Klyro is about to send to GitHub or Linear (SPEC
  * "Redaction and leak detection"): a request that holds a stored value is not
- * sent at all. The same reading of the store looks at the texts sessions hand
- * in (src/commands/session-texts.ts) and cleans a session's screen. Values are
- * in this process's memory alone, and no error from here holds one, a part of
- * the text, or another error as its cause.
+ * sent at all, nor is one from a worker's session that holds the placeholder of
+ * a secret of that session (SPEC "Injection"). The same reading of the store
+ * looks at the texts sessions hand in (src/commands/session-texts.ts) and
+ * cleans a session's screen. Values are in this process's memory alone, and no
+ * error from here holds one, a part of the text, or another error as its cause.
  */
 
 /** Klyro did not send a request, so nothing was written: never "it may have been made". */
@@ -40,13 +43,22 @@ export interface StoredSecretCheck extends OutgoingCheck {
 const SHORTEST_VALUE = 12;
 /** How long the values are kept, from the start of their read. */
 const KEEP_MS = 60_000;
+/** What every placeholder starts with. */
+const PLACEHOLDER_START = placeholderOf("");
 
 interface Read {
   readonly at: number;
   readonly values: Promise<{ readonly names: ReadonlySet<string>; readonly stored: StoredValues }>;
 }
 
-export function createOutgoingCheck({ store, clock }: { readonly store: SecretStore; readonly clock: Clock }): StoredSecretCheck {
+export interface OutgoingCheckDeps {
+  readonly store: SecretStore;
+  readonly clock: Clock;
+  /** The names of the secrets whose placeholders are refused; asked only for a payload that holds the start of one. */
+  readonly placeholderNames?: () => Promise<readonly string[]>;
+}
+
+export function createOutgoingCheck({ store, clock, placeholderNames }: OutgoingCheckDeps): StoredSecretCheck {
   let kept: Read | undefined;
 
   const startRead = (): Read => {
@@ -105,12 +117,23 @@ export function createOutgoingCheck({ store, clock }: { readonly store: SecretSt
     return { found };
   };
 
+  /** The names whose placeholders the payload holds, each once, in alphabetical order. */
+  const placeholdersIn = async (payload: unknown): Promise<string[]> => {
+    if (placeholderNames === undefined) return [];
+    const texts = stringsIn(payload).filter((text) => text.includes(PLACEHOLDER_START));
+    if (texts.length === 0) return [];
+    const names = new Set(await placeholderNames());
+    return [...new Set(texts.flatMap((text) => namesIn(text, names)))].sort();
+  };
+
   return {
     look,
     check: async (to, payload) => {
       const looked = await look(payload);
       if ("unread" in looked) throw new NotSentError(`This was not sent to ${to}, since its text could not be checked for stored secrets: ${looked.unread}`);
       if (looked.found.size > 0) throw new NotSentError(foundText(`This was not sent to ${to}`, looked.found));
+      const placeholders = await placeholdersIn(payload);
+      if (placeholders.length > 0) throw new NotSentError(placeholderText(to, placeholders));
     },
     cleanLines: async (text) => {
       const values = await valuesIn([text]);
@@ -127,6 +150,18 @@ export function foundText(notDone: string, found: FoundSecrets): string {
   const names = [...found].map(([name, form]) => `${name} (${form})`).join(", ");
   const [secret, value, it] = found.size === 1 ? ["secret", "value", "the secret"] : ["secrets", "values", "each secret"];
   return `${notDone}: it holds the stored ${secret} ${names}. Take the ${value} out of the text. The owner has to revoke ${it} where it was made and replace it with \`klyro secret set\``;
+}
+
+/** Why a text with placeholders was not sent, with as many of the names as fit, and what to write instead. */
+function placeholderText(to: "GitHub" | "Linear", names: readonly string[]): string {
+  const [holds, write] = names.length === 1 ? ["the placeholder of this session's secret", "the secret's name"] : ["the placeholders of this session's secrets", "each secret's name"];
+  const withNames = (shown: number): string => {
+    const more = shown < names.length ? ` and ${names.length - shown} more` : "";
+    return `This was not sent to ${to}: it holds ${holds} ${names.slice(0, shown).join(", ")}${more}. Write ${write} without \`${PLACEHOLDER_START}\` before it.`;
+  };
+  let shown = names.length;
+  while (shown > 1 && withNames(shown).length > MAX_REASON) shown -= 1;
+  return withNames(shown);
 }
 
 /** Every string in a payload, at any depth. Names of fields are left out. */

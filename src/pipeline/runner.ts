@@ -1,9 +1,11 @@
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import { configSchema } from "../config.js";
+import type { Inbox } from "../decisions/inbox.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import type { SessionService } from "../sessions/service.js";
+import { secretsDetail } from "../sessions/session-secrets.js";
 import { asleepClause, liveWorkers, workerSlots } from "../sessions/slots.js";
 import { createHash } from "node:crypto";
 import { BriefError, parseBrief } from "../tickets/brief.js";
@@ -15,6 +17,7 @@ import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
 import { compareTickets, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepoKey } from "../refs.js";
+import { type PublishedSections, SectionGate } from "./section-gate.js";
 import type { StallEntry } from "./state.js";
 import { type RunnerWait, RunnerWaitsStore, sameStall } from "./waits.js";
 import { safeText } from "../text.js";
@@ -27,6 +30,10 @@ export interface RunnerDeps {
   readonly sessions: Pick<SessionService, "list" | "startWorker">;
   readonly events: Pick<EventBus, "append" | "read">;
   readonly overlaps: Pick<OverlapChecker, "inFlight">;
+  /** The approved sections of the tickets published from drafts. */
+  readonly sections: PublishedSections;
+  /** Where the owner is asked about a changed section. */
+  readonly inbox: Pick<Inbox, "post" | "viewOf" | "store">;
   /** clerk.json's watchdog entries, to name a held ticket's other ticket whose worker has stalled. */
   readonly stalls: () => Promise<readonly StallEntry[]>;
   /** Without `watchdog`, the schema's default threshold, as the watchdog uses. */
@@ -218,7 +225,7 @@ export class PipelineRunner {
    * claimed from a cached copy.
    */
   async peek(options: { overlaps: boolean }): Promise<Peek> {
-    const { candidates, notes, working, asleep, unreviewed, held } = await this.peekWith(await this.liveWorkers(), options);
+    const { candidates, notes, working, asleep, unreviewed, held } = await this.peekWith(await this.liveWorkers(), { ...options, write: false });
     return { candidates, notes, working, ...(asleep !== undefined ? { asleep } : {}), unreviewed, held };
   }
 
@@ -246,8 +253,13 @@ export class PipelineRunner {
    * those tickets. A held ticket further down another track is not looked for:
    * that would read every ready ticket's brief on every run. The tickets in
    * flight are read at most once per call.
+   *
+   * A published ticket whose approved section changed is skipped before its
+   * brief is read, and holds no other ticket. With `write`, its manager is told,
+   * the owner is asked, and an owner's edit or signed yes is recorded.
    */
-  private async peekWith(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>, options: { overlaps: boolean }): Promise<PeekRun> {
+  private async peekWith(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>, options: { overlaps: boolean; write: boolean }): Promise<PeekRun> {
+    const sections = new SectionGate(this.deps, options);
     /** Each track's notes, in the order of the registry. */
     const allNotes: string[][] = [];
     const read: ReadTicket[] = [];
@@ -279,6 +291,7 @@ export class PipelineRunner {
         notes.push(`${name}: GitHub is rate limited; claims nothing from a cached copy`);
         continue;
       }
+      await sections.sweep(view.track, notes);
       for (const t of view.track.tickets) read.push({ ref: t.ref, status: t.status, closed: t.closed });
       if (view.track.closed) {
         notes.push(`${name}: the track issue is closed`);
@@ -297,6 +310,11 @@ export class PipelineRunner {
     const step = async (scan: TrackScan): Promise<Examined | undefined> => {
       const { entry, notes } = scan;
       for (let t = scan.tickets[scan.next++]; t !== undefined; t = scan.tickets[scan.next++]) {
+        const changed = await sections.problem(entry.ref, t.ref, notes);
+        if (changed !== undefined) {
+          notes.push(`${formatTicketRef(t.ref)}: not claimed: ${changed}`);
+          continue;
+        }
         // A ready label set by hand skips `klyro brief write`; a worker cannot deliver without a brief.
         const checked = await this.briefProblem(t.ref, entry.switches.requireBriefReview);
         if ("why" in checked) {
@@ -386,8 +404,8 @@ export class PipelineRunner {
    * Claims one named ticket now and starts its worker (`klyro runner
    * --ticket`, and the web page's Start worker on a ready ticket), with every
    * check a run makes: a free working slot, a fresh read of its track, the
-   * track not paused or closed, the ticket startable and its brief as the
-   * track's switches want it, then the ready-to-working claim and its
+   * track not paused or closed, the ticket startable, its approved section as
+   * the owner approved it and its brief as the track's switches want it, then the ready-to-working claim and its
    * `claimed` event. Each refusal says why.
    */
   async claimTicket(ref: TicketRef): Promise<{ track: TicketRef; ticket: TicketRef; session: string; notes: string[] }> {
@@ -424,9 +442,11 @@ export class PipelineRunner {
       if (view.track.closed) throw new Refusal(`the track ${track} is closed`);
       const why = whyNotStartable(ticket);
       if (why !== undefined) throw new Refusal(`${name} cannot start: ${why}`);
+      const notes: string[] = [];
+      const changed = await new SectionGate(this.deps, { write: true }).problem(entry.ref, ticket.ref, notes);
+      if (changed !== undefined) throw new Refusal(`${name} is not claimed: ${changed}`);
       const checked = await this.briefProblem(ticket.ref, entry.switches.requireBriefReview);
       if ("why" in checked) throw new Refusal(`${name} is not claimed: ${checked.why}`);
-      const notes: string[] = [];
       const files = readyFiles(ticket.ref, checked.read, notes);
       if (files.length > 0) {
         const inFlight = await this.readInFlight(notes);
@@ -478,7 +498,7 @@ export class PipelineRunner {
     const live = await this.liveWorkers();
     const { taken, asleep } = this.slots(live);
     const overlaps = taken < limit;
-    const { candidates, notes, unreviewed, held, tickets } = await this.peekWith(live, { overlaps });
+    const { candidates, notes, unreviewed, held, tickets } = await this.peekWith(live, { overlaps, write: true });
     await this.tellUnreviewed(unreviewed);
     const holds = held.filter((h) => h.kind === "flight");
     await this.tellOverlaps(holds);
@@ -715,7 +735,7 @@ export class PipelineRunner {
       await this.tell(track, { type: "claim-failed", ticket: ref, detail: `the worker for ${ref} did not start: ${why}; ${back}` });
       return { failed: `worker did not start: ${why}` };
     }
-    await this.tell(track, { type: "claimed", ticket: ref, detail: `worker ${session.record.name} started on ${ref}` });
+    await this.tell(track, { type: "claimed", ticket: ref, detail: `worker ${session.record.name} started on ${ref}${secretsDetail(session.notes)}` });
     return { session: session.record.name };
   }
 

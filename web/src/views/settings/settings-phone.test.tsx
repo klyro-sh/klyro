@@ -16,7 +16,7 @@ configure({ asyncUtilTimeout: 10_000 });
 
 const DEVICES = "/api/admin/devices";
 const SECTIONS = [
-  ["General", "general", "Theme, workers at once, time zone, away hours, providers"],
+  ["General", "general", "Theme, workers at once, time zone, away hours, providers, push notifications"],
   ["Roles", "roles", "Runtime, model, effort and instructions of each role"],
   ["Tracks", "tracks", "The switches of each track"],
   ["Safety", "safety", "Sandbox, AI runtimes, what Klyro asks you first"],
@@ -435,7 +435,7 @@ describe("Settings on a phone", () => {
 
   it("opens the part at the address a link from Health has, which loads the page", async () => {
     const fix = { kind: "page", page: "/settings", setting: "runtimes", label: "Open runtimes", command: "klyro config explain runtimes" };
-    const health = { at: new Date().toISOString(), passkey: false, checks: [{ name: "disk", status: "warn", detail: "d", fixes: [fix] }], fixes: [] };
+    const health = { at: new Date().toISOString(), passkey: false, checks: [{ name: "disk", status: "warn", detail: "d", fixes: [fix] }], fixes: [], signals: [] };
     Object.assign(routes, { "GET /api/health": health, "GET /api/health?refresh=1": health, "GET /api/health/jobs": {} });
     resize = stubWidth(true);
     entries = [{ address: "/system?tab=health", state: null }];

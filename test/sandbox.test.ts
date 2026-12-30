@@ -1,9 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { open, realpath, writeFile } from "node:fs/promises";
+import { mkdir, open, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ownerKeyFile, remoteOwnerKeysFile } from "../src/paths.js";
 import {
+  sandboxAtStart,
+  type SandboxSupport,
   buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
@@ -15,7 +18,7 @@ import {
   WORKER_DENY,
 } from "../src/sessions/sandbox.js";
 import { claudeSandboxReadiness, parseClaudeVersion, versionAtLeast } from "../src/runtimes/claude-code/sandbox.js";
-import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
+import { renderClaudeSettings, statusLineCommand } from "../src/runtimes/claude-code/settings.js";
 import { type CheckFileHandle, type CheckFileSystem, isProtectedPath, protectedReadPaths, readCheckFile } from "../src/sessions/protected-paths.js";
 import { runProcess } from "../src/exec.js";
 import { openedPathOf } from "../src/platform/open-path.js";
@@ -29,6 +32,8 @@ const buildBaseSettings = (input: BaseSettingsInput) => renderClaudeSettings({ r
 const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: ownMcpAddresses(6767) } as const;
 /** What `base` gives every session's settings: Klyro's own MCP addresses. */
 const DENIED_MCP = [{ serverUrl: "*://localhost:6767/*" }, { serverUrl: "*://*.ts.net/mcp" }];
+/** The status line command of every session but a track author's, for this clone. */
+const STATUS_LINE = { type: "command", command: `"\${KLYRO_NODE:-node}" '${join(import.meta.dirname, "..", "dist", "bin.js")}' hook status-line` };
 
 describe("buildSessionSettings", () => {
   it("denies a worker its config folder, which holds the GitHub App key, to read and to edit", () => {
@@ -68,6 +73,20 @@ describe("buildSessionSettings", () => {
     expect(deny).toContain("Edit(//Users/me/.local/state/klyro/runner-waits.json)");
     // A single leading slash would anchor at the settings file's folder.
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
+  });
+
+  it("keeps every role's Edit tool from the clerk's signals", () => {
+    for (const role of ["manager", "worker", "triage", "track-author"] as const) {
+      const settings = buildSessionSettings({ ...base, role, sandbox: true, failIfUnavailable: true });
+      expect((settings.permissions as { deny: string[] }).deny, role).toContain("Edit(//Users/me/.local/state/klyro/signals.json)");
+    }
+  });
+
+  it("keeps every role's Edit tool from the weekly usage, by both names", () => {
+    for (const role of ["manager", "worker", "triage", "track-author"] as const) {
+      const { deny } = buildSessionSettings({ ...base, role, sandbox: true, failIfUnavailable: true, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
+      expect(deny.filter((rule) => rule.includes("weekly-usage")), role).toEqual([base.stateDir.slice(1), "private/state"].map((dir) => `Edit(//${dir}/weekly-usage.json)`));
+    }
   });
 
   it("keeps every role's file tools out of launch records, the session registry and the restore list, by both names", () => {
@@ -111,11 +130,11 @@ describe("buildSessionSettings", () => {
     }
   });
 
-  it.each(["triage-standing", "triage-trouble"])("keeps every role's file tools from editing %s.json, by both names", (name) => {
+  it.each(["holds", "triage-standing", "triage-trouble"])("keeps every role's file tools from editing %s.json, by both names", (name) => {
     for (const role of ["manager", "worker", "triage"] as const) {
       const worker = role === "worker";
       const { deny } = buildSessionSettings({ ...base, role, sandbox: worker, failIfUnavailable: worker, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
-      expect(deny.filter((rule) => rule.includes(name))).toEqual([base.stateDir.slice(1), "private/state"].map((dir) => `Edit(//${dir}/${name}.json)`));
+      expect(deny.filter((rule) => rule.includes(`/${name}.json`))).toEqual([base.stateDir.slice(1), "private/state"].map((dir) => `Edit(//${dir}/${name}.json)`));
     }
   });
 
@@ -423,10 +442,10 @@ describe("buildSessionSettings", () => {
 
   it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {
     const manager = buildSessionSettings({ ...base, role: "manager", sandbox: false, failIfUnavailable: false, autoCompactPercent: 50, remoteControl: "owner" });
-    expect(Object.keys(manager).sort()).toEqual(["deniedMcpServers", "disableAgentView", "env", "permissions", "promptSuggestionEnabled"]);
+    expect(Object.keys(manager).sort()).toEqual(["deniedMcpServers", "disableAgentView", "env", "permissions", "promptSuggestionEnabled", "statusLine"]);
     expect(manager.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
     const triage = buildSessionSettings({ ...base, role: "triage", sandbox: false, failIfUnavailable: false, autoCompactPercent: null, remoteControl: "off" });
-    expect(Object.keys(triage).sort()).toEqual(["deniedMcpServers", "disableAgentView", "env", "permissions", "promptSuggestionEnabled", "remoteControlAtStartup"]);
+    expect(Object.keys(triage).sort()).toEqual(["deniedMcpServers", "disableAgentView", "env", "permissions", "promptSuggestionEnabled", "remoteControlAtStartup", "statusLine"]);
     expect(triage.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
     expect(triage.remoteControlAtStartup).toBe(false);
   });
@@ -450,6 +469,7 @@ describe("buildSessionSettings", () => {
     expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: base.ownMcpAddresses })).toEqual({
       disableAgentView: true,
       promptSuggestionEnabled: false,
+      statusLine: STATUS_LINE,
       deniedMcpServers: DENIED_MCP,
       env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" },
     });
@@ -471,6 +491,28 @@ describe("Klyro's own MCP addresses", () => {
         }
       }
     }
+  });
+});
+
+describe("the status line", () => {
+  it("is Klyro's command for a manager, a worker and the triage, with the sandbox on, off or without rules, and none for a track author", () => {
+    for (const role of ["manager", "worker", "triage"] as const) {
+      for (const sandbox of [true, false]) {
+        expect(buildSessionSettings({ ...base, role, sandbox, failIfUnavailable: sandbox }).statusLine, `${role}, sandbox ${sandbox}`).toEqual(STATUS_LINE);
+      }
+      const { autoCompactPercent, remoteControl } = base;
+      expect(renderClaudeSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses: base.ownMcpAddresses, rules: null, sandbox: null }).statusLine, role).toEqual(STATUS_LINE);
+    }
+    expect(buildSessionSettings({ ...base, role: "track-author", sandbox: true, failIfUnavailable: true })).not.toHaveProperty("statusLine");
+  });
+
+  it("names a clone whose path holds a space and a single quote, for /bin/sh", async () => {
+    const clone = join(await tempDir(), "the owner's clone");
+    await mkdir(join(clone, "dist"), { recursive: true });
+    await writeFile(join(clone, "dist", "bin.js"), "console.log(JSON.stringify(process.argv.slice(1)));\n");
+    const run = (env: Record<string, string>) => JSON.parse(execFileSync("/bin/sh", ["-c", statusLineCommand(clone)], { env, encoding: "utf8" })) as string[];
+    expect(run({ KLYRO_NODE: process.execPath }).slice(1)).toEqual(["hook", "status-line"]);
+    expect(await realpath(run({ KLYRO_NODE: process.execPath })[0] ?? "")).toBe(await realpath(join(clone, "dist", "bin.js")));
   });
 });
 
@@ -517,6 +559,30 @@ describe("sandboxSupport", () => {
     expect(versionAtLeast([2, 1, 336], [2, 1, 314])).toBe(true);
     expect(versionAtLeast([2, 1, 300], [2, 1, 314])).toBe(false);
     expect(versionAtLeast([3, 0, 0], [2, 1, 314])).toBe(true);
+  });
+});
+
+describe("sandboxAtStart", () => {
+  const NO = { ok: false, detail: "it did not hold" } as const;
+  const start = (role: "worker" | "track-author", support: SandboxSupport, { enabled = true, whenUnavailable = "guard-only" as "guard-only" | "refuse", capable = true, sandboxRequired = false } = {}) =>
+    sandboxAtStart(role, { enabled, whenUnavailable }, { capabilities: new Set(capable ? (["os-sandbox"] as const) : []), security: { sandboxRequired } }, async () => support);
+
+  it("never lets a track author start without the sandbox under guard-only, as it lets a worker", async () => {
+    expect(await start("worker", NO)).toEqual({ kind: "without" });
+    expect(await start("track-author", NO)).toEqual({ kind: "required", detail: NO.detail });
+  });
+
+  it("refuses a worker whose runtime needs the sandbox, whose model server failed, or under refuse", async () => {
+    expect(await start("worker", NO, { sandboxRequired: true })).toEqual({ kind: "required", detail: NO.detail });
+    expect(await start("worker", { ...NO, cause: "model-server" }, { sandboxRequired: true })).toEqual({ kind: "model-server", detail: NO.detail });
+    expect(await start("worker", NO, { whenUnavailable: "refuse" })).toEqual({ kind: "refused", detail: NO.detail });
+  });
+
+  it("does not ask the machine when the setting is off or the runtime has no sandbox", async () => {
+    const support = () => expect.fail("the machine was asked");
+    const runtime = (capable: boolean) => ({ capabilities: new Set(capable ? (["os-sandbox"] as const) : []), security: {} });
+    expect(await sandboxAtStart("worker", { enabled: false, whenUnavailable: "refuse" }, runtime(true), support)).toEqual({ kind: "off" });
+    expect(await sandboxAtStart("worker", { enabled: true, whenUnavailable: "refuse" }, runtime(false), support)).toEqual({ kind: "without" });
   });
 });
 

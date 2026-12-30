@@ -417,6 +417,21 @@ export interface DefaultBranchCiRun extends CiRun {
   readonly headSha: string;
 }
 
+/** How many runs `pushRuns` gives: the newest ones. */
+export const PUSH_RUNS = 50;
+
+/** One run of the repo's CI workflow that a push started. */
+export interface PushRun {
+  readonly id: number;
+  readonly headSha: string;
+  /** Counts up within the workflow; a re-run keeps it. */
+  readonly runNumber: number;
+  /** `queued`, `in_progress`, `completed` and the like. */
+  readonly status: string;
+  /** `success`, `failure`, `cancelled`, `skipped` and the like; null while it runs. */
+  readonly conclusion: string | null;
+}
+
 /** One run of any CI workflow on a commit of the repo itself, as the host's list of runs gives it. */
 export interface HeadRun {
   readonly id: number;
@@ -665,6 +680,13 @@ export interface CodeHost {
   ciJobs?(change: ChangeRef, headSha: string): Promise<CiRun | undefined>;
   /** The newest run of the CI workflow a push to the default branch of `at`'s repo started, with its jobs; undefined when there is none. */
   defaultBranchCi?(at: TicketRef): Promise<DefaultBranchCiRun | undefined>;
+  /**
+   * The newest PUSH_RUNS runs of the CI workflow that a push to `branch` of the repo started, newest first, read with
+   * one request; none when the repo has no such workflow. `repo` is `owner/repo`, as `openChanges` takes it. `signal` ends the read.
+   */
+  pushRuns?(repo: string, branch: string, signal: AbortSignal): Promise<readonly PushRun[]>;
+  /** The latest attempt of each job of that CI run of the repo, read with one request, which `signal` ends. */
+  runJobs?(repo: string, runId: number, signal: AbortSignal): Promise<readonly CiJob[]>;
   /** Re-runs the failed and cancelled jobs of a CI run in `at`'s repo. */
   rerunFailedJobs?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
   /** Every CI run, of any workflow, on exactly headSha whose head is in the change's repo itself, not in a fork. */

@@ -5,7 +5,7 @@ import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, outgoingCheck, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
+import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, environmentStore, eventBus, outgoingCheck, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
 import type { StartedRole } from "../runtimes/choices.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
@@ -14,6 +14,7 @@ import { runtimeScreenFor } from "../runtimes/index.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { openFollowUp } from "../sessions/follow-up.js";
 import { reportResult } from "../sessions/report.js";
+import { workerSecrets, workerSecretsLines } from "../sessions/worker-secrets.js";
 import { workerSelf } from "../sessions/worker-self.js";
 import { safePrinter } from "./comment-lines.js";
 import { issueJson, issueLines } from "./issue-text.js";
@@ -26,7 +27,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { readLaunchedWith } from "../sessions/launched-with.js";
 import { SessionRegistry } from "../sessions/registry.js";
-import { SessionError, SessionService, type SessionView } from "../sessions/service.js";
+import { SessionError, SessionService, type SessionView, type StartOptions } from "../sessions/service.js";
 import { activityText, type LaunchedWith, launchedText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitedTicket, waitLock, waitTarget, type Wait, type WaitKind } from "../sessions/wait.js";
@@ -64,19 +65,10 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
         ...(options.track !== undefined ? { track: parseTicketRef(options.track) } : {}),
       };
       const managerTrack = role === "worker" ? await callingManagersTrack(deps) : undefined;
-      // Before the start: a config that fails to load must not make a started session look failed.
-      const { runtimeName } = runtimeScreenFor((await loadConfig(deps.paths.configFile)).config, role);
-      let started: SessionView;
-      if ((role as StartedRole) === "worker") {
-        const hand = await startWorkerByHand(deps, ref, { ...start, ...(managerTrack !== undefined ? { managerTrack } : {}) });
-        started = hand.view;
-        for (const line of handStartLines(ref, hand)) print(line);
-      } else {
-        started = await (await service()).startManager(ref, start);
-      }
-      print(`Started ${started.record.name} in ${started.record.cwd}.`);
-      print(`Watch it with \`klyro session attach ${started.record.name}\`; detach with Ctrl-b d.`);
-      print(`The first session in a repo stops at ${runtimeName}'s folder-trust prompt until you answer it there; \`klyro session list\` shows needs-trust.`);
+      if (role === "manager") return (await startManagerLines(deps, ref, start)).forEach(print);
+      const runtimeName = await runtimeNameOf(deps, role);
+      const hand = await startWorkerByHand(deps, ref, { ...start, ...(managerTrack !== undefined ? { managerTrack } : {}) });
+      for (const line of [...handStartLines(ref, hand), ...startedLines(hand.view, runtimeName)]) print(line);
     });
 
   session
@@ -197,6 +189,23 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       const kept = stopped.record.worktree !== undefined && options.keepWorktree === true;
       print(`Stopped ${stopped.record.name}.${kept ? ` Its worktree stays at ${stopped.record.worktree?.path}.` : ""}`);
     });
+}
+
+/** The name of the role's runtime. Read before a start: a config that fails to load must not make a started session look failed. */
+async function runtimeNameOf(deps: ContextDeps, role: StartedRole): Promise<string> {
+  return runtimeScreenFor((await loadConfig(deps.paths.configFile)).config, role).runtimeName;
+}
+
+const startedLines = ({ record: { name, cwd } }: SessionView, runtimeName: string): string[] => [
+  `Started ${name} in ${cwd}.`,
+  `Watch it with \`klyro session attach ${name}\`; detach with Ctrl-b d.`,
+  `The first session in a repo stops at ${runtimeName}'s folder-trust prompt until you answer it there; \`klyro session list\` shows needs-trust.`,
+];
+
+/** Starts the track's manager and gives what the owner is told of it, for `klyro session start manager` and `klyro draft publish`. */
+export async function startManagerLines(deps: ContextDeps, track: TicketRef, options: StartOptions = {}): Promise<string[]> {
+  const runtimeName = await runtimeNameOf(deps, "manager");
+  return startedLines(await (await createSessionService(deps)).startManager(track, options), runtimeName);
 }
 
 /**
@@ -322,6 +331,19 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const safe = safePrinter(io);
       if (options.json === true) return safe.printJson(issueJson(ref, issue));
       for (const line of issueLines(ref, issue)) safe.print(line);
+    });
+
+  worker
+    .command("secrets")
+    .description("List the secrets this worker's commands can use, each with its variable, placeholder, header and hosts, never a value (run from the worktree's top folder)")
+    .option("--json", "print them as JSON")
+    .allowExcessArguments(false)
+    .action(async (options: { json?: boolean }) => {
+      const self = await workerSelf({ env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}) }, "klyro worker secrets");
+      const found = await workerSecrets(deps.paths.stateDir, self.session, environmentStore(deps));
+      const safe = safePrinter(io);
+      if (options.json === true) return safe.printJson(found);
+      for (const line of workerSecretsLines(found)) safe.print(line);
     });
 
   worker

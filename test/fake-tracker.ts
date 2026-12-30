@@ -10,6 +10,8 @@ import { type ReadStatus, STATUSES, type TicketStatus } from "../src/tickets/sta
 import { blockedTheOtherWay, blocksItself } from "../src/tracker/blockers.js";
 import { marksFor } from "../src/tracker/marks.js";
 import {
+  type BodyEdit,
+  type BodyHistory,
   type ListedTicket,
   type ResultComment,
   type SetStatusOptions,
@@ -48,6 +50,8 @@ export interface FakeTicket {
   readonly author: string;
   /** Who last edited the body; undefined until someone does. */
   editedBy: string | undefined;
+  /** Each body with its editor, oldest first. */
+  readonly edits: BodyEdit[];
   /** Oldest first. */
   readonly comments: FakeComment[];
   readonly createdAt: string;
@@ -73,20 +77,24 @@ export class FakeTracker implements Tracker {
 
   seed(key: string, seed: SeedTicket = {}): TicketRef {
     const ref = parseTicketRef(key);
+    const author = seed.author ?? this.ownerLogin;
+    const body = seed.body ?? "";
+    const { body: _body, ...first } = this.edit(author, "");
     const marks = (seed.statuses ?? []).map((status) => MARKS.status(status));
     if (seed.track === true) marks.push(MARKS.track);
     if (seed.askBeforeMerge === true) marks.push(MARKS.askBeforeMerge);
     this.put({
       ref,
       title: seed.title ?? `Issue ${key}`,
-      body: seed.body ?? "",
+      body,
       closed: seed.closed ?? false,
       marks,
       subTickets: [],
       blockedBy: (seed.blockedBy ?? []).map(parseTicketRef),
       hiddenBlockers: seed.hiddenBlockers ?? 0,
-      author: seed.author ?? this.ownerLogin,
+      author,
       editedBy: seed.editedBy,
+      edits: seed.editedBy === undefined ? [this.edit(author, body)] : [first, this.edit(seed.editedBy, body)],
       comments: [],
       createdAt: this.now,
       updatedAt: this.now,
@@ -96,6 +104,17 @@ export class FakeTracker implements Tracker {
 
   commentAs(ref: TicketRef, login: string, body: string): { id: number } {
     return { id: this.addComment(this.get(ref), login, body).id };
+  }
+
+  /** Changes the body as another account would; the same body again is no edit, so its editor stays. */
+  editBodyAs(ref: TicketRef, login: string, body: string): void {
+    const ticket = this.get(ref);
+    if (ticket.body !== body) {
+      ticket.editedBy = login;
+      ticket.edits.push(this.edit(login, body));
+    }
+    ticket.body = body;
+    this.touch(ticket);
   }
 
   editCommentAs(ref: TicketRef, id: number, login: string, body: string): void {
@@ -176,11 +195,12 @@ export class FakeTracker implements Tracker {
   }
 
   async writeBody(ref: TicketRef, body: string): Promise<void> {
-    const ticket = this.get(ref);
-    // The same body again is no edit, so its editor stays.
-    if (ticket.body !== body) ticket.editedBy = this.ownerLogin;
-    ticket.body = body;
-    this.touch(ticket);
+    this.editBodyAs(ref, this.ownerLogin, body);
+  }
+
+  async readBodyHistory(ref: TicketRef): Promise<BodyHistory> {
+    const { body, edits } = this.get(ref);
+    return { body, viewer: this.ownerLogin, edits: [...edits].reverse() };
   }
 
   async setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {
@@ -334,11 +354,16 @@ export class FakeTracker implements Tracker {
       hiddenBlockers: 0,
       author: this.ownerLogin,
       editedBy: undefined,
+      edits: [this.edit(this.ownerLogin, body)],
       comments: [],
       createdAt: this.now,
       updatedAt: this.now,
     });
     return ref;
+  }
+
+  private edit(login: string, body: string): BodyEdit {
+    return { body, editor: { login, isUser: true }, at: this.now };
   }
 
   private put(ticket: FakeTicket): void {

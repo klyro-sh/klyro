@@ -1,8 +1,10 @@
 // What the board says of a ticket, on its card and in its panel, in fixed words and without React. No model writes them.
 import { type ChangeRef, changeRepo, changeRepoKey, changeShortId, formatChangeRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo, ticketRepoKey, ticketShortId } from "../../../../src/refs";
 import { blockersText, heldBlockersText } from "../../../../src/tickets/priority-text";
-import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
+import { type ActivityJson, activityState, activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
+import { timeOf } from "../../by-day";
 import { byTime } from "../../by-time";
+import { type DayPlace, dayOf } from "../../day";
 
 /** A ticket where the board has it: its card, the column it is in and the track. */
 export interface Place {
@@ -80,17 +82,33 @@ const waitsFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefin
 /** What a held ticket waits for, or undefined when no blocker is known. */
 const heldFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : heldBlockersText(blockers.open, blockers.unread));
 
+/** How a worker's activity reads: `activityState` on a card, `activityText`, with the whole question or error, in the open ticket. */
+type ActivityWords = (activity: ActivityJson, now: number) => string;
+
 /** What a ticket's worker does, where that says more than its column. In review an ended turn is the rule. */
-function workerState({ activity }: TicketCard, status: TicketStatusName, now: number): string | undefined {
+function workerState({ activity }: TicketCard, status: TicketStatusName, now: number, words: ActivityWords): string | undefined {
   if (activity === undefined || activity.state === "working") return undefined;
   if (status !== "working" && (status !== "review" || activity.state === "idle")) return undefined;
-  return capital(activityText(activity, now));
+  return capital(words(activity, now));
 }
 
-/** Where a ticket stands, in a few words. */
-export function ticketState({ card, status }: Pick<Place, "card" | "status">, now: number): string {
+/** When a hold should be over, in the reader's time, with the date when it is not today. */
+function untilText(until: string, now: number, dayPlace: DayPlace | undefined): string {
+  const day = dayOf(until, new Date(now), dayPlace);
+  return `until ${day === "today" ? "" : `${day}, `}${timeOf(until, dayPlace)}${Date.parse(until) <= now ? " (passed)" : ""}`;
+}
+
+/** What a manager said of its hold. */
+function holdText({ reason, until }: NonNullable<TicketCard["hold"]>, now: number, dayPlace: DayPlace | undefined): string {
+  const time = until === undefined ? undefined : untilText(until, now, dayPlace);
+  if (reason === undefined) return time === undefined ? "On hold" : `On hold ${time}`;
+  return `On hold: ${reason}${time === undefined ? "" : `, ${time}`}`;
+}
+
+/** Where a ticket stands, with its worker's activity in `words`. */
+function stateIn(words: ActivityWords, { card, status }: Pick<Place, "card" | "status">, now: number, dayPlace: DayPlace | undefined): string {
   if (card.problem !== undefined) return card.problem;
-  const worker = workerState(card, status, now);
+  const worker = workerState(card, status, now, words);
   if (worker !== undefined) return worker;
   switch (status) {
     case "new":
@@ -104,10 +122,16 @@ export function ticketState({ card, status }: Pick<Place, "card" | "status">, no
       return "In review";
     case "held":
       if (card.heldReason !== undefined) return capital(card.heldReason);
+      if (card.hold !== undefined) return holdText(card.hold, now, dayPlace);
       return heldFor(card) === undefined ? "On hold" : "On hold, waits for other tickets";
     case "done":
       return "Done";
   }
+}
+
+/** Where a ticket stands, in a few words for its card. `dayPlace` is the reader's own when left out. */
+export function ticketState(place: Pick<Place, "card" | "status">, now: number, dayPlace?: DayPlace): string {
+  return stateIn(activityState, place, now, dayPlace);
 }
 
 /** A ticket's status in words, for the row that changes it. */
@@ -133,7 +157,8 @@ function nextStep({ card, status, board }: Place, entry: NeedItem | undefined): 
       // The answer does not say whether the track merges by itself, so nothing here promises a merge.
       return "Its checks and its review come first.";
     case "held":
-      return card.heldReason === undefined ? (heldFor(card) ?? "The board cannot say why.") : undefined;
+      if (card.heldReason !== undefined) return undefined;
+      return heldFor(card) ?? (card.hold === undefined ? "The board cannot say why." : undefined);
     case "working":
     case "done":
       return undefined;
@@ -141,11 +166,11 @@ function nextStep({ card, status, board }: Place, entry: NeedItem | undefined): 
 }
 
 /** Where an open ticket stands and what comes next, in sentences. */
-export function standing(place: Place, entry: NeedItem | undefined, now: number): string {
+export function standing(place: Place, entry: NeedItem | undefined, now: number, dayPlace?: DayPlace): string {
   const { card, status } = place;
   return [
     card.urgent ? "Prioritized." : undefined,
-    sentence(ticketState(place, now)),
+    sentence(stateIn(activityText, place, now, dayPlace)),
     nextStep(place, entry),
     card.askBeforeMerge && status !== "done" && entry === undefined ? "Klyro merges it only with your go-ahead." : undefined,
   ]

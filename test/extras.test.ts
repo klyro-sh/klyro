@@ -158,8 +158,8 @@ describe("away hooks", () => {
     const rules = join(await tempDir(), "rules.md");
     await writeFile(rules, "# rules\n");
     const env = { KLYRO_ROLE: "triage", KLYRO_SESSION: "klyro-triage" };
-    expect(await sessionStartContext(env, { source: "startup" }, rules, true)).toContain("The owner is away now");
-    const text = await sessionStartContext(env, { source: "startup" }, rules, false);
+    expect(await sessionStartContext(env, { source: "startup" }, rules, { away: true })).toContain("The owner is away now");
+    const text = await sessionStartContext(env, { source: "startup" }, rules, { away: false });
     expect(text).toContain("load the `klyro:triage` skill");
     expect(text).not.toContain("away now");
   });
@@ -717,6 +717,7 @@ describe("klyro daily", () => {
     expect(lines[3]).toMatch(/^updates: /);
     expect(lines[4]).toBe("release reminder: off (releaseReminder.repo is not set)");
     expect(lines[5]).toBe("memory digest: no repo memory");
+    expect(lines[6]).toBe("sbom: nothing new");
     expect(failed).toBe(false);
     expect(tmux.some((a) => a.includes("new-session") && a.includes("klyro-triage"))).toBe(true);
 

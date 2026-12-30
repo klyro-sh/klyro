@@ -33,6 +33,8 @@ export const EVENT_TYPES = [
   "brief-not-reviewed",
   /** The runner held a ready ticket that changes the same files as a ticket in flight; once per pair. */
   "overlap",
+  /** The approved section of a ready ticket that Klyro published changed, or its draft cannot be read: held, or the owner's own edit, which counts as approved; once per ticket and change. */
+  "section-changed",
   /** A worker asked its manager with `klyro worker ask`. */
   "worker-question",
   /** A worker waits on a permission prompt or a question in its own screen. */
@@ -47,6 +49,8 @@ export const EVENT_TYPES = [
   "review-stuck",
   /** The AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head. */
   "finding-stands",
+  /** The AI review keeps a finding the worker was told to fix on two earlier heads, once per finding and head; or a question the manager asked about one was taken back, once per question. */
+  "finding-kept",
   /** A ready, green PR lacks a success klyro/security, klyro/review or klyro/proof status on its head (the quality gate). */
   "quality-gate-missing",
   /** On a track with scenarioBeforeMerge on: a ready, green PR whose brief's scenario has not passed on its head, or whose brief the clerk cannot trust or read. */
@@ -202,7 +206,8 @@ export class EventBus {
     await writeFileAtomic(this.cursorFile(track), `${id}\n`);
   }
 
-  private fileFor(track: TicketRef): string {
+  /** The path of the track's log, only for telling whether it changed; its lines are read through `read`. */
+  fileFor(track: TicketRef): string {
     return join(this.options.dir, `${trackKey(track)}.jsonl`);
   }
 

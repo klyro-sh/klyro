@@ -7,9 +7,9 @@ import { targetOf } from "../environments/model.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import type { RouteContext } from "./api.js";
 import type { batchAnswerBody, oauthAnswerBody, promptBody, roleSetBody, settingsBody } from "./schemas.js";
-import type { draftApproveBody, draftReturnBody } from "./schemas-drafts.js";
+import type { draftApproveBody, draftReturnBody, draftSettleBody } from "./schemas-drafts.js";
 import type { clerkBody, findingDismissBody, findingPromoteBody, runnerBody, sessionStartBody, sessionStopBody, ticketIssueBody } from "./schemas-actions.js";
-import type { adminActionBody, configSetBody, devicesBody, healthActionBody, linearConnectionBody, linearKeyBody, memoryForgetBody, runtimeSignInBody } from "./schemas-admin.js";
+import type { adminActionBody, codeHostSignInBody, configSetBody, devicesBody, healthActionBody, linearConnectionBody, linearKeyBody, memoryForgetBody, runtimeSignInBody } from "./schemas-admin.js";
 import type { environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
 import { findingIds } from "./shared-actions.js";
 import { claimOf, type SignInConfig, type SignInPage, signInNeeded } from "./signin.js";
@@ -146,8 +146,10 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
       return `${runtime}${sessions ? " sessions" : ""}`;
     },
   },
+  postCodeHostSignIn: { subject: ({ body }) => (body as z.infer<typeof codeHostSignInBody>).provider },
   postDraftApprove: draft,
   postDraftReturn: draft,
+  postDraftChangeSettle: { subject: ({ params, body }) => `${params.id} ${(body as z.infer<typeof draftSettleBody>).number}` },
 };
 
 /** The POST routes that leave no line: they make a challenge, only read, or sign in and out. */

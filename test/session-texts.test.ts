@@ -15,6 +15,7 @@ import { SessionService } from "../src/sessions/service.js";
 import { RECORDED_COMMANDS } from "../src/terminal-activity.js";
 import { portalActions } from "../src/web/actions.js";
 import { sampleDecision } from "./decision-fixtures.js";
+import { content, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { EMPTY_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
@@ -130,9 +131,11 @@ const WITH_TEXT: Readonly<Record<string, (text: string) => readonly string[]>> =
   forget: (t) => ["forget", "o/r", "M-abc123", "--reason", t],
   "worker ask": (t) => ["worker", "ask", t],
   "decision ask-again": (t) => ["decision", "ask-again", "d1", "--reason", t],
+  "decision ask-finding": (t) => ["decision", "ask-finding", "o/r#2", "9k2m", "--reason", t],
   "decision withdraw": (t) => ["decision", "withdraw", "d1", "--reason", t],
   "overlaps accept": (t) => ["overlaps", "accept", "o/r#2", "o/r#3", "--reason", t],
   "track name": (t) => ["track", "name", "o/r#1", t],
+  "ticket status": (t) => ["ticket", "status", "o/r#2", "held", "--reason", t],
   "config set": (t) => ["config", "set", "timeZone", t],
   "session start": (t) => ["session", "start", "worker", "o/r#2", "--prompt", t],
   "session send": (t) => ["session", "send", S, t],
@@ -223,6 +226,15 @@ describe("a store that cannot be read", () => {
 });
 
 describe("a text without a stored secret", () => {
+  it("may hold a placeholder of the session, so that a worker can say which one does not work", async () => {
+    const w = await world();
+    await put(w.deps.paths.stateDir, S, content(S, 26_001, { secrets: part() }));
+    await w.klyro(["worker", "ask", "klyro-secret:openai gets a 403"], WORKER);
+    expect(w.seen.out).toMatch(/^Asked the manager of o\/r#1 \(event \d/);
+    const files = Object.values(await w.kept()).map((text) => Buffer.from(text, "base64").toString());
+    expect(files.some((text) => text.includes("klyro-secret:openai gets a 403"))).toBe(true);
+  });
+
   it.each(WORK)("works as before, and an empty store decrypts nothing: %s", async (_name, run, done) => {
     for (const empty of [false, true]) {
       const w = await world({ empty });

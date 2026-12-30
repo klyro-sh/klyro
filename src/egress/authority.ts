@@ -14,6 +14,7 @@ import {
   PemConverter,
   SubjectAlternativeNameExtension,
   SubjectKeyIdentifierExtension,
+  X509Certificate,
   X509CertificateGenerator,
 } from "@peculiar/x509";
 import { type Clock, DAY } from "../clock.js";
@@ -75,6 +76,43 @@ function nameConstraints(hosts: readonly string[]): Extension {
     excludedSubtrees: subtrees(ALL_ADDRESSES.map((iPAddress) => new GeneralName({ iPAddress }))),
   });
   return new Extension(id_ce_nameConstraints, true, AsnConvert.serialize(constraints));
+}
+
+/** What can be wrong with a session's certificate, in the words doctor shows. */
+export type CertificateProblem = "not readable" | "expired" | "not limited to its hosts";
+
+/**
+ * What is wrong at `now` with the certificates in a session's file, which must
+ * each be of an authority for exactly `hosts` with a day left; undefined when
+ * nothing is.
+ */
+export function certificateProblem(pem: string, hosts: readonly string[], now: number): CertificateProblem | undefined {
+  let certificates: X509Certificate[];
+  try {
+    certificates = PemConverter.decodeWithHeaders(pem).flatMap(({ type, rawData }) => (type === PemConverter.CertificateTag ? [new X509Certificate(rawData)] : []));
+  } catch {
+    return "not readable";
+  }
+  if (certificates.length === 0) return "not readable";
+  if (certificates.some(({ notBefore, notAfter }) => now < notBefore.getTime() || notAfter.getTime() - now < LAST_DAY)) return "expired";
+  return certificates.every((certificate) => limitedTo(certificate, hosts)) ? undefined : "not limited to its hosts";
+}
+
+/** Whether this is an authority that may sign for `hosts`, for all of them, and for no other name or address. */
+function limitedTo(certificate: X509Certificate, hosts: readonly string[]): boolean {
+  try {
+    if (certificate.getExtension(BasicConstraintsExtension)?.ca !== true) return false;
+    const [limits, ...others] = certificate.extensions.filter(({ type }) => type === id_ce_nameConstraints);
+    if (limits === undefined || others.length > 0 || !limits.critical) return false;
+    const { permittedSubtrees, excludedSubtrees } = AsnConvert.parse(limits.value, NameConstraints);
+    // Another kind of name has no dNSName, so it is in no set of hosts.
+    const permitted = new Set([...(permittedSubtrees ?? [])].map(({ base }) => base.dNSName));
+    const excluded = new Set([...(excludedSubtrees ?? [])].map(({ base }) => base.iPAddress));
+    const wanted = new Set(hosts.map(baseOf));
+    return permitted.size === wanted.size && [...wanted].every((name) => permitted.has(name)) && ALL_ADDRESSES.every((all) => excluded.has(all));
+  } catch {
+    return false;
+  }
 }
 
 export async function createEgressAuthority({ hosts, clock, keys }: EgressAuthorityOptions): Promise<EgressAuthority> {

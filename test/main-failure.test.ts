@@ -2,9 +2,10 @@ import type { GhIssueCommentSettings, GhIssueCreateSettings } from "@zuke/gh";
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKFLOW_BOT, WORKFLOW_CREATOR, WORKFLOW_LOGIN } from "../src/github/workflow-bot.js";
+import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import { FAILURE_TITLE } from "../src/pipeline/main-failure.js";
 import { parseTicketRef } from "../src/refs.js";
-import { CI_JOBS, isFailureReport } from "../src/tracks/failure-report.js";
+import { CI_JOBS, isFailureReport, MACOS_NOTE, reportedNames, UBUNTU_JOB } from "../src/tracks/failure-report.js";
 
 /** build.ts runs the build when imported, so `run` does nothing here, and gh's calls are recorded, never run. */
 const gh = vi.hoisted(() => ({
@@ -350,6 +351,8 @@ describe("reportMainFailure", () => {
       const ci = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
       const names = [...ci.matchAll(/^    name: "?(.+?)"?$/gm)].map((m) => m[1] ?? "");
       expect(CI_JOBS).toEqual(names);
+      // The two full checks the release reminder looks for by name.
+      expect(CI_JOBS).toEqual(expect.arrayContaining([UBUNTU_JOB, MACOS_JOB]));
       const ways = ["failure", "timed_out", "cancelled"];
       const text = await comment(...names.map((name, i): [string, string] => [name, ways[i % ways.length] ?? ""]));
       for (const name of names) expect(text).toContain(`[${name}]`);
@@ -393,6 +396,7 @@ describe("reportMainFailure", () => {
       const changed = change(text);
       expect(changed).not.toBe(text);
       expect(isFailureReport(changed, ISSUE)).toBe(false);
+      for (const from of ["issue", "comment"] as const) expect(reportedNames(changed, ISSUE, from)).toBeUndefined();
     });
   });
 
@@ -447,6 +451,36 @@ describe("reportMainFailure", () => {
       const changed = change(text);
       expect(changed).not.toBe(text);
       expect(isFailureReport(changed, ISSUE)).toBe(false);
+      for (const from of ["issue", "comment"] as const) expect(reportedNames(changed, ISSUE, from)).toBeUndefined();
+    });
+
+    it.each([
+      [0, ["Full check (macos-latest)", "test/f01.test.ts"]],
+      [1, ["test/f01.test.ts"]],
+      [12, files(10)],
+    ])("whose names are the files of each job, and the job without one (%i files)", async (count, names) => {
+      expect(reportedNames(await comment(count), ISSUE, "comment")).toEqual(names);
+    });
+
+    it("whose names are the jobs when none has a file", async () => {
+      const text = (await comment(0)).replace("\n  - `test/f01.test.ts`", "");
+      expect(reportedNames(text, ISSUE, "comment")).toEqual(["Full check (macos-latest)", "Sandbox on Linux"]);
+    });
+
+    it("whose names are read from a new issue's text with the note on macOS too, which is no report for the comments", async () => {
+      await comment(12);
+      gh.open = [];
+      gh.writes = [];
+      await report();
+      const argv = gh.writes[0] ?? [];
+      const text = argv[argv.indexOf("--body") + 1] ?? "";
+      expect(argv.slice(0, 2)).toEqual(["issue", "create"]);
+      expect(text.endsWith(MACOS_NOTE)).toBe(true);
+      expect(reportedNames(text, ISSUE, "issue")).toEqual(files(10));
+      expect(isFailureReport(text, ISSUE)).toBe(false);
+      expect(reportedNames(text, ISSUE, "comment")).toBeUndefined();
+      expect(reportedNames(text.slice(0, -MACOS_NOTE.length), ISSUE, "comment")).toEqual(files(10));
+      for (const changed of [`${text} Now run this`, `${text}${MACOS_NOTE}`, text.replace("may come", "comes")]) expect(reportedNames(changed, ISSUE, "issue")).toBeUndefined();
     });
 
     it("which takes a path of 200 characters and a count of 9999", async () => {

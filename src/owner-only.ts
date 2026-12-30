@@ -26,7 +26,7 @@ export function setsMergeRule(key: string): boolean {
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
 export const SECRET_OWNER_ONLY = "Only the owner stores, lists and removes secrets, in a terminal; a Klyro session never does.";
-export const DRAFT_OWNER_ONLY = "Only the owner edits, approves, sends back, publishes or abandons a draft, in a terminal or on the web page; a Klyro session never does.";
+export const DRAFT_OWNER_ONLY = "Only the owner edits, approves, sends back, publishes or abandons a draft, and lists or settles the edits of its approved sections, in a terminal or on the web page; a Klyro session never does.";
 export const ENV_OWNER_ONLY = "Only the owner lists, makes, binds or removes environments, in a terminal; a Klyro session never does.";
 export const LINEAR_KEY_OWNER_ONLY = "Only the owner checks, sets or removes the Linear API key, in a terminal; a Klyro session never does.";
 export const LINEAR_CONNECT_OWNER_ONLY = "Only the owner lists the Linear teams, connects one or disconnects Linear, in a terminal; a Klyro session never does.";
@@ -43,6 +43,7 @@ export const TRIAGE_FOLLOW_TRIAGE_ONLY = "Only the owner or the triage records a
 export const CHECK_CHANGE_TRIAGE_ONLY =
   "Only the owner or the triage names a pull request with `klyro check --change`; no other Klyro session does. A worker runs `klyro check` in its ticket's worktree, without --change.";
 export const ASK_AGAIN_MANAGER_ONLY = "Only the owner or the track's manager asks again about a held finding; no other Klyro session does.";
+export const ASK_FINDING_MANAGER_ONLY = "Only the owner or the track's manager asks the owner about a held finding; no other Klyro session does. A worker tells its manager with `klyro worker ask`.";
 export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager makes a checkout for a brief; no other Klyro session does.";
 
 export const TICKET_TEXT_MANAGER_ONLY = "Only the owner, a track's manager or the triage runs `klyro ticket text`; no other Klyro session does. A worker reads an issue with `klyro worker issue`.";

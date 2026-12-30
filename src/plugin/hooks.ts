@@ -31,6 +31,13 @@ export interface SessionStartInput {
   readonly source?: string;
 }
 
+export interface SessionStartOptions {
+  readonly away?: boolean;
+  readonly kind?: "claude-code" | "codex";
+  /** Whether a worker's shell has placeholders of secrets. */
+  readonly secrets?: boolean;
+}
+
 /**
  * What a Klyro session learns when it starts or resumes: the shared rules,
  * its runtime's appendix to them, its role, its issue, and its playbook. On
@@ -45,8 +52,7 @@ export async function sessionStartContext(
   env: Env,
   input: SessionStartInput,
   rulesFile = join(pluginDir(), "rules", "KLYRO-RULES.md"),
-  away = false,
-  kind: "claude-code" | "codex" = "claude-code",
+  { away = false, kind = "claude-code", secrets = false }: SessionStartOptions = {},
 ): Promise<string> {
   const playbookInText = kind === "codex";
   const appendixFile = join(pluginDir(), "rules", playbookInText ? CODEX_RULES_APPENDIX : CLAUDE_CODE_RULES_APPENDIX);
@@ -61,6 +67,7 @@ export async function sessionStartContext(
     "",
     `- Role: ${role}. Session: ${env.KLYRO_SESSION ?? "(unknown)"}.`,
     { manager: `- Track: ${ref}.`, triage: "- You triage the friction log.", "track-author": `- Draft: ${ref}.`, worker: `- Ticket: ${ref}.` }[role],
+    ...(secrets && role === "worker" ? [SECRETS_LINE] : []),
     ...(playbookInText
       ? [`- Before anything else, read the ${role} playbook below and follow it.`, `- The skills are in \`${skills}\`, the \`<folder>\` of the section above.`]
       : [`- Before anything else, load the \`klyro:${role}\` skill and follow it.`]),
@@ -75,6 +82,8 @@ export async function sessionStartContext(
   return text.length > CLAUDE_CODE_CONTEXT_LIMIT ? `${text.slice(0, CLAUDE_CODE_CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
 }
 
+/** Short, since a compacted worker's text while the owner is away has under 100 characters left below Claude Code's cap. */
+const SECRETS_LINE = "- Secrets: `klyro worker secrets` lists yours.";
 const ASK_IN_INBOX = "- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.";
 const BACK_TO_THE_BRIEF = "- You were just compacted: re-read the brief (`klyro brief show`) and your PR's state before going on.";
 
@@ -1104,8 +1113,8 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   // The bare command at the start of a part, and each of its commands anywhere, as for the other owner-only calls.
   [klyroCall("env"), ENV_OWNER_ONLY],
   [{ ownerCall: ownerCall("env", "(?:list|show|create|rm|bind|unbind)") }, ENV_OWNER_ONLY],
-  // All five, also those no Klyro has yet.
-  [{ ownerCall: ownerCall("draft", "(?:edit|approve|return|publish|abandon)") }, DRAFT_OWNER_ONLY],
+  // All of them, also those no Klyro has yet.
+  [{ ownerCall: ownerCall("draft", "(?:edit|approve|return|publish|abandon|changes|settle)") }, DRAFT_OWNER_ONLY],
   [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
   [klyroCall("egress"), EGRESS_KLYRO_ONLY],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
@@ -1130,7 +1139,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   ],
   [
     callsOwnerRoute,
-    "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, reads, approves and sends back drafts, retires repo memory facts, and reads or changes environments there, on the inbox page; owner rulings are signed only on the Memory page, with the owner's passkey.",
+    "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, reads, approves and sends back drafts and settles the edits of their sections, retires repo memory facts, and reads or changes environments there, on the inbox page; owner rulings are signed only on the Memory page, with the owner's passkey.",
   ],
   [new RegExp(`${START}gh\\s+api\\b.*\\/statuses\\/`), "Klyro's quality gate statuses are set only by `klyro check report`, from a checked findings file."],
   [

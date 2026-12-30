@@ -21,7 +21,7 @@ vi.mock("../src/plugin/command-limits.js", async (importOriginal) => (await impo
 type Env = Record<string, string>;
 
 /** Owner commands that the guard refuses before any Klyro has them, so the real CLI cannot run them. */
-const PLANNED: ReadonlyArray<readonly [string, string]> = ["edit", "publish", "abandon"].map((verb) => [`draft ${verb} dr-0a1b2c3d`, DRAFT_OWNER_ONLY]);
+const PLANNED: ReadonlyArray<readonly [string, string]> = ["edit", "abandon"].map((verb) => [`draft ${verb} dr-0a1b2c3d`, DRAFT_OWNER_ONLY]);
 /** Each of the owner's commands as a session would type it, with the text it is refused with. */
 const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["track set o/r#1 autoMerge true", TRACK_SET_OWNER_ONLY],
@@ -33,6 +33,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["config set gates.autoMerge true", GATE_OWNER_ONLY],
   ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
   ["config set gates.sensitiveExcept build.ts", GATE_OWNER_ONLY],
+  ["config set gates.upheldFindings ask", GATE_OWNER_ONLY],
   ["config set gates.messagePeople decide", GATE_OWNER_ONLY],
   ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
   ['config set gates.folderTrust ["o/r"]', GATE_OWNER_ONLY],
@@ -64,6 +65,10 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["push test", PUSH_OWNER_ONLY],
   ["draft approve dr-0a1b2c3d", DRAFT_OWNER_ONLY],
   ["draft return dr-0a1b2c3d --reason unclear", DRAFT_OWNER_ONLY],
+  ["draft publish dr-0a1b2c3d", DRAFT_OWNER_ONLY],
+  ["draft publish dr-0a1b2c3d --yes", DRAFT_OWNER_ONLY],
+  ["draft changes", DRAFT_OWNER_ONLY],
+  ["draft settle dr-0a1b2c3d 1", DRAFT_OWNER_ONLY],
   ["env list", ENV_OWNER_ONLY],
   ["env show prod", ENV_OWNER_ONLY],
   ["env create prod", ENV_OWNER_ONLY],
@@ -363,7 +368,7 @@ describe("guard", () => {
 
   it("refuses every route under /drafts, the reads too, for every client and role", () => {
     const drafts = API_ROUTES.filter((r) => r.path.startsWith("/drafts"));
-    expect(drafts.map((r) => r.id)).toEqual(["getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn"]);
+    expect(drafts.map((r) => r.id)).toEqual(["getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "postDraftChangeSettle"]);
     const paths = ["/api/v1/drafts", "/api/drafts/dr-0a1b2c3d", ...drafts.map((r) => `/api/v1${r.path.replace("{id}", "dr-0a1b2c3d")}`)];
     for (const path of paths) {
       const url = `http://localhost:6767${path}`;

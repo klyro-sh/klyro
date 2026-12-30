@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { CLONE_ROOT } from "../../root.js";
+import { singleQuoted } from "../../text.js";
 import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
 
 /**
@@ -102,6 +105,13 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *   https://code.claude.com/docs/en/settings-reference#promptsuggestionenabled
  *   https://code.claude.com/docs/en/env-vars
  *   https://code.claude.com/docs/en/interactive-mode.md#prompt-suggestions
+ * - `statusLine` runs a command for the line at the bottom of the terminal,
+ *   and gives it JSON about the session on stdin. That JSON is the only place
+ *   where Claude Code tells how much of the weekly usage is spent, so Klyro's
+ *   command (status-line.ts) records it and then runs the owner's own status
+ *   line. It replaces the one of any other settings source. A track author
+ *   gets none: nothing of the owner's own setup runs in that session.
+ *   https://code.claude.com/docs/en/statusline
  * - `deniedMcpServers` blocks every MCP server that matches an entry, in
  *   managed settings, user settings or `--settings`, whatever scope the
  *   server was added in. A `serverUrl` entry matches by address, `*` for any
@@ -151,17 +161,24 @@ function mcpServerUrl(address: McpAddress): string {
   return address.kind === "localhost" ? `*://localhost:${address.port}/*` : `*://*.${address.domain}${address.path}`;
 }
 
+/** The shell command of a session's status line, for the clone Klyro runs from. */
+export function statusLineCommand(clone: string = CLONE_ROOT): string {
+  return `"\${KLYRO_NODE:-node}" ${singleQuoted(join(clone, "dist", "bin.js"))} hook status-line`;
+}
+
 /**
  * The Claude Code settings every session gets, sandbox or not: what its role
- * sets, prompt suggestions off, Klyro's own MCP addresses blocked, and
+ * sets, prompt suggestions off, Klyro's status line command but for a track
+ * author, Klyro's own MCP addresses blocked, and
  * `disableAgentView`, which keeps it in its tmux window. A session moved to
  * Claude Code's background daemon works on while Klyro sees it exited, and a
  * second one then starts for the same track or ticket.
  */
-function baseSettings({ autoCompactPercent, remoteControl, ownMcpAddresses }: SecurityPolicy): Record<string, unknown> {
+function baseSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses }: SecurityPolicy): Record<string, unknown> {
   return {
     disableAgentView: true,
     promptSuggestionEnabled: false,
+    ...(role !== "track-author" ? { statusLine: { type: "command", command: statusLineCommand() } } : {}),
     deniedMcpServers: ownMcpAddresses.map((address) => ({ serverUrl: mcpServerUrl(address) })),
     env: {
       CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",

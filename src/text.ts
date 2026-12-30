@@ -63,6 +63,19 @@ export function cut(text: string, max: number): string {
   return `${head}…`;
 }
 
+/**
+ * `text` cut to `max` UTF-16 units like `cut`, but at the end of a word: at the last whitespace in the second half of
+ * the limit. With none there it is cut inside the word, so that a long link after a short word does not lose it all.
+ */
+export function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  // Up to `max` itself: a word that ends just before the place of the "…" stays whole.
+  for (let i = max - 1; i >= max / 2; i--) {
+    if (/\s/.test(text.charAt(i))) return `${text.slice(0, i).trimEnd()}…`;
+  }
+  return cut(text, max);
+}
+
 function words(text: string): Set<string> {
   return new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
 }
@@ -74,15 +87,15 @@ export function sharesWords(a: string, b: string): boolean {
   return shared >= 3 && shared / Math.max(left.size, right.size) >= 0.4;
 }
 
-/** The longest text `cleanText` keeps. */
+/** The longest text `cleanText` keeps unless its caller sets a lower limit. */
 const MAX_TEXT = 500;
 
-/** One line of text, 1 to 500 characters. */
-export function cleanText(text: string, name: string): string {
+/** One line of text, 1 to `max` characters. */
+export function cleanText(text: string, name: string, max = MAX_TEXT): string {
   const clean = text.replace(/\s+/g, " ").trim();
   const length = [...clean].length;
   if (length === 0) throw new Error(`${name} is empty`);
-  if (length > MAX_TEXT) throw new Error(`${name} has ${length} characters; keep it to ${MAX_TEXT}`);
+  if (length > max) throw new Error(`${name} has ${length} characters; keep it to ${max}`);
   return clean;
 }
 
@@ -114,3 +127,6 @@ export function commandText(argv: readonly string[], env: Readonly<Record<string
   const variables = Object.entries(env).map(([name, value]) => `${name}=${commandWord(value)}`);
   return [...variables, ...argv.map(commandWord)].join(" ");
 }
+
+/** The longest error reason the clerk shows the owner, in UTF-16 units (src/pipeline/errors.ts). A refusal that lists names keeps within it (src/secret-store/outgoing.ts). */
+export const MAX_REASON = 300;

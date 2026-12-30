@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
 import { pluginDir } from "../src/plugin/hooks.js";
+import { statusLineCommand } from "../src/runtimes/claude-code/settings.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { additionsBlock, readAgents, routedHelpersBlock, sessionParams, writeAdditions } from "../src/roles.js";
@@ -154,12 +155,14 @@ describe("launch.json", () => {
     await svc.startWorker(ticket, { prompt: "go" });
     const record = await readRecord(stateDir, W);
     expect(record.sandbox).toBe(false);
-    // The base-only worker settings' hash, with Klyro's own MCP addresses blocked.
-    expect(record.settingsSha256).toBe("65c19e801cecdb30bc722f4a96e8550c82f64cf3925f8db5783ccf291e22d882");
     const bytes = await readFile(settingsFile(stateDir, W), "utf8");
     expect(record.settingsSha256).toBe(sha256(bytes));
-    // Without them they are the ones the builders at commit 2625d09 wrote (before klyro-sh/klyro#260).
-    const { deniedMcpServers: _denied, ...before } = JSON.parse(bytes) as Record<string, unknown>;
+    // The base-only worker settings' hash, with Klyro's own MCP addresses blocked, but for the status line, which names this clone's path.
+    const { statusLine, ...pinned } = JSON.parse(bytes) as Record<string, unknown>;
+    expect(statusLine).toEqual({ type: "command", command: statusLineCommand() });
+    expect(sha256(settingsBytes(pinned))).toBe("65c19e801cecdb30bc722f4a96e8550c82f64cf3925f8db5783ccf291e22d882");
+    // Without those addresses they are the ones the builders at commit 2625d09 wrote (before klyro-sh/klyro#260).
+    const { deniedMcpServers: _denied, ...before } = pinned;
     expect(sha256(settingsBytes(before))).toBe("2312bab4dd62e770195d26c9eed2d0a161f70b3de2af484cd4be585ef0dd63c8");
   });
 

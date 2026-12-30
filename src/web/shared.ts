@@ -65,6 +65,31 @@ export interface NeedItem {
   readonly since?: string;
   /** The decision that asks the owner the same thing, only while it waits for them; never on an item of kind `decision`. */
   readonly decision?: string;
+  /** On an item of kind `release` only: what the release would bring; absent while Klyro does not know it. */
+  readonly release?: NeedRelease;
+}
+
+/** What the release that is due would bring, and the version to use. */
+export interface NeedRelease {
+  /** Three numbers, without the `v`. */
+  readonly version: string;
+  /** What to know about that version, in Klyro's own words. */
+  readonly sentences: readonly string[];
+  /** What the owner runs in a clone of their own to sign, check and push the tag, in this order; absent when there is no commit to tag. */
+  readonly commands?: ReadonlyArray<{ readonly title: string; readonly command: string }>;
+  /** There is a valid last release, which the entries came after. */
+  readonly sinceRelease: boolean;
+  /** Security fixes first, then newest first; at most 20. */
+  readonly entries: ReadonlyArray<{
+    readonly type: ChangeType;
+    readonly security: boolean;
+    /** Its pull request (`#12`), or a direct push's short commit id. */
+    readonly by: string;
+    /** The changelog entry's text on one line, escaped and cut. */
+    readonly text: string;
+  }>;
+  /** How many entries are not among them. */
+  readonly more: number;
 }
 
 /** How many things wait for the owner: the Now view's items that name no `decision`. */
@@ -100,6 +125,8 @@ export interface TicketCard {
   readonly activity?: ActivityJson;
   /** For a held ticket: why it is held, when Klyro knows. */
   readonly heldReason?: string;
+  /** For a held ticket without a `heldReason`: what its manager said of the hold, at least one of the two. The time only informs. */
+  readonly hold?: { readonly reason?: string; readonly until?: string };
   /** Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look during a hold. */
   readonly readyPull?: true;
   /** What this ticket links to; the Now view always sets it. */
@@ -141,26 +168,25 @@ export function duration(ms: number): string {
   return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
 }
 
-/** One line on what a session does and for how long, such as "waiting for permission 12 min". */
-export function activityText(activity: ActivityJson, now: number): string {
+/** What a session does and for how long, without the text it waits with, such as "waiting for permission 12 min". */
+export function activityState(activity: ActivityJson, now: number): string {
   const since = activity.since !== undefined ? Date.parse(activity.since) : Number.NaN;
   const howLong = Number.isNaN(since) ? "" : ` ${duration(now - since)}`;
-  const detail = activity.detail !== undefined && activity.detail !== "" ? `: ${activity.detail}` : "";
   switch (activity.state) {
     case "working":
       return "working";
     case "waiting-permission":
-      return `waiting for permission${howLong}${detail}`;
+      return `waiting for permission${howLong}`;
     case "waiting-input":
-      return `waiting for an answer${howLong}${detail}`;
+      return `waiting for an answer${howLong}`;
     case "waiting-manager":
-      return `waiting on manager${howLong}${detail}`;
+      return `waiting on manager${howLong}`;
     case "idle":
       return `turn ended${howLong ? `${howLong} ago` : ""}`;
     case "retrying":
-      return `retrying after an API error${detail}`;
+      return "retrying after an API error";
     case "stalled":
-      return `stalled${howLong}${detail}`;
+      return `stalled${howLong}`;
     case "quiet":
       return `quiet for${howLong || " a while"}`;
     case "needs-trust":
@@ -170,6 +196,15 @@ export function activityText(activity: ActivityJson, now: number): string {
     default:
       return activity.state;
   }
+}
+
+/** The states whose `detail` says more: a question, a prompt's text or an error. */
+const DETAILED_STATES: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "waiting-manager", "retrying", "stalled"]);
+
+/** `activityState` with the activity's `detail` after it, where it has one: "waiting on manager 5 min: Which cache?". */
+export function activityText(activity: ActivityJson, now: number): string {
+  const { state, detail } = activity;
+  return `${activityState(activity, now)}${DETAILED_STATES.has(state) && detail !== undefined && detail !== "" ? `: ${detail}` : ""}`;
 }
 
 export interface SessionRow {

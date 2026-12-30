@@ -1,4 +1,4 @@
-import type { CiArtifact, CiJob, CiJobRead, CiRunSource, HeadRun } from "../codehost/codehost.js";
+import { type CiArtifact, type CiJob, type CiJobRead, type CiRunSource, type HeadRun, PUSH_RUNS, type PushRun } from "../codehost/codehost.js";
 import { ArtifactDownloadError, badAnswer, type DownloadLimits, downloadFrom, networkCode, redirectAddress } from "../codehost/download.js";
 import { type ChangeRef, changeRepo, type TicketRef, ticketRepo } from "../refs.js";
 import type { GitHubClient } from "./client.js";
@@ -76,9 +76,43 @@ export async function latestDefaultBranchRun(client: GitHubClient, at: TicketRef
   }
 }
 
-/** The latest attempt of each job of a run. */
-export async function runJobs(client: GitHubClient, change: ChangeRef | TicketRef, runId: number): Promise<CiJob[]> {
-  const { data } = await client.rest.actions.listJobsForWorkflowRun({ ...repoParams(change), run_id: runId, filter: "latest", per_page: 50 });
+/**
+ * The newest `ci.yml` runs a push to `branch` started, highest run number
+ * first. GitHub filters by event and branch, and both are compared again. None
+ * when the repo has no `ci.yml` workflow (404).
+ */
+export async function pushRuns(client: GitHubClient, repo: string, branch: string, signal: AbortSignal): Promise<PushRun[]> {
+  const params = parseRepo(repo);
+  try {
+    const { data } = await client.rest.actions.listWorkflowRuns({ ...params, workflow_id: CI_WORKFLOW, branch, event: "push", per_page: PUSH_RUNS, request: { signal } });
+    return data.workflow_runs
+      .filter((run) => run.event === "push" && run.head_branch === branch)
+      .map((run) => ({ id: run.id, headSha: run.head_sha, runNumber: run.run_number, status: run.status ?? "", conclusion: run.conclusion ?? null }))
+      .sort((a, b) => b.runNumber - a.runNumber);
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return [];
+    throw error;
+  }
+}
+
+/** The latest attempt of each job of a run in the ref's repo. */
+export async function runJobs(client: GitHubClient, at: ChangeRef | TicketRef, runId: number): Promise<CiJob[]> {
+  return latestJobs(client, repoParams(at), runId);
+}
+
+/** The latest attempt of each job of a run in `repo` (`owner/repo`). */
+export async function runJobsInRepo(client: GitHubClient, repo: string, runId: number, signal: AbortSignal): Promise<CiJob[]> {
+  return latestJobs(client, parseRepo(repo), runId, signal);
+}
+
+async function latestJobs(client: GitHubClient, repo: ReturnType<typeof parseRepo>, runId: number, signal?: AbortSignal): Promise<CiJob[]> {
+  const { data } = await client.rest.actions.listJobsForWorkflowRun({
+    ...repo,
+    run_id: runId,
+    filter: "latest",
+    per_page: 50,
+    ...(signal !== undefined ? { request: { signal } } : {}),
+  });
   return data.jobs.map((job) => ({
     name: job.name,
     status: job.status,

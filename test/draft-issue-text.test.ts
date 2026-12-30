@@ -385,6 +385,9 @@ describe("approvedSection", () => {
     ["an end in the brief only", `${START}\nx\n<!-- klyro:brief -->\n${END}\n<!-- /klyro:brief -->`, "unclear"],
     ["a brief that does not end", `${START}\nx\n${END}\n<!-- klyro:brief -->\ny`, "unclear"],
     ["a brief that does not end, and no section", "<!-- klyro:brief -->\ny", "unclear"],
+    ["a brief in the section", `${START}\nx\n<!-- klyro:brief -->\ny\n<!-- /klyro:brief -->\n${END}`, "unclear"],
+    ["an empty brief in the section", `${START}\n<!-- klyro:brief -->\n<!-- /klyro:brief -->\n${END}`, "unclear"],
+    ["a second brief in the section", `${BLOCK}\n${START}\n<!-- klyro:brief -->\n<!-- /klyro:brief -->\n${END}`, "unclear"],
   ])("does not take for a section: %s", (_name, text, kind) => {
     expect(approvedSection(text)).toEqual({ kind });
     expect(approvedSection(windows(text))).toEqual({ kind });

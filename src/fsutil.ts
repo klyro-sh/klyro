@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, mkdir, open, rename, rm } from "node:fs/promises";
+import { chmod, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /** Owner-only permissions for Klyro's own directories and files. */
@@ -17,6 +17,14 @@ export async function ensurePrivateDir(dir: string): Promise<void> {
   await chmod(dir, PRIVATE_DIR_MODE);
 }
 
+/** What `writeFileAtomic` calls the temporary file of a file with this name. */
+export const temporaryName = (name: string) => `.${name}.${randomBytes(6).toString("hex")}.tmp`;
+
+/** The name of the file that a temporary file of `writeFileAtomic`, left when it was killed, was for; undefined for any other name. */
+export function temporaryFor(name: string): string | undefined {
+  return /^\.(.+)\.[0-9a-f]{12}\.tmp$/.exec(name)?.[1];
+}
+
 /**
  * Writes a file so that a reader never sees it half written: the content goes
  * to a temporary file in the same directory, is flushed to disk, and is then
@@ -30,7 +38,7 @@ export async function writeFileAtomic(
 ): Promise<void> {
   const dir = dirname(file);
   await mkdir(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
-  const tmp = join(dir, `.${basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
+  const tmp = join(dir, temporaryName(basename(file)));
   try {
     const handle = await open(tmp, "w", mode);
     try {
@@ -97,4 +105,10 @@ export async function readTail(file: string, maxBytes: number): Promise<string> 
   } finally {
     await handle.close();
   }
+}
+
+/** What changes when a file or folder is written, renamed over or removed. */
+export async function fileStamp(path: string): Promise<string> {
+  const info = await stat(path).catch(() => undefined);
+  return info === undefined ? "" : `${info.ino}:${info.size}:${info.mtimeMs}`;
 }

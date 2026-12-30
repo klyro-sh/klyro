@@ -9,10 +9,10 @@
  * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the tabs, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
- * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
- * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
+ * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), and with the long question of a worker (`longQuestionProblems`), Shipped with an
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
+ * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the Inbox item about an edit of an approved section with its dialog (`sectionEditProblems`), the System page's Improve tab with every `details` open
+ * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), a download from its SBOMs tab (`sbomDownloadProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`), the list of a dropdown open on three pages (`selectOpenProblems`), and that each view uses the whole width of a wide window (`wideProblems`). Last, it opens some sections
@@ -44,6 +44,7 @@ import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
   CLOCK,
+  CODE_HOST_SIGN_IN_FIXTURES,
   COMMANDS_QUESTION,
   DRAFT_ID,
   FIXTURES,
@@ -52,6 +53,12 @@ import {
   ENVIRONMENTS_FIXTURES,
   INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
+  LONG_HOLD_FIXTURES,
+  LONG_HOLD_TICKET,
+  LONG_QUESTION,
+  LONG_QUESTION_FIXTURES,
+  LONG_QUESTION_STATE,
+  LONG_QUESTION_TICKET,
   WIDE_COMMAND,
   LONG_REPO,
   NO_PASSKEY_FIXTURES,
@@ -61,6 +68,7 @@ import {
   SIGN_IN_FIXTURES,
   sessionScreen,
   RUNTIME_SIGN_IN_FIXTURES,
+  SBOM_DOCUMENT,
   SIGN_IN_RUNTIME,
   STUDIO_FIXTURES,
   TAILSCALE_FIXTURES,
@@ -68,6 +76,7 @@ import {
   TAILSCALE_READ_FIXTURES,
   TAILSCALE_SIGN_IN_FIXTURES,
   TRACK,
+  SECTION_EDIT,
 } from "./fixtures.ts";
 import {
   axeCheck,
@@ -87,6 +96,7 @@ import {
   boardPanelTop,
   boardStages,
   boardTools,
+  cardStateLines,
   FILLED,
   findingButtons,
   hiddenRevision,
@@ -101,6 +111,7 @@ import {
   openListProblems,
   overlap,
   pageScroll,
+  panelHolds,
   saveBarProblems,
   sessionHeadLine,
   openRow,
@@ -120,7 +131,7 @@ import {
   trackToolsLine,
   viewWidth,
 } from "./page-checks.ts";
-import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
+import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, RELEASE_ITEM, strayProblems, THUMB } from "./phone.ts";
 import {
   allShots,
   appendSummary,
@@ -269,6 +280,11 @@ const NO_PASSKEY_VIEW = "/settings/access-no-passkey";
 /** Access on the localhost page of a signed-in browser, which alone lists the devices, the clients and the app's signing keys. */
 const SIGNED_IN_VIEW = "/settings/access-signed-in";
 
+/** The Board with the longest reason a hold can have. */
+const LONG_HOLD_VIEW = "/board-long-hold";
+/** The Board with a worker that waits on its manager with a long question. */
+const LONG_QUESTION_VIEW = "/board-long-question";
+
 /** The address a view opens, where the view's name is not an address of the app. */
 const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
@@ -285,6 +301,8 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
+  [LONG_HOLD_VIEW]: "/board",
+  [LONG_QUESTION_VIEW]: "/board",
   "/environments-open": "/environments",
   "/environments-command-open": "/environments",
   "/studio-approve": `/studio?draft=${DRAFT_ID}&step=approve`,
@@ -314,6 +332,7 @@ const VIEW_READY: Readonly<Record<string, string>> = {
   "/authorize": ".authorize-buttons .k-button-primary:enabled",
   "/studio-approve": ".studio-actions .k-button-primary:enabled",
   "/runtime-sign-in": ".runtime-sign-in .k-button-primary:enabled",
+  "/code-host-sign-in": ".sign-in-page .k-button-primary:enabled",
 };
 
 /** The views with a bar that sticks at every width, not only on a phone. */
@@ -323,6 +342,8 @@ const STICKY_BAR_VIEWS: ReadonlySet<string> = new Set(["/studio-approve"]);
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "/inbox": INBOX_FIXTURES,
   "/board": BOARD_FIXTURES,
+  [LONG_HOLD_VIEW]: LONG_HOLD_FIXTURES,
+  [LONG_QUESTION_VIEW]: LONG_QUESTION_FIXTURES,
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
@@ -331,6 +352,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/environments-command-open": ENVIRONMENTS_COMMAND_FIXTURES,
   "/studio-approve": STUDIO_FIXTURES,
   "/runtime-sign-in": RUNTIME_SIGN_IN_FIXTURES,
+  "/code-host-sign-in": CODE_HOST_SIGN_IN_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
@@ -1035,35 +1057,78 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
   return heights.filter((h) => h < THUMB).map((h) => ({ selector, detail: `height: ${h}px high, under ${THUMB}px` }));
 }
 
+/** What fills the form that adds a runtime, by kind, each at its longest. */
+const RUNTIME_FORMS: Readonly<Record<string, (page: Page) => Promise<Problem[]>>> = {
+  "local-pi": async (page) => {
+    await page.getByLabel("New runtime id").fill("n".repeat(32));
+    await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
+    await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
+    await page.getByLabel("New runtime model").fill("m".repeat(160));
+    await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+    return [];
+  },
+  opencode: runtimeKeyProblems,
+};
+
+/** Fills the form for an `opencode` runtime with the keys alone: Tab goes from each field to the next one, and at the end to "Add runtime". */
+async function runtimeKeyProblems(page: Page): Promise<Problem[]> {
+  const found: Problem[] = [];
+  const at = async (label: string) => {
+    await settle(page);
+    const name = await page.evaluate(() => {
+      const element = document.activeElement;
+      return (element instanceof HTMLInputElement || element instanceof HTMLButtonElement ? element.labels?.[0]?.textContent : undefined) ?? element?.textContent ?? "";
+    });
+    if (name.trim() !== label) found.push({ selector: `form.setting-form "${label}"`, detail: `keys: the focus is on "${name.trim()}"` });
+  };
+  /** Types into a text field, or opens a dropdown on the option that starts so and takes it; then goes on. */
+  const enter = async (label: string, text: string, dropdown = false) => {
+    await at(label);
+    await page.keyboard.type(text);
+    if (dropdown) await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+  };
+  await page.getByLabel("New runtime id").focus();
+  await enter("New runtime id", "n".repeat(32));
+  await enter("New runtime kind", "opencode", true);
+  await enter("New runtime command", `/${"c".repeat(199)}`);
+  await enter("New runtime provider", "openai", true);
+  await enter("New runtime model", "m".repeat(160));
+  await enter("New runtime key", "openai", true);
+  await at("Read the names again");
+  await page.keyboard.press("Tab");
+  await at("Add runtime");
+  return found;
+}
+
 /**
- * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, must not
- * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, "Check
- * again", each Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, for a local
+ * server and for OpenCode, must not scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit
+ * each control of the form, "Check again", each Remove and each link to what names a runtime. The form for OpenCode is
+ * filled in with the keys alone. With `shoot` a picture of that form and of the card of such a runtime goes to OUT_DIR,
+ * with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
-async function runtimeFormProblems(browser: Browser): Promise<string[]> {
+async function runtimeFormProblems(browser: Browser, shoot: boolean): Promise<string[]> {
   const lines: string[] = [];
-  for (const theme of THEMES) {
+  for (const [kind, fill, theme] of Object.entries(RUNTIME_FORMS).flatMap(([kind, fill]) => THEMES.map((theme) => [kind, fill, theme] as const))) {
     const problems = await readPage(browser, "/settings/safety", theme, 360, async (page) => {
-      await page.getByLabel("New runtime id").fill("n".repeat(32));
-      await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
-      await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
-      await page.getByLabel("New runtime model").fill("m".repeat(160));
-      await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+      const found: Array<[string, Problem[]]> = [["fill", await fill(page)]];
       await settle(page);
       await toEnd(page, 360);
-      const found: Array<[string, Problem[]]> = [
-        ["page-scroll", await page.evaluate(pageScroll)],
-        ["escapes", await page.evaluate(escapes)],
-      ];
+      found.push(["page-scroll", await page.evaluate(pageScroll)], ["escapes", await page.evaluate(escapes)]);
       for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-runtimes-head button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
       await page.evaluate(axeCore.source);
       found.push(["axe", await page.evaluate(axeCheck)]);
       // A form the page does not take as filled in would hide its command, the longest text here.
       if (await page.getByRole("button", { name: "Add runtime" }).isDisabled()) found.push(["form", [{ selector: "form.setting-form", detail: "is not ready to send" }]]);
+      if (shoot && kind === "opencode") {
+        const parts = { form: page.locator("form.setting-form"), card: page.locator('.setting-runtime[aria-labelledby="runtime-oc"]') };
+        for (const [part, target] of Object.entries(parts)) await target.screenshot({ path: join(OUT_DIR, `runtime-${part}-${theme}-360.png`), animations: "disabled", caret: "hide", scale: "css" });
+      }
       return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
     });
-    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${p.selector} ${p.detail}`);
-    console.log(`runtime-form /settings/safety ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${kind} ${p.selector} ${p.detail}`);
+    console.log(`runtime-form /settings/safety ${kind} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -1171,6 +1236,86 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
       for (const p of problems) lines.push(`/board ${theme} ${width} board-open ${p.selector} ${p.detail}`);
       console.log(`board-open /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
     }
+  }
+  return lines;
+}
+
+/** `long-hold`: the Board with a hold's reason of 200 characters without a space must keep it inside its card, and inside the open ticket, at each width. */
+async function longHoldProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, LONG_HOLD_VIEW, theme, width, async (page) => {
+        const found = await layoutProblems(page, width);
+        const reason = "x".repeat(200);
+        try {
+          const card = page.locator(`.now-ticket[title="${LONG_HOLD_TICKET}"]`, { hasText: reason });
+          await card.first().click({ timeout: STEP_MS });
+          await page.locator(".now-standing", { hasText: reason }).waitFor({ timeout: STEP_MS });
+        } catch {
+          return [...found, { selector: ".now-standing", detail: `the reason of ${LONG_HOLD_TICKET} does not show on its card and in the open ticket` }];
+        }
+        await settle(page);
+        return [...found, ...(await layoutProblems(page, width))];
+      });
+      for (const p of problems) lines.push(`/board ${theme} ${width} long-hold ${p.selector} ${p.detail}`);
+      console.log(`long-hold /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/** `long-question`: the card of a worker that waits on its manager shows only the state and the time, on one line where it fits (`cardStateLines`), and the open ticket holds the whole question (`panelHolds`), at each width. */
+async function longQuestionProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, LONG_QUESTION_VIEW, theme, width, async (page) => {
+        const found = [...(await page.evaluate(cardStateLines, { ticket: LONG_QUESTION_TICKET, text: LONG_QUESTION_STATE, oneLine: width === 360 })), ...(await layoutProblems(page, width))];
+        try {
+          await page.locator(`.now-ticket[title="${LONG_QUESTION_TICKET}"]`).first().click({ timeout: STEP_MS });
+          await page.locator(".k-side-panel .now-standing").waitFor({ timeout: STEP_MS });
+        } catch {
+          return [...found, { selector: ".k-side-panel", detail: `${LONG_QUESTION_TICKET} does not open` }];
+        }
+        await settle(page);
+        return [...found, ...(await page.evaluate(panelHolds, LONG_QUESTION)), ...(await layoutProblems(page, width))];
+      });
+      for (const p of problems) lines.push(`/board ${theme} ${width} long-question ${p.selector} ${p.detail}`);
+      console.log(`long-question /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/**
+ * `release-open`: the Inbox at 360px with the item open that a release is due, with its 20 entries and the four
+ * blocks of commands, each with a Copy button THUMB high, must not scroll sideways, let nothing past its edge, and break no axe rule. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function releaseOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, PHONE_VIEW, theme, 360, async (page) => {
+      const found: Problem[] = [];
+      const entries = page.locator(".inbox-need .inbox-need-reason > li");
+      try {
+        await page.locator(RELEASE_ITEM.row).first().click({ timeout: STEP_MS });
+        await entries.first().waitFor({ timeout: STEP_MS });
+      } catch {
+        found.push({ selector: ".inbox-need", detail: "the entries do not show" });
+      }
+      await settle(page);
+      const count = await entries.count();
+      // With fewer, the checks below prove less.
+      if (count !== 20) found.push({ selector: ".inbox-need-reason", detail: `has ${count} entries, not 20` });
+      const blocks = page.locator(".inbox-need .inbox-command");
+      const [shown, withCopy] = [await blocks.locator("code:visible").count(), await blocks.filter({ has: page.getByRole("button", { name: /^Copy: / }) }).count()];
+      if (shown !== 4 || withCopy !== 4) found.push({ selector: ".inbox-need .inbox-command", detail: `${shown} commands, ${withCopy} with a Copy button, not 4 with 4` });
+      found.push(...(await lowControls(page, ".inbox-need .inbox-command button")));
+      return [...found, ...(await layoutProblems(page, 360))];
+    });
+    for (const p of problems) lines.push(`/inbox ${theme} 360 release-open ${p.selector} ${p.detail}`);
+    console.log(`release-open /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -1971,6 +2116,53 @@ async function sendDialogProblems(page: Page, width: number): Promise<Problem[]>
 }
 
 /**
+ * `section-edit`: the Inbox item about an edit of an approved section and the dialog of its "Settle", on a phone and at 1280px:
+ * the dialog stays inside the window, on a phone a thumb hits each control, and nothing is sent. With `shoot` a picture of
+ * each goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function sectionEditProblems(browser: Browser, shoot: boolean): Promise<string[]> {
+  const lines: string[] = [];
+  const view = `/inbox?id=${encodeURIComponent(SECTION_EDIT)}`;
+  for (const theme of THEMES) {
+    for (const width of [360, 1280]) {
+      const label = `${view} ${theme} ${width}`;
+      const { context, page, errors } = await open(browser, theme, width);
+      const picture = async (part: string) => {
+        if (shoot) await page.screenshot({ path: join(OUT_DIR, `section-edit-${part}-${theme}-${width}.png`), animations: "disabled", caret: "hide", scale: "css" });
+      };
+      try {
+        await context.route(`${ORIGIN}/**`, (route) => answer(route, "/inbox", label));
+        await page.goto(`${ORIGIN}${view}`, { waitUntil: "networkidle" });
+        const problems: Problem[] = [];
+        page.on("request", (request) => {
+          if (request.method() !== "GET") problems.push({ selector: "dialog", detail: `sent ${request.method()} ${new URL(request.url()).pathname}` });
+        });
+        const item = page.locator(".inbox-need");
+        try {
+          await item.waitFor({ timeout: STEP_MS });
+          await settle(page);
+          await picture("item");
+          await item.getByRole("button", { name: "Settle", exact: true }).click({ timeout: STEP_MS });
+          await page.locator("dialog[open]").waitFor({ timeout: STEP_MS });
+          await settle(page);
+          await picture("dialog");
+          problems.push(...(await page.evaluate(dialogProblems)));
+          if (width <= 720) problems.push(...(await lowControls(page, DIALOG_CONTROLS)));
+        } catch (error) {
+          problems.push({ selector: ".inbox-need", detail: `the item or its dialog did not open: ${(error as Error).message.split("\n")[0]}` });
+        }
+        problems.push(...errors.map((detail) => ({ selector: "page", detail })));
+        for (const p of problems) lines.push(`${label} section-edit ${p.selector} ${p.detail}`);
+        console.log(`section-edit ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  return lines;
+}
+
+/**
  * `action-dialog`: Send a message, opened from More of the open session, on a phone and at 1280px: the dialog stays inside the
  * window, does not scroll sideways, has its field focused, sends nothing, breaks no axe rule, and on a phone a thumb hits each
  * control. With `shoot` its picture goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
@@ -2271,6 +2463,33 @@ async function healthFixesProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `sbom-download`: a press on a download button of /system?tab=sboms saves the document under its name, with the
+ * page's own Content-Security-Policy. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function sbomDownloadProblems(browser: Browser): Promise<string[]> {
+  const view = "/system?tab=sboms";
+  const button = "CycloneDX of web/package-lock.json in klyro-sh/klyro";
+  const wanted = "klyro-sh-klyro-1a2b3c4-web-package-lock.json.cdx.json";
+  const { context, page, errors } = await open(browser, "light", 1280);
+  const problems: Problem[] = [];
+  try {
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, view, `${view} light 1280 (download)`));
+    await page.goto(`${ORIGIN}${view}`, { waitUntil: "networkidle" });
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: STEP_MS }), page.getByRole("button", { name: button, exact: true }).click({ timeout: STEP_MS })]);
+    if (download.suggestedFilename() !== wanted) problems.push({ selector: button, detail: `name: ${download.suggestedFilename()}, not ${wanted}` });
+    const text = await readFile(await download.path(), "utf8");
+    if (text !== `${JSON.stringify(SBOM_DOCUMENT, null, 2)}\n`) problems.push({ selector: button, detail: `content: ${text.slice(0, 80)}` });
+  } catch (error) {
+    problems.push({ selector: button, detail: `no file arrived: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}` });
+  } finally {
+    await context.close();
+  }
+  problems.push(...errors.map((detail) => ({ selector: button, detail })));
+  console.log(`sbom-download ${view} light 1280: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  return problems.map((p) => `${view} light 1280 sbom-download ${p.selector} ${p.detail}`);
+}
+
 /** What phone.ts needs of this file. */
 function phoneTools(browser: Browser): PhoneTools {
   return {
@@ -2492,8 +2711,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting, the approval of a draft and the sign-in to a runtime. `viewAddress` has the address the last six open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting, the approval of a draft and the sign-ins to a runtime and to GitHub. `viewAddress` has the address of each that does not open at its own name. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -2592,7 +2811,7 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
-    for (const l of await runtimeFormProblems(browser)) {
+    for (const l of await runtimeFormProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }
@@ -2602,7 +2821,22 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
+    for (const l of await longHoldProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await longQuestionProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
     for (const l of await shippedOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await releaseOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }
@@ -2660,6 +2894,10 @@ async function main(): Promise<number> {
       problems.push(l);
       console.error(l);
     }
+    for (const l of await sectionEditProblems(browser, compared)) {
+      problems.push(l);
+      console.error(l);
+    }
 
     for (const l of await selectOpenProblems(browser)) {
       problems.push(l);
@@ -2677,6 +2915,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await improveOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await sbomDownloadProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

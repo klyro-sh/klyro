@@ -20,6 +20,7 @@ import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
+import { keptOnHead } from "./kept-findings.js";
 import { type ClerkState, managerKey, type StallCause, type StallEntry, type StallFix } from "./state.js";
 
 /**
@@ -601,6 +602,8 @@ class Watchdog {
     if (!this.settings.autoFix) return false;
     // One message per head, whatever came of it.
     if (fixes.some((f) => f.action === "message" && f.head === pull.head)) return false;
+    // The manager settles a finding on this head, and the worker was told to leave it: this message would say to fix or contest it.
+    if (keptOnHead(this.state.sent, pull.pr, pull.head)) return false;
     const lastHour = fixes.filter((f) => f.action === "message" && f.at > this.now - 60 * 60_000);
     if (lastHour.length >= this.settings.capPerHour) return false;
     // Someone may have typed since the classification: the message would send their line with it.

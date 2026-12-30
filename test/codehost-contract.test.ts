@@ -163,6 +163,8 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
   /** What happens to the next request that writes. */
   let fault: { readonly refuse?: string } | undefined;
   const fetch: typeof gh.fetch = async (input, init) => {
+    // As a real fetch does.
+    init?.signal?.throwIfAborted();
     if (fault === undefined || !writes(input, init)) return gh.fetch(input, init);
     const { refuse } = fault;
     fault = undefined;
@@ -244,6 +246,7 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
         status: run.status,
         attempt: run.attempt,
         jobs: run.jobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion, runner_name: j.runnerName, steps: j.steps })),
+        ...(run.earlierJobs !== undefined ? { earlierJobs: run.earlierJobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion, runner_name: j.runnerName, steps: j.steps })) } : {}),
         ...(run.workflow !== undefined ? { workflow: run.workflow } : {}),
         ...(run.event !== undefined ? { event: run.event } : {}),
         ...(run.conclusion !== undefined ? { conclusion: run.conclusion } : {}),
@@ -685,6 +688,34 @@ function newestRun(counts: (run: { event: string; workflow_id: number }) => bool
   };
 }
 
+/** Lists the runs on a branch that `counts`, of any workflow and event. */
+function runsOf(counts: (run: { event: string; workflow_id: number; head_branch: string | null }) => boolean): MakeHost {
+  return (client, plain) => {
+    const host = githubHost(client, plain);
+    host.pushRuns = async (repo, _branch, signal) => {
+      const [owner = "", name = ""] = repo.split("/");
+      signal.throwIfAborted();
+      const { data } = await client.rest.actions.listWorkflowRunsForRepo({ owner, repo: name, per_page: 100 });
+      return data.workflow_runs
+        .filter(counts)
+        .sort((a, b) => b.run_number - a.run_number)
+        .map((r) => ({ id: r.id, headSha: r.head_sha, runNumber: r.run_number, status: r.status ?? "", conclusion: r.conclusion }));
+    };
+    return host;
+  };
+}
+
+/** Lists the jobs of every attempt of a run. */
+const EveryAttempt: MakeHost = (client, plain) => {
+  const host = githubHost(client, plain);
+  host.runJobs = async (_repo, runId, signal) => {
+    signal.throwIfAborted();
+    const { data } = await client.rest.actions.listJobsForWorkflowRun({ owner: "Zed", repo: "App", run_id: runId, filter: "all" });
+    return data.jobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion, runnerName: j.runner_name, steps: j.steps?.length ?? 0, url: j.html_url ?? "" }));
+  };
+  return host;
+};
+
 /** Reads a run's artifacts with other rules than the interface's. */
 function artifactsRead(per: { name?: string; pages: "all" | "first" }, keep: (name: string) => boolean): MakeHost {
   return (client, plain) => {
@@ -793,6 +824,10 @@ const DOWNLOAD_FAILURES: Record<DownloadFailure, string> = { refused: "refused",
 const CI_MUTATIONS: readonly Mutation[] = [
   { broken: "defaultBranchCi gives a pull request's run", make: newestRun((r) => r.workflow_id === 1), fails: "defaultBranchCi" },
   { broken: "defaultBranchCi gives another workflow's run", make: newestRun((r) => r.event === "push"), fails: "defaultBranchCi" },
+  { broken: "pushRuns gives a run that no push started", make: runsOf((r) => r.workflow_id === 1 && r.head_branch === "trunk"), fails: "pushRuns" },
+  { broken: "pushRuns gives another workflow's run", make: runsOf((r) => r.event === "push" && r.head_branch === "trunk"), fails: "pushRuns" },
+  { broken: "pushRuns gives another branch's run", make: runsOf((r) => r.event === "push" && r.workflow_id === 1), fails: "pushRuns" },
+  { broken: "runJobs gives the jobs of every attempt", make: EveryAttempt, fails: "runJobs" },
   {
     broken: "ciRunSource calls a fork's run the repo's own",
     make: wrapping("ciRunSource", async (call) => {
@@ -905,7 +940,7 @@ const COMMENT_MUTATIONS: readonly Mutation[] = [
 ];
 
 /** The optional methods of `CodeHost`, and the hooks of a world that belong to them. */
-const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact", "ciJob", "ciJobLog"] as const;
+const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact", "ciJob", "ciJobLog", "pushRuns", "runJobs"] as const;
 const OPTIONAL_HOOKS = ["seedCiRun", "seedArtifact", "seedJob", "reruns"] as const;
 
 /** One broken host, and the case it fails. */

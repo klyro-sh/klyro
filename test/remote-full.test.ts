@@ -21,6 +21,7 @@ import { MemoryStore, memoryFile } from "../src/memory.js";
 import { remoteOwnerKeysFile } from "../src/paths.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { dueRelease, releaseReminderFile } from "../src/release-reminder.js";
 import { removeKey } from "../src/remote/keys.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import type { Peer } from "../src/remote/tailscale.js";
@@ -35,6 +36,12 @@ import { LiveFeed } from "../src/web/feed.js";
 import { checkAccessToken } from "../src/web/oauth.js";
 import { ActivityLog } from "../src/activity-log.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
+import { buildProgram } from "../src/cli.js";
+import { decisionStore } from "../src/context.js";
+import { appleValue, type AppleCredential, PUSH_SECRETS } from "../src/push/credentials.js";
+import { type PushQueue, PushQueueStore, queueText } from "../src/push/queue.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
+import { APPLE_HOST, appleKey, IOS, pushWorld } from "./push-world.js";
 import { type RunningInboxServer, SECURITY_HEADERS, type SignInConfig, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
 import { configCommand, REMOTE_SIGN_IN_RECOVERY, type RemoteKeyRow } from "../src/web/shared-admin.js";
@@ -47,7 +54,8 @@ import { mcpOver, watched } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionTerminals } from "../src/web/terminal.js";
-import { settingsHistorySchema } from "../src/web/schemas-admin.js";
+import { sbomsViewSchema, settingsHistorySchema } from "../src/web/schemas-admin.js";
+import { SbomPages } from "../src/web/sboms-view.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 /** While `full`, the write of the phones' file fails. */
@@ -81,6 +89,33 @@ afterEach(async () => {
  * serve` runs them; with `full`, the listener gets the localhost server's
  * handlers of the local-only routes, as with `remote.full` on.
  */
+/** The id of the push `pushQueue` holds. */
+const PUSH_ID = "-Fake_Push-Id_00000001";
+const OLD_PUSH_ID = "fake-push-id-000000002";
+
+/** A queue with a push of a minute ago, and one of more than 7 days ago. */
+function pushQueue(now: number): PushQueue {
+  const at = new Date(now - 60_000).toISOString();
+  const event = { at, seen: now, track: "o/r#1", ticket: "o/r#2" };
+  return {
+    version: 1,
+    lookedAt: now,
+    decisions: [],
+    logs: [],
+    waiting: { items: [] },
+    pushes: [
+      { id: OLD_PUSH_ID, at: now - 7 * 24 * 60 * 60_000 - 1, items: [{ kind: "decision", at, seen: now, decision: "d-0" }], more: {}, clients: [] },
+      {
+        id: PUSH_ID,
+        at: now - 60_000,
+        items: [{ kind: "decision", at, seen: now, decision: "d-1" }, { kind: "question", ...event, event: 3, session: "klyro-worker-x" }, { kind: "failed-checks", ...event, event: 4, pr: "o/r#9" }],
+        more: { question: 2, decision: 1 },
+        clients: [],
+      },
+    ],
+  };
+}
+
 async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number; terminal?: boolean; activity?: false } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
@@ -122,6 +157,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     config: async () => (await loadConfig(configFile)).config,
     settings,
     clock,
+    dueRelease: () => dueRelease({ stateDir: dir, clock, settings: { repo: "o/r", afterDays: 14 } }),
   });
   const seen: unknown[][] = [];
   const answer = (name: string, args: unknown[], command: string) => {
@@ -238,7 +274,9 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     putOff.push(commit);
     return { until: "2026-12-17T12:00:00.000Z" };
   };
-  const startLocal = () => startInboxServer({ ...recording, releaseNotNow, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
+  const startLocal = () => startInboxServer({ ...recording, sboms: new SbomPages({ stateDir: dir, report: (line) => void localLog.push(line) }), pushes, releaseNotNow, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
+  const pushes = new PushQueueStore(join(dir, "identity", "push-queue.json"));
+  if (options.terminal === true) await pushes.write(queueText(pushQueue(clock.now())));
   const local = await startLocal();
   servers.push(local);
   const updatesView = { channel: "branch" as const, behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
@@ -251,6 +289,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const terminal = new SessionTerminals({ registry: sessions, run: async () => ({ code: 0, stdout: "$\n", stderr: "" }), env: {}, clock, signInOn: async () => true, authorize: async () => false, openSessions });
   const listenRemote = () => startRemoteServer({
     ...recording,
+    pushes,
     ...(options.terminal === true ? { terminal } : {}),
     mcp,
     inbox,
@@ -570,10 +609,31 @@ describe("old addresses over Tailscale", () => {
   });
 });
 
-describe("the sign-in to a runtime", () => {
-  it.each([false, true])("is not served over Tailscale (remote.full %s)", async (full) => {
+describe("the item that a release is due", () => {
+  it.each([false, true])("has its details over Tailscale (remote.full %s)", async (full) => {
     const r = await serve({ full });
-    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=codex&sessions=1"]) expect((await r.call(path)).status, path).toBe(404);
+    const at = "2026-12-01T00:00:00.000Z";
+    const entries = [{ type: "fix", security: true, by: "#7", text: "A fix." }];
+    const details = { version: "1.2.4", onMain: true, entries, more: 2 };
+    const record = { version: 1, repo: "o/r", commit: "a".repeat(40), release: { tag: "v1.2.3", at }, due: { since: at, why: "security", changes: 3, fixes: ["#7"], details } };
+    const release = async (stored: unknown) => {
+      await writeFile(releaseReminderFile(r.dir), JSON.stringify(stored));
+      const { needsYou } = (await r.call("/api/v1/now")).json();
+      return needsYou.find((n: { kind: string }) => n.kind === "release")?.release;
+    };
+    expect(await release(record)).toEqual({ version: "1.2.4", sentences: ["package.json on main has version 1.2.4 already.", "The commit to tag is not known yet."], sinceRelease: true, entries, more: 2 });
+    const toTag = { found: "commit", commit: "b".repeat(40), later: 0, laterSecurity: false, newerTag: false };
+    const named = await release({ ...record, due: { ...record.due, details: { ...details, toTag } } });
+    expect(named).toMatchObject({ version: "1.2.4", entries, more: 2 });
+    expect(named.sentences[1]).toBe("The commit to tag is bbbbbbb.");
+    expect(named.commands.map(({ title }: { title: string }) => title)).toEqual(["Get main", "Sign the tag", "Check the tag", "Push that one tag"]);
+  });
+});
+
+describe("the pages that sign in to a runtime and to GitHub", () => {
+  it.each([false, true])("are not served over Tailscale (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    for (const path of ["/runtime-sign-in", "/runtime-sign-in?runtime=codex&sessions=1", "/code-host-sign-in"]) expect((await r.call(path)).status, path).toBe(404);
   });
 });
 
@@ -600,12 +660,12 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 47 local-only routes' handlers", async () => {
+  it("hands over exactly the 50 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(47);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
+    expect(Object.keys(handlers)).toHaveLength(50);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postCodeHostSignIn", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -673,6 +733,14 @@ describe("remote.full on", () => {
     await r.registerLocal();
     expect((await change()).status).toBe(403);
     expect(await r.config()).toEqual(before);
+  });
+
+  it("refuses GitHub's sign-in to a signed-in device", async () => {
+    const r = await signInRig({ full: true });
+    const headers = r.bearer(await r.tokenOf(await r.registerPhone()));
+    expect((await r.call("/api/v1/admin/code-host", { headers })).status).toBe(200);
+    const far = await r.call("/api/v1/admin/code-host-sign-in", { headers, body: { provider: "github" } });
+    expect([far.status, far.json().error]).toEqual([403, NOT_SERVED]);
   });
 
   it("keeps the local-always routes off the listener, and the localhost page still serves them", async () => {
@@ -2109,6 +2177,7 @@ const API = `${ORIGIN}/api/v1`;
 const APP_READS: Readonly<Record<string, string>> = {
   getNow: "/now", getWaiting: "/now/waiting", getShipped: "/shipped", getShippedDetails: "/shipped/details?pr=o/r%239", getTrackNames: "/tracks/names", getSettings: "/settings", getSettingsHelp: "/settings/help",
   getUpdates: "/updates", getDecisions: "/decisions", getSessions: "/sessions", getSessionScreen: "/sessions/klyro-worker-x/screen", getAway: "/away", getOpenApi: "/openapi.json", getMeta: "/meta",
+  getPushItems: `/push/items/${PUSH_ID}`,
 };
 /** The routes it opens with the scope `answer` and the client's signing key. */
 const APP_ANSWERS = ["postDecisionChallenge", "postDecisionAnswer", "postDecisionBatchChallenge", "postDecisionBatchAnswer", "postDecisionWithdraw"];
@@ -2119,9 +2188,9 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postReleaseNotNow", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss", "postMisuseSettle",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSboms", "getSbomDocument", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "postDraftChangeSettle", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
-  "postRuntimeSignIn", "getRuntimeSignInTerminal",
+  "postRuntimeSignIn", "postCodeHostSignIn", "getRuntimeSignInTerminal",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };
@@ -3242,6 +3311,42 @@ describe("the activity log", () => {
     expect(await readFile(r.activity.file, "utf8")).toBe(before);
   });
 
+  it("answers the SBOMs tab on both pages, to a session only, and to no phone without remote.full", async () => {
+    const r = await activityRig({ macPasskey: false });
+    const commit = "a".repeat(40);
+    const folder = join(r.dir, "sboms", "o__r");
+    const document = { bomFormat: "CycloneDX", components: [{ name: "private-thing" }] };
+    await mkdir(folder, { recursive: true });
+    const at = "2026-12-10T12:00:00.000Z";
+    await writeFile(join(folder, "default.json"), JSON.stringify({ version: 1, repo: "o/r", at, branch: "main", seen: commit, commit }));
+    const lockfiles = [{ file: "package-lock.json", packages: [{ name: "private-thing", version: "1.0.0", purl: "pkg:npm/private-thing@1.0.0" }], cyclonedx: document, spdx: {} }];
+    await writeFile(join(folder, `${commit}.json`), JSON.stringify({ version: 1, repo: "o/r", commit, at, tool: "1.51.0", lockfiles, leftOut: [] }));
+    const list = "/api/v1/admin/sboms";
+    const one = `${list}/document?repo=o%2Fr&commit=${commit}&lockfile=0&format=cyclonedx`;
+    const pages = [{ port: r.local.port, headers: r.macAuth }, { headers: r.phoneAuth }];
+    for (const init of pages) {
+      const listed = await r.call(list, init);
+      expect([listed.status, sbomsViewSchema.parse(listed.json())]).toEqual([200, { repos: [{ repo: "o/r", state: "made", branch: "main", commit, at, lockfiles: [{ file: "package-lock.json", packages: 1 }], leftOut: [] }] }]);
+      expect(listed.body).not.toContain("private-thing");
+      const given = await r.call(one, init);
+      expect([given.status, given.json()]).toEqual([200, document]);
+    }
+    const phone = await serve();
+    for (const path of [list, one]) {
+      for (const init of [{}, { port: r.local.port }]) expect((await r.call(path, init)).status, path).toBe(401);
+      const refused = await phone.call(path);
+      expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
+    }
+    for (const name of [`${commit}.json`, "default.json"]) {
+      await writeFile(join(folder, name), "{");
+      for (const init of pages) {
+        const broken = await r.call(one, init);
+        expect([broken.status, broken.json()], name).toEqual([500, { error: "The SBOM could not be read; Klyro's log has the reason" }]);
+      }
+      expect(r.localLog.filter((l) => l.includes(join(folder, name))), name).toHaveLength(2);
+    }
+  });
+
   it("answers Settings > History on both pages, to a session only, and to no phone without remote.full", async () => {
     const path = "/api/v1/admin/settings-history";
     const r = await activityRig({ macPasskey: false });
@@ -3656,5 +3761,125 @@ describe("the activity log", () => {
     expect([settings, decision]).toEqual(await run({ activity: false }));
     expect(settings).toEqual({ at: expect.any(String), by: "page", command: "klyro config set inbox.blindPickModel opus", change: { setting: "inbox.blindPickModel", before: null, after: "opus" } });
     expect(decision.answer).toEqual({ at: expect.any(String), by: "page", chosen: "disk", note: "yes" });
+  });
+});
+
+describe("what a push notification's id stands for", () => {
+  const PATH = "/api/v1/push/items";
+
+  it.each([false, true])("is answered on both pages: refs and times, and how many more were only counted (remote.full %s)", async (full) => {
+    const r = await serve({ full, terminal: true });
+    const at = new Date(r.clock.now() - 60_000).toISOString();
+    for (const port of [undefined, r.local.port]) {
+      const answer = await r.call(`${PATH}/${PUSH_ID}`, port === undefined ? {} : { port });
+      expect(answer.status, answer.body).toBe(200);
+      expect(answer.json()).toEqual({
+        items: [
+          { kind: "decision", at, decision: "d-1" },
+          { kind: "question", at, track: "o/r#1", ticket: "o/r#2", session: "klyro-worker-x" },
+          { kind: "failed-checks", at, track: "o/r#1", ticket: "o/r#2", pr: "o/r#9" },
+        ],
+        more: 3,
+      });
+    }
+  });
+
+  it("is not found for an unknown id, the test push's and one of more than 7 days ago, nor without a file", async () => {
+    const r = await serve({ terminal: true });
+    const statuses = async () => {
+      const all = [];
+      for (const id of ["fake-unknown-id", "test", OLD_PUSH_ID]) for (const port of [undefined, r.local.port]) all.push((await r.call(`${PATH}/${id}`, port === undefined ? {} : { port })).status);
+      return all;
+    };
+    expect(await statuses()).toEqual(Array(6).fill(404));
+    await rm(join(r.dir, "identity", "push-queue.json"));
+    expect(await statuses()).toEqual(Array(6).fill(404));
+  });
+
+  it("answers a damaged file with 500 and a fixed text without a path", async () => {
+    const r = await serve({ terminal: true });
+    await writeFile(join(r.dir, "identity", "push-queue.json"), '{"version":1,"marker":"text"}');
+    for (const port of [undefined, r.local.port]) {
+      const answer = await r.call(`${PATH}/${PUSH_ID}`, port === undefined ? {} : { port });
+      expect([answer.status, answer.json()]).toEqual([500, { error: "what this push notification stands for could not be read; the Inbox shows what waits for you" }]);
+    }
+  });
+
+  it("is refused without a sign-in as the list of decisions is", async () => {
+    const r = await serve({ terminal: true, signIn: true });
+    for (const port of [undefined, r.local.port]) {
+      const [items, decisions] = [await r.call(`${PATH}/${PUSH_ID}`, port === undefined ? {} : { port }), await r.call("/api/v1/decisions", port === undefined ? {} : { port })];
+      expect([items.status, items.body]).toEqual([decisions.status, decisions.body]);
+      expect(items.status).toBe(401);
+    }
+  });
+});
+
+describe("klyro inbox serve and push notifications", () => {
+  const get = (port: number, path: string, token: string) =>
+    new Promise<number>((resolve, reject) => {
+      request({ host: "127.0.0.1", port, path, headers: { Host: `localhost:${port}`, "X-Klyro": "1", Authorization: `Bearer ${token}` } }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode ?? 0));
+      })
+        .on("error", reject)
+        .end();
+    });
+
+  it("sends a push for a decision that another process posted, answers while the send hangs, and leaves no connection when it stops", async () => {
+    const w = await pushWorld();
+    await mkdir(w.paths.configDir, { recursive: true });
+    const secretStore = new FakeSecretStore();
+    await secretStore.write(PUSH_SECRETS.production, appleValue(appleKey() as AppleCredential));
+    await w.phone(IOS());
+    await w.signIn(true);
+    let out = "";
+    let ran = false;
+    /** Lets the timer go off that is due after `ms`. */
+    const fire = async (ms: number) => {
+      const [key, { fn }] = await vi.waitFor(() => [...w.services.timers].find(([, t]) => t.ms === ms) ?? expect.fail(`no timer of ${ms} ms`));
+      w.services.timers.delete(key);
+      fn();
+    };
+    const program = buildProgram({
+      env: {},
+      paths: w.paths,
+      clock: w.clock,
+      pushNetwork: w.services.network,
+      secretStore,
+      run: async () => ({ code: 1, stdout: "", stderr: "" }),
+      out: (text) => void (out += text),
+      fail: () => {},
+      interactive: async () => 0,
+      stdin: async () => "",
+      untilStopped: async () => {
+        const port = Number(/http:\/\/localhost:(\d+)/.exec(out)?.[1]);
+        w.services.answer(APPLE_HOST, "hang");
+        // The first pass notes what is there; the next ones see the decision and send it.
+        await vi.waitFor(() => expect([...w.services.timers.values()].map((t) => t.ms)).toContain(5_000));
+        const option = { label: "A", effect: "e", example: "x" };
+        await decisionStore({ paths: w.paths, clock: w.clock }).post({
+          id: "d-1", track: "o/r#1", session: "klyro-manager-o-r-1", question: "Which port?", why: "w", evidence: [{ fact: "f", source: "s" }],
+          options: [{ id: "a", ...option }, { id: "b", ...option }], recommended: "a", recommendedBecause: "b", meanwhile: "m",
+        });
+        await fire(5_000);
+        await vi.waitFor(() => expect([...w.services.timers.values()].map((t) => t.ms)).toContain(5_000));
+        w.clock.advance(60_000);
+        await fire(5_000);
+        await vi.waitFor(() => expect(w.services.to(APPLE_HOST)).toHaveLength(1));
+        expect(JSON.parse(w.services.to(APPLE_HOST)[0]?.body ?? "")).toMatchObject({ aps: { alert: { title: "Which port?" } } });
+        const origin = `http://localhost:${port}`;
+        const passkey = new SoftAuthenticator(origin, "localhost");
+        const browser = await w.identity.addDevice({ kind: "local-browser", label: "Test browser", credentialId: passkey.id, publicKey: passkey.publicKey });
+        const { token } = await w.identity.startSession(browser.id, origin);
+        expect(await get(port, "/api/v1/meta", token)).toBe(200);
+        expect(await get(port, "/api/v1/decisions", token)).toBe(200);
+        void fire(3_000);
+        ran = true;
+      },
+    });
+    await program.parseAsync(["node", "klyro", "inbox", "serve", "--port", "0"]);
+    expect(ran).toBe(true);
+    await vi.waitFor(() => expect(w.services.open).toBe(0));
   });
 });

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeedItem, NowView, RelatedLink, SessionRow, TicketCard, TicketStatusName, TrackBoard } from "../../src/web/shared";
 import { ActionHost } from "./action-dialog";
 import { App } from "./App";
+import { timeOf } from "./by-day";
+import { dayOf } from "./day";
 import { changed } from "./live";
 import { at, type Call, stubFetch } from "./test-fetch";
 import { stubWidth } from "./test-media";
@@ -168,6 +170,39 @@ describe("a card's state", () => {
     }
   });
 
+  it("shows a hold's reason and time on the card, on a phone too", async () => {
+    const until = "2026-12-20T19:14:00Z";
+    for (const phone of [false, true]) {
+      stubWidth(phone);
+      await show(view([track(1, { held: [card(3, { readyPull: true, hold: { reason: "waits for o/r#978", until } })] })]));
+      expect(state(3)).toBe(`On hold: waits for o/r#978, until ${dayOf(until, new Date(AT))}, ${timeOf(until)}`);
+      cleanup();
+    }
+  });
+
+  describe("a worker's own text", () => {
+    const question = `Which cache? ${"The brief names two and the code has a third. ".repeat(8)}I recommend disk <img src=x onerror=1>`;
+    const cases: ReadonlyArray<readonly [string, number | undefined, string]> = [
+      ["waiting-manager", 5, "Waiting on manager 5 min"],
+      ["waiting-permission", 5, "Waiting for permission 5 min"],
+      ["waiting-input", 5, "Waiting for an answer 5 min"],
+      ["stalled", 12, "Stalled 12 min"],
+      ["retrying", 1, "Retrying after an API error"],
+    ];
+    const both = cases.flatMap(([name, minutes, text]) => [false, true].map((phone) => [name, phone, minutes, text] as const));
+
+    it.each(both)("of one that is %s is in the open ticket and not on the card (phone: %s)", async (name, phone, minutes, text) => {
+      expect(question.length).toBeGreaterThanOrEqual(300);
+      stubWidth(phone);
+      await show(view([track(1, { working: [card(2, { activity: { state: name, since: since(minutes ?? 0), detail: question } })] })]));
+      expect(state(2)).toBe(text);
+      await press(cardOf(2));
+      expect(standing()).toBe(`${text}: ${question}.`);
+      expect(document.querySelector(".now-standing")?.children).toHaveLength(0);
+      expect(document.querySelector("img[onerror]")).toBeNull();
+    });
+  });
+
   it("marks only a card that an entry names, in any case of its ref", async () => {
     await show(view([track(1, { held: [card(2, { urgent: true }), card(3), card(4)] })], [need({ ticket: "O/R#2" }), need({ id: "x", ticket: "o/r#3" }), need({ id: "y", ticket: undefined as never })]));
     fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
@@ -178,11 +213,17 @@ describe("a card's state", () => {
   });
 
   it("shows markup in every text of a ticket as text", async () => {
-    const names = [card(2, { title: XSS, problem: XSS, related: [session({ label: XSS })] }), card(3, { heldReason: XSS })];
+    const reason = `<img src=x onerror=alert(1)> [a](https://x.test) **b** https://x.test`;
+    const names = [card(2, { title: XSS, problem: XSS, related: [session({ label: XSS })] }), card(3, { heldReason: XSS }), card(4, { hold: { reason } })];
     await show(view([track(1, { held: names })], [need({ title: XSS })]));
-    fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 on hold" }));
     expect(cardOf(2).textContent).toBe(`${XSS} Needs you: ${XSS} Issue #2`);
     expect(state(3)).toBe(XSS);
+    expect(state(4)).toBe(`On hold: ${reason}`);
+    await press(cardOf(4));
+    expect(standing()).toBe(`On hold: ${reason}.`);
+    expect(document.querySelector(".now-standing")?.children).toHaveLength(0);
+    expect(cardOf(4).querySelector("img, a, strong")).toBeNull();
     await press(cardOf(2));
     expect(inPanel().getByRole("heading", { name: XSS })).toBeTruthy();
     expect(standing()).toBe(`${XSS}. ${XSS}`);
@@ -439,6 +480,8 @@ describe("where the open ticket stands", () => {
     ["held, two blockers", "held", { blockers: { open: ["o/r#978", "o/r#979"], unread: 0 } }, "On hold, waits for other tickets. It waits for o/r#978 and o/r#979 to close."],
     ["held, an unread blocker", "held", { blockers: { open: [], unread: 1 } }, "On hold, waits for other tickets. It has 1 blocker Klyro cannot read."],
     ["held, both kinds", "held", { blockers: { open: ["o/r#7", "o/r#8", "o/r#9"], unread: 2 } }, "On hold, waits for other tickets. It waits for o/r#7, o/r#8 and o/r#9 to close. It also has 2 blockers Klyro cannot read."],
+    ["held, a manager's reason", "held", { hold: { reason: "waits for o/r#978" } }, "On hold: waits for o/r#978."],
+    ["held, a manager's reason and blockers", "held", { hold: { reason: "waits for a file" }, blockers: { open: ["o/r#978"], unread: 0 } }, "On hold: waits for a file. It waits for o/r#978 to close."],
     ["done, asks", "done", { askBeforeMerge: true }, "Done."],
     ["problem", "ready", { problem: "two status labels" }, "Two status labels."],
     ["entry", "held", { askBeforeMerge: true, problem: "p" }, "P. Merge T2?", {}, need()],
@@ -835,6 +878,16 @@ describe("a track's options", () => {
   const manager = { name: "m-1", role: "manager", ref: "O/R#1", state: "running", startedAt: AT, attach: "a" };
   const items = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent);
   const lane = () => screen.getByRole("article", { name: "Portal" });
+
+  it.each([
+    ["stalled", "manager stalled 41 min"],
+    ["waiting-input", "manager waiting for an answer 41 min"],
+  ])("stand beside what a manager that is %s does, without its text", async (name, text) => {
+    await show({ ...view([track(1, {})]), sessions: [{ ...manager, activity: { state: name, since: since(41), detail: "Which cache?" } }] });
+    await named();
+    expect(lane().querySelector(".now-manager")?.textContent).toBe(text);
+    expect(document.body.textContent).not.toContain("Which cache?");
+  });
 
   it.each([
     ["Start manager", false, {}, "Start manager", "klyro session start manager o/r#1", "/api/sessions/start", { role: "manager", issue: "o/r#1" }],
@@ -1255,6 +1308,14 @@ describe("on a phone", () => {
       expect(screen.getByText(/tmux broke/)).toBeTruthy();
       expect(lines()).toEqual(["Klyro cannot tell whether its manager runs"]);
       expect(present(["Start manager", "Stop manager"])).toEqual([]);
+    });
+
+    it("say what a manager does without its text, with all tracks and with one picked", async () => {
+      const sessions = [manager(1, { activity: { state: "stalled", since: since(41), detail: "Which cache?" } }), manager(5, { activity: { state: "waiting-input", since: since(5), detail: "Which cache?" } })];
+      await open({ ...view([track(1, {}), track(5, {})]), sessions });
+      expect(lines()).toEqual(["Portal: manager stalled 41 min", "Calm: manager waiting for an answer 5 min"]);
+      await pick("o/r#5");
+      expect(lines()).toEqual(["manager waiting for an answer 5 min"]);
     });
 
     it("say what could not be read, before the stages, and never No tickets of a track nothing is known of", async () => {

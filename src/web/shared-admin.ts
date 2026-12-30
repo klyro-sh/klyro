@@ -1,5 +1,5 @@
 /**
- * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
+ * Types shared by the server and the web app's admin pages: Health, Improve, Activity, SBOMs,
  * and the Settings page's config rows, the config file, Passkey and Remote access.
  * Like shared.ts, this file imports only types, from files that take nothing of Node's,
  * so the browser bundle can use it.
@@ -7,6 +7,8 @@
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
+import type { SignalKind } from "../pipeline/signal-kinds.js";
+import type { SbomLockfileRow, SbomRepoRow } from "../quality/sbom-rows.js";
 import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
 import type { TeamMapping } from "./shared-linear-connect.js";
@@ -123,6 +125,26 @@ export interface StallFixRow {
   readonly count?: number;
 }
 
+/** The signals the Health page gets, at most. */
+export const SIGNAL_ROWS = 100;
+
+/** Something that slows work down, as the clerk's last run saw it. */
+export interface SignalRow {
+  readonly kind: SignalKind;
+  readonly ticket: string;
+  /** The ticket's title, where a kept read of its track has one. */
+  readonly title?: string;
+  /** The registered track the ticket is on, when it is on one. */
+  readonly track?: string;
+  readonly pr?: string;
+  readonly count: number;
+  readonly since: string;
+  /** When it last got worse, if it did. */
+  readonly worseAt?: string;
+  /** What is slow, in one sentence. */
+  readonly text: string;
+}
+
 export interface HealthView {
   readonly at: string;
   readonly checks: readonly HealthCheck[];
@@ -132,6 +154,10 @@ export interface HealthView {
   readonly fixes: readonly StallFixRow[];
   /** Set when the clerk's state is there and cannot be opened: `fixes` is then empty. */
   readonly fixesUnread?: true;
+  /** What slows work down, at most SIGNAL_ROWS, the one that was raised or got worse last first. */
+  readonly signals: readonly SignalRow[];
+  /** Set when the clerk's record of signals is there and cannot be used: `signals` is then empty. */
+  readonly signalsUnread?: true;
 }
 
 /** What a Health action did: the command it ran and its output, line by line. */
@@ -337,6 +363,19 @@ export interface ActivityView {
   readonly devices: readonly ActivityDevice[];
   /** The sign-in store could not be read, so no device has a label. */
   readonly devicesUnread?: true;
+}
+
+// ---- SBOMs ----
+
+/** The formats an SBOM is stored in, in the order the page offers them. */
+export const SBOM_FORMATS = ["cyclonedx", "spdx"] as const;
+export type SbomFormat = (typeof SBOM_FORMATS)[number];
+
+export type { SbomLockfileRow, SbomRepoRow };
+
+/** The SBOMs tab: every repo Klyro has an SBOM of, by name. */
+export interface SbomsView {
+  readonly repos: readonly SbomRepoRow[];
 }
 
 // ---- The history of settings ----
@@ -696,6 +735,8 @@ export type AdminAction =
   | LinearConnectionAction
   /** Starts the runtime's own sign-in, or with `sessions` that of Klyro's own sessions on it. On the localhost page only. */
   | { readonly id: "runtime-sign-in"; readonly runtime: string; readonly sessions: boolean }
+  /** Starts the code host's own sign-in. On the localhost page only. */
+  | { readonly id: "code-host-sign-in"; readonly provider: "github" }
   | DeviceAction
   | { readonly id: "uninstall" };
 
@@ -724,9 +765,10 @@ export function deviceActionText(action: DeviceAction): string {
  * None confirms a new device or client: the Inbox is where the owner sees it.
  * None registers a signing key: the passkey that signs it is in the browser.
  * A client's revoke has one, `klyro identity clients revoke`, which its line in
- * settings.log names.
+ * settings.log names. The code host's sign-in is a command of its own CLI, and
+ * which one depends on the state: `GET /admin/code-host` names it.
  */
-export function adminCommand(action: Exclude<AdminAction, { readonly id: "passkey-replace" } | DeviceAction>): string {
+export function adminCommand(action: Exclude<AdminAction, { readonly id: "passkey-replace" | "code-host-sign-in" } | DeviceAction>): string {
   switch (action.id) {
     case "remote-setup":
       return action.httpsPort !== undefined ? `klyro remote setup --https-port ${action.httpsPort}` : "klyro remote setup";

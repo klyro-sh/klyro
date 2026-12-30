@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { readByProvider } from "../batch.js";
 import type { Clock } from "../clock.js";
+import { approvedSection, sameSection } from "../drafts/issue-text.js";
 import { type Brief, BriefMarkerError, briefHash, extractBrief, parseBrief, RESULT_MARKER, renderBrief, withBrief } from "../tickets/brief.js";
+import { type BriefSecretsCheck, NO_CHECK_PROBLEM, NO_TRACK_PROBLEM, secretsRefusal, TRACK_UNREAD_PROBLEM } from "../tickets/brief-secrets.js";
 import type { ReviewRecord } from "../tickets/review.js";
 import { isTicketStatus, STATUSES } from "../tickets/status.js";
 import type { ReadCache, ReadResult } from "../tracker/tracker.js";
@@ -28,6 +30,8 @@ export interface TrackServiceDeps {
    */
   readonly cache: ReadCache;
   readonly clock: Clock;
+  /** Whether a worker would get the secrets a brief names; asked only for a brief that names some, whose ticket cannot be ready without it. */
+  readonly briefSecrets?: BriefSecretsCheck;
 }
 
 export interface TrackView {
@@ -232,7 +236,8 @@ export class TrackService {
    * web page), with the checks readying needs: a worker can only deliver a
    * ticket whose brief says what to do, and a new ticket needs what
    * `klyro brief write --ready` needs. A ticket sent back to ready from later
-   * on keeps the brief it was worked on.
+   * on keeps the brief it was worked on. From every status, its worker must
+   * get the secrets the brief names.
    */
   async setStatusChecked(ref: TicketRef, status: string): Promise<TicketStatus> {
     if (!isTicketStatus(status)) throw new InvalidRequest(`"${status}" is not a status; use one of ${STATUSES.join(", ")}`);
@@ -254,9 +259,32 @@ export class TrackService {
           );
         }
       }
+      const missing = await this.secretProblems(ref, brief.brief);
+      if (missing.length > 0) throw new Refusal(secretsRefusal(name, missing));
     }
     await this.setStatus(ref, status);
     return status;
+  }
+
+  /**
+   * Why the ticket's worker would not get the secrets `brief` names; empty
+   * when it would. The runner starts a worker on the ticket's parent, so that
+   * is the track asked about. Never rejects, and reads nothing for a brief
+   * that names none.
+   */
+  async secretProblems(ref: TicketRef, brief: Brief): Promise<readonly string[]> {
+    if (brief.secrets === undefined) return [];
+    const check = this.deps.briefSecrets;
+    if (check === undefined) return [NO_CHECK_PROBLEM];
+    let track: TicketRef | undefined;
+    try {
+      const { parent } = await this.readTicket(ref);
+      if (parent !== undefined && (await this.deps.registry.get(parent)) !== undefined) track = parent;
+    } catch {
+      // Without the error, whose text could hold anything.
+      return [TRACK_UNREAD_PROBLEM];
+    }
+    return track === undefined ? [NO_TRACK_PROBLEM] : check(track, ticketRepo(ref), brief.secrets);
   }
 
   /**
@@ -315,6 +343,13 @@ export class TrackService {
    * still changes, so the owner becomes its last editor again after someone
    * else edited the issue.
    *
+   * A write that would change the approved section of a published draft's
+   * ticket is refused: it would carry the owner's login.
+   *
+   * A brief whose worker would not get a secret it names is refused when the
+   * ticket is or becomes ready; any other write goes through and gives the
+   * problems back as `secretProblems`.
+   *
    * Every check runs before anything is written. GitHub has no conditional
    * update for issue bodies, so the body is read again just before the write
    * and the write is refused if it changed meanwhile; that narrows the window
@@ -324,7 +359,7 @@ export class TrackService {
     ref: TicketRef,
     text: string,
     options: { note?: string; ready?: boolean; review?: ReviewRecord } = {},
-  ): Promise<{ revised: boolean; readied: boolean; affirmed: boolean }> {
+  ): Promise<{ revised: boolean; readied: boolean; affirmed: boolean; secretProblems: readonly string[] }> {
     const brief = parseBrief(text, "write");
     const hash = briefHash(brief, ref);
     const name = formatTicketRef(ref);
@@ -355,6 +390,12 @@ export class TrackService {
     const found = extractBrief(issue.body);
     const affirmed = found.kind === "found" && found.text === renderBrief(brief) && found.reviewed === reviewed;
     const body = withBrief(issue.body, brief, reviewed, affirmed ? new Date(this.deps.clock.now()).toISOString() : undefined);
+    if (!sameSection(approvedSection(issue.body), approvedSection(body))) {
+      throw new Refusal(`writing this brief would change the approved section of ${name}; put the issue's own text right first, then run the command again`);
+    }
+    const secretProblems = await this.secretProblems(ref, brief);
+    if (secretProblems.length > 0 && (options.ready === true || status.status === "ready")) throw new Refusal(secretsRefusal(name, secretProblems));
+    // Last, right before the write: what is read above takes time in which someone can edit the issue.
     const again = await this.tracker(ref).readText(ref);
     if (again.body !== issue.body) throw new Error(`${name}'s body changed while the brief was being written; run the command again`);
     await this.tracker(ref).writeBody(ref, body);
@@ -379,7 +420,7 @@ export class TrackService {
         throw new Error(`the brief of ${name} was ${affirmed ? "affirmed, unchanged" : "revised"}, but ${noteComment} failed (${(error as Error).message}); add it by hand.${state}`);
       }
     }
-    return { revised, readied, affirmed };
+    return { revised, readied, affirmed, secretProblems };
   }
 }
 

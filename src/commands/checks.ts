@@ -14,7 +14,10 @@ import { realProveQueue } from "../quality/prove-queue.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
-import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ToolRun } from "../quality/scan.js";
+import { ScanError } from "../quality/diff.js";
+import { changedFiles, holdLockfile, loadSbom, makeSboms } from "../quality/sbom.js";
+import { compareSboms, renderSbomChanges } from "../quality/sbom-changes.js";
+import { type ChangeScan, cveLitePlace, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ScanRecord, type ToolRun } from "../quality/scan.js";
 import { CHECK_CHANGE_TRIAGE_ONLY, refuseInSession } from "../owner-only.js";
 import { Refusal } from "../refusal.js";
 import { NotSentError } from "../secret-store/outgoing.js";
@@ -69,6 +72,19 @@ function changeHints(change: ChangeRef): ReportHints {
   const scanCommand = `${SCAN_COMMAND} --change ${formatChangeRef(change)}`;
   return { scanCommand, rescan: `run \`${scanCommand}\` again`, missing: HEAD_GONE };
 }
+
+/** The list of packages in a security report's block, or the line that says why there is none. */
+interface PackageList {
+  readonly text: string;
+  /** What the list was made from, as the records hold it; undefined without a list. */
+  readonly source?: unknown;
+}
+
+const noList = (why: string) => `Packages: no list, ${why}`;
+/** The longest body that gets the list, which leaves room below GitHub's own limit. */
+const BODY_WITH_LIST_MAX = 65_000;
+/** GitHub refuses a longer body. */
+const BODY_MAX = 65_536;
 
 /** What to do about the scan's check for stored secrets, one text per thing that blocks; none when it passed or had nothing to look for. */
 function storedSecretHelp({ status, detail, findings, cause }: ToolRun): string[] {
@@ -154,7 +170,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
 
   check
     .command("scan")
-    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
+    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep, cve-lite) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .option("--base <ref>", "the branch the PR goes into, such as origin/main; the remote's default branch when omitted")
     .option("--change <change>", CHANGE_OPTION)
@@ -173,7 +189,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         checked: (owner, repo) => checkedRepo(owner, repo, change !== undefined ? HEAD_GONE : undefined),
         semgrepConfig: config.qualityGate.semgrepConfig,
         secretStore: secretStore(deps),
-        now: (deps.clock ?? systemClock).now(),
+        clock: deps.clock ?? systemClock,
       });
       const file = await saveScan(deps.paths.stateDir, record);
       if (options.json) print(JSON.stringify(record, null, 2));
@@ -195,6 +211,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (blocking.length > 0) print(`BLOCKING: ${blocking.length} high or critical finding${blocking.length === 1 ? "" : "s"}; fix and scan again, or record each in the security report.`);
       for (const text of stored) print(`BLOCKING: ${safeText(text)}`);
       if (missing.length > 0 || blocking.length > 0 || stored.length > 0) io.fail();
+      // Last: the gate's result is saved, printed and set, and nothing of this can change it.
+      const [owner = "", repo = ""] = record.repo.split("/");
+      const lines = await makeSboms({
+        place: (dir) => cveLitePlace({ run: deps.run }, { dir }),
+        clock: deps.clock ?? systemClock,
+        stateDir: deps.paths.stateDir,
+        checked: checkedRepo(owner, repo),
+        secretStore: secretStore(deps),
+        repo: record.repo,
+        mergeBase: record.mergeBase,
+        head: record.head,
+      });
+      if (!options.json) for (const line of lines) print(line);
     });
 
   check
@@ -332,8 +361,10 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   const publish = async (
     at: Reported,
     kind: CheckKind,
-    { block, outcome, source, findings }: {
+    { block: plain, packages, outcome, source, findings }: {
       readonly block: string;
+      /** The same block with a list of packages, which the body gets only when it has room for it. */
+      readonly packages?: { readonly text: string; readonly blockWith: (text: string) => string };
       readonly outcome: { state: "success" | "failure"; description: string; problems: readonly string[]; withheld?: true };
       /** What the block was made from, as it was read: never the block, whose texts are cut and changed. */
       readonly source: unknown;
@@ -354,10 +385,24 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (at.recheck && fresh.state !== "open") throw new Error(`${formatChangeRef(pull.ref)} was ${fresh.state} meanwhile; nothing was reported`);
       // The report measured its history against the base first read: a retarget since then voids it.
       if (at.recheck && fresh.baseRef !== pull.baseRef) throw new Error(`${formatChangeRef(pull.ref)} was retargeted to ${safeText(fresh.baseRef)} meanwhile; report again`);
+      let block = plain;
+      if (packages !== undefined) {
+        const length = (candidate: string) => upsertQualitySection(fresh.body, kind, candidate).length;
+        const full = packages.blockWith(packages.text);
+        if (length(full) <= BODY_WITH_LIST_MAX) block = full;
+        else {
+          const short = packages.blockWith(noList("the pull request's body has no room for it."));
+          // The line itself must not be what makes GitHub refuse the body.
+          const fits = length(short) <= BODY_MAX;
+          if (fits) block = short;
+          print(`The pull request gets no list of packages: its body has no room for it${fits ? "" : ", nor for a line that says so"}. Shorten the body and report again.`);
+        }
+      }
       try {
         await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
       } catch (error) {
-        // The body already holds the value, so Klyro cannot write it. The gate has to fail all the same.
+        // The body already holds the value, or the placeholder of a secret of this session, so Klyro cannot
+        // write it. The gate has to fail all the same.
         if (!withheld || !(error instanceof NotSentError)) throw error;
         bodyNotSent = error;
       }
@@ -408,6 +453,48 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     return `the brief says risk: ${brief.risk}; add a "## Rollback" section to the PR body saying how to undo this change, then report again`;
   };
 
+  /**
+   * The packages the pull request changes, by the two SBOMs of the scan;
+   * undefined when it changes no lockfile. Never throws: the list changes
+   * nothing about the gate.
+   */
+  const packageList = async (git: WorktreeGit, { repo, mergeBase, head }: ScanRecord): Promise<PackageList | undefined> => {
+    let source: unknown;
+    let text: string;
+    try {
+      const files = await changedFiles(git, mergeBase, head);
+      if (!holdLockfile(files)) return undefined;
+      const load = (commit: string) =>
+        loadSbom(deps.paths.stateDir, repo, commit).catch((error: unknown) => {
+          // One that does not parse counts as missing: the next scan makes it again.
+          if (error instanceof ScanError) return undefined;
+          throw error;
+        });
+      const [before, after] = [await load(mergeBase), await load(head)];
+      if (before === undefined || after === undefined) {
+        const missing = [...(before === undefined ? [mergeBase] : []), ...(after === undefined ? [head] : [])];
+        return { text: noList(`since there is no SBOM of ${missing.map((commit) => commit.slice(0, 7)).join(" and ")}.`) };
+      }
+      const changes = compareSboms(before, after, files);
+      text = renderSbomChanges(changes);
+      source = [changes, text];
+    } catch (error) {
+      // Only its code or class: its own text could hold a text of a record.
+      const { code, name } = error as NodeJS.ErrnoException;
+      print(`The pull request gets no list of packages: it could not be made (${safeText(code ?? name)})`);
+      return { text: noList("it could not be made.") };
+    }
+    try {
+      // By itself, so that a text of a lockfile stops only the list and never the report.
+      await outgoingCheck(deps).check("GitHub", source);
+    } catch (error) {
+      // A NotSentError says whether a secret was found or the store could not be read, and holds no value.
+      print(`The pull request gets no list of packages. ${error instanceof NotSentError ? safeText(error.message) : "The check for stored secrets failed."}`);
+      return { text: noList("its texts did not pass the check for stored secrets.") };
+    }
+    return { text, source };
+  };
+
   /** Settles a security or review report and publishes it. */
   const reportFindings = async (kind: FindingsKind, findings: FindingsFile, at: Reported, { hints = {}, rollback }: { hints?: ReportHints; rollback?: string }): Promise<void> => {
     const { pull, head } = at;
@@ -428,10 +515,14 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       history: [...(await scanCoverage(git, scan, base, head, hints.rescan)), ...(await historyProblems(git, findings, head, base))],
       ...(rollback !== undefined ? { rollback } : {}),
     });
+    const block = (packages?: string) =>
+      renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}), ...(packages !== undefined ? { packages } : {}) });
+    const list = scan !== undefined && settlement.withheld !== true ? await packageList(git, scan) : undefined;
     await publish(at, kind, {
-      block: renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }),
+      block: block(),
+      ...(list !== undefined ? { packages: { text: list.text, blockWith: block } } : {}),
       outcome: settlement,
-      source: { findings, scan },
+      source: { findings, scan, packages: list?.source },
       findings: settlement.withheld === true ? [] : findings.findings,
     });
   };

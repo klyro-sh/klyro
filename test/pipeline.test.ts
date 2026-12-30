@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
-import { clerkScreens, clerkSignedIn, createClerk } from "../src/context.js";
+import { clerkScreens, clerkSignedIn, createClerk, publishedSections } from "../src/context.js";
+import { DraftStore } from "../src/drafts/store.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -41,8 +42,10 @@ import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
+import { type NotMergedCode, type Signal, signalsFile } from "../src/pipeline/signals.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
+import { holdsFile } from "../src/pipeline/holds.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
@@ -165,6 +168,7 @@ async function world(
   const startOptions: Array<{ track?: string; size?: "small" }> = [];
   const stops: Array<{ name: string; keepWorktree: boolean }> = [];
   let startError: Error | undefined;
+  let startNotes: readonly string[] = [];
   let stopError: Error | undefined;
   let githubDown = false;
   /** What readScreen answers (undefined: unreadable), the lines send typed, and an error send throws. */
@@ -208,7 +212,7 @@ async function world(
         state: "running",
       };
       sessions.push(view);
-      return view;
+      return { ...view, notes: startNotes };
     },
   };
   const state = new ClerkStateStore(join(dir, "clerk.json"));
@@ -253,6 +257,7 @@ async function world(
       if (clerkFail.readResult !== undefined) throw clerkFail.readResult;
       return tracks.readResult(ref);
     },
+    readTrustedConversation: tracks.readTrustedConversation.bind(tracks),
   };
   const clerk = (dryRun = false) =>
     new Clerk({
@@ -391,6 +396,8 @@ async function world(
       sessions: sessionHost,
       events: runnerEvents,
       overlaps,
+      sections: publishedSections(new DraftStore({ stateDir: dir, clock }), createTrackers(client)),
+      inbox,
       stalls: async () => {
         if (stalls.error !== undefined) throw stalls.error;
         return stalls.list;
@@ -432,6 +439,9 @@ async function world(
     failStart: (e: Error) => {
       startError = e;
     },
+    noteStart: (...notes: string[]) => {
+      startNotes = notes;
+    },
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
     setPriority: (ref: string, on: boolean) => tracks.setPriority(parseTicketRef(ref), on),
     tracksReadBrief: (ref: string) => tracks.readBrief(parseTicketRef(ref)),
@@ -459,6 +469,13 @@ describe("runner", () => {
     expect(log.map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#3"]]);
     // The manager reads the session to message from the detail.
     expect(log[0]?.detail).toMatch(/^worker \S+ started on o\/r#3$/);
+  });
+
+  it("ends the detail of the event with what the start said of the worker's secrets", async () => {
+    const w = await world({ "o/r#3": ["klyro:ready"] });
+    w.noteStart("first note", "second note");
+    await w.runner().run();
+    expect((await w.log())[0]?.detail).toBe("worker w-3 started on o/r#3; secrets: first note; second note");
   });
 
   it("claims one named ticket with a run's checks, and says why it refuses one", async () => {
@@ -1256,7 +1273,7 @@ describe("runner claim order", () => {
         list: async () => [],
         startWorker: async (ref: TicketRef) => {
           claimed.push(formatTicketRef(ref));
-          return { record: { name: "w" } };
+          return { record: { name: "w" }, notes: [] };
         },
       },
       events: { append: async () => [], read: async () => [] },
@@ -1267,6 +1284,8 @@ describe("runner claim order", () => {
           return { tickets, accepted: [], notes: [] };
         },
       },
+      sections: { published: async () => ({ tickets: [], problems: [] }) },
+      inbox: { store: { ids: async () => [] } },
       stalls: async () => [],
       config: { maxWorkingSessions: max, budgetGuardPercent: 0 },
       stateDir: dir,
@@ -4645,6 +4664,7 @@ describe("clerk", () => {
           clock.advance(SETTLE_MS);
           await ok("clerk");
           expect(Object.keys(await holds())).toEqual([T]);
+          expect(existsSync(holdsFile(paths.stateDir))).toBe(false);
 
           if (by === "cli") await ok("ticket", "status", T, "held");
           else expect((await portalActions(deps).setTicketStatus(T, "held")).text).toBe("o/r#2 is now held.");
@@ -7477,7 +7497,7 @@ describe("runner CLI overlap hold", () => {
 
   it("refuses a held ticket with --ticket, names each pair's accept command, and writes no event", async () => {
     const list = vi.spyOn(SessionService.prototype, "list").mockResolvedValue([]);
-    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => view(ref));
+    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => ({ ...view(ref), notes: [] }));
     try {
       const one = await setup();
       const refused = await one.klyro("runner", "--ticket", "o/r#3");
@@ -7503,7 +7523,7 @@ describe("runner CLI overlap hold", () => {
 
   it("claims with --ticket when the overlap check fails, and prints its note", async () => {
     const list = vi.spyOn(SessionService.prototype, "list").mockResolvedValue([]);
-    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => view(ref));
+    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => ({ ...view(ref), notes: [] }));
     const inFlight = vi.spyOn(OverlapChecker.prototype, "inFlight").mockRejectedValue(new Error("disk full"));
     try {
       const w = await setup();
@@ -8128,6 +8148,349 @@ describe("the clerk's PR reads", () => {
     expect((await read()).map((p) => p.state)).toEqual(["merged"]);
     // Listed as merged, so not read in full: how many tickets it closed is unknown, not 0.
     expect((await read())[0]?.closesCount).toBeUndefined();
+  });
+});
+
+describe("the clerk's signals", () => {
+  const sentConflicts = (pr: string, heads: number, at: number) => Object.fromEntries(Array.from({ length: heads }, (_, i) => [`conflicts:${pr}:${String(i).repeat(40)}`, at]));
+  const read = async (dir: string) => (JSON.parse(await readFile(signalsFile(dir), "utf8")) as { version: number; signals: Signal[] }).signals;
+  const signal = (now: number, over: Partial<Signal> = {}): Signal => ({ kind: "conflicted-often", ticket: "o/r#2", track: TRACK, pr: "o/r#10", count: 3, level: 3, since: now, raisedAt: now, ...over });
+  /** o/r#2 with the open PR o/r#10, not approved, which had `heads` conflicted heads before this run. */
+  async function conflicted(heads: number) {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], mergeable: "CONFLICTING", reviews: [], reviewDecision: "REVIEW_REQUIRED" });
+    await w.state.write({ ...emptyState(), sent: sentConflicts("o/r#10", heads, w.clock.now()) }, w.clock.now());
+    return w;
+  }
+
+  it("are written with a conflict this very run found", async () => {
+    const w = await conflicted(2);
+    await w.clerk().run();
+    expect(await read(w.dir)).toEqual([signal(w.clock.now())]);
+    expect(statSync(signalsFile(w.dir)).mode & 0o777).toBe(0o600);
+  });
+
+  it("are not written by a dry run, and stay byte for byte on a run without GitHub", async () => {
+    const w = await conflicted(5);
+    await w.clerk(true).run();
+    expect(existsSync(signalsFile(w.dir))).toBe(false);
+    // Spaced as Klyro would not write it, so a rewrite shows.
+    const text = `{"version":1,   "signals":[${JSON.stringify(signal(1))}]}`;
+    await writeFile(signalsFile(w.dir), text);
+    w.setGithubDown(true);
+    await w.clerk().run();
+    expect(await readFile(signalsFile(w.dir), "utf8")).toBe(text);
+  });
+
+  it("are replaced when their file cannot be read", async () => {
+    for (const text of ["not json", JSON.stringify({ version: 2, signals: [signal(1)] })]) {
+      const w = await conflicted(2);
+      await writeFile(signalsFile(w.dir), text);
+      await w.clerk().run();
+      expect(await read(w.dir), text).toEqual([signal(w.clock.now())]);
+    }
+  });
+
+  it("give a note with the error code only when their file cannot be written, and the run saves its state", async () => {
+    const w = await conflicted(2);
+    await mkdir(signalsFile(w.dir));
+    const { notes } = await w.clerk().run();
+    expect(notes.filter((n) => n.includes("signals.json"))).toEqual([expect.stringMatching(/^signals\.json could not be written \(E[A-Z]+\)$/)]);
+    expect(notes.some((n) => n.includes(w.dir))).toBe(false);
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+  });
+
+  it("stay unchanged for each ticket of a track whose PRs could not be read", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { readyFloor: "0" });
+    const before = [signal(1), signal(2, { ticket: "o/r#3", pr: "o/r#11", count: 4 })];
+    await writeFile(signalsFile(w.dir), JSON.stringify({ version: 1, signals: before }));
+    w.clerkFail.linked = new Error("Server Error");
+    const { notes } = await w.clerk().run();
+    expect(notes).toEqual(expect.arrayContaining(["o/r#2: Server Error", "o/r#3: Server Error"]));
+    expect(await read(w.dir)).toEqual(before);
+    // Read again, neither has an open PR.
+    w.clerkFail.linked = undefined;
+    await w.clerk().run();
+    expect(await read(w.dir)).toEqual([]);
+  });
+
+  it("stay unchanged for a ticket the budget guard skips", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+    await writeFile(signalsFile(w.dir), JSON.stringify({ version: 1, signals: [signal(1)] }));
+    appendBudget(w.dir, { src: "client", cmd: "klyro", resource: "graphql", used: 4001, remaining: 999, limit: 5000, reset: Math.floor(w.clock.now() / 1000) + 1800 }, w.clock.now());
+    const { notes } = await w.clerk().run();
+    expect(notes.some((n) => n.includes("read only tickets with an open PR"))).toBe(true);
+    expect(await read(w.dir)).toEqual([signal(1)]);
+  });
+
+  it("cost no call to GitHub and write no event", async () => {
+    const [quiet, slow] = [await conflicted(0), await conflicted(4)];
+    for (const w of [quiet, slow]) await w.clerk().run();
+    expect(await read(quiet.dir)).toEqual([]);
+    expect(await read(slow.dir)).toHaveLength(1);
+    expect(slow.gh.requests).toEqual(quiet.gh.requests);
+    expect(await slow.log(true)).toEqual(await quiet.log(true));
+  });
+});
+
+describe("the clerk's signal for an approved pull request that does not merge", () => {
+  type World = Awaited<ReturnType<typeof world>>;
+  type Broken = World & { readonly pull: FakePull };
+  const HIGH = { ...BRIEF, risk: "high" as const };
+  const NO_SHIP = { ...BRIEF, ships: "none" as const };
+  const SCENARIO = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: "1. Run `klyro x`.\n2. It prints y." } };
+  const written = (brief: typeof BRIEF) => withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2")));
+  const down = () => new Error("GitHub is down");
+
+  const kept = async (w: World): Promise<Signal[]> => {
+    const { signals } = JSON.parse(await readFile(signalsFile(w.dir), "utf8")) as { signals: Signal[] };
+    return signals.filter((s) => s.kind === "approved-not-merged");
+  };
+  /** o/r#2 in review with the open, approved and green PR o/r#10, unless `pull` says otherwise. */
+  async function open(pull: Partial<FakePull> = {}, switches: Record<string, string> = {}, options: Parameters<typeof world>[2] = {}, brief: typeof BRIEF = BRIEF): Promise<Broken> {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches }, options);
+    w.gh.issue("o/r#2").body = written(brief);
+    return { ...w, pull: w.gh.addPull("o/r#10", { closes: ["o/r#2"], ...pull }) };
+  }
+  /** The same after a run and its settle time: the next run gets to the merge. */
+  async function settled(...args: Parameters<typeof open>): Promise<Broken> {
+    const w = await open(...args);
+    await w.clerk().run();
+    w.clock.advance(SETTLE_MS);
+    return w;
+  }
+  const questionId = mergeQuestionId({ ref: parseChangeRef("o/r#10"), headSha: HEAD });
+  /** A ticket the clerk holds for its open merge question. */
+  async function asked(switches: Record<string, string> = {}, brief: typeof BRIEF = BRIEF): Promise<Broken> {
+    const w = await settled({}, { autoMerge: "false", requireSignature: "false", ...switches }, { inbox: true }, brief);
+    await w.clerk().run();
+    expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+    return w;
+  }
+
+  const stops: Array<[string, NotMergedCode, () => Promise<Broken>]> = [
+    ["a draft", "draft", () => open({ isDraft: true })],
+    ["a draft with conflicts", "draft", () => open({ isDraft: true, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })],
+    ["a PR that closes two tickets", "closes-several", () => open({ closes: ["o/r#2", "o/r#3"] })],
+    ["a PR into another branch", "other-base", () => open({ baseRefName: "next" })],
+    ["conflicts, before a missing gate", "conflicts", () => open({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", gate: "none" })],
+    ["a missing gate, before an unknown merge state", "quality-gate", () => open({ gate: "none", mergeStateStatus: "UNKNOWN" })],
+    ["a missing scenario", "scenario", () => open({}, { scenarioBeforeMerge: "true" }, {}, SCENARIO)],
+    [
+      "a scenario that went missing on the recheck",
+      "scenario",
+      async () => {
+        const w = await settled({}, { scenarioBeforeMerge: "true" });
+        w.gh.issue("o/r#2").body = written(SCENARIO);
+        return w;
+      },
+    ],
+    ["no check at all", "checks", () => open({ checks: null })],
+    ["a required check that never reports", "checks", () => open({ checks: "EXPECTED", mergeStateStatus: "BLOCKED" })],
+    ["a merge state GitHub does not say", "merge-state", () => open({ mergeStateStatus: "UNKNOWN" })],
+    ["a blocked merge state", "blocked", () => open({ mergeStateStatus: "BLOCKED" })],
+    ["a branch behind its base", "blocked", () => open({ mergeStateStatus: "BEHIND" })],
+    ["a PR that is ready since now", "settling", () => open()],
+    ["a brief that ships nothing", "ships-none", () => settled({}, {}, {}, NO_SHIP)],
+    [
+      "a scenario that could not be read",
+      "unread",
+      async () => {
+        const w = await open({}, { scenarioBeforeMerge: "true" }, {}, SCENARIO);
+        w.clerkFail.readBrief = down();
+        return w;
+      },
+    ],
+    [
+      "a brief that could not be read",
+      "unread",
+      async () => {
+        const w = await settled();
+        w.clerkFail.readBrief = down();
+        return w;
+      },
+    ],
+    ["a file list that could not be read", "unread", () => settled({}, {}, { files: () => Promise.reject(down()) })],
+    [
+      "a PR text that could not be read for the brief's risk",
+      "unread",
+      async () => {
+        const w = await settled({}, { autoMerge: "false" }, { inbox: true }, HIGH);
+        w.clerkFail.body = down();
+        return w;
+      },
+    ],
+    [
+      "a merge that failed after the owner answered merge",
+      "refused",
+      async () => {
+        const w = await asked();
+        await w.inbox.answer(questionId, { chosen: "merge", by: "cli" });
+        w.clerkFail.merge = down();
+        return w;
+      },
+    ],
+    [
+      "a gate record that could not be saved",
+      "refused",
+      async () => {
+        const w = await settled();
+        const write = w.state.write.bind(w.state);
+        // Only the save right before the merge has the record.
+        let failed = false;
+        w.state.write = async (state, now) => {
+          if (!failed && state.gateRecords?.["o/r#10"] !== undefined) {
+            failed = true;
+            throw new Error("disk full");
+          }
+          return write(state, now);
+        };
+        return w;
+      },
+    ],
+  ];
+
+  it.each(stops)("says why for %s: %s", async (_name, why, setUp) => {
+    const w = await setUp();
+    await rm(signalsFile(w.dir), { force: true });
+    await w.clerk().run();
+    expect(w.gh.merges).toEqual([]);
+    // From the first run on, with neither a level nor a time it was raised.
+    expect(await kept(w)).toEqual([{ kind: "approved-not-merged", ticket: "o/r#2", track: TRACK, pr: "o/r#10", why, count: 0, since: w.clock.now() }]);
+  });
+
+  /** Each has a record from before, so an empty list shows that the run took it away. */
+  const others: Array<[string, () => Promise<Broken>]> = [
+    ["is not approved", () => open({ reviews: [], reviewDecision: "REVIEW_REQUIRED" })],
+    ["has failed checks", () => open({ checks: "FAILURE" })],
+    ["has failed checks and is blocked", () => open({ checks: "FAILURE", mergeStateStatus: "BLOCKED" })],
+    ["has pending checks and is not blocked", () => open({ checks: "PENDING", mergeStateStatus: "UNSTABLE" })],
+    ["is a draft with pending checks", () => open({ isDraft: true, checks: "PENDING", mergeStateStatus: "BLOCKED" })],
+    ["is a draft with no checks", () => open({ isDraft: true, checks: null })],
+    ["waits on an open merge question", () => asked()],
+    [
+      "became a draft while its question is open",
+      async () => {
+        const w = await asked();
+        w.pull.isDraft = true;
+        return w;
+      },
+    ],
+    [
+      "lost its quality gate while its question is open",
+      async () => {
+        const w = await asked();
+        w.pull.gate = "none";
+        return w;
+      },
+    ],
+    [
+      "the owner answered with a hold",
+      async () => {
+        const w = await asked();
+        await w.inbox.answer(questionId, { chosen: "hold", by: "cli" });
+        return w;
+      },
+    ],
+    [
+      "has an answer without the signature it needs",
+      async () => {
+        const w = await asked({ requireSignature: "true" });
+        await w.inbox.store.answer(questionId, { chosen: "merge", note: "", by: "cli" });
+        return w;
+      },
+    ],
+    [
+      "lost its scenario on the recheck after the owner answered merge",
+      async () => {
+        const w = await asked({ scenarioBeforeMerge: "true" });
+        await w.inbox.answer(questionId, { chosen: "merge", by: "cli" });
+        w.gh.issue("o/r#2").body = written(SCENARIO);
+        return w;
+      },
+    ],
+    [
+      "has a merge question that could not be posted",
+      async () => {
+        const w = await settled({}, { autoMerge: "false" }, { inbox: true });
+        w.inbox.post = () => Promise.reject(new Error("refused"));
+        return w;
+      },
+    ],
+    ["waits for klyro ticket approve-merge", () => settled({}, { autoMerge: "false" })],
+    [
+      "is held by hand",
+      async () => {
+        const w = await open();
+        w.gh.issue("o/r#2").labels = ["klyro:held"];
+        return w;
+      },
+    ],
+  ];
+
+  it.each(others)("has no record for a pull request that %s", async (_name, setUp) => {
+    const w = await setUp();
+    const before: Signal = { kind: "approved-not-merged", ticket: "o/r#2", track: TRACK, pr: "o/r#10", why: "blocked", count: 0, since: w.clock.now() };
+    await writeFile(signalsFile(w.dir), JSON.stringify({ version: 1, signals: [before] }));
+    await w.clerk().run();
+    expect(w.gh.merges).toEqual([]);
+    expect(await kept(w)).toEqual([]);
+  });
+
+  it("loses its record on the run that merges it", async () => {
+    const w = await settled();
+    expect(await kept(w)).toMatchObject([{ why: "settling" }]);
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(await kept(w)).toEqual([]);
+  });
+
+  it("goes by the last look of a run whose merge state was unknown at first", async () => {
+    for (const [ago, why] of [
+      [0, "settling"],
+      [2 * SETTLE_MS, undefined],
+    ] as const) {
+      const w = await open({ mergeStateStatus: "UNKNOWN" });
+      const at = new Date(w.clock.now() - ago).toISOString();
+      Object.assign(w.pull, {
+        rollupContexts: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", startedAt: at, completedAt: at }],
+        reviews: [{ state: "APPROVED", oid: HEAD, at }],
+        timeline: [],
+      });
+      const sleep = w.clock.sleep.bind(w.clock);
+      w.clock.sleep = async (ms) => {
+        w.pull.mergeStateStatus = "CLEAN";
+        return sleep(ms);
+      };
+      await w.clerk().run();
+      expect(w.gh.merges).toHaveLength(why === undefined ? 1 : 0);
+      expect((await kept(w)).map((s) => s.why)).toEqual(why === undefined ? [] : [why]);
+    }
+  });
+
+  const OPENED = "pr-opened: o/r#10 is open for o/r#2";
+  it.each<[string, Partial<FakePull>, string[]]>([
+    ["draft", { isDraft: true }, []],
+    [
+      "closes-several",
+      { closes: ["o/r#2", "o/r#3"] },
+      [OPENED, "merge-blocked: o/r#10 closes 2 issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply"],
+    ],
+    [
+      "quality-gate",
+      { gate: "none" },
+      [
+        OPENED,
+        "quality-gate-missing: o/r#10: the quality gate has not passed on aaaaaaa (klyro/security not reported; klyro/review not reported; klyro/proof not reported); the worker runs `klyro check scan`, the security and code reviews, `klyro prove`, and `klyro check report` for this head",
+      ],
+    ],
+    ["blocked", { mergeStateStatus: "BLOCKED" }, [OPENED]],
+  ])("costs no call and no event of its own: %s", async (_why, pull, events) => {
+    const w = await open(pull);
+    w.gh.requests.length = 0;
+    await w.clerk().run();
+    expect(w.gh.requests.map(({ operation, method, path, variables: v }) => `${operation ?? `${method} ${path}`} ${v?.number ?? v?.number0 ?? ""}`)).toEqual(["KlyroTrack 1", "KlyroLinkedChanges 2", "KlyroPullDetails 10"]);
+    expect((await w.log(true)).map((e) => `${e.type}: ${e.detail}`)).toEqual(events);
   });
 });
 

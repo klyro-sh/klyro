@@ -19,6 +19,16 @@ Both are also in Settings > Housekeeping. The hourly `daily` job then fetches th
 - a merged changelog entry says `security: true` ([changes/README.md](../changes/README.md)) and is in no release;
 - `afterDays` days have passed since the last release, and something has merged.
 
+Under its buttons the item also shows what the release would bring, as of the last hourly check:
+
+- the version to use, by the rule [below](#choose-the-commit-and-the-version), and whether `package.json` on `main` has it or a pull request must set it first;
+- once `main` has that version, the newest commit to tag: one of the newest 20 on `main` that follows the last release, has the version and has green CI, macOS included. The item says how many later changes are not in it, and whether they add a security fix. Without such a commit it says how the full checks stand on the newest one. Klyro reads CI from GitHub with your sign-in; when it cannot, the item says so;
+- the commands to get `main`, sign the tag, check it and push it, as below, with the version and the commit filled in and a Copy button on each. They show only with a commit to tag. Run them in a clone of your own, with the path of your own public key;
+- a tag that is in Klyro's clone and not on GitHub, when it has the highest number: that number counts as used until you delete the tag there;
+- the changelog entries merged since the last release, security fixes first. It lists 20 and counts the others.
+
+The commands do not show while GitHub has a newer release tag on `main` that does not pass the check now, for example because its key left the list: an install may run that release, and checks the next one with its signers file. [Change who may sign](#change-who-may-sign) has the steps.
+
 The item goes once the tag you pushed is found. "Not now" hides it for 7 days, or until another security fix merges. Klyro only reminds: it signs, creates and pushes no tag. When the check fails, for example because the clone tracks another repository, the item stays as it was, and System > Health names a step that keeps failing.
 
 To turn it off: `klyro config set releaseReminder.repo null`.
@@ -39,6 +49,7 @@ Do this once. The signature decides what is a release; this rule keeps anyone el
 - The version is `vX.Y.Z`: three numbers, no leading zeros, nothing after them. `v1.0.0-rc.1` is not a release.
 - The commit you tag has the new version, without the `v`, in its `package.json`: the pull request that sets it merges first. The release's SBOM and CBOM carry that version, and the check of a pushed tag (`./zuke releaseCheck`) refuses a tag whose commit has another.
 - Always take a new number, higher than every release cut before, deleted ones included. An install looks at the highest version only, and a release with a lower number than one it already has brings nothing.
+- The reminder suggests the version in `package.json` on `main` when it is higher than every tag. Otherwise it raises the highest tag: the minor number when a merged changelog entry is a `feature` or a `change`, else the patch number. It never raises the major number. To choose that, or any other higher version, set it in `package.json`.
 
 ```bash
 git fetch origin main

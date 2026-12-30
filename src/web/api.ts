@@ -24,6 +24,7 @@ import {
   oauthRequestSchema,
   passkeyOptionsBody,
   pushPhoneBody,
+  pushItemsSchema,
   pushPhoneResult,
   promptBody,
   promptChallengeBody,
@@ -81,6 +82,7 @@ import {
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
+  codeHostSignInBody,
   codeHostViewSchema,
   configSetBody,
   configSetResult,
@@ -115,13 +117,16 @@ import {
   runtimeSignInBody,
   runtimeSignInResultSchema,
   runtimesViewSchema,
+  sbomDocumentSchema,
+  sbomsViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
-import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftViewSchema } from "./schemas-drafts.js";
+import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftSettleBody, draftViewSchema } from "./schemas-drafts.js";
 import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 import { NOT_NOW_DAYS } from "./shared-actions.js";
+import { SBOM_FORMATS } from "./shared-admin.js";
 
 /**
  * Klyro's JSON API, version 1 (SPEC "API"). This table is the one list of
@@ -172,6 +177,8 @@ interface RouteBase {
   readonly remoteNote?: string;
   /** The scope with which the mobile app's access token opens this route on the Tailscale page; absent, no access token does. */
   readonly appScope?: AppScope;
+  /** What the parameter of the path may look like, where PARAM does not fit: the id of a push has capitals and can start with `-` or `_`. */
+  readonly param?: RegExp;
 }
 
 /** With the JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade and what the document says of it. */
@@ -259,6 +266,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   // Where the mobile app's phone takes pushes (src/push/phones.ts).
   { id: "postPushPhone", method: "POST", path: "/push/phone", summary: "Register the address at which the calling app's phone takes push notifications, in place of the one it registered before", body: pushPhoneBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
   { id: "postPushPhoneRemove", method: "POST", path: "/push/phone/remove", summary: "Forget the calling app's phone; it succeeds too when there is none", body: emptyBody, bodyRefusal: NO_PHONE, response: pushPhoneResult, remote: "remote-only", remoteNote: PHONE_NOTE, appScope: "read" },
+  { id: "getPushItems", method: "GET", path: "/push/items/{id}", summary: "What the id of a push notification stands for: its items, and how many more it only counted; 404 for an id that is unknown or older than 7 days", response: pushItemsSchema, remote: "read", appScope: "read", param: /^[A-Za-z0-9_-]{1,64}$/ },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
@@ -269,6 +277,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postDraftApproveChallenge", method: "POST", path: "/drafts/{id}/approve/challenge", summary: "Passkey options to approve a draft's newest revision, named by its hash, and the exact content signed; 409 without a passkey on the Mac", body: draftChallengeBody, response: draftChallengeSchema, remote: "local-only", remoteNote: DRAFT_SIGNED },
   { id: "postDraftApprove", method: "POST", path: "/drafts/{id}/approve", summary: "Approve a draft's newest revision, always with the passkey assertion over the content the challenge named", body: draftApproveBody, response: draftViewSchema, remote: "local-only", remoteNote: `${DRAFT_SIGNED} The answer is that of getDraft.` },
   { id: "postDraftReturn", method: "POST", path: "/drafts/{id}/return", summary: "Send a draft in review back to its author with a reason (`klyro draft return`)", body: draftReturnBody, response: draftViewSchema, remote: "local-only", remoteNote: DRAFT_TEXTS },
+  { id: "postDraftChangeSettle", method: "POST", path: "/drafts/{id}/changes/settle", summary: "Settle a recorded edit of an approved section, so that the Inbox stops showing it (`klyro draft settle`); it approves nothing, and one settled before is a success", body: draftSettleBody, response: actionResultSchema, remote: "local-only" },
   // ---- admin: Health, Improve, Memory, Activity, and the config rows, the config file, Passkey and Remote access of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
@@ -330,6 +339,24 @@ export const API_ROUTES: readonly ApiRoute[] = [
     remote: "local-only",
   },
   {
+    id: "getSboms",
+    method: "GET",
+    path: "/admin/sboms",
+    summary: "The newest SBOM of each repo's default branch: its branch, commit, time, lockfiles with their number of packages, and the lockfiles it leaves out; no package, and no document",
+    response: sbomsViewSchema,
+    remote: "local-only",
+  },
+  {
+    id: "getSbomDocument",
+    method: "GET",
+    path: "/admin/sboms/document",
+    summary: "The stored SBOM of one lockfile in a repo's newest SBOM; 409 once Klyro made one of a newer commit",
+    query: { repo: "owner/repo", commit: "the commit GET /admin/sboms names", lockfile: "the lockfile's place in that list, from 0", format: SBOM_FORMATS.join(" or ") },
+    requiredQuery: ["repo", "commit", "lockfile", "format"],
+    response: sbomDocumentSchema,
+    remote: "local-only",
+  },
+  {
     id: "getSettingsHistory",
     method: "GET",
     path: "/admin/settings-history",
@@ -380,13 +407,22 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: linearConnectionResultSchema,
     remote: "local-always",
   },
-  // A runtime's own sign-in (src/web/runtime-sign-ins.ts), shown by a terminal of its own.
+  // A runtime's own sign-in, or the code host's (src/web/runtime-sign-ins.ts), shown by a terminal of its own.
   {
     id: "postRuntimeSignIn",
     method: "POST",
     path: "/admin/runtime-sign-in",
     summary: "Start one sign-in to a configured AI runtime (`klyro runtime sign-in`), which runs once its terminal opens; needs a passkey registered first and its signature; 409 while one of that runtime or to the same folder is open",
     body: runtimeSignInBody,
+    response: runtimeSignInResultSchema,
+    remote: "local-always",
+  },
+  {
+    id: "postCodeHostSignIn",
+    method: "POST",
+    path: "/admin/code-host-sign-in",
+    summary: "Start one sign-in to GitHub, as the command `GET /admin/code-host` names does, which runs once its terminal opens (`GET /admin/runtime-sign-in/{run}/terminal`); needs a passkey registered first and its signature; 409 while one is open or when no command would repair the sign-in",
+    body: codeHostSignInBody,
     response: runtimeSignInResultSchema,
     remote: "local-always",
   },
@@ -450,7 +486,7 @@ export type RouteMatch = { readonly route: ApiRoute; readonly params: RouteParam
 export function matchRoute(method: string, path: string, routes: readonly ApiRoute[] = API_ROUTES): RouteMatch {
   let pathMatched = false;
   for (const route of routes) {
-    const params = matchPath(route.path, path);
+    const params = matchPath(route.path, path, route.param);
     if (params === undefined) continue;
     pathMatched = true;
     if (route.method === method) return { route, params };
@@ -458,7 +494,7 @@ export function matchRoute(method: string, path: string, routes: readonly ApiRou
   return { status: pathMatched ? 405 : 404 };
 }
 
-function matchPath(template: string, path: string): RouteParams | undefined {
+function matchPath(template: string, path: string, param = PARAM): RouteParams | undefined {
   const want = template.split("/");
   const got = path.split("/");
   if (want.length !== got.length) return undefined;
@@ -467,7 +503,7 @@ function matchPath(template: string, path: string): RouteParams | undefined {
     const w = want[i] ?? "";
     const g = got[i] ?? "";
     if (w.startsWith("{") && w.endsWith("}")) {
-      if (!PARAM.test(g)) return undefined;
+      if (!param.test(g)) return undefined;
       params[w.slice(1, -1)] = g;
     } else if (w !== g) return undefined;
   }
@@ -554,7 +590,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
   const paths: Record<string, Record<string, unknown>> = {};
   for (const route of routes) {
     const parameters = [
-      ...[...route.path.matchAll(/\{([a-z]+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string", pattern: PARAM.source } })),
+      ...[...route.path.matchAll(/\{([a-z]+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string", pattern: (route.param ?? PARAM).source } })),
       ...Object.entries(route.query ?? {}).map(([name, description]) => ({ name, in: "query", required: route.requiredQuery?.includes(name) === true, description, schema: { type: "string" } })),
       ...(route.response === "websocket"
         ? [
