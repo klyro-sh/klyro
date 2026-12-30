@@ -2215,7 +2215,7 @@ A config that never set it holds none.
 ## Track Authoring
 
 **Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), the signature of [Approving a draft](#approving-a-draft), and [Draft states](#draft-states), which are built in `src/drafts/`.
-The run of [Publishing a draft](#publishing-a-draft) is built too (`src/drafts/publish.ts`, klyro-sh/klyro#1015), with its record (klyro-sh/klyro#1032) and the texts of its issues (`src/drafts/issue-text.ts`, klyro-sh/klyro#1014), and nothing starts it yet: klyro-sh/klyro#704 adds the command.
+The run of [Publishing a draft](#publishing-a-draft) is built too (`src/drafts/publish.ts`, klyro-sh/klyro#1015), with its record (klyro-sh/klyro#1032) and the texts of its issues (`src/drafts/issue-text.ts`, klyro-sh/klyro#1014), and `klyro draft publish` starts it (klyro-sh/klyro#704).
 The routes to read, check, approve and send back a draft (see [API](#api), Drafts) and `klyro draft return` reach them (klyro-sh/klyro#842), and so does the page where the owner reads, approves or returns a draft (klyro-sh/klyro#816).
 `klyro draft approve` prints what waits and leads to that page (klyro-sh/klyro#1012).
 Nothing makes a draft yet.
@@ -2252,9 +2252,9 @@ These rules hold across the whole section:
 | klyro-sh/klyro#842 | The routes to read, check, approve and return a draft (see [API](#api), Drafts), with `return` in [Authoring commands](#authoring-commands). Built |
 | klyro-sh/klyro#816 | The page where the owner reads and approves or returns a draft, in [Approving a draft](#approving-a-draft). Built |
 | klyro-sh/klyro#1012 | `klyro draft approve` in [Authoring commands](#authoring-commands). Built |
-| klyro-sh/klyro#704 | [Publishing a draft](#publishing-a-draft) as the owner starts it, with `publish` in [Authoring commands](#authoring-commands) |
+| klyro-sh/klyro#704 | [Publishing a draft](#publishing-a-draft) as the owner starts it, with `publish` in [Authoring commands](#authoring-commands). Built |
 | klyro-sh/klyro#1032 | The record of publishing, its steps in order and the move to `published`, in [Draft states](#draft-states) and [Publishing a draft](#publishing-a-draft), as a library. Built |
-| klyro-sh/klyro#1015 | The run that publishes by that record, and the plan it shows, in [Publishing a draft](#publishing-a-draft), as a library. Built; nothing starts it yet |
+| klyro-sh/klyro#1015 | The run that publishes by that record, and the plan it shows, in [Publishing a draft](#publishing-a-draft), as a library. Built |
 | klyro-sh/klyro#1014 | The texts of the issues, in [Publishing a draft](#publishing-a-draft), finding and hashing the approved section, in [After publishing](#after-publishing), and the lengths in [Tracker limits](#tracker-limits). Built |
 | klyro-sh/klyro#706 | [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
@@ -2485,8 +2485,9 @@ The signature, its check and the moves are built (`src/drafts/approval.ts`), and
 
 ### Publishing a draft
 
-The owner starts publishing (klyro-sh/klyro#704; until then nothing does).
-It is plain code with no model call, and runs only for an approval that still counts and whose signature verifies at that moment.
+The owner starts publishing with `klyro draft publish <draft>` in a terminal (klyro-sh/klyro#704; `src/commands/drafts.ts`).
+`--parent-repo <owner/repo>` names the parent issue's repository, `--dry-run` shows what a run would send, and `--yes` answers the question about who can read the issues, and only that one.
+The run is plain code with no model call, and goes on only for an approval that still counts and whose signature verifies at that moment.
 A resumed run verifies the signature again.
 When the approval no longer counts, for example because the passkey was removed, publishing stops, and the owner approves the same revision again or abandons the draft.
 
@@ -2518,8 +2519,37 @@ The steps, in order:
 A ticket comes after every ticket it depends on, else in the draft's order.
 The store takes a step only when every step before it is done, and moves the draft to `published` only when all are.
 
-Klyro then asks the owner whether to start the track's manager, and never starts it unasked.
 The result is an ordinary track: there is no second track format.
+
+**What the command asks.**
+Questions go to standard error and results to standard output.
+
+- **Before anything is asked,** it refuses a draft that is not approved, with its state, and one whose approval does not count, with the reason.
+  An abandoned draft is refused by the run, which names an issue that may exist.
+  A published one prints its track and how to start the manager, and nothing else happens.
+- **Who can read the issues.**
+  Klyro asks the code host about each repository that gets an issue still to open (`publishAudience`).
+  When one is public, or the code host does not say, the command names each such repository and asks "Publish these issues?
+  [y/N]"; a resumed run asks again while such an issue is still to open.
+  When the parent issue goes to one of them, it also says that the parent holds the approach, the risks and the names of the repositories only read.
+  Any other answer than yes sends nothing.
+  Without a terminal the command refuses and names `--yes`, with which it prints the same lines and does not ask.
+  With private repositories only it says where the issues go and asks nothing.
+  On a tracker with teams it names the team, and asks neither the owner nor the code host.
+- **The yes is for one revision.**
+  The run gets the hash of the revision that the command read, and refuses, before any call, when the approved one has another.
+- **The manager.**
+  After publishing, in a terminal and without `--yes`, it asks "Start its manager?
+  [y/N]" and starts the track's manager only on a yes.
+  Otherwise it prints the command that does.
+- **The exit code** is 0 when the draft is published, whatever the answer about the manager, and 1 after a refusal, a no to the first question, a run that stopped or a manager that did not start.
+  After a run that stopped, it prints the command to go on with, unless the draft was abandoned.
+- **The activity log** gets one line for a run, failed or not, with the draft's id, and none when the command ended before the run.
+
+**`--dry-run`** prints the plan below in every state and needs no approval: the draft, its revision and hash, and its state; where the issues go and who can read them; each issue with its repository, title and whole body; the links; the steps left; and how many texts are over their limit.
+It asks nothing, takes no lock, writes nothing and calls no tracker, and takes no `--yes`.
+The code host is asked only about a draft in review or approved: the checks before a review looked for secrets in its repositories' names, and a name in any other draft could be a pasted token.
+Every text of the draft, a repository's name too, stands behind the mark that `klyro draft approve` uses (see [Authoring commands](#authoring-commands)).
 
 **A second run opens nothing twice.**
 Klyro records the intent before each write and the result after it.
@@ -2618,7 +2648,7 @@ A draft over a limit is refused before its review, and each run that calls the t
 
 `klyro author` is the conversation and `klyro draft` is the artifact.
 Flags, output and the names of the session's own subcommands are left to the ticket that builds each.
-Built so far: `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842); and `klyro draft approve <draft>` (klyro-sh/klyro#1012), described under the table.
+Built so far: `klyro draft publish <draft>` (klyro-sh/klyro#704), described in [Publishing a draft](#publishing-a-draft); `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842); and `klyro draft approve <draft>` (klyro-sh/klyro#1012), described under the table.
 
 | Command | Who runs it |
 | --- | --- |
@@ -6617,7 +6647,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It reads the value of a git option too, so a folder named `credential` or `credential-<something>` must be written with `./` before it.
 - **Owner-only commands, every session.**
   `klyro track set`, `klyro track remove`, `klyro decision answer`, `klyro ticket approve-merge`, `klyro ticket priority` and `klyro config set` of `gates` or a `gates.*` key, or of `sessions.worker.allowPreviewRuntime` or a parent that holds it, are the owner's, in their own terminal or on the web page, and `klyro linear key` with its `status`, `set` and `remove`, `klyro linear teams`, `klyro linear connect` and `klyro linear disconnect`, `klyro env` with all its commands, and `klyro push` with its `setup`, `status`, `remove` and `test`, in their own terminal only.
-  So are `klyro draft edit`, `approve`, `return`, `publish` and `abandon`, of which only `return` exists yet; the guard refuses all five.
+  So are `klyro draft edit`, `approve`, `return`, `publish` and `abandon`, of which `approve`, `return` and `publish` exist yet; the guard refuses all five.
   So is `klyro runtime sign-in`, in their own terminal alone: it also refuses without a terminal, since a session that signs a runtime in could move Klyro's sessions to another account.
   The localhost page starts the same sign-in only with the passkey's signature (see "API", Sign-in terminal).
   `klyro runtime list` stays open to sessions.

@@ -6,7 +6,7 @@ import type { Runner } from "../exec.js";
 import { approvalOptions, approvalStanding, approveDraft, changesSinceApproval } from "./approval.js";
 import { type CheckResult, checkRevision } from "./check.js";
 import type { Draft, DraftAuthor, DraftContent, DraftPublishing, DraftState } from "./model.js";
-import { publishDraft, type PublishOptions, type PublishPlan, publishPlan, type PublishServices } from "./publish.js";
+import { audienceOf, type PublishAudience, publishAudience, publishDraft, type PublishOptions, type PublishPlan, publishPlan, type PublishServices } from "./publish.js";
 import { DraftError, type DraftStore, newestOf } from "./store.js";
 
 export interface DraftsServiceDeps {
@@ -130,6 +130,17 @@ export class DraftsService {
   /** What publishing opens and links, and which steps are done. It reads only, and calls no tracker. */
   publishPlan(id: string, options: Pick<PublishOptions, "parentRepo"> = {}): Promise<PublishPlan> {
     return publishPlan(id, options, this.deps);
+  }
+
+  /** Where the issues that are still to open go, and who can read them. It calls no tracker. */
+  publishAudience(id: string, options: Pick<PublishOptions, "parentRepo"> = {}): Promise<PublishAudience> {
+    return publishAudience(id, options, this.deps);
+  }
+
+  /** The plan and its audience, from one read of the draft. */
+  async publishPreview(id: string, options: Pick<PublishOptions, "parentRepo"> = {}): Promise<{ readonly plan: PublishPlan; readonly audience: PublishAudience }> {
+    const plan = await this.publishPlan(id, options);
+    return { plan, audience: await audienceOf(plan, this.deps) };
   }
 
   private async writeReturn(draft: Draft, { revision, hash, reason }: { readonly revision: number; readonly hash: string; readonly reason: string }): Promise<void> {
