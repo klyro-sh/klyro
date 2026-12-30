@@ -22,8 +22,12 @@ Both are also in Settings > Housekeeping. The hourly `daily` job then fetches th
 Under its buttons the item also shows what the release would bring, as of the last hourly check:
 
 - the version to use, by the rule [below](#choose-the-commit-and-the-version), and whether `package.json` on `main` has it or a pull request must set it first;
+- once `main` has that version, the newest commit to tag: one of the newest 20 on `main` that follows the last release, has the version and has green CI, macOS included. The item says how many later changes are not in it, and whether they add a security fix. Without such a commit it says how the full checks stand on the newest one. Klyro reads CI from GitHub with your sign-in; when it cannot, the item says so;
+- the commands to get `main`, sign the tag, check it and push it, as below, with the version and the commit filled in and a Copy button on each. They show only with a commit to tag. Run them in a clone of your own, with the path of your own public key;
 - a tag that is in Klyro's clone and not on GitHub, when it has the highest number: that number counts as used until you delete the tag there;
 - the changelog entries merged since the last release, security fixes first. It lists 20 and counts the others.
+
+The commands do not show while GitHub has a newer release tag on `main` that does not pass the check now, for example because its key left the list: an install may run that release, and checks the next one with its signers file. [Change who may sign](#change-who-may-sign) has the steps.
 
 The item goes once the tag you pushed is found. "Not now" hides it for 7 days, or until another security fix merges. Klyro only reminds: it signs, creates and pushes no tag. When the check fails, for example because the clone tracks another repository, the item stays as it was, and System > Health names a step that keeps failing.
 

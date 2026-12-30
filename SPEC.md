@@ -247,6 +247,7 @@ Guarantees Klyro relies on:
 | Search changes | Finds changes by text, such as the ones whose body closes a ticket. |
 | Read CI jobs (optional) | Returns the newest run of the repo's CI workflow on a commit, with its status, attempt, link and its jobs' latest attempts (name, status, conclusion, runner, step count, link). On GitHub, `ci.yml`'s runs and jobs (`src/github/actions.ts`). |
 | Read the default branch's CI (optional) | Returns the newest CI run a push to the default branch started, with its branch, commit and the same fields; a pull request's run never counts. |
+| List the CI runs of pushes to a branch (optional) | Returns the newest 50 runs of the repo's CI workflow that a push to a named branch started (commit, run number, status, conclusion), and, by a run's id, its jobs' latest attempts. The release reminder reads them. |
 | Re-run failed jobs (optional) | Re-runs the failed and cancelled jobs of a CI run; the clerk uses it for the macOS re-runs (see "Merge"). |
 | Read a head's runs (optional) | Returns every CI run, of any workflow, on exactly one commit whose head is in the change's own repo and not a fork: its workflow (id and name), event, run number, branch, status, conclusion, attempt and link. `klyro change rerun` uses it ("Session sandbox"). |
 | Re-run failed jobs once (optional) | The same re-run, sent once; when its answer is lost, the host says it may have worked. `klyro change rerun` uses it. |
@@ -3721,7 +3722,7 @@ Every action runs through the same service or function as its `klyro` command, a
 Two actions have no command, so their dialogs show none: confirming a new device or client (`settle-notice`, see "Identity") and putting off the reminder that a release is due (`release-not-now`, see "The release reminder").
 Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, or the commit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
 Text that is also printed in a terminal, such as the clerk's events for the managers and its log, keeps its commands.
-Only what needs the operating system or another tool (installing a scanner, `gh auth login`, `loginctl enable-linger`) is shown as a command to copy, with why the page cannot run it.
+Only what needs the operating system or another tool (installing a scanner, `gh auth login`, `loginctl enable-linger`, signing and pushing a release's tag) is shown as a command to copy, with why the page cannot run it.
 
 - **Navigation:** eight places, Inbox (`/inbox`), Board (`/board`), Sessions, Shipped, Memory, Environments, System (its Health tab) and Settings.
   Above 720px wide they are in a yellow sidebar at the left, 208px wide and as high as the window, with System and Settings at the bottom and the away line at the foot.
@@ -6208,7 +6209,7 @@ It never signs, creates or pushes a tag.
   An entry over 64 KiB, or one in a form `readEntry` (`src/changelog.ts`) refuses, counts as one without the marker.
   Git gives the sizes first, so the content of a larger one is never read.
   The log, the sizes and the contents take three git processes at most, however many entries there are.
-- **What the release would bring** (`src/release-steps.ts`) is worked out while a release is due, also while "Not now" hides the item, from the clone alone.
+- **What the release would bring** (`src/release-steps.ts`) is worked out while a release is due, also while "Not now" hides the item, from the clone and, for the commit to tag alone, from CI on GitHub.
   The entries are the changelog entries that those changes added; without a valid release, all that were added on the branch.
   A path that was added twice counts once, by its newest commit, and as a security fix when any of its adds had the marker.
   At most 20 are recorded, security fixes first and then newest first, each with its type, its pull request number or short commit id, and its text on one line, escaped and cut to 200 characters; the others are counted.
@@ -6217,7 +6218,18 @@ It never signs, creates or pushes a tag.
   Else it is `0.1.0` without such a tag, and otherwise the highest of them with its minor number raised when one of the entries is a `feature` or a `change`, or its patch number when none is; the item then says that a pull request sets that version first.
   Klyro never raises the major number.
   When the remote has no tag of the highest one's name, the item says so.
-- **A failure there** never fails the step and changes nothing about why a release is due: the record then has no details, and the step's line and the page say so.
+- **The commit to tag** is looked for only when the tracked commit has the suggested version.
+  It is the newest of the newest 20 first-parent commits that descends from the last valid release, has the version in its `package.json` and has green CI.
+  CI on a commit is its newest run of `ci.yml` that a push to `main` started, among the newest 50, and it is green when the run succeeded and its latest jobs hold the full checks on Ubuntu and on macOS, both with `success`.
+  One step reads one list of runs and the jobs of at most 5 runs with the owner's sign-in, and stops waiting for GitHub after 60 seconds in all.
+  The item says how many later commits are not in the commit to tag, and whether one of them added a security fix.
+  Without one it names the newest commit with the state of both full checks (passed, failed, did not run, still running), whether another job failed or runs, and whether a limit ended the search.
+  When GitHub cannot be read it says that; when git fails, that the commit is not known yet.
+  Names, conclusions and errors from GitHub are compared, never recorded or shown.
+- **The commands** to get `main`, sign the tag, check it and push it are those of `docs/releasing.md`, built as the item is read from the version, the commit id and the last valid release's tag, each in its exact form.
+  They show only with a commit to tag, and Klyro runs none of them.
+  They do not show while the remote has a tag with a release name, higher than the last valid release, whose commit is on the tracked branch or which the clone does not hold: an install may run that release and check the next one with its signers file.
+- **A failure there** never fails the step and changes nothing about why a release is due: the record then has no details, or none on the commit to tag, and the step's line and the page say so.
 - **A check that cannot be made** (a failed fetch, remote tags that cannot be listed, a shallow clone, a missing tool, no usable signers file) makes the step fail with the reason and leaves the record as it was.
   It never reads as "nothing is due" or "no release".
 - **The record** is `<state>/release-reminder.json`: the repository, the commit judged, the last release's tag and time, since when a release is due and why, how many changes wait, the pull request numbers of the security fixes (or short commit ids), what the release would bring, and the last "Not now".
@@ -6225,7 +6237,7 @@ It never signs, creates or pushes a tag.
   The start stays while a release is due and begins anew with a new release.
 - **The Inbox item** (kind `release`, id `release:<repo>`) shows while the record says that a release is due and is about the repository that is set.
   Its text holds only fixed words, counts, days, pull request numbers and short commit ids: no text from a commit, a tag or a changelog entry.
-  The entries' texts are only in its field `release`, with the version, and the page shows them as plain text under the buttons.
+  The entries' texts are only in its field `release`, with the version, the commit to tag and the commands, and the page shows them as plain text under the buttons.
   It names at most five security fixes and counts the rest.
   It counts as waiting.
 - **"Not now"** (`POST /updates/release-not-now` with the commit the page showed) hides the item for 7 days.

@@ -1169,7 +1169,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "releaseReminder.repo": {
     title: "Release reminder",
-    what: "The repository, as owner/repo, whose signed releases you cut. The daily job then looks in Klyro's own clone, which must track that repository, and the Inbox shows one item while a release is due. Code only, no model.",
+    what: "The repository, as owner/repo, whose signed releases you cut. The daily job then looks in Klyro's own clone, which must track that repository, and the Inbox shows one item while a release is due. Once main has the version to release, the job also reads CI on main from GitHub with your sign-in, and the item names the commit to tag with the commands for you to run. Code only, no model.",
     when: "Set it only when you hold a key that signs releases of that repository.",
     default: "null: no reminder.",
     risk: "low",
