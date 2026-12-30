@@ -291,6 +291,7 @@ flowchart LR
   - `ci-runs.ts`: `ci-runs.json`: each ticket's failed CI run URL, recorded by the clerk with its `ci-failed`, for the Related links in the Inbox and on the Board.
   - `closed-tickets.ts`: how the clerk follows a closed ticket whose tracker does not show its last status.
   - `finding-answers.ts`: which answer about a held review finding counts and whether a "fix" still stands.
+  - `finding-reply.ts`: the mark with which a worker's reply says that it fixed a review finding, written by `--fixed` of `klyro change reply` and `comment`; nothing else spells it; and the check of a finding id.
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
   - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
@@ -645,6 +646,7 @@ In short:
 - Every finding of an AI review keeps the PR at "changes requested", whatever its severity: a "Passed with findings" verdict and a low finding block the merge as much as a high one.
   The review's summary comment lists every open finding with its id, and that table is the list to settle, not the open threads: a finding can stand with its thread resolved.
   Settle each one by fixing it, or by contesting it in its thread or in a comment that quotes its id, until a review comes back with no findings.
+  A fix needs no reply when you never answered that finding; when you did, or want to write one, reply with `--fixed` right before the push (`klyro change reply <thread> --body-file <file> --fixed`, or `klyro change comment --body-file <file> --fixed <id>` for a finding with no thread), since a reply without it counts as a contest.
   That a finding is outside the ticket's scope is no reason alone to contest it when the fix is small.
   When the next review keeps a contested finding, fix it, also when the fix is large, unless it would break something or go against the brief or an owner decision: then tell the manager with `klyro worker ask`.
 - Every push to a PR starts an AI review that approves the PR or requests changes, so batch the fixes for a review's findings into one push.
