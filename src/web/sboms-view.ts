@@ -1,5 +1,5 @@
 import { parseRepo } from "../github/refs.js";
-import { defaultSbomList, loadDefaultSbom } from "../quality/sbom-default.js";
+import { type DefaultSbom, defaultSbomList, loadDefaultSbom } from "../quality/sbom-default.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { HttpError } from "./api.js";
 import { SBOM_FORMATS, type SbomRepoRow, type SbomsView } from "./shared-admin.js";
@@ -16,6 +16,8 @@ export interface SbomSources {
 export class SbomPages {
   readonly #sources: SbomSources;
   readonly #list: () => Promise<SbomRepoRow[]>;
+  /** The records being read, by repo and commit: a record can be 64 MB, so requests that come together share one, and none is kept. */
+  readonly #reading = new Map<string, Promise<DefaultSbom | undefined>>();
 
   constructor(sources: SbomSources) {
     this.#sources = sources;
@@ -34,15 +36,27 @@ export class SbomPages {
   /** The document a query names, as it is stored. */
   async document(query: URLSearchParams): Promise<Record<string, unknown>> {
     const { repo, commit, lockfile, format } = documentQuery(query);
-    const sbom = await loadDefaultSbom(this.#sources.stateDir, repo).catch((error: unknown) => {
-      this.#sources.report(`The SBOM of ${repo} could not be read: ${(error as Error).message}`);
-      throw new HttpError(500, UNREAD);
-    });
+    const sbom = await this.#read(repo, commit);
     if (sbom === undefined) throw new HttpError(404, "Klyro has no SBOM of this repo's default branch");
     if (sbom.record.commit !== commit) throw new Refusal("Klyro made a newer SBOM meanwhile; reload the list");
     const entry = sbom.record.lockfiles[lockfile];
     if (entry === undefined || !("packages" in entry)) throw new HttpError(404, "this SBOM has no document of that lockfile");
     return entry[format];
+  }
+
+  #read(repo: string, commit: string): Promise<DefaultSbom | undefined> {
+    const key = `${repo.toLowerCase()} ${commit}`;
+    let reading = this.#reading.get(key);
+    if (reading === undefined) {
+      reading = loadDefaultSbom(this.#sources.stateDir, repo)
+        .catch((error: unknown) => {
+          this.#sources.report(`The SBOM of ${repo} could not be read: ${(error as Error).message}`);
+          throw new HttpError(500, UNREAD);
+        })
+        .finally(() => this.#reading.delete(key));
+      this.#reading.set(key, reading);
+    }
+    return reading;
   }
 }
 

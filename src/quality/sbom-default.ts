@@ -70,6 +70,12 @@ async function loadState(dir: string): Promise<DefaultState | undefined> {
   }
 }
 
+/** The current SBOM of a repo's default branch. */
+export interface DefaultSbom {
+  readonly branch: string;
+  readonly record: SbomRecord;
+}
+
 /**
  * The SBOM of a repo's default branch, or undefined when there is none, also
  * when the files in its folder are those of another repo, since two names can
@@ -77,7 +83,7 @@ async function loadState(dir: string): Promise<DefaultState | undefined> {
  * first. What `loadSbom` says of the record's texts holds here too. An error
  * names the damaged file by its full path. The download in the web app calls it.
  */
-export async function loadDefaultSbom(stateDir: string, repo: string): Promise<{ readonly branch: string; readonly record: SbomRecord } | undefined> {
+export async function loadDefaultSbom(stateDir: string, repo: string): Promise<DefaultSbom | undefined> {
   const state = await loadState(repoFolder(stateDir, "sboms", repo));
   if (state?.commit === undefined || state.branch === undefined || !isSameRepo(state.repo, repo)) return undefined;
   const record = await loadSbom(stateDir, repo, state.commit);
@@ -102,15 +108,21 @@ interface KeptSummary {
  * A record can be 64 MB, so its summary is kept in memory while its file stays
  * the same, records are read one after the other, and calls that come together
  * share one reading. `report` gets why something could not be read, which can
- * name a path of this machine.
+ * name a path of this machine, and gets it again only once a listing was without it.
  */
 export function defaultSbomList(stateDir: string, report: (line: string) => void): () => Promise<SbomRepoRow[]> {
   let kept = new Map<string, KeptSummary>();
+  let reported = new Set<string>();
   let running: Promise<SbomRepoRow[]> | undefined;
 
   const listAll = async (): Promise<SbomRepoRow[]> => {
     // Only what this reading used is kept for the next one.
     const used = new Map<string, KeptSummary>();
+    const told = new Set<string>();
+    const reportNew = (line: string) => {
+      if (!reported.has(line)) report(line);
+      told.add(line);
+    };
     const summaryOf = async (file: string): Promise<RecordSummary | undefined> => {
       const at = await stat(file).catch((error: unknown) => {
         if (isNotFound(error)) return undefined;
@@ -135,10 +147,11 @@ export function defaultSbomList(stateDir: string, report: (line: string) => void
     };
     const rows: SbomRepoRow[] = [];
     for (const name of await folderNames(stateDir)) {
-      const row = await rowOf(stateDir, name, summaryOf, report);
+      const row = await rowOf(stateDir, name, summaryOf, reportNew);
       if (row !== undefined) rows.push(row);
     }
     kept = used;
+    reported = told;
     return rows.sort((a, b) => a.repo.localeCompare(b.repo, "en"));
   };
 

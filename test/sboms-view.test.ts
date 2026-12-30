@@ -144,7 +144,34 @@ describe("the list of SBOMs", () => {
   });
 });
 
+describe("the log of the list", () => {
+  it("gets a trouble once while it stands, and again when it comes back", async () => {
+    const w = await world();
+    await w.put("p__q", "default.json", "{");
+    await w.pages.list();
+    await w.pages.list();
+    expect(w.log).toHaveLength(1);
+    await w.noCommit("p__q", "p/q");
+    await w.pages.list();
+    await w.put("p__q", "default.json", "{");
+    await w.pages.list();
+    expect(w.log).toHaveLength(2);
+    expect(w.log[1]).toBe(w.log[0]);
+  });
+});
+
 describe("the document of an SBOM", () => {
+  it("reads the record once for requests that come together, and again for a later one", async () => {
+    const w = await world();
+    await w.made("o__r", "o/r");
+    // loadDefaultSbom reads default.json, then the record.
+    vi.mocked(readFile).mockClear();
+    expect(await Promise.all([w.document(), w.document({ repo: "O/r", format: "spdx" })])).toEqual([CDX, SPDX]);
+    const once = vi.mocked(readFile).mock.calls.length;
+    await w.document();
+    expect(vi.mocked(readFile).mock.calls.length).toBe(2 * once);
+  });
+
   it("is the stored one in either format, whatever the case of the repo's name", async () => {
     const w = await world();
     await w.made("o__r", "O/r");
