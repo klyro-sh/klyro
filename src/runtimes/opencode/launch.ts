@@ -2,6 +2,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { isInside } from "../../paths-inside.js";
 import { PROVIDER_MODEL as MODEL } from "../../patterns.js";
 
+/** On purpose: the pattern is in src/patterns.ts for the Settings page, and what is built on this file takes it from here. */
 export { MODEL };
 
 /**

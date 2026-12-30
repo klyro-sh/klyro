@@ -1,6 +1,7 @@
 import { SECRET_NAME } from "../patterns.js";
 import { InvalidRequest } from "../refusal.js";
 
+/** On purpose: the pattern is in src/patterns.ts for the Settings page, and the server's code takes it from here with the rest of the store's rules. */
 export { SECRET_NAME };
 
 /**
