@@ -136,7 +136,7 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro change ready *",
   // It takes no arguments either, so the same holds.
   "klyro change rerun *",
-  // It takes only `--body-file <file>`, which the ` *` lets through; the command checks the file itself.
+  // It takes only `--body-file <file>` and `--fixed <id>`, which the ` *` lets through; the command checks the file and each id itself.
   "klyro change comment *",
   // Takes a ref, as the other reads do; it changes nothing, and marks and escapes the text it prints.
   "klyro change threads *",

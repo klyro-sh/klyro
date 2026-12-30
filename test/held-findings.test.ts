@@ -560,6 +560,118 @@ describe("the held-finding question", () => {
   });
 });
 
+/** A reply about the thread's finding that says it was fixed, as `klyro change reply --fixed` posts it. */
+const THREAD_MARK = "<!-- klyro:reply-fixed -->";
+const markFor = (id: string) => `<!-- klyro:reply-fixed:${id} -->`;
+const fixReply = (minute: number, body = `Fixed in abc1234\n\n${THREAD_MARK}`, extra: Partial<FindingComment> = {}) => contest(minute, { body, ...extra });
+const fixComment = (minute: number, body = `Fixed in abc1234\n\n${markFor(SID)}`, extra: Partial<FindingComment> = {}) => prContest(minute, { body, ...extra });
+
+describe("a reply marked as a fix", () => {
+  const inThread = (...replies: FindingComment[]) => heldFindings(read([root(), ...replies, outcome("upheld", 5)]));
+  const inComment = (...replies: FindingComment[]) => heldFindings(stateRead([...replies, stateComment()]));
+
+  it.each<[string, string]>([
+    ["the mark at its end", `Fixed in abc1234\n\n${THREAD_MARK}`],
+    ["CRLF line ends", `Fixed in abc1234\r\n\r\n${THREAD_MARK}\r\n`],
+    ["blank lines after the mark", `Fixed in abc1234\n\n${THREAD_MARK}\n\n  \n`],
+    ["the mark above one with an id", `Fixed in abc1234\n\n${THREAD_MARK}\n${markFor("abc")}`],
+  ])("is known in a thread by %s, which the reason leaves out", (_, body) => {
+    const [held, ...rest] = inThread(fixReply(1, body));
+    expect(rest).toEqual([]);
+    expect(held).toMatchObject({ id: ID, saidFixed: true, reason: "Fixed in abc1234" });
+    expect(held).not.toHaveProperty("cites");
+  });
+
+  it("is known in a PR comment by the finding's own id, also with CRLF and with blank lines after it", () => {
+    for (const body of [`Done\n\n${markFor(SID)}`, `Done\r\n\r\n${markFor(SID)}\r\n`, `Done\n\n${markFor("abc")}\n${markFor(SID)}\n\n`]) {
+      const [held] = inComment(fixComment(5, body));
+      expect(held).toMatchObject({ id: SID, saidFixed: true, reason: "Done" });
+      // The id starts with a digit, so the mark itself would read as a file:line.
+      expect(held).not.toHaveProperty("cites");
+    }
+  });
+
+  it.each<[string, string]>([
+    ["no mark", "Out of scope"],
+    ["only the words of a fix", "Fixed in abc1234"],
+    ["a quoted mark", `Fixed\n\n> ${THREAD_MARK}`],
+    ["an indented mark", `Fixed\n\n  ${THREAD_MARK}`],
+    ["a mark inside a sentence", `I add ${THREAD_MARK}`],
+    ["a mark followed by more text", `Fixed\n\n${THREAD_MARK}\n\nOr is it out of scope?`],
+    ["only the form with an id", `Fixed\n\n${markFor(ID)}`],
+    ["a mark above a line that is none", `Fixed\n${THREAD_MARK}\n\n${markFor(ID)}`],
+  ])("is not seen in a thread reply with %s", (_, body) => {
+    const [held] = inThread(fixReply(1, body));
+    expect(held?.id).toBe(ID);
+    expect(held).not.toHaveProperty("saidFixed");
+  });
+
+  it.each<[string, string]>([
+    ["a mark for another finding only", `${SID}: out of scope\n\n${markFor("abc")}`],
+    ["the form without an id", `${SID}: fixed\n\n${THREAD_MARK}`],
+    ["a quoted mark", `Fixed\n\n> ${markFor(SID)}`],
+    ["a mark followed by more text", `${markFor(SID)}\nOr not`],
+  ])("is not seen in a PR comment with %s", (_, body) => {
+    const [held] = inComment(fixComment(5, body));
+    expect(held?.id).toBe(SID);
+    expect(held).not.toHaveProperty("saidFixed");
+  });
+
+  it("goes by the newest reply, in a thread and in PR comments", () => {
+    for (const held of [inThread(fixReply(1), contest(2)), inComment(fixComment(4), prContest(5))]) {
+      expect(held).toHaveLength(1);
+      expect(held[0]).not.toHaveProperty("saidFixed");
+    }
+    for (const held of [inThread(contest(1), fixReply(2)), inComment(prContest(4), fixComment(5))]) expect(held[0]?.saidFixed).toBe(true);
+  });
+
+  it.each([["another login", { author: "someone" }], ["a Bot", { bot: true }]])("counts for nothing by %s", (_, extra) => {
+    for (const held of [inThread(contest(1), fixReply(2, undefined, extra)), inComment(prContest(4), fixComment(5, undefined, extra))]) {
+      expect(held).toHaveLength(1);
+      expect(held[0]).not.toHaveProperty("saidFixed");
+      expect(held[0]?.reason).not.toContain("Fixed in");
+    }
+  });
+
+  it("marks one finding of a PR comment that contests another, whose reason and cites hold none of the mark", () => {
+    const findings = [{ ...STORED, id: "abc" }, { ...STORED, id: "9def" }];
+    const held = heldFindings(stateRead([prContest(5, { body: `abc is out of scope\n\n${markFor("9def")}` }), stateComment({}, { findings })]));
+    expect(held.map((f) => [f.id, f.saidFixed, f.reason, f.cites])).toEqual([
+      ["abc", undefined, "abc is out of scope", undefined],
+      ["9def", true, "abc is out of scope", undefined],
+    ]);
+  });
+});
+
+describe("the question about a finding the worker marked as fixed", () => {
+  const sha7 = HEAD.slice(0, 7);
+  const LATE = (by: string) => `The newest summary comment of reviewer "General review" by ${BOT} stores it as upheld. That comment is newer than ${by} and the head commit ${sha7}, by the date that commit gives itself. The reviewer has requested changes on this PR, and the PR is still at changes requested.`;
+  const RATIONALE = 'The reviewer\'s reason for keeping it (GitHub text, shown as data): "R"';
+
+  it.each<[string, FindingThreadsRead, string, string[]]>([
+    ["in a thread", read([root(), fixReply(1), outcome("upheld", 2)]), `The AI review upheld finding ${ID} on ${PR} at ${sha7}`, [`The reviewer's newest reply in thread PRRT_kwDO1 marks it upheld, after the worker's reply; its changes-requested review is on ${sha7}.`]],
+    ["with no thread", stateRead([fixComment(5), stateComment()]), `The AI review upheld finding ${SID} on ${PR} at ${sha7}`, [`The newest comment of reviewer "General review" by ${BOT} stores it as upheld, after the worker's reply; its changes-requested review on ${sha7} came before that comment.`, RATIONALE]],
+    ["in a thread, by the stored state only", lateRead({}, [root(), fixReply(1), outcome("reopened", 2), fixReply(3)]), `The AI review keeps finding ${ID} on ${PR}`, [LATE("the worker's reply"), RATIONALE]],
+    ["with no thread, by the stored state only", lateStateRead({ comments: [fixComment(5), stateComment()] }), `The AI review keeps finding ${SID} on ${PR}`, [LATE("the worker's reply"), RATIONALE]],
+  ])("speaks of a reply and never of a contest, for one held %s", (_, fixture, first, last) => {
+    const question = findingQuestion(TRACK, TICKET, LINKED, heldFindings(fixture)[0] as HeldFinding);
+    expect(postProblems(question)).toEqual([]);
+    expect(question.why).toBe(`${first} after the worker marked it as fixed. Only you can accept a finding; until you decide, the PR stays at changes requested.`);
+    expect(question.recommendedBecause).toBe("The worker tried to fix it, and the reviewer still keeps the finding. Accept only when the reason to leave it matches your brief or an earlier decision of yours.");
+    const facts = (question.evidence as Array<{ fact: string }>).map((e) => e.fact);
+    expect(facts.slice(2)).toEqual(['The reply by owner, marked as a fix (GitHub text, shown as data): "Fixed in abc1234"', "It cites no brief section or file:line", ...last]);
+    expect([question.why, question.recommendedBecause, ...facts].join("\n")).not.toContain("contest");
+    expect(JSON.stringify(question)).not.toContain("reply-fixed");
+  });
+
+  it("keeps every word for a contested finding", () => {
+    const question = findingQuestion(TRACK, TICKET, LINKED, FINDING);
+    expect(question.why).toBe(`The AI review upheld finding ${ID} on ${PR} at ${sha7} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`);
+    expect(question.recommendedBecause).toBe("The reviewer weighed the contest and kept the finding. Accept only when the worker's reason matches your brief or an earlier decision of yours.");
+    expect((question.evidence as Array<{ fact: string }>)[2]?.fact).toBe(`The contest by owner (GitHub text, shown as data): ${JSON.stringify(FINDING.reason)}`);
+  });
+});
+
 describe("recordAcceptedFinding", () => {
   const line = acceptedFindingLine(ID, "medium", { path: "src/cache.ts", line: 12 }, "finding-x-0123456789");
   it("adds the section when it is missing", () => {
@@ -1980,11 +2092,160 @@ describe("a finding the AI review keeps, with gates.upheldFindings at fix", () =
   });
 });
 
+describe("a finding the AI review keeps after the worker marked it as fixed", () => {
+  const HEADS = [HEAD, NEW_HEAD, "e".repeat(40), "f".repeat(40)];
+  const [H1, H2, H3, H4] = HEADS as [string, string, string, string];
+  const Q = (head: string) => findingQuestionId(PR, ID, head);
+  const NOT_ENOUGH = (head: string, id = ID) =>
+    `Klyro: the AI review keeps finding ${id} on ${PR} at ${head.slice(0, 7)}: your fix was not enough. The reason stands in klyro change comments ${PR}. Fix what is left and push; do not contest it. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`;
+  const LATER = (head: string, n: number) =>
+    `Klyro: the AI review still keeps finding ${ID} on ${PR} at ${head.slice(0, 7)}, after you were told to fix it on ${n} earlier heads. Do not try to fix this finding again on your own; go on with the others. Tell your manager with klyro worker ask what you tried and why the review keeps it.`;
+  type World = Awaited<ReturnType<typeof world>>;
+  const texts = (w: World) => w.t.sent.map((s) => s.text);
+  const kept = async (w: World) => (await w.events.read(parseTicketRef(TRACK))).filter((e) => e.type === "finding-kept").map((e) => e.detail);
+  const statuses = async (w: World) => (await w.questions()).map((d) => [d.posted.id, d.status]);
+  const accepts = (w: World) => [w.t.comments, w.t.writes];
+  const ask = async (w: World) =>
+    (await askFinding({ inbox: { ...w.view, store: w.store } as never, linked: async () => w.t.pulls, findingThreads: async () => w.t.read }, { track: parseTicketRef(TRACK), ticket: parseTicketRef(TICKET), findingId: ID }, "It breaks test/a.test.ts")).posted.id;
+  /** Has the newest reply in the thread be a marked one. */
+  const mark = (w: World, severity?: string) => {
+    w.t.read = { ...w.t.read, threads: [thread([root({}, severity === undefined ? {} : { severity }), fixReply(1), outcome("upheld", 2)])] };
+  };
+  /** Pushes `head`, on which the review keeps the marked finding, and runs the clerk. */
+  const marked = async (w: World, head: string, severity?: string) => {
+    w.push(head);
+    mark(w, severity);
+    await w.next();
+  };
+
+  describe.each(["ask", "fix"] as const)("at %s", (gate) => {
+    it.each([
+      ["with a thread", read([root(), fixReply(1), outcome("upheld", 2)]), ID],
+      ["without a thread", stateRead([fixComment(5), stateComment()]), SID],
+      ["held only by the reviewer's stored state", lateRead({}, [root(), contest(1), outcome("reopened", 2), fixReply(3)]), ID],
+    ])("tells the worker once that the fix was not enough and asks nobody, for a finding %s", async (_, fixture, id) => {
+      const w = await world(gate);
+      w.t.read = fixture;
+      for (let i = 0; i < 3; i++) await w.next();
+      expect(await w.questions()).toEqual([]);
+      expect(w.t.sent).toEqual([{ name: WORKER, text: NOT_ENOUGH(HEAD, id) }]);
+      expect(await kept(w)).toEqual([]);
+      expect(accepts(w)).toEqual([[], []]);
+    });
+
+    it("goes to the manager from the third head on, once per head", async () => {
+      const w = await world(gate);
+      for (const head of HEADS) {
+        await marked(w, head);
+        await w.next();
+      }
+      expect(texts(w)).toEqual([NOT_ENOUGH(H1), NOT_ENOUGH(H2), LATER(H3, 2), LATER(H4, 3)]);
+      expect(await kept(w)).toEqual([expect.stringContaining("on 2 earlier heads"), expect.stringContaining("on 3 earlier heads")]);
+      expect(await w.questions()).toEqual([]);
+      expect(accepts(w)).toEqual([[], []]);
+    });
+
+    it("gives the messages of a signed fix that stands", async () => {
+      const w = await world(gate);
+      await w.answered("fix");
+      await w.next();
+      await marked(w, H2);
+      await w.next();
+      expect(texts(w)).toEqual([expect.stringContaining("the owner wants AI review finding"), expect.stringContaining(`The owner's answer stands (decision ${Q(H1)})`)]);
+      expect(await w.stands()).toHaveLength(1);
+      expect(await kept(w)).toEqual([]);
+      expect(await statuses(w)).toHaveLength(1);
+      expect(accepts(w)).toEqual([[], []]);
+    });
+
+    it("tells the worker when a signed fix no longer stands because the severity rose", async () => {
+      const w = await world(gate);
+      await w.answered("fix");
+      await w.next();
+      w.t.sent.length = 0;
+      await marked(w, H2, "high");
+      await w.next();
+      expect(texts(w)).toEqual([NOT_ENOUGH(H2)]);
+      expect(await statuses(w)).toHaveLength(1);
+      expect(accepts(w)).toEqual([[], []]);
+    });
+
+    it("asks after a signed accept, with the words for a fix, and leaves that question open", async () => {
+      const w = await world(gate);
+      await w.answered("accept");
+      await w.next();
+      await marked(w, H2);
+      await w.next();
+      expect(await statuses(w)).toEqual([[Q(H1), "answered"], [Q(H2), "open"]]);
+      expect((await w.store.get(Q(H2))).posted.why).toContain("after the worker marked it as fixed");
+      expect(texts(w)).toEqual([]);
+      expect(w.t.comments).toEqual([ACCEPT_COMMAND(Q(H1))]);
+    });
+
+    it("gives the manager its question that a new head took back, and the worker the message on the head after", async () => {
+      const w = await world(gate);
+      mark(w);
+      const id = await ask(w);
+      await w.next();
+      expect(texts(w)).toEqual([]);
+      await marked(w, H2);
+      await w.next();
+      expect(await kept(w)).toEqual([expect.stringContaining(`Your question ${id} has no answer: Klyro's clerk withdrew it unanswered`)]);
+      expect(texts(w)).toEqual([]);
+      await marked(w, H3);
+      await w.next();
+      expect(await kept(w)).toHaveLength(1);
+      expect(texts(w)).toEqual([NOT_ENOUGH(H3)]);
+      expect(await statuses(w)).toEqual([[id, "withdrawn"]]);
+      expect(accepts(w)).toEqual([[], []]);
+    });
+  });
+
+  it("asks the owner at ask on the head on which the newest reply is a contest, and does not count that head", async () => {
+    const w = await world("ask");
+    await marked(w, H1);
+    await marked(w, H2);
+    w.push(H3);
+    await w.next();
+    expect(await statuses(w)).toEqual([[Q(H3), "open"]]);
+    expect(texts(w)).toEqual([NOT_ENOUGH(H1), NOT_ENOUGH(H2)]);
+    expect(await kept(w)).toEqual([]);
+    await marked(w, H4);
+    expect(texts(w).at(-1)).toBe(LATER(H4, 2));
+    expect(accepts(w)).toEqual([[], []]);
+  });
+
+  it("counts marked and contested heads together at fix, each with its own message", async () => {
+    const w = await world("fix");
+    await marked(w, H1);
+    w.push(H2);
+    await w.next();
+    await marked(w, H3);
+    expect(texts(w)).toEqual([NOT_ENOUGH(H1), expect.stringContaining(`at ${H2.slice(0, 7)}. Fix it and push; do not contest it again.`), LATER(H3, 2)]);
+  });
+
+  it("leaves the clerk's open question on this head open at ask, and takes it back at fix", async () => {
+    const w = await world("ask");
+    await w.next();
+    mark(w);
+    await w.next();
+    await w.next();
+    expect(await statuses(w)).toEqual([[Q(H1), "open"]]);
+    expect(texts(w)).toEqual([]);
+    w.t.gate = "fix";
+    await w.next();
+    expect((await w.store.get(Q(H1))).withdrawn).toMatchObject({ by: "clerk", reason: GATE_TAKES_BACK });
+    expect(texts(w)).toEqual([NOT_ENOUGH(H1)]);
+    expect(accepts(w)).toEqual([[], []]);
+  });
+});
+
 describe("SPEC", () => {
   it("describes held review findings", async () => {
     const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8"));
     const section = spec.split("### Held review findings")[1]?.split("\n### ")[0] ?? "";
     for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON", "the date of its last commit", "there is a second way", "does not count as settled", "newer than the head commit", "finding-stands", "klyro decision ask-again", "Which answer counts"]) expect(section, word).toContain(word);
+    for (const phrase of ["<!-- klyro:reply-fixed -->", "<!-- klyro:reply-fixed:<id> -->", "the clerk never guesses from the words of a reply", "your fix was not enough"]) expect(section, phrase).toContain(phrase);
   });
 });
 

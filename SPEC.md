@@ -1477,22 +1477,30 @@ After each push, and after each review request with nothing to push, the worker 
 
 ### Held review findings
 
-A worker that contests an AI review finding, in its thread or by a PR comment that quotes its id, may have the next review uphold it.
+A worker that answers an AI review finding, in its thread or by a PR comment that quotes its id, may have the next review uphold it.
+The answer is a contest, or, with the mark that `--fixed` adds (see "A reply about a fix"), a fix.
 Only the owner can accept it then (`@klyro-worker-bee accept <id> <reason>`), with a signed answer in the decision inbox that the clerk acts on.
-What the clerk does first follows `gates.upheldFindings`: at `fix`, the default, it tells the worker to fix the finding and asks nobody; at `ask` it asks the owner.
+What the clerk does first follows `gates.upheldFindings`: at `fix`, the default, it tells the worker to fix the finding and asks nobody; at `ask` it asks the owner about a contested one, and tells the worker that its fix was not enough about a marked one.
 
 - **Reading.**
   For an open PR with changes requested, each clerk run reads the PR once (`findingThreads`: one GraphQL read of the PR's author, head, the date of its last commit (used only when that commit is the head), last 50 `CHANGES_REQUESTED` reviews and, apart from them, its last 50 `CHANGES_REQUESTED` or `DISMISSED` ones, up to 100 threads of up to 100 comments, its last 100 conversation comments with their editor, whether there are older ones, and whether the owner may merge past the branch rules (`viewerCanMergeAsAdmin`)).
   A thread with an unsafe id or more than 100 comments is dropped.
   Besides the read behind `klyro change threads`, `klyro change reply` and `klyro change resolve`, and the one behind `klyro change comments` (`changeComments`; both in "Session sandbox"), this is the only code that reads review comment text, and it reads it as data.
+- **A reply about a fix** (`src/pipeline/finding-reply.ts`).
+  A worker that fixed a finding says so with a mark that only the option `--fixed` of `klyro change reply` and `klyro change comment` writes; the clerk never guesses from the words of a reply.
+  In a finding's thread the mark is the line `<!-- klyro:reply-fixed -->`; in a PR comment it is one line `<!-- klyro:reply-fixed:<id> -->` for each finding.
+  A mark counts only in the run of mark lines that ends the body: read from the last non-blank line up, each line that is exactly a mark counts, and the first line that is not one ends the reading.
+  In a thread only the form without an id counts, in a PR comment only the form with the finding's own id.
+  A reply without the mark is a contest.
+  The mark accepts nothing and changes nothing about which findings are held; only the newest reply that the rules below pick is read for it, so one by another login or by a Bot never counts.
 - **Detection.**
-  A thread holds a held finding when all five rules hold: (1) its first comment is by a Bot and its first line is `<!-- zuke-ai-finding:<hash>:<id> -->`; (2) the root's last non-blank line names the command as `` `<mention> accept <reason>` ``; (3) the newest of the root login's own Bot replies whose first line is `<!-- zuke-ai-outcome:<hash>:<id>:<kind> -->`, with the root's hash and id, is `upheld`; (4) the newest reply by the PR author's login that is not a Bot, and starts with neither `<!-- zuke-ai-` nor `<mention> accept`, is older than that `upheld` reply; (5) the root's login, as a Bot, has a changes-requested review on the PR's current head.
-  The reviewer may only comment on a new head, and may record `upheld` in its stored state without a reply in the thread, so there is a second way: when rules 1 and 2 hold but one of rules 3 to 5 does not, the thread also holds a held finding when all of these hold: the newest state by the root's login that has a mention and stores the finding (read as "Detection without a thread" says) stores it as `upheld`; the contest of rule 4 exists and is older than that state's comment; that comment is newer than the head commit; the root's login, as a Bot, has a changes-requested review on the PR, on any head; and the thread's newest outcome is not `accepted` or `dismissed`, whatever its time, and is not a `fixed` at or after that comment (the reviewer keeps an accept or a dismissal in its state, so an `upheld` stored after one is a stale copy; a fixed finding can come back).
+  A thread holds a held finding when all five rules hold: (1) its first comment is by a Bot and its first line is `<!-- zuke-ai-finding:<hash>:<id> -->`; (2) the root's last non-blank line names the command as `` `<mention> accept <reason>` ``; (3) the newest of the root login's own Bot replies whose first line is `<!-- zuke-ai-outcome:<hash>:<id>:<kind> -->`, with the root's hash and id, is `upheld`; (4) the newest reply by the PR author's login that is not a Bot, and starts with neither `<!-- zuke-ai-` nor `<mention> accept`, is older than that `upheld` reply (that reply is the contest, or a reply about a fix when it has the mark); (5) the root's login, as a Bot, has a changes-requested review on the PR's current head.
+  The reviewer may only comment on a new head, and may record `upheld` in its stored state without a reply in the thread, so there is a second way: when rules 1 and 2 hold but one of rules 3 to 5 does not, the thread also holds a held finding when all of these hold: the newest state by the root's login that has a mention and stores the finding (read as "Detection without a thread" says) stores it as `upheld`; the reply of rule 4 exists and is older than that state's comment; that comment is newer than the head commit; the root's login, as a Bot, has a changes-requested review on the PR, on any head; and the thread's newest outcome is not `accepted` or `dismissed`, whatever its time, and is not a `fixed` at or after that comment (the reviewer keeps an accept or a dismissal in its state, so an `upheld` stored after one is a stale copy; a fixed finding can come back).
   The state names no commit, so it counts for the current head only by that date: with no head commit date, or one that does not parse, the second way finds nothing.
   That date is the commit's own claim, set by whoever made it: an old one lets an earlier state count for the head, which can only raise a question for the owner, and one in the future raises none.
   The severity, title, place and mention still come from the thread.
 - **Detection without a thread.**
-  For a finding contested by a PR comment, the reviewer posts no outcome reply: its only ruling is the `upheld` status in the hidden `<!-- zuke-ai-state[@<base64 name>]:<base64 JSON> -->` block of its own PR comment, an internal format of `@zuke/ai` that test fixtures pin.
+  For a finding answered by a PR comment, the reviewer posts no outcome reply: its only ruling is the `upheld` status in the hidden `<!-- zuke-ai-state[@<base64 name>]:<base64 JSON> -->` block of its own PR comment, an internal format of `@zuke/ai` that test fixtures pin.
   A reviewer's state is read from its newest Bot comment whose first line is `<!-- zuke-ai-review:<name> -->` (by `lastEditedAt`, else `createdAt`), and only when nobody but its author edited it, else that reviewer gives no state: the last block in it that is untagged or tagged with the canonical base64 of `<name>`.
   A panel's comment (`<!-- zuke-ai-review:panel:<a> + <b> -->`, several reviewers in one run, as Klyro's own build runs its security and generic reviews) holds one state per member: the last block tagged with that member's name, read as that member's state; its untagged blocks are not read.
   An edit whose editor GitHub does not name, or that is not the comment's own Bot, counts as someone else's.
@@ -1500,23 +1508,26 @@ What the clerk does first follows `gates.upheldFindings`: at `fix`, the default,
   Its mention comes only from the accept row of the comment's last Commands block.
   A finding with no thread is held when all four rules hold: (1) no thread has a root that passes rules 1 and 2 for its id; (2) the newest reviewer state with a mention stores it as `upheld`; (3) the newest comment by the PR author's login that is not a Bot, quotes the id, and starts with neither `<!-- zuke-ai-` nor `<mention> accept` is older than that state comment; (4) the state comment's own Bot login has a changes-requested review on the current head that is not newer than the state comment, or has one on any head while the state comment is newer than the head commit.
   The question then names the reviewer's comment and quotes its stored reason as data, and the accept and fix steps read the state's status where there is no thread, from a reviewer whose Bot has a changes-requested review on the PR.
-  The contest must quote the id as a whole token.
+  The comment must quote the id as a whole token, in its text or in its mark.
+  It is a reply about a fix for the findings its marks name, and a contest for every other one it quotes.
 - **What the clerk does.**
   For each finding held on the PR's current head, a question about it on that head ends the matter: an answered one, an open one and a withdrawn one.
-  At `fix`, an open question that the clerk asked itself is the exception, unless the newest answer about the finding is a signed "accept": the clerk withdraws it with the reason `` `gates.upheldFindings` is `fix` `` and `withdrawn.by` `clerk`, only while it is unanswered, and goes on in the same run when the store gives it back so.
+  At `fix`, and only there, an open question that the clerk asked itself is the exception, unless the newest answer about the finding is a signed "accept": the clerk withdraws it with the reason `` `gates.upheldFindings` is `fix` `` and `withdrawn.by` `clerk`, only while it is unanswered, and goes on in the same run when the store gives it back so.
   A question withdrawn for this reason does not end the matter; at `ask` it is asked again with the next number.
-  Then the first of these that holds decides: a signed "fix" that stands (below); a signed "accept" as the newest answer, or the gate at `ask`, and the clerk asks; else the worker is told, as "Nobody is asked" says.
+  Then the first of these that holds decides: a signed "fix" that stands (below); a signed "accept" as the newest answer, or the gate at `ask` and a finding whose newest reply is not marked as a fix, and the clerk asks; else the worker is told, as "Nobody is asked" says.
   A clerk that is given no gates counts as `fix`, and a dry run withdraws, sends and writes nothing.
 - **Nobody is asked** (`src/pipeline/kept-findings.ts`).
   `<n>` is the number of other heads on which the worker was told so about this finding (`finding-kept-worker:<mention>:<id>:<pr>:<head>` in `sent`, written only once the message went out); messages about an owner's "fix" do not count.
+  At `ask` that is a finding whose newest reply is marked as a fix; a head on which the owner was asked does not count.
   With `<n>` 0 or 1 the worker gets, once per head: `Klyro: the AI review keeps finding <id> on <pr> at <sha7>. Fix it and push; do not contest it again. Its reason stands in klyro change comments <pr>. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`
-  From `<n>` 2 on it gets: `Klyro: the AI review still keeps finding <id> on <pr> at <sha7>, after you were told to fix it on <n> earlier heads. Do not try to fix this finding again on your own; go on with the others. Tell your manager with klyro worker ask what you tried and why the review keeps it.`
+  When its newest reply is marked as a fix, it gets in place of that, at both values of the gate: `Klyro: the AI review keeps finding <id> on <pr> at <sha7>: your fix was not enough. The reason stands in klyro change comments <pr>. Fix what is left and push; do not contest it. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`
+  From `<n>` 2 on it gets, marked or not: `Klyro: the AI review still keeps finding <id> on <pr> at <sha7>, after you were told to fix it on <n> earlier heads. Do not try to fix this finding again on your own; go on with the others. Tell your manager with klyro worker ask what you tried and why the review keeps it.`
   The manager then gets a `finding-kept` event (`finding-kept:<mention>:<id>:<pr>:<head>`), also with no live worker: it names the finding, the PR, the short head and `<n>`, says whether the worker was told, and gives the `ask-finding` command below, or an ordinary decision when two reviewers hold a finding with this id.
   With no live worker, or after a failed send, the message is tried again next run.
   A question of `ask-finding` or `ask-again` that the clerk withdrew unanswered, as after a new head, and one of `ask-finding` that the owner withdrew, gives the manager one `finding-kept` event that names it and who withdrew it (`finding-kept:<decision>:<pr>:<head>`).
   On the head on which that event goes out the clerk sends the worker nothing about the finding; on later heads it goes on as if there were no such question.
   A lost `ask-again` question under a "fix" that stands is named by `finding-stands` alone.
-  At `ask`, the clerk asks again itself on a new head, so only a withdrawal by the owner on the current head gives this event.
+  At `ask`, the clerk asks again itself about a contested finding on a new head, so for such a one only a withdrawal by the owner on the current head gives this event; for one marked as a fix, a withdrawal for a new head gives it too.
   The messages and the event hold Klyro's words, refs, a short SHA and ids only.
 - **The manager asks.**
   `klyro decision ask-finding <ticket> <finding> --reason "<why>"` posts the clerk's own question for the head of the ticket's open PR and prints its id.
@@ -1528,11 +1539,12 @@ What the clerk does first follows `gates.upheldFindings`: at `fix`, the default,
   Its id is `finding-<id>-<tag>`, where `<tag>` is the first 10 hex characters of the sha256 of `<pr in lower case>\0<head>`: one question per finding id and head.
   The clerk posts it once: a finding with a question on this head, even one the owner withdrew, is not asked again on it, but for one withdrawn for `gates.upheldFindings`.
   Another reviewer's finding with the same id is another finding: when its base id is taken on this head, its question takes the next number (`-2`).
-  Where the clerk asks, a new head asks again if the finding is still held, unless the owner's "fix" stands (below).
+  Where the clerk asks, a new head asks again if the finding is still held, unless the owner's "fix" stands (below) or, at `ask`, the newest reply is now marked as a fix.
+  About a finding marked as a fix, which the manager may ask about, or the clerk after a signed "accept", the question says that the worker marked it as fixed and calls its answer a reply, never a contest; the mark itself is not shown.
   It is `session: "clerk"`, `kind: "approval"`, `askFirst: "merge"`, with options `accept` and `fix`, `fix` recommended.
   The accept option says what follows it (see "Accept"): the reviewer approves no PR with an accepted finding, so the owner must get an approval from another account with write access or merge the PR on GitHub.
-  GitHub text (the title, the contest, what it cites, the contest's login) is cut, escaped and shown only as JSON-quoted data; the severity comes from a closed set and the path only when it matches `[A-Za-z0-9._/-]`.
-  It says only what was checked: for a finding held through the reviewer's state being newer than the head commit, it says that the newest summary comment stores it as upheld, after the contest and the head commit by that commit's own date, that the reviewer has requested changes on the PR, and that the PR is still at changes requested, and it never says that the finding was upheld on the current head or that the change request is on it.
+  GitHub text (the title, the worker's reply, what it cites, the reply's login) is cut, escaped and shown only as JSON-quoted data; the severity comes from a closed set and the path only when it matches `[A-Za-z0-9._/-]`.
+  It says only what was checked: for a finding held through the reviewer's state being newer than the head commit, it says that the newest summary comment stores it as upheld, after the worker's reply and the head commit by that commit's own date, that the reviewer has requested changes on the PR, and that the PR is still at changes requested, and it never says that the finding was upheld on the current head or that the change request is on it.
 - **Which answer counts.**
   One finding is one finding id from one reviewer (the mention the question's accept option names) on one PR, on any head.
   Among the clerk's answered questions about it, withdrawn ones left out, the newest answer is the one with the latest `answer.at` (a tie: the later posted), signed or not.
@@ -1583,7 +1595,7 @@ What the clerk does first follows `gates.upheldFindings`: at `fix`, the default,
   The manager gets a `finding-stands` event (`finding-stands:<decision>:<head>`) that names the finding, the PR, the short head and the decision, says whether the worker was told, and gives the command below.
   When a question asked again with that command was withdrawn unanswered because of a new head (`withdrawn.by` is `clerk`), the event names it too and says to ask again if the finding still cannot be fixed as asked.
 - **Asked again.**
-  At `ask`, the clerk asks again on a new head when the severity rose; at `fix` it then tells the worker ("Nobody is asked").
+  At `ask`, the clerk asks again on a new head when the severity rose; at `fix`, and at `ask` when the newest reply is marked as a fix, it then tells the worker ("Nobody is asked").
   It rose by the order none, low, medium, high, critical, since the question the owner answered: the severity they saw is in its first evidence fact.
   Exactly one of the two being `unknown`, or an old one that cannot be read, counts as risen.
   When the finding cannot be fixed as asked, the track's manager (checked as for a decision it makes itself, see "Gates"), or the owner in a terminal outside a session, runs `klyro decision ask-again <decision> --reason "<why>"` (`src/pipeline/ask-again.ts`).
@@ -2195,7 +2207,7 @@ The config's `gates` section sets them for every track at once, along with six g
 | `gates.holdNewDependencies` | `true` | Off, the merge question no longer names the dependencies a PR adds or changes. It skips no question while the sensitive-path gate holds every PR that changes a dependency file; for a file `gates.sensitiveExcept` names, it does. |
 | `gates.requireSignature` | `true` | Off, an "ask me first" answer counts without a passkey signature. A folder-trust decision, a held review finding and a decision on a track that is not registered always need one. A merge question about a pull request of the triage follows `selfImprovement.requireSignature` alone. |
 | `gates.acceptResults` | `ask` | At `auto`, the clerk accepts a `ships: none` result without asking when the conditions below hold. |
-| `gates.upheldFindings` | `fix` | At `ask`, the clerk asks the owner about each finding the AI review keeps after a contest; at `fix` it has the worker fix it (see "Held review findings"). Accepting one needs the owner's signature at both, so neither value is looser and none leaves a `gate-skipped` event. |
+| `gates.upheldFindings` | `fix` | At `ask`, the clerk asks the owner about each finding the AI review keeps after a contest; at `fix` it has the worker fix it, as it does at both for one the worker marked as fixed (see "Held review findings"). Accepting one needs the owner's signature at both, so neither value is looser and none leaves a `gate-skipped` event. |
 | `gates.sensitiveExcept` | `[]` | Files on the built-in sensitive list that these globs name no longer make the clerk ask. |
 | `gates.messagePeople` | `ask` | At `decide`, a track's manager decides itself whether to message anyone other than the owner and Klyro sessions (`askFirst: "message-people"`). |
 | `gates.breakingChanges` | `ask` | At `decide`, a track's manager decides itself whether to change a public contract in a way that breaks existing users (`askFirst: "breaking-changes"`). |
@@ -6938,8 +6950,9 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   A failed run on the branch that another event started, such as `pull_request_target`, may hold more rights than the change: it is named with that reason and never re-run.
   The limit is 3 re-runs per run, by the attempt number GitHub gives, whoever started them; from attempt 4, or without an attempt number, the worker asks its manager.
   It re-runs nothing when the head moved between its reads, sends each request once, names each run and what happened to it, and lists the head's failed checks, which it does not re-run by themselves.
-  `comment` posts the text of a file, read as `klyro change open` reads its body file, unchanged and once.
-  Before it signs in it refuses an empty file, text that looks like a token or key, the marker of a ticket's result (`klyro worker report` posts results) and a line that accepts a review finding (`@name accept`), which only the owner does.
+  `comment` posts the text of a file, read as `klyro change open` reads its body file, once, and unchanged without `--fixed`.
+  With `--fixed <id>`, which can be given several times, it posts the text without its trailing line breaks, an empty line and one mark for each id (see "A reply about a fix" in "Held review findings"); before it signs in it refuses an id that does not match `[0-9a-z]{1,16}`, without repeating it, and more than 20 distinct ids.
+  Before it signs in it refuses an empty file, text that looks like a token or key, the marker of a ticket's result (`klyro worker report` posts results), the mark of a reply about a fix (only `--fixed` adds it) and a line that accepts a review finding (`@name accept`), which only the owner does.
   When the answer is lost, it says to look for the comment on the PR before posting again.
   `klyro change view <change> --body` prints the PR's body after its other lines, or `no body`; the text is marked, escaped and stated to be data as `threads` does it.
   `klyro change checks <change> --log <job>` prints the end of the log of one GitHub Actions job instead of the checks.
@@ -6976,7 +6989,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   Its first line is a mark with a hash of the ticket, the title and the text: while the owner's login has an open issue with that same mark, opened in the last 24 hours, the command opens nothing and names that one, and when it cannot read them it opens nothing either.
   The request is sent once, and when the answer is lost it says to run the same command again.
   `klyro change reply <thread> --body-file <file>` and `klyro change resolve <thread>` act on a thread of that same own PR of the worker, found as `comment` finds it: the PR's threads are read fresh, and an id that is not exactly one of them, or a PR that is no longer open, is refused with nothing sent.
-  `reply` holds its file to the checks of `comment`, posts the text unchanged and once, and never resolves the thread.
+  `reply` holds its file to the checks of `comment`, posts the text once, unchanged or, with `--fixed`, with the mark of a reply about a fix after it as `comment` adds its marks, and never resolves the thread.
   When the answer is lost, it says to read the thread before replying again, or, on a thread with more comments than `threads` reads, to look at the thread's link or ask the manager.
   `resolve` sends its write once and leaves a resolved thread alone, so after a lost answer it says to run the same command again; no command reopens a thread.
   None of these commands changes a PR's base, closes, approves or merges it.

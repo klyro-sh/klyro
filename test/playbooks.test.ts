@@ -3706,6 +3706,21 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro decision ask-again <id> --reason \"<why>\"`");
   });
 
+  it("has a worker mark a reply about a fix, right before the push", async () => {
+    const review = section(await read("skills", "worker", "SKILL.md"), "## 4. CI, then review", "## 5.");
+    const fix = review.split("\n").find((line) => line.includes("A fix needs no reply when you never answered that finding")) ?? "";
+    for (const phrase of [
+      "`klyro change reply <thread> --body-file <file> --fixed`",
+      "`klyro change comment --body-file <file> --fixed <id>`",
+      "then resolve the thread, as after a contest",
+      "Post it right before the push",
+      "A reply without the option counts as a contest",
+      "Never mark a finding you did not change code for",
+    ]) expect(fix, phrase).toContain(phrase);
+    const held = review.split("\n").find((line) => line.includes("If the next review still holds a finding you contested")) ?? "";
+    expect(held).toContain("That holds for a contested finding only: about one you marked with `--fixed`, Klyro tells you that the fix was not enough and asks nobody.");
+  });
+
   it("tells the manager how to settle a finding that cannot be fixed, and when to ask the owner", async () => {
     const manager = await read("skills", "manager", "SKILL.md");
     const row = manager.split("\n").find((line) => line.startsWith("| `finding-kept` |")) ?? "";
@@ -4167,8 +4182,8 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     const rows = (await text("skills", "klyro", "SKILL.md")).split("\n").filter((line) => line.startsWith("| "));
     for (const command of [
       "klyro change view <change>", "klyro change checks <change>", "klyro change list <ticket>", "klyro ticket text <issue>", "klyro change repo <owner/repo>", "klyro change threads <change>", "klyro change comments <change>", "klyro change reviews <change>",
-      "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file>",
-      "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>", "klyro triage follow <change>",
+      "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file> [--fixed <id>]",
+      "klyro change reply <thread> --body-file <file> [--fixed]", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>", "klyro triage follow <change>",
     ]) expect(rows.filter((row) => row.includes(`\`${command}\``)), command).toHaveLength(1);
   });
 
