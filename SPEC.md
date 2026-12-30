@@ -824,7 +824,7 @@ This section describes the GitHub Issues tracker and the GitHub code host, the d
   A brief written before `## Security` existed stays readable for the runner, the clerk and workers; its next write, or readying it, needs the section.
   A later revision is edited in place and needs a note, which Klyro posts as a comment saying what changed.
   Writing the same text again affirms the brief after someone else edited the issue: a `<!-- klyro:affirmed at=… -->` line in the block makes the body differ, so GitHub records the owner as its last editor.
-- **Brief review:** before a ticket moves from `klyro:new` to `klyro:ready`, the manager checks the brief's factual claims about the code with the `klyro-premise-checker` helper and reviews it with the `klyro-brief-reviewer` helper, both read-only Opus agents it starts on a new brief or a revision with only the claims, or the brief, the ticket and the line ranges it names.
+- **Brief review:** before a ticket moves from `klyro:new` to `klyro:ready`, the manager checks the brief's factual claims about the code with the `klyro-premise-checker` helper and reviews it with the `klyro-brief-reviewer` helper, both read-only Opus agents it starts on a new brief or a revision with only the claims, or the brief, the ticket, the line ranges it names and, when there is one, the [approved plan](#after-publishing).
   The claims are checked against a fresh checkout: `klyro brief checkout <ticket>` makes a shallow one of the default branch of the ticket's repo in a new folder `code-<id>`, in the manager's own folder or, outside a session, the current one, and prints the folder, the branch and the commit.
   It is `git clone` over HTTPS with the owner's sign-in and none of the repo's symlinks (each is a plain file that holds its target), submodules or LFS files, and no hook or template; a folder of that name is refused, never overwritten, and a failed checkout is removed.
   Only the owner and a manager session may run it.
@@ -1800,7 +1800,7 @@ Then the pull request is read fresh, never from the clerk's cached read, and ref
 The clerk does nothing with the two results yet.
 
 - **Scan (code only).**
-  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` finding for each file it read only in part (see **Record** below).
+  `klyro check scan`, run in the worker's worktree, scans what the branch changes since its merge-base with the base branch: gitleaks over those commits (secrets; their values are never stored), osv-scanner over the lockfiles the diff touches (known-vulnerable dependencies), cve-lite over the JavaScript and Python ones among them (see **CVE Lite** below), and semgrep (`qualityGate.semgrepConfig`, default `p/default`, metrics off) over the changed files, keeping findings on changed lines and a `partial-parse` finding for each file it read only in part (see **Record** below).
   Klyro's own code then looks for the values of the secret store (see **Stored secrets** below).
   Each scanner runs through the Runner with a timeout.
   The scan accepts only a worktree of Klyro's own clone (see **Git** below).
@@ -1849,12 +1849,43 @@ The clerk does nothing with the two results yet.
     It does not look at issues, comments, releases, the wiki, logs of Actions, names of branches and tags, submodules or files in Git LFS, and its last line says so.
     A commit that no ref of GitHub reaches any more is not found either.
     A long history takes long, about a minute for some thousand commits, since each needs a few calls of git one after another; there is no limit on the whole, a terminal shows the count, and Ctrl-C ends it with nothing to clean up.
+- **CVE Lite.**
+  `cve-lite` (OWASP's CVE Lite CLI, `cve-lite-cli`) adds npm's own advisories, CVEs that OSV does not list yet, and a fix command where it changes the found package itself.
+  It is optional: `qualityGate.requiredScanners` does not hold it by default.
+  It scans each changed `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `poetry.lock`, `Pipfile.lock` and `requirements.txt`, one after another, at most 20 of them and 10 minutes for all together.
+  Klyro takes version 1.51.0 or newer.
+  An incomplete scan is an error, never a pass: a gap the tool reports, no package read, or output that does not parse, whose error names the version.
+  Requirements files are copied without the comments they start with: these can hold the command that made the file, and the tool would read every file that command names, outside the sandbox and wherever it is, to plan a fix.
+  So a finding in a `requirements.txt` has no fix command.
+  A JavaScript lockfile whose workspaces can name a folder outside its own is an error, since the tool would read the manifests there.
+  Of `pnpm-workspace.yaml` the tool gets only the plain entries of `packages`, written anew.
+  One lockfile that fails makes the whole tool an error.
+  All severities are recorded, and a package known to be malicious (a `MAL-` id) is critical whatever its label.
+  - *One vulnerability, one finding.*
+    Where osv-scanner reports the same lockfile, package and version with an id or alias in common, only osv-scanner's finding stays, with its rule, the higher severity of the two, and the fix command, where there is one, in its message.
+    The detail of `cve-lite` says how many were left out.
+    Klyro prints a fix command only when it is made of the npm, pnpm, yarn or bun commands that add or update dependencies, in the forms the tool writes, with names and versions from the registry: nothing a shell can read as something else, no command that runs a package, no address, git source or file as a package, and no npm alias, which reads as one package and installs another.
+    It shows one only when it changes the finding's own package, by its registry name, and no other: the tool can also name a parent that brings the package in, and whoever wrote the lockfile chose that name.
+    It shows none without a version, such as `npm update a`: that takes what the lockfile calls `a`, which can be an alias of another package.
+    So a finding in a package that only another one brings in mostly has no fix command.
+    It leaves out one of more than 200 characters, because a cut one can name another package.
+    A finding of which the tool could load only the id gets none, since nothing says that the package's fix command covers it.
+    It never runs a fix command, and never starts the tool with an option that changes files or opens a pull request.
+  - *What it sends out.*
+    The names and versions of every package in the lockfile, private ones included, go to OSV (`api.osv.dev`), and for npm also to `registry.npmjs.org`.
+    For requirements files, names go to PyPI (`pypi.org`).
+    CVE ids go to FIRST (`api.first.org`).
+    The feed of early CVEs is downloaded from `raw.githubusercontent.com`.
+    The owner decides this by installing the tool.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
   `SEMGREP_APP_TOKEN` stays: it is the owner's sign-in, which `qualityGate.semgrepConfig` may need.
   It is removed too when `SEMGREP_URL` or `SEMGREP_APP_URL` names another server, since semgrep would then send it to semgrep.dev; rules from such a server are not supported.
-  `PATH` and the rest of the caller's environment are accepted: they decide which programs run, as for every other Klyro command.
+  cve-lite also reads settings from the folder it scans, from the user's home and from the package managers' variables.
+  So it gets an empty home and a new cache folder, and of the caller's environment only `PATH`, `TMPDIR`, `VOLTA_HOME`, the language and time zone, and the variables for proxies and certificates: no setting of a package manager and no token, though a proxy's address can hold its own sign-in.
+  A pull request that adds or changes a scanner's config or ignore file, `.cve-lite/config.json` and `.cve-lite/baseline*.json` in any folder included, gets a high `scanner-config` finding.
+  For the other scanners, `PATH` and the rest of the caller's environment are accepted: they decide which programs run, as for every other Klyro command.
 - **Checked copy.**
   A worker's sandbox can write its clone's objects, shallow list and commit-graph, and its worktree's index and files.
   With them it can make git show other content, or leave commits out, under the same sha, hide an edited file from `git status` (skip-worktree, assume-unchanged), or add a scanner config or ignore file the scan's diff never shows.
@@ -1863,6 +1894,8 @@ The clerk does nothing with the two results yet.
   `klyro secret search` uses the same copy, and fetches the tags into `refs/klyro-history/tags/*` and the head of every pull request into `refs/klyro-history/pull/*` too, in one fetch of at most 30 minutes; they stay there.
   So the base of a scan is looked up only as `refs/remotes/origin/<branch>`: no such ref, and no commit id, can be named with `--base`.
   The scan takes the diff and gitleaks' history from the copy, and runs semgrep and osv-scanner in a new owner-only folder holding the commit's files, written by `git checkout-index` from a private index with no attributes applied (the commit's `.gitattributes` files are left out of that index, so on any git version they neither drop a file nor change one), removed after the scan.
+  cve-lite never starts in those files: for each lockfile it gets another owner-only folder beside them, with a copy of the lockfile and of the manifests it needs (`package.json` files and `pnpm-workspace.yaml`, or `pyproject.toml`, `Pipfile` and, for `requirements.txt`, the `*.txt` and `*.in` files), regular files only and never links.
+  So no `.npmrc`, `.yarnrc`, `.yarnrc.yml` or `.cve-lite` folder of the pull request reaches it.
   The report reads its history from the copy too; a reviewed head that a rebase left behind and GitHub no longer has makes it ask for that review again.
   The copy's first fetch costs one clone; later ones fetch what is new.
   A copy stays, one per scanned repo, about the size of Klyro's clone of it (which the disk check does not count either); deleting `<state>/checked` is safe, since the next scan or report fetches again.
@@ -1880,7 +1913,7 @@ The clerk does nothing with the two results yet.
   Filters are off, so a file a filter such as Git LFS changes can look uncommitted until `git status` runs again; the error says so.
 - **Reviews (model).**
   The worker starts two plugin helpers on Opus with only Read, Grep and Glob (no shell, since they read text others wrote), `klyro-security-reviewer` and `klyro-code-reviewer`.
-  Each gets only a file holding the diff and a file holding the brief, and treats all repo and issue text as data.
+  Each gets only a file holding the diff and a file holding the brief, and the code reviewer also a file holding the [approved plan](#after-publishing) when the ticket has one; both treat all repo and issue text as data.
   The worker writes the diff in a folder of its own session under the temp folder, which other workers share, and the brief with `klyro brief show <ticket> --save`: run outside the sandbox, it writes what it would print to `handoff/<session>/brief-<owner>-<repo>-<n>.md` in Klyro's state folder and prints the path.
   It removes the copies it saved before first, so a refused or failed save leaves no old brief there.
   The folder is that of the session `KLYRO_SESSION` names, which must match the session name pattern and be in `sessions.json` with `KLYRO_REF` as its ticket or track; otherwise `--save` refuses.
@@ -2305,7 +2338,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and the manager's event, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
-| klyro-sh/klyro#706 | The approved plan for the reviewers and the playbooks, and the follow-up tickets, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#706 | The approved plan for the reviewers and the manager's playbook, with `klyro brief show --plan`, in [After publishing](#after-publishing). Built |
+| klyro-sh/klyro#1213 | The mark on a follow-up ticket, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
 
 ### The author role
@@ -2642,9 +2676,9 @@ A part with nothing in it, and an empty field, says "None".
 Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block.
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
 Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
-Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below.
+Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so is the approved plan for the reviewers (`src/drafts/plan.ts`).
 Built too is the Inbox item for each edit with the owner's login (`src/drafts/section-edits.ts`, klyro-sh/klyro#1212), described below.
-Not built yet: klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#706 shows the approved plan to the reviewers and adds the follow-up tickets.
+Not built yet: klyro-sh/klyro#1195 adds the signed approval of a changed section, and klyro-sh/klyro#1213 marks the follow-up tickets.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2714,6 +2748,30 @@ Each `owner-edit` entry of a draft's `sections.json` that is not settled gives o
   All three must match, so a `sections.json` put back from an older copy hides no later edit.
   A file that is missing or cannot be read settles nothing.
 - A draft whose `draft.json` or `sections.json` cannot be read gives one item that names the draft, and so does the folder of the drafts when it cannot be read; the other items stay.
+
+**The approved plan.**
+`klyro brief show <ticket> --plan` prints, in place of the brief, what the owner approved (`src/drafts/plan.ts`): the draft, the number and hash of the published revision, the parent issue and the ticket's id in the draft; the objective and what is out of scope for the whole track, from the published revision; and the ticket's approved section.
+
+- **Only a published draft has a plan**, and which draft that is comes from Klyro's own record, never from a marker in an issue.
+  A ticket names no draft to the command, and it gives nothing of one that is not published.
+- **The section** is printed when it is unchanged, or when the owner changed it, and then a line says when.
+  The body is judged and printed from one read of its history.
+  When somebody else or an unknown editor changed it, or it is missing, the command says so.
+- **Every text of the draft or the issue** stands behind the mark `| `, with control and invisible characters escaped; a line without the mark is Klyro's own.
+- **A ticket added to a published track** gets the same without an id and a section, and a line that says so.
+  Its track is its parent on the tracker.
+- **Any other ticket** has no approved plan, which one line says.
+- **It exits with 1**, prints no text of the plan and saves nothing when the section is not the owner's, when publishing is not finished or the draft was abandoned, and when it cannot read what it needs: the published revision, the history of the issue, or, for a ticket whose parent is on no record either, any draft.
+- **`--save`** writes it to `plan-<owner>-<repo>-<n>.md` in the session's handoff folder, by the rules of a saved brief, and removes an earlier copy first.
+  `--plan` goes with neither `--json` nor `--acceptance`.
+- **It records nothing**, and shows the plan as it was when it ran.
+
+The brief reviewer gets the plan beside the brief, and reports as high what the brief adds to it or drops from it.
+An approved criterion may be missing from a brief only when its `## Out of scope` names the ticket that delivers it or the owner's decision that drops it.
+The code reviewer gets it too: the brief still decides what is built, and a change that contradicts an approved criterion, or builds what the plan puts out of scope, is a finding.
+When the command exits with 1, a manager leaves the ticket `new` and asks the owner, and a worker goes on without the plan and tells its manager.
+A worker never quotes the objective or the track's out-of-scope text in a pull request, a comment or a findings file, since the parent issue can be in a private repository.
+The manager's playbook says that how the work is done and its order are the manager's, and that what is done is the owner's.
 
 A manager may add a follow-up ticket inside the approved scope, marked as added.
 Any other change of scope is a decision for the owner, and a published draft takes no new revision for it.
@@ -2817,9 +2875,18 @@ These rules hold across the whole section.
   It can move another track's ticket under its own track first, and then gets its own track's environment.
   And it can start another track's manager with a first message of its own, or send a message to another track's running manager or worker.
   Such a worker still sees only placeholders, and the proxy sends a secret only to the hosts the owner signed.
-- A worker that may not get secrets by these rules starts without them, and `klyro doctor` will name its track (klyro-sh/klyro#334).
+- A worker that may not get secrets by these rules starts without them.
   So does one whose binding does not count, one with no entry that counts, one that starts while `CLAUDE_CONFIG_DIR` in Klyro's own environment is relative or holds a character that deny rules read as a pattern, and one that starts while a worker outside the proxy runs ("The ports" in [The egress proxy](#the-egress-proxy)).
   The start says why ("A start" there).
+- `klyro doctor` and System > Health show an `environments` check (`src/doctor-secrets.ts`).
+  It looks at the environments bound to a repo or to a registered track.
+  One finding names the tracks and repos whose workers get no secrets, with the first cause that holds: `sessions.network.egressProxy` is off, the workers' runtime cannot use the proxy, `sessions.sandbox.enabled` is off, the sandbox cannot run and `whenUnavailable` is `guard-only`, `CLAUDE_CONFIG_DIR` is one that deny rules cannot name, or a worker outside the proxy runs.
+  The last two name only bindings whose environment has an entry that counts.
+  Where no worker starts at all, the `sandbox` or `runtime` check says so, and this one names no cause.
+  The other findings are a binding, an entry or a broker command that does not count, a secret without a value in the store, an entry with a host that the workers' allowlist does not have, and an environment where nothing counts.
+  All of these warn; environments, or anything else it needs, that cannot be read fail it.
+  It names at most 8 findings, and offers no button that changes a setting.
+  Of the store it reads only the names, its texts hold no host, header or variable of an entry, and in a Klyro session it checks nothing.
 - A worker whose network does not go through the proxy does not start, and is not restored, while another session has secrets ("The ports" there).
 - A worker that may get them does not start, and is not restored, while the proxy cannot serve it or the environments or the store cannot be read, and the owner is told why.
 - When the proxy stops during a session, that session's commands have no network until it is back.
@@ -2898,7 +2965,7 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1198 | [The secret store](#the-secret-store), built: `klyro secret search`, which looks for the stored values in a repository's whole history ("[Quality gate](#quality-gate)", **Stored secrets**) |
 | klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
 | klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
-| klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
+| klyro-sh/klyro#334 | The `environments` check of `klyro doctor`, built: the tracks and repos whose workers get no secrets, and why, and what is wrong with a bound environment |
 | klyro-sh/klyro#335 | [The secret store](#the-secret-store): the contract test suite that every store passes (`test/secret-store-contract.ts`), and an in-memory store for other tests (`test/fake-secret-store.ts`) |
 | klyro-sh/klyro#336 | Tests with a hostile worker against every heading, from [The secret store](#the-secret-store) to [Audit](#audit), and what they add to [Known limits](#known-limits) |
 | klyro-sh/klyro#337 | The owner's documentation of the whole section, from [The secret store](#the-secret-store) to [Known limits](#known-limits), once the feature ships |
@@ -3841,7 +3908,7 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
 
 React and Vite, served by the web server.
 The app lives in `web/`; `./zuke ui` builds it into `dist/ui`, and the server serves that folder.
-Its addresses are `/inbox` (the Inbox), `/board` (the Board), `/sessions`, `/shipped`, `/memory`, `/environments` (on the localhost page only), `/system?tab=health`, `/system?tab=updates`, `/system?tab=improve`, `/system?tab=activity`, `/settings`, `/design`, `/more`, `/studio?draft=<id>&step=approve` (the approval of a draft, Studio below), `/runtime-sign-in?runtime=<id>` (the sign-in to an AI runtime, on the localhost page only, Safety below) and `/oauth/authorize` (an OAuth client's request, below).
+Its addresses are `/inbox` (the Inbox), `/board` (the Board), `/sessions`, `/shipped`, `/memory`, `/environments` (on the localhost page only), `/system?tab=health`, `/system?tab=updates`, `/system?tab=improve`, `/system?tab=activity`, `/settings`, `/design`, `/more`, `/studio?draft=<id>&step=approve` (the approval of a draft, Studio below), `/runtime-sign-in?runtime=<id>` (the sign-in to an AI runtime, on the localhost page only, Safety below), `/code-host-sign-in` (the sign-in to GitHub, on the localhost page only, Providers below) and `/oauth/authorize` (an OAuth client's request, below).
 `/system` is one page, with the heading System above the tabs Health, Updates, Improve and Activity, each with its own address; choosing a tab adds a history entry and loads no page.
 With no `tab`, or an unknown one, it shows Health.
 A click on the link of the place that is open goes back to the link's own address when the page's address holds more, and otherwise scrolls to the top.
@@ -3849,7 +3916,7 @@ Each address from before the redesign redirects (302) to its new one, from one t
 A redirect keeps the query, so an old link still opens its item; one to `/system` sets `tab` and keeps the other parameters.
 It comes after the server's own checks, the Host on localhost and the device over Tailscale.
 With `remote.full` off, the Tailscale listener serves only `/inbox`, `/sessions`, `/more` and `/oauth/authorize`, redirects only `/` and `/decisions`, and answers 404 to every other page.
-With it on, it serves every page but `/environments` and `/runtime-sign-in`, which it answers with 404.
+With it on, it serves every page but `/environments`, `/runtime-sign-in` and `/code-host-sign-in`, which it answers with 404.
 The logo, and an address the app does not know, open the Inbox.
 No API path or value changes with the addresses: a health check's `page` fix still says `/updates` or `/settings`, since other clients may read them, and the web app turns `/updates` into the new address when it makes the link.
 The redesign changed no route's remote rule (see "API").
@@ -3906,7 +3973,7 @@ Every action runs through the same service or function as its `klyro` command, a
 Two actions have no command, so their dialogs show none: confirming a new device or client (`settle-notice`, see "Identity") and putting off the reminder that a release is due (`release-not-now`, see "The release reminder").
 Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `settle-section-edit`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, the commit, or the draft and the number of the edit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
 Text that is also printed in a terminal, such as the clerk's events for the managers and its log, keeps its commands.
-Only what needs the operating system or another tool (installing a scanner, `gh auth login`, `loginctl enable-linger`, signing and pushing a release's tag) is shown as a command to copy, with why the page cannot run it.
+Only what needs the operating system or another tool (installing a scanner, `loginctl enable-linger`, signing and pushing a release's tag) is shown as a command to copy, with why the page cannot run it.
 
 - **Navigation:** eight places, Inbox (`/inbox`), Board (`/board`), Sessions, Shipped, Memory, Environments, System (its Health tab) and Settings.
   Above 720px wide they are in a yellow sidebar at the left, 208px wide and as high as the window, with System and Settings at the bottom and the away line at the foot.
@@ -4300,6 +4367,13 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
     It is never in the page's bar of unsaved changes, and on the Tailscale page it only says that it is changed on the Mac (see "Linear on this machine").
     Between it and the four fields stands the row "Linear connection", no config key either and never in the bar: it says which team is connected, and connects one, with the mapping and the tracker in one signed save, or disconnects Linear.
     Without a passkey it has no button and names the terminal commands, and on the Tailscale page it only says that it is changed on the Mac.
+    Right above the row of `providers.codeHost` stands the row "GitHub sign-in", no config key either and never in the bar.
+    It says what `GET /admin/code-host` answers: its sentence, the account, which is the variable's where Klyro uses a token variable, and where to get `gh` when it is not installed.
+    It reads when General comes to show and on "Check again", never on a timer, since each read asks `gh` and GitHub.
+    Where the answer has a `command`, the row has a Sign in link to the page `/code-host-sign-in` and the command beside it; on the Tailscale page "Change this on Klyro's Mac." stands there instead.
+    That page shows the same facts and runs the sign-in in a terminal (see "API", Sign-in terminal).
+    Loading it starts nothing: the owner presses Sign in and signs with the Mac's passkey, and without a passkey the page has no such button and links to Access.
+    When the terminal has ended, the page reads the status once and says whether `gh` is signed in, which goes by `sessions` in the answer.
     `providers.repoCodeHosts` is a list of repos, each with Remove, and a field to add one as owner/repo in lower case, saved together as one value.
     A new repo gets the host in `providers.codeHost`, or the first choice when that is none of them.
     The choices are those of `providers.codeHost`.
@@ -4783,7 +4857,7 @@ An answer that needs a passkey, a settings change (switches and config keys, a s
 "Check now" for updates, the localhost passkey's registration, the web terminal's WebSocket (no WebSocket upgrade is answered here, so nobody types into a session over Tailscale), the Roles routes (a role's settings and prompt additions) and the owner's actions on tracks, sessions, tickets, findings and the jobs are not served: a prompt addition reaches every later session of its role, so it is changed only on the Mac.
 Neither are Health, Improve, Memory, Activity and the Safety, Housekeeping and Access sections of Settings, nor the runner, the providers and the part Config file in General: they run maintenance and change what guards the machine, so they stay on the Mac.
 The React app shows only its Inbox, Sessions and More views and the page that approves an OAuth client there, and More without the rows to the pages that are not served.
-With `remote.full` on it shows every view but Environments and the sign-in to an AI runtime, the owner's actions and the live terminal: it learns that from `full` in the remote `GET /decisions` answer, read once as the page opens, and shows no view until it answers.
+With `remote.full` on it shows every view but Environments and the sign-ins to an AI runtime and to GitHub, the owner's actions and the live terminal: it learns that from `full` in the remote `GET /decisions` answer, read once as the page opens, and shows no view until it answers.
 Over Tailscale the Settings page signs every settings change with a remote passkey.
 The web app stays the portal in a phone's browser, and the planned Flutter app is a separate client of `/api/v1`.
 
@@ -5023,7 +5097,7 @@ One route table lists every route with its method, path, zod body and answer sch
   At most 16 terminals are open at once.
   Close codes: 4404 the session is not Klyro's, 1008 a message the protocol does not allow, or a sign-in session that is missing or has ended (see "Identity", Browsers), 1011 the terminal could not attach or ended (try again).
 - **Sign-in terminal:** a second terminal, on the localhost page alone, runs one configured AI runtime's own sign-in or GitHub's, `gh auth login`, and nothing else (`src/web/runtime-sign-ins.ts`, `src/sessions/sign-in-terminal.ts`).
-  The page `/runtime-sign-in` shows a runtime's (see "Web UI", Safety); no page starts GitHub's yet.
+  The page `/runtime-sign-in` shows a runtime's (see "Web UI", Safety), and the page `/code-host-sign-in` GitHub's (see "Web UI", Providers in General).
   Its three routes are `local-always`: signing in stays on the Mac.
   - **Starting.**
     `POST /admin/runtime-sign-in` takes `{"runtime", "sessions", "assertion"}`, with `sessions` true for the sign-in of Klyro's own sessions, and no program, argument, variable or folder.
@@ -5858,7 +5932,7 @@ Klyro measures who spends it in one small rolling record (`src/github/budget.ts`
 - **`session sign-in` check.**
   Right after the `github budget` check, it says whether sessions, which never get a token variable ("Session sandbox"), have a GitHub sign-in.
   With neither `GITHUB_TOKEN` nor `GH_TOKEN` set where it runs, it is ok and starts no program.
-  With one set, it asks `gh auth token` once without the four token variables, and warns when `gh` has no sign-in of its own, with `env -u GITHUB_TOKEN -u GH_TOKEN gh auth login` as the fix, or when `gh` is not installed or does not answer within 30 seconds.
+  With one set, it asks `gh auth token` once without the four token variables, and warns when `gh` has no sign-in of its own, with a link to the code host in Settings > General as the fix, where the owner signs in, and `env -u GITHUB_TOKEN -u GH_TOKEN gh auth login` as its command, or when `gh` is not installed or does not answer within 30 seconds.
   It never shows a token or a text of `gh`.
   It does not cover GitHub Enterprise: with only `GITHUB_ENTERPRISE_TOKEN` or `GH_ENTERPRISE_TOKEN` set it is ok and does not say that sessions lost it, since Klyro itself signs in with neither, and its fix unsets only the two variables for github.com.
   System > Health runs in a job, which does not see a variable that only the owner's shell sets; `klyro doctor` in that shell does.
@@ -6736,8 +6810,8 @@ The CLI and stdio `klyro mcp` stay trusted as the OS user.
 The web terminal types into sessions, so it is served on the loopback listener, to the localhost page only (Host and Origin checked on the WebSocket upgrade), and only for sessions in Klyro's registry.
 Over Tailscale it is served only while `remote.full` is on, after that listener's checks; with it off a session's screen can be read but nothing can be typed (see "API").
 A second terminal, for the localhost page alone and never over Tailscale, starts only a configured runtime's own sign-in or `gh auth login`, which the owner signed with the Mac's passkey (see "API", Sign-in terminal).
-Only the HTML of the two pages with a terminal carries a Content-Security-Policy that allows inline styles (`style-src-elem` and `style-src-attr`), which xterm.js needs: it sizes its cells with `<style>` elements and colours 24-bit text with style attributes.
-They are the Sessions page (`/sessions`), on the localhost page and over Tailscale while `remote.full` is on, and the sign-in to an AI runtime (`/runtime-sign-in`), on the localhost page alone; `pagePolicy` in `src/web/server.ts` names them, and the app loads each as a page of its own and leaves it the same way.
+Only the HTML of the three pages with a terminal carries a Content-Security-Policy that allows inline styles (`style-src-elem` and `style-src-attr`), which xterm.js needs: it sizes its cells with `<style>` elements and colours 24-bit text with style attributes.
+They are the Sessions page (`/sessions`), on the localhost page and over Tailscale while `remote.full` is on, and the sign-ins to an AI runtime (`/runtime-sign-in`) and to GitHub (`/code-host-sign-in`), on the localhost page alone; `pagePolicy` in `src/web/server.ts` names them, and the app loads each as a page of its own and leaves it the same way.
 Scripts still come only from the page's own origin.
 Every other page and answer, and the whole Tailscale page while `remote.full` is off, keep the strict policy with `style-src 'self'`; that page shows a session's screen as plain text, without xterm.js.
 

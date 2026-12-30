@@ -1,3 +1,0 @@
-/* The page that signs in to a runtime: an id from its address, the command and the program's messages have no place to break. */
-.runtime-sign-in { overflow-wrap: anywhere; }
-.runtime-sign-in .pending code { min-width: 0; }

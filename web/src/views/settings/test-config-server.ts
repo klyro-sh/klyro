@@ -1,6 +1,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, type Mock, vi } from "vitest";
+import type { CodeHostSignIn } from "../../../../src/codehost/sign-in-row";
 import { type ConfigView, configCommand, type RemoteView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
 import { at, type Call, stubFetch } from "../../test-fetch";
@@ -16,6 +17,9 @@ const remoteView = (registered: boolean): RemoteView => ({
   passkey: { registered },
   full: false,
 });
+
+/** The sign-in to GitHub as the server answers it with all in order. */
+export const SIGNED_IN: CodeHostSignIn = { provider: "github", uses: "gh-cli", state: "ok", account: "octo-owner", sessions: "yes", command: null, sentence: "Klyro and its sessions use the sign-in of gh.", installHint: null };
 
 /** A value of POST /admin/config as the config view then holds it. */
 const stored = (text: string): string => JSON.stringify(valueOf(text));
@@ -55,6 +59,7 @@ export function useConfigServer(): ConfigServer {
         "GET /api/admin/remote": remoteView(passkey),
         "GET /api/admin/config": view ?? configView(values, passkey),
         "GET /api/admin/linear-key": { status: { state: "none" }, tracker: "github", tracks: [] },
+        "GET /api/admin/code-host": { signIn: SIGNED_IN },
         "POST /api/admin/sign": { challenge: "abc" },
         "POST /api/admin/config": ({ key, value }: { key: string; value: string }) => {
           saved[key] = stored(value);

@@ -125,6 +125,10 @@
 .setting-runtime-status > p { margin: 0; }
 .setting-runtime-status code { min-width: 0; overflow-wrap: anywhere; }
 .setting-runtime-status .pending > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
+/* The sign-in to GitHub: the link to its page, as tall as a control, and the command. */
+.setting-under > .setting-sign-in { min-width: 0; margin: 0; }
+.setting-sign-in > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
+.setting-sign-in code { min-width: 0; overflow-wrap: anywhere; }
 .setting-remove { padding-top: var(--space-4); }
 /* What names a runtime: one link per line, as tall as a control, so a thumb hits the right one. */
 .setting-remove li a { display: inline-flex; align-items: center; min-height: var(--control-height); }
