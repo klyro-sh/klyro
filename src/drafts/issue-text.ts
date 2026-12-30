@@ -6,7 +6,7 @@
  * hidden character shown. Nothing here reads a file or calls anything.
  */
 import { createHash } from "node:crypto";
-import { Fences, findBlock } from "../tickets/brief.js";
+import { BRIEF_START, Fences, findBlock } from "../tickets/brief.js";
 import { LINE_END } from "../text.js";
 import { type DraftContent, type DraftRevision, type DraftTicket, LOCAL_ID } from "./model.js";
 
@@ -157,14 +157,15 @@ export function bodyHash(body: string): string {
 export type ApprovedSection =
   | { readonly kind: "found"; readonly hash: string }
   | { readonly kind: "none" }
-  /** A marker stands twice, alone or in the wrong order, or a brief starts and does not end. */
+  /** A marker stands twice, alone or in the wrong order, a brief starts and does not end, or one starts inside the section. */
   | { readonly kind: "unclear" };
 
 /**
  * Finds the approved section of a ticket's body and hashes the lines strictly
  * between its markers, joined with U+000A. A marker counts as a brief's does:
  * on a line of its own, outside code fences. One inside the brief block counts
- * for nothing, so a brief never changes the section.
+ * for nothing, so a brief never changes the section. A section with a brief in
+ * it is unclear: Klyro's next write of that brief would change its lines.
  */
 export function approvedSection(body: string): ApprovedSection {
   const lines = body.split(/\r?\n/);
@@ -173,14 +174,22 @@ export function approvedSection(body: string): ApprovedSection {
   const fences = new Fences();
   const starts: number[] = [];
   const ends: number[] = [];
+  const briefs: number[] = [];
   for (const [i, line] of lines.entries()) {
     if (fences.step(line) || (brief !== undefined && i > brief.start && i < brief.end)) continue;
     const text = line.trim();
     if (text === APPROVED_START) starts.push(i);
     else if (text === APPROVED_END) ends.push(i);
+    else if (text === BRIEF_START) briefs.push(i);
   }
   const [start, end] = [starts[0], ends[0]];
   if (start === undefined && end === undefined) return { kind: "none" };
   if (start === undefined || end === undefined || starts.length > 1 || ends.length > 1 || end < start) return { kind: "unclear" };
+  if (briefs.some((i) => i > start && i < end)) return { kind: "unclear" };
   return { kind: "found", hash: hashOf(lines.slice(start + 1, end)) };
+}
+
+/** Whether two bodies have their section in the same state: found with one hash, both none, or both unclear. */
+export function sameSection(a: ApprovedSection, b: ApprovedSection): boolean {
+  return a.kind === "found" && b.kind === "found" ? a.hash === b.hash : a.kind === b.kind;
 }

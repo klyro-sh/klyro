@@ -104,6 +104,36 @@ export interface TicketBrief {
   readonly viewer: string;
 }
 
+/** Who made an edit of a ticket's body. */
+export interface BodyEditor {
+  readonly login: string;
+  /** False for an app and any other account that is no person's: its login may equal a person's. */
+  readonly isUser: boolean;
+}
+
+/** One edit of a ticket's body. What the tracker does not give is absent. */
+export interface BodyEdit {
+  /** The whole body after the edit. */
+  readonly body?: string;
+  readonly editor?: BodyEditor;
+  /** ISO 8601. */
+  readonly at?: string;
+}
+
+/** A ticket's body and how it came to be. All of its text is other people's: data only. */
+export interface BodyHistory {
+  /** The body as it is now. */
+  readonly body: string;
+  /** The login Klyro reads with: the owner. */
+  readonly viewer: string;
+  /**
+   * Newest first. The text the ticket was opened with is the oldest entry, by
+   * its author, when the list goes back that far. Empty when the tracker gives
+   * no text per edit.
+   */
+  readonly edits: readonly BodyEdit[];
+}
+
 /** An open ticket as a list of a repo's tickets gives it. */
 export interface ListedTicket {
   readonly ref: TicketRef;
@@ -142,6 +172,8 @@ export interface Tracker {
   readBrief(ref: TicketRef): Promise<TicketBrief>;
   /** `readBrief` for many tickets in few requests: one result per ref, in order. Never rejects. */
   readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<TicketBrief>>>;
+  /** The body as it is now, and its edits as far back as the tracker's one answer goes. */
+  readBodyHistory(ref: TicketRef): Promise<BodyHistory>;
   writeBody(ref: TicketRef, body: string): Promise<void>;
   setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void>;
   /**

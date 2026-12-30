@@ -153,6 +153,14 @@ export async function linearWorld() {
   return {
     sending, request, comments,
     tracker: new LinearTracker(setup, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, creations, sent, pages, shownName, instead, relations, relate,
+    // Linear gives no text per edit.
+    hasBodyHistory: false,
+    editBodyAs(ref: TicketRef, login: string, body: string) {
+      const row = issues.get(ticketShortId(ref))!;
+      row.description = body;
+      row.documentContent.updatedAt = time();
+      row.history.nodes.unshift({ descriptionUpdatedBy: [{ id: login }] });
+    },
     commentAs(ref: TicketRef, login: string, body: string) {
       return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
     },
