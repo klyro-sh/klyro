@@ -977,6 +977,17 @@ const FAILURE_MUTATIONS: readonly Mutation[] = [
   ]),
 ];
 
+/** A host whose `openFilesChange` hides the errors `which` picks, and no other. */
+const hidingFiles = (which: (error: unknown) => boolean): MakeHost =>
+  wrapping("openFilesChange", (call) =>
+    call().catch((error: unknown) => {
+      if (!which(error)) throw error;
+      return hidden("openDraftChange")();
+    }),
+  );
+/** GitHub's own refusal, which is none of the errors that have a class. */
+const isRefusal = (error: unknown): boolean => ![BaseMovedError, BranchExistsError, ChangeWriteUnconfirmedError].some((known) => error instanceof known);
+
 const FILES_MUTATIONS: readonly Mutation[] = [
   {
     broken: "openFilesChange opens a draft",
@@ -989,9 +1000,9 @@ const FILES_MUTATIONS: readonly Mutation[] = [
   },
   { broken: "openFilesChange tries again after a lost answer", make: wrapping("openFilesChange", onFailure("lost", (call) => call())), fails: "openFilesChange: lost answer to the branch" },
   { broken: "openFilesChange resolves after a lost answer", make: wrapping("openFilesChange", onFailure("lost", hidden("openDraftChange"))), fails: "openFilesChange: lost answer to the change" },
-  { broken: "openFilesChange resolves after a refusal", make: wrapping("openFilesChange", onFailure("refused", hidden("openDraftChange"))), fails: "openFilesChange: refused" },
-  { broken: "openFilesChange resolves when the branch is there", make: wrapping("openFilesChange", onFailure("refused", hidden("openDraftChange"))), fails: "openFilesChange: the branch is there" },
-  { broken: "openFilesChange resolves when the base moved", make: wrapping("openFilesChange", onFailure("refused", hidden("openDraftChange"))), fails: "openFilesChange: the base moved" },
+  { broken: "openFilesChange resolves after a refusal", make: hidingFiles(isRefusal), fails: "openFilesChange: refused" },
+  { broken: "openFilesChange resolves when the branch is there", make: hidingFiles((error) => error instanceof BranchExistsError), fails: "openFilesChange: the branch is there" },
+  { broken: "openFilesChange resolves when the base moved", make: hidingFiles((error) => error instanceof BaseMovedError), fails: "openFilesChange: the base moved" },
   {
     broken: "openFilesChange ignores the signal",
     make: (client, plain) => {

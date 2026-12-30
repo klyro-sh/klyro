@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { CHANGES_DIR } from "./changelog.js";
 import type { After } from "./clock.js";
-import { BaseMovedError, BranchExistsError, type CodeHost, type FilesChange } from "./codehost/codehost.js";
-import { changeShortId } from "./refs.js";
+import { BaseMovedError, BranchExistsError, type CodeHost, type FilesChange, type OpenChangesRead } from "./codehost/codehost.js";
+import { type ChangeRef, changeShortId } from "./refs.js";
 import { commandsFor, type ReleaseDeps, Unavailable } from "./release-git.js";
 import { BRANCH, isVersion, MAX_PACKAGE_BYTES, reading, Unread, type VersionPull, versionPullSchema, withinLimit } from "./release-steps.js";
 
@@ -42,15 +42,19 @@ const SAID = {
 
 /** Finds Klyro's open pull request for a version, or opens the one that sets `version` on `commit`, the tracked branch's. It never throws. */
 export async function versionPull(deps: ReleaseDeps, commit: string, version: string, source: PullSource): Promise<PullResult> {
+  // Read before the limit on GitHub starts, so that slow git, which has its own, never reads as GitHub's failure.
+  const files = versionFiles(deps, commit, version);
+  await files.catch(() => {});
   try {
-    return await withinLimit(source.after, (signal) => findOrOpen(deps, commit, version, source, signal));
+    return await withinLimit(source.after, (signal) => findOrOpen(files, commit, version, source, signal));
   } catch (error) {
     if (error instanceof Unread) return { pull: { state: "not-prepared", cause: "github" }, said: NOT_CONFIRMED };
     return { said: NOT_WORKED_OUT[error instanceof Unavailable ? "failed" : "bug"] };
   }
 }
 
-async function findOrOpen(deps: ReleaseDeps, commit: string, version: string, { repo, host: signIn }: PullSource, signal: AbortSignal): Promise<PullResult> {
+/** `prepared` has settled; when it failed, an open pull request is still found. */
+async function findOrOpen(prepared: ReturnType<typeof versionFiles>, commit: string, version: string, { repo, host: signIn }: PullSource, signal: AbortSignal): Promise<PullResult> {
   /** One wait for GitHub: none starts after the limit, and a late answer leads to nothing. */
   const asked = async <T>(work: () => Promise<T>): Promise<T> => {
     signal.throwIfAborted();
@@ -60,33 +64,33 @@ async function findOrOpen(deps: ReleaseDeps, commit: string, version: string, { 
   };
   const host = await asked(signIn);
   const owner = await asked(() => host.owner());
-  const findOpen = () => asked(() => ownPull(host, repo, owner, version));
+  const findOpen = async () => ownPull(await asked(() => host.openChanges(repo)), owner, version);
 
   const open = await findOpen();
   if (open !== undefined) return { pull: open };
-  const files = await versionFiles(deps, commit, version);
+  const files = await prepared;
   if (files === undefined) return { pull: { state: "not-prepared", cause: "files" }, said: SAID.files };
   signal.throwIfAborted();
+  let made: ChangeRef | undefined;
   try {
-    const made = await host.openFilesChange?.(repo, { parent: commit, branch: branchFor(version), base: BRANCH, files, ...wordsFor(version) }, signal);
-    if (made === undefined) throw new Unread();
-    const pull = versionPullSchema.parse({ state: "open", number: Number(changeShortId(made)), version, draft: false });
-    return { pull, said: `pull request #${changeShortId(made)} for the version was opened` };
+    made = await host.openFilesChange?.(repo, { parent: commit, branch: branchFor(version), base: BRANCH, files, ...wordsFor(version) }, signal);
   } catch (error) {
     if (error instanceof BaseMovedError) return { said: SAID.moved };
     if (!(error instanceof BranchExistsError)) throw new Unread();
+    // Another machine may have opened it since the list was read.
+    const since = await findOpen();
+    return since !== undefined ? { pull: since } : { pull: { state: "branch" }, said: SAID.branch };
   }
-  // Another machine may have opened it since the list was read.
-  const since = await findOpen();
-  return since !== undefined ? { pull: since } : { pull: { state: "branch" }, said: SAID.branch };
+  if (made === undefined) throw new Unread();
+  const pull = versionPullSchema.parse({ state: "open", number: Number(changeShortId(made)), version, draft: false });
+  return { pull, said: `pull request #${changeShortId(made)} for the version was opened` };
 }
 
 const PREFIX = "version-";
 const branchFor = (version: string): string => `${PREFIX}${version}`;
 
 /** Klyro's open pull request: the one for `version` before one for another, then the newest. Throws when there is none and the list is cut. */
-async function ownPull(host: Pick<CodeHost, "openChanges">, repo: string, owner: string, version: string): Promise<VersionPull | undefined> {
-  const { changes, truncated } = await host.openChanges(repo);
+function ownPull({ changes, truncated }: OpenChangesRead, owner: string, version: string): VersionPull | undefined {
   const own = changes.flatMap(({ ref, draft, fork, author, headRef, baseRef }) => {
     const named = headRef.startsWith(PREFIX) ? headRef.slice(PREFIX.length) : "";
     const isOwn = !fork && baseRef === BRANCH && isVersion(named) && author !== "" && author.toLowerCase() === owner.toLowerCase();

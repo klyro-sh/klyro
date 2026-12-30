@@ -228,6 +228,24 @@ describe("the files", () => {
     expect(await r.step()).toBe("release reminder: a release is due, since the last release is old enough; the pull request for the version could not be prepared; see the Inbox");
     expect(await r.part()).toBeUndefined();
     expect(r.made()).toEqual([]);
+    // One that is open is still found.
+    r.seed(7);
+    await r.step();
+    expect(await r.part()).toMatchObject({ state: "open", number: 7 });
+  });
+
+  it("are read before the time limit on GitHub starts, so slow git is not taken for GitHub", async () => {
+    const r = await still();
+    const reads: Array<{ readonly own: boolean; readonly timers: number; readonly asked: number }> = [];
+    r.answers((_, args) => {
+      if (args.includes("package-lock.json") || (args.includes("cat-file") && args.includes("blob"))) reads.push({ own: args.includes(`changes/version-${X}.md`), timers: r.ci.timers.size, asked: r.ci.calls.length });
+      return undefined;
+    });
+    await r.step();
+    // The list that is made for this pull request alone, and the files that are read after it.
+    const own = reads.slice(reads.findIndex((read) => read.own));
+    expect(own.map(({ timers, asked }) => [timers, asked])).toEqual([[0, 0], [0, 0], [0, 0]]);
+    expect(r.made()).toHaveLength(1);
   });
 });
 
@@ -389,6 +407,15 @@ describe("when GitHub", () => {
     expect(await r.step()).toBe(FAILED);
     expect(await r.part()).toEqual(GITHUB);
     expect(r.ci.calls).toEqual(ALL.slice(0, 3));
+  });
+
+  it.each(["open", "list"])("answered, and Klyro cannot use what its own code made of it (%s), that is an error in Klyro", async (at) => {
+    const r = await still();
+    const ref = { ...r.seed(9, { headRef: "topic" }), key: `${REPO}#0` };
+    if (at === "open") r.ci.host.openFilesChange = async () => ref;
+    else r.ci.host.openChanges = async () => ({ changes: [{ ref, draft: false, fork: false, author: "owner", title: TITLE, headRef: `version-${X}`, baseRef: "main", createdAt: "2026-12-10T12:00:00.000Z" }], truncated: false });
+    expect(await r.step()).toBe("release reminder: a release is due, since the last release is old enough; the pull request for the version could not be prepared, by an error in Klyro; see the Inbox");
+    expect(await r.part()).toBeUndefined();
   });
 
   it("offers no such call, nothing is written", async () => {
