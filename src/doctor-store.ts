@@ -33,6 +33,8 @@ export interface StoreCheckDeps {
   readonly configDir: string;
   /** Runs the time limit; `realAfter`, unless a test passes its own. */
   readonly after?: After;
+  /** The reads that run now; those of this process, unless a test passes its own. */
+  readonly reads?: Map<string, Promise<number>>;
 }
 
 const STORE_LIMIT_MS = 30_000;
@@ -41,11 +43,11 @@ const STORE_LIMIT_MS = 30_000;
 const readsNow = new Map<string, Promise<number>>();
 
 /** Opens the store and counts its values, which are dropped at once. Calls while a read runs share it, so none queues behind another for the store's lock. */
-function countValues({ store, configDir }: StoreCheckDeps): Promise<number> {
-  const running = readsNow.get(configDir);
+function countValues({ store, configDir, reads = readsNow }: StoreCheckDeps): Promise<number> {
+  const running = reads.get(configDir);
   if (running !== undefined) return running;
-  const count = (async () => (await store.readAll()).size)().finally(() => readsNow.delete(configDir));
-  readsNow.set(configDir, count);
+  const count = (async () => (await store.readAll()).size)().finally(() => reads.delete(configDir));
+  reads.set(configDir, count);
   return count;
 }
 
@@ -63,7 +65,7 @@ export async function checkSecretStore(deps: StoreCheckDeps): Promise<Result> {
       return { status: "fail", detail: "the secret store did not answer in 30 seconds; the keychain may wait for you to unlock it, or another Klyro command uses the store" };
     }
     // The last one can have been removed since the names were read.
-    return count === 0 ? none : { status: "ok", detail: `${count} secrets stored, and the key in the keychain opens them` };
+    return count === 0 ? none : { status: "ok", detail: count === 1 ? "1 secret stored, and the key in the keychain opens it" : `${count} secrets stored, and the key in the keychain opens them` };
   } catch (error) {
     return { status: "fail", detail: error instanceof Refusal ? safeText(error.message) : "the secret store could not be read" };
   } finally {
@@ -185,7 +187,7 @@ export async function checkEgressProxy(deps: ProxyCheckDeps): Promise<Result> {
   const findings = looks.flatMap(found);
   if (findings.length > 0) return worst(findings);
   if (left.length === 0) return { status: "ok", detail: deps.egressProxy ? "on; no session uses it now" : "off (sessions.network.egressProxy)" };
-  return { status: "ok", detail: `${deps.egressProxy ? "on" : "off for new workers"}; answers for ${looks.length} sessions` };
+  return { status: "ok", detail: `${deps.egressProxy ? "on" : "off for new workers"}; answers for ${looks.length} ${looks.length === 1 ? "session" : "sessions"}` };
 }
 
 function worst(findings: readonly Finding[]): Result {

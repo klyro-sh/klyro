@@ -91,7 +91,8 @@ describe("secret store", () => {
     const { timers, after } = fakeTimers();
     const [store, other] = [new SlowStore(), new SlowStore()];
     const [configDir, otherDir] = [await tempDir(), await tempDir()];
-    const run = () => checkSecretStore({ env: {}, store, configDir, after });
+    const reads = new Map<string, Promise<number>>();
+    const run = () => checkSecretStore({ env: {}, store, configDir, after, reads });
 
     const first = run();
     await settle();
@@ -109,7 +110,7 @@ describe("secret store", () => {
     expect(store.waiting).toHaveLength(1);
 
     // Another config folder has a store of its own.
-    const elsewhere = checkSecretStore({ env: {}, store: other, configDir: otherDir, after });
+    const elsewhere = checkSecretStore({ env: {}, store: other, configDir: otherDir, after, reads });
     await settle();
     expect(other.waiting).toHaveLength(1);
     other.waiting[0]!.resolve(new Map([["openai", VALUE]]));
@@ -125,11 +126,13 @@ describe("secret store", () => {
     await settle();
     expect(store.waiting).toHaveLength(2);
     store.waiting[1]!.resolve(new Map([["openai", VALUE]]));
-    expect(await next).toEqual({ status: "ok", detail: "1 secrets stored, and the key in the keychain opens them" });
+    expect(await next).toEqual({ status: "ok", detail: "1 secret stored, and the key in the keychain opens it" });
     void run();
     await settle();
     expect(store.waiting).toHaveLength(3);
     store.waiting[2]!.resolve(new Map());
+    await settle();
+    expect(reads.size, "a read that ended is forgotten").toBe(0);
   });
 });
 
@@ -337,7 +340,7 @@ describe("the certificate of a session with secrets", () => {
   ])("with %s", async (_, limits, right = false) => {
     const w = await certified();
     await writeFile(w.caFile("a"), await certificateWith(limits, w.clock.now()));
-    expect(await w.check()).toEqual(right ? { status: "ok", detail: "on; answers for 1 sessions" } : { status: "warn", detail: certificateIs("not limited to its hosts") });
+    expect(await w.check()).toEqual(right ? { status: "ok", detail: "on; answers for 1 session" } : { status: "warn", detail: certificateIs("not limited to its hosts") });
   });
 
   it("is wrong when the file has a second one without limits", async () => {
@@ -352,7 +355,7 @@ describe("the second look", () => {
     const w = await certified();
     await w.session("a", PORT, { hosts: ["new.example.com"] });
     w.clock.then = () => w.certify("a", ["new.example.com"]);
-    expect(await w.check()).toEqual({ status: "ok", detail: "on; answers for 1 sessions" });
+    expect(await w.check()).toEqual({ status: "ok", detail: "on; answers for 1 session" });
     expect(w.clock.sleeps).toEqual([SECOND_LOOK]);
   });
 
@@ -389,7 +392,7 @@ describe("the second look", () => {
     await rm(w.caFile("a"));
     await put(w.stateDir, "b", "{}");
     w.clock.then = () => Promise.all([w.certify("a"), w.session("b", PORT + 1)]);
-    expect(await w.check()).toEqual({ status: "ok", detail: "on; answers for 1 sessions" });
+    expect(await w.check()).toEqual({ status: "ok", detail: "on; answers for 1 session" });
   });
 
   it("finds nothing for a session that was stopped while its port was asked", async () => {
@@ -435,7 +438,7 @@ it("klyro doctor runs both on what is on the machine", async () => {
     expect(JSON.stringify(checks)).not.toContain(VALUE);
     return checks.filter(({ name }) => name === "secret store" || name === "egress proxy");
   };
-  const opens = { name: "secret store", status: "ok", detail: "1 secrets stored, and the key in the keychain opens them" };
+  const opens = { name: "secret store", status: "ok", detail: "1 secret stored, and the key in the keychain opens it" };
   expect(await doctor({})).toEqual([opens, { name: "egress proxy", status: "ok", detail: "off (sessions.network.egressProxy)" }]);
   await put(paths.stateDir, "a", "{}");
   expect(await doctor({ sessions: { network: { egressProxy: true } } })).toEqual([opens, { name: "egress proxy", status: "warn", detail: "the egress file of a is bad (version)" }]);

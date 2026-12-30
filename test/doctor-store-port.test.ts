@@ -42,7 +42,7 @@ it("is ok for a session whose proxy answers", async () => {
   const proxy = await startEgressProxy({ port: 0, token: tokenOf("a"), hosts: [] });
   cleanups.push(() => proxy.close());
   await put(stateDir, "a", content("a", proxy.port));
-  expect(await check(stateDir)).toEqual({ status: "ok", detail: "on; answers for 1 sessions" });
+  expect(await check(stateDir)).toEqual({ status: "ok", detail: "on; answers for 1 session" });
 });
 
 it("fails for two sessions with another program on their ports after one wait, and sends it no token", async () => {
