@@ -3350,6 +3350,10 @@ klyro-sh/klyro#1192 built this, in the check that every request that writes pass
 - **When it lets a text pass.**
   The file is read only for a text that holds `klyro-secret:`.
   When it is missing, bad, cannot be read or names no environment, the text goes out: a placeholder opens nothing, so this must not stop a worker's pull request.
+- **What it is not.**
+  It stops a slip, not a worker that wants to get past it.
+  The role and the session come from the command's own environment, and nothing here proves them, so a command that runs with other values of `KLYRO_ROLE` or `KLYRO_SESSION` is not checked.
+  What could get out that way is a secret's name, which opens nothing; the check for stored values does not depend on them.
 - **Not checked:** what `klyro worker push` pushes, since code may name an example, and what a session hands to Klyro, such as `klyro worker ask`, since a worker has to be able to say which placeholder does not work.
 
 ### Broker commands
