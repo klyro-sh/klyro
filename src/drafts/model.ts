@@ -20,7 +20,7 @@ const LOCAL = "[a-z][a-z0-9-]{0,39}";
 export const LOCAL_ID = new RegExp(`^${LOCAL}$`);
 /** The name of a publishing step, as `publishSteps` in `publish-steps.ts` writes it. */
 const STEP_NAME = new RegExp(`^(?:(?<alone>parent|register|event)|(?<perTicket>ticket|child) ${LOCAL}|(?<link>blocked) ${LOCAL} by ${LOCAL})$`);
-/** The version of both files this build reads and writes. */
+/** The version of a draft's files that this build reads and writes. */
 export const DRAFT_VERSION = 1;
 /** The most revisions one draft keeps. */
 export const MAX_REVISIONS = 1_000;
@@ -298,6 +298,20 @@ export const draftSchema = z
 /** `draft.json`: a draft's state, the list of its revisions, the owner's approvals and returns, and the record of publishing. */
 export type Draft = z.infer<typeof draftSchema>;
 export type DraftEntry = Draft["revisions"][number];
+
+/** How the owner approved a section after publishing: by an edit of their own, made at that time. */
+const sectionApprovalSchema = z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("owner-edit"), editedAt: time })], "must be a way to approve a section");
+
+/** What the caller of `recordSection` gives: the ticket's id in the draft, the hash of its section and how that was approved. */
+export const newSectionSchema = z.strictObject({ ticket: localId, hash, approved: sectionApprovalSchema });
+
+/** `sections.json`: the sections approved after publishing, oldest first; no entry is ever changed or removed. */
+export const sectionsSchema = z.strictObject({
+  version: z.literal(DRAFT_VERSION),
+  draft: z.string().regex(DRAFT_ID, "must be a draft id"),
+  sections: z.array(newSectionSchema.extend({ at: time })),
+});
+export type DraftSections = z.infer<typeof sectionsSchema>;
 
 /** The most problems one message lists. */
 const MAX_PROBLEMS = 20;

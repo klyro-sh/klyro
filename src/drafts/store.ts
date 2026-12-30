@@ -22,9 +22,11 @@ import {
   type DraftEntry,
   type DraftPublishing,
   type DraftRevision,
+  type DraftSections,
   draftSchema,
   type DraftState,
   MAX_REVISIONS,
+  newSectionSchema,
   openedIssueSchema,
   opensIssue,
   type PublishedStep,
@@ -33,6 +35,7 @@ import {
   revisionHash,
   revisionSchema,
   schemaProblems,
+  sectionsSchema,
   stepKind,
   summarySchema,
 } from "./model.js";
@@ -111,6 +114,25 @@ export interface DraftList {
   readonly problems: string[];
 }
 
+/** A ticket Klyro published from a draft. */
+export interface PublishedTicket {
+  /** The ticket's key. */
+  readonly key: string;
+  readonly draft: string;
+  /** The number of the revision that was published. */
+  readonly revision: number;
+  /** The ticket's id in the draft. */
+  readonly id: string;
+  /** The hash of its section that was approved last. */
+  readonly approvedHash: string;
+}
+
+export interface PublishedTickets {
+  readonly tickets: PublishedTicket[];
+  /** One line for each draft that could not be read. While there is one, a ticket that is not in `tickets` may still be published. */
+  readonly problems: string[];
+}
+
 const inputSchema = z.strictObject({ author: authorSchema, summary: summarySchema });
 const bySchema = z.strictObject({ by: authorSchema });
 const sendBackSchema = z.strictObject({ by: authorSchema, hash: z.string(), reason: reasonSchema });
@@ -139,6 +161,9 @@ const versionSchema = z.looseObject({ version: z.number() });
  * answered, and reads the steps themselves from the approved revision, so none
  * is skipped. It does not verify the approval's signature: the caller asks
  * `approvalStanding` before each step.
+ *
+ * `recordSection` takes its caller's word that the owner approved a section
+ * after publishing.
  *
  * Every write takes the lock file in `<state>/drafts/`: the live feed watches
  * that folder alone (`feedWatch` in `src/context.ts`), so a new write keeps to
@@ -354,6 +379,38 @@ export class DraftStore {
     });
   }
 
+  /**
+   * Records that the owner approved the section of a published ticket as it is
+   * now. False, with nothing written, when that hash is the one approved last.
+   */
+  async recordSection(id: string, input: z.input<typeof newSectionSchema>): Promise<boolean> {
+    const section = checkFor(id, newSectionSchema, input);
+    return this.locked(async () => {
+      const draft = await this.get(id);
+      const kept = await this.readSections(id);
+      const ticket = publishedOf(draft, kept).find((published) => published.id === section.ticket);
+      if (ticket === undefined) throw new DraftError(`draft ${id} has published no such ticket, so no section of it is recorded`);
+      if (ticket.approvedHash === section.hash) return false;
+      await this.write(this.sectionsFile(id), { version: DRAFT_VERSION, draft: id, sections: [...kept, { ...section, at: this.time() }] });
+      return true;
+    });
+  }
+
+  /** Every ticket the records of publishing say was opened, whatever became of its draft. No marker in an issue counts. */
+  async publishedTickets(): Promise<PublishedTickets> {
+    const { drafts, problems } = await this.list();
+    const tickets: PublishedTicket[] = [];
+    for (const draft of drafts) {
+      try {
+        tickets.push(...publishedOf(draft, await this.readSections(draft.id)));
+      } catch (error) {
+        if (!(error instanceof DraftError)) throw error;
+        problems.push(error.message);
+      }
+    }
+    return { tickets, problems };
+  }
+
   /** What `draft.json` holds: a draft's state, its list of revisions, the owner's approvals and returns, and the record of publishing. */
   async get(id: string): Promise<Draft> {
     if (!DRAFT_ID.test(id)) throw new DraftIdError();
@@ -447,6 +504,16 @@ export class DraftStore {
     return revision;
   }
 
+  /** The sections approved after publishing, oldest first; none when there is no file. */
+  private async readSections(id: string): Promise<DraftSections["sections"]> {
+    const file = this.sectionsFile(id);
+    const text = await readText(file);
+    if (text === undefined) return [];
+    const { draft, sections } = parseFile(file, text, sectionsSchema);
+    if (draft !== id) throw new DraftDamagedError(file, "draft: is another draft's");
+    return sections;
+  }
+
   /** Writes the next revision's file, then the `draft.json` that lists it. Call it under the lock. */
   private async append(draft: Draft, made: Pick<DraftRevision, "author" | "summary" | "content" | "at">): Promise<DraftWrite> {
     const last = draft.revisions.at(-1)?.number ?? null;
@@ -479,7 +546,7 @@ export class DraftStore {
     return withLock(join(this.dir, ".lock"), { clock: this.clock, waitMs: 60_000, retryMs: 100 }, fn);
   }
 
-  private write(file: string, value: Draft | DraftRevision): Promise<void> {
+  private write(file: string, value: Draft | DraftRevision | DraftSections): Promise<void> {
     return writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
   }
 
@@ -489,6 +556,10 @@ export class DraftStore {
 
   private draftFile(id: string): string {
     return join(this.dir, id, "draft.json");
+  }
+
+  private sectionsFile(id: string): string {
+    return join(this.dir, id, "sections.json");
   }
 
   private revisionFile(id: string, number: number): string {
@@ -507,6 +578,17 @@ export function newestOf(draft: Draft): DraftEntry {
 
 /** Whether publishing began. A record with no step counts as none: nothing was opened. */
 const hasSteps = (draft: Draft): boolean => (draft.publishing?.steps.length ?? 0) > 0;
+
+/** The tickets of a draft whose step is done, each with the hash approved last: its newest of `sections`, else the one published. */
+function publishedOf({ id: draft, publishing }: Draft, sections: DraftSections["sections"]): PublishedTicket[] {
+  return (publishing?.steps ?? []).flatMap(({ name, doneAt, issue, sectionHash }) => {
+    // The schema gives a ticket's step a `sectionHash`, and once it is done an issue; no other step has the first.
+    if (doneAt === undefined || issue === undefined || sectionHash === undefined || publishing === undefined) return [];
+    const id = name.slice("ticket ".length);
+    const approvedHash = sections.findLast(({ ticket }) => ticket === id)?.hash ?? sectionHash;
+    return [{ key: issue.key, draft, revision: publishing.revision, id, approvedHash }];
+  });
+}
 
 /** The steps that publish this revision. */
 function stepsOf(revision: DraftRevision): PublishStep[] {

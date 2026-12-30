@@ -47,6 +47,8 @@ The code host suite covers every method of `CodeHost`. The cases of an optional 
 
 A tracker's world must be able to put a comment on a ticket as another account, which `readConversation` then gives under that account's name.
 
+It must also be able to change a ticket's body as another account, and to say whether the tracker gives the text of each edit. Where it does, `readBodyHistory` gives each text with its editor; where it does not, the list of edits is empty, and Klyro counts every change of an approved section as somebody's it does not know.
+
 A code host's world must be able to lose the answer to the next write, which still takes effect, and to refuse the next write with a reason. A write that `CodeHost` says is sent once must then stand exactly once and fail with a `ChangeWriteUnconfirmedError`, or change nothing and fail with another error.
 
 For the reads, the world must also be able to:

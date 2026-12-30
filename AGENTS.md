@@ -180,6 +180,7 @@ flowchart LR
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
+  - `approved-sections.ts`: whether the approved section of a published ticket changed, and who changed it; nothing calls it yet.
   - `check.ts`: the plain-code check of a revision.
   - `issue-text.ts`: the titles and bodies of the issues a published draft becomes, with every text of the draft as data, their length limits, and the approved section of a ticket, found and hashed.
   - `model.ts`: the schemas, limits, revision hash and table of state moves.
@@ -191,7 +192,7 @@ flowchart LR
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
   - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason.
-  - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing.
+  - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`), and names the tickets Klyro published.
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.

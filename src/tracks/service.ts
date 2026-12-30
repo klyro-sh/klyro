@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readByProvider } from "../batch.js";
 import type { Clock } from "../clock.js";
+import { approvedSection, sameSection } from "../drafts/issue-text.js";
 import { type Brief, BriefMarkerError, briefHash, extractBrief, parseBrief, RESULT_MARKER, renderBrief, withBrief } from "../tickets/brief.js";
 import type { ReviewRecord } from "../tickets/review.js";
 import { isTicketStatus, STATUSES } from "../tickets/status.js";
@@ -315,6 +316,9 @@ export class TrackService {
    * still changes, so the owner becomes its last editor again after someone
    * else edited the issue.
    *
+   * A write that would change the approved section of a published draft's
+   * ticket is refused: it would carry the owner's login.
+   *
    * Every check runs before anything is written. GitHub has no conditional
    * update for issue bodies, so the body is read again just before the write
    * and the write is refused if it changed meanwhile; that narrows the window
@@ -355,6 +359,9 @@ export class TrackService {
     const found = extractBrief(issue.body);
     const affirmed = found.kind === "found" && found.text === renderBrief(brief) && found.reviewed === reviewed;
     const body = withBrief(issue.body, brief, reviewed, affirmed ? new Date(this.deps.clock.now()).toISOString() : undefined);
+    if (!sameSection(approvedSection(issue.body), approvedSection(body))) {
+      throw new Error(`writing this brief would change the approved section of ${name}; put the issue's own text right first, then run the command again`);
+    }
     const again = await this.tracker(ref).readText(ref);
     if (again.body !== issue.body) throw new Error(`${name}'s body changed while the brief was being written; run the command again`);
     await this.tracker(ref).writeBody(ref, body);
