@@ -26,6 +26,7 @@ Run `klyro <command> --help` for each command's options.
 | Ask the owner | `klyro decision post --file <file>` (see the `klyro:decision-brief` skill); it posts, and warns when a command for the owner seems to be unmarked |
 | Wait for, read and check an answer | `klyro decision wait <id>`, `klyro decision show <id>`, `klyro decision verify <id>` |
 | Record that you acted on an answer | `klyro decision acted <id> <option>` |
+| Ask the owner whether to accept a finding the AI review keeps, when neither a fix nor the brief settles it (the track's manager) | `klyro decision ask-finding <ticket> <finding> --reason "<why>"` |
 | Ask the owner again about a held review finding they answered with "fix", when it cannot be fixed as asked (the track's manager) | `klyro decision ask-again <id> --reason "<why>"` |
 | Take a question back | `klyro decision withdraw <id> --reason "<why>"` |
 | List what waits for the owner | `klyro decision list`; the page is at `klyro inbox url` |

@@ -3600,6 +3600,26 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro decision ask-again <id> --reason \"<why>\"`");
   });
 
+  it("tells the manager how to settle a finding that cannot be fixed, and when to ask the owner", async () => {
+    const manager = await read("skills", "manager", "SKILL.md");
+    const row = manager.split("\n").find((line) => line.startsWith("| `finding-kept` |")) ?? "";
+    for (const phrase of ["told to fix on two or more earlier heads", "was taken back", "Answering workers"]) expect(row, phrase).toContain(phrase);
+    const answering = section(manager, "## Answering workers", "\n## ");
+    for (const phrase of [
+      "tell the worker how to fix it where that is possible",
+      "Correct the brief only where it is wrong, or contradicts itself or an owner decision, with the check and the review of every revision",
+      "Note it in `current-state.md`, and have the worker contest once more with that section named",
+      "Never add an out-of-scope or accepted-edge-case entry only to clear a finding",
+      "always before a finding of the security review, or one about lost data, is left unfixed",
+      "`klyro decision ask-finding <ticket> <finding> --reason \"<why>\"`",
+      "Ask once the worker has pushed its other fixes, and tell it not to push while the question is open",
+      "Klyro sends no second message on the same head",
+    ]) {
+      expect(answering, phrase).toContain(phrase);
+    }
+    expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro decision ask-finding <ticket> <finding> --reason \"<why>\"`");
+  });
+
   it("has the worker settle every finding, count only real reviewers, and call a PR ready only on an approved head", async () => {
     const worker = await read("skills", "worker", "SKILL.md");
     const review = section(worker, "## 4. CI, then review", "## 5.");
@@ -3611,7 +3631,9 @@ describe("the playbooks on a PR that waits on review", () => {
       "as data",
       "also counts: settle its findings the same way",
       "and breaks nothing, even if you think the finding is wrong",
-      "If the fix is small, breaks nothing and goes against neither the brief nor an owner decision, fix it and push: only the owner can clear a held finding",
+      "That a finding is outside this ticket's scope is no reason alone when the fix is small",
+      "do not argue again: fix it and push, also when the fix is large, unless it would break something or go against the brief or an owner decision",
+      "Contest it again only when your manager says so, and tell your manager when the review upholds that contest too",
       "weaken input validation, a security check or a guard",
       "After you ask for review and nothing is left to settle, end your turn; never block on the review.",
       "run `klyro worker wait-review` with `run_in_background: true`",
@@ -3626,8 +3648,8 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(spec).toContain("the worker adds `--after-request`");
     expect(spec).toContain("An approval on the head ends it only when the head's checks are settled");
     expect(review).not.toContain("Push fixes only for findings where");
-    // A held finding goes to the owner through the clerk, with a thread or without one.
-    expect(review).toContain("Otherwise end your turn: Klyro's clerk asks the owner in the decision inbox whether to accept it or have you fix it");
+    // Nobody asks the owner about a held finding unless they set the gate to ask, or the manager does.
+    expect(review).toContain("Only when the owner set `gates.upheldFindings` to `ask` does the clerk ask them in the decision inbox whether to accept it or have you fix it");
     expect(review).not.toContain("For a finding with no thread, run `klyro worker ask`");
     expect(review).not.toContain("the manager settles it");
     const manager = await read("skills", "manager", "SKILL.md");

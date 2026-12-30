@@ -390,6 +390,7 @@ const runtimeSignIn = {
   runtime: z.string().min(1).max(100).describe("The id of a configured runtime"),
   sessions: z.boolean().describe("true: the sign-in of Klyro's own sessions on it, where they have one of their own"),
 };
+const codeHostTarget = { provider: z.literal("github").describe("The code host to sign in to") };
 /** An admin action to sign on the local page: those, and the ones with a route of their own. */
 export const adminActionSchema = z
   .discriminatedUnion("id", [
@@ -405,6 +406,7 @@ export const adminActionSchema = z
     ...linearKeyActions,
     ...linearConnectionActions,
     z.strictObject({ id: z.literal("runtime-sign-in"), ...runtimeSignIn }),
+    z.strictObject({ id: z.literal("code-host-sign-in"), ...codeHostTarget }),
   ])
   .meta({ id: "AdminAction" });
 /** What the local page asks to sign: an admin action, a config key, a track switch, or the approval of a ticket's merge. */
@@ -549,6 +551,8 @@ export const runtimeSignInResultSchema = z
     sentence: z.string().describe("What is signed in, for the owner"),
   })
   .meta({ id: "RuntimeSignInResult" });
+/** Starts one sign-in to the code host, with the passkey's assertion over the provider. It names no program, argument, variable or host. */
+export const codeHostSignInBody = z.strictObject({ ...codeHostTarget, assertion: webauthnResponse.optional() }).meta({ id: "CodeHostSignInRequest" });
 /** A request whose only content is the passkey's assertion over it. */
 export const signedBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "SignedRequest" });
 export const passkeyReplaceResult = z

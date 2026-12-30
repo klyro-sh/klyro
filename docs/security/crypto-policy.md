@@ -11,7 +11,7 @@ Dependencies' own cryptography is out of this policy's reach: klyro-sh/klyro#151
 Every network hop Klyro controls or configures negotiates the hybrid post-quantum group X25519MLKEM768 (ML-KEM-768 with X25519). Neither portal terminates TLS in Klyro: the local one is plain HTTP on loopback, and the remote one's HTTPS ends in `tailscale serve`. The egress proxy does, for the hosts of a secret (below). What is proved, and how:
 
 - **Klyro's own TLS client.** Node 26's default (`tls.DEFAULT_ECDH_CURVE` is `auto`, on OpenSSL 3.5 or newer) negotiates X25519MLKEM768, and Klyro's code never narrows it. [`test/key-exchange.test.ts`](../../test/key-exchange.test.ts) runs a handshake in memory and reads the group; [`test/crypto-policy.test.ts`](../../test/crypto-policy.test.ts) refuses any file under `src/` or `web/src/` that sets `ecdhCurve` or assigns `DEFAULT_ECDH_CURVE`.
-- **The egress proxy.** For a host that has a secret, [`src/egress/tls-end.ts`](../../src/egress/tls-end.ts) ends the TLS of a worker's program and opens its own to the host. No session uses it yet. Both sides leave the key exchange at Node's default, so each offers X25519MLKEM768; the worker's program and the host choose what they support, and nothing checks what was negotiated.
+- **The egress proxy.** For a host that has a secret, [`src/egress/tls-end.ts`](../../src/egress/tls-end.ts) ends the TLS of a worker's program and opens its own to the host. A worker whose egress file names an environment uses it. Both sides leave the key exchange at Node's default, so each offers X25519MLKEM768; the worker's program and the host choose what they support, and nothing checks what was negotiated.
 - **The remote portal.** `klyro doctor` (and System > Health) has a `key exchange` check: it connects to the portal's ts.net endpoint with [`src/remote/key-exchange.ts`](../../src/remote/key-exchange.ts), as Node's default client, and warns when the group is not X25519MLKEM768. It shows what Node's client negotiated, not what each browser chose.
 - **Clients on the owner's devices.** The mobile app and MCP clients that reach Klyro over Tailscale are expected to use a TLS client that offers X25519MLKEM768. Klyro cannot see or refuse another group, since `tailscale serve` ends the TLS, so nothing checks what such a client negotiated.
 - **GitHub.** Klyro's calls to GitHub offer the same default; GitHub chooses its own group.
@@ -40,7 +40,7 @@ Three exceptions. Enrollment codes (`src/decisions/remote-keys.ts`, `CODE_ALPHAB
 
 The egress proxy's token of a session (`src/egress/session-file.ts`) is 256 random bits, but it is stored as it is, in the owner-only file `sessions/<session>/egress.json`, since the proxy and the session's start both need its value. The `session-start` hook also copies it into the file Claude Code runs before each command of that session, which gets mode 0600 first (`src/runtimes/claude-code/shell.ts`). No sandboxed worker can read `egress.json`, and a deny rule keeps one that uses the proxy from other sessions' files of the second kind; the sandbox of any other worker opens no local port unless `sessions.network.allow` names one, and a worker that runs without a sandbox (`guard-only`) has neither protection. A manager and the triage have no sandbox: the deny rules keep their file tools from it, and Klyro trusts them as it does for its other files in `sessions/`. The token is good for one local port and ends with the session. Nothing makes one yet.
 
-The key relay's token (`src/key-relay/relay.ts`) is 256 random bits, made at each start and held only in the memory of the relay and in the base address its one program gets. It is stored nowhere, so it has no hash; it is compared as it is, in constant time, and ends with the relay. One OpenCode run puts that address into its config file (mode 0600, in the run's own folder, removed with it), and nothing starts such a run yet.
+The key relay's token (`src/key-relay/relay.ts`) is 256 random bits, made at each start and held only in the memory of the relay and in the base address its one program gets. It is stored nowhere, so it has no hash; it is compared as it is, in constant time, and ends with the relay. One OpenCode run puts that address into its config file (mode 0600, in the run's own folder, removed with it). A blind pick on an `opencode` runtime starts such a run.
 
 The password of OpenCode's own server (`src/runtimes/opencode/run.ts`) is 256 random bits, made for each run and held only in the memory of Klyro and in the environment of the run's two programs. It is stored nowhere, so it has no hash, and ends with the run. On macOS other programs of the same user can read it there; the server reaches only what the sandbox lets it.
 
@@ -189,14 +189,14 @@ One list per algorithm, in the table's order: exactly the files of the entry's `
 - `src/memory.ts`: the record ids of facts in the repo memory.
 - `src/quality/ci-proof.ts`: the token that lets the CI runner read commands again after a proof's output.
 - `src/quality/prove-queue.ts`: the tokens in the proof queue's lock file and waiters' files, the names of the latter, and the name a stale file is moved aside to.
-- `src/release-reminder.ts`: the release reminder's separator between changelog entries, one that no entry's text can match; no key, no secret.
+- `src/release-git.ts`: the release reminder's separator between the files git prints, one that no file's text can match; no key, no secret.
 - `src/runtimes/claude-code/plugin.ts`: the temporary folder names of a plugin copy.
 - `src/runtimes/codex/sandbox.ts`: Codex permission profile names.
 - `src/runtimes/opencode/run.ts`: the password of OpenCode's server.
 - `src/sessions/canary.ts`: the file name in the check of a Codex worker's hooks.
 - `src/sessions/tmux.ts`: the name of the tmux buffer that holds a message.
 - `src/snapshot.ts`: the temporary file and folder names of a snapshot.
-- `src/web/runtime-sign-ins.ts`: the name that opens a runtime sign-in's terminal once.
+- `src/web/runtime-sign-ins.ts`: the name that opens the terminal of a sign-in, a runtime's or GitHub's, once.
 
 #### timingSafeEqual
 

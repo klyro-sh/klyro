@@ -83,7 +83,7 @@ export const STRUCTURED: ReadonlySet<string> = new Set([
 /** Whether a key takes one plain value, so that a list or an object is not what it expects. */
 function isPlain(key: string): boolean {
   if (key === "track.name" || helperOf(key) !== undefined || Object.hasOwn(GONE, key)) return true;
-  return settingHelp(key) !== undefined && !STRUCTURED.has(key) && !["local", "localModel"].includes(runtimeSetting(key)?.setting ?? "");
+  return settingHelp(key) !== undefined && !STRUCTURED.has(key) && !["local", "localModel", "provider"].includes(runtimeSetting(key)?.setting ?? "");
 }
 
 /** A list or an object where the key may hold one. Its own text would be JSON, so a row does not show it. */
@@ -185,12 +185,15 @@ export const LOOSENS: Readonly<Record<string, Loosening>> = {
 /** The high-risk keys, by `ruleKey`, where no value is looser than another: a choice, a name or an address. They are not marked. */
 export const NO_DIRECTION: ReadonlySet<string> = new Set([
   "defaultRuntime",
+  // Accepting a finding needs the owner's signature at both values.
+  "gates.upheldFindings",
   // The same hosts either way.
   "sessions.network.egressProxy",
   "runtimes",
   "runtimes.<id>.command",
   "runtimes.<id>.local",
   "runtimes.<id>.localModel",
+  "runtimes.<id>.provider",
   "sessions.claude",
   "sessions.manager.runtime",
   "sessions.worker.runtime",

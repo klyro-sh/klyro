@@ -925,6 +925,7 @@ export const config = {
     { key: "gates.holdNewDependencies", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
     { key: "gates.requireSignature", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
     { key: "gates.acceptResults", group: "gates", type: "enum", nullable: false, choices: ["ask", "auto"], value: '"ask"', default: '"ask"', set: false, signed: true },
+    { key: "gates.upheldFindings", group: "gates", type: "enum", nullable: false, choices: ["fix", "ask"], value: '"fix"', default: '"fix"', set: false, signed: true },
     { key: "gates.messagePeople", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"decide"', default: '"ask"', set: true, signed: true, looser: true },
     { key: "gates.breakingChanges", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"ask"', default: '"ask"', set: false, signed: true },
     { key: "gates.folderTrust", group: "gates", type: "list", nullable: false, value: JSON.stringify([LONG_REPO.toLowerCase()]), default: "[]", set: true, signed: true, looser: true },
@@ -1460,6 +1461,45 @@ const phoneNow = {
       link: "/system?tab=updates",
       actions: [{ id: "release-not-now", label: "Not now", commit: "0a1b2c3".padEnd(40, "0") }],
       related: [],
+      release: {
+        version: "1.3.0",
+        sentences: [
+          "package.json on main has version 1.3.0 already.",
+          "The commit to tag is 0a1b2c3.",
+          "2 later changes are not in it.",
+          "They add a security fix.",
+          "Run the commands in a clone of your own, not in the one Klyro runs from.",
+          "Use the path of your own public key in place of $HOME/.ssh/release.pub.",
+          "Only your key can sign, so Klyro cannot run them.",
+          "Do not push the tag when a check differs from what docs/releasing.md says.",
+        ],
+        commands: [
+          { title: "Get main", command: "git fetch origin main" },
+          { title: "Sign the tag", command: `git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/release.pub" \\\n  tag -s v1.3.0 -m 'Klyro v1.3.0' ${"0a1b2c3".padEnd(40, "0")}` },
+          {
+            title: "Check the tag",
+            command: [
+              'signers="$(mktemp)"',
+              'git show v1.2.9:.github/allowed_signers > "$signers"',
+              'git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.3.0',
+              "git cat-file tag v1.3.0 | head -4",
+              "git merge-base --is-ancestor v1.3.0 origin/main && echo 'on main'",
+              "git merge-base --is-ancestor v1.2.9 v1.3.0 && echo 'follows v1.2.9'",
+              'rm "$signers"',
+            ].join("\n"),
+          },
+          { title: "Push that one tag", command: "git push origin refs/tags/v1.3.0" },
+        ],
+        sinceRelease: true,
+        // Every entry is as long as one can be, half of them without a place to break.
+        entries: Array.from({ length: 20 }, (_, i) => ({
+          type: (["fix", "feature", "change"] as const)[i % 3] ?? "fix",
+          security: i < 7,
+          by: i % 2 === 0 ? `#${1071 - i}` : "0a1b2c3",
+          text: (i % 2 === 0 ? "The page shows more of it. ".repeat(8) : "x".repeat(200)).slice(0, 199).padEnd(200, "…"),
+        })),
+        more: 21,
+      },
     },
     {
       id: "misuse:klyro-worker-klyro-sh-klyro-1118-f90d88",

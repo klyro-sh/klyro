@@ -140,6 +140,8 @@ export const runtimeStatusDeps = (deps: ContextDeps): StatusDeps => ({
   paths: deps.paths,
   run: deps.run,
   now: (deps.clock ?? systemClock).now(),
+  env: deps.env,
+  secrets: secretStore(deps),
   ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
 });
 
@@ -162,7 +164,7 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
   });
 }
 
-/** The sign-ins to AI runtimes that the localhost page starts: one object for the server and its terminals. */
+/** The sign-ins to AI runtimes and the code host that the localhost page starts: one object for the server and its terminals. */
 export function runtimeSignIns(deps: ContextDeps, options: Pick<SignInTmuxDeps, "log" | "spawn" | "after">): RuntimeSignIns {
   const { run, env, paths } = deps;
   return new RuntimeSignIns({
@@ -579,6 +581,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     clock,
     home,
     env: deps.env,
+    secrets: { environments: environmentStore(deps), store: secretStore(deps) },
     pluginDir: deps.pluginDir ?? pluginDir(),
     node: process.execPath,
     roles: { configDir: deps.paths.configDir, bin: fileURLToPath(new URL("./bin.js", import.meta.url)) },
@@ -644,7 +647,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
       const { stateDir } = deps.paths;
       const id = blindPickRuntime(config);
       const model = config.inbox.blindPickModel;
-      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir });
+      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir, secrets: secretStore(deps) });
       const at = clock.now();
       return runBlindPick(decision, {
         run: deps.run,
@@ -660,7 +663,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
   return { inbox, passkeys, remoteKeys, config };
 }
 
-/** What `klyro decision ask-again` reads the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
+/** What `klyro decision ask-again` and `ask-finding` read the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
 export function askAgainDeps(deps: ContextDeps, inbox: Inbox): AskAgainDeps {
   const hosts = retryingOnce(() => signInCodeHosts(deps));
   return {

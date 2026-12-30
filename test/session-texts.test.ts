@@ -130,6 +130,7 @@ const WITH_TEXT: Readonly<Record<string, (text: string) => readonly string[]>> =
   forget: (t) => ["forget", "o/r", "M-abc123", "--reason", t],
   "worker ask": (t) => ["worker", "ask", t],
   "decision ask-again": (t) => ["decision", "ask-again", "d1", "--reason", t],
+  "decision ask-finding": (t) => ["decision", "ask-finding", "o/r#2", "9k2m", "--reason", t],
   "decision withdraw": (t) => ["decision", "withdraw", "d1", "--reason", t],
   "overlaps accept": (t) => ["overlaps", "accept", "o/r#2", "o/r#3", "--reason", t],
   "track name": (t) => ["track", "name", "o/r#1", t],

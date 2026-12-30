@@ -90,6 +90,28 @@ const health = z
   .strictObject({ name: z.string(), status: z.enum(["ok", "warn", "fail"]), detail: z.string(), actions: z.array(ownerActionSchema).optional() })
   .meta({ id: "HealthItem" });
 const needParts = z.strictObject({ before: z.string(), ref: z.string(), after: z.string(), reason: z.array(z.string()) }).meta({ id: "NeedParts" });
+const needRelease = z
+  .strictObject({
+    version: z.string().describe("The version to use, without the v"),
+    sentences: z.array(z.string()).describe("What to know about that version"),
+    commands: z
+      .array(z.strictObject({ title: z.string(), command: z.string().describe("What the owner copies into a terminal, on one or more lines") }))
+      .optional()
+      .describe("The commands to sign, check and push the tag, in this order; absent when there is no commit to tag"),
+    sinceRelease: z.boolean().describe("Whether there is a valid last release, which the entries came after"),
+    entries: z
+      .array(
+        z.strictObject({
+          type: z.enum(CHANGE_TYPES),
+          security: z.boolean(),
+          by: z.string().describe("Its pull request, such as #12, or a direct push's short commit id"),
+          text: z.string().describe("The changelog entry's text on one line, escaped and cut"),
+        }),
+      )
+      .describe("Security fixes first, then newest first; at most 20"),
+    more: z.number().int().describe("How many entries are not among them"),
+  })
+  .meta({ id: "NeedRelease" });
 const need = z
   .strictObject({
     kind: z.enum(["decision", "held", "session", "ticket", "health", "access", "release"]),
@@ -106,6 +128,7 @@ const need = z
     ticket: z.string().optional().describe("The ticket it is about"),
     since: iso.optional().describe("When it began, as an ISO 8601 time, only where Klyro knows it"),
     decision: z.string().optional().describe("The id of the decision that asks the owner the same thing, only while it waits for them"),
+    release: needRelease.optional().describe("On an item of kind release only: what the release would bring; absent while Klyro does not know it"),
   })
   .meta({ id: "NeedItem" });
 const card = z

@@ -237,7 +237,7 @@ export interface ClerkDeps {
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
   /** The config's gates with no track switch that the clerk uses, as this run read them; missing means their defaults. */
-  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies">>;
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies" | "upheldFindings">>;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
   /** Reads `selfImprovement.autoMerge`, `requireSignature`, `qualityGate` and the update settings afresh: when a PR of the triage is ready, whether it then merges without asking, and what a triage session is told of the gate. Without it, the strict values hold. */
@@ -1000,7 +1000,7 @@ export class TrackRun {
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
   /** The `ships: none` acceptance flow, sharing this run's brief reads, events and report. */
   private readonly accepts: Acceptance;
-  /** The held review finding flow: asks the owner and acts on their signed answer. */
+  /** The held review finding flow: has the worker fix each, or asks the owner, and acts on their signed answer. */
   private readonly held: HeldFindings;
   /** The clerk's own holds for a merge answer: when one ends, and the "Hold it" that keeps it. */
   private readonly holds: MergeHoldKeeper;

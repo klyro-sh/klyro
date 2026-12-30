@@ -3,6 +3,8 @@ import { NotSignedInError } from "../codehost/codehost.js";
 import type { CodeHostSignIn, SessionsSignIn } from "../codehost/sign-in-row.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
+import { Refusal } from "../refusal.js";
+import type { SignInPlan } from "../runtimes/sign-in.js";
 import { type GhSignIn, ghSignIn, type GitHubCredentials, GitHubCodeHost, tokenVariable } from "./codehost.js";
 import { githubRepoAccess } from "./repo-access.js";
 
@@ -47,6 +49,25 @@ export async function githubSignIn(deps: GitHubSignInDeps): Promise<CodeHostSign
     sentence: `${variableSentence(variable, taken.state)} ${sessionsSentence(variable, gh)}`,
     installHint: hintFor(gh),
   };
+}
+
+/**
+ * What the localhost page starts when `githubSignIn` names a command (SPEC
+ * "API", Sign-in terminal): one program for both commands, since `signInEnv`
+ * takes the token variables away from every sign-in. The command the owner sees
+ * comes back with it, never null. Throws a `Refusal` when the answer names none.
+ */
+export function githubSignInPlan({ command, uses, sentence, installHint }: CodeHostSignIn): { readonly plan: SignInPlan; readonly command: string } {
+  if (command === null) throw new Refusal(`there is no sign-in to run: ${sentence}${installHint === null ? "" : ` To get it: ${installHint}`}`);
+  const klyroToo = uses === null || uses === "gh-cli";
+  const plan = {
+    program: "gh",
+    args: ["auth", "login"],
+    env: {},
+    folder: null,
+    sentence: klyroToo ? "This signs gh in to GitHub, for Klyro's sessions and for Klyro itself." : `This signs gh in to GitHub for Klyro's sessions. Klyro itself keeps using ${uses}.`,
+  };
+  return { plan, command };
 }
 
 async function withoutVariable(deps: GitHubSignInDeps, first: GhSignIn): Promise<CodeHostSignIn> {

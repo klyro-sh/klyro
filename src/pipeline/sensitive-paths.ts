@@ -62,6 +62,7 @@ export const KLYRO_EXTRAS: readonly string[] = [
   // What stops an update, in which order, before the release check is asked.
   "src/update-survey.ts",
   // What the owner is told about a release, with the commands it names.
+  "src/release-steps.ts",
   "src/release-text.ts",
   "src/plugin/**",
   "src/sessions/sandbox.ts",
@@ -137,6 +138,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/janitor/**",
   "src/install.ts",
   "src/sessions/service.ts",
+  "src/sessions/session-secrets.ts",
   "src/web/signin.ts",
   "src/web/oauth.ts",
   "src/web/mcp.ts",
@@ -178,6 +180,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/sessions/git.ts",
   "src/sessions/registry.ts",
   "src/sessions/restore.ts",
+  "src/sessions/launch-file.ts",
   "src/sessions/launch-record.ts",
   "src/sessions/screen-redact.ts",
   "src/sessions/triage-issue.ts",
@@ -282,6 +285,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "web/src/copy-button.tsx",
   "src/sessions/author-commands.ts",
   "src/release-reminder.ts",
+  "src/release-steps.ts",
   "src/commands/push.ts",
   "src/push/credentials.ts",
   "src/push/apple.ts",

@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
-import { systemClock } from "../clock.js";
+import { realAfter, systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
@@ -71,6 +71,8 @@ async function releaseReminder(deps: ContextDeps): Promise<string> {
     clock: deps.clock ?? systemClock,
     settings: config.releaseReminder,
     providers: config.providers,
+    signIn: () => signInCodeHosts(deps),
+    after: realAfter,
   });
 }
 

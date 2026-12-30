@@ -541,7 +541,7 @@ describe("the passkey notice", () => {
     await open("/settings?section=safety");
     const named = (name: string) => notice(name)?.split(": ")[1]?.split(". ")[0]?.split(", ");
     expect(named("Safety")).toEqual(
-      labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
+      labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.upheldFindings", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
     );
     expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "selfImprovement.repo"])]);
     for (const name of ["Safety", "Housekeeping"]) {

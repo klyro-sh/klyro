@@ -4,9 +4,9 @@ import { run, runWithServer } from "./sandbox-run.js";
 /**
  * A sandbox Klyro supplies: runs one program, or a server and the program
  * that asks it, inside the system's own, with Seatbelt on macOS and bubblewrap
- * on Linux (SPEC.md "A sandbox Klyro supplies"). One OpenCode run
- * (src/runtimes/opencode/run.ts) uses it, and nothing starts such a run yet
- * (klyro-sh/klyro#982). This is the one file callers import; the
+ * on Linux (SPEC.md "A sandbox Klyro supplies"). An OpenCode run
+ * (src/runtimes/opencode/run.ts) uses it, and `klyro doctor` checks it for
+ * that runtime. This is the one file callers import; the
  * `sandbox-*.ts` files beside it are its parts.
  */
 

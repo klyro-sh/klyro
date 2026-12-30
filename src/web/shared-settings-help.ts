@@ -17,6 +17,7 @@
 import { RUNTIME_ID } from "../patterns.js";
 import { DEFAULT_RUNTIME_ID, type SessionRole } from "../runtimes/choices.js";
 import { NO_REAL_CODEX } from "../runtimes/codex/preview.js";
+import { NO_REAL_OPENCODE } from "../runtimes/opencode/preview.js";
 import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 
 /** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
@@ -328,6 +329,23 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/pipeline/acceptance.ts",
     related: ["gates.autoMerge", "gates.requireSignature"],
   },
+  "gates.upheldFindings": {
+    title: "Review findings the AI review keeps",
+    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each one, and the pull request waits for your answer. It holds for every track; no track switch overrides it.",
+    when: "Set it to ask when you want to decide about each kept finding yourself.",
+    default: "fix: the worker fixes it, and nobody asks you.",
+    options: [
+      { value: "fix", text: "Klyro tells the worker to fix the finding. Only the track's manager can ask you about it." },
+      { value: "ask", text: "Each kept finding waits for your answer in the inbox: accept it, or have the worker fix it." },
+    ],
+    risk: "high",
+    confirm: {
+      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one waits for you. Accepting a finding still needs your signature either way. Change it?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/held-findings.ts",
+    related: ["gates.acceptResults", "gates.requireSignature"],
+  },
   "gates.sensitiveExcept": {
     title: "Sensitive files that need no question",
     what: "Globs of files on Klyro's built-in sensitive list, such as build.ts, whose change no longer makes the clerk ask before a merge. Start one with owner/repo: to limit it to that repo, as in my-org/app:build.ts. Klyro's own guard and update code needs klyro-sh/klyro: in front. * and ** match no name that starts with a dot, so name .github/** itself. Your own sensitive paths still ask, and so do an ask-before-merge label, a changed dependency while its gate is on, and a track without auto merge. A PR you were already asked about still waits for that answer.",
@@ -401,7 +419,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   runtimes: {
     title: "Runtimes",
-    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. The id claude-code exists without an entry, with Claude Code's defaults.`,
+    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, local-pi for a model on this machine, or opencode) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. An opencode runtime takes provider and command, and answers the blind pick with your own API key of Anthropic or OpenAI: ${NO_REAL_OPENCODE}. The id claude-code exists without an entry, with Claude Code's defaults.`,
     when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
@@ -556,7 +574,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "sessions.network.egressProxy": {
     title: "Klyro's egress proxy",
-    what: "Sends the network of every worker's sandboxed commands through Klyro's own proxy, which allows the same hosts as before. A worker on Codex CLI never uses it: Codex's own proxy filters its network. It adds no secret yet. Run klyro install after a change: it schedules the proxy's job, or removes it once no session uses it.",
+    what: "Sends the network of every worker's sandboxed commands through Klyro's own proxy, which allows the same hosts as before. A worker on Codex CLI never uses it: Codex's own proxy filters its network. With it on, a worker on Claude Code that has a track can use the secrets of the environment bound to that track or its repo. Run klyro install after a change: it schedules the proxy's job, or removes it once no session uses it.",
     when: "Change it while no worker runs: a worker that started before the change cannot be restored after a reboot. While the proxy is down, the workers that use it have no network.",
     default: "false: the proxy of the worker's own runtime filters its network.",
     options: onOff("Workers that start from now on use Klyro's proxy, and none of them starts while it does not answer. A worker on Codex CLI keeps Codex's own.", "Workers that start from now on use their runtime's own proxy."),
@@ -1168,7 +1186,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "releaseReminder.repo": {
     title: "Release reminder",
-    what: "The repository, as owner/repo, whose signed releases you cut. The daily job then looks in Klyro's own clone, which must track that repository, and the Inbox shows one item while a release is due. Code only, no model.",
+    what: "The repository, as owner/repo, whose signed releases you cut. The daily job then looks in Klyro's own clone, which must track that repository, and the Inbox shows one item while a release is due. Once main has the version to release, the job also reads CI on main from GitHub with your sign-in, and the item names the commit to tag with the commands for you to run. Code only, no model.",
     when: "Set it only when you hold a key that signs releases of that repository.",
     default: "null: no reminder.",
     risk: "low",
@@ -1301,7 +1319,7 @@ export const SETTINGS_HELP: SettingsHelp = {
 };
 
 /** The settings a runtime can have, in the order the Settings page shows them; which of them one has depends on its kind. */
-export const RUNTIME_SETTINGS = ["plugin", "permissionMode", "command", "local", "localModel"] as const;
+export const RUNTIME_SETTINGS = ["plugin", "permissionMode", "command", "local", "localModel", "provider"] as const;
 export type RuntimeSetting = (typeof RUNTIME_SETTINGS)[number];
 
 /** The parts of a key `runtimes.<id>.<setting>`, for any valid id; undefined for any other key. */
@@ -1346,10 +1364,10 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Command`,
-        what: `The program Klyro runs for the runtime ${id}: a name on PATH or an absolute path. A session that already runs keeps the program it started with. Only a runtime of the kind claude-code or codex has this setting.`,
+        what: `The program Klyro runs for the runtime ${id}: a name on PATH or an absolute path. A session that already runs keeps the program it started with. Only a runtime of the kind claude-code, codex or opencode has this setting. For opencode it must be OpenCode's own program file, not a script around it.`,
         when: "Set it when this runtime's program is installed under another name or outside PATH.",
-        default: "The kind's own program, found on PATH: claude for claude-code, codex for codex.",
-        confirm: { text: `Whatever runs on the runtime ${id} will run the program named here, as you and with your sign-in. Change it?` },
+        default: "The kind's own program, found on PATH: claude for claude-code, codex for codex, opencode for opencode.",
+        confirm: { text: `Whatever runs on the runtime ${id} will run the program named here, as you and with your sign-in, or for OpenCode with your API key's provider. Change it?` },
         takesEffect: "now",
         source: "src/runtimes/index.ts",
       };
@@ -1374,6 +1392,17 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
         confirm: { text: `The blind pick and helpers on the runtime ${id} will send prompts and code to this address. A worker on it sends the ticket and the code there too, with the output of its commands. A small model's review is a second opinion, not the only review. Change it?` },
         takesEffect: "now",
         source: "src/runtimes/codex/local-model.ts",
+      };
+    case "provider":
+      return {
+        ...common,
+        title: `${id}: Provider`,
+        what: `Who answers for the runtime ${id}: api is anthropic or openai, model is the model's id there, and secret is the name under which klyro secret set stored your API key, never the key. Only the blind pick can use it: the question goes to that provider, with its facts and options, and each one costs money there. Klyro sets no limit, so set one at the provider. This is new: ${NO_REAL_OPENCODE}. Only a runtime of the kind opencode has this setting.`,
+        when: "Change it to use another model, provider or key.",
+        default: "None: an opencode runtime always names its provider.",
+        confirm: { text: `If the blind pick uses the runtime ${id}, the text of its questions will go to this provider and is billed to this key. Change it?` },
+        takesEffect: "now",
+        source: "src/runtimes/opencode/index.ts",
       };
   }
 }

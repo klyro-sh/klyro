@@ -166,6 +166,7 @@ async function world(
   const startOptions: Array<{ track?: string; size?: "small" }> = [];
   const stops: Array<{ name: string; keepWorktree: boolean }> = [];
   let startError: Error | undefined;
+  let startNotes: readonly string[] = [];
   let stopError: Error | undefined;
   let githubDown = false;
   /** What readScreen answers (undefined: unreadable), the lines send typed, and an error send throws. */
@@ -209,7 +210,7 @@ async function world(
         state: "running",
       };
       sessions.push(view);
-      return view;
+      return { ...view, notes: startNotes };
     },
   };
   const state = new ClerkStateStore(join(dir, "clerk.json"));
@@ -433,6 +434,9 @@ async function world(
     failStart: (e: Error) => {
       startError = e;
     },
+    noteStart: (...notes: string[]) => {
+      startNotes = notes;
+    },
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
     setPriority: (ref: string, on: boolean) => tracks.setPriority(parseTicketRef(ref), on),
     tracksReadBrief: (ref: string) => tracks.readBrief(parseTicketRef(ref)),
@@ -460,6 +464,13 @@ describe("runner", () => {
     expect(log.map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#3"]]);
     // The manager reads the session to message from the detail.
     expect(log[0]?.detail).toMatch(/^worker \S+ started on o\/r#3$/);
+  });
+
+  it("ends the detail of the event with what the start said of the worker's secrets", async () => {
+    const w = await world({ "o/r#3": ["klyro:ready"] });
+    w.noteStart("first note", "second note");
+    await w.runner().run();
+    expect((await w.log())[0]?.detail).toBe("worker w-3 started on o/r#3; secrets: first note; second note");
   });
 
   it("claims one named ticket with a run's checks, and says why it refuses one", async () => {
@@ -1257,7 +1268,7 @@ describe("runner claim order", () => {
         list: async () => [],
         startWorker: async (ref: TicketRef) => {
           claimed.push(formatTicketRef(ref));
-          return { record: { name: "w" } };
+          return { record: { name: "w" }, notes: [] };
         },
       },
       events: { append: async () => [], read: async () => [] },
@@ -7479,7 +7490,7 @@ describe("runner CLI overlap hold", () => {
 
   it("refuses a held ticket with --ticket, names each pair's accept command, and writes no event", async () => {
     const list = vi.spyOn(SessionService.prototype, "list").mockResolvedValue([]);
-    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => view(ref));
+    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => ({ ...view(ref), notes: [] }));
     try {
       const one = await setup();
       const refused = await one.klyro("runner", "--ticket", "o/r#3");
@@ -7505,7 +7516,7 @@ describe("runner CLI overlap hold", () => {
 
   it("claims with --ticket when the overlap check fails, and prints its note", async () => {
     const list = vi.spyOn(SessionService.prototype, "list").mockResolvedValue([]);
-    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => view(ref));
+    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => ({ ...view(ref), notes: [] }));
     const inFlight = vi.spyOn(OverlapChecker.prototype, "inFlight").mockRejectedValue(new Error("disk full"));
     try {
       const w = await setup();

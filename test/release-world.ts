@@ -1,14 +1,21 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { buildProgram } from "../src/cli.js";
 import type { Clock } from "../src/clock.js";
+import type { CiJob, CodeHost, PushRun } from "../src/codehost/codehost.js";
+import type { CodeHosts } from "../src/codehost/registry.js";
+import { configSchema } from "../src/config.js";
 import { runDoctor } from "../src/doctor.js";
 import { runProcess, type Runner, type RunResult } from "../src/exec.js";
 import type { TerminalInput } from "../src/no-echo.js";
 import type { KlyroPaths } from "../src/paths.js";
+import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import { SIGNERS_FILE } from "../src/release.js";
+import { checkReleaseReminder, dueRelease, releaseNotNow, releaseReminderFile } from "../src/release-reminder.js";
+import { UBUNTU_JOB } from "../src/tracks/failure-report.js";
 import { PREVIOUS_DIR, STAGING_DIR } from "../src/update.js";
+import { QUIET_GIT_ENV } from "../src/updates.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** A remote and clones whose releases are signed by throwaway keys, for the tests of the channel `release`. */
@@ -192,4 +199,123 @@ export async function updateCli(root: string, paths: KlyroPaths, args: readonly 
 /** What an update that stops must leave as it was. */
 export async function installed(root: string): Promise<readonly string[]> {
   return [await git(root, "rev-parse", "HEAD"), await readFile(join(root, "dist", "build.json"), "utf8"), await readFile(join(root, "node_modules", "marker"), "utf8")];
+}
+
+/** The repository whose release reminder a rig has on. */
+export const REPO = "klyro-sh/klyro";
+const { providers } = configSchema.parse({});
+
+/** A changelog entry as a pull request adds it. */
+export const changelogEntry = ({ type = "fix", security = false, text = "Something changed." }: { readonly type?: string; readonly security?: boolean; readonly text?: string } = {}) =>
+  `---\ntype: ${type}\n${security ? "security: true\n" : ""}---\n${text}\n`;
+
+/** How a full check ended, or where it is; null for a job that is not listed. */
+export type CheckSeed = { readonly status: string; readonly conclusion: string | null } | string | null;
+
+/** Stands in for GitHub's CI. It keeps every call, and lists only what a test ran. */
+export class FakeCi {
+  readonly calls: string[] = [];
+  readonly signals: AbortSignal[] = [];
+  readonly runs: PushRun[] = [];
+  readonly jobs = new Map<number, CiJob[]>();
+  /** Runs before the sign-in or a read answers; it may throw or never settle. */
+  before: (call: string) => Promise<void> | void = () => {};
+  /** The time limits that wait, each with what it does. */
+  readonly timers = new Map<() => void, number>();
+  host: Pick<CodeHost, "pushRuns" | "runJobs"> = {
+    pushRuns: async (repo, branch, signal) => {
+      this.signals.push(signal);
+      await this.called(`runs ${repo} ${branch}`);
+      return this.runs;
+    },
+    runJobs: async (repo, runId, signal) => {
+      this.signals.push(signal);
+      await this.called(`jobs ${repo} ${runId}`);
+      return this.jobs.get(runId) ?? [];
+    },
+  };
+
+  private async called(call: string): Promise<void> {
+    this.calls.push(call);
+    await this.before(call);
+  }
+
+  readonly signIn = async (): Promise<CodeHosts> => {
+    await this.called("sign-in");
+    return { github: this.host as CodeHost };
+  };
+
+  readonly after = (ms: number, fn: () => void): (() => void) => {
+    this.timers.set(fn, ms);
+    return () => void this.timers.delete(fn);
+  };
+
+  /** A run on a commit, newer than every run before it: green unless said otherwise. A text is the conclusion of a completed run or job. */
+  run(commit: string, { run = "success", ubuntu = "success", macos = "success", others = [] }: { readonly run?: Exclude<CheckSeed, null>; readonly ubuntu?: CheckSeed; readonly macos?: CheckSeed; readonly others?: readonly string[] } = {}): number {
+    const ended = (seed: Exclude<CheckSeed, null>) => (typeof seed === "string" ? { status: "completed", conclusion: seed } : seed);
+    const id = 100 + this.runs.length;
+    this.runs.unshift({ id, headSha: commit, runNumber: id, ...ended(run) });
+    const named: Array<[string, CheckSeed]> = [[UBUNTU_JOB, ubuntu], [MACOS_JOB, macos], ...others.map((name): [string, CheckSeed] => [name, "failure"])];
+    this.jobs.set(id, named.flatMap(([name, seed]) => (seed === null ? [] : [{ name, ...ended(seed), runnerName: null, steps: 1, url: "" }])));
+    return id;
+  }
+
+  /** How many runs had their jobs read, since `calls` was emptied. */
+  get jobReads(): number {
+    return this.calls.filter((call) => call.startsWith("jobs")).length;
+  }
+}
+
+type Answer = (program: string, args: readonly string[]) => RunResult | undefined;
+
+/** A clone whose remote is `klyro-sh/klyro` by its URL alone; every other git call is real. */
+export async function reminderRig(world: ReleaseWorld, options: { readonly url?: string } = {}) {
+  const { remote, root } = await world.make(world.commits.top);
+  const stateDir = await tempDir();
+  const clock = new FakeClock();
+  const calls: string[][] = [];
+  /** What each `git cat-file` over many objects was asked for. */
+  const asked: Array<{ readonly option: string; readonly blobs: readonly string[] }> = [];
+  const settings = { repo: REPO as string | null, afterDays: 14 };
+  let answer: Answer = () => undefined;
+  const run: Runner = async (program, args, runOptions) => {
+    calls.push([program, ...args]);
+    const option = args.find((arg) => arg.startsWith("--batch"));
+    if (option !== undefined) asked.push({ option: option.split("=")[0] ?? "", blobs: (runOptions?.input ?? "").trim().split("\n") });
+    const given = answer(program, args);
+    if (given !== undefined) return given;
+    if (args.includes("get-url")) return { code: 0, stdout: `${options.url ?? `https://github.com/${REPO.toUpperCase()}.git`}\n`, stderr: "" };
+    return runProcess(program, args, runOptions);
+  };
+  const ci = new FakeCi();
+  let made = 0;
+  /** Commits `files` on the remote's main; a file given as undefined is removed. */
+  const land = async (subject: string, files: Readonly<Record<string, string | undefined>> = {}): Promise<string> => {
+    made += 1;
+    for (const [name, text] of Object.entries({ "file.txt": `${made}\n`, ...files })) {
+      const file = join(remote, name);
+      if (text === undefined) await rm(file);
+      else {
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, text);
+      }
+    }
+    await git(remote, "add", "-A");
+    await git(remote, "commit", "--quiet", "-m", subject);
+    return git(remote, "rev-parse", "HEAD");
+  };
+  const versioned = (version: string) => land(`version ${version}`, { "package.json": JSON.stringify({ version }) });
+  /** Cuts a release on the remote, and sets the clock to the time in its tag. */
+  const release = async (version: string, key?: Key): Promise<string> => {
+    const commit = await versioned(version);
+    await world.sign(remote, `v${version}`, commit, key);
+    clock.time = Number(await git(remote, "for-each-ref", "--format=%(taggerdate:unix)", `refs/tags/v${version}`)) * 1000;
+    return commit;
+  };
+  const step = () => checkReleaseReminder({ root, run, stateDir, env: QUIET_GIT_ENV, clock, settings, providers, signIn: ci.signIn, after: ci.after, alive: () => true });
+  const item = () => dueRelease({ stateDir, clock, settings });
+  const text = async () => (await item())?.text;
+  const file = () => readFile(releaseReminderFile(stateDir), "utf8").catch(() => undefined);
+  const notNow = async (commit?: string) => releaseNotNow({ stateDir, clock, settings }, commit ?? (await item())?.commit ?? "");
+  return { remote, root, stateDir, clock, ci, asked, calls, settings, land, versioned, release, step, item, text, file, notNow, run, answers: (next: Answer) => (answer = next) };
 }

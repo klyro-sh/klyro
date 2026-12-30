@@ -21,6 +21,7 @@ import { MemoryStore, memoryFile } from "../src/memory.js";
 import { remoteOwnerKeysFile } from "../src/paths.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { dueRelease, releaseReminderFile } from "../src/release-reminder.js";
 import { removeKey } from "../src/remote/keys.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import type { Peer } from "../src/remote/tailscale.js";
@@ -122,6 +123,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     config: async () => (await loadConfig(configFile)).config,
     settings,
     clock,
+    dueRelease: () => dueRelease({ stateDir: dir, clock, settings: { repo: "o/r", afterDays: 14 } }),
   });
   const seen: unknown[][] = [];
   const answer = (name: string, args: unknown[], command: string) => {
@@ -570,6 +572,27 @@ describe("old addresses over Tailscale", () => {
   });
 });
 
+describe("the item that a release is due", () => {
+  it.each([false, true])("has its details over Tailscale (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    const at = "2026-12-01T00:00:00.000Z";
+    const entries = [{ type: "fix", security: true, by: "#7", text: "A fix." }];
+    const details = { version: "1.2.4", onMain: true, entries, more: 2 };
+    const record = { version: 1, repo: "o/r", commit: "a".repeat(40), release: { tag: "v1.2.3", at }, due: { since: at, why: "security", changes: 3, fixes: ["#7"], details } };
+    const release = async (stored: unknown) => {
+      await writeFile(releaseReminderFile(r.dir), JSON.stringify(stored));
+      const { needsYou } = (await r.call("/api/v1/now")).json();
+      return needsYou.find((n: { kind: string }) => n.kind === "release")?.release;
+    };
+    expect(await release(record)).toEqual({ version: "1.2.4", sentences: ["package.json on main has version 1.2.4 already.", "The commit to tag is not known yet."], sinceRelease: true, entries, more: 2 });
+    const toTag = { found: "commit", commit: "b".repeat(40), later: 0, laterSecurity: false, newerTag: false };
+    const named = await release({ ...record, due: { ...record.due, details: { ...details, toTag } } });
+    expect(named).toMatchObject({ version: "1.2.4", entries, more: 2 });
+    expect(named.sentences[1]).toBe("The commit to tag is bbbbbbb.");
+    expect(named.commands.map(({ title }: { title: string }) => title)).toEqual(["Get main", "Sign the tag", "Check the tag", "Push that one tag"]);
+  });
+});
+
 describe("the sign-in to a runtime", () => {
   it.each([false, true])("is not served over Tailscale (remote.full %s)", async (full) => {
     const r = await serve({ full });
@@ -605,7 +628,7 @@ describe("remote.full on", () => {
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(handlers)).toHaveLength(47);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getEnvironments", "getLinearKey", "getLinearTeams", "getRuntimeSignInTerminal", "postAdminChallenge", "postCodeHostSignIn", "postEnvironmentChallenge", "postEnvironmentChange", "postEnvironmentSign", "postLinearConnection", "postLinearKey", "postLinearPlan", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postRuntimeSignIn"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -673,6 +696,14 @@ describe("remote.full on", () => {
     await r.registerLocal();
     expect((await change()).status).toBe(403);
     expect(await r.config()).toEqual(before);
+  });
+
+  it("refuses GitHub's sign-in to a signed-in device", async () => {
+    const r = await signInRig({ full: true });
+    const headers = r.bearer(await r.tokenOf(await r.registerPhone()));
+    expect((await r.call("/api/v1/admin/code-host", { headers })).status).toBe(200);
+    const far = await r.call("/api/v1/admin/code-host-sign-in", { headers, body: { provider: "github" } });
+    expect([far.status, far.json().error]).toEqual([403, NOT_SERVED]);
   });
 
   it("keeps the local-always routes off the listener, and the localhost page still serves them", async () => {
@@ -2121,7 +2152,7 @@ const CLOSED_TO_APP = [
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
   "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
-  "postRuntimeSignIn", "getRuntimeSignInTerminal",
+  "postRuntimeSignIn", "postCodeHostSignIn", "getRuntimeSignInTerminal",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };

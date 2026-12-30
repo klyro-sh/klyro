@@ -61,7 +61,7 @@ const oldNameProblems = (text: string) => (/(?:software|coding)\s+factory/i.test
 
 /** Each provider's row in the README's table: its first cell and the links it holds. */
 const ROWS: Readonly<Record<string, readonly string[]>> = {
-  "AI runtime": ["docs/runtimes/claude-code.md", "docs/runtimes/codex.md", "docs/runtimes/local-pi.md", "docs/runtimes.md"],
+  "AI runtime": ["docs/runtimes/claude-code.md", "docs/runtimes/codex.md", "docs/runtimes/local-pi.md", "docs/runtimes/opencode.md", "docs/runtimes.md"],
   Tracker: ["docs/providers.md"],
   "Code host": ["docs/providers.md"],
 };
@@ -167,6 +167,7 @@ describe('the README\'s "Providers"', () => {
     ["rows", "| Tracker |", "| Tracker | x |\n| Other |"],
     ["AI runtime: docs/runtimes/claude-code.md", "| [Claude Code](docs/runtimes/claude-code.md),", "| Claude Code,"],
     ["AI runtime: docs/runtimes/local-pi.md", "[Local Pi](docs/runtimes/local-pi.md) for", "Local Pi for"],
+    ["AI runtime: docs/runtimes/opencode.md", "[OpenCode](docs/runtimes/opencode.md) for", "OpenCode for"],
     ["AI runtime: docs/runtimes/codex.md", "[Codex CLI](docs/runtimes/codex.md) for", "Codex CLI for"],
     ["AI runtime: docs/runtimes.md", "| [docs/runtimes.md](docs/runtimes.md) |\n| Tracker", "| docs/runtimes.md |\n| Tracker"],
     ["Tracker: docs/providers.md", "(optional) | [docs/providers.md](docs/providers.md) |", "(optional) | docs/providers.md |"],

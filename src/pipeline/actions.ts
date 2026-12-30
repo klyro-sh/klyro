@@ -2,7 +2,8 @@ import { systemClock } from "../clock.js";
 import { asleepClause } from "../sessions/slots.js";
 import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createSessionService, createTrackService, eventBus, holdStore, trackRegistry } from "../context.js";
 import { GitError } from "../sessions/git.js";
-import { SessionError, type SessionView } from "../sessions/service.js";
+import { SessionError, type SessionView, type StartedWorker } from "../sessions/service.js";
+import { secretsDetail } from "../sessions/session-secrets.js";
 import { TmuxError } from "../sessions/tmux.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import type { ClerkReport } from "./clerk.js";
@@ -172,7 +173,7 @@ export async function startWorkerByHand(
       throw new Refusal(`${name} could not be moved from ready to working (${(e as Error).message}); no worker was started, so try again`);
     });
   }
-  let view: SessionView;
+  let view: StartedWorker;
   try {
     view = await (await createSessionService(deps)).startWorker(ref, {
       ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
@@ -192,9 +193,10 @@ export async function startWorkerByHand(
     }
     throw error;
   }
+  notes.push(...view.notes);
   if (ready && track !== undefined) {
     await eventBus(deps)
-      .append(track, [{ type: "claimed", ticket: name, detail: `worker ${view.record.name} started by hand on ${name}` }])
+      .append(track, [{ type: "claimed", ticket: name, detail: `worker ${view.record.name} started by hand on ${name}${secretsDetail(view.notes)}` }])
       .catch((e: unknown) => notes.push(`the claimed event could not be written (${(e as Error).message})`));
   }
   return { view, ...(track !== undefined ? { track } : {}), claimed: ready, notes };

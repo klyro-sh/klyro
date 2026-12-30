@@ -8,7 +8,7 @@ import type { Notice } from "../identity/notices.js";
 import type { DueRelease } from "../release-reminder.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
-import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
+import { isClerkFindingQuestion, isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isAnyClerkMergeQuestion, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
 import { misuseRecordNeed, misuseText, NeedNames, noticeNeed, settleMisuseAction, type NeedAbout, type NeedDraft, releaseNeed, shortRef, uniqueIds } from "./needs.js";
@@ -1246,6 +1246,7 @@ export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSe
   if (isTriageQuestion(decision)) return TRIAGE_QUESTION_SETTINGS.map((key) => ({ key }));
   if (isTicketMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];
+  if (isClerkFindingQuestion(decision)) return [{ key: "gates.upheldFindings" }];
   if (askFirst === "message-people" || askFirst === "breaking-changes") return [{ key: managerGates[askFirst] }];
   // The gate covers worker folders only: a manager's folder always asks.
   if (trust?.role === "worker") return [{ key: "gates.folderTrust" }];

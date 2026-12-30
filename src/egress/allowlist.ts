@@ -17,6 +17,8 @@ interface Entry {
 export interface Allowlist {
   /** Whether a request for `host`, as `hostKey` gives it, may go to `port`. */
   allows(host: string, port: number): boolean;
+  /** Whether one entry allows every name that ends in `suffix`, such as `.example.com`, on `port`. */
+  allowsBelow(suffix: string, port: number): boolean;
   /** Whether an entry names this very IPv4 address and allows `port`; a wildcard never does. */
   namesAddress(address: string, port: number): boolean;
 }
@@ -44,6 +46,7 @@ export function parseAllowlist(hosts: readonly string[]): Allowlist {
     isIPv4(address) && entries.some((e) => !e.wildcard && e.name === address && covers(e, port));
   return {
     namesAddress,
+    allowsBelow: (suffix, port) => entries.some((e) => e.wildcard && suffix.endsWith(e.name) && covers(e, port)),
     allows(host, port) {
       if (isIPv4(host)) return namesAddress(host, port);
       if (!NAME.test(host) || ENDS_IN_NUMBER.test(host)) return false;

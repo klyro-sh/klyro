@@ -62,6 +62,7 @@ export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("gates.holdNewDependencies", "boolean", "true"),
   signed("gates.requireSignature", "boolean", "true"),
   signed("gates.acceptResults", "enum", '"ask"', { choices: ["ask", "auto"] }),
+  signed("gates.upheldFindings", "enum", '"fix"', { choices: ["fix", "ask"] }),
   signed("gates.messagePeople", "enum", '"ask"', { choices: ["ask", "decide"] }),
   signed("gates.breakingChanges", "enum", '"ask"', { choices: ["ask", "decide"] }),
   signed("gates.folderTrust", "list", "[]"),

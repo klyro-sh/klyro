@@ -82,7 +82,7 @@ async function serving({ signIn = false } = {}) {
   onTestFinished(() => server.close());
   const host = `localhost:${server.port}`;
   const headers = { Host: host, Origin: `http://${host}` };
-  const start = (id = "codex", plan = OWN) => signIns.keep(id, plan);
+  const start = (id = "codex", plan = OWN) => signIns.keep({ kind: "runtime", id }, plan);
   const socket = (run: string, over: Record<string, string> = {}, port = server.port) => connect(port, run, { ...headers, ...over });
   /** A sign-in whose first screen the page has. */
   const running = async () => {
