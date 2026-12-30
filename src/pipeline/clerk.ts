@@ -2388,7 +2388,6 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
   }
 }
 
-/** Starts the detail of every reminder event. */
 /** What the manager reads when a worker it was told about is still stuck. */
 function reminderText(cause: WorkerCause, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {
   const hint = cause === "worker-question"
