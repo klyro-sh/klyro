@@ -265,20 +265,16 @@ describe("what the lookout sends", () => {
   });
 
   it("sends no text from a ticket, a hold, a decision or a session", async () => {
-    const paths = await tempPaths();
-    const { stateDir } = paths;
+    const w = await world();
+    const { stateDir } = w;
     const marks = ["title", "hold", "question", "screen", "detail"].map((name) => `MARKER-${name}`);
     const [title = "", hold = "", question = "", screen = "", detail = ""] = marks;
-    await mkdir(paths.configDir, { recursive: true });
-    await mkdir(join(stateDir, "holds"), { recursive: true });
     await writeFile(join(stateDir, "holds.json"), JSON.stringify({ version: 1, holds: [{ ticket: "o/r#2", at: NOW, reason: hold }] }));
     await writeFile(join(stateDir, "triage-standing.json"), JSON.stringify({ version: 1, changes: [{ change: "o/r#102", head: "h", title }] }));
-    const w = await world();
     await new DecisionStore({ dir: join(stateDir, "decisions"), clock: w.clock }).post(sampleDecision({ track: TRACK, ticket: "o/r#2", question: `${question}?` }));
     w.clerk.tickets["o/r#2"] = ticketState({ status: title });
     w.clerk.escalated = { x: { track: TRACK, ticket: "o/r#2", session: "s", state: "idle", since: NOW, at: NOW, text: screen } };
     w.sessions.push(view("worker", "o/r#2", "running", { activity: { state: "working", since: NOW, detail } as SessionView["activity"] & object, endedReason: screen }));
-    w.over = { decisions: new DecisionStore({ dir: join(stateDir, "decisions"), clock: w.clock }) };
     await w.run();
     expect(w.prompts[0]).toContain("- open questions to the owner about the ticket: 1");
     expect(w.prompts[0]).toContain("yes, working");
