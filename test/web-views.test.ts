@@ -623,6 +623,32 @@ describe("Now view", () => {
     expect(now.needsYou.some((n) => n.text.startsWith("manager o/r#1: klyro-manager-o-r-1 is waiting for an answer"))).toBe(true);
   });
 
+  it("cuts a manager's and the triage session's long text at the end of a word", async () => {
+    const w = await world();
+    const detail = "Which cache should it use? ".repeat(15).slice(0, 400).trim();
+    const activity = { state: "waiting-input" as const, since: w.clock.now() - 5 * 60_000, detail };
+    w.setSessions([
+      { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity },
+      { ...session("klyro-triage", "triage", "friction", "running"), activity },
+    ]);
+    const now = await w.views.now();
+    const head = "is waiting for an answer 5 min: ";
+    const cutText = (text: string | undefined) => text?.slice(text.indexOf(head) + head.length, text.indexOf("…") + 1) ?? "";
+    const triage = now.needsYou.find((n) => n.text.startsWith("klyro-triage is"))?.text;
+    const manager = now.needsYou.find((n) => n.text.startsWith("manager o/r#1:"))?.text;
+    const check = now.health.find((h) => h.name === "manager o/r#1")?.detail;
+    for (const text of [triage, manager, check]) {
+      const said = cutText(text);
+      expect(said.length).toBeLessThanOrEqual(200);
+      expect(said.length).toBeGreaterThan(190);
+      expect(`${detail} `.startsWith(`${said.slice(0, -1)} `)).toBe(true);
+    }
+    expect(triage).toBe(`klyro-triage ${head}${cutText(triage)} Answer it.`);
+    expect(check).toBe(`klyro-manager-o-r-1 ${head}${cutText(check)}; it handles no events until this clears`);
+    // The open ticket and the Sessions page need all of it.
+    expect(now.sessions.map((s) => s.activity?.detail)).toEqual([detail, detail]);
+  });
+
   it("shows a manager and a triage session that stalled on an API error at once", async () => {
     const w = await world();
     const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "a login problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true, error: "authentication_failed" as const } };

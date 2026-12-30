@@ -4037,6 +4037,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
     The focus stays on the pressed button; when that goes, it moves to the count or the other button of its stage, else to the page's heading.
   - **A row** is headed by the track's short name, a link to its issue.
     Under it stand "Paused", its manager's state, Open terminal while the manager runs, and a menu, Options.
+    The manager's state says what it does and for how long ("manager waiting for an answer 5 min"), here and on a phone, never the question, the prompt's or the error's text.
     From 56rem of the list's own width on, the columns stand side by side; below that the track stands above its stages, and they wrap.
     Every row shows the headings of its stages, and a line divides the track's own part from them.
     An empty track, a paused one and one that could not be read are the same kind of block, and no colour tells one track from another.
@@ -4076,6 +4077,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
     When the sessions could not be listed, the page says so, a manager's state is unknown and neither Start manager nor Stop manager is offered; the server then calls every worker missing, which nobody knows, so no card and no open ticket says it.
   - **A card** is one button with the ticket's title, its state in words and a line of numbers.
     The state is its problem, else what its worker does and for how long when that is not plain work (in review, an ended turn is not said), else what its status means ("Building", "In review", "Needs a brief"), a held ticket's reason, or that it waits for other tickets or cannot start yet.
+    What its worker does is only the state and the time ("Waiting on manager 5 min"), on a phone and in the Inbox's "Moving without you" too: the worker's question, a prompt's text and an error's stand in the open ticket.
     A held ticket without a reason says "On hold", or with open or unread blockers "On hold, waits for other tickets"; the open ticket then names them ("It waits for klyro-sh/klyro#978 to close."), and says "The board cannot say why." only without blockers.
     What its manager said with `klyro ticket status <issue> held` (`hold` in `GET /now`) shows as "On hold: waits for klyro-sh/klyro#978, until 19:14", or with only one of the two as "On hold: waits for klyro-sh/klyro#978" or "On hold until 19:14".
     The time is the reader's, with the date before it when it is not today ("until 30 December, 19:14") and "(passed)" after it once it is over; it only informs, and no hold ends by itself.
@@ -4098,6 +4100,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
     A ref on two tracks opens on the track whose card was clicked, else on the first.
     The panel follows the ticket from stage to stage and to another track.
     It says in fixed words from code where the ticket stands and what comes next, and never that a ticket merges without the owner, since the answer does not say whether its track merges by itself.
+    After what its worker does stands the whole text Klyro keeps of its question, its prompt or its error ("Waiting on manager 5 min: Which cache?"), as text only.
     A ticket that leaves the answer stays as it was last seen, with its links and no button; the page says so, and says it differently while the track cannot be read.
     A ref that no card has opens nothing, and a line says so.
   - **Its actions**, each with its dialog and command: a link to the item or decision in the Inbox that names the ticket, the one place that signs; Start worker (the runner's claim for that ticket, `klyro runner --ticket`) and Put on hold (`klyro ticket status <issue> held`) for a ready ticket; Restart worker for a working one with no worker (on the panel's own track, `klyro session start worker <issue> --track <track>`); Approve merge for a ticket in review or on hold on a track without `require_signature` (on one with it, a line points to the Inbox); Open terminal and Send a message while its worker's session is live; Prioritize or Remove priority while the ticket is open (`klyro ticket priority`; the question names the ticket's open blockers); and Change, which sets the status with the same checks as `klyro ticket status`: ready needs a reviewed brief; either one setting a ticket to held, also one the clerk holds already, makes the hold the caller's, and the clerk leaves the ticket alone until it is set back to review.
@@ -4175,6 +4178,7 @@ Only what needs the operating system or another tool (installing a scanner, `log
     A session at its folder-trust prompt is one item, but not while a signed answer about this very run of it (its name and its start) waits for the clerk; once the clerk acted on that answer, or the question was withdrawn, a session still at its prompt is an item again.
     A manager's check adds no second one while its manager is at that prompt or on the sign-in item.
     Beside its text each item has an `id`, a `label` (its kind in words) and a `title` (`src/web/needs.ts`, no model): a decision's own id and its question, or `<type>:<subject>` and fixed words with the ticket's title, the track's short name or the check's name, never an error, a path or a screen's text.
+    The text of a manager's or the triage session's item, and the manager's check in `health`, holds at most 200 characters of the session's question, prompt or error, cut at the end of a word with "…"; the terminal the item opens has the rest.
     An id stays the same while the thing stands; items that would share one, such as two findings on one PR, get `~2`, `~3` after it in the order they are made, so such an id can pass to the next of them when an earlier one goes away.
     An item also has its `track` (a registered one), its `ticket`, and `since` where Klyro knows when it began.
     `decision` names the decision that asks the same thing, only while that waits for the owner: the clerk's recorded merge question of a held ticket, or the trust question about this very run of a session (its name and its start).

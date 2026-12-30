@@ -1314,7 +1314,7 @@ describe("the Board", () => {
     render(<App />);
     const column = await screen.findByRole("region", { name: "Building, o/r#1" });
     const cards = within(column).getAllByRole("button").map((b) => b.textContent ?? "");
-    expect(cards).toEqual(["T3 Waiting for permission 12 min Issue #3", "T4 Waiting on manager 5 min: Which cache? Issue #4", "T2 Building Issue #2"]);
+    expect(cards).toEqual(["T3 Waiting for permission 12 min Issue #3", "T4 Waiting on manager 5 min Issue #4", "T2 Building Issue #2"]);
   });
 });
 
