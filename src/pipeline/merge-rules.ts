@@ -91,6 +91,16 @@ export function isGreen(pull: LinkedPull): boolean {
   return pull.checks === "success";
 }
 
+/**
+ * Whether an approved PR waits on something that does not come by itself: no
+ * check ever reported, or GitHub blocks it while it is green or its checks are
+ * pending. A required check that never reports shows as expected, which reads
+ * as pending.
+ */
+export function isStuck(pull: LinkedPull): boolean {
+  return pull.checks === "none" || ((isGreen(pull) || pull.checks === "pending") && pull.mergeState === "blocked");
+}
+
 /** Whether GitHub's merge state lets the clerk merge this PR. */
 export function isMergeable(pull: LinkedPull): boolean {
   // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.

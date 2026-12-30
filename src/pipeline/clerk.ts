@@ -38,13 +38,13 @@ import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
 import { misuseEvents } from "./secret-misuse.js";
-import { nextSignals, SignalStore } from "./signals.js";
+import { nextSignals, type NotMerged, type NotMergedCode, SignalStore } from "./signals.js";
 import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { REMINDER } from "./reminders.js";
-import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
+import { decisiveCheckRun, type FileChecks, filesHold, hasConflicts, isGreen, isStuck, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { acceptedOnly, isOwnerMergeKey, mayWaitForOwner, ownerMergeEntry, ownerMergeKey } from "./owner-merge.js";
 import { giveMainFailures, isMainFailureKey } from "./main-failure.js";
 import { followTriageChanges } from "./triage-changes.js";
@@ -420,6 +420,8 @@ export class Clerk {
     const facts = new Map<string, TrackFacts>();
     /** The tickets, lowercased, this run skipped under the budget guard or failed to follow: their signals stay as they are. */
     const skipped = new Set<string>();
+    /** The approved PRs this run left open, and why, by their ticket, lowercased: for the signals. */
+    const notMerged = new Map<string, NotMerged>();
     /** The CI runs each track's run found, written to ci-runs.json once at the end. */
     const ciRuns: CiRunFound[] = [];
     /** One ref in each repo of the tracks and their tickets, keyed by the repo. */
@@ -512,6 +514,7 @@ export class Clerk {
       run.noteMergeStateWaits();
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const key of run.ownerMerges) ownerMerges.add(key);
+      for (const [key, left] of run.notMerged) notMerged.set(key, left);
       for (const worker of workers) {
         const ref = parseTicketRef(worker.record.ref);
         const ticket = view.track.tickets.find((t) => sameTicket(t.ref, ref));
@@ -604,7 +607,7 @@ export class Clerk {
       const store = new SignalStore({ stateDir: this.deps.stateDir });
       const { signals } = await store.read();
       try {
-        await store.write(nextSignals(signals, { now: this.deps.clock.now(), sent: state.sent, tickets: state.tickets, registered: entries, fresh, skipped }));
+        await store.write(nextSignals(signals, { now: this.deps.clock.now(), sent: state.sent, tickets: state.tickets, registered: entries, fresh, skipped, notMerged }));
       } catch (error) {
         // The error code only: its message names a path on this machine.
         note(`signals.json could not be written (${(error as NodeJS.ErrnoException).code ?? "error"})`);
@@ -1008,6 +1011,8 @@ export class TrackRun {
   readonly merged = new Map<string, string>();
   /** The tickets, lowercased, whose linked PRs this run read and found neither open nor merged. */
   readonly unmerged = new Set<string>();
+  /** The approved open PR of each ticket, lowercased, that this run's last look at it did not merge and that does not wait for the owner, with why. */
+  readonly notMerged = new Map<string, NotMerged>();
   /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
   readonly ciRunsFound: CiRunFound[] = [];
   /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket. */
@@ -1260,6 +1265,7 @@ export class TrackRun {
   /** `workerActivity` is the live worker's activity state, when its hooks recorded one; `workerName` its session name. */
   async ticket(ticket: Ticket, workerLive: boolean, workerActivity?: string, workerName?: string): Promise<void> {
     const t = formatTicketRef(ticket.ref);
+    this.notMerged.delete(t.toLowerCase());
     // An acceptance question counts only while its ticket is in review.
     if (!ticket.closed && ticket.status !== "review") await this.accepts.withdraw(ticket, undefined, `${t} left review`);
     // A clerk hold ends when the ticket leaves held, or when its PR goes stale (merge-hold.ts); a later hold is the owner's.
@@ -1364,7 +1370,7 @@ export class TrackRun {
       ticket = { ...ticket, status: "review" };
       if (known !== undefined) known.status = "review";
     }
-    if (open.draft) return;
+    if (open.draft) return this.leave(ticket, open, "draft");
 
     const pr = formatChangeRef(open.ref);
     if (ticket.status === "working") {
@@ -1375,6 +1381,23 @@ export class TrackRun {
     // Keyed by PR, so a run that failed to write it tries again.
     this.emit(`pr-opened:${pr.toLowerCase()}`, { type: "pr-opened", ticket: t, pr, detail: `${pr} is open for ${t}` });
     await this.assess(ticket, open, workerLive && workerActivity !== "idle" && workerActivity !== "stalled", workerName);
+  }
+
+  /**
+   * Keeps why this run stops at an open PR, for the signal
+   * `approved-not-merged` (./signals.ts); it decides nothing. Only an approved
+   * PR counts whose checks are green, or, when it is no draft, do not come by
+   * themselves. A ticket the clerk holds waits for the owner, so it never counts.
+   */
+  private leave(ticket: Ticket, pull: LinkedPull, why: NotMergedCode): void {
+    if (ticket.status === "held") return;
+    const { approved, green } = readiness(pull, []);
+    if (!approved || !(green || (!pull.draft && isStuck(pull)))) return;
+    this.setNotMerged(ticket, pull, why);
+  }
+
+  private setNotMerged(ticket: Ticket, pull: LinkedPull, why: NotMergedCode): void {
+    this.notMerged.set(formatTicketRef(ticket.ref).toLowerCase(), { pr: formatChangeRef(pull.ref), why });
   }
 
   /**
@@ -1464,6 +1487,7 @@ export class TrackRun {
         pr,
         detail: `${pr} closes ${pull.closesCount ?? "an unknown number of"} issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply`,
       });
+      this.leave(ticket, pull, "closes-several");
       return blocked();
     }
     if (pull.defaultBranch === "" || pull.baseRef !== pull.defaultBranch) {
@@ -1473,6 +1497,7 @@ export class TrackRun {
         pr,
         detail: `${pr} targets ${pull.baseRef}, not the default branch ${pull.defaultBranch || "(unknown)"}; Klyro merges only into the default branch`,
       });
+      this.leave(ticket, pull, "other-base");
       return blocked();
     }
     // After the early returns: activity seen on a run that leaves before the emit would be stored as seen and never sent.
@@ -1543,6 +1568,7 @@ export class TrackRun {
     this.watchReview(t, pr, pull, waitsOnManager, scenario, workerBusy);
 
     if (unmet.length > 0 || !mergeable) {
+      this.leave(ticket, pull, notReadyCode(pull, gateGaps, scenario));
       const wasReady = this.state.readySince[key]?.head === pull.headSha;
       // Only GitHub's merge state is missing. Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.
       // `scenario()` has already noted a failed read, and that PR waits for the next run.
@@ -1550,24 +1576,21 @@ export class TrackRun {
         if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket });
         return;
       }
-      // Blocked while green, or blocked with checks pending: a required check
-      // that never reports shows as expected, which reads as pending. A PR that lacks
-      // only the gate or the scenario is never stuck: it is green (so its checks are not
+      // A PR that lacks only the gate or the scenario is never stuck: it is green (so its checks are not
       // "none") and mergeable (so not "blocked").
-      const stuck =
-        approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
+      const stuck = approved && isStuck(pull);
       this.watchStuck(t, pr, pull, stuck);
       if (wasReady) this.note(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
       return this.notReady(key, stuck);
     }
     delete this.state.blockedSince[key];
     // Not read this run, so nothing is known: wait for the next one.
-    if (scenario.state === "unread") return;
+    if (scenario.state === "unread") return this.leave(ticket, pull, "unread");
 
     const settle = settled(this.state, pull, this.now);
     if (!settle.settled) {
       this.note(settle.note);
-      return;
+      return this.leave(ticket, pull, "settling");
     }
 
     // A ticket that ships nothing never merges a PR, whatever path it would take.
@@ -1576,7 +1599,7 @@ export class TrackRun {
       shipsRead = await this.readBrief(ticket.ref);
     } catch (error) {
       this.note(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
-      return;
+      return this.leave(ticket, pull, "unread");
     }
     if (shipsRead.brief?.ships === "none") {
       this.emit(`merge-blocked:ships-none:${key}`, {
@@ -1585,18 +1608,19 @@ export class TrackRun {
         pr,
         detail: `${pr} is open for ${t}, whose brief says ships: none; Klyro does not merge it. Close the PR, or remove the line with klyro brief write`,
       });
+      this.leave(ticket, pull, "ships-none");
       settleAfresh(this.state, pull.ref, this.now);
       return this.notReady(key);
     }
 
     const files = await this.fileChecks(ticket, pull);
-    if (files === undefined) return;
+    if (files === undefined) return this.leave(ticket, pull, "unread");
     // The scenario is checked against this run's read of the brief right before
     // the question, or, for a held ticket whose head was asked about already,
     // only once the answer lets it merge.
     const asked = ticket.status === "held" && this.state.sent[mergeQuestionKey(pr, pull.headSha)] !== undefined;
     const beforeQuestion = asked ? scenario : await this.recheckScenario(ticket, pull, workerBusy);
-    if (!letsMerge(beforeQuestion)) return;
+    if (!letsMerge(beforeQuestion)) return this.leave(ticket, pull, beforeQuestion.state === "missing" ? "scenario" : "unread");
     // The gate this merge skips, for its record: nobody is asked with autoMerge on, unless something else holds the PR.
     let skipped: SkippedGate | undefined = "autoMerge";
     if (!this.switches.autoMerge || ticket.askBeforeMerge || filesHold(files) || (await this.waitsForAnswer(ticket, pull))) {
@@ -1771,7 +1795,10 @@ export class TrackRun {
       let risk: RiskOutcome;
       if (!this.dry) {
         const read = await this.readRisk(ticket, pull);
-        if (read === "unread") return undefined;
+        if (read === "unread") {
+          this.leave(ticket, pull, "unread");
+          return undefined;
+        }
         risk = read;
       }
       this.act(`ask in the inbox whether to merge ${pr}`);
@@ -2284,6 +2311,8 @@ export class TrackRun {
       } catch (error) {
         delete records[pr.toLowerCase()];
         this.note(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
+        // Past the owner's go-ahead, so a held ticket's PR counts too.
+        this.setNotMerged(ticket, pull, "refused");
         return;
       }
     }
@@ -2303,6 +2332,7 @@ export class TrackRun {
       });
       delete this.state.readySince[pr.toLowerCase()];
       await this.recheckRecord(ticket, pr.toLowerCase());
+      this.setNotMerged(ticket, pull, "refused");
       return;
     }
     await this.finishMerged(ticket, { ...pull, state: "merged" });
@@ -2427,6 +2457,15 @@ type ScenarioCheck =
 
 function letsMerge(scenario: ScenarioCheck): boolean {
   return scenario.state === "passed" || scenario.state === "not-needed";
+}
+
+/** Why an approved PR is not ready, the first that applies: what someone must put right comes before what GitHub still has to say. */
+function notReadyCode(pull: LinkedPull, gateGaps: readonly string[], scenario: ScenarioCheck): NotMergedCode {
+  if (hasConflicts(pull)) return "conflicts";
+  if (gateGaps.length > 0) return "quality-gate";
+  if (scenario.state === "missing") return "scenario";
+  if (!isGreen(pull)) return "checks";
+  return pull.mergeState === "unknown" ? "merge-state" : "blocked";
 }
 
 type WorkerCause = "worker-question" | "worker-waiting" | "worker-idle" | "worker-quiet" | "worker-stalled";

@@ -26,16 +26,45 @@ interface Rule {
   readonly afterMs: number;
 }
 
+const HOUR_MS = 60 * 60_000;
+
 /** When each kind is raised, and when it got worse. */
 export const SIGNAL_RULES: Readonly<Record<SignalKind, Rule>> = {
+  // Its number is the full hours since `since`.
+  "approved-not-merged": { threshold: 3, step: 6, afterMs: 0 },
   "conflicted-often": { threshold: 3, step: 2, afterMs: 0 },
-  "holds-up-many": { threshold: 3, step: 3, afterMs: 24 * 60 * 60_000 },
+  "holds-up-many": { threshold: 3, step: 3, afterMs: 24 * HOUR_MS },
   "many-review-rounds": { threshold: 5, step: 3, afterMs: 0 },
 };
 
-type PullKind = Exclude<SignalKind, "holds-up-many">;
+/** Why an approved pull request did not merge, as the sentence of `approved-not-merged` says it. Only these codes reach the file. */
+const NOT_MERGED_WORDS = {
+  draft: "it is a draft",
+  "closes-several": "it does not close exactly one ticket",
+  "other-base": "it does not go into the default branch",
+  conflicts: "it has merge conflicts",
+  "quality-gate": "the quality gate has not passed",
+  scenario: "its scenario has not passed",
+  checks: "a check it needs has not reported",
+  "merge-state": "GitHub has not said whether it can merge",
+  blocked: "GitHub's merge state does not allow the merge",
+  settling: "it became ready a moment ago",
+  "ships-none": "its brief says that it ships nothing",
+  unread: "Klyro could not read all it needs to decide",
+  refused: "the merge did not go through",
+} as const;
+export type NotMergedCode = keyof typeof NOT_MERGED_WORDS;
+const NOT_MERGED_CODES = Object.keys(NOT_MERGED_WORDS) as NotMergedCode[];
 
-/** What each kind about a pull request counts, from the keys of the events the clerk sent. */
+/** An approved pull request a clerk run did not merge, and why. */
+export interface NotMerged {
+  readonly pr: string;
+  readonly why: NotMergedCode;
+}
+
+type PullKind = Exclude<SignalKind, "holds-up-many" | "approved-not-merged">;
+
+/** What each kind that counts events about a pull request counts, from the keys of the events the clerk sent. */
 const PULL_COUNTS: Readonly<Record<PullKind, (sent: ClerkState["sent"], pr: string) => number>> = {
   "conflicted-often": conflictedHeads,
   "many-review-rounds": reviewRounds,
@@ -63,7 +92,7 @@ const changeText = z.string().refine(
 );
 /** Epoch milliseconds that a Date can hold. */
 const time = z.number().int().min(0).max(8.64e15);
-const count = z.number().int().min(1);
+const count = z.number().int().min(0);
 
 const signalFields = z.strictObject({
   kind: z.enum(SIGNAL_KINDS),
@@ -74,7 +103,9 @@ const signalFields = z.strictObject({
   count,
   /** The count that raised it or last made it worse. */
   level: count.optional(),
-  /** When a run first saw the count at the threshold. */
+  /** Why the pull request did not merge, on the last run that read it. */
+  why: z.enum(NOT_MERGED_CODES).optional(),
+  /** When a run first saw the count at the threshold, or, for `approved-not-merged`, the cause. */
   since: time,
   /** Absent while the count has not stood long enough. */
   raisedAt: time.optional(),
@@ -82,10 +113,17 @@ const signalFields = z.strictObject({
 });
 type SignalFields = z.infer<typeof signalFields>;
 
-/** A kind about a pull request names it and its track, and is raised at once; `holds-up-many` names none. */
-function hasFieldsOfItsKind({ kind, pr, track, raisedAt }: SignalFields): boolean {
+/** A kind about a pull request names it and its track, and one that counts events is raised at once; `holds-up-many` names none. Only `approved-not-merged` says why. */
+function hasFieldsOfItsKind({ kind, pr, track, raisedAt, why }: SignalFields): boolean {
+  if ((why !== undefined) !== (kind === "approved-not-merged")) return false;
   if (kind === "holds-up-many") return pr === undefined;
-  return pr !== undefined && track !== undefined && raisedAt !== undefined;
+  return pr !== undefined && track !== undefined && (raisedAt !== undefined || kind === "approved-not-merged");
+}
+
+/** Only `approved-not-merged` is on record at 0, in its first hour. */
+function hasCountOfItsKind({ kind, count, level, raisedAt }: SignalFields): boolean {
+  if (level === 0) return false;
+  return count > 0 || (kind === "approved-not-merged" && raisedAt === undefined);
 }
 
 /** `level` and `raisedAt` are set together. */
@@ -100,6 +138,7 @@ function isWorseOnlyOnceRaised({ worseAt, raisedAt }: SignalFields): boolean {
 
 const signalSchema = signalFields
   .refine(hasFieldsOfItsKind, "fields of another kind")
+  .refine(hasCountOfItsKind, "a count of 0")
   .refine(hasLevelOnceRaised, "level and raisedAt are not set together")
   .refine(isWorseOnlyOnceRaised, "worse before it was raised");
 
@@ -108,7 +147,7 @@ const fileSchema = z.strictObject({ version: z.literal(1), signals: z.array(z.un
 
 export type Signal = z.infer<typeof signalSchema>;
 
-/** A signal that shows: `holds-up-many` is on record a day before it is raised. */
+/** A signal that shows: `holds-up-many` is on record a day before it is raised, and `approved-not-merged` three hours. */
 export type RaisedSignal = Signal & { readonly raisedAt: number };
 
 export function isRaised(signal: Signal): signal is RaisedSignal {
@@ -127,6 +166,8 @@ export interface SignalFacts {
   readonly fresh: readonly FreshTrack[];
   /** The tickets, lowercased, this run skipped under the budget guard or failed to follow. */
   readonly skipped: ReadonlySet<string>;
+  /** The approved pull requests this run left open and that wait for nobody's answer, by their ticket, lowercased. */
+  readonly notMerged: ReadonlyMap<string, NotMerged>;
 }
 
 /** A ticket as this run read it, on its track. */
@@ -166,6 +207,11 @@ function pullSignals(before: readonly Signal[], facts: SignalFacts, placed: Read
       const about = { kind, ticket: formatTicketRef(at.ticket.ref), track: formatTicketRef(at.entry.ref), pr };
       const signal = counted(known.get(identity(about)), about, PULL_COUNTS[kind](facts.sent, pr), facts.now);
       if (signal !== undefined) found.set(identity(about), signal);
+    }
+    const left = facts.notMerged.get(key);
+    if (left !== undefined) {
+      const about = { kind: "approved-not-merged" as const, ticket: formatTicketRef(at.ticket.ref), track: formatTicketRef(at.entry.ref), pr: left.pr, why: left.why };
+      found.set(identity(about), waited(known.get(identity(about)), about, facts.now));
     }
   }
   const active = new Set(facts.registered.filter((e) => !e.switches.paused).map((e) => keyOf(e.ref)));
@@ -209,8 +255,18 @@ function identity({ kind, ticket, pr = "" }: Pick<Signal, "kind" | "ticket" | "p
   return JSON.stringify([kind, ticket.toLowerCase(), pr.toLowerCase()]);
 }
 
+type About = Pick<Signal, "kind" | "ticket" | "track" | "pr" | "why">;
+
+/** The signal of a cause that stands, with the full hours since it began as its count; on record from the first run that saw it. */
+function waited(before: Signal | undefined, about: About, now: number): Signal {
+  const since = before?.since ?? now;
+  // A clock that went back takes nothing away: not below 0, nor below the level once raised.
+  const hours = Math.max(before?.level ?? 0, Math.floor((now - since) / HOUR_MS));
+  return counted(before, about, hours, now) ?? { ...about, count: hours, since };
+}
+
 /** The signal with this run's count; undefined below the threshold. */
-function counted(before: Signal | undefined, about: Pick<Signal, "kind" | "ticket" | "track" | "pr">, count: number, now: number): Signal | undefined {
+function counted(before: Signal | undefined, about: About, count: number, now: number): Signal | undefined {
   const { threshold, step, afterMs } = SIGNAL_RULES[about.kind];
   if (count < threshold) return undefined;
   const since = before?.since ?? now;
@@ -244,7 +300,8 @@ function reviewRounds(sent: ClerkState["sent"], pr: string): number {
 }
 
 /** The signal in one sentence for the owner. */
-export function signalText({ kind, ticket, pr = "", count }: Signal): string {
+export function signalText({ kind, ticket, pr = "", count, why }: Signal): string {
+  if (why !== undefined) return `${pr} has been approved for ${count} hours and has not merged: ${NOT_MERGED_WORDS[why]}`;
   if (kind === "conflicted-often") return `${pr} had merge conflicts on ${count} different commits`;
   if (kind === "holds-up-many") return `${count} open tickets wait on ${ticket}`;
   return `Reviewers asked for changes ${count} times on ${pr}`;
