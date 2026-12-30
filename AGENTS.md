@@ -142,7 +142,7 @@ flowchart LR
   - `checks.ts`: the quality gate.
   - `comment-lines.ts`: prints other people's comments, marked and escaped, for `changes` and `klyro worker issue`.
   - `decisions.ts`: decision, inbox, passkey.
-  - `drafts.ts`: `klyro draft approve`, `return` and `publish`.
+  - `drafts.ts`: `klyro draft approve`, `return`, `publish`, `changes` and `settle`.
   - `egress.ts`: the egress proxy of every session.
   - `extras.ts`: away, snapshot, friction, triage, scorecard, stats, daily.
   - `findings.ts`: `klyro finding`.
@@ -176,33 +176,44 @@ flowchart LR
 - `src/decisions/`: The decision store and inbox, the blind pick, and local and remote passkeys (WebAuthn).
   - `decision-text.ts`: the one place that reads the formatting of a decision's text (paragraphs, lists, commands, inline code and links to GitHub); it imports nothing from node, so the web app uses it too.
   - `device-answers.ts`: the answers the mobile app's key signs.
+  - `section-question-id.ts`: the id prefix of the question about a changed approved section and the check for such a question; it imports nothing from node, so the web app uses it too.
 - `src/dist-files.ts`: The one walk over the files of a build in `dist/`, with the list of what is no part of one, for the release's manifest (`distManifest` in build.ts) and `klyro verify`; it imports nothing of `src/`, because build.ts loads its source.
+- `src/doctor-secrets.ts`: Doctor's `environments` check: which workers get no secrets and why, and what is wrong with a bound environment.
+  It reads names alone, and no host, header or variable is in its texts.
+- `src/doctor-store.ts`: Doctor's `secret store` and `egress proxy` checks: whether the store opens, and whether the proxy answers for each session that uses it, with a certificate limited to that session's hosts.
+  No value, token, host, port or name of a secret is in its texts.
 - `src/doctor.ts`: The health checks.
 - `src/drafts/`: Drafts of tracks that do not exist yet (SPEC.md "The draft"); nothing makes one yet.
+  - `added-ticket.ts`: the mark on a ticket that `klyro ticket add` opens on a published track, and when that command refuses.
   - `approval.ts`: the owner's passkey approval of one revision, whether it still counts and what changed since.
-  - `approved-sections.ts`: whether the approved section of a published ticket changed, and who changed it; nothing calls it yet.
+  - `approved-sections.ts`: whether the approved section of a published ticket changed, and who changed it; the runner asks it through `src/pipeline/section-gate.ts`, and `plan.ts` calls it.
   - `check.ts`: the plain-code check of a revision.
   - `issue-text.ts`: the titles and bodies of the issues a published draft becomes, with every text of the draft as data, their length limits, and the approved section of a ticket, found and hashed.
   - `model.ts`: the schemas, limits, revision hash and table of state moves.
+  - `plan.ts`: the approved plan of a published ticket, as `klyro brief show --plan` prints it, or why there is none.
   - `problems.ts`: the shape of what `check.ts` and `secret-check.ts` report.
   - `publish-steps.ts`: the ordered steps of publishing a draft.
   - `publish-text.ts`: what `klyro draft publish` prints of a draft: who can read its issues, and the dry run.
   - `publish.ts`: the run that publishes an approved draft and goes on where it stopped, with the plan of it and who can read its issues; `klyro draft publish` starts it.
   - `review.ts`: the move to `in-review` that depends on the check.
   - `secret-check.ts`: the check's secret check through gitleaks.
+  - `section-edits.ts`: the words for a recorded edit of an approved section, for the Inbox item and `klyro draft changes`.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
-  - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason.
-  - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`), and names the tickets Klyro published.
+  - `shared-rules.ts`: the rules the web app keeps too, for an id and the length of a reason, and the form and range of an edit's number.
+  - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`) with which of them the owner settled (`section-notices.json`), and names the tickets and the parent issues Klyro published.
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
+  - `unread-drafts.ts`: whether a draft that cannot be read published a track, by the track's event log; `src/pipeline/section-gate.ts` and `added-ticket.ts` ask it.
+  - `visible-line.ts`: one line of other people's text with its hidden characters as escapes, also so that no two lines look alike.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token and the placeholders of its secrets, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
-  - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
-  - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment; the only importer of `@peculiar/x509` and the packages it needs.
-  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
+  - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder, and doctor's read of one.
+  - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, and what doctor finds wrong with its certificate; the only importer of `@peculiar/x509` and the packages it needs.
+  - `bounded-read.ts`: what the reads of a session's egress file and of its certificate share: what a failed open means, and a read up to a limit.
+  - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body, and the one rule for which placeholders a text holds, which `src/secret-store/outgoing.ts` uses too.
   - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, the recorder that `serve.ts` hands each misuse to, and how the owner settles an entry, on the page or with `klyro secret misuse settle`; the Inbox item is in `src/web/needs.ts`.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
   - `ready.ts`: the wait until a session's port answers.
@@ -288,6 +299,7 @@ flowchart LR
   - `ci-runs.ts`: `ci-runs.json`: each ticket's failed CI run URL, recorded by the clerk with its `ci-failed`, for the Related links in the Inbox and on the Board.
   - `closed-tickets.ts`: how the clerk follows a closed ticket whose tracker does not show its last status.
   - `finding-answers.ts`: which answer about a held review finding counts and whether a "fix" still stands.
+  - `finding-reply.ts`: the mark with which a worker's reply says that it fixed a review finding, written by `--fixed` of `klyro change reply` and `comment`; nothing else spells it; and the check of a finding id.
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
   - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
@@ -299,7 +311,12 @@ flowchart LR
   - `reminders.ts`: the words with which the clerk repeats an event that still stands, and what tells a worker's question from its reminder.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
   - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
+  - `section-gate.ts`: the runner's check that a ticket published from a draft still has the approved section, before it claims it: it holds a changed one, records the owner's own edit or signed yes as approved, and writes the `section-changed` events.
+  - `section-lines.ts`: the changed lines of a section as the question to the owner shows them, escaped and packed into its evidence.
+  - `section-question.ts`: the question to the owner about a changed section: its id, its evidence, which answer counts, and when Klyro takes it back.
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
+  - `signal-kinds.ts`: the kinds of signals, which the web app loads too.
+  - `signals.ts`: the signals (SPEC.md "Signals"): the kinds with their thresholds, the pass the clerk makes over every track at the end of a run, their texts, and the store of `signals.json`, which System > Health reads.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.
   - `waits.ts`: `runner-waits.json`: ready tickets held behind a stalled worker, for the Inbox.
@@ -336,19 +353,29 @@ flowchart LR
 - `src/push/sources.ts`: What the notifier reads, the open decisions and the tracks' event logs, each again only once it changed, and whether an item still stands by them.
 - `src/push/title.ts`: The title of a push: the fixed words, the group's, and the check and cleaning of a decision's question.
 - `src/push/transport.ts`: The requests to Apple and Google: the four fixed hosts, TLS, the time limit, and how much of an answer is read.
-- `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
+- `src/quality/`: The quality gate's scanners (gitleaks, osv-scanner, semgrep, cve-lite) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result.
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
+  - `cve-lite-fix.ts`: which fix commands of `cve-lite` Klyro shows.
+  - `cve-lite-folder.ts`: the folder, copied files and environment `cve-lite` gets.
+  - `cve-lite-run.ts`: the name of `cve-lite` and the texts of a run that went wrong, which `cve-lite.ts` and `sbom.ts` share.
+  - `cve-lite.ts`: the scanner `cve-lite`: its runs, its output, and the findings it shares with osv-scanner.
   - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
+  - `sbom-changes.ts`: the packages a pull request adds, removes and changes, from its two SBOMs, and the Markdown list of them in the security report's block; it reads no file and no network.
+  - `sbom-default.ts`: the last step of `klyro daily`: the SBOM of each repo's default branch, its `default.json`, the readers `defaultSbomList` and `loadDefaultSbom` behind the SBOMs tab, and the removal of old SBOMs.
+  - `sbom-rows.ts`: the shape of a row in the list of the default branches' SBOMs, which the browser can load.
+  - `sbom.ts`: the making of one commit's SBOM (`makeSbom`), and those `klyro check scan` makes last, of the merge-base and the head of a pull request that changes a lockfile `cve-lite` reads, with their store and its reader `loadSbom`.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
+  - `severity.ts`: the severities of findings and their order.
   - `stored-secrets.ts`: the scan's own check for values of the secret store, and the search of a repository's whole history for them, behind `klyro secret search`.
 - `src/refs.ts`: `TicketRef` and `ChangeRef` and the provider-neutral helpers: refs are parsed, formatted, compared and turned into folder names and links only through these.
   It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host.
   It imports nothing from node, so the web app uses it too.
 - `src/refusal.ts`: `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400.
 - `src/release-git.ts`: `commandsFor`, the one way the release check and the survey run git, and the reads of many objects in one git process for the release reminder.
+- `src/release-pull.ts`: the pull request that sets the version of a release that is due, which the reminder's step opens while `releaseReminder.versionPullRequest` is on: when, from which files, and which open one counts as Klyro's.
 - `src/release-reminder.ts`: the reminder that a release is due (the daily step, `release-reminder.json`, the Inbox item and its "Not now").
 - `src/release-steps.ts`: what a release that is due would bring, which version to use, which commit to tag (it reads CI on `main`) and the commands for the tag, for that record and item.
 - `src/release-text.ts`: `releaseSentence`, the one text of the update's readers on `release`.
@@ -358,7 +385,7 @@ flowchart LR
   - `admin.ts`: remote setup, off and enroll, shared by the CLI and the page.
   - `keys.ts`: `klyro remote keys` and its `remove`, over the devices' passkeys and the app's signing keys.
 - `src/roles.ts`: Per-role settings and prompt additions.
-- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify` and an OpenCode run.
+- `src/run-folder.ts`: `withRunFolder`: a short-lived folder of Klyro's own in `<state>/run`, owner-only and removed afterwards, for Local Pi, an ask of Claude Code, the Codex runtime, the secret check of a draft, the release check, `klyro verify`, an OpenCode run and the version check before an SBOM.
 - `src/run-lines.ts`: The one reader of a run record, for `src/ask-runs.ts` and `src/helper-runs.ts`: the valid lines of a period from the file's last 4 MB.
 - `src/runtime-command.ts`: Which file a runtime's command starts for `klyro helper`, and the `PATH` that it and the CLI of `klyro outside-commands` get: never a program or folder a session can write.
 - `src/runtimes/`: The AI runtimes behind the `AgentRuntime` interface.
@@ -367,6 +394,7 @@ flowchart LR
   - `capabilities.ts`: the check that a role's runtime has what the role needs.
   - `catalog.ts`: models, effort levels and capabilities per kind.
   - `claude-code/`: runs every session role.
+    - `status-line.ts`: the status line command of its sessions, which records the weekly usage they report and runs the owner's own status line, and the reader of that record.
   - `codex/`: answers the blind pick, runs read-only helpers and, as a preview no real Codex has run, workers (all three also on a model server of this machine).
     It has a hook adapter and a screen reader too.
     - `argv.ts`: a session's command line.
@@ -406,11 +434,11 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only nine read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and six to look for them: `klyro check scan` in a pull request's commits, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for both), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only eleven read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), `klyro doctor` and System > Health, to see that it opens, which keep only the number of values (`src/doctor-store.ts`), and seven to look for them: `klyro check scan` in a pull request's commits and its SBOMs, `klyro daily` in the SBOMs of the default branches, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for all three), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
-  - `outgoing.ts`: the checks that look for stored values, which `outgoingCheck` in `src/context.ts` builds.
+  - `outgoing.ts`: the checks that look for stored values, and in what a worker's session sends to GitHub or Linear for the placeholders of its secrets, which `outgoingCheck` in `src/context.ts` builds.
   - `registry.ts`: the registry keyed by store id.
   - `sops-age.ts`: the SOPS and age store, which also rotates its key (`klyro secret rotate-key`).
   - `store.ts`: the `SecretStore` interface with the rules for names and values.
@@ -447,6 +475,7 @@ flowchart LR
 - `src/terminal-activity.ts`: The activity log's lines of the owner's terminal commands: the lists of commands that leave a line and that leave none, what each line names, the terminal check, and the one place that writes them, which only `buildProgram` in `src/cli.ts` calls.
   A new command goes in one of the two lists, except under `worker` and `hook`; `test/terminal-activity.test.ts` checks it.
 - `src/tickets/`: Ticket refs, statuses, briefs and their review hash.
+  - `brief-secrets.ts`: whether a worker would get the secrets its brief's `secrets:` line names, for `src/tracks/service.ts`; its texts name no other secret.
 - `src/token-cost.ts`: Token cost per role and helper.
   It and the triage cost read transcripts through the role's runtime's `TranscriptSource`; Claude Code's is `src/runtimes/claude-code/transcripts.ts`, with the ratios of its models' tokens in `src/runtimes/claude-code/token-weights.ts`, Codex's `src/runtimes/codex/transcripts.ts`.
 - `src/tracker/`: The `Tracker` interface every ticket read and write goes through.
@@ -460,7 +489,7 @@ flowchart LR
   - `traits.ts`: where trackers differ in how Klyro works with them (`traitsFor`).
 - `src/tracks/`: The track registry (`tracks.json`) and service.
   - `claim-order.ts`: the order tickets are claimed in.
-  - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`.
+  - `failure-report.ts`: whether a comment is CI's report of a failed `main`, for `klyro ticket text --trusted`, and which test files and jobs a report names, for the clerk.
   - `manager-caller.ts`: whether a command that a session runs is a manager's, in its own folder, for `klyro ticket close` and `klyro session start worker`.
 - `src/triage-cost.ts`: Triage cost.
 - `src/triage-held.ts`: The record of a triage that an earlier one's session holds back (`triage-held.json`).
@@ -483,6 +512,7 @@ flowchart LR
   - `remote.ts`: the remote listener.
   - `runtime-checks.ts`: how reads of the runtimes' status share a check.
   - `runtime-sign-ins.ts`: the sign-ins to AI runtimes and to GitHub the localhost page started, from the signed route to their terminal.
+  - `sboms-view.ts`: the two answers of the SBOMs tab, with the checks of the download's query.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
   - `server.ts`: the localhost page's server, and the app's pages.
@@ -504,7 +534,7 @@ flowchart LR
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
   - `signed-environments.ts`: a real environments file, signed with a passkey in software.
-- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
+- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve, Activity and SBOMs tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale), the page that signs in to GitHub (`/code-host-sign-in`, the same) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.
   - `src/Navigation.tsx`: the sidebar and the phone's bar.
@@ -527,14 +557,17 @@ flowchart LR
   - `src/tokens.css`: the design tokens.
   - `src/unsaved.ts`: the number of unsaved changes in Settings, and the question before a move that would lose them.
   - `src/views/Authorize.tsx`: the page that approves an OAuth client.
+  - `src/views/CodeHostSignIn.tsx`: the page that signs in to GitHub in a terminal.
   - `src/views/Environments.tsx`: the Environments page.
   - `src/views/Now.tsx`: the Board's view.
   - `src/views/RuntimeSignIn.tsx`: the page that signs in to an AI runtime in a terminal.
   - `src/views/SignIn.tsx`: the sign-in screen.
+  - `src/views/SignInRun.tsx`: one sign-in in a terminal, from the press on "Sign in" to what came of it, which the two sign-in pages share.
   - `src/views/environments/`: the Environments page's forms, dialogs and words.
   - `src/views/inbox/DecisionText.tsx`: shows a decision's formatted text, and numbers its commands.
   - `src/views/now/`: the Board's track and ticket controls.
     - `stages.ts`: decides the Board's stages.
+  - `src/views/settings/CodeHostSignIn.tsx`: the row of the sign-in to GitHub in General, and the read of its status.
   - `src/views/studio/`: the page that approves or returns a draft of a track.
   - `src/visible-text.ts`: `visibleText`, for other people's text that must hide nothing; it shows control and invisible characters as escapes.
 - `website/`: What klyro.sh shows of this repository.
@@ -631,6 +664,7 @@ In short:
 - Every finding of an AI review keeps the PR at "changes requested", whatever its severity: a "Passed with findings" verdict and a low finding block the merge as much as a high one.
   The review's summary comment lists every open finding with its id, and that table is the list to settle, not the open threads: a finding can stand with its thread resolved.
   Settle each one by fixing it, or by contesting it in its thread or in a comment that quotes its id, until a review comes back with no findings.
+  A fix needs no reply when you never answered that finding; when you did, or want to write one, reply with `--fixed` right before the push (`klyro change reply <thread> --body-file <file> --fixed`, or `klyro change comment --body-file <file> --fixed <id>` for a finding with no thread), since a reply without it counts as a contest.
   That a finding is outside the ticket's scope is no reason alone to contest it when the fix is small.
   When the next review keeps a contested finding, fix it, also when the fix is large, unless it would break something or go against the brief or an owner decision: then tell the manager with `klyro worker ask`.
 - Every push to a PR starts an AI review that approves the PR or requests changes, so batch the fixes for a review's findings into one push.

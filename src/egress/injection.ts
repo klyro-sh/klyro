@@ -92,7 +92,7 @@ export function placeholderOf(name: string): string {
 }
 
 /** The names whose placeholder `text` holds. A run of name characters never holds a colon, so this reads each run at most once. */
-function namesIn(text: string, names: ReadonlySet<string>): string[] {
+export function namesIn(text: string, names: ReadonlySet<string>): string[] {
   return [...text.matchAll(/klyro-secret:(?=([A-Za-z0-9-]*))/g)].map((match) => match[1]!).filter((name) => names.has(name));
 }
 

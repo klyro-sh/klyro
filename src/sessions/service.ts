@@ -40,7 +40,7 @@ import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { credentialFiles, recordCredentialFiles, sessionEnvFolders } from "./credential-files.js";
-import { buildSecurityPolicy, ownMcpAddresses, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildSecurityPolicy, ownMcpAddresses, sandboxAtStart, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
 import { lookUpSecrets, NO_SECRETS, onSandboxedCodex, refuseBesideSecrets, type SecretSources, type SecretsLookup, withoutWorkersOutside } from "./session-secrets.js";
 import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
@@ -1520,26 +1520,14 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
   const { autoCompactPercent, remoteControl } = capabilitySettings(config.sessions[role], runtime.capabilities);
   const base = { autoCompactPercent, remoteControl, ownMcpAddresses: ownMcpAddresses(config.inbox.port) };
   if (host === undefined || !options.enabled) return { role, ...base, rules: null, sandbox: null };
-  let sandbox = false;
-  let failIfUnavailable = false;
-  // Without `os-sandbox` (let through by "guard-only") the machine's support says nothing: this runtime has no sandbox.
-  if ((role === "worker" || author) && runtime.capabilities.has("os-sandbox")) {
-    const support = await host.support();
-    if (support.ok) {
-      sandbox = true;
-      failIfUnavailable = true;
-    } else if (support.cause === "model-server") {
-      throw new SessionError(`no worker starts on runtime ${runtime.id}: ${support.detail}`);
-    } else if (author) {
-      throw new SessionError(`no track-author starts without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
-    } else if (runtime.security.sandboxRequired === true) {
-      throw new SessionError(`no worker starts on runtime ${runtime.id} without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
-    } else if (options.whenUnavailable === "refuse") {
-      throw new SessionError(
-        `no worker starts without the Bash sandbox: ${support.detail}; or set sessions.sandbox.whenUnavailable to "guard-only" to run workers with the guard alone`,
-      );
-    }
+  const start = role === "worker" || role === "track-author" ? await sandboxAtStart(role, options, runtime, () => host.support()) : undefined;
+  if (start !== undefined && "detail" in start) {
+    if (start.kind === "model-server") throw new SessionError(`no worker starts on runtime ${runtime.id}: ${start.detail}`);
+    if (author) throw new SessionError(`no track-author starts without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${start.detail}`);
+    if (start.kind === "required") throw new SessionError(`no worker starts on runtime ${runtime.id} without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${start.detail}`);
+    throw new SessionError(`no worker starts without the Bash sandbox: ${start.detail}; or set sessions.sandbox.whenUnavailable to "guard-only" to run workers with the guard alone`);
   }
+  const sandbox = start?.kind === "on";
   // Seatbelt matches real paths: a state or config folder behind a symlink is denied by both names.
   const real = async (path: string) => {
     const resolved = await realpath(path).catch(() => path);
@@ -1553,7 +1541,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Sess
     credentialFiles: credentialFiles(stateDir, deps.env),
     sessionEnvFolders: sessionEnvFolders(stateDir, deps.home ?? homedir(), deps.env),
     sandbox,
-    failIfUnavailable,
+    failIfUnavailable: sandbox,
     allowDomains: config.sessions.network.allow,
     writable: options.writable,
     ...base,

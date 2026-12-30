@@ -9,7 +9,7 @@
 
 import type { BrowserContext, Locator, Page, Request, Route } from "playwright-core";
 import type { ActionRequest } from "../../src/web/shared-actions.ts";
-import { LONG_REF, LONG_TITLE, MISUSED_SECRET, NEW_DEVICE, OPEN_SESSION, RELEASE_DUE, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
+import { EDITED_TICKET, LONG_REF, LONG_TITLE, MISUSED_SECRET, NEW_DEVICE, OPEN_SESSION, RELEASE_DUE, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
 import { dialogProblems, escapes, hiddenFieldText, lowTargets, navigationProblems, pageScroll, type Problem, smallFieldText } from "./page-checks.ts";
 import type { Theme } from "./screenshots.ts";
 import { chooseOption } from "./select.ts";
@@ -166,6 +166,7 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
       { name: "Updates", path: "/system?tab=updates", content: [".updates-list", ".view .k-card > details"], details: "[role=tabpanel] details" },
       { name: "Improve", path: "/system?tab=improve", content: [".improve-start", ".improve-digest"], details: "[role=tabpanel] details" },
       { name: "Activity", path: "/system?tab=activity", content: [".activity-filters", ".activity-list > li"] },
+      { name: "SBOMs", path: "/system?tab=sboms", content: [".sboms-lockfiles > li"] },
     ],
   },
   {
@@ -270,6 +271,11 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
     place: "/inbox",
     steps: [{ item: { name: "the item about a misused secret", row: `.inbox .k-row:has-text("${MISUSED_SECRET}")`, shows: [".inbox-need"] } }, { tap: "Settle" }],
     title: "Settle the misuses of ",
+  },
+  "settle-section-edit": {
+    place: "/inbox",
+    steps: [{ item: { name: "the item about an edit of an approved section", row: '.inbox .k-row:has-text("Did you make the changes to the approved section")', shows: [".inbox-need"] } }, { tap: "Settle" }],
+    title: `Settle the edits of ${EDITED_TICKET}?`,
   },
   "decision-withdraw": {
     place: "/inbox",

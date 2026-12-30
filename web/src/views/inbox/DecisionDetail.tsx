@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { asksAboutSection } from "../../../../src/decisions/section-question-id";
 import { type DecisionSetting, type DecisionViewJson, MANAGER_GATES, type NeedItem } from "../../../../src/web/shared";
 import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { useActions } from "../../action-dialog";
@@ -119,7 +120,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
             </p>
             {view.signature.state === "signed" && <p>Signed with your passkey.</p>}
             {d.answer?.note && <p>Note: {d.answer.note}</p>}
-            <p className="muted">{p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
+            <p className="muted">{asksAboutSection(p) ? "Klyro's runner acts on it on its next run, within about 15 minutes." : p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
             <div className="inbox-buttons">
               {!localhostOnly && (
                 <Button
@@ -325,6 +326,7 @@ function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["
     { label: "Meanwhile", value: <DecisionText text={p.meanwhile} /> },
   ];
   if (p.askFirst !== undefined) facts.push({ label: "Asks first", value: signOnPage ? `${p.askFirst}, needs your passkey` : p.askFirst });
+  else if (signOnPage) facts.push({ label: "Signature", value: "Needs your passkey" });
   if (p.important) facts.push({ label: "Important", value: "Yes, so a second agent is asked too" });
   return facts;
 }

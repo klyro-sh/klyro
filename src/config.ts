@@ -164,8 +164,9 @@ export const configSchema = z.strictObject({
       /**
        * `fix`: the clerk has the worker fix a review finding the AI review
        * keeps after a contest; `ask`: it asks the owner whether to accept it
-       * (src/pipeline/held-findings.ts). Accepting one needs the owner's
-       * signature at both, so neither is looser. It has no track switch.
+       * (src/pipeline/held-findings.ts). One the worker marked as fixed goes
+       * back to the worker at both. Accepting one needs the owner's signature
+       * at both, so neither is looser. It has no track switch.
        */
       upheldFindings: z.enum(["fix", "ask"]).default("fix"),
       /**
@@ -390,7 +391,7 @@ export const configSchema = z.strictObject({
        * left out of this list may be missing: the gap is written in the
        * status and the PR body instead.
        */
-      requiredScanners: z.array(z.enum(["gitleaks", "osv-scanner", "semgrep"])).default(["gitleaks"]),
+      requiredScanners: z.array(z.enum(["gitleaks", "osv-scanner", "semgrep", "cve-lite"])).default(["gitleaks"]),
       /** The ruleset `klyro check scan` passes to semgrep as --config. `auto` needs semgrep's metrics on, so it is not the default. */
       semgrepConfig: z.string().min(1).default("p/default"),
     })
@@ -525,6 +526,13 @@ export const configSchema = z.strictObject({
       repo: z.string().regex(REPO_NAME, "must be owner/repo").nullable().default(null),
       /** How many days after the last release the next one is due, once something has merged. */
       afterDays: z.number().int().min(1).max(365).default(14),
+      /**
+       * While a release is due whose version is not on main, open the pull
+       * request that sets it, from a new branch. It writes to the code host in
+       * the owner's name, so it is off by default and signed to change from the
+       * page. Klyro never merges it. It does nothing while `repo` is null.
+       */
+      versionPullRequest: z.boolean().default(false),
     })
     .prefault({}),
 });

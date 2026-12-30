@@ -1,8 +1,11 @@
 /** The check of what Klyro sends to GitHub and Linear (src/secret-store/outgoing.ts), and that every client that writes uses it. */
 import { generateKeyPairSync } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { outgoingCheck } from "../src/context.js";
+import type { EgressFileSystem } from "../src/egress/session-file.js";
 import { installationClient, postCheckRun, revokeInstallationToken } from "../src/github/app.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
@@ -13,9 +16,14 @@ import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { LEFT_OUT, SECRET_FORMS } from "../src/secret-store/forms.js";
 import { createOutgoingCheck, NotSentError, onlyReads, type OutgoingCheck } from "../src/secret-store/outgoing.js";
 import type { SecretStore } from "../src/secret-store/store.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
+import { parseBrief, withBrief } from "../src/tickets/brief.js";
+import { MAX_REASON } from "../src/text.js";
 import { createTrackers } from "../src/tracker/registry.js";
+import { content, failingOpen, failingOpenOf, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock } from "./helpers.js";
+import { FakeSecretStore } from "./fake-secret-store.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const VALUE = 'made-up "value" 0001';
 const FORMS: Readonly<Record<(typeof SECRET_FORMS)[number], string>> = {
@@ -27,7 +35,7 @@ const FORMS: Readonly<Record<(typeof SECRET_FORMS)[number], string>> = {
 };
 
 /** A store whose parts a test can break, and how often each was asked. */
-function fakeStore(values: Record<string, string> = { openai: VALUE }) {
+function fakeStore(values: Record<string, string> = { openai: VALUE }, placeholderNames?: () => Promise<readonly string[]>) {
   const state = { values, lists: 0, reads: 0, listError: undefined as Error | undefined, readError: undefined as Error | undefined };
   const store = {
     list: async () => {
@@ -42,7 +50,7 @@ function fakeStore(values: Record<string, string> = { openai: VALUE }) {
     },
   } as unknown as SecretStore;
   const clock = new FakeClock();
-  return { state, clock, outgoing: createOutgoingCheck({ store, clock }) };
+  return { state, clock, outgoing: createOutgoingCheck({ store, clock, ...(placeholderNames === undefined ? {} : { placeholderNames }) }) };
 }
 
 const refusal = async (work: Promise<unknown>): Promise<NotSentError> => {
@@ -104,6 +112,166 @@ describe("the check of a payload", () => {
     const s = fakeStore({});
     await s.outgoing.check("GitHub", VALUE);
     expect(s.state).toMatchObject({ lists: 1, reads: 0 });
+  });
+});
+
+/** What a text with this placeholder is refused with. */
+const ONE = "This was not sent to GitHub: it holds the placeholder of this session's secret openai. Write the secret's name without `klyro-secret:` before it.";
+const BOTH = "This was not sent to GitHub: it holds the placeholders of this session's secrets openai, stripe. Write each secret's name without `klyro-secret:` before it.";
+
+describe("the check for placeholders", () => {
+  /** A check in a session with these secrets, that counts how often their names were asked for. */
+  const session = (names: readonly string[] = ["openai", "stripe"]) => {
+    const asked = { times: 0 };
+    const s = fakeStore({ mail: VALUE }, async () => {
+      asked.times += 1;
+      return names;
+    });
+    return { ...s, asked };
+  };
+
+  it("refuses one at any depth, for GitHub and for Linear", async () => {
+    const text = 'before "klyro-secret:openai". After';
+    for (const payload of [text, "klyro-secret:openai", { a: { b: { c: text } } }, { a: ["x", [text]] }]) {
+      const error = await refusal(session().outgoing.check("GitHub", payload));
+      expect(error.message).toBe(ONE);
+      expect(error.cause).toBeUndefined();
+      expect((await refusal(session().outgoing.check("Linear", payload))).message).toBe(ONE.replace("GitHub", "Linear"));
+    }
+  });
+
+  it("names each secret once, in alphabetical order", async () => {
+    const twice = { a: "klyro-secret:openai klyro-secret:openai", b: "klyro-secret:openai" };
+    expect((await refusal(session().outgoing.check("GitHub", twice))).message).toBe(ONE);
+    for (const payload of ["klyro-secret:stripe klyro-secret:openai", { a: "klyro-secret:stripe", b: "klyro-secret:openai" }, { a: "klyro-secret:openai", b: "klyro-secret:stripe" }]) {
+      expect((await refusal(session().outgoing.check("GitHub", payload))).message).toBe(BOTH);
+    }
+  });
+
+  it.each(["klyro-secret:openai-2", "klyro-secret:open", "klyro-secret:<name>", "klyro-secret:", "openai", "klyro-secret:mail", "klyro-secret:example"])("lets %s pass", async (text) => {
+    await session().outgoing.check("GitHub", { a: `see ${text}`, b: text });
+  });
+
+  it("comes after the check for stored values, whose refusals stay as they are", async () => {
+    const s = session();
+    const payload = `klyro-secret:openai ${VALUE}`;
+    expect((await refusal(s.outgoing.check("GitHub", payload))).message).toMatch(/^This was not sent to GitHub: it holds the stored secret mail \(plain\)/);
+    s.state.listError = new Refusal("the keychain is locked");
+    expect((await refusal(s.outgoing.check("GitHub", payload))).message).toBe("This was not sent to GitHub, since its text could not be checked for stored secrets: the keychain is locked");
+  });
+
+  it("asks for the names only for a payload that holds the start of one, and then once", async () => {
+    const s = session();
+    await s.outgoing.check("GitHub", { a: "a longer text about openai", b: "KLYRO-SECRET:openai" });
+    expect(s.asked.times).toBe(0);
+    await refusal(s.outgoing.check("GitHub", ["klyro-secret:openai", "klyro-secret:stripe", "klyro-secret:other"]));
+    expect(s.asked.times).toBe(1);
+  });
+
+  it("stays within the length the clerk cuts an error to, with as many names as fit", async () => {
+    const names = Array.from({ length: 50 }, (_, i) => `n${String(i).padStart(2, "0")}`.padEnd(63, "x"));
+    const { message } = await refusal(session(names).outgoing.check("Linear", names.map((name) => `klyro-secret:${name}`)));
+    expect(MAX_REASON).toBe(300);
+    expect(message.length).toBeLessThanOrEqual(MAX_REASON);
+    const shown = names.filter((name) => message.includes(name));
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toEqual(names.slice(0, shown.length));
+    expect(message).toContain(`${shown.at(-1)} and ${50 - shown.length} more. `);
+    expect(message.endsWith("Write each secret's name without `klyro-secret:` before it.")).toBe(true);
+  });
+
+  it("does not touch what a session hands to Klyro, or its screen", async () => {
+    const s = session();
+    expect(await s.outgoing.look("klyro-secret:openai")).toEqual({ found: new Map() });
+    expect(await s.outgoing.cleanLines("klyro-secret:openai")).toEqual({ text: "klyro-secret:openai" });
+    expect(s.asked.times).toBe(0);
+  });
+});
+
+describe("a worker's commands that post text", () => {
+  const S = "klyro-worker-a";
+  const HELD = "It uses klyro-secret:openai here.";
+  const BRIEF = parseBrief("## Goal\n\nX.\n\n## Acceptance\n\n- x\n\n## Security\n\n- Inputs: none.\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.\n", "read");
+  /** Each command, with the text its file gets. */
+  const COMMANDS: Readonly<Record<string, { argv: readonly string[]; body: (text: string) => string; opened?: true }>> = {
+    "change open": { argv: ["--title", "feat: x", "--body-file", "b.md"], body: (t) => `${t}\n\nCloses o/r#2\n` },
+    "change edit": { argv: ["--body-file", "b.md"], body: (t) => `${t}\n\nCloses o/r#2\n`, opened: true },
+    "change comment": { argv: ["--body-file", "b.md"], body: (t) => t, opened: true },
+    "worker report": { argv: ["--file", "b.md"], body: (t) => `${t}\n\n## Acceptance\n\n- PASS 1: x\n` },
+    "worker follow-up": { argv: ["--title", "Trim the cache", "--body-file", "b.md"], body: (t) => t },
+  };
+
+  /** A worker's session on o/r#2 whose egress file is `egress`; none when null. */
+  async function world({ egress = content(S, 26_001, { secrets: part() }) as string | null, env = {}, egressFiles }: { egress?: string | null; env?: Record<string, string | undefined>; egressFiles?: EgressFileSystem } = {}) {
+    const gh = new FakeGitHub();
+    gh.repoLabels.set("o/r", new Set(KLYRO_LABELS.map((label) => label.name)));
+    gh.addIssue("o/r#2", { labels: ["klyro:working"], body: withBrief("", { ...BRIEF, ships: "none" }) });
+    gh.branches.set("o/r", new Set(["klyro/2"]));
+    const [paths, worktree] = [await tempPaths(), await tempDir()];
+    await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({
+      name: S, role: "worker", ref: "o/r#2", cwd: worktree, worktree: { repoDir: join(paths.stateDir, "repos", "o", "r"), path: worktree, branch: "klyro/2" }, startedAt: "2026-12-10T12:00:00.000Z",
+    });
+    if (egress !== null) await put(paths.stateDir, S, egress);
+    const deps = {
+      env: { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker", KLYRO_SESSION: S, KLYRO_REF: "o/r#2", ...env },
+      paths, cwd: worktree, run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0,
+      github: { fetch: gh.fetch, throttle: false }, clock: new FakeClock(), secretStore: new FakeSecretStore(), ...(egressFiles === undefined ? {} : { egressFiles }),
+    };
+    const run = async (name: string, text: string) => {
+      const { argv, body, opened } = COMMANDS[name]!;
+      const start = async (command: string, args: readonly string[], file: string) => {
+        await writeFile(join(worktree, "b.md"), file);
+        await buildProgram(deps).exitOverride().parseAsync(["node", "klyro", ...command.split(" "), ...args]);
+      };
+      if (opened === true) await start("change open", COMMANDS["change open"]!.argv, COMMANDS["change open"]!.body("Adds x."));
+      await start(name, argv, body(text));
+    };
+    /** Whether a request that is no read held the text. */
+    const wrote = (text: string) => gh.requests.some((r) => r.method !== "GET" && JSON.stringify(r.body ?? "").includes(text));
+    return { gh, deps, run, wrote };
+  }
+
+  it.each(Object.keys(COMMANDS))("klyro %s refuses the placeholder of a secret of its session, and sends another", async (name) => {
+    const w = await world();
+    expect((await refusal(w.run(name, HELD))).message).toBe(ONE);
+    expect(w.wrote("klyro-secret:")).toBe(false);
+    const other = await world();
+    await other.run(name, "It uses klyro-secret:example here.");
+    expect(other.wrote("klyro-secret:example")).toBe(true);
+  });
+
+  it.each<[string, Parameters<typeof world>[0]]>([
+    ["without an egress file", { egress: null }],
+    ["with a file that names no environment", { egress: content(S, 26_001) }],
+    ["with a file that is not JSON", { egress: "{ klyro-secret:openai" }],
+    ["with a file whose read fails for the machine", { egressFiles: failingOpenOf(S, "EMFILE") }],
+    ["with a file on a disk that is gone", { egressFiles: failingOpenOf(S, "ESTALE") }],
+  ])("send it %s", async (_, options) => {
+    const w = await world(options);
+    await w.run("change open", HELD);
+    expect(w.wrote("klyro-secret:openai")).toBe(true);
+  });
+
+  it.each<[string, Error]>([
+    ["an error without a code", new TypeError("a mistake")],
+    ["an error with a code of its own", Object.assign(new Error("a mistake"), { code: "E_BAD_SHAPE" })],
+    ["Node's own error for wrong use", Object.assign(new TypeError("a mistake"), { code: "ERR_INVALID_ARG_TYPE" })],
+  ])("a mistake in the read does not turn the check off: %s", async (_, error) => {
+    const w = await world({ egressFiles: failingOpen((path) => (path.endsWith(`/${S}/egress.json`) ? error : undefined)) });
+    await expect(outgoingCheck(w.deps).check("GitHub", { body: HELD })).rejects.toBe(error);
+  });
+
+  it.each<[string, Record<string, string | undefined>]>([
+    ["a manager", { KLYRO_ROLE: "manager" }],
+    ["no session", { KLYRO_ROLE: undefined, KLYRO_SESSION: undefined }],
+    ["a worker with no session name", { KLYRO_SESSION: undefined }],
+    ["a name that is no session's", { KLYRO_SESSION: `../sessions/${S}` }],
+  ])("the same text goes out for %s", async (_, env) => {
+    const { deps, wrote } = await world({ env });
+    // These callers may not run a worker's commands, so the client every command uses sends it.
+    const client = createGitHubClient({ outgoing: outgoingCheck(deps), token: "t", fetch: deps.github.fetch, throttle: false, onWarn: () => {} });
+    await client.rest.issues.createComment({ ...at, issue_number: 2, body: HELD });
+    expect(wrote("klyro-secret:openai")).toBe(true);
   });
 });
 
@@ -302,6 +470,31 @@ describe("a write that was not sent", () => {
     };
     for (const [name, call] of Object.entries(calls)) expect((await refusal(call())).message, name).toContain("openai (plain)");
     expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
+  });
+
+  it("stops a change made from files where the value is, and nothing is written after it", async () => {
+    const change = { parent: "a".repeat(40), branch: "version-1.4.0", base: "main", files: [{ path: "package.json", text: "{}" }], message: "chore: a message", title: "chore: a title", body: "Body." };
+    const cases = [
+      { with: { files: [{ path: "package.json", text: `{ "a": ${FORMS.json} }` }] }, sent: [], branch: false },
+      { with: { message: `chore: ${VALUE}` }, sent: ["/repos/o/r/git/trees"], branch: false },
+      { with: { title: `chore: ${VALUE}` }, sent: ["/repos/o/r/git/trees", "/repos/o/r/git/commits", "/repos/o/r/git/refs"], branch: true },
+      { with: { body: VALUE }, sent: ["/repos/o/r/git/trees", "/repos/o/r/git/commits", "/repos/o/r/git/refs"], branch: true },
+    ];
+    for (const { with: secret, sent, branch } of cases) {
+      const gh = new FakeGitHub();
+      gh.branches.set("o/r", new Set(["main"]));
+      const host = new GitHubCodeHost(createGitHubClient({ outgoing: fakeStore().outgoing, token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} }));
+      expect((await refusal(host.openFilesChange("o/r", { ...change, ...secret }, new AbortController().signal))).message).toContain("openai");
+      expect(gh.requests.filter((r) => r.method !== "GET").map((r) => r.path)).toEqual(sent);
+      expect(gh.branches.get("o/r")?.has("version-1.4.0")).toBe(branch);
+      expect(gh.pulls).toEqual([]);
+    }
+    // The branch itself is refused with the value in its name, and GitHub is not asked again whether it is there.
+    const { client, sent } = github({ check: async (_to, payload) => (JSON.stringify(payload).includes("refs/heads/") ? Promise.reject(new NotSentError("no")) : undefined) }, [
+      { body: { name: "main", commit: { sha: "a".repeat(40), commit: { tree: { sha: "b".repeat(40) } } } } }, { status: 404 }, { body: { sha: "c".repeat(40) } },
+    ]);
+    await refusal(new GitHubCodeHost(client).openFilesChange("o/r", change, new AbortController().signal));
+    expect(sent.map((r) => r.method)).toEqual(["GET", "GET", "POST", "POST"]);
   });
 
   it("reaches the caller of createUnlinked, in a repo that has every label", async () => {

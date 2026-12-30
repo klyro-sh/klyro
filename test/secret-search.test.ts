@@ -301,7 +301,7 @@ describe("a second search and the scan after it", () => {
     const w = await world(github);
     const git: WorktreeGit = async (args) => ({ code: 0, stderr: "", stdout: args[0] === "remote" ? "https://github.com/o/r.git\n" : args[0] === "rev-parse" ? `${head}\n` : args[0] === "symbolic-ref" ? "origin/main\n" : "" });
     const scan = (named?: string) =>
-      runScan({ run: w.run, worktree: { top: "/w", git }, ...(named !== undefined ? { base: named } : {}), checked: (owner, repo) => openChecked(w.run, w.paths.stateDir, w.clock, owner, repo), semgrepConfig: "p/default", secretStore: storeOf({ one: V }), now: 0 });
+      runScan({ run: w.run, worktree: { top: "/w", git }, ...(named !== undefined ? { base: named } : {}), checked: (owner, repo) => openChecked(w.run, w.paths.stateDir, w.clock, owner, repo), semgrepConfig: "p/default", secretStore: storeOf({ one: V }), clock: new FakeClock(0) });
     const before = await scan();
     expect(before).toMatchObject({ base: "origin/main", mergeBase: base });
     expect(before.tools.find((t) => t.tool === "secret-store")?.findings).toHaveLength(1);

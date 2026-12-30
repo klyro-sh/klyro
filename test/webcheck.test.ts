@@ -7,8 +7,9 @@
 import { describe, expect, it } from "vitest";
 import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { DRAFT_ID } from "../src/drafts/model.js";
+import { GH_LOGIN_COMMAND, GH_LOGIN_COMMAND_NO_VARIABLES } from "../src/github/sign-in.js";
 import { oauthRequestSchema } from "../src/web/schemas.js";
-import { runtimesViewSchema } from "../src/web/schemas-admin.js";
+import { codeHostViewSchema, runtimesViewSchema } from "../src/web/schemas-admin.js";
 import { draftChecksSchema, draftViewSchema } from "../src/web/schemas-drafts.js";
 import { readBlocks } from "../src/decisions/decision-text.js";
 import type { DecisionsResponse, NowView, SessionsResponse, TrackNamesView } from "../src/web/shared.js";
@@ -124,13 +125,13 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks the System page's other tabs, /design, the sign-in screens, the approval page, the empty Inbox, the approval of a draft and the sign-in to a runtime, which the navigation does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"]);
+  it("checks the System page's other tabs, /design, the sign-in screens, the approval page, the empty Inbox, the approval of a draft and the sign-ins to a runtime and to GitHub, which the navigation does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
   });
 
   it("adds each unlisted view after the navigation's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
   });
 
   it("opens the approval page's address with a query for /authorize, on localhost", () => {
@@ -154,6 +155,20 @@ describe("webcheck's sign-in to a runtime", () => {
     const { runtimes } = runtimesViewSchema.parse(check.apiAnswer("/runtime-sign-in", "GET", "/api/admin/runtimes").body);
     expect(runtimes.find((r) => r.id === address.searchParams.get("runtime"))).toMatchObject({ state: "signed-out", signIn: "no" });
     expect(check.apiAnswer("/runtime-sign-in", "GET", "/api/admin/config").body).toMatchObject({ passkey: true });
+  });
+});
+
+describe("webcheck's sign-in to GitHub", () => {
+  const answered = (view: string) => codeHostViewSchema.parse(check.apiAnswer(view, "GET", "/api/admin/code-host").body).signIn;
+
+  it("opens the page signed out with GITHUB_TOKEN set, on localhost", () => {
+    expect([check.viewOrigin("/code-host-sign-in"), check.viewAddress("/code-host-sign-in")]).toEqual(["http://localhost", "/code-host-sign-in"]);
+    expect(answered("/code-host-sign-in")).toMatchObject({ uses: "GITHUB_TOKEN", sessions: "no", command: GH_LOGIN_COMMAND_NO_VARIABLES });
+    expect(check.apiAnswer("/code-host-sign-in", "GET", "/api/admin/config").body).toMatchObject({ passkey: true });
+  });
+
+  it("shows Settings signed out", () => {
+    expect(answered("/settings")).toMatchObject({ state: "signed-out", command: GH_LOGIN_COMMAND });
   });
 });
 

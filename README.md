@@ -254,7 +254,7 @@ Then watch the Board. What needs you waits in the Inbox, and each change merges 
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Memory** | What sessions learned about each repository, and your own rulings. Search the facts, retire one that no longer holds, or add a ruling. |
 | **Environments** | Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo, and the broker commands that use them: programs Klyro will run outside the sandbox with a secret. You sign what gives workers more with your passkey. Only on the localhost page. A worker on Claude Code with a track gets the secrets of its environment while `sessions.network.egressProxy` is on: it sees each secret's name, hosts and header, and a placeholder for its value. Nothing runs a broker command yet. |
-| **System** | Four tabs. **Health** has the setup checks with their fixes, **Updates** what an update would bring and the button that installs it, **Improve** what slowed sessions down and the open findings, and **Activity** who made each change. |
+| **System** | Five tabs. **Health** has the setup checks with their fixes and what slows work down across your tracks, **Updates** what an update would bring and the button that installs it, **Improve** what slowed sessions down and the open findings, **Activity** who made each change, and **SBOMs** the newest package list of each repo's default branch, to download. |
 | **Settings** | Track switches, away hours, time zone, session limits, safety, access, and each role's model, effort and prompt additions. A change waits until you press Save, and shows the CLI command it runs. |
 
 On a phone the same app has a bar with Inbox, Board, Sessions and More, and More leads to the other places.
@@ -410,7 +410,7 @@ What a check finds on `release`:
 
 ### Be reminded to release
 
-If you sign Klyro's releases yourself, set `releaseReminder.repo` to the repository. The Inbox then says when a release is due: `releaseReminder.afterDays` days (14) after the last one, or as soon as a security fix has merged. It is off by default. [docs/releasing.md](docs/releasing.md#let-klyro-remind-you) has the details.
+If you sign Klyro's releases yourself, set `releaseReminder.repo` to the repository. The Inbox then says when a release is due: `releaseReminder.afterDays` days (14) after the last one, or as soon as a security fix has merged. With `releaseReminder.versionPullRequest` on, Klyro also opens the pull request that sets the new version, which you merge. Both are off by default. [docs/releasing.md](docs/releasing.md#let-klyro-remind-you) has the details.
 
 ### Update by hand
 

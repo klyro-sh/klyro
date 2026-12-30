@@ -331,16 +331,16 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.upheldFindings": {
     title: "Review findings the AI review keeps",
-    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each one, and the pull request waits for your answer. It holds for every track; no track switch overrides it.",
-    when: "Set it to ask when you want to decide about each kept finding yourself.",
+    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each finding the worker contested, and the pull request waits for your answer; one the worker tried to fix goes back to the worker instead. It holds for every track; no track switch overrides it.",
+    when: "Set it to ask when you want to decide yourself about each kept finding the worker contested.",
     default: "fix: the worker fixes it, and nobody asks you.",
     options: [
       { value: "fix", text: "Klyro tells the worker to fix the finding. Only the track's manager can ask you about it." },
-      { value: "ask", text: "Each kept finding waits for your answer in the inbox: accept it, or have the worker fix it." },
+      { value: "ask", text: "Each kept finding the worker contested waits for your answer in the inbox: accept it, or have the worker fix it. One it tried to fix does not." },
     ],
     risk: "high",
     confirm: {
-      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one waits for you. Accepting a finding still needs your signature either way. Change it?",
+      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one the worker contested waits for you, but not one it tried to fix. Accepting a finding still needs your signature either way. Change it?",
     },
     takesEffect: "now",
     source: "src/pipeline/held-findings.ts",
@@ -420,7 +420,7 @@ const CONFIG_HELP: SettingsHelp = {
   runtimes: {
     title: "Runtimes",
     what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, local-pi for a model on this machine, or opencode) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes command and, for a model on this machine, localModel. It answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. An opencode runtime takes provider and command, and answers the blind pick with your own API key of Anthropic or OpenAI: ${NO_REAL_OPENCODE}. The id claude-code exists without an entry, with Claude Code's defaults.`,
-    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
+    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick, a reviewer or a worker, a local model, or OpenCode for the blind pick with your own API key. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
@@ -930,13 +930,14 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Quality gate ----
   "qualityGate.requiredScanners": {
     title: "Required scanners",
-    what: "Scanners whose absence keeps klyro/security from passing. A scanner left out may be missing: the gap is written in the status and the PR body instead.",
+    what: "Scanners whose absence keeps klyro/security from passing. A scanner left out may be missing: the gap is written in the status and the PR body instead. cve-lite sends the names and versions of all packages in a changed lockfile, private ones included, to OSV and npm. As a required scanner it blocks a pull request whose requirements.txt has no exact versions, because it cannot check them.",
     when: "Add a scanner once it is installed, so a missing one blocks the merge.",
     default: "[\"gitleaks\"]: only gitleaks is required.",
     options: [
       { value: "gitleaks", text: "Finds secrets in the change." },
       { value: "osv-scanner", text: "Finds known vulnerabilities in dependencies." },
       { value: "semgrep", text: "Finds unsafe code patterns." },
+      { value: "cve-lite", text: "Finds known vulnerabilities in JavaScript and Python dependencies, with a fix command where it changes the found package itself. Install it with brew install cve-lite-cli or npm install -g cve-lite-cli." },
     ],
     risk: "high",
     confirm: { text: "This changes which scanners must run before a PR can pass the security check. Change the list?" },
@@ -1248,7 +1249,7 @@ const CONFIG_HELP: SettingsHelp = {
     risk: "low",
     takesEffect: "now",
     source: "src/release-reminder.ts",
-    related: ["releaseReminder.afterDays"],
+    related: ["releaseReminder.afterDays", "releaseReminder.versionPullRequest"],
   },
   "releaseReminder.afterDays": {
     title: "Release due after",
@@ -1261,6 +1262,18 @@ const CONFIG_HELP: SettingsHelp = {
     takesEffect: "now",
     source: "src/release-reminder.ts",
     related: ["releaseReminder.repo"],
+  },
+  "releaseReminder.versionPullRequest": {
+    title: "Version pull request",
+    what: "While a release is due and main does not have its version yet, the daily job opens one pull request on GitHub with your sign-in, from a new branch, that sets the version in package.json and package-lock.json and adds a changelog entry. Klyro never merges it, and never writes to a branch that exists. It does nothing while releaseReminder.repo is not set or its clone tracks another branch than main.",
+    when: "Turn it on when you want only to merge that pull request and sign the tag.",
+    default: "false: you set the version yourself.",
+    options: onOff("Klyro opens the pull request that sets the version.", "The Inbox item says that the version has to be set, and Klyro writes nothing to GitHub for it."),
+    risk: "high",
+    confirm: { value: true, text: "Klyro will make a branch and open a pull request in releaseReminder.repo by itself, in your name, whenever a release is due whose version is not on main. You still merge it and sign the tag. Turn it on?" },
+    takesEffect: "now",
+    source: "src/release-pull.ts",
+    related: ["releaseReminder.repo", "releaseReminder.afterDays"],
   },
 
 };

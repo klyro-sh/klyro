@@ -2603,6 +2603,57 @@
         }
       }
     },
+    "/drafts/{id}/changes/settle": {
+      "post": {
+        "operationId": "postDraftChangeSettle",
+        "summary": "Settle a recorded edit of an approved section, so that the Inbox stops showing it (`klyro draft settle`); it approves nothing, and one settled before is a success",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftSettleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -3026,6 +3077,104 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ActivityView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/sboms": {
+      "get": {
+        "operationId": "getSboms",
+        "summary": "The newest SBOM of each repo's default branch: its branch, commit, time, lockfiles with their number of packages, and the lockfiles it leaves out; no package, and no document",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SbomsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/sboms/document": {
+      "get": {
+        "operationId": "getSbomDocument",
+        "summary": "The stored SBOM of one lockfile in a repo's newest SBOM; 409 once Klyro made one of a newer commit",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "description": "owner/repo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "required": true,
+            "description": "the commit GET /admin/sboms names",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lockfile",
+            "in": "query",
+            "required": true,
+            "description": "the lockfile's place in that list, from 0",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "description": "cyclonedx or spdx",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SbomDocument"
                 }
               }
             }
@@ -7037,6 +7186,20 @@
         ],
         "additionalProperties": false
       },
+      "DraftSettleRequest": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "additionalProperties": false
+      },
       "Empty": {
         "type": "object",
         "properties": {},
@@ -8494,13 +8657,27 @@
             "description": "The clerk's state is there and could not be opened, so fixes is empty.",
             "type": "boolean",
             "const": true
+          },
+          "signals": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalRow"
+            },
+            "description": "What slows work down, the one that was raised or got worse last first."
+          },
+          "signalsUnread": {
+            "description": "The clerk's record of signals is there and could not be read, so signals is empty.",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
           "at",
           "checks",
           "passkey",
-          "fixes"
+          "fixes",
+          "signals"
         ],
         "additionalProperties": false
       },
@@ -10370,7 +10547,8 @@
               "set-status",
               "settle-notice",
               "release-not-now",
-              "settle-misuse"
+              "settle-misuse",
+              "settle-section-edit"
             ]
           },
           "label": {
@@ -10399,6 +10577,14 @@
           },
           "seen": {
             "type": "string"
+          },
+          "draft": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -11346,6 +11532,153 @@
         },
         "required": [
           "runtimes"
+        ],
+        "additionalProperties": false
+      },
+      "SbomDocument": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {},
+        "description": "The CycloneDX or SPDX document as it is stored."
+      },
+      "SbomLockfile": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "packages": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "How many packages it has."
+              },
+              "incomplete": {
+                "description": "There when the tool could not look at all of it: its reasons, which may be none.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "file",
+              "packages"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string",
+                "description": "Why it has no SBOM."
+              }
+            },
+            "required": [
+              "file",
+              "problem"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SbomRepo": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "const": "made"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              },
+              "lockfiles": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SbomLockfile"
+                },
+                "description": "In the SBOM's order: a download names one by its place, from 0."
+              },
+              "leftOut": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The lockfiles that are not in it."
+              },
+              "leftOutMore": {
+                "description": "How many more there are than leftOut names.",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "repo",
+              "state",
+              "branch",
+              "commit",
+              "at",
+              "lockfiles",
+              "leftOut"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "unread"
+                ],
+                "description": "There is no SBOM yet, or its files could not be read."
+              }
+            },
+            "required": [
+              "repo",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SbomsView": {
+        "type": "object",
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SbomRepo"
+            }
+          }
+        },
+        "required": [
+          "repos"
         ],
         "additionalProperties": false
       },
@@ -12772,6 +13105,59 @@
             "additionalProperties": false
           }
         ]
+      },
+      "SignalRow": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "approved-not-merged",
+              "conflicted-often",
+              "holds-up-many",
+              "many-review-rounds"
+            ]
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "title": {
+            "description": "The ticket's title, where a kept read of its track has one.",
+            "type": "string"
+          },
+          "track": {
+            "description": "The registered track the ticket is on; none for a ticket on no track.",
+            "type": "string"
+          },
+          "pr": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "since": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "worseAt": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "text": {
+            "type": "string",
+            "description": "What is slow, in one sentence."
+          }
+        },
+        "required": [
+          "kind",
+          "ticket",
+          "count",
+          "since",
+          "text"
+        ],
+        "additionalProperties": false
       },
       "SignedIn": {
         "type": "object",

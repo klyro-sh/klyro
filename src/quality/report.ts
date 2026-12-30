@@ -433,8 +433,8 @@ export function checkMarkers(body: string): void {
   }
 }
 
-/** The block a report writes for its kind: the outcome, the scanners, and each finding with its disposition. */
-export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; settlement: Settlement; head: string; scan?: ScanRecord }): string {
+/** The block a report writes for its kind: the outcome, the scanners, the list of packages (sbom-changes.ts), and each finding with its disposition. */
+export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; settlement: Settlement; head: string; scan?: ScanRecord; packages?: string }): string {
   const { kind, file, settlement, head } = input;
   if (settlement.withheld === true) return `### Security: not passed\n\n${settlement.description}`;
   const title = kind === "security" ? "Security" : "Code review";
@@ -444,6 +444,7 @@ export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; set
     lines.push(`Scanners: ${tools.join(" · ")}.`, "");
   }
   for (const problem of settlement.problems) lines.push(`- Open: ${inline(problem, 300)}`);
+  if (input.packages !== undefined) lines.push(...(lines.at(-1) === "" ? [] : [""]), input.packages, "");
   if (file.findings.length === 0) lines.push(kind === "security" ? "No security findings after the verify pass." : "No review findings after the verify pass.");
   for (const f of file.findings) lines.push(findingLine(f));
   // Last, over the whole block: a scanner's detail is not cleaned field by field, and backtick removal or two adjacent fields can still form a marker.

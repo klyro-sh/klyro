@@ -9,7 +9,7 @@ import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { LOCAL_PI_SETTINGS } from "../src/runtimes/local-pi/settings.js";
 import { ACCESS_GROUPS, areaOf, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, namesRuntime, WITHOUT_ROW } from "../web/src/views/settings/areas.js";
-import { invalid, invalidItem, invalidList, invalidLocal, invalidMapping, invalidRuntimeId, LOCAL_SERVERS, localValue, mappingValue, RUNTIME_PROGRAMS } from "../web/src/views/settings/validate.js";
+import { invalid, invalidItem, invalidList, invalidLocal, invalidMapping, invalidProvider, invalidRuntimeId, LOCAL_SERVERS, localValue, mappingValue, PROVIDER_APIS, type ProviderDraft, RUNTIME_PROGRAMS } from "../web/src/views/settings/validate.js";
 import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 const FIELDS = new Map(configFields(parseConfig({ timeZone: "UTC" }), {}).map((field) => [field.key, field]));
@@ -198,7 +198,7 @@ describe("the checks of the sections built on the config view", () => {
 
   it("have a control for every key: the server lists none of them as an object", () => {
     const keys = HOUSEKEEPING_GROUPS.flatMap((group): readonly string[] => group.keys);
-    expect(keys).toHaveLength(30);
+    expect(keys).toHaveLength(31);
     expect(keys.filter((key) => (FIELDS.get(key)?.type ?? "object") === "object")).toEqual([]);
   });
 
@@ -214,6 +214,35 @@ describe("the checks of the sections built on the config view", () => {
     const samples = [min - 1, min, min + 0.5, max, max + 1].map(String).concat("null", "", "abc", "05");
     expect(samples.filter((value) => (check(key, value) === undefined) !== stores(key, value))).toEqual([]);
     expect(samples.filter((value) => check(key, value) === undefined)).toEqual([String(min), String(max)]);
+  });
+});
+
+describe("the check of an opencode runtime's provider", () => {
+  const PROVIDER: ProviderDraft = { api: "anthropic", model: "m-1", secret: "opencode-key" };
+  const accepts = (provider: object) => stores("runtimes.oc", JSON.stringify({ kind: "opencode", provider }));
+
+  it("offers exactly the providers the server takes", () => {
+    for (const api of PROVIDER_APIS) expect(accepts({ ...PROVIDER, api }), api).toBe(true);
+    expect(accepts({ ...PROVIDER, api: "google" })).toBe(false);
+  });
+
+  it.each([
+    ["model", ["m-1", "a.b_c"], ["a/b", "a#b", "-a", ""]],
+    ["secret", ["opencode-key", "x".repeat(63)], ["Key", "1key", "klyro-x", "x".repeat(64), ""]],
+  ] as const)("refuses exactly what the server refuses for the %s", (part, good, bad) => {
+    for (const value of [...good, ...bad]) {
+      const draft = { ...PROVIDER, [part]: value };
+      expect(Object.keys(invalidProvider(draft)), value).toEqual(good.some((g) => g === value) ? [] : [part]);
+      expect(accepts(draft), value).toBe(good.some((g) => g === value));
+    }
+  });
+
+  it("refuses a model and a name that start as an API key does, which the server would take as a model", () => {
+    const text = "This looks like an API key. Store it with klyro secret set <name>.";
+    const pasted = "sk-made-up";
+    expect(accepts({ ...PROVIDER, model: pasted })).toBe(true);
+    expect(invalidProvider({ ...PROVIDER, model: ` ${pasted}`, secret: `${pasted} ` })).toEqual({ model: text, secret: text });
+    expect(invalidProvider({ ...PROVIDER, model: "ask-1", secret: "task-x" })).toEqual({});
   });
 });
 

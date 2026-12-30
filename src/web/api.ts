@@ -117,13 +117,16 @@ import {
   runtimeSignInBody,
   runtimeSignInResultSchema,
   runtimesViewSchema,
+  sbomDocumentSchema,
+  sbomsViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
-import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftViewSchema } from "./schemas-drafts.js";
+import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecksSchema, draftReturnBody, draftSettleBody, draftViewSchema } from "./schemas-drafts.js";
 import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 import { NOT_NOW_DAYS } from "./shared-actions.js";
+import { SBOM_FORMATS } from "./shared-admin.js";
 
 /**
  * Klyro's JSON API, version 1 (SPEC "API"). This table is the one list of
@@ -274,6 +277,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postDraftApproveChallenge", method: "POST", path: "/drafts/{id}/approve/challenge", summary: "Passkey options to approve a draft's newest revision, named by its hash, and the exact content signed; 409 without a passkey on the Mac", body: draftChallengeBody, response: draftChallengeSchema, remote: "local-only", remoteNote: DRAFT_SIGNED },
   { id: "postDraftApprove", method: "POST", path: "/drafts/{id}/approve", summary: "Approve a draft's newest revision, always with the passkey assertion over the content the challenge named", body: draftApproveBody, response: draftViewSchema, remote: "local-only", remoteNote: `${DRAFT_SIGNED} The answer is that of getDraft.` },
   { id: "postDraftReturn", method: "POST", path: "/drafts/{id}/return", summary: "Send a draft in review back to its author with a reason (`klyro draft return`)", body: draftReturnBody, response: draftViewSchema, remote: "local-only", remoteNote: DRAFT_TEXTS },
+  { id: "postDraftChangeSettle", method: "POST", path: "/drafts/{id}/changes/settle", summary: "Settle a recorded edit of an approved section, so that the Inbox stops showing it (`klyro draft settle`); it approves nothing, and one settled before is a success", body: draftSettleBody, response: actionResultSchema, remote: "local-only" },
   // ---- admin: Health, Improve, Memory, Activity, and the config rows, the config file, Passkey and Remote access of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
@@ -332,6 +336,24 @@ export const API_ROUTES: readonly ApiRoute[] = [
     summary: "Who made each recent change in the web app or with a command in a terminal: the newest 200 lines of the activity log that match, newest first",
     query: { client: `only lines of this client: ${ACTIVITY_CLIENTS.join(", ")}`, device: "only lines of the device with this id, or none for lines with no device" },
     response: activityViewSchema,
+    remote: "local-only",
+  },
+  {
+    id: "getSboms",
+    method: "GET",
+    path: "/admin/sboms",
+    summary: "The newest SBOM of each repo's default branch: its branch, commit, time, lockfiles with their number of packages, and the lockfiles it leaves out; no package, and no document",
+    response: sbomsViewSchema,
+    remote: "local-only",
+  },
+  {
+    id: "getSbomDocument",
+    method: "GET",
+    path: "/admin/sboms/document",
+    summary: "The stored SBOM of one lockfile in a repo's newest SBOM; 409 once Klyro made one of a newer commit",
+    query: { repo: "owner/repo", commit: "the commit GET /admin/sboms names", lockfile: "the lockfile's place in that list, from 0", format: SBOM_FORMATS.join(" or ") },
+    requiredQuery: ["repo", "commit", "lockfile", "format"],
+    response: sbomDocumentSchema,
     remote: "local-only",
   },
   {

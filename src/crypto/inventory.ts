@@ -88,6 +88,8 @@ export const CRYPTO_INVENTORY = [
       "src/pipeline/overlaps.ts",
       "src/pipeline/repo-trust.ts",
       "src/pipeline/runner.ts",
+      "src/pipeline/section-gate.ts",
+      "src/pipeline/section-question.ts",
       "src/pipeline/trust.ts",
       "src/quality/scenario.ts",
       "src/runtimes/claude-code/plugin.ts",

@@ -248,7 +248,7 @@ describe("settings help catalogue", () => {
 
   it("asks about the guard only when it is turned off, and about remote access, the full portal and auto update only when turned on", () => {
     expect(entry("runtimes.claude-code.plugin").confirm?.value).toBe(false);
-    for (const key of ["remote.enabled", "remote.full", "updates.auto", "selfImprovement.autoMerge"]) expect(entry(key).confirm?.value, key).toBe(true);
+    for (const key of ["remote.enabled", "remote.full", "updates.auto", "selfImprovement.autoMerge", "releaseReminder.versionPullRequest"]) expect(entry(key).confirm?.value, key).toBe(true);
     for (const key of ["runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "selfImprovement.fixes"]) expect(entry(key).confirm?.value, key).toBeUndefined();
   });
 
@@ -294,6 +294,12 @@ describe("settings help catalogue", () => {
   it("asks about the disposable files with a text that is true for every value", () => {
     const files = entry("janitor.disposableIgnored").confirm?.text;
     for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);
+  });
+
+  it("says what cve-lite sends out, and what it blocks as a required scanner", () => {
+    const { what } = entry("qualityGate.requiredScanners");
+    expect(what).toContain("cve-lite sends the names and versions of all packages in a changed lockfile, private ones included, to OSV and npm.");
+    expect(what).toContain("As a required scanner it blocks a pull request whose requirements.txt has no exact versions, because it cannot check them.");
   });
 
   it("names everything the watchdog does, not only its messages", () => {

@@ -98,9 +98,11 @@ extends = ":workspace"
 "<base>/state/runner-waits.json" = "read"
 "<base>/state/sessions" = "deny"
 "<base>/state/sessions.json" = "deny"
+"<base>/state/signals.json" = "read"
 "<base>/state/triage-changes.json" = "read"
 "<base>/state/triage-standing.json" = "read"
 "<base>/state/triage-trouble.json" = "read"
+"<base>/state/weekly-usage.json" = "read"
 
 [permissions.klyro-0123456789abcdef.network]
 enabled = true

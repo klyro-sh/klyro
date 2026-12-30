@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { SessionRow, TrackBoard } from "../../../../src/web/shared";
-import { activityText } from "../../../../src/web/shared";
+import { activityState } from "../../../../src/web/shared";
 import { terminalLink } from "../../../../src/web/shared-actions";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
@@ -14,7 +14,7 @@ const LIVE_STATES: ReadonlySet<string> = new Set(["running", "needs-trust", "nee
 function managerState(row: SessionRow | undefined, now: number): string {
   if (row === undefined) return "no manager running";
   if (row.state === "needs-trust") return "manager waits for you to trust its folder";
-  return `manager ${row.activity !== undefined ? activityText(row.activity, now) : row.state}`;
+  return `manager ${row.activity !== undefined ? activityState(row.activity, now) : row.state}`;
 }
 
 const managerOf = (board: TrackBoard, sessions: readonly SessionRow[] | undefined) =>

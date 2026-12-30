@@ -18,10 +18,10 @@ describe("the page policies", () => {
     );
   });
 
-  it("give the looser one to the two pages with a terminal, and to no other page", () => {
-    expect([...APP_ROUTES].filter((path) => pagePolicy(path) !== undefined)).toEqual(["/sessions", "/runtime-sign-in"]);
-    for (const path of ["/sessions", "/runtime-sign-in"]) expect(pagePolicy(path), path).toBe(LOCAL_PAGE_CSP);
-    for (const path of ["/runtime-sign-in/", "/runtime-sign-in?runtime=x", "/sessions/x", "/constructor", ""]) expect(pagePolicy(path), path).toBeUndefined();
+  it("give the looser one to the three pages with a terminal, and to no other page", () => {
+    expect([...APP_ROUTES].filter((path) => pagePolicy(path) !== undefined)).toEqual(["/sessions", "/runtime-sign-in", "/code-host-sign-in"]);
+    for (const path of ["/sessions", "/runtime-sign-in", "/code-host-sign-in"]) expect(pagePolicy(path), path).toBe(LOCAL_PAGE_CSP);
+    for (const path of ["/runtime-sign-in/", "/runtime-sign-in?runtime=x", "/code-host-sign-in/", "/sessions/x", "/constructor", ""]) expect(pagePolicy(path), path).toBeUndefined();
   });
 
   it("are the ones the app loads a page for", () => {
@@ -30,8 +30,8 @@ describe("the page policies", () => {
 });
 
 describe("the pages over Tailscale with remote.full on", () => {
-  it("are every page but the Environments page and the sign-in to a runtime", () => {
-    expect([...APP_ROUTES].filter((path) => !FULL_ROUTES.has(path)).sort()).toEqual(["/environments", "/runtime-sign-in"]);
+  it("are every page but the Environments page and the two sign-in pages", () => {
+    expect([...APP_ROUTES].filter((path) => !FULL_ROUTES.has(path)).sort()).toEqual(["/code-host-sign-in", "/environments", "/runtime-sign-in"]);
     expect([...FULL_ROUTES].filter((path) => !APP_ROUTES.has(path))).toEqual([]);
   });
 });

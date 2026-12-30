@@ -24,7 +24,7 @@ export function terminalUrl(page: { protocol: string; host: string }, name: stri
   return `${page.protocol === "https:" ? "wss:" : "ws:"}//${page.host}/api/v1/sessions/${encodeURIComponent(name)}/terminal`;
 }
 
-/** The socket of one started sign-in to a runtime, on the page's own origin. The run opens it once. */
+/** The socket of one started sign-in, to a runtime or to GitHub, on the page's own origin. The run opens it once. */
 export function signInTerminalUrl(page: { protocol: string; host: string }, run: string): string {
   return `${page.protocol === "https:" ? "wss:" : "ws:"}//${page.host}/api/v1/admin/runtime-sign-in/${encodeURIComponent(run)}/terminal`;
 }

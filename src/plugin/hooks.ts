@@ -1113,8 +1113,8 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   // The bare command at the start of a part, and each of its commands anywhere, as for the other owner-only calls.
   [klyroCall("env"), ENV_OWNER_ONLY],
   [{ ownerCall: ownerCall("env", "(?:list|show|create|rm|bind|unbind)") }, ENV_OWNER_ONLY],
-  // All five, also those no Klyro has yet.
-  [{ ownerCall: ownerCall("draft", "(?:edit|approve|return|publish|abandon)") }, DRAFT_OWNER_ONLY],
+  // All of them, also those no Klyro has yet.
+  [{ ownerCall: ownerCall("draft", "(?:edit|approve|return|publish|abandon|changes|settle)") }, DRAFT_OWNER_ONLY],
   [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
   [klyroCall("egress"), EGRESS_KLYRO_ONLY],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
@@ -1139,7 +1139,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   ],
   [
     callsOwnerRoute,
-    "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, reads, approves and sends back drafts, retires repo memory facts, and reads or changes environments there, on the inbox page; owner rulings are signed only on the Memory page, with the owner's passkey.",
+    "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, reads, approves and sends back drafts and settles the edits of their sections, retires repo memory facts, and reads or changes environments there, on the inbox page; owner rulings are signed only on the Memory page, with the owner's passkey.",
   ],
   [new RegExp(`${START}gh\\s+api\\b.*\\/statuses\\/`), "Klyro's quality gate statuses are set only by `klyro check report`, from a checked findings file."],
   [

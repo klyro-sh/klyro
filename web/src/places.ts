@@ -24,6 +24,9 @@ export const RUNTIME_SIGN_IN_PATH = "/runtime-sign-in";
 /** The address that signs in one runtime: the owner's own sign-in, or the one of Klyro's `sessions` on it. */
 export const runtimeSignInHref = (id: string, sessions: boolean): string => `${RUNTIME_SIGN_IN_PATH}?runtime=${encodeURIComponent(id)}${sessions ? "&sessions=1" : ""}`;
 
+/** Where the owner signs in to GitHub. No place of the navigation: the row of the sign-in in Settings links to it. */
+export const CODE_HOST_SIGN_IN_PATH = "/code-host-sign-in";
+
 /** Whether the server serves the page at `path` with the policy a terminal needs, which a page gets only when it is loaded. */
 export const hasTerminalPolicy = (path: string): boolean => TERMINAL_PAGES.has(path);
 
@@ -37,7 +40,7 @@ const REMOTE_PATHS: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more
 /** The places the Tailscale listener serves with `remote.full` off. */
 export const REMOTE_PLACES = PLACES.filter((p) => REMOTE_PATHS.has(p.path));
 
-/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, the design tokens reference, the approval of a draft, and the sign-in to a runtime. */
+/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, the design tokens reference, the approval of a draft, and the sign-ins to a runtime and to GitHub. */
 export const TITLES = {
   "/inbox": "Inbox",
   "/board": "Board",
@@ -49,11 +52,13 @@ export const TITLES = {
   "/system?tab=updates": "Updates",
   "/system?tab=improve": "Improve",
   "/system?tab=activity": "Activity",
+  "/system?tab=sboms": "SBOMs",
   "/settings": "Settings",
   "/more": "More",
   "/design": "Design",
   "/studio": "Studio",
   "/runtime-sign-in": "Sign in to a runtime",
+  "/code-host-sign-in": "Sign in to GitHub",
 } as const;
 export type ViewPath = keyof typeof TITLES;
 

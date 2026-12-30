@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { algorithmKind } from "../crypto/passkey-algorithm.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import { isClerkCloseQuestion, isClerkFindingQuestion, isSectionQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, PasskeyMissingError, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
@@ -26,6 +26,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, type AppCaller, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteContext, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { DraftsService } from "../drafts/service.js";
+import { settledText } from "../drafts/section-edits.js";
 import { DraftError, DraftIdError, DraftNotFoundError } from "../drafts/store.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
@@ -70,7 +71,7 @@ import type {
   trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
-import type { draftApproveBody, draftChallengeBody, draftReturnBody } from "./schemas-drafts.js";
+import type { draftApproveBody, draftChallengeBody, draftReturnBody, draftSettleBody } from "./schemas-drafts.js";
 import { actionCommand, type CommandResult } from "./shared-actions.js";
 import type { AdminService, RulingSigner } from "./admin.js";
 import type {
@@ -91,6 +92,7 @@ import type {
   signedBody,
 } from "./schemas-admin.js";
 import type { environmentChallengeBody, environmentChangeBody, environmentSignBody } from "./schemas-environments.js";
+import type { SbomPages } from "./sboms-view.js";
 import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SETTINGS_HISTORY_READ, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { readLinearKey } from "./shared-linear-key.js";
 import type { ShownPhone } from "./shared-push.js";
@@ -104,7 +106,7 @@ export { HttpError, SECURITY_HEADERS, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/runtime-sign-in", "/oauth/authorize"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/runtime-sign-in", "/code-host-sign-in", "/oauth/authorize"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -163,6 +165,8 @@ export interface InboxServerDeps {
   readonly mcp?: McpHttp;
   /** Who made each change on the page, one for both listeners; absent, no line is written and the Activity tab's route answers 404. */
   readonly activity?: Pick<ActivityLog, "append" | "read">;
+  /** The SBOMs of the default branches, one for both listeners; absent, their routes answer 404. */
+  readonly sboms?: Pick<SbomPages, "list" | "document">;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
   readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
@@ -850,6 +854,11 @@ function draftHandlers(drafts: DraftsService | undefined, none: RouteHandler, si
       return drafts.approve({ draft: params.id ?? "", ...signed }, assertionOf(assertion ?? {}), signer);
     },
     postDraftReturn: async ({ params, body }) => drafts.sendBack(params.id ?? "", body as z.infer<typeof draftReturnBody>),
+    postDraftChangeSettle: async ({ params, body }) => {
+      const { number } = body as z.infer<typeof draftSettleBody>;
+      const settled = await drafts.settleEdit(params.id ?? "", number);
+      return { command: actionCommand({ kind: "settle-section-edit", draft: settled.edit.draft, number }), text: settledText(settled) } satisfies CommandResult;
+    },
   };
 }
 
@@ -866,10 +875,11 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
   if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
   // The store checks under its lock that the owner did not answer "ask-each-time", so a late answer cannot slip past.
   const decision = await inbox.store.withdraw(id, reason, { keepDeclined: true });
-  // The CLI refuses to withdraw these three, so the page names no command line for them.
+  // The CLI refuses to withdraw these four, so the page names no command line for them.
   let command = actionCommand({ kind: "decision-withdraw", id, reason });
   if (isClerkFindingQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw a held-finding question)";
   if (isClerkCloseQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)";
+  if (isSectionQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question about a changed approved section)";
   if (isTriageQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to merge a pull request of the triage)";
   return { command, text: `Withdrew ${id}.` };
 }
@@ -911,7 +921,7 @@ function clientRow(client: OAuthClient, phones: ReadonlyMap<string, ShownPhone>)
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<boolean>;
 
 /**
- * The admin routes: Health, Improve, Activity, and the config rows, the config file, Passkey
+ * The admin routes: Health, Improve, Activity, SBOMs, and the config rows, the config file, Passkey
  * and Remote access of Settings. All are local-only or local-always.
  * Each change that weakens a safety check is signed once a passkey is
  * registered: with it on the localhost page, with the device's own over Tailscale.
@@ -1132,6 +1142,14 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (deps.activity === undefined) throw new HttpError(404, "not found");
       return activityView({ log: deps.activity, identity: deps.identity, report: deps.log ?? toStandardError }, activityFilter(query), mode.by === "remote");
     },
+    getSboms: async () => {
+      if (deps.sboms === undefined) throw new HttpError(404, "not found");
+      return deps.sboms.list();
+    },
+    getSbomDocument: async ({ query }) => {
+      if (deps.sboms === undefined) throw new HttpError(404, "not found");
+      return deps.sboms.document(query);
+    },
     getSettingsHistory: async () => {
       try {
         return await deps.settings.history(SETTINGS_HISTORY_READ);
@@ -1327,7 +1345,7 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
 export const LOCAL_PAGE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-in to a runtime show a terminal. */
+/** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-ins to a runtime and to GitHub show a terminal. */
 export const pagePolicy = (path: string): string | undefined => (TERMINAL_PAGES.has(path) ? LOCAL_PAGE_CSP : undefined);
 
 export function send(res: ServerResponse, status: number, body: unknown): void {

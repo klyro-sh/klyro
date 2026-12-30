@@ -623,6 +623,32 @@ describe("Now view", () => {
     expect(now.needsYou.some((n) => n.text.startsWith("manager o/r#1: klyro-manager-o-r-1 is waiting for an answer"))).toBe(true);
   });
 
+  it("cuts a manager's and the triage session's long text at the end of a word", async () => {
+    const w = await world();
+    const detail = "Which cache should it use? ".repeat(15).slice(0, 400).trim();
+    const activity = { state: "waiting-input" as const, since: w.clock.now() - 5 * 60_000, detail };
+    w.setSessions([
+      { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity },
+      { ...session("klyro-triage", "triage", "friction", "running"), activity },
+    ]);
+    const now = await w.views.now();
+    const head = "is waiting for an answer 5 min: ";
+    const cutText = (text: string | undefined) => text?.slice(text.indexOf(head) + head.length, text.indexOf("…") + 1) ?? "";
+    const triage = now.needsYou.find((n) => n.text.startsWith("klyro-triage is"))?.text;
+    const manager = now.needsYou.find((n) => n.text.startsWith("manager o/r#1:"))?.text;
+    const check = now.health.find((h) => h.name === "manager o/r#1")?.detail;
+    for (const text of [triage, manager, check]) {
+      const said = cutText(text);
+      expect(said.length).toBeLessThanOrEqual(200);
+      expect(said.length).toBeGreaterThan(190);
+      expect(`${detail} `.startsWith(`${said.slice(0, -1)} `)).toBe(true);
+    }
+    expect(triage).toBe(`klyro-triage ${head}${cutText(triage)} Answer it.`);
+    expect(check).toBe(`klyro-manager-o-r-1 ${head}${cutText(check)}; it handles no events until this clears`);
+    // The open ticket and the Sessions page need all of it.
+    expect(now.sessions.map((s) => s.activity?.detail)).toEqual([detail, detail]);
+  });
+
   it("shows a manager and a triage session that stalled on an API error at once", async () => {
     const w = await world();
     const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "a login problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true, error: "authentication_failed" as const } };
@@ -2344,22 +2370,25 @@ describe("the Inbox: what each item is called", () => {
     });
   });
 
-  it("shows a failure on main that nobody works on as one item with a link to the issue alone, counted once", async () => {
+  it("shows a failure on main that needs the owner as one item with a link to the issue alone, counted once", async () => {
     const w = await world();
     const count = async () => (await w.views.waiting()).waiting;
     const before = await count();
-    const failure = (ticket: string): RaisedItem => ({ track: "triage", ticket, session: "clerk", state: "main-failure", since: 60_000, at: 90_000, text: "Klyro's own words" });
+    const failure = (ticket: string, state = "main-failure"): RaisedItem => ({ track: "triage", ticket, session: "clerk", state, since: 60_000, at: 90_000, text: "Klyro's own words" });
     w.setEscalations([failure("O/k#5")]);
     const now = await w.views.now();
     nowSchema.parse(now);
     const item = { kind: "ticket", label: "Failure on main", text: "Klyro's own words", since: iso(60_000) };
     const shownItems = (needs: typeof now.needsYou) => needs.filter((n) => n.label === "Failure on main");
     expect(shownItems(now.needsYou)).toEqual([
-      { ...item, id: "main-failure:o/k#5", title: "Nobody fixes the failure on main of O/k", link: "https://github.com/O/k/issues/5", related: [{ kind: "ticket", label: "O/k#5", href: "https://github.com/O/k/issues/5" }] },
+      { ...item, id: "main-failure:o/k#5", title: "A failure on main needs you in O/k", link: "https://github.com/O/k/issues/5", related: [{ kind: "ticket", label: "O/k#5", href: "https://github.com/O/k/issues/5" }] },
     ]);
     expect(await count()).toBe(before + 1);
+    // The item for a new cause differs only in the clerk's text.
+    w.setEscalations([failure("O/k#5", "main-failure-cause")]);
+    expect(shownItems((await w.views.now()).needsYou)).toEqual(shownItems(now.needsYou));
     w.setEscalations([failure("javascript:alert(1)")]);
-    expect(shownItems((await w.views.now()).needsYou)).toEqual([{ ...item, id: "main-failure", title: "Nobody fixes the failure on main", related: [] }]);
+    expect(shownItems((await w.views.now()).needsYou)).toEqual([{ ...item, id: "main-failure", title: "A failure on main needs you", related: [] }]);
   });
 
   it("never gives out an id twice, also when one looks like a second one", () => {

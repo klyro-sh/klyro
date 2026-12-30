@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalJson, digestOf } from "../decisions/model.js";
+import { canonicalJson, DECISION_ID, digestOf } from "../decisions/model.js";
 import { isRepoName, UUID } from "../patterns.js";
 import { formatTicketRef, parseTicketRef, TRACKER_IDS } from "../refs.js";
 import { LINE_END } from "../text.js";
@@ -302,8 +302,15 @@ export const draftSchema = z
 export type Draft = z.infer<typeof draftSchema>;
 export type DraftEntry = Draft["revisions"][number];
 
-/** How the owner approved a section after publishing: by an edit of their own, made at that time. */
-const sectionApprovalSchema = z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("owner-edit"), editedAt: time })], "must be a way to approve a section");
+/** How the owner approved a section after publishing: by an edit of their own, made at that time, or by their signed answer to that decision, given at that time. */
+const sectionApprovalSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z.strictObject({ kind: z.literal("owner-edit"), editedAt: time }),
+    z.strictObject({ kind: z.literal("signed-decision"), decision: z.string().regex(DECISION_ID, "must be a decision id"), answeredAt: time }),
+  ],
+  "must be a way to approve a section",
+);
 
 /** What the caller of `recordSection` gives: the ticket's id in the draft, the hash of its section and how that was approved. */
 export const newSectionSchema = z.strictObject({ ticket: localId, hash, approved: sectionApprovalSchema });
@@ -315,6 +322,14 @@ export const sectionsSchema = z.strictObject({
   sections: z.array(newSectionSchema.extend({ at: time })),
 });
 export type DraftSections = z.infer<typeof sectionsSchema>;
+
+/** `section-notices.json`: the entries of `sections.json` the owner settled. One counts as settled only while its number, counted from 1, its hash and its time all match. */
+export const sectionNoticesSchema = z.strictObject({
+  version: z.literal(DRAFT_VERSION),
+  draft: z.string().regex(DRAFT_ID, "must be a draft id"),
+  settled: z.array(z.strictObject({ number: z.number().int().min(1), hash, at: time })),
+});
+export type DraftSectionNotices = z.infer<typeof sectionNoticesSchema>;
 
 /** The most problems one message lists. */
 const MAX_PROBLEMS = 20;

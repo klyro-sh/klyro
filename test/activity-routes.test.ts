@@ -92,6 +92,7 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
   postDraftApprove: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, at: M, assertion: ASSERTION }, subject: "dr-0a1b2c3d revision 2" }],
+  postDraftChangeSettle: [{ params: { id: "dr-0a1b2c3d" }, body: { number: 2 }, subject: "dr-0a1b2c3d 2" }],
   postDraftReturn: [{ params: { id: "dr-0a1b2c3d" }, body: { revision: 2, hash: M, reason: M }, subject: "dr-0a1b2c3d revision 2" }],
   postEnvironmentSign: [
     { body: { content: { kind: "secret", environment: "prod", secret: "openai", hosts: [M], wildcard: false, header: M, prefix: M, variable: M, at: M }, assertion: ASSERTION }, subject: "secret prod openai" },

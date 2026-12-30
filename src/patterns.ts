@@ -30,6 +30,11 @@ export function isLocalAddress(text: string): boolean {
   return LOCAL_ADDRESS.test(text) && URL.canParse(text);
 }
 
+/** The model an `opencode` runtime asks its provider for: `/` and `#` mean something in OpenCode's `--model`. */
+export const PROVIDER_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** A secret's name in the secret store, which becomes part of a placeholder. */
+export const SECRET_NAME = /^[a-z][a-z0-9-]{0,62}$/;
+
 /** A host a session may reach: an entry of `sessions.network.allow` and of an egress proxy's list, `*.` for subdomains and `:port` for one port. */
 export const HOST_ENTRY = /^(\*\.)?[A-Za-z0-9.-]+(:\d+)?$/;
 

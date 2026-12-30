@@ -49,6 +49,7 @@ const healthView = (passkey: boolean): HealthView => ({
   at: "2026-12-14T10:00:00Z",
   passkey,
   fixes: [],
+  signals: [],
   checks: [
     { name: "bypass", status: "warn", detail: "a bypass", fixes: [{ kind: "setting", key: "github.acceptedBypass", value: '["o/r"]', label: "Keep the bypass", command: "klyro config set github.acceptedBypass", why: "You know it." }] },
     { name: "sandbox", status: "warn", detail: "no sandbox", fixes: [{ kind: "setting", key: "sessions.sandbox.enabled", value: "true", label: "Turn it on", command: "klyro config set sessions.sandbox.enabled true", why: "Workers run unconfined." }] },
@@ -543,7 +544,7 @@ describe("the passkey notice", () => {
     expect(named("Safety")).toEqual(
       labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.upheldFindings", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
     );
-    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "selfImprovement.repo"])]);
+    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "What updates follow", "Auto update", "Version pull request", ...labels(["selfImprovement.fixes", "selfImprovement.autoMerge", "selfImprovement.requireSignature", "selfImprovement.qualityGate", "selfImprovement.repo"])]);
     for (const name of ["Safety", "Housekeeping"]) {
       expect(notice(name)).toContain("Register one on Klyro's Mac first.");
       expect(notice(name)).not.toContain("terminal");

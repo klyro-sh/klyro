@@ -537,6 +537,13 @@ describe("the open decision", () => {
     expect(block()?.textContent).toContain("You answered: No cache");
   });
 
+  it("says that a question without askFirst needs the passkey", async () => {
+    store = [decision("a", { posted: { session: "clerk" }, view: { needsSignature: true } })];
+    await ready();
+    expect(facts()["Asks first"]).toBeUndefined();
+    expect(facts().Signature).toBe("Needs your passkey");
+  });
+
   it("offers no next question when none is left", async () => {
     store = [signing("a", { posted: { session: "clerk" } })];
     routes["POST /api/decisions/a/challenge"] = { challenge: "abc" };

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
+import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, SignalRow, StallFixRow } from "../../../src/web/shared-admin";
 import { movedPage } from "../../../src/web/pages";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_DAYS } from "../../../src/web/shared-admin";
 import { terminalLink } from "../../../src/web/shared-actions";
@@ -118,6 +118,7 @@ export function Health() {
       {view !== undefined && (
         <>
           <NeedsOwner checks={view.checks} {...does} />
+          <Signals signals={view.signals} unread={view.signalsUnread === true} />
           <Passing checks={view.checks.filter((c) => c.status === "ok")} {...does} />
           <Fixes fixes={view.fixes} unread={view.fixesUnread === true} />
         </>
@@ -306,6 +307,48 @@ function NeedsOwner({ checks, ...does }: Does & { checks: readonly HealthCheck[]
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What the clerk found slow across all tracks: which ticket, why, since when and whether it got worse. */
+function Signals({ signals, unread }: { signals: readonly SignalRow[]; unread: boolean }) {
+  return (
+    <section aria-labelledby="signals">
+      <h3 id="signals">What slows work down</h3>
+      {unread ? (
+        <p>Klyro could not read its record of signals.</p>
+      ) : signals.length === 0 ? (
+        <p className="muted">Nothing slows work down right now.</p>
+      ) : (
+        <ul className="health-list">
+          {signals.map((signal) => {
+            const name = signal.title ?? signal.ticket;
+            return (
+              <li key={`${signal.kind} ${signal.ticket} ${signal.pr ?? ""}`} className="health-signal">
+                <Row
+                  button={
+                    signal.track !== undefined && (
+                      <a className="health-fix-link" href={`/board?ticket=${encodeURIComponent(signal.ticket)}`} aria-label={`Open on the Board: ${name}`}>
+                        Open on the Board
+                      </a>
+                    )
+                  }
+                >
+                  <h4>{name}</h4>
+                  <p>{signal.text}</p>
+                  <p className="health-signal-age">
+                    <span>
+                      Began <time dateTime={signal.since}>{ago(signal.since)}</time>
+                    </span>
+                    {signal.worseAt !== undefined && <Badge tone="warn">Got worse</Badge>}
+                  </p>
+                </Row>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

@@ -1,5 +1,5 @@
 /**
- * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
+ * Types shared by the server and the web app's admin pages: Health, Improve, Activity, SBOMs,
  * and the Settings page's config rows, the config file, Passkey and Remote access.
  * Like shared.ts, this file imports only types, from files that take nothing of Node's,
  * so the browser bundle can use it.
@@ -7,6 +7,8 @@
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
+import type { SignalKind } from "../pipeline/signal-kinds.js";
+import type { SbomLockfileRow, SbomRepoRow } from "../quality/sbom-rows.js";
 import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
 import type { TeamMapping } from "./shared-linear-connect.js";
@@ -123,6 +125,26 @@ export interface StallFixRow {
   readonly count?: number;
 }
 
+/** The signals the Health page gets, at most. */
+export const SIGNAL_ROWS = 100;
+
+/** Something that slows work down, as the clerk's last run saw it. */
+export interface SignalRow {
+  readonly kind: SignalKind;
+  readonly ticket: string;
+  /** The ticket's title, where a kept read of its track has one. */
+  readonly title?: string;
+  /** The registered track the ticket is on, when it is on one. */
+  readonly track?: string;
+  readonly pr?: string;
+  readonly count: number;
+  readonly since: string;
+  /** When it last got worse, if it did. */
+  readonly worseAt?: string;
+  /** What is slow, in one sentence. */
+  readonly text: string;
+}
+
 export interface HealthView {
   readonly at: string;
   readonly checks: readonly HealthCheck[];
@@ -132,6 +154,10 @@ export interface HealthView {
   readonly fixes: readonly StallFixRow[];
   /** Set when the clerk's state is there and cannot be opened: `fixes` is then empty. */
   readonly fixesUnread?: true;
+  /** What slows work down, at most SIGNAL_ROWS, the one that was raised or got worse last first. */
+  readonly signals: readonly SignalRow[];
+  /** Set when the clerk's record of signals is there and cannot be used: `signals` is then empty. */
+  readonly signalsUnread?: true;
 }
 
 /** What a Health action did: the command it ran and its output, line by line. */
@@ -339,6 +365,19 @@ export interface ActivityView {
   readonly devicesUnread?: true;
 }
 
+// ---- SBOMs ----
+
+/** The formats an SBOM is stored in, in the order the page offers them. */
+export const SBOM_FORMATS = ["cyclonedx", "spdx"] as const;
+export type SbomFormat = (typeof SBOM_FORMATS)[number];
+
+export type { SbomLockfileRow, SbomRepoRow };
+
+/** The SBOMs tab: every repo Klyro has an SBOM of, by name. */
+export interface SbomsView {
+  readonly repos: readonly SbomRepoRow[];
+}
+
 // ---- The history of settings ----
 
 /** How many lines one answer of `GET /admin/settings-history` holds. */
@@ -465,6 +504,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "github.checksApp",
   "updates.auto",
   "updates.channel",
+  "releaseReminder.versionPullRequest",
   "providers.",
   "sensitivePaths",
 ] as const;

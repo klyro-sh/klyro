@@ -34,6 +34,7 @@ import {
   severityOfScore,
   suppressions,
 } from "../src/quality/scan.js";
+import * as sbomChanges from "../src/quality/sbom-changes.js";
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
 import { checkRunOutput } from "../src/quality/check-run.js";
 import { trackerClosings, trackerLinks } from "../src/tracker/closings.js";
@@ -47,6 +48,7 @@ import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import type { SecretStore } from "../src/secret-store/store.js";
+import { content, part, put } from "./egress-serve-fakes.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeSecretData, FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
@@ -258,9 +260,9 @@ function fakeWorktree(run: Runner): OpenWorktree {
   return { top: "/w", git: (args) => run("git", args) };
 }
 
-/** Klyro's copy, whose git is the runner's too, with the commit's files in `/files`. */
+/** Klyro's copy, whose git is the runner's too, with an empty folder for the commit's files. */
 function fakeChecked(run: Runner): () => CheckedRepo {
-  return () => ({ git: (args) => run("git", args), fetch: async () => undefined, fetchHistory: async () => ({ branches: 0, tags: 0, pulls: 0 }), historyEnv: {}, withFiles: (_commit, use) => use("/files") });
+  return () => ({ git: (args) => run("git", args), fetch: async () => undefined, fetchHistory: async () => ({ branches: 0, tags: 0, pulls: 0 }), historyEnv: {}, withFiles: async (_commit, use) => use(join(await tempDir(), "files")) });
 }
 
 /** Ticket o/r#2's worktree and its record in Klyro's clone, as git writes them. */
@@ -309,13 +311,14 @@ describe("klyro check scan", () => {
       gitleaks: (args) => (args[0] === "version" ? { stdout: "8.24.0" } : { stdout: GITLEAKS_JSON }),
       semgrep: (args) => (args[0] === "--version" ? { stdout: "1.100.0" } : { stdout: SEMGREP_JSON }),
     });
-    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: Date.UTC(2026, 11, 10) });
+    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(Date.UTC(2026, 11, 10)) });
     expect(record).toMatchObject({ repo: "o/r", head: HEAD, base: "origin/main", mergeBase: MB });
     expect(record.tools.map((t) => [t.tool, t.status, t.findings.length])).toEqual([
       ["klyro", "ran", 0],
       ["gitleaks", "ran", 1],
       ["osv-scanner", "not-installed", 0],
       ["semgrep", "ran", 1],
+      ["cve-lite", "not-installed", 0],
       ["secret-store", "skipped", 0],
     ]);
     expect(record.tools[2]?.detail).toBe("not installed; brew install osv-scanner");
@@ -333,29 +336,30 @@ describe("klyro check scan", () => {
       "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: OSV_JSON }),
       semgrep: (args) => (args[0] === "--version" ? {} : { stdout: "{oops" }),
     });
-    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
+    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) });
     expect(record.tools.map((t) => [t.tool, t.status, t.detail])).toEqual([
       ["klyro", "ran", "0 findings"],
       ["gitleaks", "error", "exit 2: fatal: bad revision"],
       ["osv-scanner", "ran", "2 findings"],
       ["semgrep", "error", expect.stringContaining("its output did not parse")],
+      ["cve-lite", "not-installed", "not installed; brew install cve-lite-cli or npm install -g cve-lite-cli"],
       ["secret-store", "skipped", "the secret store is empty"],
     ]);
     expect(calls.find((c) => c.program === "osv-scanner" && c.args[0] === "scan")?.args).toEqual(["scan", "source", "--format", "json", "--lockfile=web/package-lock.json"]);
     // Exit 1 says it found something: an empty list then means the output is wrong.
     const odd = scanRunner(["package-lock.json"], { "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: '{"results":[]}' }) });
-    expect((await runScan({ run: odd.run, worktree: fakeWorktree(odd.run), checked: fakeChecked(odd.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
+    expect((await runScan({ run: odd.run, worktree: fakeWorktree(odd.run), checked: fakeChecked(odd.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("reported vulnerabilities but listed none"),
     });
     const readme = scanRunner(["README.md"], { "osv-scanner": () => ({}) }).run;
-    const none = await runScan({ run: readme, worktree: fakeWorktree(readme), checked: fakeChecked(readme), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
+    const none = await runScan({ run: readme, worktree: fakeWorktree(readme), checked: fakeChecked(readme), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) });
     expect(none.tools.find((t) => t.tool === "osv-scanner")).toMatchObject({ status: "skipped", detail: "the diff changes no lockfile" });
   });
 
   it("takes the base as a branch on GitHub, also by its bare name, and says what to pass for any other", async () => {
     const { run } = scanRunner(["src/a.ts"], {});
-    const scan = (base: string) => runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), base, semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
+    const scan = (base: string) => runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), base, semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) });
     expect((await scan("main")).base).toBe("origin/main");
     expect((await scan("origin/main")).base).toBe("origin/main");
     for (const base of ["feature", "origin/feature", "--all"]) await expect(scan(base)).rejects.toThrow(`--base must name a branch on GitHub, such as origin/main; "${base}"`);
@@ -363,7 +367,7 @@ describe("klyro check scan", () => {
 
   it("refuses a worktree with changes that are not committed, since the scan is kept for HEAD", async () => {
     const { run } = scanRunner(["src/a.ts"], {}, { dirty: " M src/a.ts\n" });
-    await expect(runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).rejects.toThrow(/not committed/);
+    await expect(runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) })).rejects.toThrow(/not committed/);
   });
 
   it("keeps semgrep findings whose file the diff names oddly, and fails on files semgrep could not scan", async () => {
@@ -376,12 +380,12 @@ describe("klyro check scan", () => {
       ],
     });
     const ok = scanRunner(["my file.ts", "other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: results }) }, { diff });
-    const semgrep = (await runScan({ run: ok.run, worktree: fakeWorktree(ok.run), checked: fakeChecked(ok.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "semgrep");
+    const semgrep = (await runScan({ run: ok.run, worktree: fakeWorktree(ok.run), checked: fakeChecked(ok.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) })).tools.find((t) => t.tool === "semgrep");
     // r2 is off the changed lines; r3's file has no hunk read, so it is kept rather than dropped.
     expect(semgrep?.findings.map((f) => f.rule)).toEqual(["r1", "r3"]);
     const broken = JSON.stringify({ results: [], errors: [{ level: "warn", path: "other.ts" }] });
     const bad = scanRunner(["other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: broken }) });
-    expect((await runScan({ run: bad.run, worktree: fakeWorktree(bad.run), checked: fakeChecked(bad.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
+    expect((await runScan({ run: bad.run, worktree: fakeWorktree(bad.run), checked: fakeChecked(bad.run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("could not scan other.ts"),
     });
@@ -391,7 +395,7 @@ describe("klyro check scan", () => {
   async function semgrepOn(...errors: unknown[]) {
     const stdout = JSON.stringify({ results: [], errors });
     const { run } = scanRunner(["test/playbooks.test.ts", "test/admin.test.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout }) });
-    return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 })).tools.find((t) => t.tool === "semgrep");
+    return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) })).tools.find((t) => t.tool === "semgrep");
   }
 
   it("runs with a high finding on a file semgrep read only in part, which needs a disposition", async () => {
@@ -427,7 +431,7 @@ describe("klyro check scan", () => {
 
   it("says what to do when the whole semgrep run timed out", async () => {
     const { run } = scanRunner(["src/a.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { code: 124 }) });
-    const wholeRun = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
+    const wholeRun = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) });
     expect(wholeRun.tools.find((t) => t.tool === "semgrep")).toMatchObject({
       status: "error",
       detail: "timed out after 10 minutes; a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run",
@@ -471,8 +475,32 @@ describe("klyro check scan", () => {
     expect(output).toContain("gitleaks: not-installed, not installed; brew install gitleaks");
     expect(output).toContain("BLOCKING: required scanner gitleaks not-installed");
     expect(failed).toBe(true);
-    expect((await loadScan(paths.stateDir, "o/r", HEAD))?.tools.map((t) => t.status)).toEqual(["ran", "not-installed", "not-installed", "ran", "skipped"]);
+    expect((await loadScan(paths.stateDir, "o/r", HEAD))?.tools.map((t) => t.status)).toEqual(["ran", "not-installed", "not-installed", "ran", "not-installed", "skipped"]);
     expect(await loadScan(paths.stateDir, "o/r", "b".repeat(40))).toBeUndefined();
+  });
+
+  it("prints a finding's text with its control characters escaped", async () => {
+    const paths = await tempPaths();
+    const finding = { package: "minimist", version: "1.2.0", runnableFixCommand: "npm install minimist@1.2.6\n\u001bx", vulnerabilities: [{ id: "GHSA-1", aliases: [], summary: "a\u001b[31mb", severity: "low" }] };
+    const git = scanRunner(["package-lock.json"], {
+      gitleaks: (args) => (args[0] === "version" ? {} : { stdout: "[]" }),
+      "cve-lite": (args) => ({ stdout: args[0] === "--version" ? "1.51.0" : JSON.stringify({ packageCount: 1, diagnostics: [], findings: [finding] }) }),
+    }).run;
+    const run: Runner = async (program, args, options) => {
+      // Stands in for git writing the commit's files.
+      const files = args.includes("checkout-index") ? args.find((a) => a.startsWith("--work-tree="))?.slice("--work-tree=".length) : undefined;
+      if (files !== undefined) await writeFile(join(files, "package-lock.json"), "{}");
+      return git(program, args, options);
+    };
+    let output = "";
+    const out = (text: string) => {
+      output += text;
+    };
+    const program = buildProgram({ env: {}, paths, run, out, fail: () => undefined, interactive: async () => 0, clock: new FakeClock() });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", "check", "scan", "--dir", await worktreeFiles(paths.stateDir)]);
+    expect(output).toContain("LOW package-lock.json cve-lite GHSA-1: minimist@1.2.0: GHSA-1 (a\\u001b[31mb); fix: npm install minimist@1.2.6");
+    expect(output).not.toContain("\u001b");
   });
 });
 
@@ -1069,7 +1097,7 @@ describe("hasRollbackSection", () => {
 });
 
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string; home?: string; env?: Record<string, string>; secretStore?: SecretStore } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; differing?: Partial<RunResult>; body?: string; home?: string; env?: Record<string, string>; secretStore?: SecretStore } = {}) {
     const gh = new FakeGitHub();
     // Never the owner's own home: the protected-path checks read it.
     const home = options.home ?? (await tempDir());
@@ -1086,6 +1114,8 @@ describe("klyro check report", () => {
       if (args[0] === "config") return {};
       if (command[0] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
       if (command[0] === "merge-base") return {};
+      // The files between the two commits of the scan.
+      if (command.join(" ") === `diff --name-only --no-renames -z ${MB} ${HEAD}`) return options.differing ?? { stdout: "src/a.ts\0" };
       // Klyro's copy, fetched from GitHub.
       if (["init", "fetch", "cat-file"].includes(command[0] ?? "")) return {};
       if (command[0] === "ls-files") return { stdout: options.hidden ?? "H src/a.ts\0" };
@@ -1746,6 +1776,160 @@ describe("klyro check report", () => {
     expect(w.gh.statuses).toEqual([]);
   });
 
+  describe("with the packages a pull request changes", () => {
+    const LOCK = "package-lock.json";
+    const DIFFERING = { stdout: `src/a.ts\0${LOCK}\0` };
+    const SECRET = "correct-horse-battery-staple";
+    const LISTED = "Packages:\n\n- `package-lock.json`\n  - Added (1): `left-pad 1.3.0 (WTFPL)`\n  - Changed (1): `lodash 4.17.20 → 4.17.21 (MIT)`";
+    const NOT_MADE = "Packages: no list, it could not be made.";
+    const NO_ROOM = "Packages: no list, the pull request's body has no room for it.";
+    const pkg = (name: string, version: string, licence: string) => ({ name, version, purl: `pkg:npm/${name}@${version}`, licence });
+    const BEFORE = [pkg("lodash", "4.17.20", "MIT")];
+    const AFTER = [pkg("lodash", "4.17.21", "MIT"), pkg("left-pad", "1.3.0", "WTFPL")];
+
+    async function store(w: { paths: { stateDir: string } }, commit: string, lockfiles: unknown): Promise<void> {
+      const folder = join(w.paths.stateDir, "sboms", "o__r");
+      await mkdir(folder, { recursive: true });
+      const text = typeof lockfiles === "string" ? lockfiles : JSON.stringify({ version: 1, repo: "o/r", commit, at: "2026-12-10T12:00:00.000Z", tool: "1.51.0", lockfiles, leftOut: [] });
+      await writeFile(join(folder, `${commit}.json`), text);
+    }
+    const entry = (packages: unknown) => [{ file: LOCK, packages, cyclonedx: {}, spdx: {} }];
+
+    /** A world with a scan and an SBOM of both commits; null leaves one out, a string is the file's own text. */
+    async function listWorld(options: Parameters<typeof world>[0] & { before?: unknown; after?: unknown } = {}) {
+      const { before = entry(BEFORE), after = entry(AFTER), ...rest } = options;
+      const w = await world({ differing: DIFFERING, ...rest });
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      if (before !== null) await store(w, MB, before);
+      if (after !== null) await store(w, HEAD, after);
+      return w;
+    }
+    const bodyOf = (w: { gh: FakeGitHub }) => w.gh.pulls[0]?.body ?? "";
+    /** Between the markers of `security`. */
+    const blockOf = (w: { gh: FakeGitHub }) => /<!-- klyro:security -->\n([^]*)\n<!-- \/klyro:security -->/.exec(bodyOf(w))?.[1] ?? "";
+    const statuses = (w: { gh: FakeGitHub }) => w.gh.statuses.map((s) => [s.context, s.state, s.description]);
+    const plainBlock = async (list: unknown[] = []) => {
+      const w = await world();
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      await w.report("security", await w.file(list));
+      return { block: blockOf(w), statuses: statuses(w) };
+    };
+
+    it("writes the list before the findings, replaces it with the next report, and leaves the review block without one", async () => {
+      const w = await listWorld();
+      expect((await w.report("security", await w.file([REVIEW_FINDING]))).failed).toBe(false);
+      const plain = await plainBlock([REVIEW_FINDING]);
+      expect(blockOf(w)).toBe(plain.block.replace("- **R1**", `${LISTED}\n\n- **R1**`));
+      expect(statuses(w)).toEqual(plain.statuses);
+
+      await store(w, HEAD, entry([...BEFORE, pkg("other", "1.0.0", "MIT")]));
+      await w.report("security", await w.file([REVIEW_FINDING]));
+      expect(bodyOf(w)).not.toContain("left-pad");
+      expect(bodyOf(w).split("Packages:")).toHaveLength(2);
+      expect(blockOf(w)).toContain("Added (1): `other 1.0.0 (MIT)`");
+      await w.report("review", await w.file([]));
+      expect(bodyOf(w).split("Packages:")).toHaveLength(2);
+    });
+
+    it("puts the list after the open problems, with an empty line on each side", async () => {
+      const w = await listWorld();
+      await saveScan(w.paths.stateDir, scan([{ tool: "gitleaks", status: "error", detail: "broken", findings: [] }]));
+      expect((await w.report("security", await w.file([]))).failed).toBe(true);
+      expect(blockOf(w)).toMatch(/\n- Open: gitleaks failed [^\n]*\n\nPackages:\n[^]*\(MIT\)`\n\nNo security findings/);
+    });
+
+    it("keeps the block as it was without a changed lockfile that cve-lite reads, without a scan, and when it is withheld", async () => {
+      const w = await listWorld({ differing: { stdout: "go.mod\0node_modules/x/package-lock.json\0" } });
+      await w.report("security", await w.file([]));
+      expect(blockOf(w)).toBe((await plainBlock()).block);
+
+      const unscanned = await listWorld();
+      await rm(join(unscanned.paths.stateDir, "checks"), { recursive: true });
+      expect((await unscanned.report("security", await unscanned.file([]))).failed).toBe(true);
+      expect(blockOf(unscanned)).toContain("no scan of this head");
+      expect(blockOf(unscanned)).not.toContain("Packages");
+
+      const withheld = await listWorld();
+      await saveScan(withheld.paths.stateDir, scan([{ tool: "secret-store", status: "error", detail: "x", findings: [], cause: "store" }]));
+      await withheld.report("security", await withheld.file([]));
+      expect(blockOf(withheld)).toBe("### Security: not passed\n\nThe check of this pull request for stored secrets failed.");
+    });
+
+    it.each<[string, Parameters<typeof listWorld>[0], string]>([
+      ["the merge base has no SBOM", { before: null }, "Packages: no list, since there is no SBOM of ccccccc."],
+      ["neither commit has one", { before: null, after: null }, "Packages: no list, since there is no SBOM of ccccccc and aaaaaaa."],
+      ["one does not parse", { after: "{" }, "Packages: no list, since there is no SBOM of aaaaaaa."],
+      ["git cannot list the files", { differing: { code: 1, stderr: "fatal" } }, NOT_MADE],
+    ])("says why there is no list and keeps the result when %s", async (_what, options, line) => {
+      const w = await listWorld(options);
+      expect((await w.report("security", await w.file([]))).failed).toBe(false);
+      const plain = await plainBlock();
+      expect(blockOf(w)).toBe(plain.block.replace("No security findings", `${line}\n\nNo security findings`));
+      expect(statuses(w)).toEqual(plain.statuses);
+    });
+
+    it("keeps the result when the comparison throws, and when a record cannot be read", async () => {
+      const spy = vi.spyOn(sbomChanges, "compareSboms").mockImplementation(() => {
+        throw new Error("boom");
+      });
+      try {
+        const w = await listWorld();
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        // Only the class of the error, never its text.
+        expect(output).toContain("The pull request gets no list of packages: it could not be made (Error)\n");
+        expect(output).not.toContain("boom");
+        expect(blockOf(w)).toContain(`\n\n${NOT_MADE}\n\n`);
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+      const w = await listWorld({ after: null });
+      // A folder in place of the file: an error other than a missing one.
+      await mkdir(join(w.paths.stateDir, "sboms", "o__r", `${HEAD}.json`));
+      expect((await w.report("security", await w.file([]))).failed).toBe(false);
+      expect(blockOf(w)).toContain(`\n\n${NOT_MADE}\n\n`);
+    });
+
+    it("leaves the whole list out for a stored secret in it, also one that the limits cut", async () => {
+      const secretStore = new FakeSecretStore();
+      await secretStore.write("mail", SECRET);
+      const hidden = Array.from({ length: 40 }, (_, i) => pkg(`a${String(i).padStart(2, "0")}`, "1.0.0", "MIT"));
+      for (const packages of [[pkg(SECRET, "1.0.0", "MIT")], [...hidden, pkg(`z-${SECRET}`, "1.0.0", "MIT")]]) {
+        const w = await listWorld({ secretStore, after: entry(packages) });
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        expect(output).toContain("The pull request gets no list of packages. This was not sent to GitHub: it holds the stored secret mail (plain).");
+        expect(output).not.toContain(SECRET);
+        expect(blockOf(w)).toContain("\n\nPackages: no list, its texts did not pass the check for stored secrets.\n\n");
+        expect(JSON.stringify(w.gh.requests)).not.toContain(SECRET);
+        expect(bodyOf(w)).not.toContain("a00");
+        expect(statuses(w)).toEqual((await plainBlock()).statuses);
+      }
+    });
+
+    it("writes the body without the list when it has no room for it, and without the line when that has none either", async () => {
+      const long = entry(Array.from({ length: 120 }, (_, i) => pkg(`${String(i).padStart(3, "0")}${"n".repeat(90)}`, "1.0.0", "MIT")));
+      const plain = await plainBlock();
+      const attempt = async (length: number, printed?: string) => {
+        const w = await listWorld({ after: [...long, { ...long[0], file: "x/yarn.lock" }], differing: { stdout: `${LOCK}\0x/yarn.lock\0` }, body: "Closes o/r#2\n".padEnd(length, "x") });
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        if (printed === undefined) expect(output).not.toContain("gets no list");
+        else expect(output).toContain(`The pull request gets no list of packages: its body has no room for it${printed} Shorten the body and report again.\n`);
+        expect(statuses(w)).toEqual(plain.statuses);
+        return w;
+      };
+      expect(blockOf(await attempt(50_000))).toContain("Packages:\n\n- `package-lock.json`");
+      const w = await attempt(60_000, ".");
+      expect(blockOf(w)).toBe(plain.block.replace("No security findings", `${NO_ROOM}\n\nNo security findings`));
+      expect(bodyOf(w).length).toBeLessThan(65_000);
+      const full = await attempt(65_150, ", nor for a line that says so.");
+      expect(blockOf(full)).toBe(plain.block);
+      expect(bodyOf(full).length).toBeLessThanOrEqual(65_536);
+    });
+  });
+
   describe("with the owner's Klyro GitHub App", () => {
     const APP_ID = 31337;
     const APP_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -1846,6 +2030,37 @@ describe("klyro check report", () => {
       const w = await appWorld({ config: { ...config, github: {} } });
       await saveScan(w.paths.stateDir, scan([semgrep, { ...stored, detail: "0 findings", findings: [] }] as unknown as ScanRecord["tools"]));
       expect((await w.report("security", await w.file([settled]))).failed).toBe(false);
+    });
+
+    describe("with a placeholder of the worker's session in what it sends", () => {
+      const S = "klyro-worker-a";
+      const HELD = "Uses klyro-secret:openai.";
+      const REFUSED = "This was not sent to GitHub: it holds the placeholder of this session's secret openai. Write the secret's name without `klyro-secret:` before it.";
+      const session = async (options: Parameters<typeof appWorld>[0]) => {
+        const w = await appWorld({ env: { KLYRO_ROLE: "worker", KLYRO_SESSION: S }, ...options });
+        await put(w.paths.stateDir, S, content(S, 26_001, { secrets: part() }));
+        return w;
+      };
+      const CONFIG = { qualityGate: { requiredScanners: [] } };
+
+      it("writes nothing and sets no status for one in the findings file", async () => {
+        for (const config of [CONFIG, { ...CONFIG, github: {} }]) {
+          const w = await session({ config });
+          await saveScan(w.paths.stateDir, scan(ALL_RAN));
+          expect(await attempt(w, async () => w.report("security", await w.file([{ ...REVIEW_FINDING, title: HELD }])))).toMatchObject({ failed: true, error: REFUSED });
+          expect(w.gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql")).toEqual([]);
+          expect(w.gh.statuses).toEqual([]);
+        }
+      });
+
+      it("fails the gate for a report withheld for a stored secret though the body holds one", async () => {
+        const held = scan([{ tool: "secret-store", status: "ran", detail: "1 finding", findings: [{ tool: "secret-store", rule: "stored-value:mail", severity: "critical", file: "src/k.ts", line: 3, message: "a stored secret, plain, in commit 0123456789ab" }] }] as unknown as ScanRecord["tools"]);
+        const w = await session({ body: `${HELD}\n\nCloses o/r#2`, config: { ...CONFIG, github: {} } });
+        await saveScan(w.paths.stateDir, held);
+        expect(await attempt(w, async () => w.report("security", await w.file([])))).toMatchObject({ failed: true, error: REFUSED });
+        expect(bodyWrites(w)).toEqual([]);
+        expect(w.gh.statuses.map((s) => [s.context, s.state])).toEqual([["klyro/security", "failure"]]);
+      });
     });
 
     describe("with a stored secret in what it sends", () => {
@@ -2421,10 +2636,10 @@ describe("klyro check scan on a real repo", () => {
     const worktree = await openWorktree(run, c.repoDir, c.wt);
     if ("problem" in worktree) throw new Error(worktree.problem);
     const checked = (owner: string, repo: string) => openChecked(run, join(c.root, "state"), new FakeClock(), owner, repo);
-    await runScan({ run, worktree, checked, semgrepConfig: "p/default", secretStore: new FakeSecretStore(), now: 0 });
+    await runScan({ run, worktree, checked, semgrepConfig: "p/default", secretStore: new FakeSecretStore(), clock: new FakeClock(0) });
     const raised = calls.filter((call) => call.options !== undefined && "maxOutputBytes" in call.options);
     expect(raised.map((call) => [call.program, gitCommand(call.args)[0], call.args.includes("--text"), call.options?.maxOutputBytes])).toEqual([["git", "diff", true, 128 * 1024 * 1024]]);
-    expect(new Set(calls.map((call) => call.program))).toEqual(new Set(["git", "gitleaks", "osv-scanner", "semgrep"]));
+    expect(new Set(calls.map((call) => call.program))).toEqual(new Set(["git", "gitleaks", "osv-scanner", "semgrep", "cve-lite"]));
   });
 
   it("runs every scanner on a fixed copy of the recorded commit, never the worktree, while the worktree changes under it", async () => {
@@ -2450,10 +2665,15 @@ describe("klyro check scan on a real repo", () => {
       ["gitleaks", "ran"],
       ["osv-scanner", "ran"],
       ["semgrep", "ran"],
+      ["cve-lite", "error"],
       ["secret-store", "skipped"],
     ]);
     // Each scanner's version and its scan: six calls, all in one folder of the commit's files outside the worktree and the clone.
-    expect(scanners.map((s) => [s.program, s.args[0]])).toEqual([
+    // cve-lite alone gets an empty folder beside it; its answer here is no version, so it scans nothing (test/cve-lite.test.ts).
+    const inFiles = scanners.filter((s) => s.program !== "cve-lite");
+    // It is asked again for the SBOMs, since the branch changes a lockfile (test/sbom.test.ts).
+    expect(scanners.slice(inFiles.length).map((s) => [s.program, s.args[0], s.gitDir])).toEqual(Array(2).fill(["cve-lite", "--version", "/dev/null"]));
+    expect(inFiles.map((s) => [s.program, s.args[0]])).toEqual([
       ["gitleaks", "version"],
       ["gitleaks", "git"],
       ["osv-scanner", "--version"],
@@ -2461,12 +2681,12 @@ describe("klyro check scan on a real repo", () => {
       ["semgrep", "--version"],
       ["semgrep", "scan"],
     ]);
-    const folders = new Set(scanners.map((s) => s.cwd));
+    const folders = new Set(inFiles.map((s) => s.cwd));
     expect(folders.size).toBe(1);
     const [folder = ""] = folders;
     expect(folder.startsWith(join(state, "checked", ".files-"))).toBe(true);
     // gitleaks' git reads Klyro's copy; every other scanner's git finds no repo. No argument names a path outside that folder.
-    expect(scanners.map((s) => s.gitDir)).toEqual(["/dev/null", join(state, "checked", "o", "r.git"), "/dev/null", "/dev/null", "/dev/null", "/dev/null"]);
+    expect(inFiles.map((s) => s.gitDir)).toEqual(["/dev/null", join(state, "checked", "o", "r.git"), "/dev/null", "/dev/null", "/dev/null", "/dev/null"]);
     for (const s of scanners) for (const arg of s.args) expect(arg.startsWith("/") || arg.includes(c.root)).toBe(false);
     expect(files.get("b.ts")).toBe("recorded\n");
     expect([...files.keys()].filter((name) => name.startsWith("new-"))).toEqual([]);
@@ -2590,8 +2810,9 @@ describe("klyro check scan on a real repo", () => {
     for (const name of ["GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML", "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY", "SEMGREP_BASELINE_COMMIT", "SEMGREP_APP_TOKEN"]) vi.stubEnv(name, "set");
     try {
       const { envs } = await scanOf(c.wt, join(c.root, "state"), c.run);
-      // Each scanner's version, and gitleaks' scan.
-      expect(envs).toHaveLength(4);
+      // Each scanner's version, and gitleaks' scan. cve-lite, the last, gets no semgrep sign-in: test/cve-lite.test.ts.
+      expect(envs).toHaveLength(5);
+      expect(Object.keys(envs.pop() ?? {}).filter((key) => /^(GITLEAKS|OSV|SEMGREP)_/.test(key))).toEqual([]);
       for (const env of envs) {
         expect(Object.keys(env).filter((key) => /^(GITLEAKS|OSV|SEMGREP)_/.test(key))).toEqual(["SEMGREP_APP_TOKEN"]);
         expect(env.PATH).toBe(process.env.PATH);
@@ -2615,6 +2836,7 @@ describe("klyro check scan on a real repo", () => {
       ["gitleaks", "ran"],
       ["osv-scanner", "not-installed"],
       ["semgrep", "not-installed"],
+      ["cve-lite", "not-installed"],
       ["secret-store", "skipped"],
     ]);
     // The scanner's git read the history with its content.
@@ -2728,7 +2950,7 @@ describe("klyro check scan on a real repo", () => {
     await utimes(file, 1, 1);
     await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/If `git status` shows no change/);
     expect((await plain("status", "--porcelain")).stdout).toBe("");
-    expect((await scanOf(c.wt, join(c.root, "state"), c.run)).record.tools).toHaveLength(5);
+    expect((await scanOf(c.wt, join(c.root, "state"), c.run)).record.tools).toHaveLength(6);
     // A file without a filter is really changed, so the filter is not mentioned.
     await writeFile(join(c.wt, ".gitattributes"), "*.txt filter=Evil.x\n");
     await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/covers exactly HEAD$/);

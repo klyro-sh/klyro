@@ -56,6 +56,21 @@ async function world() {
   return { stateDir, clock, store, file, publishedUntil, published, first, record, approvedHash };
 }
 
+describe("a section approved with a signed answer", () => {
+  it("is recorded beside an owner's edit, and its decision counts once in the draft", async () => {
+    const w = await world();
+    const id = await w.published();
+    await w.record(id);
+    const approved = { kind: "signed-decision", decision: "approve-section-x", answeredAt: EDITED } as const;
+    expect(await w.store.recordSection(id, { ticket: "a", hash: NEWER, approved })).toBe(true);
+    const [a, b] = await w.store.publishedTicketsOf(id);
+    expect(a).toMatchObject({ approvedHash: NEWER, approved, usedDecisions: ["approve-section-x"] });
+    expect(b?.usedDecisions).toEqual(["approve-section-x"]);
+    for (const hash of [NEW, NEWER]) await expect(w.store.recordSection(id, { ticket: "a", hash, approved })).rejects.toThrow("it counts once");
+    expect(await w.approvedHash(id)).toBe(NEWER);
+  });
+});
+
 describe("publishedTickets", () => {
   it("gives the tickets of a published draft and of one that stopped, and none of a draft never published", async () => {
     const w = await world();
@@ -69,14 +84,28 @@ describe("publishedTickets", () => {
     expect(hashes.a).toMatch(/^[0-9a-f]{64}$/);
     expect(hashes.a).not.toBe(hashes.b);
     const expected = [
-      { key: "o/r#2", draft: done, revision: 1, id: "a", approvedHash: hashes.a },
-      { key: "o/r#3", draft: done, revision: 1, id: "b", approvedHash: hashes.b },
+      { key: "o/r#2", draft: done, state: "published", revision: 1, id: "a", approvedHash: hashes.a },
+      { key: "o/r#3", draft: done, state: "published", revision: 1, id: "b", approvedHash: hashes.b },
       // Its ticket b is begun and not done.
-      { key: "o/r#5", draft: stopped, revision: 1, id: "a", approvedHash: hashes.a },
+      { key: "o/r#5", draft: stopped, state: "approved", revision: 1, id: "a", approvedHash: hashes.a },
     ];
     expect(await w.store.publishedTickets()).toEqual({ tickets: expected, problems: [] });
     await w.store.abandon(stopped, { by: OWNER });
-    expect(await w.store.publishedTickets()).toEqual({ tickets: expected, problems: [] });
+    expect(await w.store.publishedTickets()).toEqual({ tickets: [...expected.slice(0, 2), { ...expected[2], state: "abandoned" }], problems: [] });
+  });
+
+  it("gives the parent issue of each draft that opened one, with the draft's state", async () => {
+    const w = await world();
+    expect(await w.store.publishedTracks()).toEqual({ tracks: [], problems: [] });
+    const done = await w.published();
+    w.clock.advance(1_000);
+    const stopped = await w.publishedUntil("parent");
+    w.clock.advance(1_000);
+    await w.store.create(CONTENT, { author: OWNER, summary: "never published" });
+    expect(await w.store.publishedTracks()).toEqual({ problems: [], tracks: [
+      { draft: done, state: "published", revision: 1, parent: { key: "o/r#1", url: "https://github.com/o/r/issues/1" } },
+      { draft: stopped, state: "approved", revision: 1, parent: { key: "o/r#4", url: "https://github.com/o/r/issues/4" } },
+    ] });
   });
 
   it("takes no issue for published because of its marker", async () => {
@@ -96,9 +125,8 @@ describe("publishedTickets", () => {
     const { tickets, problems } = await w.store.publishedTickets();
     expect(tickets.map((t) => [t.draft, t.id])).toEqual([[good, "a"], [good, "b"]]);
     expect(problems).toHaveLength(2);
-    expect(problems.filter((p) => p.includes(w.file(badDraft, "draft.json")))).toHaveLength(1);
-    expect(problems.filter((p) => p.includes(w.file(badSections)))).toHaveLength(1);
-    expect(problems.join()).not.toContain(TITLE);
+    expect(problems).toEqual(expect.arrayContaining([{ draft: badDraft, problem: expect.stringContaining(w.file(badDraft, "draft.json")) }, { draft: badSections, problem: expect.stringContaining(w.file(badSections)) }]));
+    expect(JSON.stringify(problems)).not.toContain(TITLE);
   });
 });
 
@@ -109,6 +137,7 @@ describe("recordSection", () => {
     const other = await w.first(id, "b");
     expect(await w.record(id)).toBe(true);
     expect(await w.approvedHash(id)).toBe(NEW);
+    expect((await w.store.publishedTicketsOf(id)).map((t) => [t.id, t.approved])).toEqual([["a", { kind: "owner-edit", editedAt: EDITED }], ["b", undefined]]);
     w.clock.advance(1_000);
     expect(await w.record(id, NEWER)).toBe(true);
     const fresh = new DraftStore({ stateDir: w.stateDir, clock: w.clock });
@@ -160,6 +189,7 @@ describe("recordSection", () => {
   it.each<[string, (id: string) => string, typeof DraftDamagedError | typeof DraftVersionError]>([
     ["is damaged", () => `{"${TITLE}`, DraftDamagedError],
     ["has an unknown way of approval", (id) => JSON.stringify({ version: 1, draft: id, sections: [{ ticket: "a", hash: NEW, at: EDITED, approved: { kind: TITLE } }] }), DraftDamagedError],
+    ["names no decision for a signed one", (id) => JSON.stringify({ version: 1, draft: id, sections: [{ ticket: "a", hash: NEW, at: EDITED, approved: { kind: "signed-decision", decision: "No Id", answeredAt: EDITED } }] }), DraftDamagedError],
     ["has version 2", (id) => JSON.stringify({ version: 2, draft: id, sections: [] }), DraftVersionError],
     ["is another draft's", () => JSON.stringify({ version: 1, draft: "dr-00000000", sections: [] }), DraftDamagedError],
   ])("refuses a file that %s, in the read and the write, and leaves it as it is", async (_name, text, kind) => {
@@ -168,10 +198,10 @@ describe("recordSection", () => {
     await writeFile(w.file(id), text(id));
     const { tickets, problems } = await w.store.publishedTickets();
     expect(tickets).toEqual([]);
-    expect(problems).toEqual([expect.stringContaining(w.file(id))]);
+    expect(problems).toEqual([{ draft: id, problem: expect.stringContaining(w.file(id)) }]);
     const error = await w.record(id).then(() => undefined, (e: unknown) => e as Error);
     expect(error).toBeInstanceOf(kind);
-    expect(`${error?.message}${problems.join()}`).not.toContain(TITLE);
+    expect(`${error?.message}${JSON.stringify(problems)}`).not.toContain(TITLE);
     expect(await readFile(w.file(id), "utf8")).toBe(text(id));
   });
 

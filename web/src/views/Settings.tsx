@@ -13,6 +13,7 @@ import { usePoll } from "../usePoll";
 import { AccessSection, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Roles } from "./Roles";
 import { GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, type SectionId, sectionHref, sectionLabelOf, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
+import { CodeHostSignInRow } from "./settings/CodeHostSignIn";
 import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
@@ -227,6 +228,7 @@ function General({ settings, defaults, apply, config, shown }: { settings: WebSe
               <LinearConnectionRow shown={shown} config={config} />
             </>
           ),
+          "providers.codeHost": <CodeHostSignInRow shown={shown} />,
         }}
       />
       <ConfigFile config={config} />
