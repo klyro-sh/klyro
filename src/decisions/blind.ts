@@ -4,8 +4,8 @@ import type { AskOutcome } from "../ask-runs.js";
 import type { AgentRuntime, AskResult } from "../runtimes/types.js";
 import type { BlindPick, Decision } from "./model.js";
 
-/** How long the second agent may think, and the lookout. */
-export const BLIND_TIMEOUT_MS = 5 * 60_000;
+/** How long one ask may take: the blind pick, or the lookout. */
+export const ONE_SHOT_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * What the second agent reads: the question, why it matters, the facts and
@@ -81,7 +81,7 @@ export async function askOnce(prompt: string, deps: OneShotDeps): Promise<AskRes
   };
   let result: AskResult;
   try {
-    result = await deps.runtime.ask(deps.run, { prompt, model: deps.model, env: outsideSession(deps.env), timeoutMs: BLIND_TIMEOUT_MS });
+    result = await deps.runtime.ask(deps.run, { prompt, model: deps.model, env: outsideSession(deps.env), timeoutMs: ONE_SHOT_TIMEOUT_MS });
   } catch (error) {
     await record({ result: "failed" });
     throw error;

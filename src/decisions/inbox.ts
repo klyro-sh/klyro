@@ -4,7 +4,7 @@ import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { DeviceKeyStore } from "../identity/device-keys.js";
-import { BLIND_TIMEOUT_MS } from "./blind.js";
+import { ONE_SHOT_TIMEOUT_MS } from "./blind.js";
 import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, TRIAGE_QUESTION_PREFIX } from "./model.js";
 import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
@@ -186,7 +186,7 @@ export class Inbox {
   private async viewWith(stored: Decision, tracks: readonly TrackEntry[], macPasskey: boolean, triageSigned: boolean, by: AnswerRequest["by"] | undefined): Promise<DecisionView> {
     // A pick still pending long after posting was cut off (its poster stopped); show it as failed.
     const decision: Decision =
-      stored.blindPick?.state === "pending" && Date.parse(stored.postedAt) + BLIND_TIMEOUT_MS + 60_000 < this.deps.now()
+      stored.blindPick?.state === "pending" && Date.parse(stored.postedAt) + ONE_SHOT_TIMEOUT_MS + 60_000 < this.deps.now()
         ? { ...stored, blindPick: { state: "failed", error: "the second pick was cut off before it finished" } }
         : stored;
     const required = signatureRequired(decision, tracks, triageSigned);
