@@ -195,7 +195,7 @@ flowchart LR
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
-  A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
+  A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token and the placeholders of its secrets, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
@@ -207,6 +207,7 @@ flowchart LR
   - `ready.ts`: the wait until a session's port answers.
   - `serve-log.ts`: the log of `serve.ts` with the limits on it.
   - `serve-secrets.ts`: the secrets of a session whose file names an environment, from the owner's environments, and the one place where the process reads the secret store.
+    Its `countingSecrets` says which of them count now, for the proxy, the session's shell and `klyro worker secrets`.
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
   - `session-file.ts`: the file per session that holds its port, token and hosts, and may name its environment, with the choice of the port.
   - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets.
@@ -425,6 +426,7 @@ flowchart LR
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.
   - `triage-issue.ts`: the issue the triage opens, with the same steps as `follow-up.ts`.
   - `within-time.ts`: the total time limit of a download.
+  - `worker-secrets.ts`: what `klyro worker secrets` tells a worker of its secrets.
 - `src/settings.ts`: The settings service the CLI and the page share (lock and `settings.log`).
 - `src/setup/`: The `./zuke setup` wizard.
   It is a build target, not a `klyro` command.
@@ -489,10 +491,11 @@ flowchart LR
   - `fake-github.ts`: the fake GitHub.
   - `fake-linear.ts`: the fake Linear workspace.
   - `fake-runtime.ts`: the fake runtime.
-  - `fake-secret-store.ts`: the in-memory secret store.
+  - `fake-secret-store.ts`: the in-memory secret store, and one that no code may open.
   - `push-world.ts`: the fake Apple and Google push services, in memory, with signed-in phones.
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
+  - `signed-environments.ts`: a real environments file, signed with a passkey in software.
 - `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.

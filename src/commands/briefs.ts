@@ -6,9 +6,10 @@ import { questionReason } from "../plugin/chat-question.js";
 import { runActivityHook } from "../plugin/activity-hook.js";
 import { carryOnLauncher, resumeWaitLauncher, runStopFailureHook } from "../plugin/stop-failure-hook.js";
 import { compactWaitPending, deleteWait, isCompactPrompt, updateWait, waitLock } from "../sessions/wait.js";
+import { countingSecrets } from "../egress/serve-secrets.js";
 import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
-import { awayMode, type ContextDeps, createTrackService, sessionRegistry } from "../context.js";
+import { awayMode, type ContextDeps, createTrackService, environmentStore, sessionRegistry } from "../context.js";
 import { sessionStartContext } from "../plugin/hooks.js";
 import { prepareShell } from "../runtimes/claude-code/shell.js";
 import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
@@ -261,7 +262,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       if (input === undefined) return;
       const codex = options.runtime === "codex";
       // It writes the file of Claude Code's Bash tool; Codex's shell is set up by the session's settings file.
-      if (!codex && deps.env.KLYRO_SESSION) await prepareShell(deps.env, deps.paths.stateDir);
+      const placeholders = !codex && deps.env.KLYRO_SESSION ? await prepareShell(deps.env, deps.paths.stateDir, async (part) => countingSecrets(part, environmentStore(deps))) : false;
       await note(input, "start", input.source !== undefined ? { source: input.source } : {});
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {
@@ -271,7 +272,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const away = await awayMode(deps)
         .state()
         .catch(() => ({ away: false }));
-      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, away.away, codex ? "codex" : "claude-code");
+      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, away.away, codex ? "codex" : "claude-code", placeholders);
       print(adapter.reply("session-start", { kind: "context", text: context }));
     });
 

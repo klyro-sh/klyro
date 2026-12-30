@@ -39,7 +39,7 @@ export interface SessionStartInput {
  * cut. The appendix names and the cap come from modules that import nothing
  * (src/runtimes/<kind>/rules.ts): this reads no config. It reads only the
  * environment Klyro set and files of the plugin, so it is fast and needs no
- * network.
+ * network. `secrets` says that a worker's shell has placeholders of secrets.
  */
 export async function sessionStartContext(
   env: Env,
@@ -47,6 +47,7 @@ export async function sessionStartContext(
   rulesFile = join(pluginDir(), "rules", "KLYRO-RULES.md"),
   away = false,
   kind: "claude-code" | "codex" = "claude-code",
+  secrets = false,
 ): Promise<string> {
   const playbookInText = kind === "codex";
   const appendixFile = join(pluginDir(), "rules", playbookInText ? CODEX_RULES_APPENDIX : CLAUDE_CODE_RULES_APPENDIX);
@@ -61,6 +62,7 @@ export async function sessionStartContext(
     "",
     `- Role: ${role}. Session: ${env.KLYRO_SESSION ?? "(unknown)"}.`,
     { manager: `- Track: ${ref}.`, triage: "- You triage the friction log.", "track-author": `- Draft: ${ref}.`, worker: `- Ticket: ${ref}.` }[role],
+    ...(secrets && role === "worker" ? [SECRETS_LINE] : []),
     ...(playbookInText
       ? [`- Before anything else, read the ${role} playbook below and follow it.`, `- The skills are in \`${skills}\`, the \`<folder>\` of the section above.`]
       : [`- Before anything else, load the \`klyro:${role}\` skill and follow it.`]),
@@ -75,6 +77,8 @@ export async function sessionStartContext(
   return text.length > CLAUDE_CODE_CONTEXT_LIMIT ? `${text.slice(0, CLAUDE_CODE_CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
 }
 
+/** Short, since a compacted worker's text while the owner is away has under 100 characters left below Claude Code's cap. */
+const SECRETS_LINE = "- Secrets: `klyro worker secrets` lists yours.";
 const ASK_IN_INBOX = "- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.";
 const BACK_TO_THE_BRIEF = "- You were just compacted: re-read the brief (`klyro brief show`) and your PR's state before going on.";
 

@@ -173,6 +173,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/sessions/own-change.ts",
   "src/sessions/own-artifact.ts",
   "src/sessions/worker-self.ts",
+  "src/sessions/worker-secrets.ts",
   "src/sessions/new-file.ts",
   "src/sessions/follow-up.ts",
   "src/sessions/report.ts",

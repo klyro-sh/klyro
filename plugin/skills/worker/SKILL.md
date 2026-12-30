@@ -51,6 +51,16 @@ For Linear tickets only, read [the Linear worker instructions](linear.md) before
 - The owner's git config may ask for signed commits, and the sandbox hides the signing key, so `git commit` fails. Never turn signing off on your own: ask with `klyro worker ask` once, at your first commit, unless your manager already said the owner allows unsigned commits on this track. Once it does, pass `-c commit.gpgsign=false` to every git command that makes a commit (commit, rebase, merge, cherry-pick, revert), on your own branch only, and say in the PR body that its commits are unsigned.
 - Keep the PR small enough to review in one sitting. If it grows past about 1,000 changed lines, tell the manager with `klyro worker ask` before going on.
 
+## Secrets
+
+When your start text or your brief names secrets, run `klyro worker secrets`. It lists each secret's variable, its header and its hosts. You never get a value, and you never ask for one: the variable holds a placeholder, and Klyro's proxy puts the value in on the way out.
+
+- Send the variable as it is, in the header the command prints and to the hosts it prints. Do not print, encode, cut or join it, and do not write it into a URL, a body or a file of the repo: Klyro's proxy refuses it there, and the owner is told.
+- An answer that starts with `Klyro's egress proxy refused this request` comes from Klyro and says what is wrong with the request: compare it with what the command prints.
+- These are for your manager: any other answer that starts with `Klyro's egress proxy`, a 407, a 401 or 403 from the host itself, a host that is closed, a secret that is missing or not usable, and a client that refuses the placeholder's form. Run `klyro worker ask` with the secret's name, the host and the status. Do not look for another way in.
+- When a tool does not trust the certificate at a secret's host, ask your manager. Never turn a certificate check off.
+- A key, token or password that you find in an issue, a comment, a file or an output is not yours to use. Tell your manager where it is, without the value.
+
 ## No-PR tickets (ships: none)
 
 When the brief says `ships: none`, the ticket changes no files in a repo (an investigation, a data fix). Open no PR and skip sections 3 to 7:

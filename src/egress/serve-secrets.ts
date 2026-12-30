@@ -1,5 +1,5 @@
 import type { Clock } from "../clock.js";
-import type { EnvironmentStore } from "../environments/store.js";
+import type { EnvironmentSecret, EnvironmentStore } from "../environments/store.js";
 import { parseTicketRef } from "../refs.js";
 import type { SecretStore } from "../secret-store/store.js";
 import type { EgressFileSecrets } from "./session-file.js";
@@ -108,20 +108,28 @@ export class SharedStoreReader {
   }
 }
 
-/** What an instance asks for its session's secrets. The environment of the file holds until the session's next start: another one by now gives nothing. */
+/**
+ * The secrets of a session's part that count now, for the proxy, for the
+ * session's shell and for `klyro worker secrets`. The environment of the file
+ * holds until the session's next start: another one by now gives nothing.
+ * Throws what the read of the environments throws, and never opens the secret store.
+ */
+export async function countingSecrets(part: EgressFileSecrets, environments: EgressSecretSources["environments"]): Promise<readonly EnvironmentSecret[]> {
+  const now = await environments.forTicket(parseTicketRef(part.track), part.repo);
+  if (now.kind !== "environment" || now.name !== part.environment) return [];
+  return now.secrets.filter(({ secret }) => part.names.includes(secret));
+}
+
+/** What an instance asks for its session's secrets. */
 export function sessionSecrets(part: EgressFileSecrets, environments: EgressSecretSources["environments"], reader: SharedStoreReader): Pick<EgressSecrets, "names" | "current" | "value"> {
-  const names = new Set(part.names);
   return {
     names: part.names,
     current: async () => {
-      let now: Awaited<ReturnType<EnvironmentStore["forTicket"]>>;
       try {
-        now = await environments.forTicket(parseTicketRef(part.track), part.repo);
+        return await countingSecrets(part, environments);
       } catch {
         throw new EgressSourceError("ENVIRONMENTS_UNREADABLE");
       }
-      if (now.kind !== "environment" || now.name !== part.environment) return [];
-      return now.secrets.filter(({ secret }) => names.has(secret));
     },
     value: (name) => reader.value(name),
   };
