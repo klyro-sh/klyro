@@ -97,10 +97,10 @@ describe("settings areas", () => {
     ]);
   });
 
-  it("holds the seven keys of Access, and the five of General's config groups after its own three", () => {
+  it("holds the seven keys of Access, and the ten of General's config groups after its own three", () => {
     const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
     expect(keysOf("access")).toEqual(["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort", "inbox.port", "identity.signIn"]);
-    expect(keysOf("general")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", "runner.intervalMinutes", "providers.tracker", "providers.linear", "providers.codeHost", "providers.repoCodeHosts"]);
+    expect(keysOf("general")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", "runner.intervalMinutes", "providers.tracker", "providers.linear", "providers.codeHost", "providers.repoCodeHosts", "push.decisions", "push.merges", "push.questions", "push.failedChecks", "push.quietHours"]);
     for (const key of [...keysOf("access"), ...keysOf("general")]) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 

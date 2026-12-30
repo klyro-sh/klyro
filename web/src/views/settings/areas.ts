@@ -76,6 +76,7 @@ export const ACCESS_GROUPS = [
 export const GENERAL_GROUPS = [
   { title: "Runner", keys: ["runner.intervalMinutes"] },
   { title: "Providers", keys: ["providers.tracker", "providers.linear", "providers.codeHost", "providers.repoCodeHosts"], shown: PROVIDERS_SHOWN },
+  { title: "Push notifications", keys: ["push.decisions", "push.merges", "push.questions", "push.failedChecks", "push.quietHours"] },
 ] as const satisfies readonly SettingGroup[];
 
 const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.flatMap((group) => group.keys);
@@ -87,7 +88,7 @@ const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.fl
  * other keys on the page's own settings. A key in no area is in WITHOUT_ROW.
  */
 export const AREAS = [
-  { id: "general", label: "General", holds: "Theme, workers at once, time zone, away hours, providers", groups: GENERAL_GROUPS, keys: ["maxWorkingSessions", "timeZone", "awayHours", ...keysOf(GENERAL_GROUPS)] },
+  { id: "general", label: "General", holds: "Theme, workers at once, time zone, away hours, providers, push notifications", groups: GENERAL_GROUPS, keys: ["maxWorkingSessions", "timeZone", "awayHours", ...keysOf(GENERAL_GROUPS)] },
   {
     id: "roles",
     label: "Roles",

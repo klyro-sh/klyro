@@ -394,6 +394,14 @@ describe("config", () => {
     expect(explainSetting("x", {}).text).toBe("Unknown setting: x\n");
   });
 
+  it("sends a push for each of the four kinds by default, at any hour, and refuses a value that is not true or false", () => {
+    expect(parseConfig({}).push).toEqual({ decisions: true, merges: true, questions: true, failedChecks: true, quietHours: false });
+    expect(setConfigValue({}, "push.quietHours", "true")).toEqual({ push: { quietHours: true } });
+    expect(() => setConfigValue({}, "push.merges", "sometimes")).toThrow(ConfigError);
+    expect(() => parseConfig({ push: { sound: true } })).toThrow(ConfigError);
+    expect(configChangeSigned("push.decisions")).toBe(false);
+  });
+
   it("defaults the memory digest and validates its settings", () => {
     expect(parseConfig({}).memoryDigest).toEqual({ enabled: true, at: "09:00", minActivity: 3 });
     expect(setConfigValue({}, "memoryDigest.at", "18:30")).toEqual({ memoryDigest: { at: "18:30" } });
