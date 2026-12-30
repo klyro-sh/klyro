@@ -88,10 +88,12 @@ interface Call {
   readonly cwd?: string;
   readonly session?: string;
   readonly over?: Partial<BrokerDeps>;
+  /** Leaves the listener for signals to this process as the command has it. */
+  readonly realSignals?: boolean;
 }
 
 /** Runs `klyro worker run` with these words as the CLI does. A refusal is `error`. */
-async function run(words: readonly string[], { env = {}, cwd, session = SESSION, over = {} }: Call = {}) {
+async function run(words: readonly string[], { env = {}, cwd, session = SESSION, over = {}, realSignals = false }: Call = {}) {
   const seen = { out: "", err: "", code: 0, error: undefined as string | undefined };
   const n = session === SESSION ? 2 : 3;
   const given = { HOME: w.home, PATH: SYSTEM, KLYRO_ROLE: "worker", KLYRO_SESSION: session, KLYRO_REF: `acme/app#${n}`, ...env };
@@ -105,7 +107,7 @@ async function run(words: readonly string[], { env = {}, cwd, session = SESSION,
       fail: () => undefined,
       exit: (code) => void (seen.code = code),
       endSoon: () => undefined,
-      broker: { home: w.home, tempRoots: [w.writable], onSignal: () => () => undefined, ...over },
+      broker: { home: w.home, tempRoots: [w.writable], ...(realSignals ? {} : { onSignal: () => () => undefined }), ...over },
     },
   );
   for (const command of cli.commands) for (const sub of command.commands) sub.exitOverride().configureOutput({ writeOut: (text) => void (seen.out += text), writeErr: () => undefined });
@@ -271,7 +273,7 @@ describe("the caller", () => {
     try {
       const value = { HOME: forged.home, KLYRO_STATE_DIR: forged.paths.stateDir, KLYRO_CONFIG_DIR: forged.paths.configDir, XDG_STATE_HOME: dirname(forged.paths.stateDir), XDG_CONFIG_HOME: dirname(forged.paths.configDir) }[name] ?? "";
       const moved = { stateDir: name.includes("STATE") || name === "HOME" ? forged.paths.stateDir : w.paths.stateDir, configDir: name.includes("CONFIG") || name === "HOME" ? forged.paths.configDir : w.paths.configDir };
-      await refuses(["orders", "42"], new RegExp(`^${name} must be `), { env: { [name]: value }, over: { ...moved, environments: forged.owner.store } });
+      await refuses(["orders", "42"], `${name} must be `, { env: { [name]: value }, over: { ...moved, environments: forged.owner.store } });
       expect(await exists(join(forged.root, "started"))).toBe(false);
     } finally {
       await rm(forged.root, { recursive: true, force: true });
@@ -412,14 +414,14 @@ describe("the program", () => {
 
 describe("the secret store", () => {
   const SAYS = "Klyro cannot read its secret store";
-  const started = join("started");
+  const started = () => join(w.root, "started");
 
   async function refusesValues(store: BrokerDeps["store"], text: string, over: Partial<BrokerDeps> = {}): Promise<void> {
-    await rm(join(w.root, started), { force: true });
+    await rm(started(), { force: true });
     const seen = await run(["orders", "42"], { over: { store, ...over } });
     expect(seen.error).toContain(text);
     expect(JSON.stringify(seen)).not.toContain(VALUE);
-    expect(await exists(join(w.root, started))).toBe(false);
+    expect(await exists(started())).toBe(false);
     expect(await runFolders()).toEqual([]);
   }
 
@@ -453,15 +455,15 @@ const alive = (pid: number): boolean => {
 };
 
 describe("a program that runs", () => {
-  /** A command that waits, and its pid and its child's once it runs. The child ignores SIGTERM. */
-  async function waiting(before = "") {
+  /** A command that waits, and its pid and its child's once both run. The child ignores SIGTERM. The command runs `then` only after that. */
+  async function waiting(then = "") {
     const file = join(w.root, `pids-${made}`);
-    const name = await signed(`${before}\n/bin/sh -c 'trap "" TERM; while :; do sleep 1; done' & echo "$$ $!" > '${file}.new'; mv '${file}.new' '${file}'; echo "shown?"; wait`);
-    const pids = async () => {
-      const text = await vi.waitFor(() => readFile(file, "utf8"), { timeout: 15_000, interval: 20 });
-      await rm(file);
-      return text.trim().split(" ").map(Number);
-    };
+    const name = await signed(`/bin/sh -c 'trap "" TERM; echo "$PPID $$" > "$0.new"; mv "$0.new" "$0"; while :; do sleep 1; done' '${file}' &
+while [ ! -e '${file}' ]; do sleep 0.05; done
+echo "shown?"
+${then}
+wait`);
+    const pids = async () => (await vi.waitFor(() => readFile(file, "utf8"), { timeout: 15_000, interval: 20 })).trim().split(" ").map(Number);
     return { name, pids };
   }
 
@@ -519,11 +521,11 @@ describe("a program that runs", () => {
     const print = (more: string) => `head -c 1000000 /dev/zero | tr '\\0' a; head -c 48576 /dev/zero | tr '\\0' b >&2; ${more}`;
     const whole = await run([await signed(print("exit 0"))]);
     expect([whole.out.length, whole.err.length, whole.error]).toEqual([1_000_000, 48_576, undefined]);
-    const { name, pids } = await waiting(print("printf c"));
-    const running = run([name], { over: { start } });
-    expect(await running).toEqual({ out: "", err: "", code: 0, error: expect.stringContaining("more than 1 MiB") });
-    // The script may have been ended before it wrote them.
-    const of = await Promise.race([pids().catch(() => []), new Promise<number[]>((resolve) => setTimeout(() => resolve([]), 200))]);
+    const { name, pids } = await waiting("head -c 1048569 /dev/zero | tr '\\0' a; printf c >&2");
+    // With the 7 bytes of "shown?" and its line feed that is 1 MiB and one byte.
+    expect(await run([name], { over: { start } })).toEqual({ out: "", err: "", code: 0, error: expect.stringContaining("more than 1 MiB") });
+    const of = await pids();
+    expect(of).toHaveLength(2);
     expect(of.filter(alive)).toEqual([]);
   });
 
@@ -537,6 +539,20 @@ describe("a program that runs", () => {
     expect(of.filter(alive)).toEqual([]);
     expect(await runFolders()).toEqual([]);
     expect(handlers.size).toBe(0);
+  });
+
+  it.each(["SIGTERM", "SIGINT", "SIGHUP"] as const)("is ended by the command's own listener for %s, which goes with the run", async (signal) => {
+    const before = process.listeners(signal);
+    const { name, pids } = await waiting();
+    const running = run([name], { over: { start }, realSignals: true });
+    const of = await pids();
+    const added = process.listeners(signal).filter((listener) => !before.includes(listener));
+    expect(added).toHaveLength(1);
+    // Called directly: a real signal would reach the test runner's own listeners too.
+    (added[0] as (() => void) | undefined)?.();
+    expect((await running).error).toContain("was stopped");
+    expect(of.filter(alive)).toEqual([]);
+    expect(process.listeners(signal)).toEqual(before);
   });
 
   it("does not start after a signal during the checks or the read of the store, and leaves no folder and no lock", async () => {

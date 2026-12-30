@@ -78,7 +78,7 @@ interface Stop {
   readonly came: () => boolean;
   readonly promise: Promise<never>;
   /** Called at once when it came already. */
-  readonly then: (handler: () => void) => void;
+  readonly whenStopped: (handler: () => void) => void;
 }
 
 /** Runs the broker command `name` with what the worker gives for its places. Throws a refusal, and shows nothing of the output, when it did not run to its own end. */
@@ -107,7 +107,7 @@ function listen(deps: BrokerDeps): { readonly stop: Stop; readonly release: () =
     came = true;
     for (const handler of handlers) handler();
   });
-  return { stop: { came: () => came, promise, then: (handler) => (came ? handler() : void handlers.push(handler)) }, release };
+  return { stop: { came: () => came, promise, whenStopped: (handler) => (came ? handler() : void handlers.push(handler)) }, release };
 }
 
 // ---------------------------------------------------------------- the checks
@@ -282,7 +282,7 @@ async function runProgram(deps: BrokerDeps, plan: Plan, values: ReadonlyMap<stri
       if (ended === undefined) chunks[stream].push(chunk);
     },
   });
-  stop.then(() => end(stopped(), STOPPED_GRACE_MS));
+  stop.whenStopped(() => end(stopped(), STOPPED_GRACE_MS));
   const cancel = after(RUN_LIMIT_MS, () => end(new Refusal("the program ran for more than 5 minutes, so it was ended and nothing of the output is shown"), GRACE_MS));
   const code = await program.done;
   cancel();

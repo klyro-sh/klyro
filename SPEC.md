@@ -3579,8 +3579,13 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
   A broker program that treats an allowed argument as a command or a file can run it outside the sandbox.
   A place's pattern limits the text alone: a `number` can be read as an address, and a `word` as a host name without a dot or a file in the working folder, so the owner judges at signing whether a place can choose a host or a file.
   The list of refused programs is not complete, and a renamed interpreter passes it.
+  The `PATH` of a broker program is the worker's, without the folders a session can write, so the worker still chooses which others are in it and in what order.
+  A script that starts a program by its bare name can get another one of that name, so the owner signs one that uses full paths, as the signing dialog says.
   A path that an argument holds in another way (`-f/path`), a relative one, and one inside a file or a script are not checked for being where a session can write.
   Klyro looks at the files before the start, and a manager's session, which has no sandbox, can change a program that the owner's own tools can, such as one of Homebrew.
+  While a program runs, any process of the owner's OS user that is outside a sandbox can read its environment, and so the secret: a manager's or the triage's session could.
+  A worker's sandboxed command cannot: on macOS its sandbox refuses the read (`kern.procargs2`) for a process it did not start.
+  That was tried by hand and has no test, and it was not tried on Linux.
   A program that leaves its process group, or starts one that does, outlives the limit of a run.
   When `klyro` is killed with SIGKILL, the program goes on until it ends, and its folder stays until a run an hour later.
 
