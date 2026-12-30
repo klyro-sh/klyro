@@ -113,6 +113,7 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   signed("updates.channel", "enum", '"release"', { choices: ["branch", "release"] }),
   signed("updates.auto", "boolean", "false"),
   unsigned("updates.intervalMinutes", "integer", "30", { min: 10, max: 1440 }),
+  unsigned("lookout.enabled", "boolean", "false"),
   unsigned("releaseReminder.repo", "string", "null", { nullable: true }),
   unsigned("releaseReminder.afterDays", "integer", "14", { min: 1, max: 365 }),
   unsigned("watchdog.autoFix", "boolean", "true"),

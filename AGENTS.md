@@ -47,7 +47,7 @@ flowchart LR
   subgraph Jobs["Scheduled jobs (launchd / systemd)"]
     R["runner · 15 min"]
     C["clerk · 10 min<br/>+ janitor, at most hourly"]
-    D["daily · hourly<br/>snapshot, triage, scorecard"]
+    D["daily · hourly<br/>snapshot, triage, scorecard,<br/>lookout (off by default)"]
     S["inbox serve · kept alive<br/>web app + API"]
   end
   subgraph Sessions["Sessions on an AI runtime: Claude Code,<br/>or for a worker Codex CLI (preview),<br/>under tmux -L klyro"]
@@ -66,10 +66,10 @@ flowchart LR
 ```
 
 - **Code decides, models judge.**
-  The runner, the clerk, the janitor and the daily job make no model calls.
+  The runner, the clerk, the janitor and the daily job make no model calls, except the daily job's last step, the lookout, which is off by default.
   Managers, workers, daily triage and their helpers run inside sessions.
-  The decision inbox blind pick and explicit `local-ask` command are the only exceptions.
-  Both use a tool-free one-shot ask.
+  The decision inbox blind pick, the lookout and explicit `local-ask` command are the only exceptions.
+  All three use a tool-free one-shot ask.
 - **Sessions never wait on chat.**
   A manager blocks on its track's event file (`klyro events wait`) without model calls.
   A question for the owner becomes a decision in the inbox; the session keeps working on what does not depend on it.
@@ -120,7 +120,7 @@ flowchart LR
 - `src/activity-log.ts`: The activity log, `activity-log.jsonl`: who made each change in the web app or with a command in a terminal (client, device, signed or not).
   It has two writers: `dispatch` in `src/web/server.ts`, where `src/web/activity.ts` says which `POST` routes it records and what each line names, and `src/terminal-activity.ts`.
   Its one reader is the System page's Activity tab, through `src/web/activity-view.ts`; the words for its clients and actions are in `src/web/shared-activity.ts`, where a new recorded route needs a phrase.
-- `src/ask-runs.ts`: The record of the one-shot model calls Klyro makes for itself, today the blind pick (`ask-runs.jsonl`), with what each spent, for the token cost report.
+- `src/ask-runs.ts`: The record of the one-shot model calls Klyro makes for itself, the blind pick and the lookout (`ask-runs.jsonl`), with what each spent, for the token cost report.
 - `src/autoupdate.ts`: Auto update's scheduled tick and its `auto.json`.
 - `src/away.ts`: Away mode.
 - `src/bin.ts`: The `klyro` entry point.
@@ -297,6 +297,8 @@ flowchart LR
   - `finished-track.ts`: the clerk's question whether to close a track whose tickets are all closed, and what it does with the answer.
   - `holds.ts`: `holds.json`: why a manager put a ticket on hold and until when, for the Board alone.
   - `kept-findings.ts`: what the clerk does with a finding the AI review keeps when nobody asks the owner: the messages to the worker, the `finding-kept` events and their keys in `sent`.
+  - `lookout-steps.ts`: the steps the lookout may name, who acts on each and their words; it imports nothing, so the web app can load it.
+  - `lookout.ts`: the lookout (SPEC.md "Lookout"): which signals are due, the facts, the prompt, the check of the reply, the store of `lookout.json`, and one run, the last step of `klyro daily`.
   - `main-failure.ts`: how the clerk gives a failure of CI on `main` to a triage session, which `src/triage-start.ts` starts for it as for pull requests, or to the owner when it cannot (`main-failures.json`).
   - `merge-hold.ts`: the clerk's own hold for a merge answer: when it ends, and the "Hold it" that keeps it.
   - `merge-rules.ts`: the clerk's merge rules that need only the pull request (the settle time, what its files hold, whether it is ready, the quality gate and the evidence of a merge question).
@@ -421,7 +423,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only nine read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and six to look for them: `klyro check scan` in a pull request's commits, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for both), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only nine read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick or the lookout on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and six to look for them: `klyro check scan` in a pull request's commits, `klyro secret search` in a repository's whole history (`src/quality/stored-secrets.ts` for both), and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.

@@ -717,6 +717,7 @@ describe("klyro daily", () => {
     expect(lines[3]).toMatch(/^updates: /);
     expect(lines[4]).toBe("release reminder: off (releaseReminder.repo is not set)");
     expect(lines[5]).toBe("memory digest: no repo memory");
+    expect(lines[6]).toBe("lookout: off (lookout.enabled is false)");
     expect(failed).toBe(false);
     expect(tmux.some((a) => a.includes("new-session") && a.includes("klyro-triage"))).toBe(true);
 

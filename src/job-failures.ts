@@ -25,6 +25,7 @@ export const JOB_STEPS = [
   "daily/updates",
   "daily/release-reminder",
   "daily/memory-digest",
+  "daily/lookout",
   "runner/run",
   "clerk/run",
   "clerk/janitor",
@@ -132,8 +133,8 @@ function mayHoldSecret(text: string): boolean {
   return SECRET_PATTERNS.some((pattern) => text.includes(pattern));
 }
 
-/** What the record keeps of an error's text. */
-function recordedText(error: unknown): string {
+/** What the record keeps of an error's text: its first line, redacted. The lookout prints its error so too. */
+export function recordedText(error: unknown): string {
   const text = (error instanceof Error ? error.message : String(error)).trim();
   if (mayHoldSecret(text)) return SECRET_LEFT_OUT;
   const line = text.split(LINE_END)[0] ?? "";

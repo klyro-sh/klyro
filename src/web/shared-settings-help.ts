@@ -1241,6 +1241,17 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/autoupdate.ts",
     related: ["updates.auto"],
   },
+  "lookout.enabled": {
+    title: "Lookout",
+    what: "Has a model name the likely cause and one next step for each new or worse signal on System > Health. The hourly job asks at most 4 times in 24 hours, each time about up to 5 signals. This spends tokens on the blind pick's runtime. The model has no tools, and nothing acts on what it says.",
+    when: "Turn it on to learn why a ticket is slow without asking a session.",
+    default: "false: no model is asked about signals.",
+    options: onOff("New and worse signals are explained by a model, at most 4 asks a day.", "Signals show without a cause."),
+    risk: "low",
+    takesEffect: "now",
+    source: "src/pipeline/lookout.ts",
+    related: ["inbox.blindPickRuntime", "inbox.blindPickModel"],
+  },
   "releaseReminder.repo": {
     title: "Release reminder",
     what: "The repository, as owner/repo, whose signed releases you cut. The daily job then looks in Klyro's own clone, which must track that repository, and the Inbox shows one item while a release is due. Once main has the version to release, the job also reads CI on main from GitHub with your sign-in, and the item names the commit to tag with the commands for you to run. Code only, no model.",

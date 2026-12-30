@@ -320,7 +320,8 @@ export function normalise(input: ReturnType<typeof postSchema.parse>): Omit<Post
   };
 }
 
-function sameRef(a: string, b: string): boolean {
+/** Whether two texts name the same ticket or change; false when one is no ref. */
+export function sameRef(a: string, b: string): boolean {
   try {
     return ticketIdentity(parseTicketRef(a)) === ticketIdentity(parseTicketRef(b));
   } catch {

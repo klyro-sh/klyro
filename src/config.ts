@@ -520,6 +520,12 @@ export const configSchema = z.strictObject({
       intervalMinutes: z.number().int().min(10).max(24 * 60).default(30),
     })
     .prefault({}),
+  lookout: z
+    .strictObject({
+      /** Ask a model, on the blind pick's runtime, for the likely cause of a signal that is new or got worse (src/pipeline/lookout.ts). */
+      enabled: z.boolean().default(false),
+    })
+    .prefault({}),
   releaseReminder: z
     .strictObject({
       /** The repository whose releases the owner cuts, as owner/repo: the daily job reminds them in the Inbox when one is due. Null: no reminder. */

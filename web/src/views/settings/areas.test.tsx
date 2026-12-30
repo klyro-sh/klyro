@@ -72,6 +72,7 @@ describe("settings areas", () => {
       "updates.intervalMinutes",
       "releaseReminder.repo",
       "releaseReminder.afterDays",
+      "lookout.enabled",
       "watchdog.autoFix",
       "watchdog.thresholdMinutes",
       "watchdog.capPerHour",

@@ -24,7 +24,7 @@ const runSchema = z.object({
   /** When the ask started, in epoch ms, and how long it took. */
   at: whole,
   ms: whole,
-  purpose: z.enum(["blind-pick"]),
+  purpose: z.enum(["blind-pick", "lookout"]),
   runtime: z.string().regex(RUNTIME_ID),
   /** As configured, cleaned for a report; null when none is. */
   model: z

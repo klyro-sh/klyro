@@ -64,7 +64,7 @@ Klyro reaches your AI, your tracker and your code host through provider interfac
 
 - **Your repositories.** Agents work in clones and worktrees on your machine, and deliver each ticket as one change on your code host. Your tracker is the board: a ticket's status lives there, with no second board to keep in sync.
 - **Your AI providers.** Klyro uses your AI's sign-in, on your own account. The AI runtime, the model and the effort are set per role, so each job can get the model that suits it.
-- **Your infrastructure.** Klyro runs on your own Mac or Linux box. Nothing is hosted, and no other service calls it. It is cheap to leave running: waiting and checking happen in plain code, not in model calls.
+- **Your infrastructure.** Klyro runs on your own Mac or Linux box. Nothing is hosted, and no other service calls it. It is cheap to leave running: waiting and checking happen in plain code, not in model calls. One exception is off until you turn it on: the lookout (`lookout.enabled`), which asks a model why a ticket is slow, at most 4 times in 24 hours.
 - **Your decisions.** No agent merges, approves its own work or answers for you. Risky answers, such as a merge, are signed with your passkey (Touch ID on a Mac).
 
 ## Providers
