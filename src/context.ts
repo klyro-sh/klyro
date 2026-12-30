@@ -16,6 +16,7 @@ import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
 import { checkSection } from "./drafts/approved-sections.js";
+import type { AddedTicketSources } from "./drafts/added-ticket.js";
 import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
@@ -378,6 +379,11 @@ export async function planSources(deps: ContextDeps, ref: TicketRef): Promise<Pl
   return { store: new DraftStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }), tracker: trackerFor(trackers, ref) };
 }
 
+/** What `klyro ticket add` asks whether Klyro published the track from a draft. */
+export function addedTicketSources(deps: Pick<ContextDeps, "paths" | "clock">): AddedTicketSources {
+  return { store: new DraftStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }), events: eventBus(deps) };
+}
+
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */
 export function rolesSource(deps: Pick<ContextDeps, "paths" | "pluginDir">, passkeys: PasskeyStore): { view(): Promise<RolesView> } {
   return {
@@ -505,6 +511,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return reminder === undefined ? undefined : dueRelease(reminder);
     },
     misuses: () => readMisuses(deps.paths.stateDir),
+    sectionEdits: () => new DraftStore({ stateDir: deps.paths.stateDir, clock }).openEdits(),
     notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });

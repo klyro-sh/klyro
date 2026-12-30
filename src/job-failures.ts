@@ -25,6 +25,7 @@ export const JOB_STEPS = [
   "daily/updates",
   "daily/release-reminder",
   "daily/memory-digest",
+  "daily/sbom",
   "runner/run",
   "clerk/run",
   "clerk/janitor",

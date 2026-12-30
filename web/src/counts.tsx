@@ -49,7 +49,7 @@ export function CountsProvider({ known, health, children }: { known: boolean; he
   // The Inbox's own number while it is open and knows one; 0 is a number.
   const [own, setOwn] = useState<number>();
   // Labels on GitHub and the setup checks send no event: keep polling.
-  const waiting = usePoll(() => read<WaitingView>("/api/now/waiting"), COUNT_MS, { on: ["decision", "session", "sessions", "tracks"], always: true, off: !known });
+  const waiting = usePoll(() => read<WaitingView>("/api/now/waiting"), COUNT_MS, { on: ["decision", "session", "sessions", "tracks", "drafts"], always: true, off: !known });
   // A worker can end without an event: keep polling.
   const sessions = usePoll(() => read<SessionsResponse>("/api/sessions"), COUNT_MS, { on: ["session", "sessions"], always: true, off: !known });
   // A read the server's five-minute cache does not answer runs every check, a git fetch and calls to GitHub included: read it seldom.

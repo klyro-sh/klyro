@@ -133,6 +133,11 @@ const FAILED_QUESTION_PARTS = {
   ],
 } as const;
 
+/** The Inbox item about an edit of an approved section, whose "Settle" opens a dialog. */
+export const SECTION_EDIT = "section-edit:dr-0a1b2c3d:2";
+/** The ticket of that item, whose name nothing breaks. */
+export const EDITED_TICKET = LONG_REF;
+
 export const now = {
   at: AT,
   needsYou: [
@@ -186,6 +191,18 @@ export const now = {
         { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
         { kind: "ticket", label: "klyro-sh/klyro#205", href: "https://github.com/klyro-sh/klyro/issues/205" },
       ],
+    },
+    {
+      id: SECTION_EDIT,
+      kind: "ticket",
+      label: "Section edit",
+      title: `Did you make the changes to the approved section of ${EDITED_TICKET}?`,
+      text: `The approved section of ${EDITED_TICKET} was changed with your login, which counts as your approval. This may cover several edits, up to 2026-12-24 10:12:31 UTC. GitHub shows each edit behind "edited" above the issue's text: look at every one since the last you know. If one was not yours, or GitHub no longer has its text: stop the ticket's worker if one runs, put the approved text back, and settle this then.`,
+      ticket: EDITED_TICKET,
+      since: EARLIER,
+      link: LONG_URL,
+      actions: [{ id: "settle-section-edit", label: "Settle", issue: EDITED_TICKET, draft: "dr-0a1b2c3d", number: 2 }],
+      related: [{ kind: "ticket", label: EDITED_TICKET, href: LONG_URL }],
     },
   ],
   tracks: [

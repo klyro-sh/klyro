@@ -81,16 +81,16 @@ describe("publishedTickets", () => {
 
   it("gives the parent issue of each draft that opened one, with the draft's state", async () => {
     const w = await world();
-    expect(await w.store.publishedTracks()).toEqual([]);
+    expect(await w.store.publishedTracks()).toEqual({ tracks: [], problems: [] });
     const done = await w.published();
     w.clock.advance(1_000);
     const stopped = await w.publishedUntil("parent");
     w.clock.advance(1_000);
     await w.store.create(CONTENT, { author: OWNER, summary: "never published" });
-    expect(await w.store.publishedTracks()).toEqual([
+    expect(await w.store.publishedTracks()).toEqual({ problems: [], tracks: [
       { draft: done, state: "published", revision: 1, parent: { key: "o/r#1", url: "https://github.com/o/r/issues/1" } },
       { draft: stopped, state: "approved", revision: 1, parent: { key: "o/r#4", url: "https://github.com/o/r/issues/4" } },
-    ]);
+    ] });
   });
 
   it("takes no issue for published because of its marker", async () => {
