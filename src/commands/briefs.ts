@@ -272,7 +272,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const away = await awayMode(deps)
         .state()
         .catch(() => ({ away: false }));
-      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, away.away, codex ? "codex" : "claude-code", placeholders);
+      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, { away: away.away, kind: codex ? "codex" : "claude-code", secrets: placeholders });
       print(adapter.reply("session-start", { kind: "context", text: context }));
     });
 

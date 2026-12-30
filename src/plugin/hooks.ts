@@ -31,6 +31,13 @@ export interface SessionStartInput {
   readonly source?: string;
 }
 
+export interface SessionStartOptions {
+  readonly away?: boolean;
+  readonly kind?: "claude-code" | "codex";
+  /** Whether a worker's shell has placeholders of secrets. */
+  readonly secrets?: boolean;
+}
+
 /**
  * What a Klyro session learns when it starts or resumes: the shared rules,
  * its runtime's appendix to them, its role, its issue, and its playbook. On
@@ -39,15 +46,13 @@ export interface SessionStartInput {
  * cut. The appendix names and the cap come from modules that import nothing
  * (src/runtimes/<kind>/rules.ts): this reads no config. It reads only the
  * environment Klyro set and files of the plugin, so it is fast and needs no
- * network. `secrets` says that a worker's shell has placeholders of secrets.
+ * network.
  */
 export async function sessionStartContext(
   env: Env,
   input: SessionStartInput,
   rulesFile = join(pluginDir(), "rules", "KLYRO-RULES.md"),
-  away = false,
-  kind: "claude-code" | "codex" = "claude-code",
-  secrets = false,
+  { away = false, kind = "claude-code", secrets = false }: SessionStartOptions = {},
 ): Promise<string> {
   const playbookInText = kind === "codex";
   const appendixFile = join(pluginDir(), "rules", playbookInText ? CODEX_RULES_APPENDIX : CLAUDE_CODE_RULES_APPENDIX);

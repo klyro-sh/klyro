@@ -2832,7 +2832,7 @@ describe("hooks", () => {
     for (const [role, [lines, compacted]] of Object.entries(roles)) {
       for (const source of ["startup", "resume", "clear", "compact"]) {
         for (const away of [false, true]) {
-          const text = await sessionStartContext({ KLYRO_ROLE: role, KLYRO_REF: "o/r#2", KLYRO_SESSION: "s" }, { source }, undefined, away);
+          const text = await sessionStartContext({ KLYRO_ROLE: role, KLYRO_REF: "o/r#2", KLYRO_SESSION: "s" }, { source }, undefined, { away });
           expect(text, `${role} ${source}`).toBe([start + lines, ...(away ? [AWAY] : []), ...(source === "compact" ? [compacted] : [])].join("\n"));
         }
       }
@@ -2845,7 +2845,7 @@ describe("hooks", () => {
     expect(playbook.startsWith("# Klyro worker\n")).toBe(true);
     const env = { KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", KLYRO_SESSION: "s" };
     for (const source of ["startup", "resume", "clear", "compact"]) {
-      const text = await sessionStartContext(env, { source }, undefined, true, "codex");
+      const text = await sessionStartContext(env, { source }, undefined, { away: true, kind: "codex" });
       const parts = [rules.trim(), appendix.trim(), "## This session", "- Ticket: o/r#2.", `\`${join(pluginDir(), "skills")}\``, AWAY, ...(source === "compact" ? [COMPACTED] : []), playbook];
       const at = parts.map((part) => text.indexOf(part));
       expect(at).not.toContain(-1);
@@ -2864,14 +2864,14 @@ describe("hooks", () => {
   it("has room for the line on secrets in the longest start text of a worker, and gives it to no other role", async () => {
     const env = { KLYRO_ROLE: "worker", KLYRO_REF: `${"o/".padEnd(43, "r")}#2`, KLYRO_SESSION: "klyro-worker-".padEnd(45, "s") };
     expect([env.KLYRO_REF.length, env.KLYRO_SESSION.length]).toEqual([45, 45]);
-    const text = await sessionStartContext(env, { source: "compact" }, undefined, true, "claude-code", true);
+    const text = await sessionStartContext(env, { source: "compact" }, undefined, { away: true, secrets: true });
     expect(text).toContain(`- Ticket: ${env.KLYRO_REF}.\n- Secrets: \`klyro worker secrets\` lists yours.\n`);
     expect(text).toContain(AWAY);
     expect(text.endsWith(COMPACTED)).toBe(true);
     expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_CONTEXT_LIMIT);
     expect(text).not.toContain("cut short");
     for (const role of ["manager", "triage", "track-author"]) {
-      expect(await sessionStartContext({ ...env, KLYRO_ROLE: role }, { source: "startup" }, undefined, false, "claude-code", true), role).not.toContain("- Secrets:");
+      expect(await sessionStartContext({ ...env, KLYRO_ROLE: role }, { source: "startup" }, undefined, { secrets: true }), role).not.toContain("- Secrets:");
     }
   });
 
@@ -2886,7 +2886,7 @@ describe("hooks", () => {
   });
 
   it("prints another role's playbook for Codex the same way", async () => {
-    const text = await sessionStartContext({ KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" }, { source: "startup" }, undefined, false, "codex");
+    const text = await sessionStartContext({ KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" }, { source: "startup" }, undefined, { kind: "codex" });
     expect(text).toContain("read the manager playbook below");
     expect(text).toContain("\n# Klyro manager\n");
   });

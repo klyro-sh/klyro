@@ -112,12 +112,14 @@ export class SharedStoreReader {
  * The secrets of a session's part that count now, for the proxy, for the
  * session's shell and for `klyro worker secrets`. The environment of the file
  * holds until the session's next start: another one by now gives nothing.
+ * One without a variable or a host, such as a secret only broker commands use,
+ * has nothing a request or a shell could take, so it is left out.
  * Throws what the read of the environments throws, and never opens the secret store.
  */
 export async function countingSecrets(part: EgressFileSecrets, environments: EgressSecretSources["environments"]): Promise<readonly EnvironmentSecret[]> {
   const now = await environments.forTicket(parseTicketRef(part.track), part.repo);
   if (now.kind !== "environment" || now.name !== part.environment) return [];
-  return now.secrets.filter(({ secret }) => part.names.includes(secret));
+  return now.secrets.filter(({ secret, variable, hosts }) => part.names.includes(secret) && variable !== "" && hosts.length > 0);
 }
 
 /** What an instance asks for its session's secrets. */
