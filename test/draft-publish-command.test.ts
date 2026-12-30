@@ -496,6 +496,14 @@ describe("--dry-run", () => {
   };
   const headings = (lines: readonly string[]) => lines.filter((_, i) => i > 0 && lines[i - 1] === "").slice(0, -1);
 
+  it("reads the draft's plan once", async () => {
+    const w = await world();
+    const id = await w.approved();
+    const reads = vi.spyOn(DraftStore.prototype, "revision");
+    expect((await w.publish(id, ["--dry-run"])).code).toBe(0);
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+
   it("prints its parts in order, and who can read each repository", async () => {
     const w = await world();
     Object.assign(w.host.visibility, { "o/app": "public", "o/open": "down" });

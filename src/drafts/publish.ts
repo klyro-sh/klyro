@@ -199,7 +199,11 @@ export type PublishAudience = { readonly hash: string } & (
 
 /** Who can read what publishing is still to open. It writes nothing and calls no tracker, and asks the code host only about a draft that passed its checks. */
 export async function publishAudience(id: string, options: Pick<PublishOptions, "parentRepo">, deps: Pick<PublishDeps, "store" | "run" | "providers">): Promise<PublishAudience> {
-  const { state, revision: { hash }, issues, steps } = await publishPlan(id, options, deps);
+  return audienceOf(await publishPlan(id, options, deps), deps);
+}
+
+/** The audience of a plan that was read already, so that both are of one read of the draft. */
+export async function audienceOf({ state, revision: { hash }, issues, steps }: PublishPlan, deps: Pick<PublishDeps, "run" | "providers">): Promise<PublishAudience> {
   const done = new Set(steps.filter((step) => step.done).map(({ name }) => name));
   const open = issues.filter(({ step }) => !done.has(step));
   if (open.length === 0) return { hash, to: "nowhere" };

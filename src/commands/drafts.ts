@@ -83,12 +83,8 @@ export function registerDraftCommands(program: Command, deps: ContextDeps, io: D
 /** Where the parent goes, for the calls that take it. */
 const parentOf = ({ parentRepo }: PublishFlags): { readonly parentRepo?: string } => (parentRepo === undefined ? {} : { parentRepo });
 
-const changedMeanwhile = (id: string): Refusal => new Refusal(`draft ${id} changed while Klyro read it; run the command again`);
-
 async function dryRun(drafts: DraftsService, id: string, options: PublishFlags): Promise<string[]> {
-  const plan = await drafts.publishPlan(id, parentOf(options));
-  const audience = await drafts.publishAudience(id, parentOf(options));
-  if (audience.hash !== plan.revision.hash) throw changedMeanwhile(id);
+  const { plan, audience } = await drafts.publishPreview(id, parentOf(options));
   return planLines(plan, audience);
 }
 
@@ -132,7 +128,7 @@ class Publishing {
   /** Says where the issues go, and asks when somebody else can read them, or may. Any answer but yes ends the command. */
   private async askAboutReaders(view: DraftView): Promise<void> {
     const audience = await this.drafts.publishAudience(this.id, parentOf(this.options));
-    if (audience.hash !== view.revision.hash) throw changedMeanwhile(this.id);
+    if (audience.hash !== view.revision.hash) throw new Refusal(`draft ${this.id} changed while Klyro read it; run the command again`);
     const open = openAudienceLines(audience);
     if (open === undefined) return audienceLines(audience).forEach(this.print);
     // Beside the question, so that an output sent to a file hides none of it.
