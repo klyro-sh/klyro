@@ -276,14 +276,16 @@ describe("klyro egress serve", () => {
     await server.scan();
     const report = ports.open.get(P)!.secrets!.onMisuse!;
     const settle = (): Promise<void> => server.misuses.settled();
-    /** Ends the server, moving the time only when it waits for it; gives the milliseconds that took. */
-    const shutdown = async (): Promise<number> => {
+    /** Ends the server, moving the time only when it waits for it; gives the milliseconds that took. With `lockHeld` the time moves also while a write waits. */
+    const shutdown = async ({ lockHeld = false } = {}): Promise<number> => {
       const from = clock.now();
       let done = false;
       const ending = server.shutdown().then(() => (done = true));
       while (!done) {
-        // Long enough for the files of an attempt.
         for (let i = 0; i < 200 && !done; i++) await turn();
+        // A real write can take longer than those turns on a slow disk, and the server's one second for it
+        // must not pass meanwhile. A write that waits for a held lock ends only when the time moves.
+        if (!done && !lockHeld) await settle();
         if (!done) await timers.advance(100, async () => {});
       }
       await ending;
@@ -357,7 +359,7 @@ describe("klyro egress serve", () => {
     await writeFile(`${w.file}.lock`, `${process.pid}\n`);
     w.report(misuse());
     if (hangs) w.ports.hanging.add(P);
-    expect(await w.shutdown()).toBeLessThanOrEqual(hangs ? 3_000 : 1_000);
+    expect(await w.shutdown({ lockHeld: true })).toBeLessThanOrEqual(hangs ? 3_000 : 1_000);
     await unlink(`${w.file}.lock`);
     await w.settle();
     expect(await w.counts()).toEqual([]);
