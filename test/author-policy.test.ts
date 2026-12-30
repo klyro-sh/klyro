@@ -248,6 +248,51 @@ describe("what a track author may read", () => {
     path: ["managers"],
   };
 
+  /** Every use of the state folder that could lead to a name in it past `join`: a path function, a template, a sum, or another name for the folder. */
+  const elsewhere = (source: string) => {
+    const folder = String.raw`(?:[\w.]+\.)?(?:s|realS)tateDir\b`;
+    const forms = [
+      String.raw`\b(?:resolve|relative|normalize|dirname|realpath|absolute|real)\(\s*${folder}[^()]*\)[^\s,;)]*`,
+      String.raw`\$\{${folder}\}[^\s"'\x60]*`,
+      String.raw`\b${folder}\s*\+(?!\+)[^\n]*`,
+      String.raw`\b\w+\s*=\s*(?:await\s+)?${folder}(?=\s*[;,)\n]|\s*\?\?)`,
+      String.raw`\b(?!(?:s|realS)tateDir\b)\w+:\s*${folder}(?=\s*[,})\n])`,
+      String.raw`\b(?:s|realS)tateDir:\s*(?!(?:string|stateDir|realStateDir)\b)\w+(?=\s*[,}])`,
+    ];
+    return [...source.matchAll(new RegExp(forms.join("|"), "g"))].map((match) => match[0]);
+  };
+  /** Each of those in src/. They name the folder itself, or one below it that is decided: `repos`, `worktrees`, `sessions` or `role-plugin`. */
+  const ELSEWHERE: readonly string[] = [
+    "cli.ts: ${paths.stateDir}\\n",
+    "commands/decisions.ts: KLYRO_STATE_DIR: stateDir",
+    "doctor.ts: ${deps.paths.stateDir}",
+    "helper.ts: ${deps.stateDir},",
+    "helper.ts: ${trusted.stateDir}",
+    "helper.ts: KLYRO_STATE_DIR: deps.stateDir",
+    "helper.ts: dirname(stateDir)",
+    "helper.ts: resolve(deps.stateDir)",
+    "helper.ts: resolve(paths.stateDir)",
+    "janitor/janitor.ts: cwd: this.deps.stateDir",
+    "pipeline/trust.ts: realpath(stateDir)",
+    "pipeline/trust.ts: relative(stateDir, record.worktree?.repoDir ?? \"\")}`",
+    "runtimes/codex/session-file.ts: realpath(stateDir)",
+    "runtimes/codex/session-profile.ts: ${realStateDir}/repos",
+    "runtimes/codex/session-profile.ts: ${realStateDir}/worktrees/",
+    "runtimes/codex/session-profile.ts: realpath(stateDir)",
+    "runtimes/codex/session-readiness.ts: ${stateDir}/repos/*/*/.git/${path}",
+    "runtimes/codex/session-readiness.ts: realStateDir: disposable",
+    "runtimes/codex/session-readiness.ts: stateDir: disposable",
+    "runtimes/opencode/index.ts: cwd: stateDir",
+    "secret-store/sops-age.ts: cwd: stateDir",
+    "sessions/launch-record.ts: KLYRO_STATE_DIR: current.stateDir",
+    "sessions/launched-with.ts: realpath(stateDir)",
+    "sessions/restore.ts: stateDir = sessions.stateDir",
+    "sessions/sandbox.ts: absolute(input.stateDir)}/role-plugin/**`",
+    "sessions/service.ts: KLYRO_STATE_DIR: this.deps.stateDir",
+    "sessions/service.ts: real(stateDir)",
+    "token-cost.ts: resolve(stateDir)",
+  ];
+
   /**
    * Whether a read rule covers a path. This file's own matcher, not Claude
    * Code's: `**` is any text, `*` any text without a slash, `~` the home
@@ -304,6 +349,28 @@ describe("what a track author may read", () => {
     expect([...new Set(found)].sort()).toEqual(Object.keys(BUILT).sort());
     expect(undecided(Object.values(BUILT).flat())).toEqual([]);
     expect(built('join(stateDir, NEW_DIR, "x"); join(this.deps.stateDir, `new-${id}.json`); join(stateDir, "text")')).toEqual(["NEW_DIR", "`new-${id}.json`"]);
+  });
+
+  it("knows every other way src/ uses the state folder", async () => {
+    const root = join(import.meta.dirname, "..", "src");
+    const files = (await readdir(root, { recursive: true })).filter((file) => /\.tsx?$/.test(file));
+    const found = (await Promise.all(files.map(async (file) => elsewhere(await readFile(join(root, file), "utf8")).map((use) => `${file}: ${use}`)))).flat();
+    // A new one goes in ELSEWHERE once the names it leads to are in one of the lists, and one that is gone leaves it.
+    expect([...new Set(found)].sort()).toEqual([...ELSEWHERE].sort());
+  });
+
+  it.each([
+    'resolve(stateDir, "new")',
+    'resolve(this.deps.stateDir, NEW)',
+    "`${stateDir}/new`",
+    "`${deps.paths.stateDir}/${name}`",
+    'paths.stateDir + "/new"',
+    "const dir = paths.stateDir;",
+    "const dir = await realpath(stateDir);",
+    "const { stateDir: dir } = paths;",
+    "write({ dir: deps.stateDir })",
+  ])("finds the use in %s", (source) => {
+    expect(elsewhere(source)).toHaveLength(1);
   });
 
   it("is decided for the names that src/ builds another way or SPEC.md lists", () => {
