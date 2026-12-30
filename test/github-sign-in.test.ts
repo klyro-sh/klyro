@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodeHostSignIn } from "../src/codehost/sign-in-row.js";
 import { createAdminService } from "../src/commands/admin.js";
@@ -309,11 +309,12 @@ describe("Health after a sign-in", () => {
     };
     const check = async (query = "") => {
       const url = `${API_PREFIX}/health${query}`;
-      const req = Object.assign(Readable.from([]), { method: "GET", url, headers: { "x-klyro": "1" } }) as unknown as IncomingMessage;
-      let text = "";
-      const res = { writeHead: () => res, end: (chunk?: unknown) => void (text += String(chunk ?? "")) };
-      await dispatch(req, res as unknown as ServerResponse, new URL(url, origin), localhostHandlers(handling), "local", recordingOf(handling, handling.page));
-      return healthSchema.parse(JSON.parse(text)).checks.find((c) => c.name === "github");
+      // Node's own request and answer, on a socket that is never connected.
+      const req = Object.assign(new IncomingMessage(new Socket()), { method: "GET", url, headers: { "x-klyro": "1" } });
+      const res = new ServerResponse(req);
+      const end = vi.spyOn(res, "end").mockReturnValue(res);
+      await dispatch(req, res, new URL(url, origin), localhostHandlers(handling), "local", recordingOf(handling, handling.page));
+      return healthSchema.parse(JSON.parse(String(end.mock.calls[0]?.[0]))).checks.find((c) => c.name === "github");
     };
 
     expect(await check()).toMatchObject({ status: "fail", fixes: [{ kind: "page", setting: "providers.codeHost", command: LOGIN }] });
