@@ -271,7 +271,7 @@ describe("a crash and a second process", () => {
     const failing = vi.spyOn(Object.getPrototypeOf(w.queue), "write");
     let made = false;
     failing.mockImplementation(async function (this: { file: string }, text: unknown) {
-      if (made) throw new Error("the disk is full");
+      if (made) throw Object.assign(new Error("ENOSPC: no space left on device, open '/Users/MARKER/push-queue.json'"), { errno: -28, code: "ENOSPC", syscall: "open" });
       made = (JSON.parse(String(text)) as PushQueue).pushes.length > 0;
       await writeFile(this.file, String(text));
     });
@@ -287,7 +287,7 @@ describe("a crash and a second process", () => {
     w.r.now = w.make();
     await w.after(HOUR);
     expect(w.sent()).toHaveLength(4);
-    expect(w.lines).toEqual(["push notifications: the disk is full"]);
+    expect(w.lines).toEqual(["push notifications: ENOSPC: no space left on device, open '<path>'"]);
   });
 
   it("sends each item once with two notifiers on one folder, and does nothing while another holds the lock", async () => {

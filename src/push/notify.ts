@@ -134,7 +134,7 @@ export class PushNotifier {
     try {
       if (await this.whole()) this.said.clear();
     } catch (error) {
-      this.logOnce(`push notifications: ${safeText(error instanceof Error ? error.message : "unknown error")}`);
+      this.logOnce(`push notifications: ${causeOf(error)}`);
     }
   }
 
@@ -413,7 +413,7 @@ export class PushNotifier {
 }
 
 /**
- * Why `send` rejected, for the log. The phones', the clients' and the secret
+ * Why a pass failed or `send` rejected, for the log. The phones', the clients' and the secret
  * store's own errors, and the system's, hold no key, push token or title. Any
  * other error can quote what it was given, as a `SyntaxError` does, so only its
  * name is told.
