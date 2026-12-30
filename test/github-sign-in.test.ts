@@ -5,18 +5,19 @@ import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodeHostSignIn } from "../src/codehost/sign-in-row.js";
 import { createAdminService } from "../src/commands/admin.js";
-import { PasskeyStore } from "../src/decisions/passkey.js";
+import { loadConfig } from "../src/config.js";
+import { activityLog, type ContextDeps, createInbox, eventBus, identityCodes, identityStore, openSessions, settingsService, signInConfig, trackRegistry } from "../src/context.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { runDoctor } from "../src/doctor.js";
 import type { RunOptions, RunResult } from "../src/exec.js";
 import { obtainCredentials } from "../src/github/codehost.js";
 import { githubSignIn, githubSignInPlan } from "../src/github/sign-in.js";
 import type { Env } from "../src/paths.js";
 import { Refusal } from "../src/refusal.js";
-import type { Recording } from "../src/web/activity.js";
 import { API_PREFIX } from "../src/web/api.js";
 import { codeHostViewSchema, healthSchema } from "../src/web/schemas-admin.js";
-import { dispatch, type Handling, localhostHandlers } from "../src/web/server.js";
-import { WebViews, type WebViewDeps } from "../src/web/views.js";
+import { dispatch, type Handling, localhostHandlers, recordingOf } from "../src/web/server.js";
+import { WebViews } from "../src/web/views.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 /** The judge of the sign-in to GitHub, for each row of the table in SPEC.md's `GET /admin/code-host`. */
@@ -278,17 +279,40 @@ describe("Health after a sign-in", () => {
     let gh = GH["signed out"];
     const run = fakeRunner((program) => (program === "gh" ? gh : { code: 127 })).run;
     const github = { fetch: (async () => takes(undefined)) as typeof fetch, throttle: false };
-    const deps = { env: {}, paths, clock, run, github };
-    const doctor = () => runDoctor({ ...deps, platform: "darwin", nodeVersion: "v26.13.1", keyExchange: async () => ({ protocol: "TLSv1.3", group: "X25519MLKEM768" }) });
-    const views = new WebViews({ clock, doctor } as unknown as WebViewDeps);
-    const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
-    const handlers = localhostHandlers({ passkeys, clock, admin: createAdminService(deps, views, passkeys) } as unknown as Handling);
+    const deps: ContextDeps = { env: {}, paths, clock, run, github };
+    const { inbox, passkeys } = await createInbox(deps);
+    const settings = settingsService(deps);
+    const views = new WebViews({
+      registry: trackRegistry(paths),
+      tracks: async () => Promise.reject(new Error("no track is read here")),
+      sessions: async () => ({ list: async () => [] }),
+      store: inbox.store,
+      settled: async () => false,
+      events: eventBus(deps),
+      doctor: () => runDoctor({ env: deps.env, paths, clock, run, github, platform: "darwin", nodeVersion: "v26.13.1", keyExchange: async () => ({ protocol: "TLSv1.3", group: "X25519MLKEM768" }) }),
+      config: async () => (await loadConfig(paths.configFile)).config,
+      settings,
+      clock,
+    });
+    const origin = "http://localhost:6767";
+    const signIn = signInConfig(deps);
+    const handling: Handling = {
+      inbox, passkeys, clock, views, settings, port: 6767,
+      admin: createAdminService(deps, views, passkeys),
+      activity: activityLog(deps),
+      identity: identityStore(deps),
+      identityCodes: identityCodes(deps),
+      signInConfig: signIn,
+      openSessions: openSessions(deps, { signInConfig: signIn }),
+      signer: new Signer({ passkeys, clock, origin }),
+      page: { origin, onHost: () => true, peer: () => undefined, kind: "local-browser", passkey: async () => undefined, recovery: "" },
+    };
     const check = async (query = "") => {
       const url = `${API_PREFIX}/health${query}`;
       const req = Object.assign(Readable.from([]), { method: "GET", url, headers: { "x-klyro": "1" } }) as unknown as IncomingMessage;
       let text = "";
       const res = { writeHead: () => res, end: (chunk?: unknown) => void (text += String(chunk ?? "")) };
-      await dispatch(req, res as unknown as ServerResponse, new URL(url, "http://localhost:6767"), handlers, "local", {} as Recording);
+      await dispatch(req, res as unknown as ServerResponse, new URL(url, origin), localhostHandlers(handling), "local", recordingOf(handling, handling.page));
       return healthSchema.parse(JSON.parse(text)).checks.find((c) => c.name === "github");
     };
 

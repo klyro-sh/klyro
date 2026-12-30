@@ -315,7 +315,7 @@ const VIEW_READY: Readonly<Record<string, string>> = {
   "/authorize": ".authorize-buttons .k-button-primary:enabled",
   "/studio-approve": ".studio-actions .k-button-primary:enabled",
   "/runtime-sign-in": ".runtime-sign-in .k-button-primary:enabled",
-  "/code-host-sign-in": ".runtime-sign-in .k-button-primary:enabled",
+  "/code-host-sign-in": ".sign-in-page .k-button-primary:enabled",
 };
 
 /** The views with a bar that sticks at every width, not only on a phone. */

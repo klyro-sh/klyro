@@ -7,7 +7,6 @@ import { macPasskey } from "../signed-config";
 import { visibleText } from "../visible-text";
 import { sectionHref, settingHref } from "./settings/areas";
 import { NeedsPasskey, SignInRun, TerminalCommand } from "./SignInRun";
-import "./runtime-sign-in.css";
 
 const STATUS = "/api/admin/runtimes";
 const START = "/api/admin/runtime-sign-in";
@@ -54,7 +53,7 @@ export function RuntimeSignIn({ runtime, sessions }: { runtime: string; sessions
 
   if (known === undefined) {
     return (
-      <section className="view runtime-sign-in">
+      <section className="view sign-in-page runtime-sign-in">
         <h1>Sign in to a runtime</h1>
         {unread === undefined ? <LoadingState /> : <ErrorState title="Could not read the runtimes" message={unread} onRetry={() => void load()} />}
       </section>
@@ -71,7 +70,7 @@ export function RuntimeSignIn({ runtime, sessions }: { runtime: string; sessions
 
   const refusal = row === undefined ? undefined : refusalOf(row, sessions, known.passkey);
   return (
-    <section className="view runtime-sign-in">
+    <section className="view sign-in-page runtime-sign-in">
       <h1>Sign in to a runtime</h1>
       {row === undefined ? (
         <p>

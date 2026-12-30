@@ -6,7 +6,6 @@ import { macPasskey } from "../signed-config";
 import { settingHref } from "./settings/areas";
 import { readCodeHostSignIn, variableOf } from "./settings/CodeHostSignIn";
 import { NeedsPasskey, SignInRun, TerminalCommand } from "./SignInRun";
-import "./runtime-sign-in.css";
 
 const TARGET = { provider: "github" } as const;
 
@@ -48,7 +47,7 @@ export function CodeHostSignIn() {
 
   if (known === undefined) {
     return (
-      <section className="view runtime-sign-in">
+      <section className="view sign-in-page">
         <h1>Sign in to GitHub</h1>
         {unread === undefined ? <LoadingState /> : <ErrorState title="Could not read the sign-in to GitHub" message={unread} onRetry={() => void load()} />}
       </section>
@@ -63,7 +62,7 @@ export function CodeHostSignIn() {
     return stateOf(answer);
   };
   return (
-    <section className="view runtime-sign-in">
+    <section className="view sign-in-page">
       <h1>Sign in to GitHub</h1>
       <p>
         <a href={settingHref("providers.codeHost")}>Back to GitHub in Settings</a>

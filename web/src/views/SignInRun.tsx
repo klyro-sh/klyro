@@ -7,6 +7,7 @@ import { signChange } from "../signed-config";
 import { sectionHref } from "./settings/areas";
 import { LiveTerminal, type TerminalEnd } from "./terminal/LiveTerminal";
 import { signInTerminalUrl } from "./terminal/protocol";
+import "./sign-in-page.css";
 import "./terminal/terminal.css";
 
 /** What the server answers to a signed start. The run opens the terminal once; it stays in this page's memory and shows nowhere. */

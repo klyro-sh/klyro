@@ -71,10 +71,10 @@ const button = (name = "Sign in") => main().queryByRole("button", { name });
 const press = (name?: string) => act(async () => void fireEvent.click(button(name) ?? expect.fail(`no button ${name ?? "Sign in"}`)));
 const posts = (path?: string) => calls.filter((c) => c.body !== undefined && (path === undefined || c.path === path));
 const reads = () => calls.filter((c) => c.path === PATH).length;
-const line = () => document.querySelector<HTMLElement>(".runtime-sign-in > .status");
+const line = () => document.querySelector<HTMLElement>(".sign-in-page > .status");
 const said = (text: string) => waitFor(() => expect(line()?.textContent).toBe(text));
 /** The page's facts, each label with its text. */
-const facts = () => Object.fromEntries([...document.querySelectorAll(".runtime-sign-in dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
+const facts = () => Object.fromEntries([...document.querySelectorAll(".sign-in-page dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
 async function open() {
   at("/code-host-sign-in");
@@ -143,7 +143,7 @@ describe("before a sign-in", () => {
     await open();
     expect(facts()["Account of GH_TOKEN"]).toBe(MARKUP);
     expect(main().getByText(`To get it: ${MARKUP}`)).toBeTruthy();
-    expect(document.querySelector(".runtime-sign-in img")).toBeNull();
+    expect(document.querySelector(".sign-in-page img")).toBeNull();
   });
 
   it("offers no Sign in without a passkey, and links to where one is registered", async () => {
