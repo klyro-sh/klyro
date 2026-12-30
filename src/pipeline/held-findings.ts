@@ -9,7 +9,8 @@ import type { SessionService } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import type { PullHost } from "./clerk.js";
 import { errorReason } from "./errors.js";
-import { askedAgainLead, askedWith, askFindingLead, type FindingKey, findingFact, findingOf, GATE_TAKES_BACK, isSigned, lostAskAgain, type LostQuestion, lostQuestion, newestAnswer, parseFindingQuestionId, questionsAbout, signedMention, standingOf, takenBackForGate } from "./finding-answers.js";
+import { askedAgainLead, askedWith, askFindingLead, type FindingKey, findingFact, findingOf, GATE_TAKES_BACK, isSigned, lostAskAgain, lostQuestion, newestAnswer, parseFindingQuestionId, questionsAbout, signedMention, standingOf, takenBackForGate } from "./finding-answers.js";
+import { KeptFindings, WORKER_TOLD, type WorkerTold } from "./kept-findings.js";
 import { type FindingSeverity, type ReviewerState, reviewerStates, SAFE_PATH, SEVERITIES, sameLogin, type StateFinding, type StateStatus, time } from "./reviewer-state.js";
 import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
@@ -553,62 +554,11 @@ function standsWorkerKey(decisionId: string, head: string): string {
   return `finding-stands-worker:${decisionId}:${head}`;
 }
 
-/** Whether the worker heard that the owner's "fix" stands on this head. */
-type WorkerTold = "told" | "no-worker" | "not-sent";
-
-const WORKER_TOLD: Readonly<Record<WorkerTold, string>> = {
-  told: "Klyro told the worker to fix it.",
-  "no-worker": "No live worker was found to tell; Klyro tries again on its next run.",
-  "not-sent": "The message to the worker could not be sent; Klyro tries again on its next run.",
-};
-
 /** The detail of a `finding-stands` event: Klyro's words, refs, a short SHA and ids only. `lost` is a question asked again that a new head took back. */
 export function findingStandsDetail(at: { findingId: string; pr: string; sha7: string; decisionId: string; worker: WorkerTold; lost?: string | undefined }): string {
   const command = `\`klyro decision ask-again ${at.decisionId} --reason "<why>"\``;
   const lost = at.lost === undefined ? "" : ` The question ${at.lost}, asked again, was withdrawn unanswered because of a new head: ask again if the finding still cannot be fixed as asked.`;
   return `${at.pr}: the AI review still keeps finding ${at.findingId} at ${at.sha7}. The owner's "fix" stands (decision ${at.decisionId}), so Klyro does not ask them again. ${WORKER_TOLD[at.worker]} If it cannot be fixed as asked: ${command}.${lost}`;
-}
-
-/** On how many other heads a worker must have been told to fix a finding before it goes to the manager. */
-const TRIES_BEFORE_MANAGER = 2;
-
-/** The fixed message a worker gets when the review keeps a finding and nobody asks the owner. `earlier`: the other heads on which it was told to fix it. */
-export function findingKeptText(findingId: string, pr: string, sha7: string, earlier: number): string {
-  if (earlier < TRIES_BEFORE_MANAGER) {
-    return `Klyro: the AI review keeps finding ${findingId} on ${pr} at ${sha7}. Fix it and push; do not contest it again. Its reason stands in klyro change comments ${pr}. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`;
-  }
-  return `Klyro: the AI review still keeps finding ${findingId} on ${pr} at ${sha7}, after you were told to fix it on ${earlier} earlier heads. Do not try to fix this finding again on your own; go on with the others. Tell your manager with klyro worker ask what you tried and why the review keeps it.`;
-}
-
-/** What starts the `sent` key of every `finding-kept` event; the PR and the head end it, so `keptOnHead` finds it. */
-const KEPT_EVENT = "finding-kept:";
-
-/** Whether a `finding-kept` event about this PR's head went to the manager. The watchdog then sends the worker no message to fix or contest. */
-export function keptOnHead(sent: ClerkState["sent"], pr: string, head: string): boolean {
-  const end = `:${pr}:${head}`.toLowerCase();
-  return Object.keys(sent).some((key) => key.startsWith(KEPT_EVENT) && key.toLowerCase().endsWith(end));
-}
-
-const KEPT_WORKER_TOLD: Readonly<Record<WorkerTold, string>> = { ...WORKER_TOLD, told: "Klyro told the worker to leave it and to write to you." };
-const TOOK_BACK: Readonly<Record<LostQuestion["by"], string>> = { clerk: "Klyro's clerk withdrew it unanswered, as after a new head", owner: "the owner withdrew it" };
-
-/** The detail of a `finding-kept` event: Klyro's words, refs, a short SHA and ids only. `lost` is a question of the manager's that was taken back; the worker is then not told. */
-export function findingKeptDetail(at: {
-  findingId: string;
-  ticket: string;
-  pr: string;
-  sha7: string;
-  earlier: number;
-  twoReviewers: boolean;
-  worker?: WorkerTold;
-  lost?: { readonly id: string; readonly by: LostQuestion["by"] };
-}): string {
-  const lost = at.lost === undefined ? "" : ` Your question ${at.lost.id} has no answer: ${TOOK_BACK[at.lost.by]}.`;
-  const told = at.worker === undefined ? "Klyro sent the worker no message with this event." : KEPT_WORKER_TOLD[at.worker];
-  const ask = at.twoReviewers
-    ? "two reviewers hold a finding with this id, so ask the owner with an ordinary decision (`klyro decision post`)"
-    : `ask the owner with \`klyro decision ask-finding ${at.ticket} ${at.findingId} --reason "<why>"\``;
-  return `${at.pr}: the AI review still keeps finding ${at.findingId} at ${at.sha7}. The worker was told to fix it on ${at.earlier} earlier ${at.earlier === 1 ? "head" : "heads"}.${lost} ${told} When neither a fix nor a correction of the brief settles it: ${ask}.`;
 }
 
 /** What the held-finding flow needs from the clerk's services. */
@@ -649,11 +599,14 @@ export interface HeldFindingsRun {
 export class HeldFindings {
   /** Whether each answer read this run may be acted on, by decision and when it was answered. */
   private readonly signatures = new Map<string, Promise<boolean>>();
+  private readonly kept: KeptFindings;
 
   constructor(
     private readonly deps: HeldFindingsDeps,
     private readonly run: HeldFindingsRun,
-  ) {}
+  ) {
+    this.kept = new KeptFindings(deps, run);
+  }
 
   private get dry(): boolean {
     return this.deps.dryRun === true;
@@ -1014,7 +967,7 @@ export class HeldFindings {
 
     const standing = standingOf(newest, signed, finding.severity);
     if (standing.kind === "stands") return this.stands(ticket, pull, about, standing.decision, questions, workerName);
-    if (!asks) return this.keepFixing(ticket, pull, about, questions, workerName, twoReviewers);
+    if (!asks) return this.kept.keepFixing(ticket, pull, about, questions, workerName, twoReviewers);
     return this.ask(ticket, pull, finding, questions, standing.again);
   }
 
@@ -1045,7 +998,7 @@ export class HeldFindings {
   private tellTakenBackHere(ticket: string, pull: LinkedPull, finding: FindingKey, questions: readonly Decision[], twoReviewers: boolean): void {
     const lost = lostQuestion(questions, finding);
     if (lost === undefined || askedWith(lost.decision) !== "ask-finding" || !onHead(lost.decision, pull)) return;
-    if (this.lostGoesOut(pull, lost)) this.tellLost(ticket, pull, finding, lost, twoReviewers);
+    if (this.kept.lostGoesOut(pull, lost)) this.kept.tellLost(ticket, pull, finding, lost, twoReviewers);
   }
 
   /**
@@ -1063,78 +1016,6 @@ export class HeldFindings {
       this.run.note(`${id}: not withdrawn (${errorReason(error)}); looked at again next run`);
       return decision;
     }
-  }
-
-  /** Nobody asks the owner about this finding: the worker is told to fix it, and from the third head on to leave it to the manager, who gets an event. */
-  private async keepFixing(ticket: string, pull: LinkedPull, finding: FindingKey, questions: readonly Decision[], workerName: string | undefined, twoReviewers: boolean): Promise<void> {
-    // A question about another head that could not be withdrawn: the next run reads it again.
-    if (questionsAbout(questions, finding).some((d) => d.status === "open")) return;
-    const lost = lostQuestion(questions, finding);
-    if (lost !== undefined && this.lostGoesOut(pull, lost)) return this.tellLost(ticket, pull, finding, lost, twoReviewers);
-    const earlier = this.toldElsewhere(pull, finding);
-    const worker = await this.tellKept(pull, finding, earlier, workerName);
-    if (earlier < TRIES_BEFORE_MANAGER) return;
-    this.emitKept(`${KEPT_EVENT}${finding.mention ?? ""}:${finding.findingId}`, ticket, pull, finding, { earlier, twoReviewers, worker });
-  }
-
-  private keptWorkerKeys(pull: LinkedPull, finding: FindingKey): string {
-    return `finding-kept-worker:${finding.mention ?? ""}:${finding.findingId}:${formatChangeRef(pull.ref)}:`;
-  }
-
-  /** On how many other heads the worker was told to fix this finding without an answer of the owner. */
-  private toldElsewhere(pull: LinkedPull, finding: FindingKey): number {
-    const keys = this.keptWorkerKeys(pull, finding);
-    return Object.keys(this.run.state.sent).filter((key) => key.startsWith(keys) && key !== `${keys}${pull.headSha}`).length;
-  }
-
-  private async tellKept(pull: LinkedPull, finding: FindingKey, earlier: number, workerName: string | undefined): Promise<WorkerTold> {
-    const { sent } = this.run.state;
-    const key = `${this.keptWorkerKeys(pull, finding)}${pull.headSha}`;
-    if (sent[key] !== undefined) return "told";
-    if (workerName === undefined) return "no-worker";
-    const pr = formatChangeRef(pull.ref);
-    this.run.act(`tell ${workerName} to ${earlier < TRIES_BEFORE_MANAGER ? "fix" : "leave to its manager"} finding ${finding.findingId} on ${pr}, which the AI review keeps`);
-    if (this.dry) return "not-sent";
-    try {
-      await this.deps.sessions.send(workerName, findingKeptText(finding.findingId, pr, pull.headSha.slice(0, 7), earlier));
-    } catch (error) {
-      this.run.note(`${workerName}: the message about finding ${finding.findingId} on ${pr} was not sent (${errorReason(error)}); tried next run`);
-      return "not-sent";
-    }
-    sent[key] = this.run.now();
-    await this.run.save();
-    return "told";
-  }
-
-  /**
-   * Whether the event about a taken back question goes out, or went out, on
-   * this head: the worker then hears nothing about the finding here. It goes
-   * out once per question, and one taken back longer ago than the sent keys
-   * last counts as told.
-   */
-  private lostGoesOut(pull: LinkedPull, lost: LostQuestion): boolean {
-    const keys = `${KEPT_EVENT}${lost.decision.posted.id}`;
-    const told = Object.keys(this.run.state.sent).filter((key) => key.startsWith(`${keys}:`));
-    if (told.length > 0) return told.includes(`${keys}:${formatChangeRef(pull.ref)}:${pull.headSha}`);
-    return this.run.now() - Date.parse(lost.decision.withdrawn?.at ?? "") <= SENT_RETENTION_MS;
-  }
-
-  /** Tells the manager that its question was taken back without an answer that counts. */
-  private tellLost(ticket: string, pull: LinkedPull, finding: FindingKey, lost: LostQuestion, twoReviewers: boolean): void {
-    const { id } = lost.decision.posted;
-    this.emitKept(`${KEPT_EVENT}${id}`, ticket, pull, finding, { earlier: this.toldElsewhere(pull, finding), twoReviewers, lost: { id, by: lost.by } });
-  }
-
-  /** Queues a `finding-kept` event, once per `key`, PR and head. */
-  private emitKept(key: string, ticket: string, pull: LinkedPull, finding: FindingKey, about: Pick<Parameters<typeof findingKeptDetail>[0], "earlier" | "twoReviewers" | "worker" | "lost">): void {
-    const { findingId } = finding;
-    const pr = formatChangeRef(pull.ref);
-    const full = `${key}:${pr}:${pull.headSha}`;
-    if (this.run.state.sent[full] !== undefined) return;
-    const line = `tell the track's manager that the AI review keeps finding ${findingId} on ${pr}`;
-    if (this.dry) return this.run.act(line);
-    const detail = findingKeptDetail({ findingId, ticket, pr, sha7: pull.headSha.slice(0, 7), ...about });
-    if (this.run.emit(full, { type: "finding-kept", ticket, pr, detail })) this.run.act(line);
   }
 
   /** The owner's "fix" stands on this head: tells the worker and the manager, each once per decision and head, once the answer was acted on. */

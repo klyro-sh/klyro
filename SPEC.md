@@ -1501,7 +1501,7 @@ What the clerk does first follows `gates.upheldFindings`: at `fix`, the default,
   A question withdrawn for this reason does not end the matter; at `ask` it is asked again with the next number.
   Then the first of these that holds decides: a signed "fix" that stands (below); a signed "accept" as the newest answer, or the gate at `ask`, and the clerk asks; else the worker is told, as "Nobody is asked" says.
   A clerk that is given no gates counts as `fix`, and a dry run withdraws, sends and writes nothing.
-- **Nobody is asked.**
+- **Nobody is asked** (`src/pipeline/kept-findings.ts`).
   `<n>` is the number of other heads on which the worker was told so about this finding (`finding-kept-worker:<mention>:<id>:<pr>:<head>` in `sent`, written only once the message went out); messages about an owner's "fix" do not count.
   With `<n>` 0 or 1 the worker gets, once per head: `Klyro: the AI review keeps finding <id> on <pr> at <sha7>. Fix it and push; do not contest it again. Its reason stands in klyro change comments <pr>. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`
   From `<n>` 2 on it gets: `Klyro: the AI review still keeps finding <id> on <pr> at <sha7>, after you were told to fix it on <n> earlier heads. Do not try to fix this finding again on your own; go on with the others. Tell your manager with klyro worker ask what you tried and why the review keeps it.`

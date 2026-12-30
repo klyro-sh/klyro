@@ -19,7 +19,8 @@ import { sleepsOnWait } from "./sleeping-waits.js";
 import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
-import { findingHeadTag, keptOnHead, parseFindingQuestionId } from "./held-findings.js";
+import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
+import { keptOnHead } from "./kept-findings.js";
 import { type ClerkState, managerKey, type StallCause, type StallEntry, type StallFix } from "./state.js";
 
 /**
