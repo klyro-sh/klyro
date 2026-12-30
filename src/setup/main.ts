@@ -33,8 +33,8 @@ const PATH = ownerPath(process.env.PATH ?? "", process.execPath, homedir(), proc
 const env: NodeJS.ProcessEnv = { ...process.env, PATH };
 const terminal = new Terminal({ input: process.stdin, output: process.stdout, env });
 
-const run = async (program: string, args: readonly string[], options: { readonly cwd?: string; readonly timeoutMs?: number } = {}): Promise<Captured> =>
-  runProcess(program, args, { timeoutMs: options.timeoutMs ?? 60_000, env, ...(options.cwd !== undefined ? { cwd: options.cwd } : {}) });
+const run = async (program: string, args: readonly string[], options: { readonly cwd?: string; readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv } = {}): Promise<Captured> =>
+  runProcess(program, args, { timeoutMs: options.timeoutMs ?? 60_000, env: options.env ?? env, ...(options.cwd !== undefined ? { cwd: options.cwd } : {}) });
 
 const scheduler = detectPlatform({ platform: process.platform, run: runProcess, paths }).scheduler;
 

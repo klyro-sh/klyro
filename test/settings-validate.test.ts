@@ -10,6 +10,7 @@ import { resolveRuntime } from "../src/runtimes/index.js";
 import { LOCAL_PI_SETTINGS } from "../src/runtimes/local-pi/settings.js";
 import { ACCESS_GROUPS, areaOf, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, namesRuntime, WITHOUT_ROW } from "../web/src/views/settings/areas.js";
 import { invalid, invalidItem, invalidList, invalidLocal, invalidMapping, invalidRuntimeId, LOCAL_SERVERS, localValue, mappingValue, RUNTIME_PROGRAMS } from "../web/src/views/settings/validate.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 const FIELDS = new Map(configFields(parseConfig({ timeZone: "UTC" }), {}).map((field) => [field.key, field]));
 
@@ -304,10 +305,10 @@ describe("the checks of the runtimes", () => {
 
   it("name the program Klyro really runs", () => {
     const local = { rec: { server: "rec", model: "flint" }, "openai-compatible": { server: "openai-compatible", model: "m", baseUrl: "http://127.0.0.1:1/v1" } };
-    const config = parseConfig({ runtimes: { cc: { kind: "claude-code" }, cx: { kind: "codex" }, rec: { kind: "local-pi", local: local.rec }, pi: { kind: "local-pi", local: local["openai-compatible"] } } });
+    const config = parseConfig({ runtimes: { cc: { kind: "claude-code" }, cx: { kind: "codex" }, rec: { kind: "local-pi", local: local.rec }, pi: { kind: "local-pi", local: local["openai-compatible"] }, oc: MINIMAL_ENTRIES.opencode } });
     const command = (id: string) => resolveRuntime(config, id).command;
     expect([...LOCAL_SERVERS].sort()).toEqual(LOCAL_PI_SETTINGS.options.map((o) => o.shape.server.value).sort());
-    expect(RUNTIME_PROGRAMS).toEqual({ "claude-code": command("cc"), codex: command("cx"), rec: command("rec"), "openai-compatible": command("pi") });
+    expect(RUNTIME_PROGRAMS).toEqual({ "claude-code": command("cc"), codex: command("cx"), opencode: command("oc"), rec: command("rec"), "openai-compatible": command("pi") });
   });
 });
 

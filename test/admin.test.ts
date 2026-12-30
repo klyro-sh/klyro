@@ -40,6 +40,7 @@ import { pluginDir } from "../src/plugin/hooks.js";
 import { appWithKey } from "./app-keys.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 const HOST = "mac.tail1234.ts.net";
 /** Assertions with no client data to read, and what each route answers to them. */
@@ -870,7 +871,7 @@ describe("the config keys", () => {
 
   describe("the other runtimes", () => {
     const LOCAL = { server: "openai-compatible", model: "m", baseUrl: "http://127.0.0.1:8080/v1" };
-    const RUNTIMES = { second: { kind: "claude-code", permissionMode: "plan" }, cx: { kind: "codex", command: "/opt/codex" }, desk: { kind: "local-pi", local: LOCAL } };
+    const RUNTIMES = { second: { kind: "claude-code", permissionMode: "plan" }, cx: { kind: "codex", command: "/opt/codex" }, desk: { kind: "local-pi", local: LOCAL }, oc: MINIMAL_ENTRIES.opencode };
     /** The server with these runtimes and a passkey; `post` sends a change with a signature over `over`, its own by default. */
     async function rig() {
       const s = await serve();
@@ -889,14 +890,16 @@ describe("the config keys", () => {
       const raw = { runtimes: RUNTIMES };
       const fields = configFields(parseConfig(raw), raw);
       const at = fields.findIndex((f) => f.key === "runtimes");
-      expect(fields.slice(at + 4, at + 9).map((f) => [f.key, f.type, f.value, f.default, f.set])).toEqual([
+      expect(fields.slice(at + 4, at + 11).map((f) => [f.key, f.type, f.value, f.default, f.set])).toEqual([
         ["runtimes.second.command", "string", '"claude"', '"claude"', false],
         ["runtimes.second.permissionMode", "enum", '"plan"', "null", true],
         ["runtimes.second.plugin", "boolean", "true", "true", false],
         ["runtimes.cx.command", "string", '"/opt/codex"', '"codex"', true],
         ["runtimes.desk.local", "object", JSON.stringify(LOCAL), undefined, true],
+        ["runtimes.oc.command", "string", '"opencode"', '"opencode"', false],
+        ["runtimes.oc.provider", "object", JSON.stringify(RUNTIMES.oc.provider), undefined, true],
       ]);
-      expect(fields.filter((f) => f.key.startsWith("runtimes."))).toHaveLength(8);
+      expect(fields.filter((f) => f.key.startsWith("runtimes."))).toHaveLength(10);
       expect(fields.filter((f) => f.key.startsWith("runtimes.")).every((f) => f.signed)).toBe(true);
     });
 
