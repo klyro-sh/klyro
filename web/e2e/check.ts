@@ -1222,18 +1222,21 @@ async function boardSearchProblems(browser: Browser): Promise<string[]> {
           found.push(...layout.map((p) => ({ selector: p.selector, detail: `${during}: ${p.detail}` })));
         };
         if ((await card.count()) > 0) found.push({ selector: ".now-ticket", detail: `#${SEARCHED_NUMBER} shows before the search, so it stands behind no count` });
+        let step = `the search for ${SEARCHED_NUMBER}`;
         try {
           const field = page.getByRole("searchbox", { name: "Find a ticket" });
           await field.fill(SEARCHED_NUMBER, { timeout: STEP_MS });
           await card.waitFor({ timeout: STEP_MS });
           await measure("with a match", [".now-search input", ".now-ticket"]);
+          step = "the search that finds nothing";
           await field.fill("no ticket says this", { timeout: STEP_MS });
           await clear.waitFor({ timeout: STEP_MS });
           await measure("with no match", [".now-search input", ".now-clear"]);
+          step = '"Clear the search"';
           await clear.click({ timeout: STEP_MS });
           await page.locator('[data-part="count"]').first().waitFor({ timeout: STEP_MS });
-        } catch {
-          found.push({ selector: ".now-search", detail: `a search for ${SEARCHED_NUMBER}, then for nothing on the Board, then "Clear the search" does not work` });
+        } catch (error) {
+          found.push({ selector: ".now-search", detail: `${step} does not work: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}` });
         }
         return found;
       });

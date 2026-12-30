@@ -92,12 +92,13 @@ function findableOf(card: SearchedCard): Findable {
   const { ticket, pull } = refsOf(card);
   const issue = ticket === undefined ? undefined : linearIssue(ticket);
   const linear = issue === undefined ? undefined : { id: issue.id.toLowerCase(), workspace: issue.workspace };
+  const numbers: Array<Findable["numbers"][number]> = [];
+  if (linear !== undefined) numbers.push({ digits: linear.id.slice(linear.id.lastIndexOf("-") + 1) });
+  else if (ticket !== undefined) numbers.push({ digits: ticketShortId(ticket), repo: ticketRepoKey(ticket) });
+  if (pull !== undefined) numbers.push({ digits: changeShortId(pull), repo: changeRepoKey(pull) });
   const findable: Findable = {
     texts: lower(card.title),
-    numbers: [
-      ...(linear !== undefined ? [{ digits: linear.id.slice(linear.id.lastIndexOf("-") + 1) }] : ticket !== undefined ? [{ digits: ticketShortId(ticket), repo: ticketRepoKey(ticket) }] : []),
-      ...(pull !== undefined ? [{ digits: changeShortId(pull), repo: changeRepoKey(pull) }] : []),
-    ],
+    numbers,
     ...(linear !== undefined ? { linear } : {}),
   };
   ownFindables.set(card, findable);

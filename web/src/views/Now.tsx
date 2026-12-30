@@ -42,9 +42,9 @@ const keepsInList = (at: Element) => at.closest("[data-stage], .now-board .k-men
 const FOUND = ".now-ticket, [data-stage], .now-clear";
 
 /**
- * Where the focus goes from a control of the list that is gone. During a search, whose field `search` is then, from
- * what it found to that field. From a stage's: another button of its stage, else the
- * page's heading. From any other: a phone's track picker, else the heading.
+ * Where the focus goes from a control of the list that is gone. `search` is the search field while there is a search,
+ * else null: what the search found hands the focus to it. From a stage's: another button of its stage, else the page's
+ * heading. From any other: a phone's track picker, else the heading.
  */
 function targetInList(lost: Element, heading: HTMLElement | null, search: HTMLElement | null): HTMLElement | null {
   // Something else has taken it: the open ticket, or the item that ListDetail chose.
