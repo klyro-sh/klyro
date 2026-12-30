@@ -1,13 +1,18 @@
 import { userInfo } from "node:os";
 import type { Command } from "commander";
-import { systemClock } from "../clock.js";
+import { type Clock, systemClock } from "../clock.js";
 import { type ContextDeps, secretStore } from "../context.js";
 import { LATER_HOSTS, listMisuses, type MisuseEntry, misusePairs, misusePairText, settleMisuse, WORKER_SESSION } from "../egress/misuse.js";
+import { parseRepo } from "../github/refs.js";
 import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
 import { refuseInSession, SECRET_OWNER_ONLY } from "../owner-only.js";
+import { type HistoryRefs, openChecked } from "../quality/checked.js";
+import { type HistorySearch, openStoredSecrets, searchHistory } from "../quality/stored-secrets.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
+import type { StoredValues } from "../secret-store/forms.js";
 import { checkSecretName, MAX_SECRET_LENGTH } from "../secret-store/store.js";
 import { readUpTo } from "../stdin.js";
+import { othersLines, safeText } from "../text.js";
 
 /** Where a value is typed or piped. */
 export interface SecretInput extends TerminalInput {
@@ -26,8 +31,11 @@ export interface SecretMachine {
 
 export interface SecretIo {
   readonly out: (text: string) => void;
-  /** Standard error, for the prompt. */
+  /** Standard error, for the prompt and the count of a search. */
   readonly err: (text: string) => void;
+  /** Marks the run as failed (exit code 1) without stopping it. */
+  readonly fail: () => void;
+  readonly errIsTerminal: () => boolean;
   readonly machine?: SecretMachine;
 }
 
@@ -35,7 +43,7 @@ const machineOfProcess = (): SecretMachine => ({ stdin: process.stdin, platform:
 
 /**
  * `klyro secret`: the owner stores, lists and removes the values of the
- * secret store, rotates its key, and reads and settles the record of misused
+ * secret store, looks for them in a repository's history, rotates its key, and reads and settles the record of misused
  * placeholders. A value is typed at a prompt or piped,
  * never an argument. So each command takes any words and options and refuses
  * them itself: commander's own errors repeat what was typed, which may be the
@@ -58,9 +66,9 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     return name;
   };
 
-  const group = program.command("secret").description("Store, list and remove API keys, encrypted; rotate the key that opens them, and see their misuses");
+  const group = program.command("secret").description("Store, list and remove API keys, encrypted; look for them in a repository's history, rotate the key that opens them, and see their misuses");
   act(group, () => {
-    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>`, `klyro secret rotate-key`, `klyro secret misuse` or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
+    throw new InvalidRequest("use `klyro secret set <name>`, `klyro secret list`, `klyro secret rm <name>`, `klyro secret search <owner/repo>`, `klyro secret rotate-key`, `klyro secret misuse` or `klyro secret misuse settle <session>`; what was typed is not repeated here, since it may hold a value");
   });
 
   act(
@@ -84,6 +92,38 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     if (!(await secretStore(deps, machine).delete(name))) throw new Refusal(`no secret is named ${name}; \`klyro secret list\` prints the names`);
     io.out(`Removed ${name}.\n`);
   });
+
+  act(
+    group.command("search").argument("[repo]").usage("<owner/repo>").description("Look for every stored value in the whole history of a GitHub repository: its branches, tags and pull requests; changes nothing there"),
+    async (words, machine) => {
+      const { owner, repo } = onlyRepo(words);
+      const stored = await openStoredSecrets(secretStore(deps, machine));
+      if (stored.values === undefined) {
+        if (stored.run.status === "error") throw new Refusal(stored.run.detail);
+        io.out("No secrets are stored, so there is nothing to look for.\n");
+        return io.fail();
+      }
+      const { values } = stored;
+      // A key can look like owner/repo: it may neither go to GitHub nor name a folder.
+      if (values.holds(`${owner}/${repo}`)) throw new InvalidRequest(SEARCH_USE);
+      const clock = deps.clock ?? systemClock;
+      const count = io.errIsTerminal() ? countLine(io.err, clock) : undefined;
+      let result: { readonly refs: HistoryRefs; readonly search: HistorySearch };
+      try {
+        const copy = openChecked(deps.run, deps.paths.stateDir, clock, owner, repo);
+        const refs = await copy.fetchHistory();
+        if ("problem" in refs) throw new Refusal(refs.problem);
+        result = { refs, search: await searchHistory(copy.git, values, count?.show) };
+      } catch (error) {
+        // Git's own text can name anything, so no error leaves here as it is, nor as the cause of another.
+        throw new Refusal(shownText(error instanceof Error ? error.message : String(error), values));
+      } finally {
+        count?.clear();
+      }
+      io.out(searchText(`${owner}/${repo}`, result.refs, result.search, values));
+      if (!isClean(result.search)) io.fail();
+    },
+  );
 
   act(group.command("rotate-key").description("Replace the key that opens the stored secrets; the secrets stay the same"), async (words, machine) => {
     if (words.length > 0) throw new InvalidRequest("use `klyro secret rotate-key`, with nothing after it; what was typed is not repeated here, since it may hold a value");
@@ -113,6 +153,59 @@ export function registerSecretCommands(program: Command, deps: ContextDeps, io: 
     const settled = await settleMisuse({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }, session);
     io.out(settled === undefined ? "No misuse of that session is recorded; nothing was removed.\n" : `Settled the misuses of ${settled.session}:\n${pairLines(settled)}`);
   });
+}
+
+const SEARCH_USE = "use `klyro secret search <owner/repo>`, with one repository and nothing else; what was typed is not repeated here, since it may hold a value";
+
+function onlyRepo(words: readonly string[]): { readonly owner: string; readonly repo: string } {
+  const [typed = "", ...rest] = words;
+  try {
+    if (rest.length === 0 && !typed.startsWith("-")) return parseRepo(typed);
+  } catch {
+    // Its error repeats what was typed.
+  }
+  throw new InvalidRequest(SEARCH_USE);
+}
+
+/** How many commits are done, on one line of a terminal, at most once a second. */
+function countLine(write: (text: string) => void, clock: Clock): { readonly show: (done: number, all: number) => void; readonly clear: () => void } {
+  let last: number | undefined;
+  return {
+    show: (done, all) => {
+      const now = clock.now();
+      if (last !== undefined && now - last < 1000) return;
+      last = now;
+      write(`\r${done} of ${all} commits`);
+    },
+    clear: () => {
+      if (last !== undefined) write("\r\u001b[K");
+    },
+  };
+}
+
+/** A text of git or an error on one line, safe for a terminal; looked at again once its lines are joined. */
+const shownText = (text: string, values: StoredValues) => values.clean(othersLines(values.clean(text)).join(" "));
+
+const isClean = ({ findings, unread, unlisted }: HistorySearch) => findings.length === 0 && unread.length === 0 && unlisted === undefined;
+
+const MAX_REASONS = 10;
+const INCOMPLETE = "So the search is not complete.";
+const REPLACE_KEYS =
+  "Replace each of these keys at its provider first: whoever could read the repository may have it. Store the new value with klyro secret set <name>. Taking a key out of the history does not make it safe again, since clones, forks and GitHub's pull requests keep it.";
+const NOT_SEARCHED = "It did not look at issues, comments, releases, the wiki, logs of Actions, names of branches and tags, submodules or files in Git LFS.";
+
+function searchText(repo: string, refs: HistoryRefs, search: HistorySearch, values: StoredValues): string {
+  const { findings, commits, unread, unlisted } = search;
+  if (unlisted !== undefined) return `Klyro could not list the commits of ${repo}: ${shownText(unlisted, values)}\n${INCOMPLETE}\n`;
+  const lines = findings.map(({ secret, file, line, message }) => `${secret}: ${safeText(file)}${line !== undefined ? `, line ${line}` : ""}, ${message}`);
+  if (findings.length > 0) lines.push(REPLACE_KEYS);
+  if (unread.length > 0) {
+    lines.push(...unread.slice(0, MAX_REASONS).map((reason) => shownText(reason, values)));
+    if (unread.length > MAX_REASONS) lines.push(`and ${unread.length - MAX_REASONS} more`);
+    lines.push(INCOMPLETE);
+  }
+  if (isClean(search)) lines.push(`No stored value is in the ${commits} commits of ${repo}: ${refs.branches} branches, ${refs.tags} tags and ${refs.pulls} pull requests.`);
+  return [...lines, NOT_SEARCHED].map((line) => `${line}\n`).join("");
 }
 
 /** Every pair of an entry, a line each. */

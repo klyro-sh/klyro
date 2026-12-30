@@ -241,6 +241,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "repo-trust list",
   "secret",
   "secret list",
+  "secret search",
   "secret misuse",
   "env",
   "env list",
