@@ -54,19 +54,20 @@ export async function githubSignIn(deps: GitHubSignInDeps): Promise<CodeHostSign
 /**
  * What the localhost page starts when `githubSignIn` names a command (SPEC
  * "API", Sign-in terminal): one program for both commands, since `signInEnv`
- * takes the token variables away from every sign-in. Throws a `Refusal` when
- * the answer names none.
+ * takes the token variables away from every sign-in. The command the owner sees
+ * comes back with it, never null. Throws a `Refusal` when the answer names none.
  */
-export function githubSignInPlan({ command, uses, sentence, installHint }: CodeHostSignIn): SignInPlan {
+export function githubSignInPlan({ command, uses, sentence, installHint }: CodeHostSignIn): { readonly plan: SignInPlan; readonly command: string } {
   if (command === null) throw new Refusal(`there is no sign-in to run: ${sentence}${installHint === null ? "" : ` To get it: ${installHint}`}`);
   const klyroToo = uses === null || uses === "gh-cli";
-  return {
+  const plan = {
     program: "gh",
     args: ["auth", "login"],
     env: {},
     folder: null,
     sentence: klyroToo ? "This signs gh in to GitHub, for Klyro's sessions and for Klyro itself." : `This signs gh in to GitHub for Klyro's sessions. Klyro itself keeps using ${uses}.`,
   };
+  return { plan, command };
 }
 
 async function withoutVariable(deps: GitHubSignInDeps, first: GhSignIn): Promise<CodeHostSignIn> {

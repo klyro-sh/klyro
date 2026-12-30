@@ -1262,9 +1262,9 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
       signIns.refuseOpen(GITHUB_TARGET);
       const { signIn } = await admin.codeHost();
-      const plan = githubSignInPlan(signIn);
+      const { plan, command } = githubSignInPlan(signIn);
       await signedStrictly({ kind: "admin", action: { id: "code-host-sign-in", provider } }, assertion, what);
-      return { run: signIns.keep(GITHUB_TARGET, plan), command: signIn.command, sentence: plan.sentence };
+      return { run: signIns.keep(GITHUB_TARGET, plan), command, sentence: plan.sentence };
     },
     getRuntimeSignInTerminal: async () => {
       if (deps.signIns === undefined) throw new HttpError(404, "not found");

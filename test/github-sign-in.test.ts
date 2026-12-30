@@ -101,7 +101,7 @@ const GH_UNCLEAR = row({ uses: "gh-cli", state: "cannot-say", sessions: "yes", s
 const SIGNED_OUT = row({ state: "signed-out", sessions: "no", command: LOGIN, sentence: "gh is signed out, so neither Klyro nor its sessions can use GitHub." });
 const NO_ANSWER = row({ state: "cannot-say", sessions: "unknown", sentence: "gh did not answer in time. Check again." });
 
-/** What the page may start for an answer: the whole plan, or the text of the refusal. */
+/** What the page may start for an answer: the whole plan with its command, or the text of the refusal. */
 function planOf(answer: CodeHostSignIn): unknown {
   try {
     return githubSignInPlan(answer);
@@ -110,8 +110,8 @@ function planOf(answer: CodeHostSignIn): unknown {
     return (error as Error).message;
   }
 }
-const signsIn = (sentence: string) => ({ program: "gh", args: ["auth", "login"], env: {}, folder: null, sentence });
-const FOR_BOTH = signsIn("This signs gh in to GitHub, for Klyro's sessions and for Klyro itself.");
+const signsIn = (command: string, sentence: string) => ({ plan: { program: "gh", args: ["auth", "login"], env: {}, folder: null, sentence }, command });
+const FOR_BOTH = signsIn(LOGIN, "This signs gh in to GitHub, for Klyro's sessions and for Klyro itself.");
 const refusal = (sentence: string, hint = "") => `there is no sign-in to run: ${sentence}${hint}`;
 
 describe("without a token variable", () => {
@@ -177,7 +177,7 @@ describe("with a token variable", () => {
     const { answer, starts, requests } = await judge({ PATH: "/bin", GITHUB_ENTERPRISE_TOKEN: IN_VARIABLE, GH_ENTERPRISE_TOKEN: IN_VARIABLE, ...env }, [gh], github);
     expect(await answer).toEqual({ provider: "github", uses: name, ...taken, ...sessions, sentence: `${first(name)} ${second(name)}` });
     const refused = refusal(`${first(name)} ${second(name)}`, gh === "not installed" ? ` To get it: ${HINT}` : "");
-    expect(planOf(await answer)).toEqual(gh === "signed out" ? signsIn(`This signs gh in to GitHub for Klyro's sessions. Klyro itself keeps using ${name}.`) : refused);
+    expect(planOf(await answer)).toEqual(gh === "signed out" ? signsIn(LOGIN_NO_VARIABLES, `This signs gh in to GitHub for Klyro's sessions. Klyro itself keeps using ${name}.`) : refused);
     // gh sees none of the four variables, and GitHub gets the variable's token, once.
     expect(starts).toEqual([{ line: "gh auth token", env: { PATH: "/bin" } }]);
     expect(requests.map((r) => r.authorization)).toEqual([expect.stringContaining(IN_VARIABLE)]);
