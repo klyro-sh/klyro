@@ -128,12 +128,31 @@ export interface PublishedTicket {
   /** The ticket's key. */
   readonly key: string;
   readonly draft: string;
+  /** The draft's state: only in `published` is publishing finished. */
+  readonly state: DraftState;
   /** The number of the revision that was published. */
   readonly revision: number;
   /** The ticket's id in the draft. */
   readonly id: string;
   /** The hash of its section that was approved last. */
   readonly approvedHash: string;
+  /** How that hash was approved after publishing; absent when the draft's approval stands for it. */
+  readonly approved?: DraftSections["sections"][number]["approved"];
+}
+
+/** A draft whose parent issue Klyro opened. */
+export interface PublishedTrack {
+  readonly draft: string;
+  readonly state: DraftState;
+  /** The number of the revision that was published. */
+  readonly revision: number;
+  readonly parent: NonNullable<PublishedStep["issue"]>;
+}
+
+export interface PublishedTracks {
+  readonly tracks: PublishedTrack[];
+  /** Each draft whose `draft.json` could not be read. While there is one, a track that is not in `tracks` may still be published. */
+  readonly problems: DraftProblem[];
 }
 
 export interface PublishedTickets {
@@ -411,13 +430,28 @@ export class DraftStore {
     const tickets: PublishedTicket[] = [];
     for (const draft of drafts) {
       try {
-        tickets.push(...publishedOf(draft, await this.readSections(draft.id)));
+        tickets.push(...(await this.ticketsOf(draft)));
       } catch (error) {
         if (!(error instanceof DraftError)) throw error;
         problems.push({ draft: draft.id, problem: error.message });
       }
     }
     return { tickets, problems };
+  }
+
+  /** The tickets of one draft as `publishedTickets` gives them; it throws when that draft cannot be read. */
+  async publishedTicketsOf(id: string): Promise<PublishedTicket[]> {
+    return this.ticketsOf(await this.get(id));
+  }
+
+  /** Every draft whose record of publishing says that its parent issue was opened, whatever became of it. */
+  async publishedTracks(): Promise<PublishedTracks> {
+    const { drafts, problems } = await this.list();
+    const tracks = drafts.flatMap(({ id, state, publishing }) => {
+      const parent = publishing?.steps.find(({ name, doneAt }) => stepKind(name) === "parent" && doneAt !== undefined)?.issue;
+      return publishing === undefined || parent === undefined ? [] : [{ draft: id, state, revision: publishing.revision, parent }];
+    });
+    return { tracks, problems };
   }
 
   /** What `draft.json` holds: a draft's state, its list of revisions, the owner's approvals and returns, and the record of publishing. */
@@ -513,6 +547,10 @@ export class DraftStore {
     return revision;
   }
 
+  private async ticketsOf(draft: Draft): Promise<PublishedTicket[]> {
+    return publishedOf(draft, await this.readSections(draft.id));
+  }
+
   /** The sections approved after publishing, oldest first; none when there is no file. */
   private async readSections(id: string): Promise<DraftSections["sections"]> {
     const file = this.sectionsFile(id);
@@ -589,13 +627,13 @@ export function newestOf(draft: Draft): DraftEntry {
 const hasSteps = (draft: Draft): boolean => (draft.publishing?.steps.length ?? 0) > 0;
 
 /** The tickets of a draft whose step is done, each with the hash approved last: its newest of `sections`, else the one published. */
-function publishedOf({ id: draft, publishing }: Draft, sections: DraftSections["sections"]): PublishedTicket[] {
+function publishedOf({ id: draft, state, publishing }: Draft, sections: DraftSections["sections"]): PublishedTicket[] {
   return (publishing?.steps ?? []).flatMap(({ name, doneAt, issue, sectionHash }) => {
     const id = openedTicket(name);
     // The schema gives a ticket's step a `sectionHash`, and once it is done an issue.
     if (id === undefined || doneAt === undefined || issue === undefined || sectionHash === undefined || publishing === undefined) return [];
-    const approvedHash = sections.findLast(({ ticket }) => ticket === id)?.hash ?? sectionHash;
-    return [{ key: issue.key, draft, revision: publishing.revision, id, approvedHash }];
+    const later = sections.findLast(({ ticket }) => ticket === id);
+    return [{ key: issue.key, draft, state, revision: publishing.revision, id, approvedHash: later?.hash ?? sectionHash, ...(later === undefined ? {} : { approved: later.approved }) }];
   });
 }
 

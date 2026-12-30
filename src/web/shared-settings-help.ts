@@ -331,16 +331,16 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.upheldFindings": {
     title: "Review findings the AI review keeps",
-    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each one, and the pull request waits for your answer. It holds for every track; no track switch overrides it.",
-    when: "Set it to ask when you want to decide about each kept finding yourself.",
+    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each finding the worker contested, and the pull request waits for your answer; one the worker tried to fix goes back to the worker instead. It holds for every track; no track switch overrides it.",
+    when: "Set it to ask when you want to decide yourself about each kept finding the worker contested.",
     default: "fix: the worker fixes it, and nobody asks you.",
     options: [
       { value: "fix", text: "Klyro tells the worker to fix the finding. Only the track's manager can ask you about it." },
-      { value: "ask", text: "Each kept finding waits for your answer in the inbox: accept it, or have the worker fix it." },
+      { value: "ask", text: "Each kept finding the worker contested waits for your answer in the inbox: accept it, or have the worker fix it. One it tried to fix does not." },
     ],
     risk: "high",
     confirm: {
-      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one waits for you. Accepting a finding still needs your signature either way. Change it?",
+      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one the worker contested waits for you, but not one it tried to fix. Accepting a finding still needs your signature either way. Change it?",
     },
     takesEffect: "now",
     source: "src/pipeline/held-findings.ts",

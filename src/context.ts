@@ -16,6 +16,8 @@ import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
 import { checkSection } from "./drafts/approved-sections.js";
+import type { AddedTicketSources } from "./drafts/added-ticket.js";
+import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
 import { EnvironmentStore } from "./environments/store.js";
@@ -31,6 +33,7 @@ import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { misuseFile, readMisuses } from "./egress/misuse.js";
+import { type EgressFileSystem, workerSecretNames } from "./egress/session-file.js";
 import { EventBus } from "./events/bus.js";
 import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
@@ -137,6 +140,8 @@ export interface ContextDeps {
   readonly home?: string;
   /** The store of the owner's API keys; tests pass a fake one. Defaults to the one on this machine. */
   readonly secretStore?: SecretStore;
+  /** How a session's egress file is read; tests pass one that fails. Defaults to the real files. */
+  readonly egressFiles?: EgressFileSystem;
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
 }
@@ -315,7 +320,13 @@ const outgoingChecks = new WeakMap<ContextDeps, StoredSecretCheck>();
 
 /** The check of what goes to GitHub and Linear, of the texts sessions hand in, of a session's screen and of a push's title. There is one per `deps`, so that a command decrypts the store once. */
 export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
-  const made = outgoingChecks.get(deps) ?? createOutgoingCheck({ store: secretStore(deps), clock: deps.clock ?? systemClock });
+  const made =
+    outgoingChecks.get(deps) ??
+    createOutgoingCheck({
+      store: secretStore(deps),
+      clock: deps.clock ?? systemClock,
+      placeholderNames: () => workerSecretNames(deps.paths.stateDir, deps.env, deps.egressFiles),
+    });
   outgoingChecks.set(deps, made);
   return made;
 }
@@ -359,6 +370,18 @@ export function draftsService(deps: ContextDeps): DraftsService {
       events: () => eventBus(deps),
     },
   });
+}
+
+/** What `klyro brief show --plan` reads a ticket's approved plan with. */
+export async function planSources(deps: ContextDeps, ref: TicketRef): Promise<PlanSources> {
+  const { config } = await loadConfig(deps.paths.configFile);
+  const trackers = createTrackers(await signIn(deps), linearSetup(deps.paths, config.providers, outgoingCheck(deps)));
+  return { store: new DraftStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }), tracker: trackerFor(trackers, ref) };
+}
+
+/** What `klyro ticket add` asks whether Klyro published the track from a draft. */
+export function addedTicketSources(deps: Pick<ContextDeps, "paths" | "clock">): AddedTicketSources {
+  return { store: new DraftStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock }), events: eventBus(deps) };
 }
 
 /** The Roles section of the Settings view: each role's parameters and prompts, read fresh each time. */

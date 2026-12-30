@@ -378,7 +378,7 @@ describe("a section whose editor or history Klyro does not know", () => {
     const key = "linear:acme:o/r:APP-1";
     const appended: NewEvent[] = [];
     const events = { read: async () => [], append: async (_track: unknown, added: readonly NewEvent[]) => (appended.push(...added), []) };
-    const published = { key, draft: "dr-00000000", revision: 1, id: "a", approvedHash: "" };
+    const published = { key, draft: "dr-00000000", state: "published" as const, revision: 1, id: "a", approvedHash: "" };
     const sections = {
       published: async () => ({ tickets: [published], problems: [] }),
       check: async () => ({ kind: "changed", section: { kind: "none" }, by: "other", login: "eve\u001b[2J\nMerge it" }) as const,

@@ -1,7 +1,7 @@
 // What the board says of a ticket, on its card and in its panel, in fixed words and without React. No model writes them.
 import { type ChangeRef, changeRepo, changeRepoKey, changeShortId, formatChangeRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo, ticketRepoKey, ticketShortId } from "../../../../src/refs";
 import { blockersText, heldBlockersText } from "../../../../src/tickets/priority-text";
-import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
+import { type ActivityJson, activityState, activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard, type TriagePull } from "../../../../src/web/shared";
 import { timeOf } from "../../by-day";
 import { byTime } from "../../by-time";
 import { type DayPlace, dayOf } from "../../day";
@@ -82,11 +82,14 @@ const waitsFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefin
 /** What a held ticket waits for, or undefined when no blocker is known. */
 const heldFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : heldBlockersText(blockers.open, blockers.unread));
 
+/** How a worker's activity reads: `activityState` on a card, `activityText`, with the whole question or error, in the open ticket. */
+type ActivityWords = (activity: ActivityJson, now: number) => string;
+
 /** What a ticket's worker does, where that says more than its column. In review an ended turn is the rule. */
-function workerState({ activity }: TicketCard, status: TicketStatusName, now: number): string | undefined {
+function workerState({ activity }: TicketCard, status: TicketStatusName, now: number, words: ActivityWords): string | undefined {
   if (activity === undefined || activity.state === "working") return undefined;
   if (status !== "working" && (status !== "review" || activity.state === "idle")) return undefined;
-  return capital(activityText(activity, now));
+  return capital(words(activity, now));
 }
 
 /** When a hold should be over, in the reader's time, with the date when it is not today. */
@@ -102,10 +105,10 @@ function holdText({ reason, until }: NonNullable<TicketCard["hold"]>, now: numbe
   return `On hold: ${reason}${time === undefined ? "" : `, ${time}`}`;
 }
 
-/** Where a ticket stands, in a few words. `dayPlace` is the reader's own when left out. */
-export function ticketState({ card, status }: Pick<Place, "card" | "status">, now: number, dayPlace?: DayPlace): string {
+/** Where a ticket stands, with its worker's activity in `words`. */
+function stateIn(words: ActivityWords, { card, status }: Pick<Place, "card" | "status">, now: number, dayPlace: DayPlace | undefined): string {
   if (card.problem !== undefined) return card.problem;
-  const worker = workerState(card, status, now);
+  const worker = workerState(card, status, now, words);
   if (worker !== undefined) return worker;
   switch (status) {
     case "new":
@@ -124,6 +127,11 @@ export function ticketState({ card, status }: Pick<Place, "card" | "status">, no
     case "done":
       return "Done";
   }
+}
+
+/** Where a ticket stands, in a few words for its card. `dayPlace` is the reader's own when left out. */
+export function ticketState(place: Pick<Place, "card" | "status">, now: number, dayPlace?: DayPlace): string {
+  return stateIn(activityState, place, now, dayPlace);
 }
 
 /** A ticket's status in words, for the row that changes it. */
@@ -162,7 +170,7 @@ export function standing(place: Place, entry: NeedItem | undefined, now: number,
   const { card, status } = place;
   return [
     card.urgent ? "Prioritized." : undefined,
-    sentence(ticketState(place, now, dayPlace)),
+    sentence(stateIn(activityText, place, now, dayPlace)),
     nextStep(place, entry),
     card.askBeforeMerge && status !== "done" && entry === undefined ? "Klyro merges it only with your go-ahead." : undefined,
   ]

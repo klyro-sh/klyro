@@ -69,14 +69,28 @@ describe("publishedTickets", () => {
     expect(hashes.a).toMatch(/^[0-9a-f]{64}$/);
     expect(hashes.a).not.toBe(hashes.b);
     const expected = [
-      { key: "o/r#2", draft: done, revision: 1, id: "a", approvedHash: hashes.a },
-      { key: "o/r#3", draft: done, revision: 1, id: "b", approvedHash: hashes.b },
+      { key: "o/r#2", draft: done, state: "published", revision: 1, id: "a", approvedHash: hashes.a },
+      { key: "o/r#3", draft: done, state: "published", revision: 1, id: "b", approvedHash: hashes.b },
       // Its ticket b is begun and not done.
-      { key: "o/r#5", draft: stopped, revision: 1, id: "a", approvedHash: hashes.a },
+      { key: "o/r#5", draft: stopped, state: "approved", revision: 1, id: "a", approvedHash: hashes.a },
     ];
     expect(await w.store.publishedTickets()).toEqual({ tickets: expected, problems: [] });
     await w.store.abandon(stopped, { by: OWNER });
-    expect(await w.store.publishedTickets()).toEqual({ tickets: expected, problems: [] });
+    expect(await w.store.publishedTickets()).toEqual({ tickets: [...expected.slice(0, 2), { ...expected[2], state: "abandoned" }], problems: [] });
+  });
+
+  it("gives the parent issue of each draft that opened one, with the draft's state", async () => {
+    const w = await world();
+    expect(await w.store.publishedTracks()).toEqual({ tracks: [], problems: [] });
+    const done = await w.published();
+    w.clock.advance(1_000);
+    const stopped = await w.publishedUntil("parent");
+    w.clock.advance(1_000);
+    await w.store.create(CONTENT, { author: OWNER, summary: "never published" });
+    expect(await w.store.publishedTracks()).toEqual({ problems: [], tracks: [
+      { draft: done, state: "published", revision: 1, parent: { key: "o/r#1", url: "https://github.com/o/r/issues/1" } },
+      { draft: stopped, state: "approved", revision: 1, parent: { key: "o/r#4", url: "https://github.com/o/r/issues/4" } },
+    ] });
   });
 
   it("takes no issue for published because of its marker", async () => {
@@ -108,6 +122,7 @@ describe("recordSection", () => {
     const other = await w.first(id, "b");
     expect(await w.record(id)).toBe(true);
     expect(await w.approvedHash(id)).toBe(NEW);
+    expect((await w.store.publishedTicketsOf(id)).map((t) => [t.id, t.approved])).toEqual([["a", { kind: "owner-edit", editedAt: EDITED }], ["b", undefined]]);
     w.clock.advance(1_000);
     expect(await w.record(id, NEWER)).toBe(true);
     const fresh = new DraftStore({ stateDir: w.stateDir, clock: w.clock });

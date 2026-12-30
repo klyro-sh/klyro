@@ -9,6 +9,7 @@ import type { Clock } from "../clock.js";
 import { DNS_NAME, ENVIRONMENT_NAME, isRepoKey, isTrackKey } from "../environments/model.js";
 import { isNotFound, PRIVATE_DIR_MODE, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import type { Env } from "../paths.js";
 import { SECRET_NAME } from "../secret-store/store.js";
 import { SAFE_NAME, sessionDir } from "../sessions/activity.js";
 import { SESSION_PORTS } from "./addresses.js";
@@ -211,6 +212,31 @@ export async function readEgressFile(stateDir: string, session: string, files: E
     return text === undefined ? { kind: "bad", reason: "too-large", stat } : { ...parseContent(text), stat };
   } finally {
     await handle.close();
+  }
+}
+
+/** Whether the system gave `error`, such as EMFILE: only then does Node set its number. A `code` alone can be anybody's. */
+function isMachineError(error: unknown): boolean {
+  return typeof (error as NodeJS.ErrnoException | undefined)?.errno === "number";
+}
+
+/**
+ * The names of the secrets that the egress file of the worker's session in
+ * `env` names, whether or not their entries still count: its shell can still
+ * hold their placeholders. None for any other caller, and none when the file
+ * cannot be read: a placeholder opens nothing, so that must stop no work. Any
+ * other error is a mistake in the code and is thrown, so that it cannot turn
+ * the check off unseen.
+ */
+export async function workerSecretNames(stateDir: string, env: Env, files?: EgressFileSystem): Promise<readonly string[]> {
+  const session = env.KLYRO_SESSION;
+  if (env.KLYRO_ROLE !== "worker" || session === undefined || !SAFE_NAME.test(session)) return [];
+  try {
+    const read = await readEgressFile(stateDir, session, files);
+    return read.kind === "ok" ? (read.secrets?.names ?? []) : [];
+  } catch (error) {
+    if (isMachineError(error)) return [];
+    throw error;
   }
 }
 

@@ -1,4 +1,5 @@
 import { chmod, mkdir, open, writeFile } from "node:fs/promises";
+import { constants } from "node:os";
 import { dirname } from "node:path";
 import type { BigIntStats } from "node:fs";
 import type { EgressProxyOptions } from "../src/egress/proxy.js";
@@ -67,7 +68,7 @@ export async function put(stateDir: string, session: string, text: string, mode 
   return file;
 }
 
-export const failure = (code: string): Error => Object.assign(new Error(`${code}: MARKER of a message`), { code });
+export const failure = (code: string): Error => Object.assign(new Error(`${code}: MARKER of a message`), { code, errno: -((constants.errno as Record<string, number>)[code] ?? 1) });
 
 const isOf = (path: string, session: string): boolean => path.endsWith(`/${session}/egress.json`);
 
