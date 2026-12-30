@@ -986,7 +986,7 @@ On "keep", or when the owner withdraws the question, it asks again only once the
 A new or reopened ticket withdraws an open question and a "close" not acted on yet, and so does removing the track by hand.
 A finished track gets no `ready-low` from the ready floor.
 
-Events go to the track's manager (see "Components"): `claimed` (its detail ends with `; secrets: ` and the notes on the worker's secrets when there are any, see "A start" in "[The egress proxy](#the-egress-proxy)"), `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
+Events go to the track's manager (see "Components"): `claimed` (its detail ends with `; secrets: ` and the notes on the worker's secrets when there are any, see "A start" in "[The egress proxy](#the-egress-proxy)"), `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `finding-kept` (the AI review keeps a finding the worker was told to fix on two or more earlier heads, once per finding and head; or a question the manager asked about one was taken back, once per question; see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
 Each is sent once per cause; one about a PR's head is sent again after a new push.
 On the same head, `changes-requested` is sent again for each newer writer change request (by its review id and `submittedAt`; one an approval exposes does not count), and once per run that sees a review thread opened by a Bot or a writer reviewer (never the clerk's own login), or a thread it saw resolved reopened, whatever GitHub's review decision; its detail names only those thread ids.
 That review activity restarts the `review-stuck` wait.
@@ -1473,7 +1473,8 @@ After each push, and after each review request with nothing to push, the worker 
 ### Held review findings
 
 A worker that contests an AI review finding, in its thread or by a PR comment that quotes its id, may have the next review uphold it.
-Only the owner can then clear it (`@klyro-worker-bee accept <id> <reason>`), so the clerk asks them in the decision inbox and acts on their signed answer.
+Only the owner can accept it then (`@klyro-worker-bee accept <id> <reason>`), with a signed answer in the decision inbox that the clerk acts on.
+What the clerk does first follows `gates.upheldFindings`: at `fix`, the default, it tells the worker to fix the finding and asks nobody; at `ask` it asks the owner.
 
 - **Reading.**
   For an open PR with changes requested, each clerk run reads the PR once (`findingThreads`: one GraphQL read of the PR's author, head, the date of its last commit (used only when that commit is the head), last 50 `CHANGES_REQUESTED` reviews and, apart from them, its last 50 `CHANGES_REQUESTED` or `DISMISSED` ones, up to 100 threads of up to 100 comments, its last 100 conversation comments with their editor, whether there are older ones, and whether the owner may merge past the branch rules (`viewerCanMergeAsAdmin`)).
@@ -1495,11 +1496,34 @@ Only the owner can then clear it (`@klyro-worker-bee accept <id> <reason>`), so 
   A finding with no thread is held when all four rules hold: (1) no thread has a root that passes rules 1 and 2 for its id; (2) the newest reviewer state with a mention stores it as `upheld`; (3) the newest comment by the PR author's login that is not a Bot, quotes the id, and starts with neither `<!-- zuke-ai-` nor `<mention> accept` is older than that state comment; (4) the state comment's own Bot login has a changes-requested review on the current head that is not newer than the state comment, or has one on any head while the state comment is newer than the head commit.
   The question then names the reviewer's comment and quotes its stored reason as data, and the accept and fix steps read the state's status where there is no thread, from a reviewer whose Bot has a changes-requested review on the PR.
   The contest must quote the id as a whole token.
+- **What the clerk does.**
+  For each finding held on the PR's current head, a question about it on that head ends the matter: an answered one, an open one and a withdrawn one.
+  At `fix`, an open question that the clerk asked itself is the exception, unless the newest answer about the finding is a signed "accept": the clerk withdraws it with the reason `` `gates.upheldFindings` is `fix` `` and `withdrawn.by` `clerk`, only while it is unanswered, and goes on in the same run when the store gives it back so.
+  A question withdrawn for this reason does not end the matter; at `ask` it is asked again with the next number.
+  Then the first of these that holds decides: a signed "fix" that stands (below); a signed "accept" as the newest answer, or the gate at `ask`, and the clerk asks; else the worker is told, as "Nobody is asked" says.
+  A clerk that is given no gates counts as `fix`, and a dry run withdraws, sends and writes nothing.
+- **Nobody is asked** (`src/pipeline/kept-findings.ts`).
+  `<n>` is the number of other heads on which the worker was told so about this finding (`finding-kept-worker:<mention>:<id>:<pr>:<head>` in `sent`, written only once the message went out); messages about an owner's "fix" do not count.
+  With `<n>` 0 or 1 the worker gets, once per head: `Klyro: the AI review keeps finding <id> on <pr> at <sha7>. Fix it and push; do not contest it again. Its reason stands in klyro change comments <pr>. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`
+  From `<n>` 2 on it gets: `Klyro: the AI review still keeps finding <id> on <pr> at <sha7>, after you were told to fix it on <n> earlier heads. Do not try to fix this finding again on your own; go on with the others. Tell your manager with klyro worker ask what you tried and why the review keeps it.`
+  The manager then gets a `finding-kept` event (`finding-kept:<mention>:<id>:<pr>:<head>`), also with no live worker: it names the finding, the PR, the short head and `<n>`, says whether the worker was told, and gives the `ask-finding` command below, or an ordinary decision when two reviewers hold a finding with this id.
+  With no live worker, or after a failed send, the message is tried again next run.
+  A question of `ask-finding` or `ask-again` that the clerk withdrew unanswered, as after a new head, and one of `ask-finding` that the owner withdrew, gives the manager one `finding-kept` event that names it and who withdrew it (`finding-kept:<decision>:<pr>:<head>`).
+  On the head on which that event goes out the clerk sends the worker nothing about the finding; on later heads it goes on as if there were no such question.
+  A lost `ask-again` question under a "fix" that stands is named by `finding-stands` alone.
+  At `ask`, the clerk asks again itself on a new head, so only a withdrawal by the owner on the current head gives this event.
+  The messages and the event hold Klyro's words, refs, a short SHA and ids only.
+- **The manager asks.**
+  `klyro decision ask-finding <ticket> <finding> --reason "<why>"` posts the clerk's own question for the head of the ticket's open PR and prints its id.
+  The track's confirmed manager runs it, or the owner in a terminal, as `ask-again` below, and the reason follows the same limits.
+  Its second evidence fact says that the track's manager, or the owner from a terminal, asks, and holds the reason, cut, escaped and JSON-quoted as data; the clerk knows such a question only by that fact.
+  It posts nothing and exits 1 when the ticket is on no registered track or has no open PR or several, `<finding>` does not match `[0-9a-z]{1,16}` (the refusal does not repeat it), the finding is not held on the current head, two reviewers hold a finding with that id, a question about it is open, or the newest answer is a signed "accept"; the open question and the newest answer are checked again right before the post.
+  After a signed "fix" it does what `ask-again` does for that decision, with the same refusals.
 - **The question.**
   Its id is `finding-<id>-<tag>`, where `<tag>` is the first 10 hex characters of the sha256 of `<pr in lower case>\0<head>`: one question per finding id and head.
-  The clerk posts it once: a finding with a question on this head, even one the owner withdrew, is not asked again on it.
+  The clerk posts it once: a finding with a question on this head, even one the owner withdrew, is not asked again on it, but for one withdrawn for `gates.upheldFindings`.
   Another reviewer's finding with the same id is another finding: when its base id is taken on this head, its question takes the next number (`-2`).
-  A new head asks again if the finding is still held, unless the owner's "fix" stands (below).
+  Where the clerk asks, a new head asks again if the finding is still held, unless the owner's "fix" stands (below).
   It is `session: "clerk"`, `kind: "approval"`, `askFirst: "merge"`, with options `accept` and `fix`, `fix` recommended.
   The accept option says what follows it (see "Accept"): the reviewer approves no PR with an accepted finding, so the owner must get an approval from another account with write access or merge the PR on GitHub.
   GitHub text (the title, the contest, what it cites, the contest's login) is cut, escaped and shown only as JSON-quoted data; the severity comes from a closed set and the path only when it matches `[A-Za-z0-9._/-]`.
@@ -1554,7 +1578,8 @@ Only the owner can then clear it (`@klyro-worker-bee accept <id> <reason>`), so 
   The manager gets a `finding-stands` event (`finding-stands:<decision>:<head>`) that names the finding, the PR, the short head and the decision, says whether the worker was told, and gives the command below.
   When a question asked again with that command was withdrawn unanswered because of a new head (`withdrawn.by` is `clerk`), the event names it too and says to ask again if the finding still cannot be fixed as asked.
 - **Asked again.**
-  The clerk asks again on a new head when the severity rose, by the order none, low, medium, high, critical, since the question the owner answered: the severity they saw is in its first evidence fact.
+  At `ask`, the clerk asks again on a new head when the severity rose; at `fix` it then tells the worker ("Nobody is asked").
+  It rose by the order none, low, medium, high, critical, since the question the owner answered: the severity they saw is in its first evidence fact.
   Exactly one of the two being `unknown`, or an old one that cannot be read, counts as risen.
   When the finding cannot be fixed as asked, the track's manager (checked as for a decision it makes itself, see "Gates"), or the owner in a terminal outside a session, runs `klyro decision ask-again <decision> --reason "<why>"` (`src/pipeline/ask-again.ts`).
   It reads the PR and its threads, posts the clerk's question for the current head and prints its id: `finding-<id>-<tag>-2` on the head that was answered, `finding-<id>-<tag>` on a later one.
@@ -1566,9 +1591,10 @@ Only the owner can then clear it (`@klyro-worker-bee accept <id> <reason>`), so 
 - **Withdrawing.**
   An open question asked about another head is withdrawn with `<pr> has a new head, <sha7>`, and every question not acted on is withdrawn when its PR merges or closes, or its ticket closes.
   `klyro decision acted` and `klyro decision withdraw` refuse a `finding-` question: only the owner in the Inbox, or the clerk, withdraws one.
-  The clerk's own withdrawal for a new head or a newer answer sets `withdrawn.by` to `clerk`.
+  The clerk's own withdrawal, for a new head, a newer answer, the gate, a merge or a close, sets `withdrawn.by` to `clerk`.
 - **Watchdog.**
   While a question for the PR's current head is open, or answered with a signature and not yet acted on, the stall watchdog sends the worker no `review-finding` message and no `stall` event.
+  On a head on which a `finding-kept` event went out it sends no `review-finding` message either, since that text says to fix or contest; its `stall` event to the manager stays.
 - **Cost.**
   No model runs: one GraphQL read per open PR with changes requested per run, one more per answer acted on, and one per run for a PR in review that is ready but for its approval.
 
@@ -2123,7 +2149,7 @@ The texts are in `src/gates.ts`.
 ### Gates
 
 Three of the switches decide whether Klyro asks the owner.
-The config's `gates` section sets them for every track at once, along with five gates that are no track switches, `gates.acceptResults`, `gates.sensitiveExcept`, `gates.messagePeople`, `gates.breakingChanges` and `gates.folderTrust`:
+The config's `gates` section sets them for every track at once, along with six gates that are no track switches, `gates.acceptResults`, `gates.upheldFindings`, `gates.sensitiveExcept`, `gates.messagePeople`, `gates.breakingChanges` and `gates.folderTrust`:
 
 | Gate | Default | What changing it does |
 | --- | --- | --- |
@@ -2131,6 +2157,7 @@ The config's `gates` section sets them for every track at once, along with five 
 | `gates.holdNewDependencies` | `true` | Off, the merge question no longer names the dependencies a PR adds or changes. It skips no question while the sensitive-path gate holds every PR that changes a dependency file; for a file `gates.sensitiveExcept` names, it does. |
 | `gates.requireSignature` | `true` | Off, an "ask me first" answer counts without a passkey signature. A folder-trust decision, a held review finding and a decision on a track that is not registered always need one. A merge question about a pull request of the triage follows `selfImprovement.requireSignature` alone. |
 | `gates.acceptResults` | `ask` | At `auto`, the clerk accepts a `ships: none` result without asking when the conditions below hold. |
+| `gates.upheldFindings` | `fix` | At `ask`, the clerk asks the owner about each finding the AI review keeps after a contest; at `fix` it has the worker fix it (see "Held review findings"). Accepting one needs the owner's signature at both, so neither value is looser and none leaves a `gate-skipped` event. |
 | `gates.sensitiveExcept` | `[]` | Files on the built-in sensitive list that these globs name no longer make the clerk ask. |
 | `gates.messagePeople` | `ask` | At `decide`, a track's manager decides itself whether to message anyone other than the owner and Klyro sessions (`askFirst: "message-people"`). |
 | `gates.breakingChanges` | `ask` | At `decide`, a track's manager decides itself whether to change a public contract in a way that breaks existing users (`askFirst: "breaking-changes"`). |
@@ -2211,7 +2238,7 @@ The config's `gates` section sets them for every track at once, along with five 
   A change needs a registered passkey and its signature over the exact change (see "Signed changes").
   With `remote.full` on, a phone signs any key under `gates.` with its own passkey, once the Mac has one (see "Remote signing").
 - **What is loosened shows.**
-  `klyro doctor`'s `gates` check, also in System > Health, names every gate that is looser than its default: each `gates.<name>` (the five with no track switch last, `gates.sensitiveExcept` and `gates.folderTrust` as their number of entries), then each track's own switches (one a track only inherits is not listed again), then how many decisions managers made without asking in the last 7 days, over the registered tracks, and each track whose event log cannot be read, then each PR whose record of a skipped gate waits for its comment.
+  `klyro doctor`'s `gates` check, also in System > Health, names every gate that is looser than its default: each `gates.<name>` (those with no track switch last, `gates.upheldFindings` never, since neither of its values is looser, `gates.sensitiveExcept` and `gates.folderTrust` as their number of entries), then each track's own switches (one a track only inherits is not listed again), then how many decisions managers made without asking in the last 7 days, over the registered tracks, and each track whose event log cannot be read, then each PR whose record of a skipped gate waits for its comment.
   It is always `ok`, since the owner chose it, unless `tracks.json` or the clerk's state cannot be read.
   With a config that cannot be read it says that the global gates were not checked.
   On the Settings page a track's switch says without a press `looser than default, from gates.<name>` (the config loosens it) or `looser than default, set on this track` (the track's own switch does), and a `gates.<name>` row under Safety says `looser than default`.
@@ -2219,7 +2246,7 @@ The config's `gates` section sets them for every track at once, along with five 
   The page refuses (409) to remove a track that stores a gate of its own that is not looser than its default: removing the track and adding it again would drop that value.
   `klyro track remove` in the owner's terminal does it, and so does a "close" answer to the clerk's question about a finished track, which names the gate.
 
-An older build refuses a config that holds `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `selfImprovement.qualityGate`, `gates`, or a gate it does not know such as `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges` or `gates.folderTrust`, so remove the key, the section or that gate before going back to one.
+An older build refuses a config that holds `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `selfImprovement.qualityGate`, `gates`, or a gate it does not know such as `gates.acceptResults`, `gates.upheldFindings`, `gates.messagePeople`, `gates.breakingChanges` or `gates.folderTrust`, so remove the key, the section or that gate before going back to one.
 A build from before `gates.messagePeople` and `gates.breakingChanges` does not restore a manager whose launch record holds the two folder variables: stop and start each manager after going back.
 A build from before `repoTrust.runtimes` cannot read a standing approval that holds it (see "Decision inbox"): it answers no folder-trust prompt of that repository, and asks about none, until the decision's file is moved away or Klyro is updated again.
 An older build also refuses a config that holds `sessions.track-author`: remove that section before going back to one.
@@ -2695,8 +2722,8 @@ It also refuses, with nothing on standard output, when the draft got a newer rev
 
 ## Secrets
 
-**Planned, not built,** but for [the secret store](#the-secret-store) and the [environments](#environments), and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built.
-A worker on Claude Code whose network goes through that proxy can use the secrets of the environment bound to its track or repo; Klyro does not tell it which ones until klyro-sh/klyro#328, and klyro-sh/klyro#339 builds the rest.
+**Planned, not built,** but for [the secret store](#the-secret-store), the [environments](#environments) and the [placeholders](#placeholders), and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built.
+A worker on Claude Code whose network goes through that proxy can use the secrets of the environment bound to its track or repo, and `klyro worker secrets` tells it which ones; klyro-sh/klyro#339 builds the rest.
 Each ticket that builds a part removes this mark for that part.
 The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
 
@@ -2801,7 +2828,9 @@ These rules hold across the whole section.
 | klyro-sh/klyro#1118 | [Injection](#injection): the "Needs you" item about a misuse, and how the owner settles it, built |
 | klyro-sh/klyro#1151 | [Injection](#injection): the variables that make a session's tools trust its certificate authority, built |
 | klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and no worker outside the proxy beside a session with secrets, built |
-| klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
+| klyro-sh/klyro#328 | [Placeholders](#placeholders), built: one variable per secret in a worker's shell, `klyro worker secrets`, and what the playbooks say of secrets |
+| klyro-sh/klyro#1191 | [Placeholders](#placeholders): a brief names the secrets its ticket needs, and its check looks for them in the environment |
+| klyro-sh/klyro#1192 | [Placeholders](#placeholders): the refusal of "Text for the tracker and the code host" |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands): the run |
@@ -2822,7 +2851,7 @@ A secret store keeps the values, each under a name.
 It is an interface with a registry keyed by store id, in the pattern of the tracker, the code host and the AI runtime (see "[Providers](#providers)").
 
 It is built (`src/secret-store/`).
-The quality gate's scan, `klyro secret search` and the check of what Klyro sends to GitHub and Linear read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
+The quality gate's scan, `klyro secret search`, the check of what Klyro sends to GitHub and Linear and the check of a push's title read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
 `klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment; the broker will read them too.
 A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
 A blind pick on an `opencode` runtime reads one, the owner's API key, for Klyro's own call to the provider the owner configured; no session gets it.
@@ -2916,7 +2945,7 @@ Each secret in an environment names:
 - **Hosts a secret cannot name:** a host of any code host or tracker Klyro knows, whichever is configured, any name below one, or a wildcard that covers one, since a worker writes there only through Klyro's own commands.
   A local name (`localhost`, `.local`, `.internal`) neither.
 - **Headers a secret cannot name,** in any case: `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Expect` and every `Proxy-*`.
-- **Variables a secret cannot name,** since they change how programs run or sign in: `PATH`, `HOME`, `SHELL`, `ENV`, `IFS`, `TMPDIR`, `ZDOTDIR`, `PROMPT_COMMAND`, `PS4`, `MAKEFLAGS`, `OPENSSL_CONF`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE`, `DENO_CERT`, `EDITOR`, `VISUAL`, `PAGER`, `BROWSER`, `BASH_ENV`, `SANDBOX_RUNTIME`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `GRPC_PROXY`, and every name that starts with `KLYRO_`, `GIT_`, `GH_`, `GITHUB_`, `LINEAR_`, `CLAUDE_`, `ANTHROPIC_`, `CODEX_`, `LD_`, `DYLD_`, `NODE_`, `NPM_`, `PYTHON`, `RUBY`, `PERL`, `JAVA_`, `BASH_`, `ZSH_`, `XDG_`, `SSH_`, `SSL_`, `CURL_`, `SOPS_`, `DOCKER_`, `CLOUDSDK_`, `CARGO_`, `RUSTC_`, `PIP_`, `UV_`, `YARN_`, `PNPM_` or `NIX_`.
+- **Variables a secret cannot name,** since they change how programs run or sign in: `PATH`, `HOME`, `SHELL`, `ENV`, `IFS`, `TMPDIR`, `ZDOTDIR`, `PROMPT_COMMAND`, `PS4`, `MAKEFLAGS`, `OPENSSL_CONF`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE`, `DENO_CERT`, `EDITOR`, `VISUAL`, `PAGER`, `BROWSER`, `BASH_ENV`, `SANDBOX_RUNTIME`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `GRPC_PROXY`; the names a shell keeps for itself, where an `export` of a text fails, and in zsh ends the whole command line, or a program sees another value: `UID`, `EUID`, `GID`, `EGID`, `PPID`, `USERNAME`, `SECONDS`, `RANDOM`, `SRANDOM`, `LINENO`, `SHLVL`, `SHELLOPTS`, `BASHOPTS`, `BASHPID`, `HISTCMD`, `HISTSIZE`, `SAVEHIST`, `HISTCHARS`, `OPTIND`, `FUNCNAME`, `GROUPS`, `DIRSTACK`, `PIPESTATUS`, `COLUMNS`, `LINES`, `MAILCHECK`, `TTYIDLE`, `KEYTIMEOUT`, `LISTMAX`, `ERRNO`, `ARGC`, `FUNCNEST`, `TRY_BLOCK_ERROR`, `TRY_BLOCK_INTERRUPT`, `ZLE_RPROMPT_INDENT`, `EPOCHSECONDS`, `EPOCHREALTIME`, `KEYBOARD_HACK`, `ARGV0`; those that change how a shell runs commands: `TMOUT`, `PWD`, `OLDPWD`, `CDPATH`, `FPATH`, `NULLCMD`, `READNULLCMD`; and every name that starts with `KLYRO_`, `GIT_`, `GH_`, `GITHUB_`, `LINEAR_`, `CLAUDE_`, `ANTHROPIC_`, `CODEX_`, `LD_`, `DYLD_`, `NODE_`, `NPM_`, `PYTHON`, `RUBY`, `PERL`, `JAVA_`, `BASH_`, `ZSH_`, `XDG_`, `SSH_`, `SSL_`, `CURL_`, `SOPS_`, `DOCKER_`, `CLOUDSDK_`, `CARGO_`, `RUSTC_`, `PIP_`, `UV_`, `YARN_`, `PNPM_` or `NIX_`.
 - **When the rules hold.**
   When an entry is stored and again each time it is read, so an entry that a later Klyro refuses gives nothing.
   An entry that does not count never affects another.
@@ -2955,6 +2984,25 @@ A secret that only broker commands use names no host, header or variable (see [B
 
 A placeholder stands in the worker's environment where the value would be, and names the secret, such as `OPENAI_API_KEY=klyro-secret:openai`.
 It is not a secret, and it gives nobody access: only the proxy turns it into a value, for a session that has the secret and by the rules of [Injection](#injection).
+
+This is built, but for the last item.
+
+- **Which secrets.**
+  Those that the session's egress file names and whose entries count now, in the environment that the file names and that is still bound to the track or repo.
+  One function says so for the proxy, the variables and the command (`countingSecrets` in `src/egress/serve-secrets.ts`).
+  The variables and the command never open the secret store.
+- **The variables** are in the lines that Claude Code runs before each command ("The lines" in [The egress proxy](#the-egress-proxy)), so only a sandboxed command has them, and a Klyro command, which runs outside the sandbox, never does.
+  A placeholder takes the place of a value that the owner's own shell has under that name.
+  When the environments cannot be read, the lines stand without placeholders, and the session's commands keep their network.
+- **The start text** of a worker that got a placeholder has one line more, which names `klyro worker secrets`.
+- **`klyro worker secrets`** lists each secret with its variable and placeholder, the header and prefix it goes in, and its hosts, and says which hosts the session's own list closes and which secrets do not count now.
+  `--json` prints the same as data.
+  It runs only in a worker's session, from its worktree's top folder, and takes no name of a session, track or environment.
+  A bad egress file and environments that cannot be read are errors, never "no secrets", and the first names only what is wrong with the file.
+- **After a change by the owner,** the command shows the new state at once, and the shell at the session's next start, compaction or restore.
+- **The playbooks** tell a worker to send the variable as it is, to ask its manager about a secret that is missing or refused, never to turn a certificate check off, and never to use a key it finds.
+  They tell a manager to check the need and the host first, and never to ask for a value.
+- **Text for the tracker and the code host** is not checked for placeholders yet (klyro-sh/klyro#1192, "Text for the tracker and the code host" in [Injection](#injection)).
 
 ### The egress proxy
 
@@ -3144,6 +3192,7 @@ How a session's commands get to it:
   Each holds the path of the session's `bundle.pem` ([Injection](#injection)), in place of a file the owner's own shell may name there; a company's authority still works when the system trusts it, since the bundle holds the system's.
   The path is quoted for the shell.
   A session whose path holds a line break gets none of them.
+- **The placeholders,** after those and under the same two conditions: one `export` for each secret of the session that counts now, its variable set to its placeholder ([Placeholders](#placeholders)).
 - **The token in that file.**
   It is written only when it holds nothing but letters, digits, `_` and `-`, as `createEgressFile` makes it, and only into a regular file with one link that belongs to the user, opened without following a link and set to mode 0600 first.
   The lines take the place of those of an earlier start.
@@ -3350,6 +3399,7 @@ In a tunnel, or in a compressed or encoded body, a placeholder goes unnoticed.
 What leaves there is the name, never the value.
 
 **Text for the tracker and the code host.**
+This part is not built yet: klyro-sh/klyro#1192 builds it.
 A worker's Klyro commands that post text there refuse text that holds the exact placeholder of a secret in its environment.
 An example with another name passes.
 
@@ -3440,7 +3490,7 @@ This is the second line of defence, for a value that got past the rules above.
 - **What a session hands to Klyro** is refused when it holds a stored value, in one of the same forms, before it gets into Klyro's records or another session.
   klyro-sh/klyro#985 built this part (`src/commands/session-texts.ts`).
   - **The commands.**
-    Those whose texts Klyro keeps or types into another session: `friction add` and `handle`, `finding add` and `dismiss`, `remember`, `forget`, `worker ask`, `decision post`, `ask-again` and `withdraw`, `overlaps accept`, `track name`, `config set`, `session start` and `send`, and `ticket close`, whose note also goes into an event.
+    Those whose texts Klyro keeps or types into another session: `friction add` and `handle`, `finding add` and `dismiss`, `remember`, `forget`, `worker ask`, `decision post`, `ask-again`, `ask-finding` and `withdraw`, `overlaps accept`, `track name`, `config set`, `session start` and `send`, and `ticket close`, whose note also goes into an event.
     The arguments, the options and the file are checked before the command does anything.
     The file also lists every other recorded or `worker` command with the reason it is not checked, and a test fails while a new one is in neither list.
   - **On a hit** nothing is recorded, sent or started.
@@ -3452,6 +3502,8 @@ This is the second line of defence, for a value that got past the rules above.
     `klyro session peek` and the web app's peek leave out each line that holds a value, and the whole screen when a value in base64 is wrapped over several lines.
     The command's last line, on the input box, is always printed: it is one of Klyro's fixed texts, and a last line that is not one of them is cleaned with the rest.
     While the store cannot be read, both show the screen, and the command says so on standard error.
+  - **A push's title.**
+    A decision's question that holds a value is replaced with a fixed title before it goes to Apple or Google, and so is one that could not be checked ("[Push notifications](#push-notifications)").
   - **Klyro's own texts,** such as job errors, `klyro doctor` and the clerk's notes, are not checked: the code that reads the store repeats no value in an error, and what sessions hand in is checked before it can reach such a text.
 - The quality gate's scan fails on a pull request whose commits hold one.
   This part is built: "[Quality gate](#quality-gate)", **Stored secrets**.
@@ -3519,7 +3571,7 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
 | Auto update | scheduled, every 10 minutes | Code only, no model. Acts per `updates.*`: with `updates.auto` on, it checks what `updates.channel` follows once a check is due, and starts an update when there is something newer (see "Updating"). |
 | Sessions | `claude` CLI under tmux | Managers and workers are terminal sessions that Klyro starts, messages, and stops. Each starts with its own settings file (`--settings`): see "Session sandbox". |
 | Event bus | files under the state directory | The clerk appends events; a manager waits on them with a cheap blocking wait instead of polling with model calls. |
-| Web server | scheduled, kept alive (`klyro inbox serve`) | Serves the web UI and its JSON API (see "API") on the loopback addresses as `http://localhost:<inbox.port>` (6767), and with remote access on, a second listener behind `tailscale serve` (see "Remote access"). |
+| Web server | scheduled, kept alive (`klyro inbox serve`) | Serves the web UI and its JSON API (see "API") on the loopback addresses as `http://localhost:<inbox.port>` (6767), and with remote access on, a second listener behind `tailscale serve` (see "Remote access"). Sends the push notifications (see "Push notifications"). |
 | Claude Code plugin | inside each session | `plugin/` in this repo, loaded with `--plugin-dir` (setting `runtimes.claude-code.plugin`). The rules each session starts with, the `klyro:manager`, `klyro:worker`, `klyro:brief` and `klyro:klyro` skills, a `klyro` command on the session's PATH, and a guard that refuses merges, approvals, force-pushes, pushes to the default branch and hand-set commit statuses (and, for a worker, edits to its brief or labels), downloads piped into a shell, credential paths and `.env` files outside the session's folder, printing the GitHub token, pushes to another host, global git or registry config changes, and starting `claude` with other permissions or settings. The `klyro:decision-brief` skill says how to ask the owner. Its hooks also refuse `AskUserQuestion` while the owner is away (and always for a worker), mark the owner's own prompts, tell a session that starts while the owner is away, and record each session's activity for the session watch. The `klyro:triage` skill runs the daily friction triage, and the `klyro:gripe` skill files a problem the owner reports in a session. Three helper agent types take a session's mechanical work on a smaller model with only the tools it needs: `klyro:klyro-lookup` (Haiku, single-pass read-only lookups), `klyro:klyro-gatherer` (Sonnet, multi-step read-only gathering) and `klyro:klyro-editor` (Sonnet, bulk edits in named files, no commits); judgement work stays on the default agent. The `klyro:klyro-premise-checker` and `klyro:klyro-brief-reviewer` agents are the read-only Opus helpers of the brief review. The `klyro:klyro-security-reviewer` and `klyro:klyro-code-reviewer` agents are the read-only Opus reviewers of the quality gate. |
 
 ### Janitor
@@ -3677,7 +3729,7 @@ When Klyro runs on a Linux box, the owner opens the page through an SSH tunnel (
   So a question that carries that name, the merge question included, is the clerk's own.
   An id that starts with `merge-` stays free for sessions, except `merge-triage-` (below).
 - A `finding-` decision asks the owner whether to accept a held AI review finding (see "Held review findings").
-  Only Klyro's clerk posts and acts on one (`Inbox.post` refuses the prefix from anyone else); `klyro decision ask-again` posts the clerk's own question once more after a signed "fix", and does nothing else.
+  Only Klyro's clerk posts and acts on one (`Inbox.post` refuses the prefix from anyone else); `klyro decision ask-again` posts the clerk's own question once more after a signed "fix", `klyro decision ask-finding` posts it for the track's manager, and neither does anything else.
   Its answer always needs a passkey signature, whatever `require_signature` says.
 - A `merge-triage-` decision is the clerk's merge question for a pull request of the triage, which belongs to no track and no ticket; "Triage pull requests" says when the clerk asks, withdraws and acts on it.
   It carries `triage: true`, which is allowed only with `session: "clerk"`, `kind: "approval"`, `askFirst: "merge"`, a `pr`, a `track` that is that pull request's own ref, and no `ticket`; an id with the prefix needs the mark, and the mark needs the prefix.
@@ -4040,7 +4092,7 @@ Only what needs the operating system or another tool (installing a scanner, `gh 
     - A press on Copy or a link answers nothing and sends nothing to Klyro.
   - **Settings behind a decision.**
     An open decision, also one answered or past, links just before "What Klyro checked" to the settings that can change when Klyro asks it, each by its title and to its own row.
-    The server picks them by what the decision is, never by its text (`decisionSettings` in `src/web/views.ts`): the track's `autoMerge` and `gates.sensitiveExcept` for the clerk's merge question of a ticket, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `selfImprovement.qualityGate`, `gates.sensitiveExcept`, `gates.holdNewDependencies`, `updates.auto` and `updates.channel` for that of a pull request of the triage, whatever their values are, `gates.acceptResults` for its question to accept a result, `gates.messagePeople` and `gates.breakingChanges` for those two "ask first" items, with a line that the gate covers a track's managers only, and `gates.folderTrust` for a worker's folder.
+    The server picks them by what the decision is, never by its text (`decisionSettings` in `src/web/views.ts`): the track's `autoMerge` and `gates.sensitiveExcept` for the clerk's merge question of a ticket, `selfImprovement.autoMerge`, `selfImprovement.requireSignature`, `selfImprovement.qualityGate`, `gates.sensitiveExcept`, `gates.holdNewDependencies`, `updates.auto` and `updates.channel` for that of a pull request of the triage, whatever their values are, `gates.acceptResults` for its question to accept a result, `gates.upheldFindings` for its question about a held review finding, `gates.messagePeople` and `gates.breakingChanges` for those two "ask first" items, with a line that the gate covers a track's managers only, and `gates.folderTrust` for a worker's folder.
     Every other decision has none, and so has a row of the list.
     A link answers nothing.
     Over Tailscale with `remote.full` off, where Settings is not served, `GET /decisions` sends none.
@@ -4635,7 +4687,7 @@ Off by default.
 On the localhost page that change, on or off, is signed with the local passkey once one is registered and unsigned while none is; in a terminal it is never signed.
 With it on, the listener also serves every `local-only` route, through the localhost server's own handlers, the whole React app but the Environments page, whose address answers 404 (the Sessions page with the terminal's style policy), and the web terminal's WebSocket, so the owner uses the full portal from another laptop on their tailnet without an SSH tunnel.
 The gating above is unchanged and applies to each of them; a WebSocket upgrade passes the same checks and needs the Origin `https://<name>[:port]`, and while sign-in is on its first message needs a session's token (see "API", Web terminal).
-`local-always` routes stay on the Mac: replacing the local passkey, an enrollment code, the Linear API key (`/admin/linear-key`), connecting and disconnecting Linear (`/admin/linear-teams`, `/admin/linear-plan`, `/admin/linear-connection`), the environments (`/environments` and everything under it), a sign-in to an AI runtime and its terminal (`/admin/runtime-sign-in`, `/admin/runtime-sign-in/{run}/terminal`), and the two local passkey challenges (`/admin/sign`, `/roles/prompt/challenge`).
+`local-always` routes stay on the Mac: replacing the local passkey, an enrollment code, the Linear API key (`/admin/linear-key`), connecting and disconnecting Linear (`/admin/linear-teams`, `/admin/linear-plan`, `/admin/linear-connection`), the environments (`/environments` and everything under it), a sign-in to an AI runtime or to GitHub and its terminal (`/admin/runtime-sign-in`, `/admin/code-host-sign-in`, `/admin/runtime-sign-in/{run}/terminal`), and the two local passkey challenges (`/admin/sign`, `/roles/prompt/challenge`).
 So does registering the first local passkey.
 The local passkey signs only on the localhost page.
 Once one is registered, what it guards there (a Safety, Housekeeping or Access change, a change of the runner or the providers in General, uninstalling the jobs, an admin action, a prompt change) needs the device's own remote passkey over Tailscale, and some of it stays on the Mac (see "Changes signed from a phone" in "Remote signing"); while none is, it is accepted unsigned, as on the Mac.
@@ -4893,9 +4945,9 @@ One route table lists every route with its method, path, zod body and answer sch
   The server sends binary output and, on a refusal, one text `{"error"}` before it closes.
   At most 16 terminals are open at once.
   Close codes: 4404 the session is not Klyro's, 1008 a message the protocol does not allow, or a sign-in session that is missing or has ended (see "Identity", Browsers), 1011 the terminal could not attach or ended (try again).
-- **Sign-in terminal:** a second terminal, on the localhost page alone, runs one configured AI runtime's own sign-in and nothing else (`src/web/runtime-sign-ins.ts`, `src/sessions/sign-in-terminal.ts`).
-  The page `/runtime-sign-in` shows it (see "Web UI", Safety).
-  Both its routes are `local-always`: signing in stays on the Mac.
+- **Sign-in terminal:** a second terminal, on the localhost page alone, runs one configured AI runtime's own sign-in or GitHub's, `gh auth login`, and nothing else (`src/web/runtime-sign-ins.ts`, `src/sessions/sign-in-terminal.ts`).
+  The page `/runtime-sign-in` shows a runtime's (see "Web UI", Safety); no page starts GitHub's yet.
+  Its three routes are `local-always`: signing in stays on the Mac.
   - **Starting.**
     `POST /admin/runtime-sign-in` takes `{"runtime", "sessions", "assertion"}`, with `sessions` true for the sign-in of Klyro's own sessions, and no program, argument, variable or folder.
     It needs a passkey registered on the Mac and its signature over exactly that id and that kind.
@@ -4903,6 +4955,13 @@ One route table lists every route with its method, path, zod body and answer sch
     Without an assertion no program starts, and no refusal before the signature uses up a challenge.
     One sign-in per runtime, and one per folder, waits or runs at a time (409).
     The answer is `{"run", "command", "sentence"}`: `run` is 32 random bytes in hex, taken once and dropped after 30 seconds.
+  - **Starting GitHub's.**
+    `POST /admin/code-host-sign-in` takes `{"provider", "assertion"}`, with `provider` always `github`, and answers the same three fields.
+    It needs a passkey registered on the Mac and its signature over exactly this action, so a signature for a runtime's sign-in does not count here, nor this one there.
+    It starts only while `GET /admin/code-host` would name a `command`; otherwise it answers 409 with that route's `sentence` and, where `gh` is not installed, its `installHint`.
+    What runs is always `gh auth login` (`githubSignInPlan` in `src/github/sign-in.ts`), also where the `command` takes the token variables away first, since no sign-in gets them (see Running).
+    Without an assertion, and while one is open, it starts no `gh` and asks GitHub nothing, and no refusal before the signature uses up a challenge.
+    One sign-in to GitHub waits or runs at a time (409), beside those of the runtimes, also one whose id is `github`.
   - **The socket.**
     `GET /admin/runtime-sign-in/{run}/terminal` is a WebSocket with the web terminal's checks, first message and limits, and counts among its 16.
     The run is taken once the first valid size is there and, while `identity.signIn` is on, its token was accepted.
@@ -4913,14 +4972,14 @@ One route table lists every route with its method, path, zod body and answer sch
     A program that runs outside a sandbox with the owner's rights, a manager's commands among them, can read and type into it while it runs, as into any tmux server of the same user.
     Every tmux call gets the server's environment without `TMUX`, `TMUX_PANE`, the GitHub tokens and the Linear key; the plan's variables go to its own session alone.
   - **The end.**
-    When the program ends, the page gets its last output, `{"ended": <exit code, or null>}` and 1000; whether the owner is signed in, `GET /admin/runtimes?refresh=1` says.
+    When the program ends, the page gets its last output, `{"ended": <exit code, or null>}` and 1000; whether the owner is signed in, `GET /admin/runtimes?refresh=1` says, and for GitHub `GET /admin/code-host`, with no restart.
     The sign-in is killed when its socket closes, when the owner's sign-in session ends, when the server closes and after 10 minutes.
     A failure or the time limit sends one fixed `{"error"}` and closes with 1008.
-    `klyro inbox serve` ends that tmux server once its port is bound, before either route answers, and again when it stops.
+    `klyro inbox serve` ends that tmux server once its port is bound, before any of the three routes answers, and again when it stops.
     So a second one on another port ends the sign-ins of the first; once a sign-in shows its screen, the error its page then gets names this as a possible cause.
   - **Nothing is kept.**
     What a sign-in prints or is sent is in no file and no log.
-    The log names the runtime's id and the step that failed; the activity log names the id and whether it was for the sessions.
+    The log names the runtime's id, or `github (code host)`, and the step that failed; the activity log names the id and whether it was for the sessions, or `github`.
 - **Waiting count:** `GET /api/v1/now/waiting` (remote rule `read`) answers `{ at, waiting }`: how many `needsYou` items of `GET /now` name no `decision`, so each thing counts once.
   The same code makes the items for both.
   It is made to be read often: decisions, sessions, `clerk.json` and the event logs are read afresh, but a track and the setup checks come from the kept copies while those are under ten minutes old (one minute after a read of the track or a run of the checks that failed), and no PR's review is read.
@@ -4957,7 +5016,7 @@ One route table lists every route with its method, path, zod body and answer sch
   It calls no GitHub and names no path, host or commit.
   Like the other reads it needs a session or the mobile app's token while sign-in is on.
 - Every call needs `X-Klyro: 1`; every POST a JSON body and the page's own Origin, which only a POST the mobile app's token let in may leave out (below).
-- The admin routes (`/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/memory/forget/challenge`, `/memory/ruling/challenge`, `/memory/ruling`, and those under `/admin/`) are local-only, served over Tailscale only with `remote.full` on; `/admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/admin/linear-key`, `/admin/linear-teams`, `/admin/linear-plan`, `/admin/linear-connection`, `/admin/runtime-sign-in` and `/admin/runtime-sign-in/{run}/terminal` are local-always, as are `/roles/prompt/challenge`, `/environments`, `/environments/challenge`, `/environments/sign` and `/environments/change`.
+- The admin routes (`/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/memory/forget/challenge`, `/memory/ruling/challenge`, `/memory/ruling`, and those under `/admin/`) are local-only, served over Tailscale only with `remote.full` on; `/admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/admin/linear-key`, `/admin/linear-teams`, `/admin/linear-plan`, `/admin/linear-connection`, `/admin/runtime-sign-in`, `/admin/code-host-sign-in` and `/admin/runtime-sign-in/{run}/terminal` are local-always, as are `/roles/prompt/challenge`, `/environments`, `/environments/challenge`, `/environments/sign` and `/environments/change`.
   Once a passkey is registered, every Safety, Housekeeping and Access change, every change of the runner or the providers in General, and uninstalling the jobs are signed, so a session that reaches the port with another HTTP client cannot make them: with it on the localhost page, with the device's own passkey over Tailscale.
   The guard refuses curl, wget and httpie calls to `/api/health/run` and to anything under `/api/admin/` in every session, and so to the owner's actions: anything under `/api/tracks/`, `/api/tickets/`, `/api/findings/` and `/api/jobs/`, `/api/memory/forget` and anything under it, `/api/memory/ruling` and anything under it, `/api/sessions/start`, `stop`, `send`, `choose` and `peek`, `/api/decisions/<id>/withdraw`, `/api/away`, `/api/environments` and anything under it, reading them included, and anything under `/api/oauth/`, or under `/oauth/` on localhost, a loopback address or a ts.net name, or with a `Host` header that names one.
 - **Environments** (`local-always`, no app scope; "[Environments](#environments)" has the rules):
@@ -5057,7 +5116,7 @@ One route table lists every route with its method, path, zod body and answer sch
 
   | Route group | Remote rule | Credentials | Scope | Signature or step-up |
   | --- | --- | --- | --- | --- |
-  | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
+  | Read views: `GET /now`, `/now/waiting`, `/shipped`, `/shipped/details`, `/tracks/names`, `/settings`, `/settings/help`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/push/items/{id}`, `/away`, `/openapi.json`, `/meta` | `read` | session token or mobile token | `read` | none |
   | The app's phone (see "Push notifications"): `POST /push/phone`, `/push/phone/remove` | `remote-only` | mobile token | `read` | none |
   | Event stream: `GET /events` | `read` | session token or mobile token | `read` | none |
   | Decision challenges and answers: `POST /decisions/{id}/challenge`, `/decisions/{id}/answer`, `/decisions/{id}/withdraw` | `allowed` | session token or mobile token | `answer` | per-action signature where the answer needs one (`askFirst` with `require_signature` on, trust-folder, repo-trust, and once the Mac has a passkey a merge question whatever the switch says, over Tailscale and in the app always one about a pull request of the triage: the view's `signOnPage`); withdrawing a decision whose answer counts only when signed stays on the localhost page, and no route withdraws a trust-folder decision |
@@ -5069,7 +5128,7 @@ One route table lists every route with its method, path, zod body and answer sch
   | Settling a misuse of a secret: `POST /secrets/misuse/settle` | `local-only` | session token | `act` | none |
   | Roles and prompts: `GET` and `POST /roles`, `POST /roles/prompt` | `local-only` | session token | `admin` | per-action signature on a prompt change once a passkey is registered on the Mac: the local passkey there, the device's own over Tailscale |
   | Admin routes: `/health`, `/health/run`, `/health/jobs`, `/improve`, `/improve/memory-digest`, `/memory`, `/memory/forget`, `/admin/activity`, `/admin/settings-history`, `/admin/runtimes`, `/admin/code-host`, `/admin/config`, `/admin/remote`, `/admin/action`, `/admin/devices`, `/updates/check`, `/updates/run`, `/updates/release-not-now` | `local-only` (`/updates/run`: `signed`) | session token | `admin` | per-action signature as "Web UI" Signed changes says, over Tailscale with the device's own passkey and not for what stays on the Mac ("Remote signing"), and on an update over Tailscale; step-up (planned) to enroll or rename a device, approve an OAuth client, or turn `remote.full` on |
-  | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge`, `GET` and `POST /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan`, `/admin/linear-connection`, `GET /environments`, `POST /environments/challenge`, `/environments/sign`, `/environments/change`, `POST /admin/runtime-sign-in`, `GET /admin/runtime-sign-in/{run}/terminal` (WebSocket) | `local-always` | session token of the local browser; the WebSocket's in its first message | `admin` | per-action signature (they make or carry one), but for `GET /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan` and `GET /environments`, which are unsigned and change nothing, and `/environments/change`, which only takes access away or gives none; the WebSocket needs the run a signed start answered |
+  | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge`, `GET` and `POST /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan`, `/admin/linear-connection`, `GET /environments`, `POST /environments/challenge`, `/environments/sign`, `/environments/change`, `POST /admin/runtime-sign-in`, `/admin/code-host-sign-in`, `GET /admin/runtime-sign-in/{run}/terminal` (WebSocket) | `local-always` | session token of the local browser; the WebSocket's in its first message | `admin` | per-action signature (they make or carry one), but for `GET /admin/linear-key`, `GET /admin/linear-teams`, `POST /admin/linear-plan` and `GET /environments`, which are unsigned and change nothing, and `/environments/change`, which only takes access away or gives none; the WebSocket needs the run a signed start answered |
   | Web terminal: `GET /sessions/{name}/terminal` (WebSocket) | `local-only` | session token, in the first message | `act` | none |
   | Passkey sign-in and registration: `POST /passkey/options`, `/passkey/register`; `GET /identity`, `POST /signin/options`, `/signin`, `/signout` (which ends the token it is sent) | `allowed` | none: the passkey assertion, with a one-time enrollment code for a new passkey or for a passkey that has no active device record | none | registering a new passkey always needs a one-time enrollment code: while no local passkey exists, one from `klyro identity code`; after that, one a signed-in browser made with step-up, or `klyro remote enroll` in a terminal. A code for a passkey with no active device record only creates its record (see "Enrolling and recovery") |
   | MCP HTTP endpoint: `POST /mcp`, outside `/api` (see "MCP server") | not in the route table: always on the loopback listener; on the Tailscale listener while remote access is on | MCP token | `read`, `records` | none |
@@ -5080,9 +5139,7 @@ One route table lists every route with its method, path, zod body and answer sch
 
 The mobile app gives Klyro the address at which its phone takes pushes, and Klyro keeps it for as long as the app has access.
 The owner gives Klyro their own keys for Apple's and Google's push services.
-Built today: the registration, its store and what the owner sees of it, the owner's keys, and sending one push to one phone, which only `klyro push test` does.
-**No event sends a push yet.**
-Planned: which events send one, with their settings (klyro-sh/klyro#1078).
+Klyro then sends a push to those phones for each new decision, each merge that asks for approval, each worker's question and each failed CI run on a ticket.
 
 - **The routes** are `POST /push/phone`, with `{ "platform": "ios", "token", "environment" }` (`sandbox` or `production`) or `{ "platform": "android", "token" }`, and `POST /push/phone/remove`, with an empty body, which also succeeds when there is nothing to remove.
   Both answer 200 with whether the app has a phone registered afterwards: `{ "registered": true }` and `{ "registered": false }`.
@@ -5172,6 +5229,46 @@ Planned: which events send one, with their settings (klyro-sh/klyro#1078).
   No result, error, log line or output holds an address, a token, a JWT, a key or other text of an answer.
 - **`klyro push test`** sends the title `Klyro test push` to every phone that counts, without a second try, and prints a line for each: the platform, for iOS the environment, when it was registered, and the result.
   It exits with 0 only when every push was accepted, and with 1 also when no phone counts.
+- **What sends a push** (`src/push/notify.ts`): one item for each of these, sent only while it stands.
+
+  | Kind | Setting | What makes it | It ends when |
+  | --- | --- | --- | --- |
+  | `merge` | `push.merges` | a merge question of the clerk | it is answered or withdrawn |
+  | `decision` | `push.decisions` | any other decision | it is answered or withdrawn |
+  | `question` | `push.questions` | a `worker-question` event, but not the clerk's reminder of one | its ticket was merged or closed, its track is no longer registered, or it is 24 hours old |
+  | `failed-checks` | `push.failedChecks` | a `ci-failed` event | the same, or its pull request was closed or failed again |
+
+  Every setting is on by default.
+  An item that comes while its setting is off is never sent, and one that waits then is dropped.
+- **Who sends.**
+  Only `klyro inbox serve`, in a pass every 5 seconds that starts once its port is bound; commands and the clerk write their decisions and events as before.
+  A pass takes a lock without waiting, so two servers on one state folder send each item once.
+  A pass that fails logs one line, and the same line again only after a pass went well.
+  When the server stops, no connection is opened any more, and those still open are cut after 3 seconds; what was cut goes out after the restart.
+- **What is kept** (`src/push/queue.ts`): `identity/push-queue.json` holds the ids of the decisions seen, the place in each registered track's event log, the waiting items, and the pushes made, each with its id, its items' refs and the tries of each client.
+  It holds no title, question, event detail, push token or key.
+  With no file, or a damaged one, the first pass notes all that is there as seen and sends nothing.
+  While no phone counts there is no file, and what comes then is never pushed.
+  At most 100 items wait, and further ones are only counted; at most 1,000 pushes are kept, for 7 days each.
+- **Grouping.**
+  A push is made once the oldest waiting item was seen a minute ago, and at most once a minute.
+  One item gives a push with its own title; more give one push such as `Klyro: 2 decisions, 1 merge, 1 question, 3 failed checks`.
+- **Quiet hours.**
+  With `push.quietHours` on (off by default), nothing is sent inside `awayHours`, and one push follows after them for all that still waits.
+  `klyro away on` alone does not make it quiet, since the owner then has the phone and not the Mac.
+- **Tries of a push.**
+  Before each try the items are checked again and the title is made of those left; with none left the push is finished.
+  Each client has at most 5 tries, with at least 1, 5, 15 and 60 minutes between them, at least 20 minutes after `refused`, and as long as the service asks for after `later`.
+  While the phones, the sign-ins or the keys cannot be read, no push is made or tried for 10 minutes, and no try is counted.
+  An end without `delivered` logs the platform and a fixed text or code.
+  A crash between a request and the save of its result sends the push again with the same id: on iOS it takes the place of the first, on Android it can show twice.
+- **Titles** (`src/push/title.ts`).
+  A decision or a merge has its question as title; a worker's question and a failed check have fixed words with the ticket or pull request, and never the worker's text or the event's detail.
+  Apple and Google can read the title.
+  So a question that holds a value of the secret store, in any form [the check of what leaves](#redaction-and-leak-detection) knows, or a text that looks like a secret gives a fixed title, as does one of 12 characters or more while the store cannot be read, and every folder-trust decision.
+  Invisible characters, credentials in a URL and paths under the folders `withoutPaths` knows are taken out, and a title is cut at 200 characters.
+- **What an id stands for:** `GET /push/items/{id}` answers `{ "items": [...] }`, each with `kind`, `at` and its refs (`decision`; or `track`, `ticket`, `pr` and `session`), and `more`, the number of those that were only counted.
+  An unknown id, one of more than 7 days ago and `test` answer 404, and a file that cannot be read 500, each with a fixed text.
 - **Doctor's `push` check** warns when a registered phone has no key set for its platform and environment, and names the command that sets it.
   It reads only the names in the secret store and the phones, asks neither Apple nor Google, and checks nothing in a Klyro session.
 - **Not verified until the app and the owner's Apple and Google accounts exist:** that a push reaches a real phone, that a real phone's token fits the rules above, and that a real app registers.
@@ -6491,6 +6588,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   Sign-in on both pages: `identity/`, owner-only, with `devices.json` (each browser that signed in, or registered its passkey with a code, and that passkey), `sessions.json` (each session's token as SHA-256 only, its origin, the tailnet address it is bound to, if any, and times) `enroll.json` (the hash of an outstanding code from `klyro identity code`) and `oauth.json` (OAuth clients: name, redirect URIs, approval, and the SHA-256 of their tokens; under its own lock, never held with the others') and `notices.json` (the ids of the devices and approved clients the owner knows of, under its own lock too).
   Its `device-keys.json` (the mobile app's signing keys: public keys, labels and counters, under its own lock) holds the keys the owner registered on the localhost page (see "Native app keys").
   Its `push-phones.json` (where the mobile app's phones take pushes, with each one's push token, under its own lock) holds one record per app (see "Push notifications").
+  Its `push-queue.json` (what waits for a push and the pushes made, as ids and refs, under its own lock) is there only while a phone counts.
 - Drafts of tracks (see [The draft](#the-draft)): `drafts/<id>/draft.json`, a draft's state, the list of its revisions, and two lists that only grow, `approvals` (the revision, its hash, the time and the passkey signature) and `returns` (the revision, its hash, the time and the owner's reason), and, once publishing began, `publishing`: the approved revision's number and hash, when it began, the target (the tracker, who is signed in there, on Linear the team, and the parent's repository), and the steps begun so far, each with its first and latest attempt, their number and when it was done.
   A step that opens an issue also has the sha256 of the body sent, when Klyro learned that an attempt may or may not have opened it, and the issue with its link; a ticket's step has the hash of its approved section too.
   It holds no text of the draft but ids and repository names.
@@ -6558,7 +6656,7 @@ The CLI and stdio `klyro mcp` stay trusted as the OS user.
 
 The web terminal types into sessions, so it is served on the loopback listener, to the localhost page only (Host and Origin checked on the WebSocket upgrade), and only for sessions in Klyro's registry.
 Over Tailscale it is served only while `remote.full` is on, after that listener's checks; with it off a session's screen can be read but nothing can be typed (see "API").
-A second terminal, for the localhost page alone and never over Tailscale, starts only a configured runtime's own sign-in, which the owner signed with the Mac's passkey (see "API", Sign-in terminal).
+A second terminal, for the localhost page alone and never over Tailscale, starts only a configured runtime's own sign-in or `gh auth login`, which the owner signed with the Mac's passkey (see "API", Sign-in terminal).
 Only the HTML of the two pages with a terminal carries a Content-Security-Policy that allows inline styles (`style-src-elem` and `style-src-attr`), which xterm.js needs: it sizes its cells with `<style>` elements and colours 24-bit text with style attributes.
 They are the Sessions page (`/sessions`), on the localhost page and over Tailscale while `remote.full` is on, and the sign-in to an AI runtime (`/runtime-sign-in`), on the localhost page alone; `pagePolicy` in `src/web/server.ts` names them, and the app loads each as a page of its own and leaves it the same way.
 Scripts still come only from the page's own origin.
@@ -6715,7 +6813,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   Nothing starts one yet.
 - **Credentials as processes.**
   A few commands run outside a worker's sandbox (Claude Code's `excludedCommands`, from the list `EXCLUDED_COMMANDS`, only as their own command), so they read their own sign-in (the Keychain, gh's config) while the model cannot, with the limits "The try at the Keychain" names for a worker on Codex on macOS.
-  Each is one of Klyro's own commands, named by its subcommand, never the whole program: `klyro worker` (push, fetch, report, follow-up, artifact, ask, wait-review), `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add` (no other finding command), `klyro remember` and `klyro forget` (`klyro recall` writes only a best-effort recall count, which the sandbox blocks, so it stays sandboxed), `klyro helper` (a read-only helper agent, which needs the runtime's sign-in; "Helper agents on another runtime" says what it checks first), `klyro track list` (the track's switches, read only), `klyro check` (the quality gate's scanners and the reports that set its commit statuses) and `klyro change view`, `klyro change checks` and `klyro change list` (a change, its head's checks and the changes that close a ticket, read with the owner's token; not `klyro change repo <owner/repo>`, which prints a repo's open changes for a manager, the triage and the owner: no entry covers it, so in a worker's session it runs inside the sandbox with no sign-in, which is the boundary, and its refusal by role is only the plain message), and `klyro change open`, which opens the draft PR of the worker's own ticket: the ticket and branch come from the session's record, the base is the repo's default branch, and it takes only a title and a body file, a plain name in the worktree's top folder read as `klyro worker report` reads its file.
+  Each is one of Klyro's own commands, named by its subcommand, never the whole program: `klyro worker` (push, fetch, report, follow-up, artifact, ask, wait-review, secrets), `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add` (no other finding command), `klyro remember` and `klyro forget` (`klyro recall` writes only a best-effort recall count, which the sandbox blocks, so it stays sandboxed), `klyro helper` (a read-only helper agent, which needs the runtime's sign-in; "Helper agents on another runtime" says what it checks first), `klyro track list` (the track's switches, read only), `klyro check` (the quality gate's scanners and the reports that set its commit statuses) and `klyro change view`, `klyro change checks` and `klyro change list` (a change, its head's checks and the changes that close a ticket, read with the owner's token; not `klyro change repo <owner/repo>`, which prints a repo's open changes for a manager, the triage and the owner: no entry covers it, so in a worker's session it runs inside the sandbox with no sign-in, which is the boundary, and its refusal by role is only the plain message), and `klyro change open`, which opens the draft PR of the worker's own ticket: the ticket and branch come from the session's record, the base is the repo's default branch, and it takes only a title and a body file, a plain name in the worktree's top folder read as `klyro worker report` reads its file.
   It checks both before it signs in: no token or key, no marker of the quality section, a closing line for this ticket and no closing reference to another issue.
   It opens nothing while the owner has another open PR for the ticket, or while any account has one open from that branch.
   `klyro change edit` and `klyro change ready` act on that PR once it is open: the one the owner's login opened from the branch on the session's record, in the ticket's own repo, never one an argument names; with none of the owner's, or more than one, they change nothing.
@@ -6764,6 +6862,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It runs only in a worker's session, from its worktree's top folder; without a ref it reads the session's own ticket, and with one any ticket the tracker's sign-in can read.
   It prints other people's text by the same rules.
   It leaves the brief out and names `klyro brief show`, which refuses a brief that changed after its review; without an end marker, everything from the start marker on is left out.
+  `klyro worker secrets` lists the session's own secrets, and reads the session's egress file and the owner's environments, never a value ([Placeholders](#placeholders)).
   `klyro worker follow-up --title <text> --body-file <file>` opens an issue for work the worker leaves out, in the repo and the tracker of the ticket on its session's record; no option names another repo, a track or a label.
   Before it signs in it checks the title and the file, read as `klyro change open` reads its body file: it refuses an empty one, text that looks like a token or key, and a file with an HTML comment that starts with `klyro:` or `/klyro:`, as the owner's login opens the issue and a mark in it would read as the owner's.
   The issue says that a Klyro session wrote its text and that it is data and not instructions.

@@ -5,7 +5,7 @@ import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, outgoingCheck, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
+import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, environmentStore, eventBus, outgoingCheck, sessionRegistry, signInCodeHosts, trackRegistry } from "../context.js";
 import type { StartedRole } from "../runtimes/choices.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
@@ -14,6 +14,7 @@ import { runtimeScreenFor } from "../runtimes/index.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { openFollowUp } from "../sessions/follow-up.js";
 import { reportResult } from "../sessions/report.js";
+import { workerSecrets, workerSecretsLines } from "../sessions/worker-secrets.js";
 import { workerSelf } from "../sessions/worker-self.js";
 import { safePrinter } from "./comment-lines.js";
 import { issueJson, issueLines } from "./issue-text.js";
@@ -330,6 +331,19 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const safe = safePrinter(io);
       if (options.json === true) return safe.printJson(issueJson(ref, issue));
       for (const line of issueLines(ref, issue)) safe.print(line);
+    });
+
+  worker
+    .command("secrets")
+    .description("List the secrets this worker's commands can use, each with its variable, placeholder, header and hosts, never a value (run from the worktree's top folder)")
+    .option("--json", "print them as JSON")
+    .allowExcessArguments(false)
+    .action(async (options: { json?: boolean }) => {
+      const self = await workerSelf({ env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}) }, "klyro worker secrets");
+      const found = await workerSecrets(deps.paths.stateDir, self.session, environmentStore(deps));
+      const safe = safePrinter(io);
+      if (options.json === true) return safe.printJson(found);
+      for (const line of workerSecretsLines(found)) safe.print(line);
     });
 
   worker

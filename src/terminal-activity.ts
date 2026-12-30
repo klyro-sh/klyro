@@ -105,6 +105,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "decision answer": onPlain,
   "decision acted": onPlain,
   "decision ask-again": onPlain,
+  "decision ask-finding": onRef,
   "decision withdraw": onPlain,
   "decision post": NO_SUBJECT,
   "config set": onPlain,

@@ -108,6 +108,7 @@ const SAMPLES: readonly Sample[] = [
   onId("decision answer", "d1", M, "--note", M),
   onId("decision acted", "d1", M),
   onId("decision ask-again", "d1", "--reason", M),
+  onTicket("decision ask-finding", M, "--reason", M),
   onId("decision withdraw", "d1", "--reason", M),
   bare("decision post", "--file", M),
   onId("config set", "gates.autoMerge", M),

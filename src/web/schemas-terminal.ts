@@ -51,7 +51,7 @@ export const signInSocket: SocketText = {
   text:
     "A WebSocket (RFC 6455), served on the localhost page only. The browser sends `Origin`, which must be the page's own. " +
     "The first message is text, a TerminalSize, within 10 seconds; while `identity.signIn` is on, it must hold the `token` of a sign-in session of that page. It starts the sign-in; a run is taken once. Later text messages resize. Binary messages are keys typed into the sign-in (at most 1 MiB each); those sent before its first screen are dropped. " +
-    'The server sends the screen, then everything the program writes, as binary messages. When the program ends it sends one text message `{"ended": <exit code, or null>}` and closes with 1000, which does not say whether the owner is signed in: GET /admin/runtimes?refresh=1 does. ' +
+    'The server sends the screen, then everything the program writes, as binary messages. When the program ends it sends one text message `{"ended": <exit code, or null>}` and closes with 1000, which does not say whether the owner is signed in: GET /admin/runtimes?refresh=1 does, and for GitHub GET /admin/code-host. ' +
     'On a refusal or a failure it sends one text message `{"error": "…"}` and closes: 4404 for a run that is unknown, taken or dropped, 1011 when no size came, otherwise 1008, also for such a run while `identity.signIn` is on. ' +
     "Closing the socket ends the sign-in, and so do 10 minutes.",
   origin: LOCALHOST_ORIGIN,

@@ -121,6 +121,7 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
     { body: { runtime: "codex", sessions: false, assertion: ASSERTION }, subject: "codex" },
     { body: { runtime: "codex", sessions: true, assertion: ASSERTION }, subject: "codex sessions" },
   ],
+  postCodeHostSignIn: [{ body: { provider: "github", assertion: ASSERTION }, subject: "github" }],
 };
 
 /** The names of an answer's own fields, in each of its shapes. */

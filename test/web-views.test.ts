@@ -2073,7 +2073,7 @@ describe("the Inbox: what each item is called", () => {
       [trustQuestion(), [{ key: "gates.folderTrust" }]],
       [trustQuestion({ id: "trust-m-1", trust: { session: "klyro-manager-o-r-1", role: "manager", folder: "/work/o/r", startedAt: iso(0) } }), undefined],
       [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
-      [clerk("finding-4-x", "merge"), undefined],
+      [clerk("finding-4-x", "merge"), [{ key: "gates.upheldFindings" }]],
       [clerk("close-track-1-x", "merge"), undefined],
       [sampleTriageDecision(), [{ key: "selfImprovement.autoMerge" }, { key: "selfImprovement.requireSignature" }, { key: "selfImprovement.qualityGate" }, { key: "gates.sensitiveExcept" }, { key: "gates.holdNewDependencies" }, { key: "updates.auto" }, { key: "updates.channel" }]],
       ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),

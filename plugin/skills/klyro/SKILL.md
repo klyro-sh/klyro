@@ -26,6 +26,7 @@ Run `klyro <command> --help` for each command's options.
 | Ask the owner | `klyro decision post --file <file>` (see the `klyro:decision-brief` skill); it posts, and warns when a command for the owner seems to be unmarked |
 | Wait for, read and check an answer | `klyro decision wait <id>`, `klyro decision show <id>`, `klyro decision verify <id>` |
 | Record that you acted on an answer | `klyro decision acted <id> <option>` |
+| Ask the owner whether to accept a finding the AI review keeps, when neither a fix nor the brief settles it (the track's manager) | `klyro decision ask-finding <ticket> <finding> --reason "<why>"` |
 | Ask the owner again about a held review finding they answered with "fix", when it cannot be fixed as asked (the track's manager) | `klyro decision ask-again <id> --reason "<why>"` |
 | Take a question back | `klyro decision withdraw <id> --reason "<why>"` |
 | List what waits for the owner | `klyro decision list`; the page is at `klyro inbox url` |
@@ -65,6 +66,7 @@ Run `klyro <command> --help` for each command's options.
 | Re-run the failed CI runs on your own PR's head (a worker only) | `klyro change rerun` |
 | Comment on your own PR, or answer and resolve one of its review threads (a worker only) | `klyro change comment --body-file <file>`, `klyro change reply <thread> --body-file <file>`, `klyro change resolve <thread>` |
 | Read a ticket's text and comments, without its brief (a worker only) | `klyro worker issue [ticket]` |
+| List the secrets you can use, with each one's variable, header and hosts, never a value (a worker only) | `klyro worker secrets [--json]` |
 | Read any issue's text and comments the same way (not for a worker); `--trusted` prints only the failure reports of CI and the owner's comments | `klyro ticket text <issue>` |
 | Open an issue for work your ticket leaves out (a worker only) | `klyro worker follow-up --title '...' --body-file <file>` |
 | Open an issue on no track in the repo Klyro's fixes go to (the triage only) | `klyro ticket issue --title '...' --body-file <file>` |

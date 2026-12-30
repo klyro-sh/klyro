@@ -41,6 +41,7 @@ import { TakenFindings } from "./taken-findings.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
+import { REMINDER } from "./reminders.js";
 import { decisiveCheckRun, type FileChecks, filesHold, isGreen, mergeEvidence, notReadyTimer, pullFacts, pullFileChecks, qualityGateGaps, readiness, settleAfresh, settled } from "./merge-rules.js";
 import { acceptedOnly, isOwnerMergeKey, mayWaitForOwner, ownerMergeEntry, ownerMergeKey } from "./owner-merge.js";
 import { giveMainFailures, isMainFailureKey } from "./main-failure.js";
@@ -236,7 +237,7 @@ export interface ClerkDeps {
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
   /** The config's gates with no track switch that the clerk uses, as this run read them; missing means their defaults. */
-  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies">>;
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust"> & Partial<Pick<KlyroConfig["gates"], "holdNewDependencies" | "upheldFindings">>;
   /** `selfImprovement.repo`, the only repo whose recorded PRs of the triage are followed; without it, none is. */
   readonly triageRepo?: string;
   /** Reads `selfImprovement.autoMerge`, `requireSignature`, `qualityGate` and the update settings afresh: when a PR of the triage is ready, whether it then merges without asking, and what a triage session is told of the gate. Without it, the strict values hold. */
@@ -955,7 +956,7 @@ export class TrackRun {
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
   /** The `ships: none` acceptance flow, sharing this run's brief reads, events and report. */
   private readonly accepts: Acceptance;
-  /** The held review finding flow: asks the owner and acts on their signed answer. */
+  /** The held review finding flow: has the worker fix each, or asks the owner, and acts on their signed answer. */
   private readonly held: HeldFindings;
   /** The clerk's own holds for a merge answer: when one ends, and the "Hold it" that keeps it. */
   private readonly holds: MergeHoldKeeper;
@@ -2386,9 +2387,6 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
       return undefined;
   }
 }
-
-/** Starts the detail of every reminder event. */
-const REMINDER = "Reminder, this still stands: ";
 
 /** What the manager reads when a worker it was told about is still stuck. */
 function reminderText(cause: WorkerCause, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {

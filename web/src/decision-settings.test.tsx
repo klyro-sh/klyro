@@ -102,6 +102,7 @@ describe("the settings of an open decision", () => {
     ["gates.messagePeople", true],
     ["gates.breakingChanges", true],
     ["gates.acceptResults", false],
+    ["gates.upheldFindings", false],
     ["gates.folderTrust", false],
   ])("say for %s whether the gate covers managers only: %s", async (key, managers) => {
     const text = (await open(decision("g", [{ key }]))).querySelector(SETTINGS)?.textContent;

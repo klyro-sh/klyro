@@ -32,10 +32,11 @@ function inherited(name: string): boolean {
 }
 
 /**
- * The environment of the tmux server that runs an AI runtime's own sign-in
- * (sign-in-terminal.ts): the owner's, less the tmux pointers, the trackers'
- * API keys and the GitHub tokens. The runtimes' own variables stay, as in
- * `klyro runtime sign-in`: they can say where the owner's sign-in is kept.
+ * The environment of the tmux server that runs an AI runtime's own sign-in or
+ * the code host's (sign-in-terminal.ts): the owner's, less the tmux pointers,
+ * the trackers' API keys and the GitHub tokens, with which `gh` refuses to
+ * sign in. The runtimes' own variables stay, as in `klyro runtime sign-in`:
+ * they can say where the owner's sign-in is kept. So does `GH_CONFIG_DIR`.
  */
 export function signInEnv(env: Env): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && !TRACKER_KEYS.has(key) && !GITHUB_TOKENS.has(key) && !TMUX_POINTERS.has(key)));

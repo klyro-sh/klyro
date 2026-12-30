@@ -7,12 +7,12 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, releaseNotNowAction, rolesSource, runtimeSignIns, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, askAgainDeps, type ContextDeps, createInbox, draftsService, identityCodes, identityStore, createWebViews, enrollmentStore, environmentsService, eventBus, feedWatch, mcpServices, openSessions, pushNotifier, pushQueue, releaseNotNowAction, rolesSource, runtimeSignIns, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
 import { notAskedLine, RECORD_FAILED_LINE } from "../gates.js";
-import { parseTicketRef, sameTicket } from "../refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
 import { SAFE_NAME } from "../sessions/activity.js";
 import { launchRecordSchema } from "../sessions/launch-record.js";
 import { launchRecordFile } from "../sessions/service.js";
@@ -21,13 +21,13 @@ import { DECISION_WAIT_MINUTES, isClerkCloseQuestion, isClerkFindingQuestion, is
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
-import { clerkOnce } from "../pipeline/actions.js";
+import { clerkOnce, parentTrack } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { type ErrIo, errLine } from "./io.js";
 import { createAdminService } from "./admin.js";
 import { checkSessionText } from "./session-texts.js";
-import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
-import { askAgain } from "../pipeline/ask-again.js";
+import { ASK_AGAIN_MANAGER_ONLY, ASK_FINDING_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
+import { askAgain, askFinding, checkedFindingId } from "../pipeline/ask-again.js";
 import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
 import { allFailed, type FailedSteps, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
@@ -83,6 +83,13 @@ async function standingOn(deps: Pick<ContextDeps, "env" | "paths">, track: strin
  */
 async function managesTrack(deps: Pick<ContextDeps, "env" | "paths">, track: string): Promise<boolean> {
   return (await standingOn(deps, track)) === "manager";
+}
+
+/** Refuses a session that is not the confirmed manager of `track`, with `reason`. Outside every session it is the owner. */
+async function refuseUnlessManages(deps: Pick<ContextDeps, "env" | "paths">, track: string, reason: string): Promise<void> {
+  if (!inSession(deps.env)) return;
+  const standing = await standingOn(deps, track);
+  if (standing !== "manager") throw new Refusal(standing === "unconfirmed" ? `${reason} ${MANAGER_NOT_CONFIRMED}` : reason);
 }
 
 /**
@@ -225,11 +232,25 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .action(async (id: string, options: { reason: string }) => {
       const box = await inbox();
       const asked = await box.store.get(id);
-      if (inSession(deps.env)) {
-        const standing = await standingOn(deps, asked.posted.track);
-        if (standing !== "manager") throw new Refusal(standing === "unconfirmed" ? `${ASK_AGAIN_MANAGER_ONLY} ${MANAGER_NOT_CONFIRMED}` : ASK_AGAIN_MANAGER_ONLY);
-      }
+      await refuseUnlessManages(deps, asked.posted.track, ASK_AGAIN_MANAGER_ONLY);
       print((await askAgain(askAgainDeps(deps, box), asked, options.reason)).posted.id);
+    });
+
+  decision
+    .command("ask-finding <ticket> <finding>")
+    .description("Ask the owner whether to accept a finding the AI review keeps on the ticket's pull request, when neither a fix nor the brief settles it; prints the id (the owner or the track's manager)")
+    .requiredOption("--reason <text>", `why it is not to be fixed, up to ${MAX_ASK_AGAIN_REASON} characters`)
+    .action(async (text: string, finding: string, options: { reason: string }) => {
+      refuseInSession(deps.env, ASK_FINDING_MANAGER_ONLY, "manager");
+      const findingId = checkedFindingId(finding);
+      const ticket = parseTicketRef(text);
+      const track = await parentTrack(deps, ticket);
+      if (track === undefined) {
+        // A session learns no more than for a ticket on another track.
+        throw new Refusal(inSession(deps.env) ? ASK_FINDING_MANAGER_ONLY : `${formatTicketRef(ticket)} is on no registered track`);
+      }
+      await refuseUnlessManages(deps, formatTicketRef(track), ASK_FINDING_MANAGER_ONLY);
+      print((await askFinding(askAgainDeps(deps, await inbox()), { track, ticket, findingId }, options.reason)).posted.id);
     });
 
   decision
@@ -294,8 +315,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
       // One for both listeners.
       const activity = activityLog(deps);
-      const running = await startInboxServer({ activity, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      const pushes = pushQueue(deps);
+      const running = await startInboxServer({ activity, pushes, drafts: draftsService(deps), inbox: box, passkeys, clock, port, views, settings, updates, releaseNotNow: releaseNotNowAction(deps), roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, signIns, admin, environments: environmentsService(deps, { log: print }), identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
+      const notifier = pushNotifier(deps, print);
+      notifier.start();
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
       const tailscale = new Tailscale(deps.run);
@@ -319,6 +343,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
             signInConfig: signIn,
             openSessions: open,
             activity,
+            pushes,
             mcp,
             feed,
             terminal,
@@ -343,11 +368,13 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const timer = setInterval(tick, REBIND_EVERY_MS);
       timer.unref();
       await (io.untilStopped ?? untilSignal)();
+      const notified = notifier.stop();
       clearInterval(timer);
       await ticking;
       await remote.stop();
       feed.close();
       await running.close();
+      await notified;
     });
 
   server
