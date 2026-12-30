@@ -6,11 +6,12 @@ import { realAfter, systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
-import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, signInCodeHosts, trackRegistry, updatesService } from "../context.js";
+import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, secretStore, settingsService, signInCodeHosts, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
 import { JobRun, type JobStep } from "../job-failures.js";
 import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
+import { keepDefaultSboms } from "../quality/sbom-default.js";
 import { writeScorecard } from "../scorecard.js";
 import { inSession, refuseInSession, TRIAGE_FOLLOW_TRIAGE_ONLY } from "../owner-only.js";
 import { checkReleaseReminder } from "../release-reminder.js";
@@ -411,7 +412,7 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
 
   program
     .command("daily")
-    .description("What the hourly job runs: today's snapshot, the triage, the weekly scorecard, the release reminder and the memory digest, each only when due")
+    .description("What the hourly job runs: today's snapshot, the triage, the weekly scorecard, the release reminder, the memory digest and the SBOMs of the default branches, each only when due")
     .action(async () => {
       let failed = false;
       const counted = new JobRun({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
@@ -422,6 +423,8 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
         ["daily/updates", () => checkForUpdates(deps)],
         ["daily/release-reminder", () => releaseReminder(deps)],
         ["daily/memory-digest", async () => (await memoryDigestIfDue(deps, true)).line],
+        // Last: it can take minutes.
+        ["daily/sbom", () => keepDefaultSboms({ run: deps.run, clock: deps.clock ?? systemClock, stateDir: deps.paths.stateDir, secretStore: secretStore(deps) })],
       ];
       for (const [id, step] of steps) {
         try {
