@@ -146,13 +146,17 @@ export class SectionQuestions {
   async sweep(track: Pick<Track, "ref" | "tickets" | "ticketsTruncated">, readUsed: () => Promise<readonly string[] | undefined>, notes: string[]): Promise<void> {
     for (const decision of await this.listed(notes)) {
       const { id, ticket } = decision.posted;
+      // Nothing is left to close, so no draft is read for it.
+      if (decision.acted !== undefined || decision.status === "withdrawn") continue;
       if (ticket === undefined || !sameTicket(parseTicketRef(decision.posted.track), track.ref)) continue;
       const ref = parseTicketRef(ticket);
       const now = track.tickets.find((t) => sameTicket(t.ref, ref));
       if (now === undefined ? track.ticketsTruncated : !now.closed && !PAST_CLAIM.has(now.status ?? "")) continue;
       const used = decision.status === "answered" ? await readUsed() : [];
-      if (used === undefined) notes.push(`${id}: not closed: a draft could not be read, so Klyro cannot tell whether its answer was used`);
-      else if (used.includes(id)) await this.close(decision, notes);
+      if (used === undefined) {
+        // An answer to keep the ticket stays as it is anyway.
+        if (decision.answer?.chosen === "approve") notes.push(`${id}: not closed: a draft could not be read, so Klyro cannot tell whether its answer was used`);
+      } else if (used.includes(id)) await this.close(decision, notes);
       else await this.withdraw(decision, TICKET_GONE, notes);
     }
   }

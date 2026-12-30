@@ -709,6 +709,7 @@ describe("the question about a changed section", () => {
   it.each([
     ["working", (w: Awaited<ReturnType<typeof world>>) => void (w.gh.issue(w.a).labels = ["klyro:working"])],
     ["in review", (w: Awaited<ReturnType<typeof world>>) => void (w.gh.issue(w.a).labels = ["klyro:review"])],
+    ["done and still open", (w: Awaited<ReturnType<typeof world>>) => void (w.gh.issue(w.a).labels = ["klyro:done"])],
     ["closed", (w: Awaited<ReturnType<typeof world>>) => void Object.assign(w.gh.issue(w.a), { state: "CLOSED" })],
     ["off its track", (w: Awaited<ReturnType<typeof world>>) => void (w.gh.issue(w.track).subIssues = [w.b])],
   ])("is taken back from the track's read alone once its ticket is %s", async (_what, move) => {
@@ -724,6 +725,21 @@ describe("the question about a changed section", () => {
     await w.go();
     expect(await w.inbox.store.get(id)).toMatchObject({ status: "withdrawn", withdrawn: { by: "clerk" } });
     expect(w.histories()).toBe(before);
+  });
+
+  it("is left alone once its answer was used, with no read of the drafts, and an unused yes stays while a draft cannot be read", async () => {
+    const w = await asking();
+    const id = await releaseYes(w);
+    w.gh.issue(w.a).labels = ["klyro:working"];
+    w.gh.issue(w.b).labels = ["klyro:held"];
+    const unreadable = { ...w.sections, published: async () => ({ tickets: [], problems: [{ draft: "dr-00000000", problem: "damaged" }] }) };
+    expect((await w.go({ sections: unreadable })).notes.join()).toContain(`${id}: not closed: a draft could not be read`);
+    expect((await w.inbox.store.get(id)).status).toBe("answered");
+    await w.inbox.store.acted(id, "approve");
+    let reads = 0;
+    const counted = { ...unreadable, published: () => ((reads += 1), unreadable.published()) };
+    expect((await w.go({ sections: counted })).notes.join()).not.toContain(id);
+    expect(reads).toBe(0);
   });
 
   it("goes through on Linear, where every editor is unknown", async () => {
