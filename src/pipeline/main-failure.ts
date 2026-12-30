@@ -247,8 +247,9 @@ class MainFailures {
 
   /** Reads what an issue names, only where that can matter: a session or a pull request has it after a notice, or it can get a notice now. */
   private async readNames({ ref, standing }: OpenFailure): Promise<Pick<ReadFailure, "names" | "unread">> {
-    const { notices } = this.entry(ref);
-    const wanted = standing === "due" ? notices < MAX_FAILURE_NOTICES : standing === "taken" && notices > 0;
+    const { notices, named } = this.entry(ref);
+    // An entry of an older Klyro is read once also with its notices used up, to note its names.
+    const wanted = standing === "due" ? notices < MAX_FAILURE_NOTICES || named === undefined : standing === "taken" && notices > 0;
     if (!wanted || this.deps.triageFixes !== "prs" || !this.record.readable) return { names: undefined, unread: false };
     try {
       const { conversation } = await this.deps.tracks.readTrustedConversation(ref);

@@ -822,6 +822,23 @@ describe("a later report with a new name", () => {
     expect(await w.entry()).toMatchObject({ newer: 1, named: [A, B, C] });
   });
 
+  it("notes the names once in such an entry with 3 notices that nobody has, so that a later cause is still seen", async () => {
+    const w = await usedUp();
+    const file = JSON.parse((await w.text()) ?? "") as { issues: Record<string, Record<string, unknown>> };
+    const { named: _named, ...older } = file.issues["o/k#5"] ?? {};
+    await writeFile(w.file, JSON.stringify({ ...file, issues: { "o/k#5": older } }));
+    w.tmux.live = false;
+    w.calls.length = 0;
+    await w.go(0.3);
+    await w.go(0.4);
+    expect(reads(w)).toBe(1);
+    expect(await w.entry()).toMatchObject({ named: [A, B, C] });
+    again(w, []);
+    w.addPull();
+    await w.go(0.5);
+    expect(await w.item()).toMatchObject({ text: NEW_ITEM });
+  });
+
   it("is not read for while the triage may only open issues", async () => {
     const w = await working();
     again(w, [B]);
