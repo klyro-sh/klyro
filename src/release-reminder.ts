@@ -11,7 +11,8 @@ import { COMMIT_ID, REPO_NAME } from "./patterns.js";
 import { Refusal } from "./refusal.js";
 import { fetchReleaseTags, isHigherRelease, lastRelease, type LastRelease, trackedRemote } from "./release.js";
 import { commandsFor, NO_UPSTREAM, quoted, readSmallBlobs, type ReleaseDeps, Unavailable } from "./release-git.js";
-import { type AddedEntry, CREDIT, type ReleaseDetails, releaseDetails, releaseDetailsSchema, releaseNeedDetails } from "./release-steps.js";
+import { versionPull } from "./release-pull.js";
+import { type AddedEntry, BRANCH, CREDIT, type ReleaseDetails, releaseDetails, releaseDetailsSchema, releaseNeedDetails } from "./release-steps.js";
 import { isClone } from "./update-survey.js";
 import { type IsAlive, updateRunning } from "./updates.js";
 import type { NeedRelease } from "./web/shared.js";
@@ -23,7 +24,8 @@ import { NOT_NOW_DAYS } from "./web/shared-actions.js";
  * owner's "Not now". Code only, no model. Everything fetched is untrusted: why
  * a release is due goes by an entry's marker alone, and of a commit only a pull
  * request number or its id goes on to the record and the Inbox. What the
- * release would bring is worked out in release-steps.ts.
+ * release would bring is worked out in release-steps.ts, and the pull request
+ * that sets its version, which the owner has to turn on, is release-pull.ts's.
  */
 
 /** The most security fixes the item names. */
@@ -103,7 +105,7 @@ export interface ReminderDeps extends ReleaseDeps {
   readonly settings: ReminderSettings;
   /** Which code host holds the repository, for the check of the remote's URL. */
   readonly providers: KlyroConfig["providers"];
-  /** The owner's sign-in, asked for only when CI on the branch is read. */
+  /** The owner's sign-in, asked for only when CI on the branch is read, or for the pull request that sets the version. */
   readonly signIn: () => Promise<CodeHosts>;
   /** The timer of the time limit on GitHub. */
   readonly after: After;
@@ -131,7 +133,7 @@ export async function checkReleaseReminder(deps: ReminderDeps): Promise<string> 
 async function check(deps: ReminderDeps, repo: string): Promise<string> {
   const { stateDir, clock } = deps;
   if (!(await isClone(deps))) throw new Unavailable("the folder Klyro runs from is not a git clone of its own");
-  await requireRemote(deps, repo);
+  const branch = await requireRemote(deps, repo);
   const fetched = await fetchReleaseTags(deps);
   if (!fetched.fetched) throw new Unavailable(fetched.reason);
   const last = await lastRelease(deps);
@@ -139,7 +141,8 @@ async function check(deps: ReminderDeps, repo: string): Promise<string> {
   // One time for both, so that a release is never due without its details having been tried.
   const now = deps.clock.now();
   const why = whyDue(last, sinceRelease, now, deps.settings.afterDays);
-  const { details, problem }: Found = why === undefined ? {} : await detailsOf(deps, repo, last, sinceRelease);
+  const found: Found = why === undefined ? {} : await detailsOf(deps, repo, last, sinceRelease);
+  const { details, problem } = branch === `refs/heads/${BRANCH}` ? await withVersionPull(deps, repo, last.upstream, now, found) : found;
 
   // git never runs under the lock. A "Not now" given meanwhile is looked at again.
   for (let look = 0; look < MAX_LOOKS; look += 1) {
@@ -161,8 +164,8 @@ function ownRecord(record: ReminderRecord | undefined, repo: string): ReminderRe
   return record !== undefined && sameRepo(record.repo, repo) ? record : undefined;
 }
 
-/** Throws unless the remote the checked-out branch tracks is `repo`, so that nothing is fetched from another one. */
-async function requireRemote(deps: ReminderDeps, repo: string): Promise<void> {
+/** The branch on the remote that the checked-out branch tracks. Throws unless that remote is `repo`, so that nothing is fetched from another one. */
+async function requireRemote(deps: ReminderDeps, repo: string): Promise<string> {
   const commands = commandsFor(deps);
   const tracked = await trackedRemote(commands);
   if (tracked === undefined) throw new Unavailable(NO_UPSTREAM, "no-upstream");
@@ -171,6 +174,7 @@ async function requireRemote(deps: ReminderDeps, repo: string): Promise<void> {
   if (found === undefined || !sameRepo(`${found.owner}/${found.repo}`, repo)) {
     throw new Unavailable(`the checked-out branch tracks the remote ${quoted(tracked.remote)}, which is not ${repo} (releaseReminder.repo)`);
   }
+  return tracked.branch;
 }
 
 /** What the step's line says when the details could not be worked out: git or a limit failed, or, for any other error, Klyro itself did. */
@@ -178,18 +182,36 @@ const NO_DETAILS = { failed: "what it would bring could not be worked out", bug:
 
 interface Found {
   readonly details?: ReleaseDetails;
-  /** What could not be worked out, in fixed words. */
+  /** What could not be worked out, and what became of the pull request for the version, in fixed words. */
   readonly problem?: string | undefined;
 }
 
 /** What the release would bring, or why that could not be worked out, which changes nothing about why it is due and never fails the step. */
 async function detailsOf(deps: ReminderDeps, repo: string, last: LastRelease, sinceRelease: Changes | undefined): Promise<Found> {
-  const ci = { repo, after: deps.after, host: async () => codeHostForRepo(await deps.signIn(), deps.providers, repo) };
   try {
-    return await releaseDetails(deps, last, sinceRelease?.added ?? (await addedEntries(deps, last.upstream)), ci);
+    return await releaseDetails(deps, last, sinceRelease?.added ?? (await addedEntries(deps, last.upstream)), sourceFor(deps, repo));
   } catch (error) {
     return { problem: NO_DETAILS[error instanceof Unavailable || error instanceof z.ZodError ? "failed" : "bug"] };
   }
+}
+
+/**
+ * What was found, with the pull request that sets the version, while the owner
+ * turned it on, the branch lacks the version, and no "Not now" hides the item:
+ * GitHub is not asked otherwise. It changes nothing else and never throws.
+ */
+async function withVersionPull(deps: ReminderDeps, repo: string, commit: string, now: number, found: Found): Promise<Found> {
+  const { details } = found;
+  if (!deps.settings.versionPullRequest || details === undefined || details.onMain) return found;
+  if (hides(ownRecord(await readRecord(deps.stateDir), repo)?.notNow, now)) return found;
+  const { pull, said } = await versionPull(deps, commit, details.version, sourceFor(deps, repo));
+  const told = [found.problem, said].filter((text) => text !== undefined);
+  return { details: { ...details, ...(pull !== undefined ? { versionPull: pull } : {}) }, ...(told.length > 0 ? { problem: told.join("; ") } : {}) };
+}
+
+/** How GitHub is asked about `repo`, signed in only once it is. */
+function sourceFor(deps: ReminderDeps, repo: string) {
+  return { repo, after: deps.after, host: async () => codeHostForRepo(await deps.signIn(), deps.providers, repo) };
 }
 
 interface Changes {

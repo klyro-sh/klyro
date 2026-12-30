@@ -16,12 +16,13 @@ import { checkReleaseReminder, dueRelease, releaseNotNow, releaseReminderFile } 
 import { UBUNTU_JOB } from "../src/tracks/failure-report.js";
 import { PREVIOUS_DIR, STAGING_DIR } from "../src/update.js";
 import { QUIET_GIT_ENV } from "../src/updates.js";
+import { FakeCodeHost } from "./fake-codehost.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** A remote and clones whose releases are signed by throwaway keys, for the tests of the channel `release`. */
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
-  const config = ["user.name=t", "user.email=t@example.com", "commit.gpgsign=false", "tag.gpgsign=false"].flatMap((c) => ["-c", c]);
+  const config = ["user.name=t", "user.email=t@example.com", "commit.gpgsign=false", "tag.gpgsign=false", "core.autocrlf=false"].flatMap((c) => ["-c", c]);
   const result = await runProcess("git", ["-C", cwd, ...config, ...args]);
   if (result.code !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout.trim();
@@ -222,7 +223,7 @@ export class FakeCi {
   before: (call: string) => Promise<void> | void = () => {};
   /** The time limits that wait, each with what it does. */
   readonly timers = new Map<() => void, number>();
-  host: Pick<CodeHost, "pushRuns" | "runJobs"> = {
+  host: Partial<CodeHost> = {
     pushRuns: async (repo, branch, signal) => {
       this.signals.push(signal);
       await this.called(`runs ${repo} ${branch}`);
@@ -235,7 +236,7 @@ export class FakeCi {
     },
   };
 
-  private async called(call: string): Promise<void> {
+  async called(call: string): Promise<void> {
     this.calls.push(call);
     await this.before(call);
   }
@@ -288,6 +289,27 @@ export async function reminderRig(world: ReleaseWorld, options: { readonly url?:
     return runProcess(program, args, runOptions);
   };
   const ci = new FakeCi();
+  /** The pull requests and branches of the repository; its main is the remote's whenever a branch is made. */
+  const pulls = new FakeCodeHost({ owner: "Owner" });
+  pulls.during = async (request) => {
+    pulls.setBranch(REPO, "main", await git(remote, "rev-parse", "main"));
+    await ci.called(`open: ${request}`);
+  };
+  ci.host = {
+    ...ci.host,
+    owner: async () => {
+      await ci.called("owner");
+      return pulls.owner();
+    },
+    openChanges: async (repo) => {
+      await ci.called(`list ${repo}`);
+      return pulls.openChanges(repo);
+    },
+    openFilesChange: async (repo, change, signal) => {
+      ci.signals.push(signal);
+      return pulls.openFilesChange(repo, change, signal);
+    },
+  };
   let made = 0;
   /** Commits `files` on the remote's main; a file given as undefined is removed. */
   const land = async (subject: string, files: Readonly<Record<string, string | undefined>> = {}): Promise<string> => {
@@ -317,5 +339,5 @@ export async function reminderRig(world: ReleaseWorld, options: { readonly url?:
   const text = async () => (await item())?.text;
   const file = () => readFile(releaseReminderFile(stateDir), "utf8").catch(() => undefined);
   const notNow = async (commit?: string) => releaseNotNow({ stateDir, clock, settings }, commit ?? (await item())?.commit ?? "");
-  return { remote, root, stateDir, clock, ci, asked, calls, settings, land, versioned, release, step, item, text, file, notNow, run, answers: (next: Answer) => (answer = next) };
+  return { remote, root, stateDir, clock, ci, pulls, asked, calls, settings, land, versioned, release, step, item, text, file, notNow, run, answers: (next: Answer) => (answer = next) };
 }

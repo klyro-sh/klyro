@@ -423,6 +423,22 @@ export class FakeCodeHost implements CodeHost {
     this.repoOfTicket(at).branches.set(branch, HEAD);
   }
 
+  /** Puts a branch at a commit, in a repo that needs no ticket; without one, deletes the branch. */
+  setBranch(name: string, branch: string, sha?: string): void {
+    const { branches } = this.repoNamed(name.toLowerCase(), name);
+    if (sha === undefined) branches.delete(branch);
+    else branches.set(branch, sha);
+  }
+
+  branchesOf(name: string): string[] {
+    return [...(this.repos.get(name.toLowerCase())?.branches.keys() ?? [])].sort();
+  }
+
+  /** Changes a change as its author would on the host's own page. */
+  edit(ref: ChangeRef, fields: Partial<Pick<FakeChange, "state" | "draft" | "title" | "body">>): void {
+    Object.assign(this.get(ref), fields);
+  }
+
   /** The pushed commit is the change's last one, and has no checks yet. */
   moveHead(ref: ChangeRef, sha: string): void {
     const change = this.get(ref);
