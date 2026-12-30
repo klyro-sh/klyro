@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.js";
 import { hasUnsafeChar } from "../text.js";
-import { AppleSender } from "./apple.js";
+import { AppleSender, NEW_JWT_MS } from "./apple.js";
 import { type AppleEnvironment, type PushCredentials, PUSH_SETUP, type Stored } from "./credentials.js";
 import { GoogleSender } from "./google.js";
 import { type PushPhone, type PushPhoneStore, samePhone } from "./phones.js";
@@ -59,7 +59,8 @@ export interface PushSenderDeps {
 }
 
 const MAX_TRIES = 5;
-const MAX_TITLE = 200;
+/** The longest title a push may have. */
+export const MAX_TITLE = 200;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** Half of a surrogate pair: with the flag `u`, a whole pair is one character of another kind. */
 const LONE_SURROGATE = /\p{Surrogate}/u;
@@ -134,4 +135,29 @@ function checkPush({ title, id }: Push): void {
 function usable<T>(stored: Stored<T>, which: AppleEnvironment | "google"): T | string {
   if (stored.state === "set") return stored;
   return stored.state === "problem" ? stored.message : `no key is set for it; set one with \`${PUSH_SETUP[which]}\``;
+}
+
+/** How long the result asks to wait before the next try; undefined when there is none. A phone that is gone may have registered again by the next pass, which else ends it. */
+export function waitAfter(result: PushResult): number | undefined {
+  if (result.state === "later") return result.waitMs;
+  if (result.state === "refused") return NEW_JWT_MS;
+  return result.state === "gone" ? 0 : undefined;
+}
+
+/** Why a push ended without being accepted, in fixed words; undefined when nothing went wrong. */
+export function endText(result: PushResult): string | undefined {
+  switch (result.state) {
+    case "delivered":
+    case "gone":
+      return undefined;
+    case "dropped":
+      return "the phone's address is dead";
+    case "no-key":
+      return result.text;
+    case "refused":
+      return `the key was refused (${result.code})`;
+    case "failed":
+    case "later":
+      return result.reason;
+  }
 }

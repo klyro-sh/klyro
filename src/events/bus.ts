@@ -204,7 +204,8 @@ export class EventBus {
     await writeFileAtomic(this.cursorFile(track), `${id}\n`);
   }
 
-  private fileFor(track: TicketRef): string {
+  /** The path of the track's log, only for telling whether it changed; its lines are read through `read`. */
+  fileFor(track: TicketRef): string {
     return join(this.options.dir, `${trackKey(track)}.jsonl`);
   }
 
