@@ -32,6 +32,7 @@ import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { misuseFile, readMisuses } from "./egress/misuse.js";
+import { type EgressFileSystem, workerSecretNames } from "./egress/session-file.js";
 import { EventBus } from "./events/bus.js";
 import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
@@ -138,6 +139,8 @@ export interface ContextDeps {
   readonly home?: string;
   /** The store of the owner's API keys; tests pass a fake one. Defaults to the one on this machine. */
   readonly secretStore?: SecretStore;
+  /** How a session's egress file is read; tests pass one that fails. Defaults to the real files. */
+  readonly egressFiles?: EgressFileSystem;
   /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
   readonly proveQueue?: ProveQueue;
 }
@@ -316,7 +319,13 @@ const outgoingChecks = new WeakMap<ContextDeps, StoredSecretCheck>();
 
 /** The check of what goes to GitHub and Linear, of the texts sessions hand in, of a session's screen and of a push's title. There is one per `deps`, so that a command decrypts the store once. */
 export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
-  const made = outgoingChecks.get(deps) ?? createOutgoingCheck({ store: secretStore(deps), clock: deps.clock ?? systemClock });
+  const made =
+    outgoingChecks.get(deps) ??
+    createOutgoingCheck({
+      store: secretStore(deps),
+      clock: deps.clock ?? systemClock,
+      placeholderNames: () => workerSecretNames(deps.paths.stateDir, deps.env, deps.egressFiles),
+    });
   outgoingChecks.set(deps, made);
   return made;
 }

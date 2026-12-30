@@ -3,7 +3,7 @@ import type { Decision } from "../decisions/model.js";
 import { formatChangeRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { type FindingKey, type LostQuestion, lostQuestion, questionsAbout } from "./finding-answers.js";
-import type { HeldFindingsDeps, HeldFindingsRun } from "./held-findings.js";
+import type { HeldFinding, HeldFindingsDeps, HeldFindingsRun } from "./held-findings.js";
 import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
 /**
@@ -25,9 +25,15 @@ export const WORKER_TOLD: Readonly<Record<WorkerTold, string>> = {
 /** On how many other heads a worker must have been told to fix a finding before it goes to the manager. */
 const TRIES_BEFORE_MANAGER = 2;
 
+/** A finding the review keeps; `saidFixed` when the worker's newest reply marks it as fixed. */
+type KeptFinding = FindingKey & Pick<HeldFinding, "saidFixed">;
+
 /** The fixed message a worker gets when the review keeps a finding and nobody asks the owner. `earlier`: the other heads on which it was told to fix it. */
-export function findingKeptText(findingId: string, pr: string, sha7: string, earlier: number): string {
+export function findingKeptText({ findingId, saidFixed }: KeptFinding, pr: string, sha7: string, earlier: number): string {
   if (earlier < TRIES_BEFORE_MANAGER) {
+    if (saidFixed === true) {
+      return `Klyro: the AI review keeps finding ${findingId} on ${pr} at ${sha7}: your fix was not enough. The reason stands in klyro change comments ${pr}. Fix what is left and push; do not contest it. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`;
+    }
     return `Klyro: the AI review keeps finding ${findingId} on ${pr} at ${sha7}. Fix it and push; do not contest it again. Its reason stands in klyro change comments ${pr}. If a fix would break something, or go against your brief or an owner decision, leave this finding, and tell your manager why with klyro worker ask.`;
   }
   return `Klyro: the AI review still keeps finding ${findingId} on ${pr} at ${sha7}, after you were told to fix it on ${earlier} earlier heads. Do not try to fix this finding again on your own; go on with the others. Tell your manager with klyro worker ask what you tried and why the review keeps it.`;
@@ -76,7 +82,7 @@ export class KeptFindings {
   }
 
   /** Nobody asks the owner about this finding: the worker is told to fix it, and from the third head on to leave it to the manager, who gets an event. */
-  async keepFixing(ticket: string, pull: LinkedPull, finding: FindingKey, questions: readonly Decision[], workerName: string | undefined, twoReviewers: boolean): Promise<void> {
+  async keepFixing(ticket: string, pull: LinkedPull, finding: KeptFinding, questions: readonly Decision[], workerName: string | undefined, twoReviewers: boolean): Promise<void> {
     // A question about another head that could not be withdrawn: the next run reads it again.
     if (questionsAbout(questions, finding).some((d) => d.status === "open")) return;
     const lost = lostQuestion(questions, finding);
@@ -97,7 +103,7 @@ export class KeptFindings {
     return Object.keys(this.run.state.sent).filter((key) => key.startsWith(keys) && key !== `${keys}${pull.headSha}`).length;
   }
 
-  private async tellKept(pull: LinkedPull, finding: FindingKey, earlier: number, workerName: string | undefined): Promise<WorkerTold> {
+  private async tellKept(pull: LinkedPull, finding: KeptFinding, earlier: number, workerName: string | undefined): Promise<WorkerTold> {
     const { sent } = this.run.state;
     const key = `${this.keptWorkerKeys(pull, finding)}${pull.headSha}`;
     if (sent[key] !== undefined) return "told";
@@ -106,7 +112,7 @@ export class KeptFindings {
     this.run.act(`tell ${workerName} to ${earlier < TRIES_BEFORE_MANAGER ? "fix" : "leave to its manager"} finding ${finding.findingId} on ${pr}, which the AI review keeps`);
     if (this.dry) return "not-sent";
     try {
-      await this.deps.sessions.send(workerName, findingKeptText(finding.findingId, pr, pull.headSha.slice(0, 7), earlier));
+      await this.deps.sessions.send(workerName, findingKeptText(finding, pr, pull.headSha.slice(0, 7), earlier));
     } catch (error) {
       this.run.note(`${workerName}: the message about finding ${finding.findingId} on ${pr} was not sent (${errorReason(error)}); tried next run`);
       return "not-sent";
