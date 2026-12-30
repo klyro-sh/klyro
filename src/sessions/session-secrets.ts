@@ -114,14 +114,14 @@ export async function onSandboxedCodex(stateDir: string, session: string, runtim
   }
 }
 
-interface Host {
+export interface Host {
   readonly stateDir: string;
   readonly tmux: Pick<Tmux, "list">;
   readonly registry: Pick<SessionRegistry, "list" | "get">;
 }
 
 /** The first other worker that runs outside the proxy, if any. Throws when that cannot be told. */
-async function workerOutside({ stateDir, tmux, registry }: Host, self: string, runtimeOf: Resolve): Promise<{ readonly name: string; readonly record: SessionRecord | undefined } | undefined> {
+export async function workerOutside({ stateDir, tmux, registry }: Host, self: string, runtimeOf: Resolve): Promise<{ readonly name: string; readonly record: SessionRecord | undefined } | undefined> {
   const records = await registry.list();
   for (const { name, alive } of await tmux.list()) {
     if (!alive || name === self || !name.startsWith(WORKER_PREFIX)) continue;

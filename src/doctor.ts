@@ -50,7 +50,8 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { redactUrl, safeText } from "./text.js";
-import { countingPhones, eventBus, secretStore, sessionRegistry } from "./context.js";
+import { countingPhones, environmentStore, eventBus, secretStore, sessionRegistry } from "./context.js";
+import { checkSecrets } from "./doctor-secrets.js";
 import { inSession } from "./owner-only.js";
 import { PUSH_SECRETS, PUSH_SETUP } from "./push/credentials.js";
 import type { PushPhone } from "./push/phones.js";
@@ -222,6 +223,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("triage", () => checkTriage(deps)),
     guard("job steps", () => checkJobSteps(deps, config)),
     guard("sandbox", () => checkSandbox(deps)),
+    guard("environments", () => checkEnvironments(deps, config)),
     guard("disk", () => checkDisk(deps)),
     guard("sessions", () => checkRestore(deps)),
     guard("stalls", () => checkStalls(deps)),
@@ -927,6 +929,24 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
     status: "warn",
     detail: `${support.detail}; ${closed.map(safeText).join(", ")} ${what}, so a worker on ${runtime.displayName} cannot write to ${them}`,
   };
+}
+
+/** Which workers get no secrets, and what is wrong with a bound environment: src/doctor-secrets.ts with what is on this machine. */
+function checkEnvironments(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
+  const known = config ?? parseConfig({});
+  const runtimeOf = (id: string) => resolveRuntime(known, id, probedRuntimeDeps(probeDeps(deps)));
+  return checkSecrets({
+    env: deps.env,
+    config,
+    environments: environmentStore(deps),
+    store: secretStore(deps),
+    tracks: trackRegistry(deps.paths),
+    sessions: { stateDir: deps.paths.stateDir, tmux: new Tmux(deps.run, deps.clock ?? systemClock, deps.env), registry: sessionRegistry(deps.paths) },
+    workerRuntime: () => runtimeOf(roleRuntime(known, "worker")),
+    runtimeOf,
+    readiness: (runtime) => cachedReadiness(deps, runtime, localModelOf(known, runtime.id)),
+    settingLink: (key) => settingLink(key),
+  });
 }
 
 /**
