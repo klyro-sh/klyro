@@ -1,5 +1,8 @@
 import { isAbsolute, join, resolve } from "node:path";
 import { isInside } from "../../paths-inside.js";
+import { PROVIDER_MODEL as MODEL } from "../../patterns.js";
+
+export { MODEL };
 
 /**
  * What OpenCode is started with: its config file, its environment and its two
@@ -62,8 +65,6 @@ const READ_TOOLS = ["read", "glob", "grep"] as const;
 /** `*` and `?` are wildcards in a rule, a backslash becomes `/`, and OpenCode has no way to escape them. */
 const UNSAFE_IN_RULE = /[*?\\\n\r\0]/;
 const BASE_PATH = /^\/[A-Za-z0-9_-]+\/v1$/;
-/** `/` and `#` mean something in OpenCode's `--model`. */
-export const MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /**
  * What to start `opencode serve` and `opencode run` with for one prompt. It

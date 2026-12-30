@@ -1,4 +1,7 @@
+import { SECRET_NAME } from "../patterns.js";
 import { InvalidRequest } from "../refusal.js";
+
+export { SECRET_NAME };
 
 /**
  * The store of secret values (SPEC "The secret store"): each value is under a
@@ -32,9 +35,6 @@ export type KeyRotation =
   | { readonly state: "old-key-left"; readonly how: string }
   /** The store could not make sure that the new key opens it, and removed no key. */
   | { readonly state: "unconfirmed" };
-
-/** A secret's name, which becomes part of a placeholder. */
-export const SECRET_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 
 /** The longest value, in characters. */
 export const MAX_SECRET_LENGTH = 8192;

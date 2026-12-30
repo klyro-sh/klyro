@@ -50,6 +50,7 @@ export const LONG_REPO = `klyro-sh/${TOKEN}`;
 /** The longest id, command and local model a runtime takes: each one long word that must wrap. */
 const LOCAL_RUNTIME = "l".repeat(32);
 const LONG_COMMAND = `/${"c".repeat(199)}`;
+const LONG_PROVIDER = { api: "openai", model: "m".repeat(160), secret: "openai" };
 const LONG_LOCAL = { server: "openai-compatible", model: "m".repeat(160), baseUrl: "http://127.0.0.1:8080/v1" };
 export const LONG_REF = `${LONG_REPO}#4242`;
 export const LONG_BRANCH = `klyro/${TOKEN}`;
@@ -958,7 +959,7 @@ export const config = {
       group: "general",
       type: "object",
       nullable: false,
-      value: JSON.stringify({ second: { kind: "claude-code", command: LONG_COMMAND }, [LOCAL_RUNTIME]: { kind: "local-pi", local: LONG_LOCAL } }),
+      value: JSON.stringify({ second: { kind: "claude-code", command: LONG_COMMAND }, [LOCAL_RUNTIME]: { kind: "local-pi", local: LONG_LOCAL }, oc: { kind: "opencode", provider: LONG_PROVIDER } }),
       default: "{}",
       set: true,
       signed: true,
@@ -990,6 +991,8 @@ export const config = {
     },
     { key: "runtimes.second.plugin", group: "runtimes", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
     { key: `runtimes.${LOCAL_RUNTIME}.local`, group: "runtimes", type: "object", nullable: false, value: JSON.stringify(LONG_LOCAL), set: true, signed: true },
+    { key: "runtimes.oc.command", group: "runtimes", type: "string", nullable: false, value: '"opencode"', default: '"opencode"', set: false, signed: true },
+    { key: "runtimes.oc.provider", group: "runtimes", type: "object", nullable: false, value: JSON.stringify(LONG_PROVIDER), set: true, signed: true },
     { key: "inbox.blindPickRuntime", group: "inbox", type: "string", nullable: true, value: '"second"', default: "null", set: true, signed: true },
     { key: "inbox.blindPickModel", group: "inbox", type: "string", nullable: true, value: "null", default: "null", set: false, signed: false },
     { key: "qualityGate.requiredScanners", group: "qualityGate", type: "list", nullable: false, choices: ["gitleaks", "osv-scanner", "semgrep", "cve-lite"], value: '["gitleaks"]', default: '["gitleaks"]', set: false, signed: true },
@@ -1062,6 +1065,7 @@ const runtimesStatus = {
     { id: "claude-code", kind: "claude-code", displayName: "Claude Code", program: `/opt/${TOKEN}/${TOKEN}/claude`, version: "2.1.350", used: true, state: "ok", sentence: "Claude Code 2.1.350, signed in", signIn: "yes" },
     { id: "second", kind: "claude-code", displayName: "Claude Code", program: LONG_COMMAND, version: "2.1.350", used: true, state: "signed-out", sentence: `Claude Code (${LONG_COMMAND}) 2.1.350 is not signed in`, signIn: "no", sessions: { signIn: "no", used: true } },
     { id: LOCAL_RUNTIME, kind: "local-pi", displayName: "Local Pi", program: "pi", version: null, used: false, state: "missing", sentence: "only `klyro local-ask` uses it; pi not found or not working (Local Pi)", installHint: "install Pi: https://pi.dev", signIn: "none" },
+    { id: "oc", kind: "opencode", displayName: "OpenCode", program: "opencode", version: null, used: false, state: "missing", sentence: "nothing uses it; opencode not found or not working (OpenCode)", signIn: "none" },
   ],
 } satisfies RuntimesView;
 
