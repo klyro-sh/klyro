@@ -32,13 +32,13 @@ interface Call {
 /** What the tool does for one lockfile; the usual two documents when it gives nothing. */
 type Tool = (out: string, call: Call) => Promise<Partial<RunResult> | undefined | void> | Partial<RunResult> | undefined;
 
-const component = (name: string, version = "1.0.0", over: Json = {}) => ({ type: "library", name, version, purl: `pkg:npm/${name.replace("@", "%40")}@${version}`, ...over });
+const component = (name: string, version = "1.0.0", over: Json = {}) => ({ type: "library", name, version, purl: `pkg:npm/${encodeURIComponent(name).replaceAll("%2F", "/")}@${version}`, ...over });
 const spdxPackage = (name: string, over: Json = {}, version = "1.0.0") => ({
   name,
   versionInfo: version,
   downloadLocation: "NOASSERTION",
   licenseDeclared: "NOASSERTION",
-  externalRefs: [{ referenceCategory: "PACKAGE-MANAGER", referenceType: "purl", referenceLocator: `pkg:npm/${name.replace("@", "%40")}@${version}` }],
+  externalRefs: [{ referenceCategory: "PACKAGE-MANAGER", referenceType: "purl", referenceLocator: `pkg:npm/${encodeURIComponent(name).replaceAll("%2F", "/")}@${version}` }],
   ...over,
 });
 const cyclonedx = (over: Json = {}, properties: Json[] = []) => ({
@@ -353,6 +353,7 @@ describe("what a run counts as", () => {
     ["two of a kind", async (out) => writeDocuments(out).then(() => writeFile(join(out, "b.spdx.json"), "{}")), "it wrote 2 *.spdx.json files"],
     ["no JSON", (out) => writeDocuments(out, "{oops"), "its SBOM did not parse (cve-lite 1.51.0): it is no JSON"],
     ["another shape", (out) => writeDocuments(out, cyclonedx(), {}), "its SBOM did not parse (cve-lite 1.51.0): spdxVersion: "],
+    ["a document nested too deep to walk", (out) => writeDocuments(out, JSON.stringify(cyclonedx({ deep: 0 })).replace('"deep":0', () => `"deep":${"[".repeat(200_000)}${"]".repeat(200_000)}`)), "its SBOM "],
     ["no component", (out) => writeDocuments(out, cyclonedx({ components: [] })), "it read no package there"],
     ["a document over 32 MB", async (out) => writeDocuments(out).then(() => truncate(join(out, "cve-lite-scan-x.cdx.json"), 32 * MB + 1)), "its *.cdx.json file is over 32 MB"],
     ["a timeout", () => ({ code: 124 }), "out of time"],

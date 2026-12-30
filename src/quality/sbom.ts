@@ -10,8 +10,9 @@ import type { SecretStore } from "../secret-store/store.js";
 import type { WorktreeGit } from "../sessions/safe-git.js";
 import { cut, safeText, withoutPaths } from "../text.js";
 import type { CheckedRepo } from "./checked.js";
-import { exitText, MAX_LOCKFILES, MAX_OUTPUT_BYTES, parseProblem, probeCveLite, probedVersion, startProblem, TOOL } from "./cve-lite.js";
+import { probeCveLite, probedVersion } from "./cve-lite.js";
 import { JAVASCRIPT, type OwnFolder, type Place, PYTHON, withLockfile } from "./cve-lite-folder.js";
+import { exitText, parseProblem, startProblem, TOOL } from "./cve-lite-run.js";
 import { DIFF_MAX_BYTES, firstLine, ScanError } from "./diff.js";
 import { commitFile, LOCKFILES } from "./scan.js";
 import { FILE_NAME, openStoredSecrets } from "./stored-secrets.js";
@@ -27,6 +28,10 @@ import { FILE_NAME, openStoredSecrets } from "./stored-secrets.js";
 /** For both commits together, from before the first checkout. */
 const TIME_MS = 5 * 60_000;
 const MB = 1024 * 1024;
+/** Per commit. */
+const MAX_LOCKFILES = 20;
+/** What a run prints is not read, but a run that prints more is stopped. */
+const MAX_OUTPUT_BYTES = 64 * MB;
 const MAX_DOCUMENT_MB = 32;
 const MAX_RECORD_MB = 64;
 const MAX_LEFT_OUT = 200;
@@ -279,7 +284,8 @@ async function readLockfile(making: Making, about: About, dir: string, lockfile:
   try {
     return entryOf(read, name, about);
   } catch (error) {
-    return { file: name, problem: startProblem(error) };
+    // Such as a document nested too deep to walk.
+    return { file: name, problem: `its SBOM could not be read (${codeOf(error)})` };
   }
 }
 

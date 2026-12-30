@@ -343,6 +343,7 @@ flowchart LR
   - `ci-proof.ts`: the proof this repo's CI makes of a pull request, behind `./zuke proveInCi`.
   - `cve-lite-fix.ts`: which fix commands of `cve-lite` Klyro shows.
   - `cve-lite-folder.ts`: the folder, copied files and environment `cve-lite` gets.
+  - `cve-lite-run.ts`: the name of `cve-lite` and the texts of a run that went wrong, which `cve-lite.ts` and `sbom.ts` share.
   - `cve-lite.ts`: the scanner `cve-lite`: its runs, its output, and the findings it shares with osv-scanner.
   - `failed-tests.ts`: the names of the failed test files in a CI job's log, for `reportMainFailure`; it imports nothing, because build.ts loads its source.
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
