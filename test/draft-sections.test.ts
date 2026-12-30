@@ -56,6 +56,21 @@ async function world() {
   return { stateDir, clock, store, file, publishedUntil, published, first, record, approvedHash };
 }
 
+describe("a section approved with a signed answer", () => {
+  it("is recorded beside an owner's edit, and its decision counts once in the draft", async () => {
+    const w = await world();
+    const id = await w.published();
+    await w.record(id);
+    const approved = { kind: "signed-decision", decision: "approve-section-x", answeredAt: EDITED } as const;
+    expect(await w.store.recordSection(id, { ticket: "a", hash: NEWER, approved })).toBe(true);
+    const [a, b] = await w.store.publishedTicketsOf(id);
+    expect(a).toMatchObject({ approvedHash: NEWER, approved, usedDecisions: ["approve-section-x"] });
+    expect(b?.usedDecisions).toEqual(["approve-section-x"]);
+    for (const hash of [NEW, NEWER]) await expect(w.store.recordSection(id, { ticket: "a", hash, approved })).rejects.toThrow("it counts once");
+    expect(await w.approvedHash(id)).toBe(NEWER);
+  });
+});
+
 describe("publishedTickets", () => {
   it("gives the tickets of a published draft and of one that stopped, and none of a draft never published", async () => {
     const w = await world();
@@ -174,6 +189,7 @@ describe("recordSection", () => {
   it.each<[string, (id: string) => string, typeof DraftDamagedError | typeof DraftVersionError]>([
     ["is damaged", () => `{"${TITLE}`, DraftDamagedError],
     ["has an unknown way of approval", (id) => JSON.stringify({ version: 1, draft: id, sections: [{ ticket: "a", hash: NEW, at: EDITED, approved: { kind: TITLE } }] }), DraftDamagedError],
+    ["names no decision for a signed one", (id) => JSON.stringify({ version: 1, draft: id, sections: [{ ticket: "a", hash: NEW, at: EDITED, approved: { kind: "signed-decision", decision: "No Id", answeredAt: EDITED } }] }), DraftDamagedError],
     ["has version 2", (id) => JSON.stringify({ version: 2, draft: id, sections: [] }), DraftVersionError],
     ["is another draft's", () => JSON.stringify({ version: 1, draft: "dr-00000000", sections: [] }), DraftDamagedError],
   ])("refuses a file that %s, in the read and the write, and leaves it as it is", async (_name, text, kind) => {

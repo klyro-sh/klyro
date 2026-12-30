@@ -198,6 +198,7 @@ flowchart LR
   - `store.ts`: the store under `<state>/drafts/`, which also keeps the record of publishing and the sections approved after it (`sections.json`), and names the tickets and the parent issues Klyro published.
   - `summary.ts`: what `klyro draft approve` prints of a draft, with every text of it behind a mark.
   - `text.ts`: the Markdown export and the diff for a person to read.
+  - `visible-line.ts`: one line of other people's text with its hidden characters as escapes, also so that no two lines look alike.
 - `src/egress/`: Klyro's egress proxy (SPEC.md "The egress proxy"), which the job `egress` runs while `sessions.network.egressProxy` is on.
   A worker's start, restore and stop make, renew and remove the session's file in `src/sessions/service.ts`, and the lines that give a session's commands the token and the placeholders of its secrets, and its tools the certificate file, are in `src/runtimes/claude-code/shell.ts`.
   Its command is `src/commands/egress.ts`, its job in `src/install.ts`.
@@ -302,7 +303,9 @@ flowchart LR
   - `reminders.ts`: the words with which the clerk repeats an event that still stands, and what tells a worker's question from its reminder.
   - `repo-trust.ts`: the owner's standing folder-trust approval per repository (`klyro repo-trust`, `src/commands/repo-trust.ts`), which the clerk does not read yet.
   - `secret-misuse.ts`: the clerk's `secret-misuse` events, from the record the egress proxy keeps (`src/egress/misuse.ts`).
-  - `section-gate.ts`: the runner's check that a ticket published from a draft still has the approved section, before it claims it: it holds a changed one, records the owner's own edit as approved, and writes the `section-changed` events.
+  - `section-gate.ts`: the runner's check that a ticket published from a draft still has the approved section, before it claims it: it holds a changed one, records the owner's own edit or signed yes as approved, and writes the `section-changed` events.
+  - `section-lines.ts`: the changed lines of a section as the question to the owner shows them, escaped and packed into its evidence.
+  - `section-question.ts`: the question to the owner about a changed section: its id, its evidence, which answer counts, and when Klyro takes it back.
   - `sensitive-paths.ts`: the sensitive-path gate's list: files whose change the clerk asks the owner about, but for those `gates.sensitiveExcept` names; and `TRIAGE_ALWAYS_ASK`, the files that always ask in a pull request of the triage, which `test/always-ask.test.ts` pins: a new file goes there or on that test's own list of what may merge.
   - `taken-findings.ts`: when the clerk closes or releases a finding that a ticket took in.
   - `triage-changes.ts`: how the clerk follows the pull requests on the triage's record, asks about them and merges them.

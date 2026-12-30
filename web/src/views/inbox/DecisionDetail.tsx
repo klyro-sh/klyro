@@ -119,7 +119,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
             </p>
             {view.signature.state === "signed" && <p>Signed with your passkey.</p>}
             {d.answer?.note && <p>Note: {d.answer.note}</p>}
-            <p className="muted">{p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
+            <p className="muted">{isSectionQuestion(p) ? "Klyro's runner acts on it on its next run, within about 15 minutes." : p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}</p>
             <div className="inbox-buttons">
               {!localhostOnly && (
                 <Button
@@ -317,6 +317,11 @@ function Checked({ view }: { view: DecisionViewJson }) {
   );
 }
 
+/** Whether Klyro's runner asked it, about a changed approved section; `isSectionQuestion` in src/decisions/model.ts, which the browser cannot load. */
+function isSectionQuestion({ session, id }: DecisionViewJson["decision"]["posted"]): boolean {
+  return session === "clerk" && id.startsWith("approve-section-");
+}
+
 function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["facts"] {
   const p = d.posted;
   const facts: Array<{ label: string; value: ReactNode }> = [
@@ -325,6 +330,7 @@ function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["
     { label: "Meanwhile", value: <DecisionText text={p.meanwhile} /> },
   ];
   if (p.askFirst !== undefined) facts.push({ label: "Asks first", value: signOnPage ? `${p.askFirst}, needs your passkey` : p.askFirst });
+  else if (signOnPage) facts.push({ label: "Signature", value: "Needs your passkey" });
   if (p.important) facts.push({ label: "Important", value: "Yes, so a second agent is asked too" });
   return facts;
 }
