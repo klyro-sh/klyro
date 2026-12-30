@@ -28,7 +28,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
+import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, SignalRow, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 import type { ChallengeAnswer, CommandRow, EntryRow, EnvironmentsView } from "../../src/web/shared-environments.ts";
 import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
@@ -724,6 +724,14 @@ const stallFixes: readonly StallFixRow[] = [
   stallFix(70, {}),
 ];
 
+const hoursBefore = (hours: number): string => new Date(Date.parse(AT) - hours * 60 * 60_000).toISOString();
+/** One that got worse with the longest names, one without a title and one on no track. */
+const signals: readonly SignalRow[] = [
+  { kind: "conflicted-often", ticket: LONG_REF, title: LONG_TITLE, track: LONG_REF, pr: LONG_REF, count: 5, since: hoursBefore(30), worseAt: hoursBefore(1), text: `${LONG_REF} had merge conflicts on 5 different commits` },
+  { kind: "many-review-rounds", ticket: "klyro-sh/klyro#341", track: TRACK, pr: "klyro-sh/klyro#741", count: 6, since: hoursBefore(20), text: "Reviewers asked for changes 6 times on klyro-sh/klyro#741" },
+  { kind: "holds-up-many", ticket: "klyro-sh/klyro#342", count: 4, since: hoursBefore(72), text: "4 open tickets wait on klyro-sh/klyro#342" },
+];
+
 export const health = {
   at: AT,
   checks: [
@@ -757,6 +765,7 @@ export const health = {
   ],
   passkey: true,
   fixes: stallFixes,
+  signals,
 } satisfies HealthView;
 
 export const healthJobs = {} satisfies { run?: JobsRun };

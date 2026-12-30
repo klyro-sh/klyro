@@ -123,6 +123,30 @@ export interface StallFixRow {
   readonly count?: number;
 }
 
+/** What a signal can be about: each kind's threshold is in src/pipeline/signals.ts. */
+export const SIGNAL_KINDS = ["conflicted-often", "holds-up-many", "many-review-rounds"] as const;
+export type SignalKind = (typeof SIGNAL_KINDS)[number];
+
+/** The signals the Health page gets, at most. */
+export const SIGNAL_ROWS = 100;
+
+/** Something that slows work down, as the clerk's last run saw it. */
+export interface SignalRow {
+  readonly kind: SignalKind;
+  readonly ticket: string;
+  /** The ticket's title, where a kept read of its track has one. */
+  readonly title?: string;
+  /** The registered track the ticket is on, when it is on one. */
+  readonly track?: string;
+  readonly pr?: string;
+  readonly count: number;
+  readonly since: string;
+  /** When it last got worse, if it did. */
+  readonly worseAt?: string;
+  /** What is slow, in one sentence. */
+  readonly text: string;
+}
+
 export interface HealthView {
   readonly at: string;
   readonly checks: readonly HealthCheck[];
@@ -132,6 +156,10 @@ export interface HealthView {
   readonly fixes: readonly StallFixRow[];
   /** Set when the clerk's state is there and cannot be opened: `fixes` is then empty. */
   readonly fixesUnread?: true;
+  /** What slows work down, at most SIGNAL_ROWS, the one that was raised or got worse last first. */
+  readonly signals: readonly SignalRow[];
+  /** Set when the clerk's record of signals is there and cannot be used: `signals` is then empty. */
+  readonly signalsUnread?: true;
 }
 
 /** What a Health action did: the command it ran and its output, line by line. */

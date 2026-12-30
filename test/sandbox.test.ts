@@ -70,6 +70,13 @@ describe("buildSessionSettings", () => {
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
   });
 
+  it("keeps every role's Edit tool from the clerk's signals", () => {
+    for (const role of ["manager", "worker", "triage", "track-author"] as const) {
+      const settings = buildSessionSettings({ ...base, role, sandbox: true, failIfUnavailable: true });
+      expect((settings.permissions as { deny: string[] }).deny, role).toContain("Edit(//Users/me/.local/state/klyro/signals.json)");
+    }
+  });
+
   it("keeps every role's file tools out of launch records, the session registry and the restore list, by both names", () => {
     const state = base.stateDir.slice(1);
     for (const role of ["manager", "worker", "triage"] as const) {

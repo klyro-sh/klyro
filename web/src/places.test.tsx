@@ -17,7 +17,7 @@ beforeEach(() => {
   routes = {
     "GET /api/decisions": { decisions: [], passkey: true },
     "GET /api/sessions": { sessions: [] },
-    "GET /api/health": { at: new Date().toISOString(), passkey: false, checks: [], fixes: [] } satisfies HealthView,
+    "GET /api/health": { at: new Date().toISOString(), passkey: false, checks: [], fixes: [], signals: [] } satisfies HealthView,
     "GET /api/settings": SETTINGS_VIEW,
   };
   stubFetch(
