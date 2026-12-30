@@ -9,6 +9,7 @@ import { CLAUDE_CODE_DELIVERY, CLAUDE_CODE_NO_PLUGIN_DELIVERY } from "./plugin.j
 import { claudeTranscripts } from "./transcripts.js";
 import { claudeSandboxReadiness } from "./sandbox.js";
 import { renderClaudeSettings } from "./settings.js";
+import { claudeWeeklyUsage } from "./status-line.js";
 
 export { CLAUDE_CODE_INHERITED_ENV_PREFIXES } from "./argv.js";
 
@@ -85,6 +86,8 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings, { st
     delivery: settings.plugin ? CLAUDE_CODE_DELIVERY : CLAUDE_CODE_NO_PLUGIN_DELIVERY,
     // klyro-sh/klyro#259: its transcripts, in src/runtimes/claude-code/transcripts.ts.
     transcripts: claudeTranscripts,
+    // klyro-sh/klyro#1241: the weekly usage its sessions report, in src/runtimes/claude-code/status-line.ts.
+    weeklyUsage: claudeWeeklyUsage,
     // Session security (klyro-sh/klyro#260), in src/runtimes/claude-code/settings.ts and sandbox.ts.
     security: {
       credentialPaths: CLAUDE_CODE_CREDENTIAL_PATHS,

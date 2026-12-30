@@ -4,10 +4,11 @@ import type { LauncherDeps } from "./stop-failure-hook.js";
 
 /**
  * The hooks that run on every turn end and notification: the activity-only
- * ones (ACTIVITY_HOOKS in activity-hook.ts) and stop-failure. `bin.ts` loads
+ * ones (ACTIVITY_HOOKS in activity-hook.ts) and stop-failure; and the status
+ * line command, which runs after every answer. `bin.ts` loads
  * this file for every command, so it imports what a hook needs only to run it.
  */
-export const FAST_HOOKS: ReadonlySet<string> = new Set(["notification", "stop", "stop-failure", "session-end"]);
+export const FAST_HOOKS: ReadonlySet<string> = new Set(["notification", "stop", "stop-failure", "session-end", "status-line"]);
 
 export interface FastHookDeps {
   readonly env: Env;
@@ -28,6 +29,12 @@ export interface FastHookDeps {
 export async function runFastHook(hook: string, deps: FastHookDeps): Promise<boolean> {
   if (!FAST_HOOKS.has(hook)) return false;
   const paths = deps.paths ?? (await import("../paths.js")).resolvePaths(deps.env);
+  if (hook === "status-line") {
+    // It reads the raw bytes of stdin itself, and what it prints is the owner's own, with no line break added.
+    const { runStatusLine } = await import("../runtimes/claude-code/status-line.js");
+    await runStatusLine({ env: deps.env, paths, clock: deps.clock, kind: deps.kind });
+    return true;
+  }
   const input = await deps.stdin();
   if (hook === "stop-failure") {
     const [{ carryOnLauncher, runStopFailureHook }, { runProcess }] = await Promise.all([import("./stop-failure-hook.js"), import("../exec.js")]);

@@ -72,6 +72,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   // klyro-sh/klyro#259: where its transcripts are and what Klyro reads from them.
   /** Its transcripts, read from `env` and `home`; a runtime without one reports its spend as unknown, never as zero. */
   transcripts?(env: Env, home: string): TranscriptSource;
+  /** How much of the account's weekly usage is spent, as its sessions last reported it to `stateDir`; undefined when that is not known at `now`. */
+  weeklyUsage?(stateDir: string, now: number): Promise<WeeklyUsage | undefined>;
   /** Renders Klyro's session security policy in its own settings, and says whether it can sandbox here. */
   readonly security: RuntimeSecurity;
   // klyro-sh/klyro#640: what a session needs beside its command line and settings file.
@@ -90,6 +92,16 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
    * start; each warning is shown to the owner and stops nothing.
    */
   prepareSession?(input: SessionPrepareInput): Promise<{ readonly warnings: readonly string[] }>;
+}
+
+/** The weekly usage of a runtime's account; both times are epoch milliseconds. */
+export interface WeeklyUsage {
+  /** 0 to 100, as the runtime reports it. */
+  readonly usedPercent: number;
+  /** When the week ends and the count starts again. */
+  readonly resetsAt: number;
+  /** When a session last reported this percentage or a higher one. */
+  readonly at: number;
 }
 
 /** What `prepareSession` gets. On a resume and a restart it comes only from checked bytes. */
