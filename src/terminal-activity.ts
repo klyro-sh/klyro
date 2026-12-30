@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { idsThatFit, MAX_SUBJECT } from "./activity-log.js";
 import { activityLog, type ContextDeps } from "./context.js";
-import { DRAFT_ID } from "./drafts/shared-rules.js";
+import { DRAFT_ID, EDIT_NUMBER } from "./drafts/shared-rules.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { WORKER_SESSION } from "./egress/misuse.js";
 import { inSession } from "./owner-only.js";
@@ -167,6 +167,13 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "draft return": onPlain,
   // An id of another form may be anything typed there.
   "draft publish": { subject: ({ args }) => [{ text: DRAFT_ID.test(String(args[0])) ? String(args[0]) : undefined, known: true }], unless: ["dryRun"] },
+  // Anything else typed there may be a secret.
+  "draft settle": {
+    subject: ({ args }) => [
+      { text: DRAFT_ID.test(String(args[0])) ? String(args[0]) : undefined, known: true },
+      { text: EDIT_NUMBER.test(String(args[1])) ? String(args[1]) : undefined, known: false },
+    ],
+  },
   "env create": onName,
   "env rm": {
     subject: ({ args, options }) =>
@@ -224,6 +231,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "decision wait",
   "decision verify",
   "draft approve",
+  "draft changes",
   "inbox url",
   "passkey status",
   "away status",

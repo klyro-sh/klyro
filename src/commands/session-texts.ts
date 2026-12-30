@@ -81,6 +81,7 @@ export const UNCHECKED_COMMANDS: Readonly<Record<string, string>> = {
   "decision answer": OWNER,
   "draft return": OWNER,
   "draft publish": OWNER,
+  "draft settle": OWNER,
   "role set": OWNER,
   "role prompt": OWNER,
   "runtime sign-in": OWNER,

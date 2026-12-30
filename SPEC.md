@@ -2439,7 +2439,7 @@ These rules hold across the whole section:
 | klyro-sh/klyro#1014 | The texts of the issues, in [Publishing a draft](#publishing-a-draft), finding and hashing the approved section, in [After publishing](#after-publishing), and the lengths in [Tracker limits](#tracker-limits). Built |
 | klyro-sh/klyro#1193 | Who changed an approved section, the tickets Klyro published and the hashes approved after publishing, in [After publishing](#after-publishing), as a library. Built |
 | klyro-sh/klyro#1194 | The runner's check of the section before it claims a ticket, the record of the owner's edit and the manager's event, in [After publishing](#after-publishing). Built |
-| klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing) |
+| klyro-sh/klyro#1212 | The Inbox notice of the owner's edit, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1195 | The signed approval of a changed section, in [After publishing](#after-publishing) |
 | klyro-sh/klyro#706 | The approved plan for the reviewers and the manager's playbook, with `klyro brief show --plan`, in [After publishing](#after-publishing). Built |
 | klyro-sh/klyro#1213 | Built: the mark on a follow-up ticket, in [After publishing](#after-publishing) |
@@ -2780,7 +2780,8 @@ Each published ticket's body holds an **approved section** between markers of Kl
 Klyro keeps in its own state which tickets it published and the hash of each approved section.
 Built are finding and hashing the section (`approvedSection` in `src/drafts/issue-text.ts`), telling whether it changed and who changed it (`src/drafts/approved-sections.ts`), and which tickets Klyro published with the hash approved last for each (`publishedTickets` and `recordSection` in `src/drafts/store.ts`).
 Built too is the runner's check of the section before it claims a ticket (`src/pipeline/section-gate.ts`), described below, and so are the approved plan for the reviewers (`src/drafts/plan.ts`) and the mark on a ticket added later (`src/drafts/added-ticket.ts`).
-Not built yet: klyro-sh/klyro#1212 shows the owner's edits in the Inbox, and klyro-sh/klyro#1195 adds the signed approval of a changed section.
+Built too is the Inbox item for each edit with the owner's login (`src/drafts/section-edits.ts`, klyro-sh/klyro#1212), described below.
+Not built yet: klyro-sh/klyro#1195 adds the signed approval of a changed section.
 A track with no draft behind it works as it does today.
 
 - **The approved section sets the scope.**
@@ -2810,7 +2811,7 @@ What follows depends on who changed the section:
 - **The owner's login:** the change counts as approved.
   The runner writes the event `section-changed` for the manager, records the hash with the time of the edit, and goes on with the ticket.
   When either cannot be written, the ticket is not claimed, and the next run tries again.
-  klyro-sh/klyro#1212 will also show the change once in the Inbox.
+  The Inbox shows the change too, until the owner settles it (see "The notice of an edit" below).
   When the section is missing or unreadable after the owner's edit, there is no text to approve: the ticket is held as below.
 - **Anyone else, or an editor Klyro cannot tell:** the runner does not claim the ticket until the owner approves the section again.
   The owner does so with a passkey-signed decision over the ticket and the hash of the section as it is now, or by editing the section themselves.
@@ -2833,6 +2834,23 @@ What follows depends on who changed the section:
   When the folder of the drafts cannot be read, that goes for every track with such an event, and when the log cannot be read, the ticket is held with a note.
   Tickets of other tracks go on.
 - A worker started by hand (`klyro session start worker`) is not checked, and neither is an edit made after the claim.
+
+**The notice of an edit** (`test/section-edits.test.ts`).
+Each `owner-edit` entry of a draft's `sections.json` that is not settled gives one item in the Inbox, named by the draft and the entry's place in that file, counted from 1.
+
+- It asks whether the owner made the changes.
+  One entry can cover several edits, all since the text approved before, so it asks about every edit up to the time of the newest.
+- It names the ticket by its ref alone and holds no text of the ticket, its title included.
+  It links to the issue on GitHub, which shows each edit.
+- When an edit was not the owner's, or GitHub no longer has its text, the owner stops the ticket's worker if one runs, puts the approved text back, and settles the item then.
+- It shows whatever became of the ticket or its track, and only once the runner recorded the edit.
+- **Settling** is the item's one button (`settle-section-edit`), `POST /drafts/{id}/changes/settle` and `klyro draft settle <draft> <number>`; `klyro draft changes` lists the edits not settled.
+  It approves nothing and gives no access, so it needs no passkey.
+  It is for the owner alone: the guard and both commands refuse in every session, and the activity log keeps each settling.
+- What was settled stands in `section-notices.json`, with the number, the hash and the time of the entry.
+  All three must match, so a `sections.json` put back from an older copy hides no later edit.
+  A file that is missing or cannot be read settles nothing.
+- A draft whose `draft.json` or `sections.json` cannot be read gives one item that names the draft, and so does the folder of the drafts when it cannot be read; the other items stay.
 
 **The approved plan.**
 `klyro brief show <ticket> --plan` prints, in place of the brief, what the owner approved (`src/drafts/plan.ts`): the draft, the number and hash of the published revision, the parent issue and the ticket's id in the draft; the objective and what is out of scope for the whole track, from the published revision; and the ticket's approved section.
@@ -2881,7 +2899,7 @@ Any other change of scope is a decision for the owner, and a published draft tak
 **Known limit.**
 A manager writes to the tracker with the owner's login, so Klyro cannot tell a manager's edit of an approved section from the owner's, and counts it as approved.
 The Inbox notice makes such an edit visible; it does not stop it.
-That notice is klyro-sh/klyro#1212 and not built yet; until then only the manager hears of such an edit.
+That notice is "The notice of an edit" above (klyro-sh/klyro#1212); the ticket's worker may start before the owner sees it.
 The owner accepted this on 24 December 2026.
 
 ### Tracker limits
@@ -2906,14 +2924,14 @@ A draft over a limit is refused before its review, and each run that calls the t
 
 `klyro author` is the conversation and `klyro draft` is the artifact.
 Flags, output and the names of the session's own subcommands are left to the ticket that builds each.
-Built so far: `klyro draft publish <draft>` (klyro-sh/klyro#704), described in [Publishing a draft](#publishing-a-draft); `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842); and `klyro draft approve <draft>` (klyro-sh/klyro#1012), described under the table.
+Built so far: `klyro draft publish <draft>` (klyro-sh/klyro#704), described in [Publishing a draft](#publishing-a-draft); `klyro draft return <draft> --reason <text>`, which sends the newest revision back and prints its number, and no text of the draft (klyro-sh/klyro#842); `klyro draft approve <draft>` (klyro-sh/klyro#1012), described under the table; and `klyro draft changes` and `klyro draft settle <draft> <number>` (klyro-sh/klyro#1212), described in [After publishing](#after-publishing).
 
 | Command | Who runs it |
 | --- | --- |
 | `klyro author start`, `continue` | Only the owner |
 | `klyro author`, the session's own subcommands: tell or ask the owner, wait for an answer, propose a change | The author, on its own draft only |
 | `klyro draft list`, `show`, `diff`, `check` | The owner, and the author on its own draft only |
-| `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon` | Only the owner |
+| `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon`, `changes` (the edits of approved sections not settled), `settle` | Only the owner |
 
 The commands that are only the owner's are refused in every Klyro session, whatever its role.
 
@@ -4092,7 +4110,7 @@ While sign-in is off it says so and asks for no request, and while `GET /identit
 The owner never needs a terminal for what the page can do.
 Every action runs through the same service or function as its `klyro` command, and the page shows that command before it runs (in a dialog with Run and Cancel) and after (`Ran: …`, with what it printed).
 Two actions have no command, so their dialogs show none: confirming a new device or client (`settle-notice`, see "Identity") and putting off the reminder that a release is due (`release-not-now`, see "The release reminder").
-Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, or the commit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
+Where the server reports something that waits for the owner (an Inbox item, a health check), it sends buttons (`actions`: an id such as `peek`, `send`, `choose`, `stop`, `start-worker`, `start-manager`, `approve-merge`, `set-status`, `settle-notice`, `settle-misuse`, `settle-section-edit`, `release-not-now` or `open-terminal`, with the session, the issue, the new device or client, the commit, or the draft and the number of the edit the item is about), never a command to type; `open-terminal` links to `/sessions?session=<name>`.
 Text that is also printed in a terminal, such as the clerk's events for the managers and its log, keeps its commands.
 Only what needs the operating system or another tool (installing a scanner, `loginctl enable-linger`, signing and pushing a release's tag) is shown as a command to copy, with why the page cannot run it.
 
@@ -4832,6 +4850,7 @@ Every one has the remote rule `local-only`, and none has an `appScope`, so the m
 | `POST /drafts/{id}/messages` | Send a message as the owner; a stopped author is resumed in the same call, and when it cannot start, nothing is stored | klyro-sh/klyro#710 |
 | `POST /drafts/{id}/continue` | Resume a stopped author without a message (`klyro author continue`) | klyro-sh/klyro#710 |
 | `POST /drafts/{id}/abandon` | Abandon the draft (`klyro draft abandon`) | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/changes/settle` | Settle a recorded edit of an approved section (`klyro draft settle`). Built, for the localhost page only | klyro-sh/klyro#1212 |
 | `GET /drafts/{id}/revisions` | The revisions, without their content | klyro-sh/klyro#710 |
 | `GET /drafts/{id}/revisions/{n}` | One revision | klyro-sh/klyro#710 |
 | `POST /drafts/{id}/revisions` | Save a change made on a named revision (`klyro draft edit`); 409 with the newest revision's number when that is not the newest, which the page then reads with `GET /drafts/{id}/revisions/{n}` | klyro-sh/klyro#710 |
@@ -4853,7 +4872,7 @@ Every one has the remote rule `local-only`, and none has an `appScope`, so the m
   klyro-sh/klyro#712 alone builds the list of drafts, New track and the Studio's links in the navigation and More.
   Every other `/studio` address opens the Inbox until klyro-sh/klyro#712 merges.
 - **Live updates.**
-  Built: a new revision and a change of a draft's state send a `changed` event with `what: "drafts"` (see [API](#api), Live updates).
+  Built: a new revision, a change of a draft's state, and a recorded or settled edit of an approved section send a `changed` event with `what: "drafts"` (see [API](#api), Live updates).
   klyro-sh/klyro#710 sends the same one for a new message, and for a change of what the author does or of a publishing step.
   It carries no text of a draft.
   The page reads the draft again on each, its cost included, so nothing polls.
@@ -5189,7 +5208,7 @@ One route table lists every route with its method, path, zod body and answer sch
   They are untrusted.
   A client that formats them, such as the mobile app, keeps the rules of "The formatting of a decision's text" (see [Web UI](#web-ui)): what is formatted, where a link may lead, when there is no Copy, and that all else is plain text with its control and invisible characters shown.
   The digest a client sends with an answer, and what the owner signs, are over the text as it was posted.
-- **Drafts** (see [Approving a draft](#approving-a-draft)): five routes over `src/drafts/service.ts`, all with the remote rule `local-only` and none with an `appScope`.
+- **Drafts** (see [Approving a draft](#approving-a-draft)): six routes over `src/drafts/service.ts`, all with the remote rule `local-only` and none with an `appScope`.
   The page that approves a draft uses them (see [Web UI](#web-ui), Studio).
   - `GET /drafts/{id}` answers the state and since when, the newest revision with its whole content, and the last approval, if there is one: its revision, hash and time, whether it counts, why not, and the lines that changed since.
     Without those lines Klyro could not compute them; an empty list means that nothing changed.
@@ -5202,6 +5221,8 @@ One route table lists every route with its method, path, zod body and answer sch
     On the localhost page a missing or unreadable passkey is 409, and a missing, wrong or used signature 403.
   - `POST /drafts/{id}/return` takes the newest revision's number and hash and a reason, and sends the draft back.
     It and `approve` answer as `GET /drafts/{id}` does.
+  - `POST /drafts/{id}/changes/settle` takes the number of a recorded edit of an approved section and settles it (see [After publishing](#after-publishing)).
+    It answers as the owner's other actions do, with the command and what it did; a number without such an edit is 409, and one settled before is a success that writes nothing.
   - An unknown draft, and an id that is none, is 404; any other refusal of a draft is 409.
     A status below 500 means that nothing was written.
   - The draft's texts are answered exactly as stored and are untrusted: whoever shows them makes control and invisible characters visible.
@@ -6869,11 +6890,12 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   It holds no text of the draft but ids and repository names.
   While a run publishes, `drafts/<id>/publish.lock` holds its process id.
   `drafts/<id>/sections.json` holds the sections the owner approved after publishing (see [After publishing](#after-publishing)), in a list that only grows: the ticket's id in the draft, the sha256 of its section, the time, and how it was approved, today only `owner-edit` with the time of that edit.
+  `drafts/<id>/section-notices.json` holds which of those entries the owner settled, each with its number, hash and time.
   Beside it stands `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it.
   An id is `dr-` and 8 hex characters.
   Folders are 0700 and files 0600, written atomically, the revision before `draft.json`, under one lock for all drafts, `drafts/.lock`.
   At most 1,000 revisions per draft and 1 MiB of content per revision; nothing is pruned, and abandoned drafts stay.
-  A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over.
+  A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over, except `section-notices.json`: it then settles nothing, and the next settling writes it new.
   No command makes a draft yet.
 - The check of the hooks of a worker on Codex: `sessions/<session>/canary.json`, with the held prompt and how the check stands ("Codex CLI").
   A start that needs no check removes it.
@@ -7050,7 +7072,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   It reads the value of a git option too, so a folder named `credential` or `credential-<something>` must be written with `./` before it.
 - **Owner-only commands, every session.**
   `klyro track set`, `klyro track remove`, `klyro decision answer`, `klyro ticket approve-merge`, `klyro ticket priority` and `klyro config set` of `gates` or a `gates.*` key, or of `sessions.worker.allowPreviewRuntime` or a parent that holds it, are the owner's, in their own terminal or on the web page, and `klyro linear key` with its `status`, `set` and `remove`, `klyro linear teams`, `klyro linear connect` and `klyro linear disconnect`, `klyro env` with all its commands, and `klyro push` with its `setup`, `status`, `remove` and `test`, in their own terminal only.
-  So are `klyro draft edit`, `approve`, `return`, `publish` and `abandon`, of which `approve`, `return` and `publish` exist yet; the guard refuses all five.
+  So are `klyro draft edit`, `approve`, `return`, `publish`, `abandon`, `changes` and `settle`, of which all but `edit` and `abandon` exist yet; the guard refuses all seven.
   So is `klyro runtime sign-in`, in their own terminal alone: it also refuses without a terminal, since a session that signs a runtime in could move Klyro's sessions to another account.
   The localhost page starts the same sign-in only with the passkey's signature (see "API", Sign-in terminal).
   `klyro runtime list` stays open to sessions.
