@@ -2482,7 +2482,8 @@ describe("klyro check scan on a real repo", () => {
     // Each scanner's version and its scan: six calls, all in one folder of the commit's files outside the worktree and the clone.
     // cve-lite alone gets an empty folder beside it; its answer here is no version, so it scans nothing (test/cve-lite.test.ts).
     const inFiles = scanners.filter((s) => s.program !== "cve-lite");
-    expect(scanners.slice(inFiles.length).map((s) => [s.program, s.args[0], s.gitDir])).toEqual([["cve-lite", "--version", "/dev/null"]]);
+    // It is asked again for the SBOMs, since the branch changes a lockfile (test/sbom.test.ts).
+    expect(scanners.slice(inFiles.length).map((s) => [s.program, s.args[0], s.gitDir])).toEqual(Array(2).fill(["cve-lite", "--version", "/dev/null"]));
     expect(inFiles.map((s) => [s.program, s.args[0]])).toEqual([
       ["gitleaks", "version"],
       ["gitleaks", "git"],

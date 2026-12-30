@@ -1877,6 +1877,43 @@ The clerk does nothing with the two results yet.
     CVE ids go to FIRST (`api.first.org`).
     The feed of early CVEs is downloaded from `raw.githubusercontent.com`.
     The owner decides this by installing the tool.
+- **SBOM.**
+  When a pull request changes, adds or deletes a lockfile that `cve-lite` reads, outside `node_modules`, `klyro check scan` also makes an SBOM (the list of a repo's packages, with versions and licences) of the merge-base and one of the head.
+  Plain code does it (`src/quality/sbom.ts`), as the scan's last step: the scan is saved, its lines are printed and its exit code is set before it starts, so no failure of an SBOM changes the gate.
+  No model runs.
+  The scan prints one line per commit, with the number of lockfiles and packages, what could not be read and why, and what is left out; with `--json` it prints none of them.
+  Without `cve-lite`, or with a version Klyro does not take, there is no SBOM and one line says so.
+  - *What is kept.*
+    One file per commit, `sboms/<owner>__<repo>/<commit>.json` in the state folder, for the owner only.
+    It has an entry for every lockfile of the commit that the tool reads, not only the changed ones, each with its packages (name, version, purl and, when known, licence) and the tool's CycloneDX and SPDX documents, or with the problem why there are none.
+    Both formats are kept, since one run makes both, so there is no setting for it.
+    Vulnerabilities and what the tool says of its advisory database are taken out of the documents: a list from an empty database would read as "none known".
+    An entry with packages is not made again while the tool's version stays the same, and a run that fails never replaces it; after a run that failed with a newer version it names the version that made it.
+    Until something removes old files, the folder only grows.
+  - *Licences.*
+    They come from the lockfile, through the SPDX document.
+    Only `package-lock.json` and `npm-shrinkwrap.json` of version 2 or 3 record them; Klyro asks no registry for the others.
+  - *What it does not cover.*
+    The record and both documents name the lockfiles of other languages in the commit, and `bun.lockb`, as left out: at most 200 of them, and the number of the rest.
+    When the tool calls its own run partial, the entry holds its reasons.
+    A lockfile with no package is a problem, not an empty SBOM.
+  - *What it sends out.*
+    A JavaScript lockfile is read offline, against an empty advisory database made for the run, and nothing is sent.
+    The tool reads a Python lockfile only online, so Klyro reads one only when the pull request changes it.
+    Its names and versions then go to the hosts **CVE Lite** names above, for the merge-base also those from before the change.
+    Any other Python lockfile has a problem that says so.
+    `NO_UPDATE_NOTIFIER` keeps the tool from asking npm for updates.
+  - *Limits.*
+    At most 20 lockfiles per commit; a commit with more gets no SBOM.
+    Both commits together have five minutes, the head first; a git step that runs is not cut.
+    A lockfile that is not reached in time is a problem, and a commit that is not started gets no record.
+    A document over 32 MB is a problem of its lockfile, and a record over 64 MB is not stored.
+  - *Other people's text.*
+    The tool gets the same folder, copied files and environment as in a scan (see **Checked copy** and **Scanner settings** below), and Klyro reads only regular files in the run's own output folder.
+    A lockfile whose documents hold a value of the secret store is kept only as a problem, a path that holds one is `(file name)`, and the finished record is checked once more before it is written.
+    When the store cannot be opened, no SBOM is made.
+    User name and password are taken out of every address, percent-encoded ones included.
+    Everything else is kept as the tool wrote it, so whatever shows it escapes and cuts it.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
@@ -6720,6 +6757,7 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   `egress-ca/<session>/ca.pem` and `bundle.pem`: the certificate of the authority of a session that has an environment, alone and after the usual authorities, written and removed by `klyro egress serve` (see "Injection").
 - The clerk's last read of each ticket's linked PRs: `<cache>/pulls/<hash>.json`, owner-only, used for 2 minutes (see "One PR read per head").
 - Scans: `checks/<owner>__<repo>/<head sha>.json`, one per scanned head, and Klyro's copy of each scanned repo, `checked/<owner>/<repo>.git`, fetched from GitHub only (see "Quality gate").
+- SBOMs: `sboms/<owner>__<repo>/<commit sha>.json`, owner-only, one for the merge-base and one for the head of a scan whose pull request changes a lockfile `cve-lite` reads (see "Quality gate", **SBOM**).
 - Proof journal: `klyro-proof.json` in a worktree's own git folder (`git rev-parse --git-dir`) while `klyro prove` runs: its pid, the test command's process group, the head and the paths it reverts.
   It is removed once the worktree is restored (see "Quality gate").
 - Proof turn: `klyro-prove-<uid>/turn.lock` in the temp folder (`os.tmpdir()`), not in the state folder, which a worker's sandbox cannot write: a random token, held by the `klyro prove` that runs and removed when it ends.

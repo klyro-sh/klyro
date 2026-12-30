@@ -14,7 +14,8 @@ import { realProveQueue } from "../quality/prove-queue.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
-import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ToolRun } from "../quality/scan.js";
+import { makeSboms } from "../quality/sbom.js";
+import { type ChangeScan, cveLitePlace, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ToolRun } from "../quality/scan.js";
 import { CHECK_CHANGE_TRIAGE_ONLY, refuseInSession } from "../owner-only.js";
 import { Refusal } from "../refusal.js";
 import { NotSentError } from "../secret-store/outgoing.js";
@@ -195,6 +196,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (blocking.length > 0) print(`BLOCKING: ${blocking.length} high or critical finding${blocking.length === 1 ? "" : "s"}; fix and scan again, or record each in the security report.`);
       for (const text of stored) print(`BLOCKING: ${safeText(text)}`);
       if (missing.length > 0 || blocking.length > 0 || stored.length > 0) io.fail();
+      // Last: the gate's result is saved, printed and set, and nothing of this can change it.
+      const [owner = "", repo = ""] = record.repo.split("/");
+      const lines = await makeSboms({
+        place: (dir) => cveLitePlace({ run: deps.run }, { dir }),
+        clock: deps.clock ?? systemClock,
+        stateDir: deps.paths.stateDir,
+        checked: checkedRepo(owner, repo),
+        secretStore: secretStore(deps),
+        repo: record.repo,
+        mergeBase: record.mergeBase,
+        head: record.head,
+      });
+      if (!options.json) for (const line of lines) print(line);
     });
 
   check
