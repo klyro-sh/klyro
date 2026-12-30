@@ -563,6 +563,22 @@ export interface DraftChange {
   readonly body: string;
 }
 
+/** A change to open from files alone: one commit on a new branch, and a change from it that is ready for review. */
+export interface FilesChange {
+  /** The full id of the commit the new one stands on. The base branch must be at it. */
+  readonly parent: string;
+  /** The branch to make. It must not exist. */
+  readonly branch: string;
+  /** The branch the change goes into. */
+  readonly base: string;
+  /** Each file as a whole, as a regular file that is not executable; every other file stays as it is in `parent`. */
+  readonly files: ReadonlyArray<{ readonly path: string; readonly text: string }>;
+  /** The commit's message. */
+  readonly message: string;
+  readonly title: string;
+  readonly body: string;
+}
+
 /** Why a change was refused. State keys hold it, so a reworded message is not told again. */
 export type ChangeRefusal = "other-repo" | "github-issue" | "other-ticket" | "not-alone" | "too-many-reviews";
 
@@ -583,6 +599,22 @@ export class BranchNotFoundError extends Error {
   constructor(readonly branch: string) {
     super(`the code host has no branch ${branch}`);
     this.name = "BranchNotFoundError";
+  }
+}
+
+/** The base branch is not, or no longer, at the commit the new one was to stand on, so nothing was written. */
+export class BaseMovedError extends Error {
+  constructor(readonly branch: string) {
+    super(`the branch ${branch} on the code host is at another commit`);
+    this.name = "BaseMovedError";
+  }
+}
+
+/** The host has a branch of that name, and it was left as it is. */
+export class BranchExistsError extends Error {
+  constructor(readonly branch: string) {
+    super(`the code host has a branch ${branch} already`);
+    this.name = "BranchExistsError";
   }
 }
 
@@ -617,6 +649,19 @@ export interface CodeHost {
    * ChangeWriteUnconfirmedError when it does not say whether the change was made.
    */
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef>;
+  /**
+   * Opens a change that is ready for review from files alone: makes one commit,
+   * then the new branch at it, then the change, as the owner. `repo` is
+   * `owner/repo`, as `openChanges` takes it. Before it writes, it reads the base
+   * branch and then the new one: it throws a BaseMovedError when the base is not
+   * at `parent`, whether or not the new branch exists, and a BranchExistsError
+   * when the new branch does, also when another one makes it first. It never
+   * writes to a branch that exists. The branch and the change are each sent with
+   * one request that is never repeated, and a ChangeWriteUnconfirmedError says
+   * that the answer to one was lost. When the change is not opened, the branch
+   * stays. `signal` ends it: no request starts after it.
+   */
+  openFilesChange?(repo: string, change: FilesChange, signal: AbortSignal): Promise<ChangeRef>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
   /**
    * Read fresh with one request; undefined when the host has no change with this number there, such as a ticket's.
