@@ -287,10 +287,10 @@ describe("the parts before it", () => {
     expect(document.querySelector("nav [aria-current]")).toBeNull();
   });
 
-  it("names the command for a terminal, and says that it is not available yet", async () => {
+  it("names the command for a terminal, and says what it prints", async () => {
     await open();
     const command = [...document.querySelectorAll("code")].find((code) => code.textContent === `klyro draft approve ${ID}`);
-    expect(command?.parentElement?.textContent).toContain(`The command for a terminal, klyro draft approve ${ID}, is not available yet.`);
+    expect(command?.parentElement?.textContent).toContain(`In a terminal, klyro draft approve ${ID} prints a summary and the address of this page.`);
   });
 
   it("starts each line of the checks with its word, and lists what could not run", async () => {
