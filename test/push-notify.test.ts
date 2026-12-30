@@ -8,6 +8,7 @@ import type { NewEvent } from "../src/events/bus.js";
 import { withLock } from "../src/lock.js";
 import { type AppleCredential, appleValue, type GoogleCredential, googleValue, PUSH_SECRETS } from "../src/push/credentials.js";
 import type { PushNotifier } from "../src/push/notify.js";
+import { InvalidPushError, PushSender } from "../src/push/send.js";
 import { keptPushes, type MadePush, type PushQueue } from "../src/push/queue.js";
 import { formatTicketRef, parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -318,6 +319,18 @@ describe("a crash and a second process", () => {
     expect(failed).toBe(0);
   });
 
+  it("says once that the file is damaged while the first look cannot finish", async () => {
+    const w = await rig();
+    await writeFile(w.queue.file, "{");
+    const folder = join(w.paths.stateDir, "decisions");
+    await w.post("Old?");
+    await chmod(folder, 0);
+    for (let i = 0; i < 3; i += 1) await w.after(5_000);
+    await chmod(folder, 0o700);
+    expect(w.lines.filter((line) => line.includes("damaged"))).toHaveLength(1);
+    expect(w.lines).toHaveLength(2);
+  });
+
   it("logs a failure once until a pass went well", async () => {
     const w = await rig();
     const config = await readFile(w.paths.configFile, "utf8");
@@ -354,6 +367,24 @@ describe("files that cannot be read, and logs that change", () => {
     await w.after(MINUTE);
     await w.after(MINUTE);
     expect(w.titles()).toEqual(["Which port?", "Checks failed on o/r#9"]);
+  });
+
+  it("sends what comes on another track while one track's log cannot be read, and that one's events once it can be", async () => {
+    const w = await rig();
+    const other = parseTicketRef("o/r#5");
+    await trackRegistry(w.paths).add(other, new Date(w.clock.now()));
+    await w.ask();
+    await w.pass();
+    await w.event("claimed");
+    await chmod(w.logFile, 0);
+    await w.event("worker-question", { ticket: "o/r#6" }, other);
+    await w.deliver();
+    expect(w.titles()).toEqual(["A worker asks about o/r#6"]);
+    await chmod(w.logFile, 0o600);
+    await w.after(MINUTE);
+    await w.after(MINUTE);
+    await w.after(HOUR);
+    expect(w.titles()).toEqual(["A worker asks about o/r#6", "A worker asks about o/r#2"]);
   });
 
   it("sends a decision once that could not be read when it came, though the folder did not change", async () => {
@@ -635,6 +666,20 @@ describe("what follows a result", () => {
     await w.after(HOUR);
     expect([w.sent(APPLE_HOST).length, w.sent(FCM_HOST).length]).toEqual([1, 1]);
     expect(w.lines).toEqual(ended.map((text) => `push notifications: a push to a phone (iOS) was not accepted: ${text}`));
+  });
+
+  it("a push that send refuses to take: the client is finished, and no hold starts for the other phone or the next push", async () => {
+    const w = await rig();
+    await w.post("Which port?");
+    vi.spyOn(PushSender.prototype, "send").mockRejectedValueOnce(new InvalidPushError("the title is not one a push can have"));
+    await w.deliver();
+    expect(await entry(w)).toEqual([]);
+    expect(w.sent()).toHaveLength(1);
+    expect(w.lines).toHaveLength(1);
+    expect(w.lines[0]).toContain("the title is not one a push can have");
+    await w.post("Another?");
+    await w.deliver();
+    expect(w.sent()).toHaveLength(3);
   });
 
   it("no key: the client is finished", async () => {

@@ -195,11 +195,15 @@ export class PushNotifier {
     try {
       if (await this.whole()) this.said.clear();
     } catch (error) {
-      const line = `push notifications: ${safeText(error instanceof Error ? error.message : "unknown error")}`;
-      if (this.said.has(line)) return;
-      this.said.add(line);
-      this.deps.log(line);
+      this.logOnce(`push notifications: ${safeText(error instanceof Error ? error.message : "unknown error")}`);
     }
+  }
+
+  /** Logs a line, and the same one again only after a pass went well. */
+  private logOnce(line: string): void {
+    if (this.said.has(line)) return;
+    this.said.add(line);
+    this.deps.log(line);
   }
 
   /** False when another process has the lock, and nothing was done. */
@@ -271,7 +275,7 @@ export class PushNotifier {
       return await this.deps.queue.read();
     } catch (error) {
       if (!(error instanceof PushQueueDamagedError)) throw error;
-      this.deps.log(DAMAGED_LINE);
+      this.logOnce(DAMAGED_LINE);
       return undefined;
     }
   }
