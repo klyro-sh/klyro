@@ -9926,6 +9926,27 @@
             },
             "description": "What to know about that version"
           },
+          "commands": {
+            "description": "The commands to sign, check and push the tag, in this order; absent when there is no commit to tag",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "command": {
+                  "type": "string",
+                  "description": "What the owner copies into a terminal, on one or more lines"
+                }
+              },
+              "required": [
+                "title",
+                "command"
+              ],
+              "additionalProperties": false
+            }
+          },
           "sinceRelease": {
             "type": "boolean",
             "description": "Whether there is a valid last release, which the entries came after"

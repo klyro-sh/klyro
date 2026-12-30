@@ -75,6 +75,8 @@ export interface NeedRelease {
   readonly version: string;
   /** What to know about that version, in Klyro's own words. */
   readonly sentences: readonly string[];
+  /** What the owner runs in a clone of their own to sign, check and push the tag, in this order; absent when there is no commit to tag. */
+  readonly commands?: ReadonlyArray<{ readonly title: string; readonly command: string }>;
   /** There is a valid last release, which the entries came after. */
   readonly sinceRelease: boolean;
   /** Security fixes first, then newest first; at most 20. */

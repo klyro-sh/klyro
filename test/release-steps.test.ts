@@ -1,4 +1,4 @@
-import { rm, symlink, writeFile } from "node:fs/promises";
+import { readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseChange } from "../src/changelog.js";
@@ -145,10 +145,10 @@ describe("the commit to tag", () => {
     r.ci.run(r.first);
     const [second = "", third = ""] = await r.more(2);
     r.ci.run(second, { run: "failure", ubuntu: "failure", macos: "skipped" });
-    expect(await r.said()).toEqual([theCommit(r.first), "2 later changes are not in it."]);
-    expect((await r.record()).due.details.toTag).toEqual({ found: "commit", commit: r.first, later: 2, laterSecurity: false });
+    expect(await r.said()).toEqual([theCommit(r.first), "2 later changes are not in it.", ...WORDS]);
+    expect((await r.record()).due.details.toTag).toEqual({ found: "commit", commit: r.first, later: 2, laterSecurity: false, newerTag: false });
     r.ci.run(third);
-    expect(await r.said()).toEqual([theCommit(third)]);
+    expect(await r.said()).toEqual([theCommit(third), ...WORDS]);
   });
 
   it("comes with a later security fix, also when 20 others are listed", async () => {
@@ -157,16 +157,16 @@ describe("the commit to tag", () => {
     r.ci.run(await r.versioned("1.3.0"));
     await r.land("gone", { "changes/s0.md": undefined });
     const none = (await r.details())?.sentences.slice(2);
-    expect(none).toEqual(["1 later change is not in it."]);
+    expect(none).toEqual(["1 later change is not in it.", ...WORDS]);
     await r.land("again", { "changes/s0.md": changelogEntry({ security: true }) });
-    expect((await r.details())?.sentences.slice(2)).toEqual(["2 later changes are not in it.", "They add a security fix."]);
+    expect((await r.details())?.sentences.slice(2)).toEqual(["2 later changes are not in it.", "They add a security fix.", ...WORDS]);
     const last = await rig("1.2.3");
     for (let i = 0; i < 20; i += 1) await last.land(`fix ${i}`, { [`changes/s${i}.md`]: changelogEntry({ security: true }) });
     last.ci.run(await last.versioned("1.3.0"));
     // Newest first, so the newest fixes are listed: one of the older two that come now is not.
     await last.land("two (#1)", Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`changes/t${i}.md`, changelogEntry({ security: true })])));
     const found = await last.details();
-    expect([found?.more, found?.sentences.slice(2)]).toEqual([21, ["1 later change is not in it.", "It adds a security fix."]]);
+    expect([found?.more, found?.sentences.slice(2)]).toEqual([21, ["1 later change is not in it.", "It adds a security fix.", ...WORDS]]);
   });
 
   it("is none with another version, before the last release, or past the newest 20", async () => {
@@ -236,14 +236,14 @@ describe("the commit to tag", () => {
     r.ci.runs.sort((a, b) => a.runNumber - b.runNumber);
     expect(await r.said()).toEqual([NONE, checks(r.first, "failed", "did not run")]);
     r.ci.run(r.first);
-    expect(await r.said()).toEqual([theCommit(r.first)]);
+    expect(await r.said()).toEqual([theCommit(r.first), ...WORDS]);
   });
 
   it("is found below six failed runs with one list and the jobs of two runs", async () => {
     const r = await ready();
     r.ci.run(r.first);
     for (const commit of await r.more(6)) r.ci.run(commit, { run: "failure", ubuntu: "failure", macos: "skipped" });
-    expect(await r.said()).toEqual([theCommit(r.first), "6 later changes are not in it."]);
+    expect(await r.said()).toEqual([theCommit(r.first), "6 later changes are not in it.", ...WORDS]);
     expect(r.ci.calls.slice(0, 2)).toEqual(["sign-in", "runs klyro-sh/klyro main"]);
     expect([r.ci.calls.length, r.ci.jobReads]).toEqual([4, 2]);
   });
@@ -292,6 +292,126 @@ describe("the commit to tag", () => {
     const two = await processes();
     for (let i = 0; i < 18; i += 1) head = await r.land(`x ${i}`);
     expect(await processes()).toBe(two);
+  });
+});
+
+const WORDS = [
+  "Run the commands in a clone of your own, not in the one Klyro runs from.",
+  "Use the path of your own public key in place of $HOME/.ssh/release.pub.",
+  "Only your key can sign, so Klyro cannot run them.",
+  "Do not push the tag when a check differs from what docs/releasing.md says.",
+];
+const NEWER = "A newer tag on GitHub does not pass the release check now, for example because its key is not listed now, so no commands show here. docs/releasing.md has the steps.";
+
+/** The blocks of docs/releasing.md the item shows, with these values for its examples and no trailing comment. */
+async function documented(version: string, commit: string, release: string | undefined): Promise<string[]> {
+  const doc = await readFile(new URL("../docs/releasing.md", import.meta.url), "utf8");
+  const block = (heading: string) => /```bash\n(.*?)\n```/s.exec(doc.slice(doc.indexOf(`\n## ${heading}\n`)))?.[1] ?? "";
+  const values: Record<string, string> = { "v1.2.3": `v${version}`, "v1.2.2": release ?? `v${version}`, "<commit>": commit };
+  const filled = (text: string) =>
+    text
+      .split("\n")
+      .filter((line) => release !== undefined || !line.includes("follows"))
+      .map((line) => line.replace(/ +# .*$/, "").replace(/v1\.2\.[23]|<commit>/g, (example) => values[example] ?? ""))
+      .join("\n");
+  const get = block("Choose the commit and the version").split("\n").filter((line) => line === "git fetch origin main");
+  return [...get, ...["Sign the tag", "Check the tag before you push it", "Push that one tag"].map((heading) => filled(block(heading)))];
+}
+
+describe("the commands", () => {
+  it.each(["1.2.3", "1.2.2", undefined])("are those of docs/releasing.md after release %s", async (since) => {
+    const r = await rig(since);
+    const version = since === undefined ? "0.1.0" : "2.0.0";
+    const commit = await r.versioned(version);
+    r.ci.run(commit);
+    const found = await r.details();
+    const shown = found?.commands?.map(({ command }) => command);
+    expect(shown).toEqual(await documented(version, commit, since === undefined ? undefined : `v${since}`));
+    expect([shown?.length, shown?.join("\n").includes("#")]).toEqual([4, false]);
+    expect(found?.commands?.map(({ title }) => title)).toEqual(["Get main", "Sign the tag", "Check the tag", "Push that one tag"]);
+    expect(found?.sentences.slice(1)).toEqual([theCommit(commit), ...WORDS]);
+  });
+
+  it("hold nothing of an entry or a commit subject", async () => {
+    const r = await rig("1.2.3");
+    const evil = "$(touch y); `rm z`";
+    await r.land(evil, { "changes/evil.md": changelogEntry({ text: evil }) });
+    const commit = await r.versioned("1.3.0");
+    r.ci.run(commit);
+    const commands = (await r.details())?.commands?.map(({ command }) => command);
+    expect(commands).toEqual(await documented("1.3.0", commit, "v1.2.3"));
+  });
+
+  it.each([true, false])("stop while a release by a key that is not listed now is on the branch, with an older valid one: %s", async (older) => {
+    const r = await reminderRig(world);
+    const { alice, bob } = world;
+    const list = (...keys: Array<typeof alice>) => r.land("keys", { ".github/allowed_signers": keys.map((key) => `owner namespaces="git" ${key.pub}\n`).join("") });
+    await list(alice, bob);
+    if (older) await r.release("1.2.0", bob);
+    await r.release("1.3.0", alice);
+    r.clock.advance(14 * DAY);
+    await list(bob);
+    const next = await r.versioned("1.4.0");
+    r.ci.run(next);
+    await r.step();
+    const stopped = (await r.item())?.release;
+    expect([stopped?.sentences.slice(1), stopped?.commands, stopped?.sinceRelease]).toEqual([[theCommit(next), NEWER], undefined, older]);
+    await world.sign(r.remote, "v1.4.0", next, bob);
+    const after = await r.versioned("1.5.0");
+    r.ci.run(after);
+    r.clock.advance(400 * DAY);
+    await r.step();
+    const found = (await r.item())?.release;
+    expect(found?.commands?.map(({ command }) => command)).toEqual(await documented("1.5.0", after, "v1.4.0"));
+  });
+
+  it("are not stopped by a newer tag off the branch or one that leads to no commit, but by one the clone lacks", async () => {
+    const r = await ready();
+    r.ci.run(r.first);
+    await git(r.remote, "checkout", "--quiet", "-b", "side", world.commits.top);
+    const aside = await r.land("aside");
+    await git(r.remote, "checkout", "--quiet", "main");
+    await git(r.remote, "tag", "v1.2.4", aside);
+    await git(r.remote, "tag", "v1.2.5", await git(r.remote, "rev-parse", "HEAD:package.json"));
+    const commands = async () => (await r.details())?.commands?.length;
+    expect(await commands()).toBe(4);
+    // The remote gets a tag between the fetch and the list of its tags.
+    r.answers((_, args) => {
+      const object = "a".repeat(40);
+      return args.includes("ls-remote") ? { code: 0, stdout: `${real}${object}\trefs/tags/v1.2.6\n`, stderr: "" } : undefined;
+    });
+    const real = `${await git(r.remote, "ls-remote", "--tags", "--refs", ".")}\n`;
+    expect(await r.said()).toEqual([theCommit(r.first), NEWER]);
+    expect((await r.item())?.release).not.toHaveProperty("commands");
+    r.answers(() => undefined);
+    await git(r.remote, "tag", "v1.2.6", aside);
+    expect(await commands()).toBe(4);
+  });
+
+  it("do not show for a record whose commit to tag does not parse, or whose release has no release name", async () => {
+    const r = await ready();
+    await r.types("fix");
+    const head = await git(r.remote, "rev-parse", "HEAD");
+    r.ci.run(head);
+    await r.step();
+    const good = await r.record();
+    const { toTag, ...before } = good.due.details;
+    expect((await r.item())?.release?.commands).toHaveLength(4);
+    const none = { found: "none", commit: head, ubuntu: "passed", macos: "failed", limited: false };
+    const wrong = [{ ...toTag, commit: head.slice(0, 7) }, { ...toTag, commit: `${head}\n` }, { ...toTag, extra: 1 }, { ...none, macos: "MARKER" }, { ...none, commit: "x" }, { found: "x" }, undefined];
+    for (const part of wrong) {
+      const details = { ...before, ...(part !== undefined ? { toTag: part } : {}) };
+      await r.store({ ...good, due: { ...good.due, details } });
+      const found = (await r.item())?.release;
+      expect([found?.version, found?.sentences, found?.entries.length], JSON.stringify(part)).toEqual(["1.3.0", [onMain("1.3.0"), NOT_KNOWN], 1]);
+      expect(found).not.toHaveProperty("commands");
+    }
+    await r.notNow();
+    expect(await r.item()).toBeUndefined();
+    await r.store({ ...good, release: { ...good.release, tag: "v01.2.3" } });
+    const found = (await r.item())?.release;
+    expect(found?.sentences.slice(1)).toEqual([theCommit(head)]);
+    expect(found).not.toHaveProperty("commands");
   });
 });
 
@@ -361,8 +481,10 @@ describe("GitHub that cannot be read", () => {
     const r = await ready();
     await r.types("fix");
     r.ci.run(r.first);
-    for (const command of ["--max-count=21", "rev-list", "diff-tree"]) {
-      r.answers((_, args) => (args.includes(command) && (command !== "rev-list" || args.includes("--ancestry-path")) ? { code: 128, stdout: "", stderr: `fatal: ${MARKER}` } : undefined));
+    await git(r.remote, "tag", "v1.2.4", "HEAD");
+    for (const command of ["--max-count=21", "rev-list", "diff-tree", "--format=%(objectname) %(refname)"]) {
+      let refs = 0;
+      r.answers((_, args) => (args.includes(command) && (command !== "rev-list" || args.includes("--ancestry-path")) && (!args.includes("for-each-ref") || (refs += 1) > 1) ? { code: 128, stdout: "", stderr: `fatal: ${MARKER}` } : undefined));
       expect(await r.step()).toBe(`${DUE}; the commit to tag could not be worked out; see the Inbox`);
       const found = (await r.item())?.release;
       expect([found?.version, found?.sentences, found?.entries.length]).toEqual(["1.3.0", [onMain("1.3.0"), NOT_KNOWN], 1]);

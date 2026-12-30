@@ -5,7 +5,7 @@ import type { After } from "./clock.js";
 import type { CiJob, CodeHost, PushRun } from "./codehost/codehost.js";
 import { COMMIT_ID } from "./patterns.js";
 import { MACOS_JOB } from "./pipeline/macos-rerun.js";
-import { isHigherRelease, type LastRelease, versionOf } from "./release.js";
+import { isHigherRelease, type LastRelease, SIGNERS_FILE, versionOf } from "./release.js";
 import { type Commands, commandsFor, type ReleaseDeps, Unavailable } from "./release-git.js";
 import { shown } from "./shown.js";
 import { UBUNTU_JOB } from "./tracks/failure-report.js";
@@ -60,6 +60,8 @@ const toTagSchema = z.discriminatedUnion("found", [
     /** How many commits of the branch came after it, and whether one of them added a security fix. */
     later: z.number().int().min(0).max(MAX_COMMITS - 1),
     laterSecurity: z.boolean(),
+    /** A tag that may be a release some install runs is newer than the last valid release, so no command shows. */
+    newerTag: z.boolean(),
   }),
   z.strictObject({
     found: z.literal("none"),
@@ -172,7 +174,25 @@ async function commitToTag(deps: ReleaseDeps, last: LastRelease, version: string
     commit: found,
     later: later.length,
     laterSecurity: added.some(({ commit, change }) => change?.security === true && later.includes(commit)),
+    newerTag: await newerTagOnBranch(deps, last),
   };
+}
+
+/**
+ * Whether the remote has a release tag, newer than the last valid release, whose
+ * commit is on the branch: an install may run it, and checks the next release
+ * with its signers file. One that the clone does not hold under the same id
+ * counts too, until a fetch brings it. One that leads to no commit does not.
+ */
+async function newerTagOnBranch(deps: ReleaseDeps, { upstream, passedOver }: LastRelease): Promise<boolean> {
+  if (passedOver.length === 0) return false;
+  const { read } = commandsFor(deps);
+  const tags = async (...options: string[]) => new Set((await read(["for-each-ref", ...options, "--format=%(objectname) %(refname)", "refs/tags"])).split("\n"));
+  const [held, onBranch] = [await tags(), await tags(`--merged=${upstream}`)];
+  return passedOver.some(({ tag, object }) => {
+    const line = `${object} refs/tags/${tag}`;
+    return !held.has(line) || onBranch.has(line);
+  });
 }
 
 interface BranchCommit {
@@ -363,17 +383,57 @@ function versionIn(text: string): string | undefined {
 
 /** The details as the Inbox item gives them. `release` is the tag of the last valid release, when there is one. */
 export function releaseNeedDetails({ version, onMain, notOnRemote, entries, more, toTag }: ReleaseDetails, release: string | undefined): NeedRelease {
+  const commands = onMain && toTag?.found === "commit" && !toTag.newerTag ? tagCommands(version, toTag.commit, release) : undefined;
   return {
     version,
     sentences: [
       onMain ? `package.json on main has version ${version} already.` : `First set version ${version} in package.json on main, by a pull request.`,
       ...(notOnRemote !== undefined ? [`The tag ${notOnRemote} is in Klyro's clone and not on GitHub, and its number counts as used.`] : []),
       ...(onMain ? toTagSentences(toTag) : []),
+      ...(commands !== undefined ? COMMAND_WORDS : []),
     ],
+    ...(commands !== undefined ? { commands } : {}),
     sinceRelease: release !== undefined,
     entries,
     more,
   };
+}
+
+/** What the owner must know before running the commands. */
+const COMMAND_WORDS = [
+  "Run the commands in a clone of your own, not in the one Klyro runs from.",
+  "Use the path of your own public key in place of $HOME/.ssh/release.pub.",
+  "Only your key can sign, so Klyro cannot run them.",
+  "Do not push the tag when a check differs from what docs/releasing.md says.",
+];
+
+/**
+ * The commands of docs/releasing.md with these values, which
+ * test/release-steps.test.ts holds equal to it; undefined when a value lacks
+ * its exact form, since the owner runs them in a shell. No comment stands in
+ * them: zsh does not take one at its prompt.
+ */
+function tagCommands(version: string, commit: string, release: string | undefined): NeedRelease["commands"] {
+  const tag = `v${version}`;
+  if (versionOf(tag) === undefined || !COMMIT_ID.test(commit) || (release !== undefined && versionOf(release) === undefined)) return undefined;
+  return [
+    { title: "Get main", command: "git fetch origin main" },
+    { title: "Sign the tag", command: `git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/release.pub" \\\n  tag -s ${tag} -m 'Klyro ${tag}' ${commit}` },
+    {
+      title: "Check the tag",
+      command: [
+        'signers="$(mktemp)"',
+        // An install checks the tag with the file of the release it runs.
+        `git show ${release ?? tag}:${SIGNERS_FILE} > "$signers"`,
+        `git -c gpg.ssh.allowedSignersFile="$signers" verify-tag ${tag}`,
+        `git cat-file tag ${tag} | head -4`,
+        `git merge-base --is-ancestor ${tag} origin/main && echo 'on main'`,
+        ...(release !== undefined ? [`git merge-base --is-ancestor ${release} ${tag} && echo 'follows ${release}'`] : []),
+        'rm "$signers"',
+      ].join("\n"),
+    },
+    { title: "Push that one tag", command: `git push origin refs/tags/${tag}` },
+  ];
 }
 
 const STATE_WORDS: Readonly<Record<JobState, string>> = { passed: "passed", failed: "failed", "did-not-run": "did not run", running: "is still running" };
@@ -392,11 +452,12 @@ function toTagSentences(toTag: ToTag | undefined): string[] {
         ...(toTag.other !== undefined ? [OTHER_WORDS[toTag.other]] : []),
       ];
     case "commit": {
-      const { later, laterSecurity } = toTag;
+      const { later, laterSecurity, newerTag } = toTag;
       return [
         `The commit to tag is ${short}.`,
         ...(later > 0 ? [`${later} later ${later === 1 ? "change is" : "changes are"} not in it.`] : []),
         ...(laterSecurity ? [`${later === 1 ? "It adds" : "They add"} a security fix.`] : []),
+        ...(newerTag ? ["A newer tag on GitHub does not pass the release check now, for example because its key is not listed now, so no commands show here. docs/releasing.md has the steps."] : []),
       ];
     }
   }
