@@ -56,6 +56,7 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postLinearKey: "Changed the Linear API key",
   postLinearConnection: "Connected or disconnected Linear",
   postRuntimeSignIn: "Started a sign-in to an AI runtime",
+  postCodeHostSignIn: "Started a sign-in to the code host",
   postDraftApprove: "Approved a draft",
   postDraftReturn: "Sent a draft back",
 };

@@ -4,7 +4,7 @@ import type { TicketRef } from "../refs.js";
 import type { Ticket, Track } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { readStatus } from "./labels.js";
-import type { FollowUpOptions, ListedTicket, OpenedFollowUp, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketConversation, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { BodyHistory, FollowUpOptions, ListedTicket, OpenedFollowUp, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketConversation, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
 import { fetchViewer, type GitHubClient } from "./client.js";
 import {
   addIssueBlocker,
@@ -14,6 +14,7 @@ import {
   createNewIssue,
   createTicket,
   createTrackIssue,
+  fetchBodyHistory,
   fetchIssueBrief,
   fetchIssueBriefs,
   fetchIssueConversation,
@@ -86,6 +87,10 @@ export class GitHubTracker implements Tracker {
       const { labels, ...brief } = r.value;
       return { status: "fulfilled", value: { ...brief, status: readStatus(labels, brief.closed) } };
     });
+  }
+
+  readBodyHistory(ref: TicketRef): Promise<BodyHistory> {
+    return fetchBodyHistory(this.client, ref);
   }
 
   writeBody(ref: TicketRef, body: string): Promise<void> {

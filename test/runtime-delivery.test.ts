@@ -13,6 +13,7 @@ import { hookAdapter } from "../src/runtimes/hook-adapters.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { RUNTIME_KINDS } from "../src/runtimes/types.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 /**
  * Delivery of the role's rules, skill, additions and helper agents as a
@@ -128,14 +129,14 @@ describe("the rules a session role sees", () => {
     const playbook = "\n# Klyro worker\n";
     const inText: string[] = [];
     for (const kind of RUNTIME_KINDS) {
-      const { delivery } = resolveRuntime(parseConfig({ runtimes: { [kind]: { kind, ...(kind === "local-pi" ? { local: { server: "rec", model: "flint" } } : {}) } } }), kind);
+      const { delivery } = resolveRuntime(parseConfig({ runtimes: { [kind]: MINIMAL_ENTRIES[kind] } }), kind);
       if (delivery.playbookInText === true) inText.push(kind);
       if (hookAdapter(kind) === undefined) {
         // Nothing prints a start context there, so its first prompt may not point to one.
         expect(delivery.playbookInText, kind).toBeUndefined();
         continue;
       }
-      const text = await sessionStartContext({ KLYRO_ROLE: "worker" }, { source: "startup" }, undefined, false, kind as "claude-code" | "codex");
+      const text = await sessionStartContext({ KLYRO_ROLE: "worker" }, { source: "startup" }, undefined, { kind: kind as "claude-code" | "codex" });
       expect(text.includes(playbook), kind).toBe(delivery.playbookInText === true);
       expect(text, kind).toContain((await readFile(join(PLUGIN, "rules", delivery.rulesAppendix ?? expect.fail(kind)), "utf8")).trim());
     }
@@ -155,7 +156,7 @@ describe("the rules a session role sees", () => {
 
   it("never cuts the longest start context, a compacted manager while the owner is away, with the shipped rules", async () => {
     const env = { KLYRO_ROLE: "manager", KLYRO_REF: "klyro-sh/klyro#272", KLYRO_SESSION: "klyro-manager-klyro-sh-klyro-272-a1b2c3" };
-    const text = await sessionStartContext(env, { source: "compact" }, undefined, true);
+    const text = await sessionStartContext(env, { source: "compact" }, undefined, { away: true });
     expect(text.length).toBeLessThan(10_000);
     expect(text).not.toContain("cut short");
     expect(text).toContain("The owner is away now");

@@ -17,6 +17,7 @@ const ARGUMENTS: ReadonlyArray<readonly [readonly string[], string | undefined, 
   [["--runtime", "claude-code"], "claude-code", 1],
   [["--runtime", "codex"], "codex", 2],
   [["--runtime", "local-pi"], undefined, 2],
+  [["--runtime", "opencode"], undefined, 2],
   [["--runtime", "nope"], undefined, 2],
   [["--runtime", "constructor"], undefined, 2],
   [["--runtime", ""], undefined, 2],
@@ -68,7 +69,7 @@ describe("a hook command's arguments", () => {
   it("know the kinds that have an adapter, and only those", () => {
     expect(RUNTIME_KINDS.filter((kind) => hookAdapter(kind) !== undefined)).toEqual(HOOK_KINDS);
     expect(hookAdapter("nope")).toBeUndefined();
-    expect(RUNTIME_KINDS.map((kind) => [kind, failsClosed(kind)])).toEqual([["claude-code", false], ["codex", true], ["local-pi", true]]);
+    expect(RUNTIME_KINDS.map((kind) => [kind, failsClosed(kind)])).toEqual([["claude-code", false], ["codex", true], ["local-pi", true], ["opencode", true]]);
   });
 
   it("know every command registered under `klyro hook`, so a new one cannot fail open unseen", () => {

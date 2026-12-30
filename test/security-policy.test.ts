@@ -10,6 +10,7 @@ import { resolveRuntime } from "../src/runtimes/index.js";
 import { CREDENTIAL_PATHS } from "../src/sessions/protected-paths.js";
 import { buildSecurityPolicy, ownMcpAddresses } from "../src/sessions/sandbox.js";
 import { type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
+import { MINIMAL_ENTRIES } from "./runtime-names.js";
 
 /**
  * Claude Code's settings for every role and option, byte for byte. The
@@ -168,6 +169,9 @@ const withDrafts = (text: string): string => text.replace(IDENTITY_RULES, (rule)
 const OVERLAP_RULES = /(?: {6}"Edit\(\/\/[^"]*\/overlaps\.json\)",\n)+/;
 const withTriageChanges = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + ["changes", "standing", "trouble"].map((name) => rules.replaceAll("/overlaps.json", `/triage-${name}.json`)).join("") + rules.replaceAll("/overlaps.json", "/main-failures.json"));
 
+/** The deny rules of the holds' reasons, added since that commit after the accepted overlaps' rules, by each name of the state folder. */
+const withHolds = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + rules.replaceAll("/overlaps.json", "/holds.json"));
+
 /** The deny rule of the folder with the sessions' proxy tokens, added since that commit before the first rule for edits alone, and the certificate folder's after the receipts' rules, by each name of the state folder. */
 const withProxyRules = (text: string): string =>
   text
@@ -189,9 +193,9 @@ function takeOut(text: string, removed: string): string {
   return parts.join("");
 }
 
-/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the record of misuses', the drafts folder's, the triage's pull requests' and the egress proxy's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the record of misuses', the drafts folder's, the triage's pull requests', the holds' and the egress proxy's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withDeniedMcp(withProxyRules(withTriageChanges(withDrafts(withMisuse(withCodexHome(withReceipts(fixture)))))));
+  let text = withDeniedMcp(withProxyRules(withHolds(withTriageChanges(withDrafts(withMisuse(withCodexHome(withReceipts(fixture))))))));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) {
     for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
@@ -290,7 +294,7 @@ describe("Claude Code's rendered settings", () => {
 });
 
 describe("credential paths", () => {
-  it("end with each runtime kind's own credential files, Claude Code's first, and then OpenCode's folders", () => {
+  it("end with each runtime kind's own credential files, Claude Code's first and OpenCode's folders last", () => {
     expect(CREDENTIAL_PATHS.slice(-8)).toEqual([
       "~/.claude/.credentials.json",
       "~/.codex/auth.json",
@@ -318,7 +322,7 @@ describe("credential paths", () => {
   });
 
   it("hold every runtime kind's own credential files", () => {
-    const config = parseConfig({ runtimes: { codex: { kind: "codex" }, "local-pi": { kind: "local-pi", local: { server: "rec", model: "flint" } } } });
+    const config = parseConfig({ runtimes: MINIMAL_ENTRIES });
     for (const kind of RUNTIME_KINDS) {
       const runtime = resolveRuntime(config, kind);
       expect(runtime.kind).toBe(kind);

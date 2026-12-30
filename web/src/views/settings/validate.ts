@@ -122,6 +122,7 @@ export const REC_MODEL = "flint";
 export const RUNTIME_PROGRAMS: Readonly<Record<Exclude<RuntimeKind, "local-pi"> | LocalServer, string>> = {
   "claude-code": "claude",
   codex: "codex",
+  opencode: "opencode",
   rec: "rec",
   "openai-compatible": "pi",
 };

@@ -11,6 +11,7 @@ import { JOBS } from "../src/install.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
 import { ownerMergeEntry, ownerMergeKey } from "../src/pipeline/owner-merge.js";
+import type { HoldNote } from "../src/pipeline/holds.js";
 import { type ClerkState, escalationsOf, managerKey, type MergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
@@ -103,6 +104,7 @@ async function world(
   let watchdog: readonly StallEntry[] = [];
   let extraChecks: HealthCheck[] = [];
   let holds: () => MergeHolds = () => new Map();
+  let notes: () => ReadonlyMap<string, HoldNote> = () => new Map();
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
   let runs: () => ReadonlyMap<string, string> = () => new Map();
   /** All logs, or one track's. */
@@ -162,6 +164,7 @@ async function world(
     stalls: async () => stalled(),
     waits: async () => liveWaits(waits(), watchdog),
     mergeHolds: async () => holds(),
+    holdNotes: async () => notes(),
     openPulls: async () => pulls(),
     ciRuns: async () => runs(),
     launchedWith: async (name) => {
@@ -190,6 +193,11 @@ async function world(
     failMergeHolds: (reason: unknown = new Error("clerk.json could not be read")) =>
       (holds = () => {
         throw reason;
+      }),
+    setHoldNotes: (entries: ReadonlyArray<readonly [string, HoldNote]>) => (notes = () => new Map(entries)),
+    failHoldNotes: () =>
+      (notes = () => {
+        throw new Error("/Users/x/.local/state/klyro/holds.json cannot be read as Klyro's record of holds");
       }),
     setOpenPulls: (entries: ReadonlyArray<readonly [string, string]>) => (pulls = () => new Map(entries)),
     failOpenPulls: () =>
@@ -1153,6 +1161,75 @@ describe("Now view: held tickets", () => {
     );
   });
 
+  describe("what a manager said of a hold", () => {
+    const NOTE = { reason: "waits for o/r#978", until: "2026-12-10T19:14:00.000Z" };
+
+    it("shows on the held card, and never on one of another status that still has an entry", async () => {
+      const w = await world();
+      w.setHoldNotes([["o/r#4", NOTE], ["o/r#2", NOTE], ["o/r#5", NOTE], ["o/r#6", NOTE]]);
+      const { items, card } = await heldItems(w);
+      expect(items).toEqual([]);
+      expect(card?.hold).toEqual(NOTE);
+      expect(card?.heldReason).toBeUndefined();
+      const now = await w.views.now();
+      nowSchema.parse(now);
+      const others = now.tracks.flatMap(({ columns: { held: _held, ...rest } }) => Object.values(rest).flat());
+      expect(others.map((c) => c.ref)).toEqual(expect.arrayContaining(["o/r#2", "o/r#5", "o/r#6"]));
+      expect(others.filter((c) => c.hold !== undefined)).toEqual([]);
+    });
+
+    it("is refused by the answer's schema when empty, or beside a heldReason", async () => {
+      const w = await world();
+      w.setHoldNotes([["o/r#4", NOTE]]);
+      const now = await w.views.now();
+      const withHeld = (change: Partial<TicketCard>) => ({
+        ...now,
+        tracks: now.tracks.map((t) => ({ ...t, columns: { ...t.columns, held: t.columns.held.map((c) => (c.ref === "o/r#4" ? { ...c, ...change } : c)) } })),
+      });
+      for (const hold of [NOTE, { reason: NOTE.reason }, { until: NOTE.until }]) expect(nowSchema.safeParse(withHeld({ hold })).success).toBe(true);
+      expect(nowSchema.safeParse(withHeld({ hold: {} })).error?.issues.map((i) => i.message)).toEqual(["a hold has a reason, a time or both"]);
+      expect(nowSchema.safeParse(withHeld({ heldReason: "waits for your merge approval" })).error?.issues.map((i) => i.message)).toEqual(["a card has a hold or a heldReason, never both"]);
+    });
+
+    it("comes after the merge approval the clerk waits for", async () => {
+      const w = await world();
+      w.setHoldNotes([["o/r#4", NOTE]]);
+      w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4" }]]);
+      await w.store.post(mergeQuestion("merge-4"));
+      const { items, card } = await heldItems(w);
+      expect(items).toHaveLength(1);
+      expect(card?.heldReason).toBe("waits for your merge approval");
+      expect(card?.hold).toBeUndefined();
+    });
+
+    it("comes before the owner's last answer about the ticket", async () => {
+      const w = await world();
+      await w.store.post(mergeQuestion("merge-4"));
+      await w.store.answer("merge-4", { chosen: "hold", by: "page" });
+      expect((await heldItems(w)).card?.heldReason).toBe("held after your answer to merge-4: Hold it");
+      w.setHoldNotes([["o/r#4", NOTE]]);
+      const { card } = await heldItems(w);
+      expect(card?.hold).toEqual(NOTE);
+      expect(card?.heldReason).toBeUndefined();
+    });
+
+    it("is missing when holds.json cannot be read, with an Inbox item that names the file", async () => {
+      const w = await world();
+      w.failHoldNotes();
+      const { card } = await heldItems(w);
+      expect(card).toBeDefined();
+      expect(card?.hold).toBeUndefined();
+      expect((await w.views.now()).needsYou.find((n) => n.id === "clerk:holds")).toEqual({
+        kind: "health",
+        text: "The record of holds (holds.json) could not be read: <path> cannot be read as Klyro's record of holds. The Board does not show the reasons and times managers gave until it can.",
+        id: "clerk:holds",
+        label: "Klyro",
+        title: "Klyro cannot read why tickets are on hold",
+        related: [],
+      });
+    });
+  });
+
   it("puts the held reason on a copy, never on the kept board", async () => {
     const w = await world();
     w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4" }]]);
@@ -2073,7 +2150,7 @@ describe("the Inbox: what each item is called", () => {
       [trustQuestion(), [{ key: "gates.folderTrust" }]],
       [trustQuestion({ id: "trust-m-1", trust: { session: "klyro-manager-o-r-1", role: "manager", folder: "/work/o/r", startedAt: iso(0) } }), undefined],
       [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
-      [clerk("finding-4-x", "merge"), undefined],
+      [clerk("finding-4-x", "merge"), [{ key: "gates.upheldFindings" }]],
       [clerk("close-track-1-x", "merge"), undefined],
       [sampleTriageDecision(), [{ key: "selfImprovement.autoMerge" }, { key: "selfImprovement.requireSignature" }, { key: "selfImprovement.qualityGate" }, { key: "gates.sensitiveExcept" }, { key: "gates.holdNewDependencies" }, { key: "updates.auto" }, { key: "updates.channel" }]],
       ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),

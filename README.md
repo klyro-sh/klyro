@@ -71,11 +71,11 @@ Klyro reaches your AI, your tracker and your code host through provider interfac
 
 Klyro reaches the outside world through three kinds of provider, each behind its own interface. The pipeline, the decision inbox and the safety rules are Klyro's own; a provider plugs in underneath them.
 
-The interfaces are in place, and the list of implementations is still short. GitHub Issues is the default tracker, and Linear an optional one. GitHub is the only code host today. Claude Code runs the sessions by default; Codex CLI can answer the decision inbox's blind pick, run a read-only helper agent, such as the code reviewer, and, as a preview no real Codex has run, run workers. A local model can answer one-shot prompts.
+The interfaces are in place, and the list of implementations is still short. GitHub Issues is the default tracker, and Linear an optional one. GitHub is the only code host today. Claude Code runs the sessions by default; Codex CLI can answer the decision inbox's blind pick, run a read-only helper agent, such as the code reviewer, and, as a preview no real Codex has run, run workers. A local model can answer one-shot prompts. OpenCode can answer the blind pick with your own API key; no real OpenCode has run it.
 
 | Provider | What it does | Ships today | Add one |
 | --- | --- | --- | --- |
-| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, read-only helpers and, as a preview, workers (all three also on a local model), and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
+| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, read-only helpers and, as a preview, workers (all three also on a local model), [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts, and [OpenCode](docs/runtimes/opencode.md) for the blind pick with your own API key | [docs/runtimes.md](docs/runtimes.md) |
 | Tracker | Holds the tracks and their tickets. | GitHub Issues (default), [Linear](#linear-tracker-adapter) (optional) | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
@@ -253,7 +253,7 @@ Then watch the Board. What needs you waits in the Inbox, and each change merges 
 | **Sessions** | Every manager, worker and triage session by track, with what it does now. Open one to see its terminal, type into it, send it a message or stop it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Memory** | What sessions learned about each repository, and your own rulings. Search the facts, retire one that no longer holds, or add a ruling. |
-| **Environments** | Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo, and the broker commands that use them: programs Klyro will run outside the sandbox with a secret. You sign what gives workers more with your passkey. Only on the localhost page. No worker gets a secret from one yet, and nothing runs a broker command yet. |
+| **Environments** | Which secrets workers may use, and where: named sets of secrets, each with its hosts, bound to a track or a repo, and the broker commands that use them: programs Klyro will run outside the sandbox with a secret. You sign what gives workers more with your passkey. Only on the localhost page. A worker on Claude Code with a track gets the secrets of its environment while `sessions.network.egressProxy` is on: it sees each secret's name, hosts and header, and a placeholder for its value. Nothing runs a broker command yet. |
 | **System** | Four tabs. **Health** has the setup checks with their fixes, **Updates** what an update would bring and the button that installs it, **Improve** what slowed sessions down and the open findings, and **Activity** who made each change. |
 | **Settings** | Track switches, away hours, time zone, session limits, safety, access, and each role's model, effort and prompt additions. A change waits until you press Save, and shows the CLI command it runs. |
 
@@ -280,9 +280,14 @@ klyro remote status
 
 `klyro remote off` turns it off and removes only the route Klyro added.
 
-### Keys for push notifications
+### Push notifications
 
-Klyro will send push notifications to the mobile app straight through Apple and Google, with keys of your own. No event sends a push yet; you can already give Klyro the keys and send a test push.
+Klyro sends a push notification to the phones the mobile app registered for each new decision, each merge that asks for your approval, each question of a worker and each failed CI run on a ticket. What comes within a minute is one push. It goes straight through Apple and Google, with keys of your own.
+
+- **Choose what sends one** in Settings > General, or with `klyro config set`: `push.decisions`, `push.merges`, `push.questions` and `push.failedChecks`, all on by default. With `push.quietHours` on, nothing is sent inside `awayHours`, and one push follows for what still waits.
+- **What Apple and Google can read:** the title, which is a decision's question, or the ticket or pull request of a question or failed check, and an id that says nothing by itself. A question that holds a stored secret, or looks like it, is replaced with a fixed title. A worker's own text is never sent.
+
+Get the keys first:
 
 - **Apple:** in your Apple Developer account, under Certificates, Identifiers & Profiles > Keys, make a key with the Apple Push Notifications service (APNs) turned on, and download its `.p8` file. Apple offers that download only once. The key's id is on the same page, and your team id is under Membership details. A key for one environment only is set with `--environment production` or `--environment sandbox`.
 - **Google:** in the Firebase console, under Project settings > Service accounts, generate a new private key. The download is a JSON file.
@@ -485,6 +490,7 @@ Before you open a pull request:
 | [docs/runtimes/mixing.md](docs/runtimes/mixing.md) | How to run roles and helpers on different AI runtimes: one example from start to end, and the way back. |
 | [docs/runtimes/codex.md](docs/runtimes/codex.md) | The Codex CLI preview: how to let it answer the blind pick, run a reviewer or run a worker, what it can see, and how to go back. |
 | [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) | The local model runtime for one-shot prompts: its settings, checks, limits and errors. |
+| [docs/runtimes/opencode.md](docs/runtimes/opencode.md) | The OpenCode runtime for the blind pick: its API key, settings, cost and errors. |
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |
 | [`api/openapi.json`](api/openapi.json) | The HTTP API, generated from the server's routes and schemas. |
 | [`changes/`](changes/README.md) | One changelog entry per pull request, shown in System > Updates. |

@@ -62,8 +62,10 @@ import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
-import type { PushCredentials } from "./push/credentials.js";
+import { type PushCredentials, readPushCredentials } from "./push/credentials.js";
+import { PushNotifier } from "./push/notify.js";
 import type { CountingPhones } from "./push/phones.js";
+import { PushQueueStore } from "./push/queue.js";
 import { PushSender } from "./push/send.js";
 import { type PushNetwork, REAL_PUSH_NETWORK } from "./push/transport.js";
 import { SettingsService } from "./settings.js";
@@ -87,10 +89,12 @@ import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
+import { HoldStore, holdsFile } from "./pipeline/holds.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { FrictionLog, frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js";
+import { safeText, withoutPaths } from "./text.js";
 
 /** The state files (`stateDir`) and the track list (`configDir`) this module opens its stores on, so the live feed watches the same paths. */
 export const klyroFiles = {
@@ -139,6 +143,8 @@ export const runtimeStatusDeps = (deps: ContextDeps): StatusDeps => ({
   paths: deps.paths,
   run: deps.run,
   now: (deps.clock ?? systemClock).now(),
+  env: deps.env,
+  secrets: secretStore(deps),
   ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
 });
 
@@ -161,7 +167,7 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
   });
 }
 
-/** The sign-ins to AI runtimes that the localhost page starts: one object for the server and its terminals. */
+/** The sign-ins to AI runtimes and the code host that the localhost page starts: one object for the server and its terminals. */
 export function runtimeSignIns(deps: ContextDeps, options: Pick<SignInTmuxDeps, "log" | "spawn" | "after">): RuntimeSignIns {
   const { run, env, paths } = deps;
   return new RuntimeSignIns({
@@ -204,6 +210,11 @@ export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
 /** The pairs of tickets accepted to run together despite sharing files. */
 export function overlapStore(deps: Pick<ContextDeps, "paths" | "clock">): OverlapStore {
   return new OverlapStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** Why managers put tickets on hold, and until when. */
+export function holdStore(deps: Pick<ContextDeps, "paths" | "clock">): HoldStore {
+  return new HoldStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** The overlap check, signed in to GitHub for reads, and the track service it reads through. */
@@ -299,7 +310,7 @@ export function secretStore(deps: Pick<ContextDeps, "env" | "paths" | "run" | "c
 
 const outgoingChecks = new WeakMap<ContextDeps, StoredSecretCheck>();
 
-/** The check of what goes to GitHub and Linear, of the texts sessions hand in and of a session's screen. There is one per `deps`, so that a command decrypts the store once. */
+/** The check of what goes to GitHub and Linear, of the texts sessions hand in, of a session's screen and of a push's title. There is one per `deps`, so that a command decrypts the store once. */
 export function outgoingCheck(deps: ContextDeps): StoredSecretCheck {
   const made = outgoingChecks.get(deps) ?? createOutgoingCheck({ store: secretStore(deps), clock: deps.clock ?? systemClock });
   outgoingChecks.set(deps, made);
@@ -399,7 +410,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     // The track list and its switches apart from the clerk's state, which each clerk run rewrites: Settings shows only the former.
     // Each path comes from the helper its writer uses, so a renamed file is watched under its new name.
     { what: "switches", paths: [klyroFiles.tracks(configDir)] },
-    { what: "tracks", paths: [klyroFiles.clerk(stateDir)] },
+    { what: "tracks", paths: [klyroFiles.clerk(stateDir), holdsFile(stateDir)] },
     { what: "sessions", paths: [klyroFiles.sessions(stateDir), klyroFiles.misuses(stateDir)] },
     { what: "config", paths: [configFile, promptsDir(configDir), klyroFiles.passkey(stateDir), klyroFiles.remoteKeys(stateDir), klyroFiles.remoteServe(stateDir)] },
     { what: "away", paths: [awayFile(stateDir)] },
@@ -456,6 +467,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
     waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
     mergeHolds: async () => mergeHolds(await clerkStateStore(deps).read()),
+    holdNotes: () => holdStore(deps).read(),
     openPulls: async () => {
       const state = await clerkStateStore(deps).read();
       const pulls = new Map<string, string>();
@@ -572,6 +584,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     clock,
     home,
     env: deps.env,
+    secrets: { environments: environmentStore(deps), store: secretStore(deps) },
     pluginDir: deps.pluginDir ?? pluginDir(),
     node: process.execPath,
     roles: { configDir: deps.paths.configDir, bin: fileURLToPath(new URL("./bin.js", import.meta.url)) },
@@ -637,7 +650,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
       const { stateDir } = deps.paths;
       const id = blindPickRuntime(config);
       const model = config.inbox.blindPickModel;
-      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir });
+      const runtime = resolveRuntime(config, id, { clock, request: deps.localFetch, stateDir, secrets: secretStore(deps) });
       const at = clock.now();
       return runBlindPick(decision, {
         run: deps.run,
@@ -653,7 +666,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
   return { inbox, passkeys, remoteKeys, config };
 }
 
-/** What `klyro decision ask-again` reads the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
+/** What `klyro decision ask-again` and `ask-finding` read the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
 export function askAgainDeps(deps: ContextDeps, inbox: Inbox): AskAgainDeps {
   const hosts = retryingOnce(() => signInCodeHosts(deps));
   return {
@@ -695,6 +708,31 @@ export function pushSender(deps: Pick<ContextDeps, "paths" | "clock" | "pushNetw
     signInOn: signInNow(deps),
     clock: deps.clock ?? systemClock,
     network: deps.pushNetwork ?? REAL_PUSH_NETWORK,
+  });
+}
+
+/** What waits for a push and which pushes were made. */
+export function pushQueue(deps: Pick<ContextDeps, "paths">): PushQueueStore {
+  return new PushQueueStore(join(deps.paths.stateDir, "identity", "push-queue.json"));
+}
+
+/** Sends the pushes for decisions and events; `klyro inbox serve` alone runs it. */
+export function pushNotifier(deps: ContextDeps, log: (line: string) => void): PushNotifier {
+  const events = eventBus(deps);
+  return new PushNotifier({
+    queue: pushQueue(deps),
+    phones: () => countingPhones(deps),
+    decisions: decisionStore(deps),
+    decisionsDir: join(deps.paths.stateDir, "decisions"),
+    tracks: registeredTracks(deps.paths),
+    events,
+    settings: async () => (await loadConfig(deps.paths.configFile)).config,
+    credentials: () => readPushCredentials(secretStore(deps)),
+    look: (payload) => outgoingCheck(deps).look(payload),
+    sender: ({ credentials, network }) => pushSender({ ...deps, pushNetwork: network }, { credentials, report: (line) => log(safeText(withoutPaths(line))) }),
+    network: deps.pushNetwork ?? REAL_PUSH_NETWORK,
+    clock: deps.clock ?? systemClock,
+    log,
   });
 }
 

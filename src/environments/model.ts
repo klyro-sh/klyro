@@ -186,6 +186,7 @@ const REFUSED_VARIABLES: ReadonlySet<string> = new Set([
   "OPENSSL_CONF",
   "REQUESTS_CA_BUNDLE",
   "AWS_CA_BUNDLE",
+  "DENO_CERT",
   "EDITOR",
   "VISUAL",
   "PAGER",
@@ -197,6 +198,11 @@ const REFUSED_VARIABLES: ReadonlySet<string> = new Set([
   "ALL_PROXY",
   "NO_PROXY",
   "GRPC_PROXY",
+  // Names a shell keeps for itself: an `export` of a text under one fails, and in zsh ends the whole command line, or a program sees another value.
+  ..."UID EUID GID EGID PPID USERNAME SECONDS RANDOM SRANDOM LINENO SHLVL SHELLOPTS BASHOPTS BASHPID HISTCMD HISTSIZE SAVEHIST HISTCHARS OPTIND FUNCNAME GROUPS DIRSTACK PIPESTATUS COLUMNS LINES MAILCHECK".split(" "),
+  ..."TTYIDLE KEYTIMEOUT LISTMAX ERRNO ARGC FUNCNEST TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT ZLE_RPROMPT_INDENT EPOCHSECONDS EPOCHREALTIME KEYBOARD_HACK ARGV0".split(" "),
+  // Names that change how a shell runs commands.
+  ..."TMOUT PWD OLDPWD CDPATH FPATH NULLCMD READNULLCMD".split(" "),
 ]);
 /** The same by how a name starts. */
 const REFUSED_VARIABLE_STARTS: readonly string[] = [

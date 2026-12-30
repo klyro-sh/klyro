@@ -10,19 +10,19 @@ describe("a session's shell", () => {
   it("gets the preamble once, after what other hooks wrote", async () => {
     const stateDir = await tempDir();
     const file = join(stateDir, "env.sh");
-    await prepareShell({ CLAUDE_ENV_FILE: file }, stateDir);
+    await prepareShell({ CLAUDE_ENV_FILE: file }, stateDir, async () => []);
     expect(await readFile(file, "utf8")).toBe(SHELL_PREAMBLE);
     await writeFile(file, "export A=1");
-    await prepareShell({ CLAUDE_ENV_FILE: file }, stateDir);
-    await prepareShell({ CLAUDE_ENV_FILE: file }, stateDir);
+    await prepareShell({ CLAUDE_ENV_FILE: file }, stateDir, async () => []);
+    await prepareShell({ CLAUDE_ENV_FILE: file }, stateDir, async () => []);
     expect(await readFile(file, "utf8")).toBe(`export A=1\n${SHELL_PREAMBLE}`);
   });
 
   it("never fails without a file, or with one it cannot write", async () => {
     const stateDir = await tempDir();
-    await prepareShell({}, stateDir);
-    await prepareShell({ CLAUDE_ENV_FILE: "" }, stateDir);
-    await prepareShell({ CLAUDE_ENV_FILE: join(await tempDir(), "missing", "env.sh") }, stateDir);
+    await prepareShell({}, stateDir, async () => []);
+    await prepareShell({ CLAUDE_ENV_FILE: "" }, stateDir, async () => []);
+    await prepareShell({ CLAUDE_ENV_FILE: join(await tempDir(), "missing", "env.sh") }, stateDir, async () => []);
   });
 
   it("is prepared by the session-start hook, in a Klyro session only", async () => {

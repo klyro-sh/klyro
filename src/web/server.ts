@@ -13,9 +13,11 @@ import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
 import { IdentityRemovalError, keysRemain } from "../identity/removal.js";
 import type { IdentityStore } from "../identity/store.js";
+import type { PushItems, PushQueueStore } from "../push/queue.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
+import { githubSignInPlan } from "../github/sign-in.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
 import { safeText, withoutPaths } from "../text.js";
 import { RegistryError } from "../tracks/registry.js";
@@ -33,11 +35,11 @@ import { movedPage } from "./pages.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, type releaseNotNowBody, roleSetBody, settingsBody } from "./schemas.js";
 import { toStandardError } from "../stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
-import type { RuntimeSignIns } from "./runtime-sign-ins.js";
+import { GITHUB_TARGET, type RuntimeSignIns } from "./runtime-sign-ins.js";
 import { TERMINAL_PAGES } from "./shared-terminal-pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
-import { InvalidRequest, Refusal } from "../refusal.js";
+import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
 import { linearKeyDigest } from "../linear/key.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
@@ -74,6 +76,7 @@ import type { AdminService, RulingSigner } from "./admin.js";
 import type {
   adminActionBody,
   adminChallengeBody,
+  codeHostSignInBody,
   configSetBody,
   devicesBody,
   healthActionBody,
@@ -132,7 +135,7 @@ export interface InboxServerDeps {
   readonly feed?: LiveFeed;
   /** The web terminal: sessions' screens and their WebSocket; absent, its routes answer 404. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "upgrade" | "close">;
-  /** The sign-ins to AI runtimes, the same object the terminal has; absent, their routes answer 404. */
+  /** The sign-ins to AI runtimes and the code host, the same object the terminal has; absent, their routes answer 404. */
   readonly signIns?: RuntimeSignIns;
   /** The owner's actions (tracks, sessions, tickets, jobs); absent, their routes answer 404. */
   readonly actions?: PortalActions;
@@ -146,6 +149,8 @@ export interface InboxServerDeps {
   readonly drafts?: DraftsService;
   /** The environments; absent, their routes answer 404. */
   readonly environments?: EnvironmentsService;
+  /** What the ids of push notifications stand for; absent, their route answers 404. */
+  readonly pushes?: Pick<PushQueueStore, "items">;
   /** Sign-in devices and sessions. */
   readonly identity: IdentityStore;
   /** Takes the codes `klyro identity code` makes. */
@@ -342,6 +347,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   }
 }
 
+/** What a push's id stands for, for both pages. Neither answer says more than its fixed text. */
+export async function pushItems({ pushes, clock }: Pick<InboxServerDeps, "pushes" | "clock">, id = ""): Promise<PushItems> {
+  const found = await pushes?.items(id, clock.now()).catch(() => {
+    throw new HttpError(500, "what this push notification stands for could not be read; the Inbox shows what waits for you");
+  });
+  if (found === undefined) throw new HttpError(404, "no push notification of the last 7 days has this id");
+  return found;
+}
+
 /** How the mobile app's access token let a request in. */
 export interface AppEntry {
   readonly caller: AppCaller;
@@ -403,6 +417,8 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
  */
 export function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
   if (error instanceof HttpError) return { status: error.status, message: error.message };
+  // Before Refusal, whose subclass it is: the change was made, so the activity log keeps it.
+  if (error instanceof IncompleteChange) return { status: 500, message: error.message };
   if (error instanceof DraftNotFoundError || error instanceof DraftIdError) return { status: 404, message: error.message };
   // Before SignatureError, whose subclass it is: no signature was wrong, and the owner has something to do first.
   if (error instanceof PasskeyMissingError || error instanceof DraftError) return { status: 409, message: error.message };
@@ -690,6 +706,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     ...actionHandlers(deps.actions, none, signed),
     postDecisionWithdraw: async ({ params, body }) => withdraw(deps.inbox, params.id ?? "", (body as z.infer<typeof withdrawBody>).reason),
+    getPushItems: async ({ params }) => pushItems(deps, params.id),
     getAway: async () => {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       return deps.away.view();
@@ -1241,12 +1258,28 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       // Every refusal but the signature's own comes before it, so none uses up a challenge; and no program starts for a request with no assertion.
       await needPasskey(what);
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
-      signIns.refuseOpen(request.runtime);
+      const target = { kind: "runtime", id: request.runtime } as const;
+      signIns.refuseOpen(target);
       const plan = await signIns.plan(request);
       const action = { id: "runtime-sign-in", ...request } as const;
       // As for the Linear key: false means that the passkey went after the first look.
       if (!(await signedAdmin({ kind: "admin", action }, assertion, what))) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
-      return { run: signIns.keep(request.runtime, plan), command: adminCommand(action), sentence: plan.sentence };
+      return { run: signIns.keep(target, plan), command: adminCommand(action), sentence: plan.sentence };
+    },
+    postCodeHostSignIn: async ({ body }) => {
+      const { signIns } = deps;
+      if (signIns === undefined) throw new HttpError(404, "not found");
+      await signIns.ready;
+      const { assertion, provider } = body as z.infer<typeof codeHostSignInBody>;
+      const what = "signing in to GitHub";
+      // In the order of postRuntimeSignIn, for its reasons; here GitHub too is asked nothing without an assertion.
+      await needPasskey(what);
+      if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
+      signIns.refuseOpen(GITHUB_TARGET);
+      const { signIn } = await admin.codeHost();
+      const { plan, command } = githubSignInPlan(signIn);
+      await signedStrictly({ kind: "admin", action: { id: "code-host-sign-in", provider } }, assertion, what);
+      return { run: signIns.keep(GITHUB_TARGET, plan), command, sentence: plan.sentence };
     },
     getRuntimeSignInTerminal: async () => {
       if (deps.signIns === undefined) throw new HttpError(404, "not found");

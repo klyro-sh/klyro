@@ -6,6 +6,8 @@ import { COMMIT_ID } from "../patterns.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import { CLIENT_SCOPES } from "../identity/oauth.js";
 import { phoneAddress } from "../push/phones.js";
+import type { PushItems } from "../push/queue.js";
+import { PUSH_KINDS } from "../push/title.js";
 import {
   AUTO_OUTCOMES,
   CHANGE_TYPES,
@@ -90,6 +92,28 @@ const health = z
   .strictObject({ name: z.string(), status: z.enum(["ok", "warn", "fail"]), detail: z.string(), actions: z.array(ownerActionSchema).optional() })
   .meta({ id: "HealthItem" });
 const needParts = z.strictObject({ before: z.string(), ref: z.string(), after: z.string(), reason: z.array(z.string()) }).meta({ id: "NeedParts" });
+const needRelease = z
+  .strictObject({
+    version: z.string().describe("The version to use, without the v"),
+    sentences: z.array(z.string()).describe("What to know about that version"),
+    commands: z
+      .array(z.strictObject({ title: z.string(), command: z.string().describe("What the owner copies into a terminal, on one or more lines") }))
+      .optional()
+      .describe("The commands to sign, check and push the tag, in this order; absent when there is no commit to tag"),
+    sinceRelease: z.boolean().describe("Whether there is a valid last release, which the entries came after"),
+    entries: z
+      .array(
+        z.strictObject({
+          type: z.enum(CHANGE_TYPES),
+          security: z.boolean(),
+          by: z.string().describe("Its pull request, such as #12, or a direct push's short commit id"),
+          text: z.string().describe("The changelog entry's text on one line, escaped and cut"),
+        }),
+      )
+      .describe("Security fixes first, then newest first; at most 20"),
+    more: z.number().int().describe("How many entries are not among them"),
+  })
+  .meta({ id: "NeedRelease" });
 const need = z
   .strictObject({
     kind: z.enum(["decision", "held", "session", "ticket", "health", "access", "release"]),
@@ -106,6 +130,7 @@ const need = z
     ticket: z.string().optional().describe("The ticket it is about"),
     since: iso.optional().describe("When it began, as an ISO 8601 time, only where Klyro knows it"),
     decision: z.string().optional().describe("The id of the decision that asks the owner the same thing, only while it waits for them"),
+    release: needRelease.optional().describe("On an item of kind release only: what the release would bring; absent while Klyro does not know it"),
   })
   .meta({ id: "NeedItem" });
 const card = z
@@ -121,9 +146,15 @@ const card = z
     blockers: z.strictObject({ open: z.array(z.string()), unread: z.number().int() }).optional(),
     activity: activity.optional(),
     heldReason: z.string().optional(),
+    hold: z
+      .strictObject({ reason: z.string().optional(), until: iso.optional() })
+      .refine((hold) => hold.reason !== undefined || hold.until !== undefined, { message: "a hold has a reason, a time or both" })
+      .optional()
+      .describe("What the manager said of a held ticket's hold, at least one of the two, and never beside heldReason. The time only informs: no hold ends by itself"),
     readyPull: z.literal(true).optional().describe("Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold"),
     related: z.array(related).optional(),
   })
+  .refine((c) => c.hold === undefined || c.heldReason === undefined, { message: "a card has a hold or a heldReason, never both", path: ["hold"] })
   .meta({ id: "TicketCard" });
 const board = z
   .strictObject({
@@ -580,6 +611,19 @@ export const pushPhoneBody = phoneAddress.meta({ id: "PushPhoneRequest" });
 /** What is so after the request: whether the calling app has a phone registered. */
 export const pushPhoneResult = z.strictObject({ registered: z.boolean() }).meta({ id: "PushPhoneResult" });
 
+const pushItem = z.strictObject({
+  kind: z.enum(PUSH_KINDS),
+  at: iso,
+  decision: z.string().optional().describe("The id in GET /decisions"),
+  track: z.string().optional(),
+  ticket: z.string().optional(),
+  pr: z.string().optional(),
+  session: z.string().optional(),
+});
+export const pushItemsSchema = z
+  .strictObject({ items: z.array(pushItem), more: z.int().min(1).optional().describe("How many further items the push only counted; absent when there are none") })
+  .meta({ id: "PushItems" });
+
 export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
 
 /** The query of the authorization URL a client opened, as the browser has it; the server checks it anew each time. */
@@ -650,6 +694,7 @@ export type SchemaChecks = [
   Assert<Matches<z.infer<typeof identitySchema>, IdentityView>>,
   Assert<Matches<z.infer<typeof oauthRequestSchema>, OAuthRequestView>>,
   Assert<Matches<z.infer<typeof metaSchema>, MetaView>>,
+  Assert<Matches<z.infer<typeof pushItemsSchema>, PushItems>>,
   // Decisions are open objects: only the schema's side must fit the type.
   Assert<[Mutable<z.infer<typeof decisionsSchema>>] extends [Mutable<DecisionsResponse>] ? true : false>,
   Assert<[Mutable<z.infer<typeof decisionViewSchema>>] extends [Mutable<DecisionViewJson>] ? true : false>,
@@ -686,7 +731,7 @@ export const feedEventSchema = z
     z.strictObject({
       type: z.literal("changed"),
       /**
-       * What a view shows changed on disk, with no event of its own: `tracks` (a track's other events, clerk.json),
+       * What a view shows changed on disk, with no event of its own: `tracks` (a track's other events, clerk.json, holds.json),
        * `switches` (tracks.json: the tracks and their switches), `sessions` (sessions.json), `config` (config, prompts, passkeys, remote access), `away`, `updates`, `improve` (friction, triage, scorecard), `drafts` (any draft of a track).
        */
       what: z.enum(FEED_CHANGES),

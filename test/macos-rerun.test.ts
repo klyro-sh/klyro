@@ -124,6 +124,26 @@ describe("GitHubCodeHost CI jobs", () => {
     expect(await host(gh).defaultBranchCi(parseTicketRef("o/r#1"))).toBeUndefined();
   });
 
+  it("lists the runs of pushes to a branch, and a run's jobs, with one request each and none for a commit's checks", async () => {
+    const gh = new FakeGitHub();
+    gh.ciRuns.push({ repo: "o/r", id: 7, runNumber: 40, headSha: SHA, status: "completed", conclusion: "success", attempt: 1, pushedTo: "main", jobs: [] });
+    const { signal } = new AbortController();
+    expect(await host(gh).pushRuns("o/r", "main", signal)).toEqual([{ id: 7, headSha: SHA, runNumber: 40, status: "completed", conclusion: "success" }]);
+    expect(await host(gh).runJobs("o/r", 7, signal)).toEqual([]);
+    expect(gh.requests.map((r) => [r.method, r.path, Object.fromEntries(new URLSearchParams(r.query))])).toEqual([
+      ["GET", "/repos/o/r/actions/workflows/ci.yml/runs", { branch: "main", event: "push", per_page: "50" }],
+      ["GET", "/repos/o/r/actions/runs/7/jobs", { filter: "latest", per_page: "50" }],
+    ]);
+  });
+
+  it("lists no runs of pushes for a repo without a ci.yml workflow, and fails on another error", async () => {
+    const answering = (status: number) =>
+      new GitHubCodeHost(createGitHubClient({ outgoing: undefined, token: "t", fetch: async () => new Response(JSON.stringify({ message: "no" }), { status, headers: { "content-type": "application/json" } }), throttle: false, onWarn: () => {} }));
+    const { signal } = new AbortController();
+    expect(await answering(404).pushRuns("o/r", "main", signal)).toEqual([]);
+    await expect(answering(403).pushRuns("o/r", "main", signal)).rejects.toThrow();
+  });
+
   it("re-runs a run's failed jobs with one POST", async () => {
     const gh = new FakeGitHub();
     await host(gh).rerunFailedJobs(pull, 9);

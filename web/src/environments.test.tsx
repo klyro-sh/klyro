@@ -116,7 +116,8 @@ describe("the Environments page", () => {
     expect(within(screen.getByRole("region", { name: "test" })).getByText("acme/app")).toBeTruthy();
     const rows = within(screen.getByRole("region", { name: "Bindings" })).getAllByRole("listitem").map((li) => li.querySelector(".environments-body")?.textContent);
     expect(rows).toEqual(["Portal trackprod", `${OTHER} tracknone on purpose`, "acme/app repotestDoes not count it is not signed"]);
-    expect(main().getByText(/No worker gets a secret yet/)).toBeTruthy();
+    expect(main().getByText(/^Which secrets workers may use, and where\. A worker on Claude Code that has a track, .* The worker sees each secret's name, hosts and header, and a placeholder for its value\.$/)).toBeTruthy();
+    expect(main().queryByText(/No worker gets a secret yet/)).toBeNull();
     expect(document.title).toBe("Environments · Klyro");
   });
 

@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { idsThatFit, MAX_SUBJECT } from "./activity-log.js";
 import { activityLog, type ContextDeps } from "./context.js";
+import { DRAFT_ID } from "./drafts/shared-rules.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { WORKER_SESSION } from "./egress/misuse.js";
 import { inSession } from "./owner-only.js";
@@ -28,7 +29,7 @@ export interface TypedCommand {
 /** One word of a subject, as the line may hold it; undefined when it may not. */
 interface Part {
   readonly text: string | undefined;
-  /** A track, ticket or repo, or a role's name before one: read as what it is, so a failed command's line may hold it too. */
+  /** A track, ticket, repo or the id of a draft that is published, or a role's name before one: read as what it is, so a failed command's line may hold it too. */
   readonly known: boolean;
 }
 
@@ -104,6 +105,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "decision answer": onPlain,
   "decision acted": onPlain,
   "decision ask-again": onPlain,
+  "decision ask-finding": onRef,
   "decision withdraw": onPlain,
   "decision post": NO_SUBJECT,
   "config set": onPlain,
@@ -163,6 +165,8 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   // Anything typed there that is no session may be a value.
   "secret misuse settle": { subject: ({ args }) => [{ text: WORKER_SESSION.test(String(args[0])) ? String(args[0]) : undefined, known: false }] },
   "draft return": onPlain,
+  // An id of another form may be anything typed there.
+  "draft publish": { subject: ({ args }) => [{ text: DRAFT_ID.test(String(args[0])) ? String(args[0]) : undefined, known: true }], unless: ["dryRun"] },
   "env create": onName,
   "env rm": {
     subject: ({ args, options }) =>
@@ -219,6 +223,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "decision list",
   "decision wait",
   "decision verify",
+  "draft approve",
   "inbox url",
   "passkey status",
   "away status",
@@ -237,6 +242,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "repo-trust list",
   "secret",
   "secret list",
+  "secret search",
   "secret misuse",
   "env",
   "env list",
@@ -285,7 +291,7 @@ export function terminalLine(typed: TypedCommand, ok: boolean): { readonly actio
   return { action, ...(subject !== undefined ? { subject } : {}), ok };
 }
 
-/** After a failure only what was read as a ref, a repo or a role stays: a message or a token typed in the place of an id looks like one. */
+/** After a failure only what was read as a ref, a repo, a role or a published draft's id stays: a message or a token typed in the place of an id looks like one. */
 function subjectOf(command: RecordedCommand, typed: TypedCommand, ok: boolean): string | undefined {
   try {
     const parts = (command.subject?.(typed) ?? []).filter((part) => ok || part.known);
@@ -324,6 +330,11 @@ export class TerminalActivity {
   /** The command marked its run as failed. */
   noteFailure(): void {
     this.failed = true;
+  }
+
+  /** The command found nothing to do: it leaves no line. */
+  noteNothingDone(): void {
+    this.typed = undefined;
   }
 
   /**

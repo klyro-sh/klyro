@@ -362,6 +362,11 @@ describe("config", () => {
     expect(codeHost).toContain("Risk: high");
     expect(codeHost).toContain("Confirmation: Klyro will open, check and merge the changes of every repo not listed per repo on this code host. Change it?");
 
+    const provider = await explain("runtimes.oc.provider");
+    expect(failed).toBe(0);
+    expect(provider).toContain("runtimes.oc.provider: oc: Provider");
+    expect(provider).toContain("will go to this provider and is billed to this key");
+
     const port = await explain("remote.port");
     expect(failed).toBe(0);
     expect(port).toMatch(/Takes effect: .*remote access is set up.*\(src\/remote\/admin\.ts\)/);
@@ -392,6 +397,14 @@ describe("config", () => {
     expect(suggestSettings("", keys)).toEqual([]);
     expect(levenshtein("kitten", "sitting")).toBe(3);
     expect(explainSetting("x", {}).text).toBe("Unknown setting: x\n");
+  });
+
+  it("sends a push for each of the four kinds by default, at any hour, and refuses a value that is not true or false", () => {
+    expect(parseConfig({}).push).toEqual({ decisions: true, merges: true, questions: true, failedChecks: true, quietHours: false });
+    expect(setConfigValue({}, "push.quietHours", "true")).toEqual({ push: { quietHours: true } });
+    expect(() => setConfigValue({}, "push.merges", "sometimes")).toThrow(ConfigError);
+    expect(() => parseConfig({ push: { sound: true } })).toThrow(ConfigError);
+    expect(configChangeSigned("push.decisions")).toBe(false);
   });
 
   it("defaults the memory digest and validates its settings", () => {
@@ -490,7 +503,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", upheldFindings: "fix", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -510,6 +523,14 @@ describe("gates", () => {
     expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
     expect(gateLooser("acceptResults", "auto")).toBe(true);
     expect(gateLooser("acceptResults", "ask")).toBe(false);
+  });
+
+  it("take what happens to an upheld finding only as fix or ask, and neither is looser", () => {
+    for (const value of ["fix", "ask"] as const) {
+      expect(setConfigValue({}, "gates.upheldFindings", value)).toEqual({ gates: { upheldFindings: value } });
+      expect(gateLooser("upheldFindings", value)).toBe(false);
+    }
+    expect(() => setConfigValue({}, "gates.upheldFindings", "accept")).toThrow(ConfigError);
   });
 
   it("take relative globs as sensitive files that need no question, with a repo or without, and any entry is looser", () => {
@@ -719,6 +740,58 @@ describe("what decides whether a triage pull request merges without asking, and 
   it("is off and not from the branch with no config file, whose defaults hold", async () => {
     const read = triageMergeRulesReader(join(await mkdtemp(join(tmpdir(), "klyro-rules-")), "config.json"));
     expect(await read()).toEqual({ autoMerge: false, updatesFromBranch: false, requireSignature: true, qualityGate: true, configRead: true });
+  });
+});
+
+describe("an opencode runtime", () => {
+  const PROVIDER = { api: "anthropic", model: "claude-x.1", secret: "opencode-key" };
+  const oc = (entry: object = {}, rest: object = {}) => ({ runtimes: { oc: { kind: "opencode", provider: PROVIDER, ...entry } }, ...rest });
+
+  it.each(["anthropic", "openai"])("loads with the api %s, and gives the command its default", (api) => {
+    const provider = { ...PROVIDER, api };
+    expect(runtimeEntries(parseConfig(oc({ provider }, { inbox: { blindPickRuntime: "oc", blindPickModel: PROVIDER.model } }))).oc).toEqual({ kind: "opencode", command: "opencode", provider });
+  });
+
+  it("is set with klyro config set, then serves the blind pick, and is not removed while the pick names it", async () => {
+    const paths = await tempPaths();
+    const set = async (key: string, value: string) => {
+      const program = buildProgram({ env: {}, paths, run: async () => ({ code: 0, stdout: "", stderr: "" }), out: () => {}, fail: () => {}, interactive: async () => 0, clock: new FakeClock() });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "config", "set", key, value]);
+    };
+    await set("runtimes.oc", JSON.stringify({ kind: "opencode", provider: PROVIDER }));
+    await set("inbox.blindPickRuntime", "oc");
+    expect((await loadConfig(paths.configFile)).config).toMatchObject({ runtimes: { oc: { kind: "opencode", provider: PROVIDER } }, inbox: { blindPickRuntime: "oc" } });
+    await expect(set("runtimes.oc", "null")).rejects.toThrow("inbox.blindPickRuntime");
+    expect((await loadConfig(paths.configFile)).config.runtimes.oc).toBeDefined();
+    await set("inbox.blindPickRuntime", "null");
+    await set("runtimes.oc", "null");
+    expect((await loadConfig(paths.configFile)).config.runtimes.oc).toBeUndefined();
+  });
+
+  it.each<[string, unknown, string]>([
+    ["provider on claude-code", { runtimes: { x: { kind: "claude-code", provider: PROVIDER } } }, "runtimes.x.provider: only an opencode runtime takes it"],
+    ["provider on codex", { runtimes: { x: { kind: "codex", provider: PROVIDER } } }, "runtimes.x.provider: only an opencode runtime takes it"],
+    ["provider on local-pi", { runtimes: { x: { kind: "local-pi", local: { server: "rec", model: "flint" }, provider: PROVIDER } } }, "runtimes.x.provider: only an opencode runtime takes it"],
+    ["no provider", { runtimes: { oc: { kind: "opencode" } } }, "runtimes.oc.provider: an opencode runtime needs its api, model and secret"],
+    ["permissionMode", oc({ permissionMode: null }), "runtimes.oc.permissionMode: an opencode runtime takes only command and provider"],
+    ["plugin", oc({ plugin: false }), "runtimes.oc.plugin: an opencode runtime takes only command and provider"],
+    ["local", oc({ local: { server: "rec", model: "flint" } }), "runtimes.oc.local: only a local-pi runtime takes it"],
+    ["localModel", oc({ localModel: { baseUrl: "http://127.0.0.1:1/v1", model: "m", contextTokens: 65_536 } }), "runtimes.oc.localModel: only a codex runtime takes it"],
+    ["the id claude-code", { runtimes: { "claude-code": { kind: "opencode", provider: PROVIDER } } }, "runtimes.claude-code: this id is Claude Code's; give the opencode runtime another"],
+    ["the default runtime", oc({}, { defaultRuntime: "oc" }), "defaultRuntime: oc answers one-shot prompts only, so it cannot run sessions"],
+    ...["manager", "worker", "triage", "track-author"].map((role): [string, unknown, string] => [`the ${role}`, oc({}, { sessions: { [role]: { runtime: "oc" } } }), `sessions.${role}.runtime: oc answers one-shot prompts only, so it cannot run sessions`]),
+    ["another blind pick model", oc({}, { inbox: { blindPickRuntime: "oc", blindPickModel: "other" } }), "inbox.blindPickModel: it must match oc's model, claude-x.1, or be null"],
+    ["a bound helper", oc({}, { sessions: { agentRuntimes: { "klyro-code-reviewer": "oc" } } }), "sessions.agentRuntimes.klyro-code-reviewer"],
+    ["another api", oc({ provider: { ...PROVIDER, api: "google" } }), "runtimes.oc.provider.api"],
+    ["a model with /", oc({ provider: { ...PROVIDER, model: "a/b" } }), "runtimes.oc.provider.model"],
+    ["a model with #", oc({ provider: { ...PROVIDER, model: "a#b" } }), "runtimes.oc.provider.model"],
+    ["a model with a leading -", oc({ provider: { ...PROVIDER, model: "-a" } }), "runtimes.oc.provider.model"],
+    ["a secret with a capital letter", oc({ provider: { ...PROVIDER, secret: "Key" } }), "runtimes.oc.provider.secret"],
+    ["a secret of Klyro's own", oc({ provider: { ...PROVIDER, secret: "klyro-push-google" } }), "Names that start with klyro- are Klyro's own secrets"],
+    ["an unknown key in provider", oc({ provider: { ...PROVIDER, apiKey: "x" } }), "apiKey"],
+  ])("refuses %s, and names the key", (_what, raw, message) => {
+    expect(() => parseConfig(raw)).toThrow(message);
   });
 });
 

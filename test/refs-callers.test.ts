@@ -399,7 +399,7 @@ function trackResult(ref: string, tickets: Ticket[]): Result {
 describe("restore of a worker whose ticket moved", () => {
   it("reports the move, and prints its lines, as on main", async () => {
     const w = await sessionWorld({ makeFolders: true });
-    const gone = async (view: Awaited<ReturnType<SessionService["startWorker"]>>) => {
+    const gone = async (view: Awaited<ReturnType<SessionService["startManager"]>>) => {
       const id = randomUUID();
       const transcript = join(w.projects, projectFolderName(view.record.cwd), `${id}.jsonl`);
       await mkdir(dirname(transcript), { recursive: true });

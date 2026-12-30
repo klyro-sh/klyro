@@ -228,7 +228,7 @@ async function scanTarget(options: ScanOptions, { owner, name, head, baseIn }: S
       tools.push(await runTool(tool, { ...options, ...place, head, mergeBase, changed, diff, clean, probe }));
     }
   });
-  tools.push(await scanForStoredSecrets(checked.git, stored, mergeBase, head));
+  tools.push((await scanForStoredSecrets(checked.git, stored, [`${mergeBase}..${head}`], { head })).run);
   return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at, tools: joinWithOsv(tools).map((run) => cleanRun(run, stored.values)) };
 }
 
@@ -257,7 +257,7 @@ async function worktreeTarget({ worktree, base }: WorktreeScan): Promise<ScanTar
 function changeTarget({ change }: ChangeScan): ScanTarget {
   const base = `origin/${change.baseRef}`;
   const baseIn = async (copy: WorktreeGit) => {
-    if (await isBranch(copy, base)) return base;
+    if (await isBranch(copy, change.baseRef)) return base;
     throw new ScanError(`the pull request goes into ${safeText(change.baseRef)}, which is not one of the branches fetched from GitHub`);
   };
   return { owner: change.owner, name: change.repo, head: change.head, baseIn };
@@ -306,13 +306,14 @@ export function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
  * only, so a local branch or an unpushed commit is refused with what to pass.
  */
 async function namedBase(git: WorktreeGit, base: string): Promise<string> {
-  const names = base.startsWith("-") ? [] : base.startsWith("origin/") ? [base] : [base, `origin/${base}`];
-  for (const name of names) if (await isBranch(git, name)) return name;
+  const branch = base.replace(/^origin\//, "");
+  if (!base.startsWith("-") && (await isBranch(git, branch))) return `origin/${branch}`;
   throw new ScanError(`--base must name a branch on GitHub, such as origin/main; "${base}" is not one of the branches fetched from GitHub`);
 }
 
-async function isBranch(git: WorktreeGit, name: string): Promise<boolean> {
-  return (await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`])).code === 0;
+/** Looked up as a ref, spelt in full, since `rev-parse` would also take an expression that names any commit: the copy also holds tags and pull requests' heads after a search, and one of those as the base would hide the commits to scan. */
+async function isBranch(git: WorktreeGit, branch: string): Promise<boolean> {
+  return (await git(["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`])).code === 0;
 }
 
 /** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */

@@ -1418,6 +1418,97 @@ describe("an open item", () => {
   });
 });
 
+describe("the details of a release that is due", () => {
+  const entries = [
+    { type: "fix", security: true, by: "#12", text: XSS },
+    { type: "feature", security: false, by: "0a1b2c3", text: "Something new." },
+  ] as const;
+  const details = { version: "1.3.0", sentences: ["Set it first.", "A tag is not on GitHub."], sinceRelease: true, entries, more: 5 };
+  const open = async (release?: NeedItem["release"]) => {
+    needs = [{ ...RELEASE, ...(release !== undefined ? { release } : {}) }];
+    await show();
+  };
+  const headings = () => inDetail().queryAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+  const list = () => [...(detail()?.querySelectorAll(".inbox-need-reason > li") ?? [])].map((li) => li.textContent);
+
+  it("shows the version with its sentences, then the entries as text and how many more there are, under the buttons", async () => {
+    await open(details);
+    expect(headings()).toEqual(["Version 1.3.0", "Merged since the last release"]);
+    for (const sentence of [...details.sentences, "And 5 more."]) expect(inDetail().getByText(sentence)).toBeTruthy();
+    expect(list()).toEqual([`Fix, security fix, pull request #12: ${XSS}`, "New, commit 0a1b2c3: Something new."]);
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    const button = inDetail().getByRole("button", { name: "Not now" });
+    expect(button.compareDocumentPosition(inDetail().getByText("Version 1.3.0")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says merged so far without a valid release, and when there is no entry", async () => {
+    await open({ ...details, sinceRelease: false, entries: [], more: 0 });
+    expect(headings()).toEqual(["Version 1.3.0", "Merged so far"]);
+    expect([inDetail().getByText("No changelog entry.") !== null, inDetail().queryByText(/ more\.$/)]).toEqual([true, null]);
+  });
+
+  it("says that they are not known yet when the item has none, and only for a release", async () => {
+    await open();
+    expect([inDetail().queryByText("What the release would bring is not known yet.") !== null, headings()]).toEqual([true, []]);
+    needs = [need("session:m", 1)];
+    await event();
+    await click(itemRow("session:m"));
+    expect(inDetail().queryByText("What the release would bring is not known yet.")).toBeNull();
+  });
+
+  const commands = ["get x", "sign \\\n  x", "check x\nrm x", "push x"].map((command, i) => ({ title: ["Get", "Sign", "Check", "Push"][i] ?? "", command }));
+  const blocks = () => [...(detail()?.querySelectorAll(".inbox-command > code") ?? [])];
+  const copyNames = () => inDetail().queryAllByRole("button", { name: /^Copy/ }).map((b) => b.textContent);
+
+  describe("with commands", () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    beforeEach(() => {
+      writeText.mockClear();
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    });
+    afterEach(() => void Reflect.deleteProperty(navigator, "clipboard"));
+
+    it("shows each between the sentences and the entries, and copies exactly the one of its button", async () => {
+      await open({ ...details, commands });
+      expect(blocks().map((b) => b.textContent)).toEqual(commands.map((c) => c.command));
+      const order = [inDetail().getByText("A tag is not on GitHub."), ...blocks(), inDetail().getByText("Merged since the last release")];
+      for (const [i, element] of order.slice(1).entries()) expect((order[i]?.compareDocumentPosition(element) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(copyNames()).toEqual(["Copy: Get", "Copy: Sign", "Copy: Check", "Copy: Push"]);
+      for (const { title } of commands) await click(inDetail().getByRole("button", { name: `Copy: ${title}` }));
+      expect(writeText.mock.calls).toEqual(commands.map((c) => [c.command]));
+    });
+
+    it("shows no block and no button for an item without them", async () => {
+      await open(details);
+      expect([blocks(), copyNames()]).toEqual([[], []]);
+    });
+
+    it("shows none of them once the item is gone", async () => {
+      await open({ ...details, commands });
+      needs = [];
+      await event();
+      expect([blocks(), copyNames(), inDetail().queryByText("Get:"), inDetail().queryByText("Set it first.") !== null, list().length]).toEqual([[], [], null, true, 2]);
+    });
+  });
+
+  it("shows the commands without a button when the browser has no clipboard", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    try {
+      await open({ ...details, commands });
+      expect([blocks().length, copyNames()]).toEqual([4, []]);
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("stay as they were once the item is gone", async () => {
+    await open(details);
+    needs = [];
+    await event();
+    expect([inDetail().queryByRole("button"), headings(), list().length]).toEqual([null, ["Version 1.3.0", "Merged since the last release"], 2]);
+  });
+});
+
 describe("an item that is resolved", () => {
   const two = () => [held({ link: "https://github.com/o/r/issues/4", command: "klyro x" }), need("session:m", 1)];
   const goneNow = () => {

@@ -1,9 +1,9 @@
-import { stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type After, type Clock, realAfter } from "../clock.js";
 import type { Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
+import { fileStamp } from "../fsutil.js";
 import { formatTicketRef } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { FeedEvent } from "./schemas.js";
@@ -239,12 +239,6 @@ function endStream(res: ServerResponse, after: After): void {
   if (socket === null || socket.destroyed) return;
   const cancel = after(CUT_AFTER_MS, () => socket.destroy());
   socket.once("close", cancel);
-}
-
-/** What changes when a file or folder is written, renamed over or removed. */
-async function fileStamp(path: string): Promise<string> {
-  const info = await stat(path).catch(() => undefined);
-  return info === undefined ? "" : `${info.ino}:${info.size}:${info.mtimeMs}`;
 }
 
 function frame(id: number, event: FeedEvent): string {

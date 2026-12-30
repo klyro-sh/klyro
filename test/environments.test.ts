@@ -1,4 +1,5 @@
 /** Environments: named sets of secrets, bound to a track or a repo, each entry and binding signed by the owner (klyro-sh/klyro#324). */
+import { spawnSync } from "node:child_process";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -30,6 +31,10 @@ import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { buildSecurityPolicy, ownMcpAddresses, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
+import { placeholderOf } from "../src/egress/injection.js";
+import { unwrap } from "../src/markdown-lines.js";
+import { singleQuoted } from "../src/text.js";
+import { CERTIFICATE_VARIABLES } from "../src/runtimes/claude-code/shell.js";
 import { type BindingRow, type CommandFields, DEFAULT_HEADER, DEFAULT_PREFIX, type SecretFields } from "../src/web/shared-environments.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -39,6 +44,13 @@ const NONCE = Buffer.from("0123456789abcdef");
 const TRACK = parseTicketRef("Acme/App#1");
 const REPO = "Acme/App";
 const MARKER = "MARKER-5150";
+
+/** The names klyro-sh/klyro#328 added to those no secret can have. */
+const SHELL_NAMES: readonly string[] = [
+  ..."UID EUID GID EGID PPID USERNAME SECONDS RANDOM SRANDOM LINENO SHLVL SHELLOPTS BASHOPTS BASHPID HISTCMD HISTSIZE SAVEHIST HISTCHARS OPTIND FUNCNAME GROUPS DIRSTACK PIPESTATUS COLUMNS LINES MAILCHECK".split(" "),
+  ..."TTYIDLE KEYTIMEOUT LISTMAX ERRNO ARGC FUNCNEST TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT ZLE_RPROMPT_INDENT EPOCHSECONDS EPOCHREALTIME KEYBOARD_HACK ARGV0".split(" "),
+  ..."TMOUT PWD OLDPWD CDPATH FPATH NULLCMD READNULLCMD".split(" "),
+];
 
 const secretOf = (own: Partial<EnvironmentSecretContent> = {}): EnvironmentSecretContent => ({
   environment: "prod",
@@ -701,10 +713,42 @@ describe("the rules", () => {
   });
 
   it("on variables", () => {
-    const names = ["PATH", "HOME", "SHELL", "ENV", "IFS", "TMPDIR", "ZDOTDIR", "PROMPT_COMMAND", "PS4", "MAKEFLAGS", "OPENSSL_CONF", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE", "EDITOR", "VISUAL", "PAGER", "BROWSER", "BASH_ENV", "SANDBOX_RUNTIME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GRPC_PROXY"];
+    const names = ["PATH", "HOME", "SHELL", "ENV", "IFS", "TMPDIR", "ZDOTDIR", "PROMPT_COMMAND", "PS4", "MAKEFLAGS", "OPENSSL_CONF", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE", "DENO_CERT", "EDITOR", "VISUAL", "PAGER", "BROWSER", "BASH_ENV", "SANDBOX_RUNTIME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GRPC_PROXY"];
     const starts = "KLYRO_ GIT_ GH_ GITHUB_ LINEAR_ CLAUDE_ ANTHROPIC_ CODEX_ LD_ DYLD_ NODE_ NPM_ PYTHON RUBY PERL JAVA_ BASH_ ZSH_ XDG_ SSH_ SSL_ CURL_ SOPS_ DOCKER_ CLOUDSDK_ CARGO_ RUSTC_ PIP_ UV_ YARN_ PNPM_ NIX_".split(" ");
     for (const variable of [...names, ...starts.map((start) => `${start}X`), "NODE_OPTIONS", "PYTHONPATH", "openai", "1A", "_A", "A-B", "A\n", "", "A".repeat(65)]) expect(problem({ variable }), variable).toBeDefined();
     for (const variable of ["OPENAI_API_KEY", "A", "PATHS", "MY_PATH", "A".repeat(64)]) expect(problem({ variable }), variable).toBeUndefined();
+  });
+
+  it("on the names a shell keeps for itself or that change how it runs commands, which SPEC.md lists", async () => {
+    const spec = unwrap(await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8")).split("\n").find((line) => line.startsWith("- **Variables a secret cannot name,**")) ?? "";
+    for (const variable of SHELL_NAMES) {
+      expect(problem({ variable }), variable).toBeDefined();
+      expect(commandProblem({ ...commandOf(), variables: [{ variable, secret: "db" }] }), variable).toContain("variable");
+      expect(spec, variable).toContain(`\`${variable}\``);
+    }
+  });
+
+  for (const [shell, noFiles] of [["bash", ["--noprofile", "--norc"]], ["zsh", ["-f"]]] as const) {
+    const run = (text: string) => spawnSync(shell, [...noFiles, "-c", text], { env: { PATH: process.env.PATH ?? "" }, encoding: "utf8" });
+    const missing = run(":").error !== undefined;
+    it.skipIf(missing)(`on every name that ${shell} takes no placeholder under${missing ? ` (skipped: no ${shell} on this machine)` : ""}`, () => {
+      const own = [...run("set").stdout.matchAll(/^([A-Z0-9_]+)=/gm)].map((match) => match[1] ?? "");
+      expect(own).toContain("PPID");
+      const placeholder = placeholderOf("x");
+      // By its path: under PATH itself the shell would find no program.
+      const taken = (variable: string): boolean => {
+        const ran = run(`export ${variable}=${singleQuoted(placeholder)}\n/usr/bin/env`);
+        return ran.status === 0 && ran.stderr === "" && ran.stdout.split("\n").includes(`${variable}=${placeholder}`);
+      };
+      expect(taken("OPENAI_API_KEY")).toBe(true);
+      const refused = [...new Set([...SHELL_NAMES, ...own])].filter((variable) => !taken(variable));
+      expect(refused).toContain("UID");
+      expect(refused.filter((variable) => problem({ variable }) === undefined)).toEqual([]);
+    });
+  }
+
+  it.each(CERTIFICATE_VARIABLES)("on %s, which makes a session's tools trust its certificate", (variable) => {
+    expect(problem({ variable })).toBeDefined();
   });
 });
 

@@ -13,7 +13,7 @@ import { type Answer, answerJson, jwtPart, KEPT_SECONDS, knownCode, MINUTE, type
 /** Apple takes a JWT for an hour. */
 const JWT_MS = 50 * MINUTE;
 /** Apple refuses a key that signs a new JWT more often than this. */
-const NEW_JWT_MS = 20 * MINUTE;
+export const NEW_JWT_MS = 20 * MINUTE;
 
 const CODES: ReadonlySet<string> = new Set([
   "Unregistered", "ExpiredToken", "BadDeviceToken", "DeviceTokenNotForTopic", "InvalidProviderToken", "ExpiredProviderToken", "MissingProviderToken", "Forbidden",
