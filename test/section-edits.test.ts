@@ -12,6 +12,7 @@ import { type ContextDeps, activityLog, createWebViews, draftsService } from "..
 import type { Inbox } from "../src/decisions/inbox.js";
 import { type DraftAuthor, type DraftContent, opensIssue, stepKind } from "../src/drafts/model.js";
 import { publishSteps } from "../src/drafts/publish-steps.js";
+import { MAX_EDIT_NUMBER } from "../src/drafts/shared-rules.js";
 import { DraftStore } from "../src/drafts/store.js";
 import { DRAFT_OWNER_ONLY } from "../src/owner-only.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -264,7 +265,7 @@ describe("POST /drafts/{id}/changes/settle", () => {
     await w.edit(id, "one");
     const files = async () => (await readdir(w.dir, { recursive: true })).sort();
     const before = await files();
-    for (const [draft, body, status] of [["dr-00000000", { number: 1 }, 404], ["..%2Fx", { number: 1 }, 404], [id, { number: 2 }, 409], [id, { number: 0 }, 400], [id, { number: "1" }, 400], [id, {}, 400]] as const) {
+    for (const [draft, body, status] of [["dr-00000000", { number: 1 }, 404], ["..%2Fx", { number: 1 }, 404], [id, { number: 2 }, 409], [id, { number: MAX_EDIT_NUMBER }, 409], [id, { number: MAX_EDIT_NUMBER + 1 }, 400], [id, { number: 1.5 }, 400], [id, { number: 0 }, 400], [id, { number: "1" }, 400], [id, {}, 400]] as const) {
       expect((await settle(w, draft, body)).status, JSON.stringify([draft, body])).toBe(status);
     }
     expect(await files()).toEqual(before);
@@ -288,7 +289,8 @@ describe("klyro draft changes and settle", () => {
   it("refuse what is no number and no such edit", async () => {
     const w = await world();
     const id = await w.published();
-    for (const number of ["0", "x", "1.5", "1e3", " 1"]) expect((await w.klyro(["settle", id, number])).error).toMatch(/^use `klyro draft settle/);
+    expect((await w.klyro(["settle", id, String(MAX_EDIT_NUMBER)])).error).toContain("no edit of an approved section with that number");
+    for (const number of [String(MAX_EDIT_NUMBER + 1), "0", "x", "1.5", "1e3", " 1"]) expect((await w.klyro(["settle", id, number])).error).toMatch(/^use `klyro draft settle/);
     expect((await w.klyro(["settle", id, "1"])).error).toContain("no edit of an approved section with that number");
     expect((await w.klyro(["settle", "../x", "1"])).error).toContain("not a draft id");
   });

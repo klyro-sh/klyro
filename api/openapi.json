@@ -7094,7 +7094,7 @@
           "number": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 9007199254740991
+            "maximum": 999999999
           }
         },
         "required": [
@@ -10484,7 +10484,9 @@
             "type": "string"
           },
           "number": {
-            "type": "number"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [

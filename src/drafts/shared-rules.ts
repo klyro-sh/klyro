@@ -6,3 +6,5 @@ export const DRAFT_ID = /^dr-[0-9a-f]{8}$/;
 export const MAX_REASON = 4_000;
 /** The number of a recorded edit of an approved section, as the owner types it. */
 export const EDIT_NUMBER = /^[1-9]\d{0,8}$/;
+/** The highest number `EDIT_NUMBER` takes, for the route. */
+export const MAX_EDIT_NUMBER = 999_999_999;

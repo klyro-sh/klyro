@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CheckResult } from "../drafts/check.js";
 import { authorSchema, contentSchema, DRAFT_STATES, MAX_REVISIONS, reasonSchema } from "../drafts/model.js";
 import type { DraftView } from "../drafts/service.js";
+import { MAX_EDIT_NUMBER } from "../drafts/shared-rules.js";
 import type { Assert, Matches } from "./schema-checks.js";
 import { webauthnOptionsSchema } from "./schemas.js";
 import type { DraftAnswer, DraftChecksAnswer } from "./shared.js";
@@ -19,7 +20,7 @@ export const draftApproveBody = z.strictObject({ revision, hash, at: z.string().
 export const draftReturnBody = z.strictObject({ revision, hash, reason: reasonSchema }).meta({ id: "DraftReturnRequest" });
 
 /** The number of a recorded edit of an approved section. */
-export const draftSettleBody = z.strictObject({ number: z.number().int().min(1) }).meta({ id: "DraftSettleRequest" });
+export const draftSettleBody = z.strictObject({ number: z.number().int().min(1).max(MAX_EDIT_NUMBER) }).meta({ id: "DraftSettleRequest" });
 
 export const draftChallengeSchema = z
   .strictObject({ options: webauthnOptionsSchema, content: z.strictObject({ draft: z.string(), revision, hash, at: iso }) })
