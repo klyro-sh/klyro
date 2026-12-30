@@ -1244,9 +1244,11 @@ describe("doctor: the AI runtime check", () => {
         },
       });
       await withConfig(d, config);
+      const [read, readAll] = [vi.spyOn(secrets, "read"), vi.spyOn(secrets, "readAll")];
       const results = await runDoctor(d);
-      // The `secret store` check opens the store once; the runtime's reads the names alone.
-      expect(secrets.data.reads).toBe(names.length);
+      // The runtime's check reads the names alone. The `secret store` check opens the store once, when it has a name.
+      expect(read).not.toHaveBeenCalled();
+      expect(readAll).toHaveBeenCalledTimes(names.length > 0 ? 1 : 0);
       return results.filter((r) => r.name === "runtime oc");
     };
 
