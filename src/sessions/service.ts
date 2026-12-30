@@ -33,7 +33,8 @@ import { capabilitySettings } from "../runtimes/catalog.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
 import { safeText } from "../text.js";
-import { type EgressUse, type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
+import { launchRecordFile, type LaunchRecord, SessionError } from "./launch-file.js";
+import { type EgressUse, type LaunchCurrent, SETTINGS_CHANGED } from "./launch-record.js";
 import type { SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import type { HoldReason } from "./triage-hold-reasons.js";
@@ -49,12 +50,7 @@ import type { Tmux, TmuxSession } from "./tmux.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
 export { TRIAGE_SESSION };
 
-export class SessionError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "SessionError";
-  }
-}
+export { launchRecordFile, SessionError };
 
 export type SessionState = "running" | "needs-trust" | "needs-attention" | "exited" | "gone";
 
@@ -1580,11 +1576,6 @@ function sha256(bytes: string | Buffer): string {
 /** The bytes a settings file holds: the one place its contents and their hash come from. */
 export function settingsBytes(settings: Record<string, unknown>): string {
   return `${JSON.stringify(settings, null, 2)}\n`;
-}
-
-/** Where a session's launch record is written: beside its settings, removed when the session stops. */
-export function launchRecordFile(stateDir: string, session: string): string {
-  return join(stateDir, "sessions", session, "launch.json");
 }
 
 /** A settings file as written: its path, its bytes and their sha256, and whether it turns the Bash sandbox on. */

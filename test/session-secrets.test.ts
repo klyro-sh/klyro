@@ -10,7 +10,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { After } from "../src/clock.js";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
 import { parseAllowlist } from "../src/egress/allowlist.js";
-import { egressFile, type EgressFileSecrets } from "../src/egress/session-file.js";
+import type * as SessionFile from "../src/egress/session-file.js";
+import { egressFile, type EgressFileSecrets, readEgressFile } from "../src/egress/session-file.js";
 import type { EnvironmentSecret } from "../src/environments/store.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef, type TicketRef } from "../src/refs.js";
@@ -22,11 +23,17 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { launchRecordFile, type ResumeStart, SessionService, type SessionServiceDeps, type StartOptions } from "../src/sessions/service.js";
+import { withoutWorkersOutside } from "../src/sessions/session-secrets.js";
 import { type NewSessionOptions, TMUX_SOCKET, type TmuxSession } from "../src/sessions/tmux.js";
 import type { Track } from "../src/tickets/model.js";
 import { entry, FakeEnvironments, part, put } from "./egress-serve-fakes.js";
 import { FakeSecretStore } from "./fake-secret-store.js";
 import { FakeClock, tempDir } from "./helpers.js";
+
+vi.mock("../src/egress/session-file.js", async (original) => {
+  const real = await original<typeof SessionFile>();
+  return { ...real, readEgressFile: vi.fn(real.readEgressFile) };
+});
 
 const TRACK = parseTicketRef("Acme/App#1");
 const TICKET = parseTicketRef("Acme/App#12");
@@ -42,6 +49,7 @@ const exists = (file: string) => stat(file).then(() => true, () => false);
 const UNREADABLE = "Klyro cannot read its secret store, so this worker does not start without the secrets of prod; `klyro secret list` says why";
 const UNTOLD = "no secrets: Klyro could not tell which workers run";
 const outsideNote = (name: string) => `no secrets while ${name} runs, since its network does not go through Klyro's proxy; stop it, then start this worker again`;
+const unrecordedNote = (name: string) => `no secrets while ${name} runs, since its network does not go through Klyro's proxy; end it with tmux -L ${TMUX_SOCKET} kill-session -t ${name}`;
 const refusal = (name: string) => `${name} has secrets, and this worker's network would not go through Klyro's proxy; run klyro session stop ${name} first`;
 
 /** What the part says of the two secrets every world has at first. */
@@ -380,6 +388,15 @@ describe("a restore", () => {
   });
 });
 
+/** The machine cannot read the other session's egress file, as with too many open files. */
+const otherUnreadable = async () => {
+  const { readEgressFile: real } = await vi.importActual<typeof SessionFile>("../src/egress/session-file.js");
+  vi.mocked(readEgressFile).mockImplementation((stateDir, session) =>
+    session === OTHER ? Promise.reject(Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })) : real(stateDir, session),
+  );
+  return () => void vi.mocked(readEgressFile).mockImplementation(real);
+};
+
 /** Changes the launch record of the other worker. */
 const editLaunch = async (w: World, change: Record<string, unknown>) => {
   const file = launchRecordFile(w.stateDir, OTHER);
@@ -389,16 +406,17 @@ const editLaunch = async (w: World, change: Record<string, unknown>) => {
 describe("a worker outside the proxy", () => {
   const codexToo = (w: World) => w.service({ config: { runtimes: { cx: { kind: "codex" } } } });
   /** What makes the other worker, whose start is a good one on Codex unless it says otherwise, one outside. */
-  const outside: ReadonlyArray<readonly [what: string, make: (w: World) => Promise<unknown>]> = [
+  const outside: ReadonlyArray<readonly [what: string, make: (w: World) => Promise<unknown>, note?: string]> = [
     ["names Claude Code in its launch record", (w) => rm(launchRecordFile(w.stateDir, OTHER)).then(() => w.live.delete(OTHER)).then(() => w.registry.remove(OTHER)).then(() => w.startOther(w.service({ on: false })))],
     ["has no launch record", (w) => rm(launchRecordFile(w.stateDir, OTHER))],
     ["has a launch record that does not parse", (w) => writeFile(launchRecordFile(w.stateDir, OTHER), "{")],
     ["has no sandbox", (w) => editLaunch(w, { sandbox: false })],
     ["names a runtime that is not in the config", (w) => editLaunch(w, { runtime: "gone" })],
     ["names Codex with the command line of Claude Code", (w) => editLaunch(w, { argv: ["claude", "--name", OTHER] })],
+    ["has no registry record", (w) => w.registry.remove(OTHER), unrecordedNote(OTHER)],
   ];
 
-  it.each(outside)("that %s keeps a start from its secrets, and a restore takes them out", async (_what, make) => {
+  it.each(outside.map(([what, make, note = outsideNote(OTHER)]) => [what, make, note] as const))("that %s keeps a start from its secrets, and a restore takes them out", async (_what, make, note) => {
     const w = await world();
     const svc = codexToo(w);
     await w.start({}, svc);
@@ -412,18 +430,10 @@ describe("a worker outside the proxy", () => {
     await writeFile(w.file, JSON.stringify({ ...without, secrets }));
     expect(await w.restored(svc)).toMatchObject({ restored: [{ session: W }], failed: [] });
     expect(await w.egress()).not.toHaveProperty("secrets");
-    expect(w.warned).toEqual([`${W}: ${outsideNote(OTHER)}`]);
+    expect(w.warned).toEqual([`${W}: ${note}`]);
 
     await svc.stop(W);
-    expect((await w.start({}, svc)).notes).toEqual([outsideNote(OTHER)]);
-    expect(await w.egress()).not.toHaveProperty("secrets");
-  });
-
-  it("without a registry record is named with the command that ends it", async () => {
-    const w = await world();
-    w.live.set("klyro-worker-left", { name: "klyro-worker-left", alive: true, createdAt: "" });
-    const { notes } = await w.start();
-    expect(notes).toEqual([`no secrets while klyro-worker-left runs, since its network does not go through Klyro's proxy; end it with tmux -L ${TMUX_SOCKET} kill-session -t klyro-worker-left`]);
+    expect((await w.start({}, svc)).notes).toEqual([note]);
     expect(await w.egress()).not.toHaveProperty("secrets");
   });
 
@@ -449,6 +459,20 @@ describe("a worker outside the proxy", () => {
     readAll.mockImplementationOnce(list).mockImplementationOnce(list).mockRejectedValueOnce(new Error("no answer"));
     expect((await w.start()).notes).toEqual([UNTOLD]);
     expect(await w.egress()).not.toHaveProperty("secrets");
+  });
+
+  it("cannot be ruled out when the registry or another session's file cannot be read", async () => {
+    const w = await world();
+    await w.startOther(w.svc);
+    const readable = await otherUnreadable();
+    const { notes } = await w.start();
+    readable();
+    expect(notes).toEqual([UNTOLD]);
+    expect(await w.egress()).not.toHaveProperty("secrets");
+
+    const registry = { list: () => Promise.reject(new Error("no answer")), get: async () => undefined };
+    const found = { secrets: PART, notes: ["an earlier note"] };
+    expect(await withoutWorkersOutside({ stateDir: w.stateDir, tmux: w.tmux, registry }, W, found, () => expect.fail("no runtime is asked for"))).toEqual({ notes: ["an earlier note", UNTOLD] });
   });
 });
 
@@ -488,11 +512,26 @@ describe("while another session has secrets", () => {
     expect(w.calls).toEqual([]);
   });
 
-  it("a worker on Codex in its sandbox starts", async () => {
+  it("a worker on Codex in its sandbox starts, and is restored", async () => {
     const w = await world();
     await beside(w);
-    await w.start({}, w.service(CODEX));
+    const svc = w.service(CODEX);
+    await w.start({}, svc);
     expect(w.live.has(W)).toBe(true);
+    const { startedAt, cwd } = (await w.registry.get(W)) ?? expect.fail("no registry record");
+    const { argv, settingsSha256 } = JSON.parse(await readFile(launchRecordFile(w.stateDir, W), "utf8")) as Pick<ResumeStart, "argv" | "settingsSha256">;
+    w.live.delete(W);
+    expect(await svc.resume(W, startedAt, { runtime: "cx", argv, launchArgv: argv, settingsSha256, cwd, env: {}, prompt: "go on" })).toMatchObject({ kind: "started" });
+  });
+
+  it("a worker outside the proxy is refused beside a file that the machine cannot read", async () => {
+    const w = await world();
+    await beside(w);
+    const readable = await otherUnreadable();
+    const error = await w.start({}, w.service({ on: false })).catch((e: unknown) => e as Error);
+    readable();
+    expect((error as Error).message).toBe(refusal(OTHER));
+    expect(w.live.has(W)).toBe(false);
   });
 
   it("a worker with a part of its own earlier run alone starts, and that file is gone", async () => {

@@ -410,6 +410,7 @@ flowchart LR
   - `canary.ts`: the check of Klyro's hooks before a worker on Codex gets its task, with its record `canary.json`.
   - `credential-files.ts`: the record of credential files in a folder a variable names.
   - `follow-up.ts`: the issue a worker opens for work it leaves out.
+  - `launch-file.ts`: the shape and place of a session's launch record, and `SessionError`; it imports nothing of Klyro.
   - `launched-with.ts`: the runtime, model and effort a session started with, read from its launch record for display only.
   - `new-file.ts`: the write of a new file into a worktree, never over a file or through a symlink.
   - `protected-paths.ts`: the read-protected path list the deny rules and `klyro check report` share.

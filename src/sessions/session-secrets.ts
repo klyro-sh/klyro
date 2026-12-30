@@ -14,10 +14,9 @@ import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { SecretStore } from "../secret-store/store.js";
 import { SAFE_NAME } from "./activity.js";
 import { namedFolderProblem } from "./credential-files.js";
-import { launchRecordSchema } from "./launch-record.js";
-import type { SessionRecord } from "./registry.js";
-import { launchRecordFile, SessionError, type SessionServiceDeps } from "./service.js";
-import { TMUX_SOCKET } from "./tmux.js";
+import { launchRecordFile, launchRecordSchema, SessionError } from "./launch-file.js";
+import type { SessionRecord, SessionRegistry } from "./registry.js";
+import { type Tmux, TMUX_SOCKET } from "./tmux.js";
 
 /**
  * Which secrets a worker's egress file names (SPEC.md "Who gets secrets"), and
@@ -115,7 +114,11 @@ export async function onSandboxedCodex(stateDir: string, session: string, runtim
   }
 }
 
-type Host = Pick<SessionServiceDeps, "stateDir" | "tmux" | "registry">;
+interface Host {
+  readonly stateDir: string;
+  readonly tmux: Pick<Tmux, "list">;
+  readonly registry: Pick<SessionRegistry, "list" | "get">;
+}
 
 /** The first other worker that runs outside the proxy, if any. Throws when that cannot be told. */
 async function workerOutside({ stateDir, tmux, registry }: Host, self: string, runtimeOf: Resolve): Promise<{ readonly name: string; readonly record: SessionRecord | undefined } | undefined> {

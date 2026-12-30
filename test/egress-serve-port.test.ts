@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { createServer as createHttpsServer } from "node:https";
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -319,8 +319,9 @@ describe("a session with an environment, on real ports", () => {
     const lineFile = join(await tempDir(), "env.sh");
     await prepareShell({ CLAUDE_ENV_FILE: lineFile, KLYRO_SESSION: record.name }, stateDir);
     const program = `require("node:https").get({ host: "${HOST}", port: ${hostPort}, path: "/", headers: { authorization: "Bearer klyro-secret:openai" } }, (r) => { console.log(r.statusCode); r.pipe(process.stdout); }).on("error", (e) => { console.log(e); });`;
-    const child = spawn("bash", ["-c", `. "$1"; env; "$2" -e "$3"`, "bash", lineFile, process.execPath, program], {
-      env: { PATH: process.env.PATH, SANDBOX_RUNTIME: "1", HTTP_PROXY: `http://localhost:${port}`, NODE_USE_ENV_PROXY: "1" },
+    const child = spawn("bash", ["-c", '. "$1"; env; node -e "$2"', "bash", lineFile, program], {
+      // The Node that runs this test comes first.
+      env: { PATH: `${dirname(process.execPath)}:${process.env.PATH}`, SANDBOX_RUNTIME: "1", HTTP_PROXY: `http://localhost:${port}`, NODE_USE_ENV_PROXY: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     cleanups.push(() => child.kill("SIGKILL"));

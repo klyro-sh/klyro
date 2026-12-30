@@ -237,6 +237,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/sessions/git.ts",
       "src/sessions/registry.ts",
       "src/sessions/restore.ts",
+      "src/sessions/launch-file.ts",
       "src/sessions/launch-record.ts",
       "src/sessions/screen-redact.ts",
       "src/sessions/triage-issue.ts",
