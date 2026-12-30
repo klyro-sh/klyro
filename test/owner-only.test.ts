@@ -33,6 +33,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["config set gates.autoMerge true", GATE_OWNER_ONLY],
   ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
   ["config set gates.sensitiveExcept build.ts", GATE_OWNER_ONLY],
+  ["config set gates.upheldFindings ask", GATE_OWNER_ONLY],
   ["config set gates.messagePeople decide", GATE_OWNER_ONLY],
   ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
   ['config set gates.folderTrust ["o/r"]', GATE_OWNER_ONLY],

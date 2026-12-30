@@ -656,7 +656,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
   return { inbox, passkeys, remoteKeys, config };
 }
 
-/** What `klyro decision ask-again` reads the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
+/** What `klyro decision ask-again` and `ask-finding` read the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
 export function askAgainDeps(deps: ContextDeps, inbox: Inbox): AskAgainDeps {
   const hosts = retryingOnce(() => signInCodeHosts(deps));
   return {

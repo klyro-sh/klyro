@@ -495,7 +495,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", upheldFindings: "fix", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -515,6 +515,14 @@ describe("gates", () => {
     expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
     expect(gateLooser("acceptResults", "auto")).toBe(true);
     expect(gateLooser("acceptResults", "ask")).toBe(false);
+  });
+
+  it("take what happens to an upheld finding only as fix or ask, and neither is looser", () => {
+    for (const value of ["fix", "ask"] as const) {
+      expect(setConfigValue({}, "gates.upheldFindings", value)).toEqual({ gates: { upheldFindings: value } });
+      expect(gateLooser("upheldFindings", value)).toBe(false);
+    }
+    expect(() => setConfigValue({}, "gates.upheldFindings", "accept")).toThrow(ConfigError);
   });
 
   it("take relative globs as sensitive files that need no question, with a repo or without, and any entry is looser", () => {

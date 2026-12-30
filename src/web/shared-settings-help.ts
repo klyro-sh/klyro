@@ -329,6 +329,23 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/pipeline/acceptance.ts",
     related: ["gates.autoMerge", "gates.requireSignature"],
   },
+  "gates.upheldFindings": {
+    title: "Review findings the AI review keeps",
+    what: "What happens when a worker contests a finding of the AI review and the next review keeps it. With fix, Klyro tells the worker to fix it and asks you nothing. A finding that cannot be fixed goes to the track's manager, who asks you only when nothing else settles it. With ask, you are asked about each one, and the pull request waits for your answer. It holds for every track; no track switch overrides it.",
+    when: "Set it to ask when you want to decide about each kept finding yourself.",
+    default: "fix: the worker fixes it, and nobody asks you.",
+    options: [
+      { value: "fix", text: "Klyro tells the worker to fix the finding. Only the track's manager can ask you about it." },
+      { value: "ask", text: "Each kept finding waits for your answer in the inbox: accept it, or have the worker fix it." },
+    ],
+    risk: "high",
+    confirm: {
+      text: "With fix, nobody asks you about a finding the AI review keeps: the worker is told to fix it. With ask, each one waits for you. Accepting a finding still needs your signature either way. Change it?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/held-findings.ts",
+    related: ["gates.acceptResults", "gates.requireSignature"],
+  },
   "gates.sensitiveExcept": {
     title: "Sensitive files that need no question",
     what: "Globs of files on Klyro's built-in sensitive list, such as build.ts, whose change no longer makes the clerk ask before a merge. Start one with owner/repo: to limit it to that repo, as in my-org/app:build.ts. Klyro's own guard and update code needs klyro-sh/klyro: in front. * and ** match no name that starts with a dot, so name .github/** itself. Your own sensitive paths still ask, and so do an ask-before-merge label, a changed dependency while its gate is on, and a track without auto merge. A PR you were already asked about still waits for that answer.",

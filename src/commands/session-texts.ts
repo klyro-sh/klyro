@@ -21,6 +21,7 @@ export const CHECKED_COMMANDS: readonly string[] = [
   "forget",
   "worker ask",
   "decision ask-again",
+  "decision ask-finding",
   "decision withdraw",
   "overlaps accept",
   "track name",

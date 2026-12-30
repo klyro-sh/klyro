@@ -925,6 +925,7 @@ export const config = {
     { key: "gates.holdNewDependencies", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
     { key: "gates.requireSignature", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
     { key: "gates.acceptResults", group: "gates", type: "enum", nullable: false, choices: ["ask", "auto"], value: '"ask"', default: '"ask"', set: false, signed: true },
+    { key: "gates.upheldFindings", group: "gates", type: "enum", nullable: false, choices: ["fix", "ask"], value: '"fix"', default: '"fix"', set: false, signed: true },
     { key: "gates.messagePeople", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"decide"', default: '"ask"', set: true, signed: true, looser: true },
     { key: "gates.breakingChanges", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"ask"', default: '"ask"', set: false, signed: true },
     { key: "gates.folderTrust", group: "gates", type: "list", nullable: false, value: JSON.stringify([LONG_REPO.toLowerCase()]), default: "[]", set: true, signed: true, looser: true },

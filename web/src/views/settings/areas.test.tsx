@@ -22,7 +22,7 @@ describe("settings areas", () => {
     expect(areaOf("sessions.agentRuntimes.klyro-code-reviewer")).toBe("roles");
   });
 
-  it("holds exactly the twenty-one signed keys of Safety", () => {
+  it("holds exactly the twenty-two signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
       "sessions.sandbox.enabled",
@@ -37,6 +37,7 @@ describe("settings areas", () => {
       "gates.holdNewDependencies",
       "gates.requireSignature",
       "gates.acceptResults",
+      "gates.upheldFindings",
       "gates.messagePeople",
       "gates.breakingChanges",
       "gates.folderTrust",

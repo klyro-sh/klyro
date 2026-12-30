@@ -1055,6 +1055,7 @@ describe("the config keys", () => {
       "gates.holdNewDependencies",
       "gates.requireSignature",
       "gates.acceptResults",
+      "gates.upheldFindings",
       "gates.sensitiveExcept",
       "gates.messagePeople",
       "gates.breakingChanges",
@@ -1326,6 +1327,7 @@ describe("the config keys", () => {
   it.each([
     ["gates.autoMerge", "true", { autoMerge: true }],
     ["gates.acceptResults", "auto", { acceptResults: "auto" }],
+    ["gates.upheldFindings", "ask", { upheldFindings: "ask" }],
     ["gates.messagePeople", "decide", { messagePeople: "decide" }],
     ["gates.breakingChanges", "decide", { breakingChanges: "decide" }],
     ["gates.folderTrust", '["o/r"]', { folderTrust: ["o/r"] }],
