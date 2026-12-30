@@ -36,7 +36,7 @@ import type { SessionRecord } from "../src/sessions/registry.js";
 import type { ResumeOutcome, ResumeStart, SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
-import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeGraphQlFetch, fakeRunner, offlineTracks, tempDir, tempPaths } from "./helpers.js";
 import * as codex from "./fixtures/codex/screens-0.180.0.js";
 import { clerkScreens } from "../src/context.js";
 import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
@@ -260,6 +260,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
   const deps = (dryRun = false): ClerkDeps => ({
       budgetGuardPercent: 20,
       tracks: {
+        ...offlineTracks,
         read: async (ref) => {
           if (track.fail) throw new Error("GitHub is down");
           return {

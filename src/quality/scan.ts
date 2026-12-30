@@ -749,8 +749,12 @@ export function scanFile(stateDir: string, repo: string, head: string): string {
 /** The file of one commit of a repo in a folder of the state: `<state>/<folder>/<owner>__<repo>/<commit>.json`. */
 export function commitFile(stateDir: string, folder: "checks" | "sboms", repo: string, commit: string): string {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new ScanError(`"${commit}" is not a commit sha`);
-  const key = repo.toLowerCase().replace("/", "__").replace(/[^a-z0-9_.-]/g, "-");
-  return join(stateDir, folder, key, `${commit}.json`);
+  return join(repoFolder(stateDir, folder, repo), `${commit}.json`);
+}
+
+/** The folder of a repo's files in a folder of the state. */
+export function repoFolder(stateDir: string, folder: "checks" | "sboms", repo: string): string {
+  return join(stateDir, folder, repo.toLowerCase().replace("/", "__").replace(/[^a-z0-9_.-]/g, "-"));
 }
 
 export async function saveScan(stateDir: string, record: ScanRecord): Promise<string> {

@@ -22,6 +22,7 @@ import {
   type DraftEntry,
   type DraftPublishing,
   type DraftRevision,
+  type DraftSectionNotices,
   type DraftSections,
   draftSchema,
   type DraftState,
@@ -36,6 +37,7 @@ import {
   revisionHash,
   revisionSchema,
   schemaProblems,
+  sectionNoticesSchema,
   sectionsSchema,
   stepKind,
   summarySchema,
@@ -149,9 +151,35 @@ export interface PublishedTrack {
   readonly parent: NonNullable<PublishedStep["issue"]>;
 }
 
+export interface PublishedTracks {
+  readonly tracks: PublishedTrack[];
+  /** Each draft whose `draft.json` could not be read. While there is one, a track that is not in `tracks` may still be published. */
+  readonly problems: DraftProblem[];
+}
+
 export interface PublishedTickets {
   readonly tickets: PublishedTicket[];
   /** Each draft that could not be read. While there is one, a ticket that is not in `tickets` may still be published. */
+  readonly problems: DraftProblem[];
+}
+
+/** A change of an approved section with the owner's login, as the runner recorded it. It can cover several edits: all since the text approved before, up to `editedAt`. */
+export interface SectionEdit {
+  readonly draft: string;
+  /** Its place in the draft's `sections.json`, counted from 1. */
+  readonly number: number;
+  /** The ticket's key. */
+  readonly key: string;
+  readonly hash: string;
+  /** When the runner recorded it. */
+  readonly at: string;
+  /** The time of the newest edit. */
+  readonly editedAt: string;
+}
+
+export interface SectionEdits {
+  readonly edits: SectionEdit[];
+  /** Each draft whose edits could not be read. */
   readonly problems: DraftProblem[];
 }
 
@@ -185,7 +213,7 @@ const versionSchema = z.looseObject({ version: z.number() });
  * `approvalStanding` before each step.
  *
  * `recordSection` takes its caller's word that the owner approved a section
- * after publishing.
+ * after publishing, and `settleEdit` that the owner asks.
  *
  * Every write takes the lock file in `<state>/drafts/`: the live feed watches
  * that folder alone (`feedWatch` in `src/context.ts`), so a new write keeps to
@@ -433,18 +461,69 @@ export class DraftStore {
     return { tickets, problems };
   }
 
+  /**
+   * Every edit of an approved section with the owner's login that the owner
+   * has not settled. A `sections.json` whose `draft.json` is missing is a
+   * problem too, so that it hides no edit.
+   */
+  async openEdits(): Promise<SectionEdits> {
+    const { drafts, problems } = await this.list();
+    const edits: SectionEdit[] = [];
+    const read = async (id: string, open: () => Promise<SectionEdit[]>) => {
+      try {
+        edits.push(...(await open()));
+      } catch (error) {
+        if (!(error instanceof DraftError)) throw error;
+        problems.push({ draft: id, problem: error.message });
+      }
+    };
+    // Taken before the loops: `read` adds to `problems`.
+    const listed = new Set([...drafts.map(({ id }) => id), ...problems.map(({ draft }) => draft)]);
+    for (const draft of drafts) {
+      await read(draft.id, async () => {
+        const recorded = this.editsOf(draft, await this.readSections(draft.id));
+        const settled = recorded.length === 0 ? [] : await this.readNotices(draft.id);
+        return recorded.filter((edit) => !isSettled(settled, edit));
+      });
+    }
+    for (const id of await this.ids()) {
+      if (listed.has(id)) continue;
+      await read(id, async () => {
+        if ((await readText(this.sectionsFile(id))) !== undefined) throw new DraftDamagedError(this.draftFile(id), "it is missing");
+        return [];
+      });
+    }
+    return { edits, problems };
+  }
+
+  /** Records that the owner settled the edit with this number. `settled` is false, with nothing written, when they had before. */
+  async settleEdit(id: string, number: number): Promise<{ readonly edit: SectionEdit; readonly settled: boolean }> {
+    // Refuses an unknown draft before the lock, which writes in the folder of the drafts. The read under the lock is the one that counts.
+    await this.get(id);
+    return this.locked(async () => {
+      const edit = this.editsOf(await this.get(id), await this.readSections(id)).find((recorded) => recorded.number === number);
+      if (edit === undefined) throw new DraftError(`draft ${id} has no edit of an approved section with that number`);
+      const settled = await this.readNotices(id);
+      if (isSettled(settled, edit)) return { edit, settled: false };
+      const { hash, at } = edit;
+      await this.write(this.noticesFile(id), { version: DRAFT_VERSION, draft: id, settled: [...settled, { number, hash, at }] });
+      return { edit, settled: true };
+    });
+  }
+
   /** The tickets of one draft as `publishedTickets` gives them; it throws when that draft cannot be read. */
   async publishedTicketsOf(id: string): Promise<PublishedTicket[]> {
     return this.ticketsOf(await this.get(id));
   }
 
-  /** Every draft whose record of publishing says that its parent issue was opened, whatever became of it. A draft that cannot be read is left out: `publishedTickets` names it. */
-  async publishedTracks(): Promise<PublishedTrack[]> {
-    const { drafts } = await this.list();
-    return drafts.flatMap(({ id, state, publishing }) => {
+  /** Every draft whose record of publishing says that its parent issue was opened, whatever became of it. */
+  async publishedTracks(): Promise<PublishedTracks> {
+    const { drafts, problems } = await this.list();
+    const tracks = drafts.flatMap(({ id, state, publishing }) => {
       const parent = publishing?.steps.find(({ name, doneAt }) => stepKind(name) === "parent" && doneAt !== undefined)?.issue;
       return publishing === undefined || parent === undefined ? [] : [{ draft: id, state, revision: publishing.revision, parent }];
     });
+    return { tracks, problems };
   }
 
   /** What `draft.json` holds: a draft's state, its list of revisions, the owner's approvals and returns, and the record of publishing. */
@@ -460,16 +539,9 @@ export class DraftStore {
 
   /** Every draft whose `draft.json` can be read, and a problem for each that cannot. */
   async list(): Promise<DraftList> {
-    let names: string[];
-    try {
-      names = await readdir(this.dir);
-    } catch (error) {
-      if (isNotFound(error)) return { drafts: [], problems: [] };
-      throw error;
-    }
     const drafts: Draft[] = [];
     const problems: DraftProblem[] = [];
-    for (const id of names.filter((name) => DRAFT_ID.test(name)).sort()) {
+    for (const id of await this.ids()) {
       try {
         drafts.push(await this.get(id));
       } catch (error) {
@@ -480,6 +552,16 @@ export class DraftStore {
       }
     }
     return { drafts: drafts.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)), problems };
+  }
+
+  /** The ids that have a folder, sorted, an unfinished `create`'s included. */
+  private async ids(): Promise<string[]> {
+    try {
+      return (await readdir(this.dir)).filter((name) => DRAFT_ID.test(name)).sort();
+    } catch (error) {
+      if (isNotFound(error)) return [];
+      throw error;
+    }
   }
 
   /** One revision, checked against its hash and its entry in `draft.json`; the newest by default. */
@@ -554,6 +636,31 @@ export class DraftStore {
     return sections;
   }
 
+  /** The entries of `sections.json` that are the owner's edits. One of a ticket `draft.json` does not list as published is damage: left out, it would hide the edit. */
+  private editsOf(draft: Draft, sections: DraftSections["sections"]): SectionEdit[] {
+    const tickets = publishedOf(draft, sections);
+    return sections.flatMap(({ ticket, hash, at, approved }, index) => {
+      if (approved.kind !== "owner-edit") return [];
+      const key = tickets.find(({ id }) => id === ticket)?.key;
+      if (key === undefined) throw new DraftDamagedError(this.draftFile(draft.id), "publishing: lacks a ticket that sections.json names");
+      return [{ draft: draft.id, number: index + 1, key, hash, at, editedAt: approved.editedAt }];
+    });
+  }
+
+  /** What the owner settled. A file that is missing or cannot be read settles nothing, so it hides no edit, and the next settling writes it new. */
+  private async readNotices(id: string): Promise<DraftSectionNotices["settled"]> {
+    const file = this.noticesFile(id);
+    try {
+      const text = await readText(file);
+      if (text === undefined) return [];
+      const { draft, settled } = parseFile(file, text, sectionNoticesSchema);
+      return draft === id ? settled : [];
+    } catch (error) {
+      if (error instanceof DraftError) return [];
+      throw error;
+    }
+  }
+
   /** Writes the next revision's file, then the `draft.json` that lists it. Call it under the lock. */
   private async append(draft: Draft, made: Pick<DraftRevision, "author" | "summary" | "content" | "at">): Promise<DraftWrite> {
     const last = draft.revisions.at(-1)?.number ?? null;
@@ -586,7 +693,7 @@ export class DraftStore {
     return withLock(join(this.dir, ".lock"), { clock: this.clock, waitMs: 60_000, retryMs: 100 }, fn);
   }
 
-  private write(file: string, value: Draft | DraftRevision | DraftSections): Promise<void> {
+  private write(file: string, value: Draft | DraftRevision | DraftSections | DraftSectionNotices): Promise<void> {
     return writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
   }
 
@@ -600,6 +707,10 @@ export class DraftStore {
 
   private sectionsFile(id: string): string {
     return join(this.dir, id, "sections.json");
+  }
+
+  private noticesFile(id: string): string {
+    return join(this.dir, id, "section-notices.json");
   }
 
   private revisionFile(id: string, number: number): string {
@@ -629,6 +740,9 @@ function publishedOf({ id: draft, state, publishing }: Draft, sections: DraftSec
     return [{ key: issue.key, draft, state, revision: publishing.revision, id, approvedHash: later?.hash ?? sectionHash, ...(later === undefined ? {} : { approved: later.approved }) }];
   });
 }
+
+const isSettled = (settled: DraftSectionNotices["settled"], { number, hash, at }: SectionEdit): boolean =>
+  settled.some((entry) => entry.number === number && entry.hash === hash && entry.at === at);
 
 /** The steps that publish this revision. */
 function stepsOf(revision: DraftRevision): PublishStep[] {
