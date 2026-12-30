@@ -1,5 +1,5 @@
 /**
- * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
+ * Types shared by the server and the web app's admin pages: Health, Improve, Activity, SBOMs,
  * and the Settings page's config rows, the config file, Passkey and Remote access.
  * Like shared.ts, this file imports only types, from files that take nothing of Node's,
  * so the browser bundle can use it.
@@ -362,6 +362,45 @@ export interface ActivityView {
   readonly devices: readonly ActivityDevice[];
   /** The sign-in store could not be read, so no device has a label. */
   readonly devicesUnread?: true;
+}
+
+// ---- SBOMs ----
+
+/** The formats an SBOM is stored in, in the order the page offers them. */
+export const SBOM_FORMATS = ["cyclonedx", "spdx"] as const;
+export type SbomFormat = (typeof SBOM_FORMATS)[number];
+
+/** One lockfile of an SBOM. Its texts are other people's: the page shows them through `visibleLine`. */
+export type SbomLockfileRow =
+  | {
+      readonly file: string;
+      /** How many packages it has. */
+      readonly packages: number;
+      /** There when the tool could not look at all of it: its reasons, which may be none. */
+      readonly incomplete?: readonly string[];
+    }
+  | { readonly file: string; readonly problem: string };
+
+/** A repo and the SBOM of its default branch: made, none yet, or with files that could not be read. */
+export type SbomRepoRow =
+  | {
+      readonly repo: string;
+      readonly state: "made";
+      readonly branch: string;
+      readonly commit: string;
+      readonly at: string;
+      /** In the record's order: a download names one by its place. */
+      readonly lockfiles: readonly SbomLockfileRow[];
+      /** The lockfiles that are not in it. */
+      readonly leftOut: readonly string[];
+      /** How many more there are than `leftOut` names. */
+      readonly leftOutMore?: number;
+    }
+  | { readonly repo: string; readonly state: "none" | "unread" };
+
+/** The SBOMs tab: every repo Klyro has an SBOM of, by name. */
+export interface SbomsView {
+  readonly repos: readonly SbomRepoRow[];
 }
 
 // ---- The history of settings ----

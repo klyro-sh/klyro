@@ -3043,6 +3043,104 @@
         }
       }
     },
+    "/admin/sboms": {
+      "get": {
+        "operationId": "getSboms",
+        "summary": "The newest SBOM of each repo's default branch: its branch, commit, time, lockfiles with their number of packages, and the lockfiles it leaves out; no package, and no document",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SbomsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/sboms/document": {
+      "get": {
+        "operationId": "getSbomDocument",
+        "summary": "The stored SBOM of one lockfile in a repo's newest SBOM; 409 once Klyro made one of a newer commit",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "description": "owner/repo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "required": true,
+            "description": "the commit GET /admin/sboms names",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lockfile",
+            "in": "query",
+            "required": true,
+            "description": "the lockfile's place in that list, from 0",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "description": "cyclonedx or spdx",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SbomDocument"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/settings-history": {
       "get": {
         "operationId": "getSettingsHistory",
@@ -11360,6 +11458,153 @@
         },
         "required": [
           "runtimes"
+        ],
+        "additionalProperties": false
+      },
+      "SbomDocument": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {},
+        "description": "The CycloneDX or SPDX document as it is stored."
+      },
+      "SbomLockfile": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "packages": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "How many packages it has."
+              },
+              "incomplete": {
+                "description": "There when the tool could not look at all of it: its reasons, which may be none.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "file",
+              "packages"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string",
+                "description": "Why it has no SBOM."
+              }
+            },
+            "required": [
+              "file",
+              "problem"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SbomRepo": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "const": "made"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              },
+              "lockfiles": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SbomLockfile"
+                },
+                "description": "In the SBOM's order: a download names one by its place, from 0."
+              },
+              "leftOut": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The lockfiles that are not in it."
+              },
+              "leftOutMore": {
+                "description": "How many more there are than leftOut names.",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "repo",
+              "state",
+              "branch",
+              "commit",
+              "at",
+              "lockfiles",
+              "leftOut"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "unread"
+                ],
+                "description": "There is no SBOM yet, or its files could not be read."
+              }
+            },
+            "required": [
+              "repo",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SbomsView": {
+        "type": "object",
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SbomRepo"
+            }
+          }
+        },
+        "required": [
+          "repos"
         ],
         "additionalProperties": false
       },

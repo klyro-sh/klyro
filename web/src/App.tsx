@@ -97,6 +97,8 @@ function systemTab(path: ViewPath): SystemTab | undefined {
       return "improve";
     case "/system?tab=activity":
       return "activity";
+    case "/system?tab=sboms":
+      return "sboms";
     default:
       return undefined;
   }

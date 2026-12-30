@@ -12,7 +12,7 @@
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), and with the long question of a worker (`longQuestionProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
- * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
+ * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), a download from its SBOMs tab (`sbomDownloadProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`), the list of a dropdown open on three pages (`selectOpenProblems`), and that each view uses the whole width of a wide window (`wideProblems`). Last, it opens some sections
@@ -68,6 +68,7 @@ import {
   SIGN_IN_FIXTURES,
   sessionScreen,
   RUNTIME_SIGN_IN_FIXTURES,
+  SBOM_DOCUMENT,
   SIGN_IN_RUNTIME,
   STUDIO_FIXTURES,
   TAILSCALE_FIXTURES,
@@ -2371,6 +2372,33 @@ async function healthFixesProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `sbom-download`: a press on a download button of /system?tab=sboms saves the document under its name, with the
+ * page's own Content-Security-Policy. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function sbomDownloadProblems(browser: Browser): Promise<string[]> {
+  const view = "/system?tab=sboms";
+  const button = "CycloneDX of web/package-lock.json in klyro-sh/klyro";
+  const wanted = "klyro-sh-klyro-1a2b3c4-web-package-lock.json.cdx.json";
+  const { context, page, errors } = await open(browser, "light", 1280);
+  const problems: Problem[] = [];
+  try {
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, view, `${view} light 1280 (download)`));
+    await page.goto(`${ORIGIN}${view}`, { waitUntil: "networkidle" });
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: STEP_MS }), page.getByRole("button", { name: button, exact: true }).click({ timeout: STEP_MS })]);
+    if (download.suggestedFilename() !== wanted) problems.push({ selector: button, detail: `name: ${download.suggestedFilename()}, not ${wanted}` });
+    const text = await readFile(await download.path(), "utf8");
+    if (text !== `${JSON.stringify(SBOM_DOCUMENT, null, 2)}\n`) problems.push({ selector: button, detail: `content: ${text.slice(0, 80)}` });
+  } catch (error) {
+    problems.push({ selector: button, detail: `no file arrived: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}` });
+  } finally {
+    await context.close();
+  }
+  problems.push(...errors.map((detail) => ({ selector: button, detail })));
+  console.log(`sbom-download ${view} light 1280: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  return problems.map((p) => `${view} light 1280 sbom-download ${p.selector} ${p.detail}`);
+}
+
 /** What phone.ts needs of this file. */
 function phoneTools(browser: Browser): PhoneTools {
   return {
@@ -2593,7 +2621,7 @@ async function baselineEntries(): Promise<string[] | undefined> {
 }
 
 /** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client, the Inbox with nothing waiting, the approval of a draft and the sign-ins to a runtime and to GitHub. `viewAddress` has the address of each that does not open at its own name. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"] as const;
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -2792,6 +2820,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await improveOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await sbomDownloadProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

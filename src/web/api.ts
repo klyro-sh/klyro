@@ -117,6 +117,8 @@ import {
   runtimeSignInBody,
   runtimeSignInResultSchema,
   runtimesViewSchema,
+  sbomDocumentSchema,
+  sbomsViewSchema,
   settingsHistorySchema,
   signedBody,
 } from "./schemas-admin.js";
@@ -124,6 +126,7 @@ import { draftApproveBody, draftChallengeBody, draftChallengeSchema, draftChecks
 import { environmentChallengeBody, environmentChallengeSchema, environmentChangeBody, environmentSignBody, environmentsSchema } from "./schemas-environments.js";
 import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 import { NOT_NOW_DAYS } from "./shared-actions.js";
+import { SBOM_FORMATS } from "./shared-admin.js";
 
 /**
  * Klyro's JSON API, version 1 (SPEC "API"). This table is the one list of
@@ -332,6 +335,24 @@ export const API_ROUTES: readonly ApiRoute[] = [
     summary: "Who made each recent change in the web app or with a command in a terminal: the newest 200 lines of the activity log that match, newest first",
     query: { client: `only lines of this client: ${ACTIVITY_CLIENTS.join(", ")}`, device: "only lines of the device with this id, or none for lines with no device" },
     response: activityViewSchema,
+    remote: "local-only",
+  },
+  {
+    id: "getSboms",
+    method: "GET",
+    path: "/admin/sboms",
+    summary: "The newest SBOM of each repo's default branch: its branch, commit, time, lockfiles with their number of packages, and the lockfiles it leaves out; no package, and no document",
+    response: sbomsViewSchema,
+    remote: "local-only",
+  },
+  {
+    id: "getSbomDocument",
+    method: "GET",
+    path: "/admin/sboms/document",
+    summary: "The stored SBOM of one lockfile in a repo's newest SBOM; 409 once Klyro made one of a newer commit",
+    query: { repo: "owner/repo", commit: "the commit GET /admin/sboms names", lockfile: "the lockfile's place in that list, from 0", format: SBOM_FORMATS.join(" or ") },
+    requiredQuery: ["repo", "commit", "lockfile", "format"],
+    response: sbomDocumentSchema,
     remote: "local-only",
   },
   {

@@ -135,6 +135,7 @@ describe("the places", () => {
     ["/system", [["System", "page"], ["More", "true"]]],
     ["/system?tab=improve", [["System", "page"], ["More", "true"]]],
     ["/system?tab=activity", [["System", "page"], ["More", "true"]]],
+    ["/system?tab=sboms", [["System", "page"], ["More", "true"]]],
     ["/settings", [["Settings", "page"], ["More", "true"]]],
   ])("marks the open place at %s, and More for a place a phone reaches through it", async (path, expected) => {
     await show(path);
@@ -213,7 +214,7 @@ describe("the counts", () => {
   });
 
   it("reads /api/now on the Inbox and the Board only", async () => {
-    for (const path of ["/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/settings", "/more", "/design"]) {
+    for (const path of ["/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/system?tab=sboms", "/settings", "/more", "/design"]) {
       await show(path);
       expect(loads("/api/now"), path).toBe(0);
       cleanup();
@@ -254,7 +255,7 @@ describe("the counts", () => {
 });
 
 describe("the tab title", () => {
-  it.each([["/system", "Health"], ["/system?tab=updates", "Updates"], ["/system?tab=improve", "Improve"], ["/system?tab=activity", "Activity"], ["/design", "Design"], ["/inbox", "Inbox"], ["/more", "More"]])("at %s names %s", async (path, label) => {
+  it.each([["/system", "Health"], ["/system?tab=updates", "Updates"], ["/system?tab=improve", "Improve"], ["/system?tab=activity", "Activity"], ["/system?tab=sboms", "SBOMs"], ["/design", "Design"], ["/inbox", "Inbox"], ["/more", "More"]])("at %s names %s", async (path, label) => {
     await show(path);
     expect(document.title).toBe(`${label} · Klyro`);
   });

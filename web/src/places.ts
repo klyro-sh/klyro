@@ -52,6 +52,7 @@ export const TITLES = {
   "/system?tab=updates": "Updates",
   "/system?tab=improve": "Improve",
   "/system?tab=activity": "Activity",
+  "/system?tab=sboms": "SBOMs",
   "/settings": "Settings",
   "/more": "More",
   "/design": "Design",

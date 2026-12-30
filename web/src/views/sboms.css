@@ -1,0 +1,10 @@
+/* The System page's SBOMs tab: each repo with its lockfiles. Classes start sboms-. */
+.sboms-intro { max-width: 72ch; margin: var(--space-3) 0 0; }
+.sboms-repo { overflow-wrap: anywhere; }
+.sboms-lockfiles { list-style: none; margin: var(--space-4) 0 0; padding: 0; }
+.sboms-lockfiles > li { padding: var(--space-5) 0; border-top: 1px solid var(--line); }
+.sboms-lockfile { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-6); }
+.sboms-lockfile > p { flex: 1 1 16rem; min-width: 0; max-width: 72ch; margin: 0; }
+.sboms-downloads { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.sboms-incomplete, .sboms-failed, .sboms-left-out { max-width: 72ch; margin: var(--space-3) 0 0; }
+.sboms-failed { color: var(--bad); }
