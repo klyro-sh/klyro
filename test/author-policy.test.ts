@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -13,7 +13,7 @@ import { AUTHOR_COMMANDS, AUTHOR_REFUSED } from "../src/sessions/author-commands
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "../src/sessions/protected-paths.js";
 import { AUTHOR_CLOSED_HOME, AUTHOR_CLOSED_STATE, AUTHOR_DENY, AUTHOR_OPEN_STATE, buildSecurityPolicy, ownMcpAddresses, type SessionSettingsInput } from "../src/sessions/sandbox.js";
 import { sessionSecurityPolicy, type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
-import { fakeRunner, tempPaths } from "./helpers.js";
+import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** What a `track-author` session may reach (SPEC.md "The author role"). Nothing starts one yet. */
 
@@ -46,6 +46,7 @@ const INPUT: SessionSettingsInput = {
   autoCompactPercent: null,
   remoteControl: "off",
   ownMcpAddresses: ownMcpAddresses(6767),
+  stateEntries: [],
 };
 
 interface Rendered {
@@ -103,6 +104,9 @@ describe("a track author without a sandbox", () => {
   it("gets no policy from the builder, and no settings from Claude Code's renderer", () => {
     expect(() => buildSecurityPolicy({ ...INPUT, sandbox: false })).toThrow("track-author");
     expect(() => buildSecurityPolicy({ ...INPUT, failIfUnavailable: false })).toThrow("track-author");
+    const { stateEntries: _entries, ...unread } = INPUT;
+    expect(() => buildSecurityPolicy(unread)).toThrow("track-author");
+    expect(() => buildSecurityPolicy({ ...unread, role: "worker" })).not.toThrow();
     const policy = buildSecurityPolicy(INPUT);
     for (const lost of [{ sandbox: null }, { rules: null }, { rules: null, sandbox: null }]) expect(() => renderClaudeSettings({ ...policy, ...lost })).toThrow("track-author");
     expect(() => renderClaudeSettings(policy)).not.toThrow();
@@ -242,9 +246,9 @@ describe("what a track author may read", () => {
     "`findings-promote-${id}.lock`": [],
     "`trust-${name}.lock`": [],
     "`.doctor-${randomBytes(4).toString(\"hex\")}`": [],
-    // src/pipeline/trust.ts: `repos/<owner>/<repo>`; src/snapshot.ts: what is in `managers/`.
+    // src/pipeline/trust.ts: `repos/<owner>/<repo>`; src/snapshot.ts: what is in `managers/`; src/quality/scan.ts: a repo's folder of scans or of SBOMs.
     "...below": ["repos"],
-    folder: ["managers"],
+    folder: ["managers", "checks", "sboms"],
     path: ["managers"],
   };
 
@@ -307,12 +311,104 @@ describe("what a track author may read", () => {
   });
 
   it("is decided for the names that src/ builds another way or SPEC.md lists", () => {
-    const folders = ["repos", "worktrees", "events", "managers", "triage", "checked", "checks", "handoff", "cache", "codex-home", "run", "sent", "logs", "reports", "admin", "egress-ca", "github-budget", "update"];
-    const files = ["friction.log", "findings.json", "activity-log.jsonl", "chat-questions.jsonl", "helper-runs.jsonl", "session-runtimes.jsonl", "settings.log", "overlaps.json", "job-failures.json"];
+    const folders = ["repos", "worktrees", "events", "managers", "triage", "checked", "checks", "handoff", "cache", "codex-home", "run", "sent", "logs", "reports", "admin", "egress-ca", "github-budget", "update", "sboms"];
+    const files = ["friction.log", "findings.json", "activity-log.jsonl", "chat-questions.jsonl", "helper-runs.jsonl", "session-runtimes.jsonl", "settings.log", "overlaps.json", "job-failures.json", "signals.json", "weekly-usage.json"];
     const triage = ["triage-changes.json", "triage-held.json", "triage-runs.jsonl", "triage-standing.json", "triage-trouble.json", "triage.last", "triage.resumed"];
     expect(AUTHOR_CLOSED_STATE).toEqual(expect.arrayContaining([...folders.map((name) => `${name}/**`), ...files, ...triage]));
     expect(undecided([...folders, ...files, ...triage, "memory", "role-plugin", "authors"])).toEqual([]);
     expect(AUTHOR_OPEN_STATE).toEqual(["memory", "role-plugin", "authors"]);
+  });
+});
+
+describe("what stands in the state folder that no list names", () => {
+  const KNOWN_FILES = ["friction.log", "sessions.json", "passkey.json"];
+  const KNOWN_FOLDERS = ["repos", "decisions", "codex-home", "memory", "role-plugin", "authors"];
+  const PASSING = ["clerk.lock", ".friction.log.0123456789ab.tmp", ".doctor-0123abcd"];
+
+  /** A real state folder with these files and folders, and the link that names it. */
+  async function folder(files: readonly string[], folders: readonly string[] = []): Promise<{ readonly link: string; readonly real: string }> {
+    const root = await realpath(await tempDir());
+    const real = join(root, "real");
+    const link = join(root, "state");
+    await mkdir(real);
+    await symlink(real, link);
+    for (const name of files) await writeFile(join(real, name), "");
+    for (const name of folders) await mkdir(join(real, name));
+    return { link, real };
+  }
+  const policyOver = (dir: string, role: SessionRole = "track-author") => sessionSecurityPolicy({ ...deps(), stateDir: dir }, role, claude);
+  const readsOver = async (dir: string, role?: SessionRole) => ((await policyOver(dir, role)).rules ?? []).flatMap((rule) => (rule.kind === "read" ? [rule.path] : []));
+  const both = (dirs: readonly string[], names: readonly string[]) => dirs.flatMap((dir) => names.flatMap((name) => [`${dir}/${name}`, `${dir}/${name}/**`]));
+
+  it("is closed as a file and as a folder, by both names of the state folder, for an author alone", async () => {
+    const { link, real } = await folder(["new.json", ...KNOWN_FILES, ...PASSING], ["added", ...KNOWN_FOLDERS]);
+    const known = await folder([]);
+    const base = (await readsOver(known.link)).map((path) => path.replace(known.link, link).replace(known.real, real));
+    // Exactly these four rules a name of the folder come on top, last and in the order of the names.
+    expect(await readsOver(link)).toEqual([...base, ...both([link, real], ["added", "new.json"])]);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      expect((await readsOver(link, role)).filter((path) => /\/(?:added|new\.json)(?:\/|$)/.test(path)), role).toEqual([]);
+    }
+  });
+
+  it("is a folder too when its name is one of a lock, a temporary file or doctor's probe", async () => {
+    const names = [".doctor-0123abcd", ".x.0123456789ab.tmp", "x.lock"];
+    const { link, real } = await folder([], names);
+    expect(await readsOver(link)).toEqual(expect.arrayContaining(both([link, real], names)));
+    // And a file whose name is only like one of them.
+    const like = [".doctor-0123abcde", ".x.0123.tmp", "x.lock.json"];
+    const other = await folder(like);
+    expect(await readsOver(other.link)).toEqual(expect.arrayContaining(both([other.link, other.real], like)));
+  });
+
+  it("changes no byte of the settings while every name is known, and gives the same ones in any order", async () => {
+    const bytes = (stateEntries: readonly string[]) => settingsBytes(renderClaudeSettings(buildSecurityPolicy({ ...INPUT, stateEntries })));
+    const none = bytes([]);
+    const known = [...AUTHOR_CLOSED_STATE.map((path) => path.replace("/**", "")), ...AUTHOR_OPEN_STATE, "decisions", "identity", "drafts", "sessions", "passkey.json", "clerk.json", "restore.json"];
+    expect(bytes(known)).toBe(none);
+    for (const name of known) expect(bytes([name]), name).toBe(none);
+    expect(bytes(["b", "a", "B", "a"])).toBe(bytes(["B", "a", "b"]));
+    expect(bytes(["a"])).not.toBe(none);
+
+    const { link } = await folder([]);
+    const before = settingsBytes(renderClaudeSettings(await policyOver(link)));
+    for (const name of KNOWN_FOLDERS) await mkdir(join(link, name));
+    for (const name of [...KNOWN_FILES, ...PASSING]) await writeFile(join(link, name), "");
+    expect(settingsBytes(renderClaudeSettings(await policyOver(link)))).toBe(before);
+  });
+
+  it("closes the whole of an entry that every session is refused only a part of", () => {
+    const paths = (buildSecurityPolicy({ ...INPUT, configDir: `${stateDir}/own/config`, stateEntries: ["own"] }).rules ?? []).flatMap((rule) => (rule.kind === "read" ? [rule.path] : []));
+    expect(paths).toEqual(expect.arrayContaining(both([stateDir], ["own"])));
+  });
+
+  it("refuses an author when a rule could not close it, and names it escaped", async () => {
+    for (const [name, shown] of [["a*b", "a*b"], ["a b", "a b"], ["a(b)", "a(b)"], ["a\nb", "a\\u000ab"]] as const) {
+      const { link } = await folder([name, "z*"]);
+      const error = await policyOver(link).then(() => undefined, (e: Error) => e);
+      expect(error?.message, shown).toContain(`"${shown}"`);
+      expect(error?.message, shown).toContain("move or rename it");
+      expect(error?.message.replaceAll(link, ""), shown).not.toMatch(/[\n/]/);
+      await expect(policyOver(link, "worker"), shown).resolves.toBeDefined();
+    }
+    // A link of any name that no list has, also one named as a lock.
+    for (const name of ["linked", "x.lock"]) {
+      const { link, real } = await folder([]);
+      await symlink(await tempDir(), join(real, name));
+      await expect(policyOver(link), name).rejects.toThrow(`"${name}" in Klyro's state folder is a link`);
+    }
+  });
+
+  it("refuses an author when the folder cannot be read, and takes one that is not there as empty", async () => {
+    const root = await tempDir();
+    await writeFile(join(root, "file"), "");
+    await expect(policyOver(join(root, "file"))).rejects.toThrow(`could not read its state folder ${join(root, "file")} (ENOTDIR)`);
+    const { link, real } = await folder([]);
+    await chmod(real, 0o000);
+    // Root reads every folder.
+    if (process.getuid?.() !== 0) await expect(policyOver(link)).rejects.toThrow("(EACCES)");
+    await chmod(real, 0o700);
+    await expect(policyOver(join(root, "none"))).resolves.toBeDefined();
   });
 });
 

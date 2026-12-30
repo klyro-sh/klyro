@@ -2547,7 +2547,12 @@ Its settings (see "Roles") and its security policy are built; nothing can start 
     A restore takes a command line only when it is confined exactly as its role is (`confinedAsRole` in `src/sessions/launch-record.ts`).
   - *What it may not read,* beside what no session may: everything Klyro keeps directly below its state folder (`AUTHOR_CLOSED_STATE` in `src/sessions/sandbox.ts`), Klyro's clones and worktrees, the event files and the logs among it, and what Claude Code keeps of every session in `~/.claude`: `projects/`, `file-history/` and `history.jsonl` (`AUTHOR_CLOSED_HOME`).
     Of the state folder three stay open (`AUTHOR_OPEN_STATE`): `memory/`, which `klyro recall` reads, `role-plugin/`, from which the session loads its skills, and `authors/`, for the author's own folder (klyro-sh/klyro#811) and its checkouts (klyro-sh/klyro#812).
-    A test fails until a name that Klyro's code newly joins to the state folder is in one of the lists.
+    What no list names is closed too: when an author's settings are built, `sessionSecurityPolicy` in `src/sessions/service.ts` reads what stands directly below the state folder, and each entry in no list gets a read rule for itself and one for everything in it.
+    Lock files, the temporary files of an atomic write and doctor's probe come and go, so a regular file with such a name gets none.
+    No author starts when that folder cannot be read, or when an entry in no list is a link or has a character in its name other than a letter, a digit, a dot, a dash or an underscore, since a rule might not close it; the refusal names it and says to move or rename it.
+    An entry that no list names stays readable when it is first written while an author runs, until the author's next start: klyro-sh/klyro#811 decides whether a running author ends then.
+    So the lists stay, and a test fails until a name that Klyro's code newly joins to the state folder is in one of them.
+    An unknown entry that appears or goes between a start and a restore changes the settings, so the restore is refused and the owner starts the author again.
   - *What it can still read:* every other file of the owner's that no deny rule names, as every session can, and the temp folder, where other sessions leave files.
     What it learns there can reach a draft.
     klyro-sh/klyro#811 decides whether an author gets a temp folder of its own.
@@ -7260,7 +7265,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   `klyro worker push` and `fetch` take the worktree from the session's record, never the working folder, check its `.git` pointer as the janitor does, run with the clone's git folder named, keep TLS verified, and refuse a clone with alternate object stores.
 - **Bash sandbox, track authors.**
   A track author's settings turn on the same sandbox with no folder, no host and no command outside it, whatever the owner's settings add, and also deny the web tools and every MCP server ("[The author role](#the-author-role)").
-  They also deny the reads in `AUTHOR_CLOSED_STATE` and `AUTHOR_CLOSED_HOME`, load no connector, no bundled skill and no `CLAUDE.md` (`disableClaudeAiConnectors`, `disableBundledSkills`, `claudeMdExcludes`), and set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`.
+  They also deny the reads in `AUTHOR_CLOSED_STATE` and `AUTHOR_CLOSED_HOME` and of every entry of the state folder that no list names, load no connector, no bundled skill and no `CLAUDE.md` (`disableClaudeAiConnectors`, `disableBundledSkills`, `claudeMdExcludes`), and set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`.
   Nothing starts one yet.
 - **Credentials as processes.**
   A few commands run outside a worker's sandbox (Claude Code's `excludedCommands`, from the list `EXCLUDED_COMMANDS`, only as their own command), so they read their own sign-in (the Keychain, gh's config) while the model cannot, with the limits "The try at the Keychain" names for a worker on Codex on macOS.

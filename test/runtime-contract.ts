@@ -233,6 +233,7 @@ function policyFor(role: SecurityPolicy["role"], sandbox: boolean, failIfUnavail
     autoCompactPercent: null,
     remoteControl: "owner",
     ownMcpAddresses: ownMcpAddresses(7171),
+    stateEntries: [],
   });
 }
 

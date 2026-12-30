@@ -391,6 +391,7 @@
       "Read(//klyro-test/state/egress-ca/**)",
       "Read(//klyro-test/state/github-budget/**)",
       "Read(//klyro-test/state/update/**)",
+      "Read(//klyro-test/state/sboms/**)",
       "Read(//klyro-test/state/activity-log.jsonl)",
       "Read(//klyro-test/state/ask-runs.jsonl)",
       "Read(//klyro-test/state/away)",
@@ -412,6 +413,7 @@
       "Read(//klyro-test/state/runner-waits.json)",
       "Read(//klyro-test/state/session-runtimes.jsonl)",
       "Read(//klyro-test/state/settings.log)",
+      "Read(//klyro-test/state/signals.json)",
       "Read(//klyro-test/state/triage-changes.json)",
       "Read(//klyro-test/state/triage-held.json)",
       "Read(//klyro-test/state/triage-runs.jsonl)",
@@ -420,6 +422,7 @@
       "Read(//klyro-test/state/triage.last)",
       "Read(//klyro-test/state/triage.resumed)",
       "Read(//klyro-test/state/verify.json)",
+      "Read(//klyro-test/state/weekly-usage.json)",
       "Read(~/.claude/projects/**)",
       "Read(~/.claude/file-history/**)",
       "Read(~/.claude/history.jsonl)"

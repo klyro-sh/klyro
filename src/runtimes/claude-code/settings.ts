@@ -215,7 +215,7 @@ function baseSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses
   return {
     disableAgentView: true,
     promptSuggestionEnabled: false,
-    ...(role !== "track-author" ? { statusLine: { type: "command", command: statusLineCommand() } } : {}),
+    ...(confined ? {} : { statusLine: { type: "command", command: statusLineCommand() } }),
     deniedMcpServers: ownMcpAddresses.map((address) => ({ serverUrl: mcpServerUrl(address) })),
     env: {
       CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
