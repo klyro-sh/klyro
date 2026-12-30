@@ -8,11 +8,13 @@ export interface TrackerTraits {
   readonly cachesTracks: boolean;
   /** Whether a ticket belongs to a team of the tracker, beside its repository. */
   readonly hasTeams: boolean;
+  /** Whether the tracker gives the text and the editor of each edit of a ticket's body (`readBodyHistory`). */
+  readonly keepsBodyHistory: boolean;
 }
 
 const TRAITS: Readonly<Record<TrackerId, TrackerTraits>> = {
-  github: { keepsLastStatus: true, cachesTracks: true, hasTeams: false },
-  linear: { keepsLastStatus: false, cachesTracks: false, hasTeams: true },
+  github: { keepsLastStatus: true, cachesTracks: true, hasTeams: false, keepsBodyHistory: true },
+  linear: { keepsLastStatus: false, cachesTracks: false, hasTeams: true, keepsBodyHistory: false },
 };
 
 /** The traits of the tracker that holds `provider`'s tickets. */

@@ -44,7 +44,7 @@ export async function approvedPlan(ref: TicketRef, { store, tracker }: PlanSourc
     const parent = await parentOf(ref, tracker);
     track = parent === undefined ? undefined : tracks.find((one) => sameTicket(parseTicketRef(one.parent.key), parent));
     if (track === undefined) {
-      if (problems.length > 0) return refused(`Klyro cannot tell whether an approved plan stands behind ${name}, because it could not read every draft:`, ...problems);
+      if (problems.length > 0) return refused(`Klyro cannot tell whether an approved plan stands behind ${name}, because it could not read every draft:`, ...problems.map(({ problem }) => problem));
       return { kind: "none", lines: [`No approved plan stands behind ${name}.`] };
     }
     // It throws when this draft's own tickets cannot be read, so that none of them passes for one added later.

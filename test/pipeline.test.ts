@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
-import { clerkScreens, clerkSignedIn, createClerk } from "../src/context.js";
+import { clerkScreens, clerkSignedIn, createClerk, publishedSections } from "../src/context.js";
+import { DraftStore } from "../src/drafts/store.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -43,6 +44,7 @@ import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
+import { holdsFile } from "../src/pipeline/holds.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
@@ -392,6 +394,7 @@ async function world(
       sessions: sessionHost,
       events: runnerEvents,
       overlaps,
+      sections: publishedSections(new DraftStore({ stateDir: dir, clock }), createTrackers(client)),
       stalls: async () => {
         if (stalls.error !== undefined) throw stalls.error;
         return stalls.list;
@@ -1278,6 +1281,7 @@ describe("runner claim order", () => {
           return { tickets, accepted: [], notes: [] };
         },
       },
+      sections: { published: async () => ({ tickets: [], problems: [] }) },
       stalls: async () => [],
       config: { maxWorkingSessions: max, budgetGuardPercent: 0 },
       stateDir: dir,
@@ -4656,6 +4660,7 @@ describe("clerk", () => {
           clock.advance(SETTLE_MS);
           await ok("clerk");
           expect(Object.keys(await holds())).toEqual([T]);
+          expect(existsSync(holdsFile(paths.stateDir))).toBe(false);
 
           if (by === "cli") await ok("ticket", "status", T, "held");
           else expect((await portalActions(deps).setTicketStatus(T, "held")).text).toBe("o/r#2 is now held.");

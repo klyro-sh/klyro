@@ -110,9 +110,8 @@ describe("publishedTickets", () => {
     const { tickets, problems } = await w.store.publishedTickets();
     expect(tickets.map((t) => [t.draft, t.id])).toEqual([[good, "a"], [good, "b"]]);
     expect(problems).toHaveLength(2);
-    expect(problems.filter((p) => p.includes(w.file(badDraft, "draft.json")))).toHaveLength(1);
-    expect(problems.filter((p) => p.includes(w.file(badSections)))).toHaveLength(1);
-    expect(problems.join()).not.toContain(TITLE);
+    expect(problems).toEqual(expect.arrayContaining([{ draft: badDraft, problem: expect.stringContaining(w.file(badDraft, "draft.json")) }, { draft: badSections, problem: expect.stringContaining(w.file(badSections)) }]));
+    expect(JSON.stringify(problems)).not.toContain(TITLE);
   });
 });
 
@@ -183,10 +182,10 @@ describe("recordSection", () => {
     await writeFile(w.file(id), text(id));
     const { tickets, problems } = await w.store.publishedTickets();
     expect(tickets).toEqual([]);
-    expect(problems).toEqual([expect.stringContaining(w.file(id))]);
+    expect(problems).toEqual([{ draft: id, problem: expect.stringContaining(w.file(id)) }]);
     const error = await w.record(id).then(() => undefined, (e: unknown) => e as Error);
     expect(error).toBeInstanceOf(kind);
-    expect(`${error?.message}${problems.join()}`).not.toContain(TITLE);
+    expect(`${error?.message}${JSON.stringify(problems)}`).not.toContain(TITLE);
     expect(await readFile(w.file(id), "utf8")).toBe(text(id));
   });
 

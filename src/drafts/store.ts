@@ -111,8 +111,16 @@ export interface DraftWrite {
 export interface DraftList {
   /** Oldest first. */
   readonly drafts: Draft[];
-  /** One line for each draft whose `draft.json` could not be read. */
-  readonly problems: string[];
+  /** Each draft whose `draft.json` could not be read. */
+  readonly problems: DraftProblem[];
+}
+
+/** A draft that could not be read. */
+export interface DraftProblem {
+  /** Its id. */
+  readonly draft: string;
+  /** One line that names the file. */
+  readonly problem: string;
 }
 
 /** A ticket Klyro published from a draft. */
@@ -143,8 +151,8 @@ export interface PublishedTrack {
 
 export interface PublishedTickets {
   readonly tickets: PublishedTicket[];
-  /** One line for each draft that could not be read. While there is one, a ticket that is not in `tickets` may still be published. */
-  readonly problems: string[];
+  /** Each draft that could not be read. While there is one, a ticket that is not in `tickets` may still be published. */
+  readonly problems: DraftProblem[];
 }
 
 const inputSchema = z.strictObject({ author: authorSchema, summary: summarySchema });
@@ -419,7 +427,7 @@ export class DraftStore {
         tickets.push(...(await this.ticketsOf(draft)));
       } catch (error) {
         if (!(error instanceof DraftError)) throw error;
-        problems.push(error.message);
+        problems.push({ draft: draft.id, problem: error.message });
       }
     }
     return { tickets, problems };
@@ -460,7 +468,7 @@ export class DraftStore {
       throw error;
     }
     const drafts: Draft[] = [];
-    const problems: string[] = [];
+    const problems: DraftProblem[] = [];
     for (const id of names.filter((name) => DRAFT_ID.test(name)).sort()) {
       try {
         drafts.push(await this.get(id));
@@ -468,7 +476,7 @@ export class DraftStore {
         // No draft.json: a `create` that never finished.
         if (error instanceof DraftNotFoundError) continue;
         if (!(error instanceof DraftError)) throw error;
-        problems.push(error.message);
+        problems.push({ draft: id, problem: error.message });
       }
     }
     return { drafts: drafts.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)), problems };

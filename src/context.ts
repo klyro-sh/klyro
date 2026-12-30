@@ -15,6 +15,7 @@ import { createSecretStores, secretStoreFor } from "./secret-store/registry.js";
 import type { SopsAgeDeps } from "./secret-store/sops-age.js";
 import type { SecretStore } from "./secret-store/store.js";
 import { DraftsService } from "./drafts/service.js";
+import { checkSection } from "./drafts/approved-sections.js";
 import type { PlanSources } from "./drafts/plan.js";
 import { DraftStore, draftsDir } from "./drafts/store.js";
 import { EnvironmentsService } from "./environments/service.js";
@@ -38,6 +39,7 @@ import { putLinked } from "./github/linked-cache.js";
 import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
+import type { PublishedSections } from "./pipeline/section-gate.js";
 import { pluginDir } from "./plugin/hooks.js";
 import type { AskAgainDeps } from "./pipeline/ask-again.js";
 import { ClerkStateStore, escalationsOf, healthStalls, mergeHolds } from "./pipeline/state.js";
@@ -52,12 +54,13 @@ import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
+import { briefSecretsCheck } from "./tickets/brief-secrets.js";
 import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
-import { parseRepoText, type TicketRef } from "./refs.js";
+import { parseRepoText, parseTicketRef, type TicketRef } from "./refs.js";
 import { dueRelease, releaseNotNow, type ReminderReadDeps } from "./release-reminder.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
-import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
+import { createReadCache, createTrackers, type Trackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts, repoAccessForRepo } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
@@ -90,6 +93,7 @@ import { triageStarter } from "./triage-start.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
+import { HoldStore, holdsFile } from "./pipeline/holds.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { FrictionLog, frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
@@ -210,6 +214,11 @@ export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
 /** The pairs of tickets accepted to run together despite sharing files. */
 export function overlapStore(deps: Pick<ContextDeps, "paths" | "clock">): OverlapStore {
   return new OverlapStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** Why managers put tickets on hold, and until when. */
+export function holdStore(deps: Pick<ContextDeps, "paths" | "clock">): HoldStore {
+  return new HoldStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** The overlap check, signed in to GitHub for reads, and the track service it reads through. */
@@ -412,7 +421,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     // The track list and its switches apart from the clerk's state, which each clerk run rewrites: Settings shows only the former.
     // Each path comes from the helper its writer uses, so a renamed file is watched under its new name.
     { what: "switches", paths: [klyroFiles.tracks(configDir)] },
-    { what: "tracks", paths: [klyroFiles.clerk(stateDir)] },
+    { what: "tracks", paths: [klyroFiles.clerk(stateDir), holdsFile(stateDir)] },
     { what: "sessions", paths: [klyroFiles.sessions(stateDir), klyroFiles.misuses(stateDir)] },
     { what: "config", paths: [configFile, promptsDir(configDir), klyroFiles.passkey(stateDir), klyroFiles.remoteKeys(stateDir), klyroFiles.remoteServe(stateDir)] },
     { what: "away", paths: [awayFile(stateDir)] },
@@ -469,6 +478,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
     waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
     mergeHolds: async () => mergeHolds(await clerkStateStore(deps).read()),
+    holdNotes: () => holdStore(deps).read(),
     openPulls: async () => {
       const state = await clerkStateStore(deps).read();
       const pulls = new Map<string, string>();
@@ -567,6 +577,7 @@ function trackServiceFor(deps: ContextDeps, client: GitHubClient, linear: Linear
     registry: trackRegistry(deps.paths),
     cache: createReadCache(deps.paths.cacheDir, clock),
     clock,
+    briefSecrets: briefSecretsCheck({ environments: environmentStore(deps), store: secretStore(deps) }),
   });
 }
 
@@ -811,6 +822,17 @@ export function eventBus(deps: Pick<ContextDeps, "paths" | "clock">): EventBus {
   return new EventBus({ dir: join(deps.paths.stateDir, "events"), clock: deps.clock ?? systemClock });
 }
 
+/** The approved sections of the published tickets, from the drafts' records and the trackers. */
+export function publishedSections(store: Pick<DraftStore, "publishedTickets" | "recordSection">, trackers: Trackers): PublishedSections {
+  return {
+    published: () => store.publishedTickets(),
+    check: (ticket) => checkSection(ticket, trackerFor(trackers, parseTicketRef(ticket.key))),
+    recordOwnerEdit: async ({ draft, id }, { hash, editedAt }) => {
+      await store.recordSection(draft, { ticket: id, hash, approved: { kind: "owner-edit", editedAt } });
+    },
+  };
+}
+
 /** The runner, signed in to GitHub, with sessions and events. */
 export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
   const clock = deps.clock ?? systemClock;
@@ -822,6 +844,7 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
     tracks,
     registry: trackRegistry(deps.paths),
     overlaps: overlapCheckerFor(deps, client, tracks, linear),
+    sections: publishedSections(new DraftStore({ stateDir: deps.paths.stateDir, clock }), createTrackers(client, linear)),
     sessions: await createSessionService(deps),
     events: eventBus(deps),
     stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog),

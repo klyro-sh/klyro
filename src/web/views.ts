@@ -23,12 +23,14 @@ import type { ShippedGitHub } from "../github/shipped-details.js";
 import type { SessionRole } from "../runtimes/choices.js";
 import { configRuntimeOf, missingHelperCapabilities, runtimeChoices, sessionRoleRuntime, sessionRuntimeIds } from "../runtimes/catalog.js";
 import { shown } from "../shown.js";
+import { withoutPaths } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
 import type { TriageStandingsRead } from "../triage-standing.js";
 import { TRIAGE_STUCK } from "../triage-trouble.js";
+import type { HoldNote } from "../pipeline/holds.js";
 import { MAIN_FAILURE } from "../pipeline/main-failure.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
@@ -113,6 +115,8 @@ export interface WebViewDeps {
   readonly waits?: () => Promise<readonly RunnerWait[]>;
   /** Tickets the clerk holds for the owner's merge approval (clerk.json heldForMerge), lowercased ref to the PR and the merge question it recorded, if any. */
   readonly mergeHolds?: () => Promise<MergeHolds>;
+  /** What managers said of their holds (holds.json), by lowercased ticket ref. */
+  readonly holdNotes?: () => Promise<ReadonlyMap<string, HoldNote>>;
   /** Each ticket's open PR as clerk.json last recorded it: lowercased ticket ref to PR ref. */
   readonly openPulls?: () => Promise<ReadonlyMap<string, string>>;
   /** Each ticket's failed CI run on its PR's current head (ci-runs.json matched against clerk.json): lowercased ticket ref to its GitHub Actions run URL. */
@@ -189,12 +193,13 @@ export class WebViews {
 
   private async read(mode: ReadMode): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holdsRead, { pulls, held: heldPulls }, runs, jobs] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead, notesRead, { pulls, held: heldPulls }, runs, jobs] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, mode))),
       this.listSessions(),
       this.readChecks(mode).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
       this.mergeHolds(),
+      this.holdNotes(),
       this.relatedPulls(entries),
       this.ciRunLinks(),
       this.jobMinutes(),
@@ -232,7 +237,7 @@ export class WebViews {
       }
     }
     const now = this.deps.clock.now();
-    const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls, heldPulls, runs));
+    const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, notesRead.map, decisions), sessions.rows, pulls, heldPulls, runs));
 
     const needsYou: NeedDraft[] = [];
     for (const d of waitingDecisions) {
@@ -282,6 +287,9 @@ export class WebViews {
     }
     if (holdsRead.error !== undefined) {
       needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.`, ...names.clerkRecord(), related: [] });
+    }
+    if (notesRead.error !== undefined) {
+      needsYou.push({ kind: "health", text: `The record of holds (holds.json) could not be read: ${withoutPaths(notesRead.error)}. The Board does not show the reasons and times managers gave until it can.`, ...names.holdNotes(), related: [] });
     }
     for (const board of tracks) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url, ...names.unreadTrack(board.ref), related: [link("track", board.ref, board.url)] });
@@ -860,6 +868,15 @@ export class WebViews {
     }
   }
 
+  /** What managers said of their holds. A failed read counts as nothing said; its error is kept so the Now view can tell the owner. */
+  private async holdNotes(): Promise<{ map: ReadonlyMap<string, HoldNote>; error?: string }> {
+    try {
+      return { map: (await this.deps.holdNotes?.()) ?? new Map() };
+    } catch (error) {
+      return { map: new Map(), error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   /**
    * Each ticket's PR, keyed by lowercased ticket ref: the last `merged` event
    * in its track's log, then the open PR clerk.json recorded, which wins. The
@@ -1411,11 +1428,19 @@ function mergeWait(t: TicketCard, holds: MergeHolds, decisions: readonly Decisio
   }
 }
 
-/** Why a held ticket is held, when Klyro knows: the clerk waits on the owner's merge approval, or the owner's last answer about it. */
-function heldReason(t: TicketCard, waits: ReadonlyMap<string, MergeWait>, decisions: readonly Decision[]): string | undefined {
+/** Why a held ticket is held, when Klyro knows, by the first of: the clerk waits on the owner's merge approval, what its manager said of the hold, the owner's last answer about it. */
+function heldFields(t: TicketCard, waits: ReadonlyMap<string, MergeWait>, notes: ReadonlyMap<string, HoldNote>, decisions: readonly Decision[]): Pick<TicketCard, "heldReason" | "hold"> {
   const key = t.ref.toLowerCase();
-  // A ticket whose merge answer the clerk acts on next run is not in `waits`: the answer below is the reason.
-  if (waits.has(key)) return "waits for your merge approval";
+  // A ticket whose merge answer the clerk acts on next run is not in `waits`: the note or the answer below is the reason.
+  if (waits.has(key)) return { heldReason: "waits for your merge approval" };
+  const hold = notes.get(key);
+  if (hold !== undefined) return { hold };
+  const heldReason = answerReason(key, decisions);
+  return heldReason !== undefined ? { heldReason } : {};
+}
+
+/** The owner's last answer about a ticket, by its lowercased ref, as a reason it is held. */
+function answerReason(key: string, decisions: readonly Decision[]): string | undefined {
   let last: Decision | undefined;
   for (const d of decisions) {
     if (d.status !== "answered" || d.answer === undefined || d.posted.ticket?.toLowerCase() !== key) continue;
@@ -1428,12 +1453,9 @@ function heldReason(t: TicketCard, waits: ReadonlyMap<string, MergeWait>, decisi
   return `held after your answer to ${last.posted.id}: ${label}${note !== "" ? ` - ${note}` : ""}`;
 }
 
-/** Puts the held reason on each held card, in new board objects: the kept boards stay as read. */
-function withHeldReasons(board: TrackBoard, waits: ReadonlyMap<string, MergeWait>, decisions: readonly Decision[]): TrackBoard {
-  const held = board.columns.held.map((card): TicketCard => {
-    const reason = heldReason(card, waits, decisions);
-    return reason !== undefined ? { ...card, heldReason: reason } : card;
-  });
+/** Puts why it is held on each held card, in new board objects: the kept boards stay as read. */
+function withHeldReasons(board: TrackBoard, waits: ReadonlyMap<string, MergeWait>, notes: ReadonlyMap<string, HoldNote>, decisions: readonly Decision[]): TrackBoard {
+  const held = board.columns.held.map((card): TicketCard => ({ ...card, ...heldFields(card, waits, notes, decisions) }));
   return { ...board, columns: { ...board.columns, held } };
 }
 
