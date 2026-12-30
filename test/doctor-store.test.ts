@@ -134,6 +134,16 @@ describe("secret store", () => {
     await settle();
     expect(reads.size, "a read that ended is forgotten").toBe(0);
   });
+
+  it("shares a read between runs as doctor starts them, which pass no reads of their own", async () => {
+    const store = new SlowStore();
+    const configDir = await tempDir();
+    const runs = [checkSecretStore({ env: {}, store, configDir }), checkSecretStore({ env: {}, store, configDir })];
+    await settle();
+    expect(store.waiting).toHaveLength(1);
+    store.waiting[0]!.resolve(new Map([["openai", VALUE]]));
+    expect((await Promise.all(runs)).map(({ status }) => status)).toEqual(["ok", "ok"]);
+  });
 });
 
 const HOSTS = ["api.example.com", "example.org", "*.example.org"];
