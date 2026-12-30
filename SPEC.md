@@ -1217,7 +1217,7 @@ After it followed the triage's pull requests, and before it tells the triage of 
   One per issue, under `main-failure:<ref>` in `escalated` of `clerk.json`, while the issue is due and one of these holds: it had its 3 notices; no triage session is there, and the last try to start one found the triage off or paused or met the limit of 3 starts; `selfImprovement.fixes` is `issues`, with which nothing is given; the record cannot be read or saved; or it has been due for 60 minutes.
   It goes when the issue is in hands, was given or is closed, and only on a run that read the issue.
   An issue that is due only for a new cause gets an item in one case: its 3 notices are used up.
-  That item has the same key and says that the issue has a new cause and that the triage was told 3 times.
+  That item has the same key, the state `main-failure-cause` in place of `main-failure`, and says that the issue has a new cause and that the triage was told 3 times.
   It stays as it is while the cause stands, and on a run that cannot read the conversation or the record.
   It goes when the issue is closed, on an open track that is not paused or named by an open decision, when its reports name nothing new any more, and with `selfImprovement.fixes` at `issues`; when nobody has the issue in hands any more, the item above takes its place.
   It also goes once `selfImprovement.repo` names another repository and a run could list the issues there.

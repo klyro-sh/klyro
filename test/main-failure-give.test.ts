@@ -688,7 +688,7 @@ describe("a later report with a new name", () => {
     const w = await usedUp();
     again(w, []);
     expect((await w.go(0.3)).actions).toContain(`raise in the inbox that ${ISSUE} has a new cause`);
-    const item = { track: "triage", ticket: ISSUE, session: "clerk", state: "main-failure", since: w.clock.now(), at: w.clock.now(), text: NEW_ITEM };
+    const item = { track: "triage", ticket: ISSUE, session: "clerk", state: "main-failure-cause", since: w.clock.now(), at: w.clock.now(), text: NEW_ITEM };
     expect(await w.item()).toEqual(item);
     expect(await w.entry()).not.toHaveProperty("dueSince");
     await w.does("prompt", 1.3);
@@ -730,7 +730,16 @@ describe("a later report with a new name", () => {
     await w.go(0.3);
     w.tmux.live = false;
     await w.go(0.5);
-    expect(await w.item()).toMatchObject({ text: itemText(THREE), since: w.clock.now(), at: w.clock.now() });
+    expect(await w.item()).toMatchObject({ state: "main-failure", text: itemText(THREE), since: w.clock.now(), at: w.clock.now() });
+  });
+
+  it("is not read for while nobody has the issue and its 3 notices are used", async () => {
+    const w = await usedUp();
+    w.tmux.live = false;
+    w.calls.length = 0;
+    await w.go(0.5);
+    expect(await w.item()).toMatchObject({ text: itemText(THREE) });
+    expect(reads(w)).toBe(0);
   });
 
   it("gives no item with fewer notices, also after 2 hours in which no message could be sent, and is tried again", async () => {

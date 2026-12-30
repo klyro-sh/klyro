@@ -23,7 +23,7 @@ import { triageIsLive } from "../triage-start.js";
 import { NO_START_WORDS, type NoStart } from "../triage-trouble.js";
 import type { ClerkDeps } from "./clerk.js";
 import { errorReason } from "./errors.js";
-import type { ClerkState } from "./state.js";
+import type { ClerkState, Escalation } from "./state.js";
 import { tellOrStart } from "./triage-tell.js";
 
 /** How the title of every issue `reportMainFailure` files starts; build.ts holds the same text. */
@@ -36,8 +36,11 @@ export const MAX_FAILURE_STARTS = 3;
 /** How long an issue is due, with each notice refused or each start failed, before the owner gets the item. */
 const UNGIVEN_MS = 60 * 60_000;
 
-/** The state of these items in `escalated` of clerk.json, and the start of their keys. */
+/** The state of the item for an issue nobody has in hands in `escalated` of clerk.json, and the start of the key of every item here. */
 export const MAIN_FAILURE = "main-failure";
+/** The state of the item for a new cause the triage is told no more of. Its key is that of the other item: an issue has one of the two. */
+export const MAIN_FAILURE_CAUSE = "main-failure-cause";
+export const isMainFailureState = (state: string): boolean => state === MAIN_FAILURE || state === MAIN_FAILURE_CAUSE;
 const KEY_PREFIX = `${MAIN_FAILURE}:`;
 const keyOf = (ref: TicketRef): string => formatTicketRef(ref).toLowerCase();
 /** The key of an issue's entry in `escalated`, which is its Inbox item's id too. */
@@ -74,10 +77,6 @@ interface ReadFailure extends OpenFailure {
   /** The read of its conversation failed. */
   readonly unread: boolean;
 }
-
-/** The owner's item for a new cause the triage is told no more of. */
-const newCauseText = (ref: TicketRef): string =>
-  `${FAILURE_TITLE} with a new cause in ${formatTicketRef(ref)}, and the triage was told ${MAX_FAILURE_NOTICES} times. Read the issue, and see whether the open fix covers it.`;
 
 export type MainFailureDeps = Pick<ClerkDeps, "pulls" | "tracks" | "registry" | "sessions" | "inbox" | "stateDir" | "clock" | "dryRun" | "triageRepo" | "triageFixes" | "pushAccess" | "startTriage" | "triageMergeRules">;
 
@@ -246,10 +245,11 @@ class MainFailures {
     return this.started;
   }
 
-  /** Reads what an issue names, only where that can matter: it had a notice, or gets its first one now. */
+  /** Reads what an issue names, only where that can matter: a session or a pull request has it after a notice, or it can get a notice now. */
   private async readNames({ ref, standing }: OpenFailure): Promise<Pick<ReadFailure, "names" | "unread">> {
-    const wanted = this.deps.triageFixes === "prs" && this.record.readable && (standing === "due" || (standing === "taken" && this.entry(ref).notices > 0));
-    if (!wanted) return { names: undefined, unread: false };
+    const { notices } = this.entry(ref);
+    const wanted = standing === "due" ? notices < MAX_FAILURE_NOTICES : standing === "taken" && notices > 0;
+    if (!wanted || this.deps.triageFixes !== "prs" || !this.record.readable) return { names: undefined, unread: false };
     try {
       const { conversation } = await this.deps.tracks.readTrustedConversation(ref);
       // The owner's comments are in there too, and one that quotes a report does not count.
@@ -348,40 +348,50 @@ class MainFailures {
 
   /** Puts the items of the issues that were not given in place of the ones that stood. */
   private raise(issues: readonly ReadFailure[], newCauses: readonly ReadFailure[]): void {
-    const { state, session, act } = this.run;
-    const now = this.deps.clock.now();
+    const { state } = this.run;
     const before = { ...state.escalated };
     dropItems(state);
     for (const issue of issues) {
-      const { ref, standing } = issue;
-      if (standing === "held") continue;
-      const key = mainFailureKey(ref);
-      const name = formatTicketRef(ref);
-      const causeText = newCauseText(ref);
+      if (issue.standing === "held") continue;
+      const key = mainFailureKey(issue.ref);
       const last = before[key];
-      const stoodForCause = last?.text === causeText ? last : undefined;
-      if (stoodForCause !== undefined && this.deps.triageFixes === "prs" && (!this.record.readable || (standing === "taken" && issue.unread))) {
-        // Whether it still holds is not known on this run.
-        state.escalated[key] = stoodForCause;
-        continue;
-      }
-      if (standing === "taken") {
-        if (!newCauses.includes(issue) || this.entry(ref).notices < MAX_FAILURE_NOTICES) continue;
-        state.escalated[key] = stoodForCause ?? { track: "triage", ticket: name, session, state: MAIN_FAILURE, since: now, at: now, text: causeText };
-        if (stoodForCause === undefined) act(`raise in the inbox that ${name} has a new cause`);
-        continue;
-      }
-      // An item for a new cause has other times than this one.
-      const stood = stoodForCause === undefined ? last : undefined;
-      const { dueSince } = this.entry(ref);
-      // A record that cannot be used does not keep the time; the item does.
-      const since = this.record.problem !== undefined && stood !== undefined ? stood.since : dueSince !== undefined ? Date.parse(dueSince) : now;
-      const why = this.whyNobody(this.entry(ref), now - since);
-      if (why === undefined) continue;
-      const text = `${FAILURE_TITLE}, and nobody works on ${name}: ${why}. Fix it, or put it on a track.`;
-      state.escalated[key] = { track: "triage", ticket: name, session, state: MAIN_FAILURE, since, at: stood?.at ?? now, text };
-      if (stood === undefined) act(`raise in the inbox that nobody fixes ${name}`);
+      const forCause = last?.state === MAIN_FAILURE_CAUSE ? last : undefined;
+      const item =
+        issue.standing === "taken" || (forCause !== undefined && this.causeUnknown(issue))
+          ? this.causeItem(issue, newCauses.includes(issue), forCause)
+          : this.nobodyItem(issue.ref, forCause === undefined ? last : undefined);
+      if (item !== undefined) state.escalated[key] = item;
     }
+  }
+
+  /** Whether this run cannot tell if a new cause still stands. */
+  private causeUnknown({ standing, unread }: ReadFailure): boolean {
+    return this.deps.triageFixes === "prs" && (!this.record.readable || (standing === "taken" && unread));
+  }
+
+  /** The item for a new cause once the notices are used up. `stood` is the one that stood, which stays as it was while the cause does. */
+  private causeItem(issue: ReadFailure, isNew: boolean, stood: Escalation | undefined): Escalation | undefined {
+    if (stood !== undefined && this.causeUnknown(issue)) return stood;
+    if (!isNew || this.entry(issue.ref).notices < MAX_FAILURE_NOTICES) return undefined;
+    if (stood !== undefined) return stood;
+    const name = formatTicketRef(issue.ref);
+    const now = this.deps.clock.now();
+    this.run.act(`raise in the inbox that ${name} has a new cause`);
+    const text = `${FAILURE_TITLE} with a new cause in ${name}, and the triage was told ${MAX_FAILURE_NOTICES} times. Read the issue, and see whether the open fix covers it.`;
+    return { track: "triage", ticket: name, session: this.run.session, state: MAIN_FAILURE_CAUSE, since: now, at: now, text };
+  }
+
+  /** The item for an issue that nobody has in hands, or undefined while the triage may still get it. */
+  private nobodyItem(ref: TicketRef, stood: Escalation | undefined): Escalation | undefined {
+    const now = this.deps.clock.now();
+    const { dueSince } = this.entry(ref);
+    // A record that cannot be used does not keep the time; the item does.
+    const since = this.record.problem !== undefined && stood !== undefined ? stood.since : dueSince !== undefined ? Date.parse(dueSince) : now;
+    const why = this.whyNobody(this.entry(ref), now - since);
+    if (why === undefined) return undefined;
+    const name = formatTicketRef(ref);
+    if (stood === undefined) this.run.act(`raise in the inbox that nobody fixes ${name}`);
+    return { track: "triage", ticket: name, session: this.run.session, state: MAIN_FAILURE, since, at: stood?.at ?? now, text: `${FAILURE_TITLE}, and nobody works on ${name}: ${why}. Fix it, or put it on a track.` };
   }
 
   /** Why the triage does not get a due issue, or undefined while it may still get it. */
