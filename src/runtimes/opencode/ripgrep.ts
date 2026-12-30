@@ -38,7 +38,7 @@ export interface RipgrepDeps {
 }
 
 export type RipgrepFound =
-  /** The program as found on `PATH`, and the real paths of the libraries the sandbox must open for it. */
+  /** The program and the libraries the sandbox must open for it, all by their real paths. */
   | { readonly file: string; readonly libraries: readonly string[] }
   | { readonly reason: string };
 
@@ -74,7 +74,10 @@ export async function findRipgrep(search: RipgrepSearch, deps: RipgrepDeps = {})
     const found = await safeCommand("rg", await safePath(path, roots), roots, "");
     // The texts of safeCommand name a setting that rg does not have.
     if ("reason" in found) return { reason: NOT_FOUND };
-    return await withRunFolder(stateDir, "opencode", (folder) => tryUntilItStarts(found.file, folder, roots, deadline, signal, { ...deps, clock }));
+    // What was tried is what the caller gets, so its links are followed once, here, and the place they lead to is checked.
+    const file = await realpath(found.file);
+    if ((await placeInRoots(file, roots)) !== undefined) return { reason: NOT_FOUND };
+    return await withRunFolder(stateDir, "opencode", (folder) => tryUntilItStarts(file, folder, roots, deadline, signal, { ...deps, clock }));
   } catch {
     // The error could quote what was given. An abort is one of them.
     return { reason: signal?.aborted === true ? STOPPED : NOT_TRIED };

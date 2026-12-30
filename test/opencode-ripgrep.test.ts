@@ -102,6 +102,13 @@ describe("an rg that starts", () => {
     expect(executes()).toEqual([[rg], [rg, first], [rg, first, second]]);
   });
 
+  it("is tried and given by its real path", async () => {
+    const linked = await folder("linked");
+    await symlink(rg, join(linked, "rg"));
+    expect(await find({ path: linked })).toEqual({ file: rg, libraries: [] });
+    expect(executes()).toEqual([[rg]]);
+  });
+
   it("may need 10 libraries, and not an 11th", async () => {
     const dir = await folder("lib");
     const all = await Promise.all(Array.from({ length: 11 }, (_, index) => library(dir, `lib${index}`)));
