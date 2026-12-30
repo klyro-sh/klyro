@@ -260,6 +260,8 @@ export interface LastRelease {
   readonly upstream: string;
   /** The highest valid release; absent when no tag is one. */
   readonly release?: { readonly tag: string; readonly commit: string; /** The time in the signed tag, in ms. */ readonly taggedAt: number };
+  /** The clone's highest tag with a release name, valid or not, and whether the remote has a tag of that name; absent when no tag has one. */
+  readonly highest?: { readonly tag: string; readonly onRemote: boolean };
 }
 
 /**
@@ -281,19 +283,22 @@ export async function lastRelease(deps: ReleaseDeps): Promise<LastRelease> {
   const tracked = await trackedRemote(commands);
   if (tracked === undefined) throw new Unavailable(NO_UPSTREAM, "no-upstream");
   const onRemote = new Set((await read(["ls-remote", "--tags", "--refs", "--", tracked.remote])).split("\n"));
-  for (const { tag, object } of await releaseTags(commands)) {
+  const tags = await releaseTags(commands);
+  const top = tags[0]?.tag;
+  const found = { upstream, ...(top !== undefined ? { highest: { tag: top, onRemote: [...onRemote].some((line) => line.endsWith(`\trefs/tags/${top}`)) } } : {}) };
+  for (const { tag, object } of tags) {
     if (!onRemote.has(`${object}\trefs/tags/${tag}`)) continue;
     try {
       const { commit, taggedAt } = await signedCommit(deps, commands, { tag, object }, keys, "the tracked branch's");
       if (!(await isAncestor(git, commit, upstream))) continue;
       await requireVersion(commands, commit, tag.slice(1));
       if (taggedAt === undefined) throw new Refused("its signed tag has no time");
-      return { upstream, release: { tag, commit, taggedAt } };
+      return { ...found, release: { tag, commit, taggedAt } };
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
     }
   }
-  return { upstream };
+  return found;
 }
 
 /** Whether release `tag` has a higher version than release `than`. */
@@ -367,7 +372,7 @@ interface SplitTags {
 }
 
 /** The numbers of a release name; undefined for any other text. */
-function versionOf(tag: string): readonly bigint[] | undefined {
+export function versionOf(tag: string): readonly bigint[] | undefined {
   return RELEASE_NAME.exec(tag)?.slice(1).map(BigInt);
 }
 

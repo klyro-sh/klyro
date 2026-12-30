@@ -340,6 +340,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "web/src/copy-button.tsx",
       "src/sessions/author-commands.ts",
       "src/release-reminder.ts",
+      "src/release-steps.ts",
       "src/commands/push.ts",
       "src/push/credentials.ts",
       "src/push/apple.ts",
