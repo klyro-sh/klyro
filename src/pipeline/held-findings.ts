@@ -1008,7 +1008,11 @@ export class HeldFindings {
     const fixes = (this.deps.gates?.upheldFindings ?? "fix") === "fix";
     const here = questionsAbout(questions, about).filter((d) => onHead(d, pull));
     let over = false;
-    for (const d of here) if (!takenBackForGate(d) && !(fixes && !accepted && (await this.takeBackForGate(d)))) over = true;
+    for (const d of here) {
+      if (takenBackForGate(d)) continue;
+      if (fixes && !accepted && (await this.takeBackForGate(d))) continue;
+      over = true;
+    }
     if (over) {
       // The manager's own question, taken back on this very head: only the manager hears of it.
       const lost = lostQuestion(questions, about);
