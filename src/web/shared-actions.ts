@@ -8,7 +8,7 @@
 export const NOT_NOW_DAYS = 7;
 
 /** What a Needs-you item or health check offers as a button. */
-export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice", "release-not-now", "settle-misuse"] as const;
+export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice", "release-not-now", "settle-misuse", "settle-section-edit"] as const;
 export type NeedActionId = (typeof NEED_ACTIONS)[number];
 
 /**
@@ -35,6 +35,10 @@ export interface OwnerAction {
   readonly commit?: string;
   /** What the item showed of a session's misused secrets, for settle-misuse: a text the server made, sent back as it is. */
   readonly seen?: string;
+  /** The draft of a recorded edit of an approved section, for settle-section-edit. */
+  readonly draft?: string;
+  /** The number of that edit in its draft, for settle-section-edit. */
+  readonly number?: number;
 }
 
 /** Every action the page runs, as the request it sends, so its command can be shown before and after. */
@@ -59,6 +63,8 @@ export type ActionRequest =
   | { readonly kind: "release-not-now"; readonly commit: string }
   /** Removes the misuses recorded of a session, unless there are some the item did not show. */
   | { readonly kind: "settle-misuse"; readonly session: string; readonly seen: string }
+  /** Stops the Inbox showing a recorded edit of an approved section. It approves nothing. */
+  | { readonly kind: "settle-section-edit"; readonly draft: string; readonly number: number }
   | { readonly kind: "decision-withdraw"; readonly id: string; readonly reason: string }
   | { readonly kind: "runner"; readonly peek: boolean }
   | { readonly kind: "clerk"; readonly dryRun: boolean }
@@ -161,6 +167,8 @@ export function actionCommand(request: ActionRequest): string | undefined {
         return ["ticket", "priority", request.issue, request.on ? "on" : "off"];
       case "settle-misuse":
         return ["secret", "misuse", "settle", request.session];
+      case "settle-section-edit":
+        return ["draft", "settle", request.draft, String(request.number)];
       case "decision-withdraw":
         return ["decision", "withdraw", request.id, "--reason", request.reason];
       case "runner":

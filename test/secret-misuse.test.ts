@@ -7,7 +7,7 @@ import { Clerk, type ClerkDeps } from "../src/pipeline/clerk.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import { formatTicketRef, parseTicketRef } from "../src/refs.js";
 import { DEFAULT_SWITCHES, type TrackEntry } from "../src/tracks/registry.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, offlineTracks, tempDir } from "./helpers.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 /** Registered with capitals; the record has a track as `ticketIdentity` gives it. */
@@ -44,6 +44,7 @@ async function world(paused = false) {
   const registered: TrackEntry = { ref: parseTicketRef(TRACK), addedAt: new Date(0).toISOString(), switches: { ...DEFAULT_SWITCHES, paused, readyFloor: 0 }, gateSources: {} as TrackEntry["gateSources"] };
   const deps: ClerkDeps = {
     tracks: {
+      ...offlineTracks,
       read: async (ref) => ({ track: { ref, title: "", url: "", closed: false, labelled: true, tickets: [], ticketsTruncated: false, fetchedAt: "" }, fresh: true }),
       readTicket: never,
       setStatus: async () => {},
