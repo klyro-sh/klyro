@@ -143,14 +143,26 @@ export async function releaseDetails(deps: ReleaseDeps, last: LastRelease, added
   try {
     const toTag = toTagSchema.parse(await commitToTag(deps, last, details.version, added, ci));
     return { details: { ...details, toTag }, ...(toTag.found === "unread" ? { problem: NOT_READ } : {}) };
-  } catch {
-    return { details, problem: NOT_WORKED_OUT };
+  } catch (error) {
+    return { details, problem: NOT_WORKED_OUT[error instanceof Unavailable || error instanceof z.ZodError ? "failed" : "bug"] };
   }
 }
 
 /** What the step's line says of the commit to tag. The error's own text goes nowhere. */
 const NOT_READ = "GitHub could not be read, so the commit to tag is not known";
-const NOT_WORKED_OUT = "the commit to tag could not be worked out";
+const NOT_WORKED_OUT = { failed: "the commit to tag could not be worked out", bug: "the commit to tag could not be worked out, by an error in Klyro" } as const;
+
+/** The sign-in or a read of CI failed or took too long. It holds nothing of the error behind it, which is never shown. */
+class Unread extends Error {}
+
+/** What `work` gives; any error of it is one of a read. */
+async function reading<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch {
+    throw new Unread();
+  }
+}
 
 /** The newest commit of the branch that can be tagged, or what stands against one. Throws when git fails. */
 async function commitToTag(deps: ReleaseDeps, last: LastRelease, version: string, added: readonly AddedEntry[], ci: CiSource): Promise<ToTag> {
@@ -164,8 +176,9 @@ async function commitToTag(deps: ReleaseDeps, last: LastRelease, version: string
   let found: ToTag | string;
   try {
     found = await withinLimit(ci.after, (signal) => greenCommit(ci, search, signal));
-  } catch {
-    return { found: "unread" };
+  } catch (error) {
+    if (error instanceof Unread) return { found: "unread" };
+    throw error;
   }
   if (typeof found !== "string") return found;
   const later = newest.slice(0, newest.findIndex(({ commit }) => commit === found)).map(({ commit }) => commit);
@@ -243,7 +256,7 @@ async function withinLimit<T>(after: After, work: (signal: AbortSignal) => Promi
   let cancel = (): void => {};
   const late = new Promise<never>((_, reject) => {
     cancel = after(GITHUB_LIMIT_MS, () => {
-      reject(new Error("GitHub took too long"));
+      reject(new Unread());
       limit.abort();
     });
   });
@@ -265,11 +278,14 @@ interface Search {
 
 /** The newest commit whose CI is green, or what CI says of the head. Throws when GitHub cannot be read. */
 async function greenCommit({ repo, host }: CiSource, { commits, head, beyond }: Search, signal: AbortSignal): Promise<ToTag | string> {
-  const reads = await host();
-  if (reads.pushRuns === undefined || reads.runJobs === undefined) throw new Error("the code host cannot list CI runs");
+  const { pushRuns, runJobs } = await reading(async () => {
+    const reads = await host();
+    return { pushRuns: reads.pushRuns?.bind(reads), runJobs: reads.runJobs?.bind(reads) };
+  });
+  if (pushRuns === undefined || runJobs === undefined) throw new Unread();
   signal.throwIfAborted();
   const newestRun = new Map<string, PushRun>();
-  for (const run of await reads.pushRuns(repo, BRANCH, signal)) {
+  for (const run of await reading(() => pushRuns(repo, BRANCH, signal))) {
     if (run.runNumber > (newestRun.get(run.headSha)?.runNumber ?? -1)) newestRun.set(run.headSha, run);
   }
   let left = MAX_JOB_READS;
@@ -284,7 +300,7 @@ async function greenCommit({ repo, host }: CiSource, { commits, head, beyond }: 
     }
     left -= 1;
     signal.throwIfAborted();
-    const jobs = await reads.runJobs(repo, run.id, signal);
+    const jobs = await reading(() => runJobs(repo, run.id, signal));
     if (succeeded(run) && [UBUNTU_JOB, MACOS_JOB].every((name) => stateOf(name, jobs, run) === "passed")) return commit;
     if (commit === head) headJobs = jobs;
   }

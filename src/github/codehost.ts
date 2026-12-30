@@ -5,7 +5,7 @@ import { retryingOnce } from "../once.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
-import { downloadArtifact, downloadJobLog, latestCiRun, latestDefaultBranchRun, pushRuns, readJob, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
+import { downloadArtifact, downloadJobLog, latestCiRun, latestDefaultBranchRun, pushRuns, readJob, rerunFailedJobs, runArtifacts, runJobs, runJobsInRepo, runsOnHead, runSource } from "./actions.js";
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo, type ViewerOptions } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import { parseRepo } from "./refs.js";
@@ -225,7 +225,7 @@ export class GitHubCodeHost implements CodeHost {
   }
 
   async runJobs(repo: string, runId: number, signal: AbortSignal): Promise<readonly CiJob[]> {
-    return runJobs(this.client, repo, runId, signal);
+    return runJobsInRepo(this.client, repo, runId, signal);
   }
 
   rerunFailedJobs(at: ChangeRef | TicketRef, runId: number): Promise<void> {

@@ -491,6 +491,23 @@ describe("GitHub that cannot be read", () => {
       expect(await r.file()).not.toContain("MARKER");
     }
   });
+
+  it("is not an error in Klyro, which the line tells apart and whose text goes nowhere", async () => {
+    const r = await ready();
+    r.ci.run(r.first);
+    const line = `${DUE}; the commit to tag could not be worked out, by an error in Klyro; see the Inbox`;
+    r.answers((_, args) => {
+      if (args.includes("--max-count=21")) throw new TypeError(MARKER);
+      return undefined;
+    });
+    expect(await r.step()).toBe(line);
+    r.answers(() => undefined);
+    // The reads answer, and what is made of the answer throws.
+    r.ci.host = { ...r.ci.host, pushRuns: async () => [null as never] };
+    expect(await r.step()).toBe(line);
+    expect(await r.said()).toEqual([NOT_KNOWN]);
+    expect(await r.file()).not.toContain("MARKER");
+  });
 });
 
 describe("the entries", () => {

@@ -95,10 +95,19 @@ export async function pushRuns(client: GitHubClient, repo: string, branch: strin
   }
 }
 
-/** The latest attempt of each job of a run, in the repo of a ref or named as `owner/repo`. */
-export async function runJobs(client: GitHubClient, at: ChangeRef | TicketRef | string, runId: number, signal?: AbortSignal): Promise<CiJob[]> {
+/** The latest attempt of each job of a run in the ref's repo. */
+export async function runJobs(client: GitHubClient, at: ChangeRef | TicketRef, runId: number): Promise<CiJob[]> {
+  return latestJobs(client, repoParams(at), runId);
+}
+
+/** The latest attempt of each job of a run in `repo` (`owner/repo`). */
+export async function runJobsInRepo(client: GitHubClient, repo: string, runId: number, signal: AbortSignal): Promise<CiJob[]> {
+  return latestJobs(client, parseRepo(repo), runId, signal);
+}
+
+async function latestJobs(client: GitHubClient, repo: ReturnType<typeof parseRepo>, runId: number, signal?: AbortSignal): Promise<CiJob[]> {
   const { data } = await client.rest.actions.listJobsForWorkflowRun({
-    ...(typeof at === "string" ? parseRepo(at) : repoParams(at)),
+    ...repo,
     run_id: runId,
     filter: "latest",
     per_page: 50,
