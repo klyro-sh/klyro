@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import type { SectionChange } from "../drafts/approved-sections.js";
 import type { PublishedTicket, PublishedTickets } from "../drafts/store.js";
+import { unreadOutcome } from "../drafts/unread-drafts.js";
 import type { EventBus, KlyroEvent, NewEvent } from "../events/bus.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
 import { safeText } from "../text.js";
@@ -129,20 +130,11 @@ export class SectionGate {
   }
 
   /** A ticket that is on no record that could be read: held when its track was published from a draft that could not be. */
-  private async unlisted(track: TicketRef, ref: TicketRef, { problems, failure }: PublishedRead): Promise<string | undefined> {
-    if (failure === undefined && problems.length === 0) return undefined;
-    let published: readonly KlyroEvent[];
-    try {
-      published = (await this.log(track)).filter(({ type }) => type === "track-published");
-    } catch (error) {
-      return `a draft could not be read, and neither could the event log that says whether this track is that draft's (${safeText(errorMessage(error))})`;
-    }
-    const lines =
-      failure === undefined
-        ? problems.filter(({ draft }) => published.some(({ detail }) => detail.includes(draft))).map(({ problem }) => problem)
-        : published.length > 0 ? [failure] : [];
-    if (lines.length === 0) return undefined;
-    const sorted = [...lines].sort();
+  private async unlisted(track: TicketRef, ref: TicketRef, read: PublishedRead): Promise<string | undefined> {
+    const outcome = await unreadOutcome(read, () => this.log(track));
+    if (outcome.kind === "no-log") return `a draft could not be read, and neither could the event log that says whether this track is that draft's (${safeText(errorMessage(outcome.error))})`;
+    if (outcome.kind !== "published") return undefined;
+    const sorted = [...outcome.problems].sort();
     const why = `Klyro cannot tell whether its approved section changed, since a draft of its track cannot be read: ${sorted.map(safeText).join("; ")}`;
     return this.held(track, ref, why, "It is released once that can be read again: tell the owner.", markOf("draft", ref.provider, ticketIdentity(ref), ...sorted));
   }
