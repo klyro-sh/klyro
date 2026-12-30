@@ -180,6 +180,29 @@ describe("a card's state", () => {
     }
   });
 
+  describe("a worker's own text", () => {
+    const question = `Which cache? ${"The brief names two and the code has a third. ".repeat(8)}I recommend disk <img src=x onerror=1>`;
+    const cases: ReadonlyArray<readonly [string, number | undefined, string]> = [
+      ["waiting-manager", 5, "Waiting on manager 5 min"],
+      ["waiting-permission", 5, "Waiting for permission 5 min"],
+      ["waiting-input", 5, "Waiting for an answer 5 min"],
+      ["stalled", 12, "Stalled 12 min"],
+      ["retrying", 1, "Retrying after an API error"],
+    ];
+    const both = cases.flatMap(([name, minutes, text]) => [false, true].map((phone) => [name, phone, minutes, text] as const));
+
+    it.each(both)("of one that is %s is in the open ticket and not on the card (phone: %s)", async (name, phone, minutes, text) => {
+      expect(question.length).toBeGreaterThanOrEqual(300);
+      stubWidth(phone);
+      await show(view([track(1, { working: [card(2, { activity: { state: name, since: since(minutes ?? 0), detail: question } })] })]));
+      expect(state(2)).toBe(text);
+      await press(cardOf(2));
+      expect(standing()).toBe(`${text}: ${question}.`);
+      expect(document.querySelector(".now-standing")?.children).toHaveLength(0);
+      expect(document.querySelector("img[onerror]")).toBeNull();
+    });
+  });
+
   it("marks only a card that an entry names, in any case of its ref", async () => {
     await show(view([track(1, { held: [card(2, { urgent: true }), card(3), card(4)] })], [need({ ticket: "O/R#2" }), need({ id: "x", ticket: "o/r#3" }), need({ id: "y", ticket: undefined as never })]));
     fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
@@ -857,6 +880,16 @@ describe("a track's options", () => {
   const lane = () => screen.getByRole("article", { name: "Portal" });
 
   it.each([
+    ["stalled", "manager stalled 41 min"],
+    ["waiting-input", "manager waiting for an answer 41 min"],
+  ])("stand beside what a manager that is %s does, without its text", async (name, text) => {
+    await show({ ...view([track(1, {})]), sessions: [{ ...manager, activity: { state: name, since: since(41), detail: "Which cache?" } }] });
+    await named();
+    expect(lane().querySelector(".now-manager")?.textContent).toBe(text);
+    expect(document.body.textContent).not.toContain("Which cache?");
+  });
+
+  it.each([
     ["Start manager", false, {}, "Start manager", "klyro session start manager o/r#1", "/api/sessions/start", { role: "manager", issue: "o/r#1" }],
     ["Stop manager", true, {}, "Stop session", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
     ["Pause", false, {}, "Pause", "klyro track set o/r#1 paused true", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "true" }],
@@ -1275,6 +1308,14 @@ describe("on a phone", () => {
       expect(screen.getByText(/tmux broke/)).toBeTruthy();
       expect(lines()).toEqual(["Klyro cannot tell whether its manager runs"]);
       expect(present(["Start manager", "Stop manager"])).toEqual([]);
+    });
+
+    it("say what a manager does without its text, with all tracks and with one picked", async () => {
+      const sessions = [manager(1, { activity: { state: "stalled", since: since(41), detail: "Which cache?" } }), manager(5, { activity: { state: "waiting-input", since: since(5), detail: "Which cache?" } })];
+      await open({ ...view([track(1, {}), track(5, {})]), sessions });
+      expect(lines()).toEqual(["Portal: manager stalled 41 min", "Calm: manager waiting for an answer 5 min"]);
+      await pick("o/r#5");
+      expect(lines()).toEqual(["manager waiting for an answer 5 min"]);
     });
 
     it("say what could not be read, before the stages, and never No tickets of a track nothing is known of", async () => {

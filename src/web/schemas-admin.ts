@@ -32,6 +32,7 @@ import {
   type MemoryView,
   type PasskeyStatus,
   type RemoteView,
+  SIGNAL_ROWS,
   STALL_FIX_ACTIONS,
   STALL_FIX_CAUSES,
   STALL_FIX_OUTCOMES,
@@ -40,6 +41,7 @@ import {
 } from "./shared-admin.js";
 import type { LinearKeyView } from "./shared-linear-key.js";
 import { PUSH_PLATFORMS } from "./shared-push.js";
+import { SIGNAL_KINDS } from "../pipeline/signal-kinds.js";
 import type { STALL_CAUSES, StallFix } from "../pipeline/state.js";
 
 /**
@@ -79,6 +81,19 @@ const stallFixRow = z
     count: z.number().int().min(1).optional().meta({ description: "On a raise: the messages or restarts before it." }),
   })
   .meta({ id: "StallFixRow" });
+const signalRow = z
+  .strictObject({
+    kind: z.enum(SIGNAL_KINDS),
+    ticket: z.string(),
+    title: z.string().optional().meta({ description: "The ticket's title, where a kept read of its track has one." }),
+    track: z.string().optional().meta({ description: "The registered track the ticket is on; none for a ticket on no track." }),
+    pr: z.string().optional(),
+    count: z.number().int().min(1),
+    since: iso,
+    worseAt: iso.optional(),
+    text: z.string().meta({ description: "What is slow, in one sentence." }),
+  })
+  .meta({ id: "SignalRow" });
 export const healthSchema = z
   .strictObject({
     at: iso,
@@ -86,6 +101,8 @@ export const healthSchema = z
     passkey: z.boolean(),
     fixes: z.array(stallFixRow).max(STALL_FIX_ROWS),
     fixesUnread: z.literal(true).optional().meta({ description: "The clerk's state is there and could not be opened, so fixes is empty." }),
+    signals: z.array(signalRow).max(SIGNAL_ROWS).meta({ description: "What slows work down, the one that was raised or got worse last first." }),
+    signalsUnread: z.literal(true).optional().meta({ description: "The clerk's record of signals is there and could not be read, so signals is empty." }),
   })
   .meta({ id: "HealthView" });
 

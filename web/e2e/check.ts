@@ -9,7 +9,7 @@
  * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the tabs, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
- * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), Shipped with an
+ * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`) and with the longest reason of a hold (`longHoldProblems`), and with the long question of a worker (`longQuestionProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), with the item open that a release is due (`releaseOpenProblems`), with a decision that has commands and links (`inboxCommandsProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the list of the sessions with its tracks (`sessionListProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), its automatic fixes with every row open (`healthFixesProblems`), and a helper agent's runtime at its own address
@@ -55,6 +55,10 @@ import {
   INBOX_FIXTURES,
   LONG_HOLD_FIXTURES,
   LONG_HOLD_TICKET,
+  LONG_QUESTION,
+  LONG_QUESTION_FIXTURES,
+  LONG_QUESTION_STATE,
+  LONG_QUESTION_TICKET,
   WIDE_COMMAND,
   LONG_REPO,
   NO_PASSKEY_FIXTURES,
@@ -90,6 +94,7 @@ import {
   boardPanelTop,
   boardStages,
   boardTools,
+  cardStateLines,
   FILLED,
   findingButtons,
   hiddenRevision,
@@ -104,6 +109,7 @@ import {
   openListProblems,
   overlap,
   pageScroll,
+  panelHolds,
   saveBarProblems,
   sessionHeadLine,
   openRow,
@@ -274,6 +280,8 @@ const SIGNED_IN_VIEW = "/settings/access-signed-in";
 
 /** The Board with the longest reason a hold can have. */
 const LONG_HOLD_VIEW = "/board-long-hold";
+/** The Board with a worker that waits on its manager with a long question. */
+const LONG_QUESTION_VIEW = "/board-long-question";
 
 /** The address a view opens, where the view's name is not an address of the app. */
 const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
@@ -292,6 +300,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
   [LONG_HOLD_VIEW]: "/board",
+  [LONG_QUESTION_VIEW]: "/board",
   "/environments-open": "/environments",
   "/environments-command-open": "/environments",
   "/studio-approve": `/studio?draft=${DRAFT_ID}&step=approve`,
@@ -332,6 +341,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/inbox": INBOX_FIXTURES,
   "/board": BOARD_FIXTURES,
   [LONG_HOLD_VIEW]: LONG_HOLD_FIXTURES,
+  [LONG_QUESTION_VIEW]: LONG_QUESTION_FIXTURES,
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
@@ -1205,6 +1215,29 @@ async function longHoldProblems(browser: Browser): Promise<string[]> {
       });
       for (const p of problems) lines.push(`/board ${theme} ${width} long-hold ${p.selector} ${p.detail}`);
       console.log(`long-hold /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/** `long-question`: the card of a worker that waits on its manager shows only the state and the time, on one line where it fits (`cardStateLines`), and the open ticket holds the whole question (`panelHolds`), at each width. */
+async function longQuestionProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, LONG_QUESTION_VIEW, theme, width, async (page) => {
+        const found = [...(await page.evaluate(cardStateLines, { ticket: LONG_QUESTION_TICKET, text: LONG_QUESTION_STATE, oneLine: width === 360 })), ...(await layoutProblems(page, width))];
+        try {
+          await page.locator(`.now-ticket[title="${LONG_QUESTION_TICKET}"]`).first().click({ timeout: STEP_MS });
+          await page.locator(".k-side-panel .now-standing").waitFor({ timeout: STEP_MS });
+        } catch {
+          return [...found, { selector: ".k-side-panel", detail: `${LONG_QUESTION_TICKET} does not open` }];
+        }
+        await settle(page);
+        return [...found, ...(await page.evaluate(panelHolds, LONG_QUESTION)), ...(await layoutProblems(page, width))];
+      });
+      for (const p of problems) lines.push(`/board ${theme} ${width} long-question ${p.selector} ${p.detail}`);
+      console.log(`long-question /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
     }
   }
   return lines;
@@ -2670,6 +2703,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await longHoldProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await longQuestionProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

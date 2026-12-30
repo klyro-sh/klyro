@@ -3,6 +3,7 @@ import { BranchNotFoundError, type ChangeChecks, type ChangeEdit, ChangeWriteUnc
 import { closingReferences, hasClosingLine } from "../github/closing.js";
 import { CI_RUN_RERUNS } from "../pipeline/ci-reruns.js";
 import { errorReason } from "../pipeline/errors.js";
+import { checkedFindingId, markComment, markThreadReply, REPLY_FIXED_TEXT } from "../pipeline/finding-reply.js";
 import { cutQualitySection } from "../quality/pr-body.js";
 import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
 import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameChange, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
@@ -494,11 +495,24 @@ export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise
 /** A line that accepts a review finding, for any reviewer's name. */
 const ACCEPT_LINE = /^\s*@\S+\s+accept(?![\p{L}\p{N}_])/iu;
 
-/** Refuses a comment that would read as a ticket's result or as the owner's decision, or that holds a token. Never quotes its text. */
+/** The most findings one comment marks as fixed. */
+const MAX_FIXED_IDS = 20;
+
+/** The ids `--fixed` gave, each once and in the order first given. The refusals never repeat one. */
+function checkedFixedIds(given: readonly string[]): string[] {
+  const ids = [...new Set(given.map(checkedFindingId))];
+  if (ids.length > MAX_FIXED_IDS) throw new Refusal(`--fixed names ${ids.length} findings; one comment marks at most ${MAX_FIXED_IDS}, so post a second comment for the rest`);
+  return ids;
+}
+
+/** Refuses a comment that would read as a ticket's result or as the owner's decision, that spells the mark of a fix itself, or that holds a token. Never quotes its text. */
 export function checkComment(text: string, file: string): void {
   checkFileText(text, file, "the comment");
   if (text.includes(RESULT_TEXT)) {
     throw new Refusal(`${file} holds the marker of a ticket's result, which only klyro worker report posts; write "klyro result" to mention it`);
+  }
+  if (text.includes(REPLY_FIXED_TEXT)) {
+    throw new Refusal(`${file} holds the mark of a reply about a fix, which only the option --fixed adds; take it out of the file and pass --fixed`);
   }
   if (text.split(LINE_END).some((line) => ACCEPT_LINE.test(line))) {
     throw new Refusal(`${file} has a line that accepts a review finding (@name accept), and only the owner accepts findings; reword that line, or ${ASK}`);
@@ -506,11 +520,13 @@ export function checkComment(text: string, file: string): void {
 }
 
 /**
- * `klyro change comment --body-file <file>`: posts the file's text, unchanged,
- * on this worker's own open PR. Returns the text to print.
+ * `klyro change comment --body-file <file> [--fixed <id>]`: posts the file's
+ * text on this worker's own open PR: unchanged, or, with the ids of findings
+ * the worker fixed, with a mark for each at its end. Returns the text to print.
  */
-export async function commentOwnChange(deps: OwnChangeDeps<CommentOwnHost>, input: { readonly bodyFile: string }): Promise<string> {
+export async function commentOwnChange(deps: OwnChangeDeps<CommentOwnHost>, input: { readonly bodyFile: string; readonly fixed?: readonly string[] }): Promise<string> {
   const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change comment");
+  const fixed = checkedFixedIds(input.fixed ?? []);
   const text = await readWorkerFile(worktree.path, input.bodyFile, "the comment", deps.fs);
   checkComment(text, input.bodyFile);
 
@@ -519,7 +535,7 @@ export async function commentOwnChange(deps: OwnChangeDeps<CommentOwnHost>, inpu
   const name = formatChangeRef(ref);
   let url: string | undefined;
   try {
-    url = await host.commentOnChangeOnce(ref, text);
+    url = await host.commentOnChangeOnce(ref, fixed.length === 0 ? text : markComment(text, fixed));
   } catch (error) {
     if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
     // Never a plain "run it again": that could post the comment twice.
@@ -559,11 +575,12 @@ export function threadLink(ref: ChangeRef, thread: ChangeThread): string {
 }
 
 /**
- * `klyro change reply <thread> --body-file <file>`: posts the file's text,
- * unchanged, in a review thread of this worker's own open PR, and leaves the
- * thread resolved or not as it was. Returns the text to print.
+ * `klyro change reply <thread> --body-file <file> [--fixed]`: posts the file's
+ * text in a review thread of this worker's own open PR: unchanged, or, when the
+ * worker fixed the thread's finding, with the mark that says so at its end. It
+ * leaves the thread resolved or not as it was. Returns the text to print.
  */
-export async function replyOwnThread(deps: OwnChangeDeps<ReplyOwnHost>, input: { readonly thread: string; readonly bodyFile: string }): Promise<string> {
+export async function replyOwnThread(deps: OwnChangeDeps<ReplyOwnHost>, input: { readonly thread: string; readonly bodyFile: string; readonly fixed?: boolean }): Promise<string> {
   const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change reply");
   checkThreadId(input.thread);
   const text = await readWorkerFile(worktree.path, input.bodyFile, "the comment", deps.fs);
@@ -576,7 +593,7 @@ export async function replyOwnThread(deps: OwnChangeDeps<ReplyOwnHost>, input: {
   if (first === "") throw new Refusal(`the code host gave no usable id for the first comment of thread ${thread.id} of ${name} (${link}), so nothing was sent; ${ASK}`);
   let url: string | undefined;
   try {
-    url = await host.replyToThreadOnce(ref, first, text);
+    url = await host.replyToThreadOnce(ref, first, input.fixed === true ? markThreadReply(text) : text);
   } catch (error) {
     if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
     // Never a plain "run it again": that could post the reply twice.

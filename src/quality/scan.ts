@@ -94,7 +94,7 @@ const TIMEOUT_MS: Readonly<Record<ScannerName, number>> = {
 };
 
 /** Lockfiles osv-scanner reads; a diff that touches none of them needs no dependency scan. */
-const LOCKFILES = new Set([
+export const LOCKFILES: ReadonlySet<string> = new Set([
   "package-lock.json",
   "npm-shrinkwrap.json",
   "yarn.lock",
@@ -281,7 +281,7 @@ async function runScanner(options: ScanSettings, at: ScanPlace, tool: ScannerNam
 }
 
 /** cve-lite reads settings from the folder it starts in, so it gets folders of its own beside the commit's files. */
-const cveLitePlace = (options: ScanSettings, at: ScanPlace) => ({ run: options.run, dir: at.dir, env: withoutScannerSettings(noRepoEnv()) });
+export const cveLitePlace = (options: Pick<ScanSettings, "run">, at: Pick<ScanPlace, "dir">) => ({ run: options.run, dir: at.dir, env: withoutScannerSettings(noRepoEnv()) });
 
 /**
  * Variables the scanners read their settings from. Some replace the rules or
@@ -743,9 +743,18 @@ export function repoOfRemote(url: string): string | undefined {
 
 /** Where a scan of one repo at one head is kept: `<state>/checks/<owner>__<repo>/<head>.json`. */
 export function scanFile(stateDir: string, repo: string, head: string): string {
-  if (!/^[0-9a-f]{40}$/.test(head)) throw new ScanError(`"${head}" is not a commit sha`);
-  const key = repo.toLowerCase().replace("/", "__").replace(/[^a-z0-9_.-]/g, "-");
-  return join(stateDir, "checks", key, `${head}.json`);
+  return commitFile(stateDir, "checks", repo, head);
+}
+
+/** The file of one commit of a repo in a folder of the state: `<state>/<folder>/<owner>__<repo>/<commit>.json`. */
+export function commitFile(stateDir: string, folder: "checks" | "sboms", repo: string, commit: string): string {
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new ScanError(`"${commit}" is not a commit sha`);
+  return join(repoFolder(stateDir, folder, repo), `${commit}.json`);
+}
+
+/** The folder of a repo's files in a folder of the state. */
+export function repoFolder(stateDir: string, folder: "checks" | "sboms", repo: string): string {
+  return join(stateDir, folder, repo.toLowerCase().replace("/", "__").replace(/[^a-z0-9_.-]/g, "-"));
 }
 
 export async function saveScan(stateDir: string, record: ScanRecord): Promise<string> {

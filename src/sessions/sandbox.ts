@@ -136,7 +136,7 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro change ready *",
   // It takes no arguments either, so the same holds.
   "klyro change rerun *",
-  // It takes only `--body-file <file>`, which the ` *` lets through; the command checks the file itself.
+  // It takes only `--body-file <file>` and `--fixed <id>`, which the ` *` lets through; the command checks the file and each id itself.
   "klyro change comment *",
   // Takes a ref, as the other reads do; it changes nothing, and marks and escapes the text it prints.
   "klyro change threads *",
@@ -410,6 +410,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/main-failures.json`)),
     // The runner's waits change only through a runner run.
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
+    // What slows work down, for System > Health, changes only through a clerk run.
+    ...states.map((d) => edit(`${d}/signals.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
     ...states.map((d) => edit(`${d}/memory/**`)),
     // What a Linear brief review receipt says is taken as the owner's own edit; only `klyro brief` writes one.
