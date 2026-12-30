@@ -63,6 +63,19 @@ export function cut(text: string, max: number): string {
   return `${head}…`;
 }
 
+/**
+ * `text` cut to `max` UTF-16 units like `cut`, but at the end of a word: at the last whitespace in the second half of
+ * the limit. With none there it is cut inside the word, so that a long link after a short word does not lose it all.
+ */
+export function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  // Up to `max` itself: a word that ends just before the place of the "…" stays whole.
+  for (let i = max - 1; i >= max / 2; i--) {
+    if (/\s/.test(text.charAt(i))) return `${text.slice(0, i).trimEnd()}…`;
+  }
+  return cut(text, max);
+}
+
 function words(text: string): Set<string> {
   return new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
 }
