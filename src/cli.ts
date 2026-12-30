@@ -390,7 +390,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
   registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
-  registerDraftCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerDraftCommands(program, deps, { out: deps.out, err, fail: deps.fail, terminal: terminalInput, nothingDone: () => activity.noteNothingDone() });
   registerEnvCommands(program, deps, { out: deps.out, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
   registerVerifyCommands(program, deps, { out: deps.out, fail: deps.fail });
 

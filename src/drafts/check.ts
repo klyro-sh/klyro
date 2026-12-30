@@ -207,7 +207,8 @@ async function checkAccess(content: DraftContent, names: DraftNames, deps: Check
 }
 
 const UNREAD: ReadAccess = { access: "unknown", visibility: "unknown" };
-const readAccessOf = async (name: string, { run, providers }: CheckDeps): Promise<ReadAccess> => repoAccessForRepo(providers, name).readAccess(run, name);
+/** Who may read a repository, as its code host's CLI says. */
+export const readAccessOf = async (name: string, { run, providers }: Pick<CheckDeps, "run" | "providers">): Promise<ReadAccess> => repoAccessForRepo(providers, name).readAccess(run, name);
 
 /** What the messages about one kind of access say. */
 interface AccessWords {

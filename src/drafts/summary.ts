@@ -37,13 +37,13 @@ function pieces(line: string): string[] {
   return [...done, piece];
 }
 
-/** A text of the draft: escaped, nothing dropped, and each printed line behind the mark. */
-const quoted = (text: string): string[] => othersLines(text).flatMap(pieces).flatMap(markedLines);
+/** A text of the draft: escaped, nothing dropped, and each printed line behind the mark. `klyro draft publish` prints texts with it too. */
+export const quoted = (text: string): string[] => othersLines(text).flatMap(pieces).flatMap(markedLines);
 
-const orNone = (lines: readonly string[]): readonly string[] => (lines.length === 0 ? ["None"] : lines);
+export const orNone = (lines: readonly string[]): readonly string[] => (lines.length === 0 ? ["None"] : lines);
 
 /** A part under its heading, with an empty line before it. */
-const part = (heading: string, lines: readonly string[]): string[] => ["", heading, ...lines];
+export const part = (heading: string, lines: readonly string[]): string[] => ["", heading, ...lines];
 
 const problems = (word: string, found: readonly CheckProblem[]): string[] => found.flatMap(({ where, message }) => [word, ...quoted(where), ...quoted(message)]);
 
@@ -52,7 +52,7 @@ const blocking = ({ errors, notRun }: CheckResult): string[] => [...problems("Er
 
 const revisionLine = ({ id, revision: { number, hash } }: DraftView): string => `Draft ${id}, revision ${number}, hash ${hash}`;
 
-const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+export const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** The tickets under their repositories: the draft's own list first, in its order, then any that is not in it. */
 function ticketLines(repositories: readonly string[], tickets: readonly DraftTicket[]): string[] {

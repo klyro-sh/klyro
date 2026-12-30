@@ -8,6 +8,7 @@
  */
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
+import type { ReadAccess } from "../codehost/access.js";
 import type { KlyroConfig } from "../config.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EventBus } from "../events/bus.js";
@@ -21,7 +22,7 @@ import { type ListedTicket, type Tracker, TicketWriteUnconfirmedError } from "..
 import { traitsFor } from "../tracker/traits.js";
 import type { TrackService } from "../tracks/service.js";
 import { approvalStanding } from "./approval.js";
-import { oneRepository, tooLong } from "./check.js";
+import { oneRepository, readAccessOf, tooLong } from "./check.js";
 import { bodyHash, issueMarker, issueTexts, MAX_ISSUE_TITLE, MAX_PARENT_BODY, MAX_TICKET_BODY } from "./issue-text.js";
 import { type Draft, type DraftContent, type DraftPublishing, type DraftRevision, type DraftState, opensIssue, type PublishedStep, type PublishTarget, stepKind } from "./model.js";
 import { type CheckProblem, DraftNames } from "./problems.js";
@@ -52,6 +53,8 @@ export type OpenedIssue = NonNullable<PublishedStep["issue"]>;
 export interface PublishOptions {
   /** Where the parent issue goes: one of the repositories the draft changes, the first by default. */
   readonly parentRepo?: string;
+  /** The hash of the revision the owner said yes to. A run whose approved revision has another one is refused. */
+  readonly hash?: string;
   /** Called after each step that this run finished, with the issue it opened or found. */
   readonly onStep?: (step: PublishStep, issue?: OpenedIssue) => void;
 }
@@ -176,6 +179,47 @@ export async function publishPlan(id: string, { parentRepo }: Pick<PublishOption
   };
 }
 
+/** A repository where issues are still to open, and who can read it. */
+export interface AudienceRepository {
+  readonly name: string;
+  /** `unknown`: the code host did not say. `unasked`: the draft has not passed its checks, so Klyro sent the name nowhere. */
+  readonly visibility: ReadAccess["visibility"] | "unasked";
+  /** Whether the parent issue is still to open, and goes here. */
+  readonly parent: boolean;
+}
+
+/** Where the issues that are still to open go, for the revision with this hash. */
+export type PublishAudience = { readonly hash: string } & (
+  | { readonly to: "nowhere" }
+  /** A tracker with teams: the issues go to the team, and to no repository. */
+  | { readonly to: "team"; readonly prefix: string }
+  /** Each once, in the order they get their first issue. */
+  | { readonly to: "repositories"; readonly repositories: readonly AudienceRepository[] }
+);
+
+/** Who can read what publishing is still to open. It writes nothing and calls no tracker, and asks the code host only about a draft that passed its checks. */
+export async function publishAudience(id: string, options: Pick<PublishOptions, "parentRepo">, deps: Pick<PublishDeps, "store" | "run" | "providers">): Promise<PublishAudience> {
+  const { state, revision: { hash }, issues, steps } = await publishPlan(id, options, deps);
+  const done = new Set(steps.filter((step) => step.done).map(({ name }) => name));
+  const open = issues.filter(({ step }) => !done.has(step));
+  if (open.length === 0) return { hash, to: "nowhere" };
+  const providers = await deps.providers();
+  if (traitsFor(providers.tracker).hasTeams) {
+    if (providers.linear === null) throw new DraftError("the tracker has no team in the settings; connect one first");
+    return { hash, to: "team", prefix: providers.linear.prefix };
+  }
+  const names = [...new Map([...open].reverse().map(({ repository }) => [repository.toLowerCase(), repository])).values()].reverse();
+  // The checks before a review looked for secrets; before them a name can be a pasted token.
+  const checked = state === "in-review" || state === "approved";
+  const repositories = await Promise.all(
+    names.map(async (name): Promise<AudienceRepository> => {
+      const visibility = checked ? await readAccessOf(name, { run: deps.run, providers }).then((answer) => answer.visibility, () => "unknown" as const) : "unasked";
+      return { name, visibility, parent: open.some(({ step, repository }) => step === "parent" && sameName(repository, name)) };
+    }),
+  );
+  return { hash, to: "repositories", repositories };
+}
+
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const differs = (id: string, differences: readonly string[]): string => `publishing draft ${id} began with other settings: ${differences.join("; ")}. Run it again with those it began with, or abandon the draft`;
 
@@ -212,6 +256,7 @@ async function publishLocked(id: string, options: PublishOptions, deps: PublishD
   if (draft.state === "abandoned") throw new DraftError(await abandonedText(draft, store));
   const standing = await approvalStanding(id, deps);
   if (!standing.counts) throw new DraftError(`draft ${id} cannot be published: ${standing.why}`);
+  if (options.hash !== undefined && options.hash !== standing.approval.hash) throw new DraftError(`the approved revision of draft ${id} changed, so nothing was sent; run the command again`);
   // By the approval's number: a revision written since is not the approved one.
   const revision = await store.revision(id, standing.approval.revision);
   if (revision.hash !== standing.approval.hash) throw new DraftError(`the approval of draft ${id} names another hash than revision ${revision.number} has`);

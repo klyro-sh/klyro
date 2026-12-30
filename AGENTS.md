@@ -142,7 +142,7 @@ flowchart LR
   - `checks.ts`: the quality gate.
   - `comment-lines.ts`: prints other people's comments, marked and escaped, for `changes` and `klyro worker issue`.
   - `decisions.ts`: decision, inbox, passkey.
-  - `drafts.ts`: `klyro draft approve` and `return`.
+  - `drafts.ts`: `klyro draft approve`, `return` and `publish`.
   - `egress.ts`: the egress proxy of every session.
   - `extras.ts`: away, snapshot, friction, triage, scorecard, stats, daily.
   - `findings.ts`: `klyro finding`.
@@ -168,7 +168,7 @@ flowchart LR
   - `verify.ts`: the check of the install.
 - `src/comments.ts`: The shape of a comment (`ThreadComment`, `ConversationComment`) that the code host and the tracker interfaces share.
 - `src/config.ts`: The zod config schema.
-- `src/confirm.ts`: A yes or no question at the terminal; `klyro linear key remove`, `connect` and `disconnect` ask with it.
+- `src/confirm.ts`: A yes or no question at the terminal; `klyro linear key remove`, `connect` and `disconnect` and `klyro draft publish` ask with it.
 - `src/context.ts`: Builds services from `ContextDeps`; the one place commands and the server get them.
 - `src/crypto/device-signature.ts`: The mobile app's signing key: its formats, signed bytes and signature check.
   A key is removed with its client, or with `klyro remote keys remove`; the only thing it signs is a decision answer, which `src/decisions/passkey.ts` checks with the forms and challenges in `src/decisions/device-answers.ts`, and the five decision routes of the Tailscale page take one with the app's access token and the scope `answer`, which the owner grants with a passkey on the approval page (SPEC.md "Native app keys").
@@ -185,7 +185,8 @@ flowchart LR
   - `model.ts`: the schemas, limits, revision hash and table of state moves.
   - `problems.ts`: the shape of what `check.ts` and `secret-check.ts` report.
   - `publish-steps.ts`: the ordered steps of publishing a draft.
-  - `publish.ts`: the run that publishes an approved draft and goes on where it stopped, with the plan of it; nothing starts it yet.
+  - `publish-text.ts`: what `klyro draft publish` prints of a draft: who can read its issues, and the dry run.
+  - `publish.ts`: the run that publishes an approved draft and goes on where it stopped, with the plan of it and who can read its issues; `klyro draft publish` starts it.
   - `review.ts`: the move to `in-review` that depends on the check.
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
