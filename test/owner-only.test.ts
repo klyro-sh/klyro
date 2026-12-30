@@ -67,6 +67,8 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["draft return dr-0a1b2c3d --reason unclear", DRAFT_OWNER_ONLY],
   ["draft publish dr-0a1b2c3d", DRAFT_OWNER_ONLY],
   ["draft publish dr-0a1b2c3d --yes", DRAFT_OWNER_ONLY],
+  ["draft changes", DRAFT_OWNER_ONLY],
+  ["draft settle dr-0a1b2c3d 1", DRAFT_OWNER_ONLY],
   ["env list", ENV_OWNER_ONLY],
   ["env show prod", ENV_OWNER_ONLY],
   ["env create prod", ENV_OWNER_ONLY],
@@ -366,7 +368,7 @@ describe("guard", () => {
 
   it("refuses every route under /drafts, the reads too, for every client and role", () => {
     const drafts = API_ROUTES.filter((r) => r.path.startsWith("/drafts"));
-    expect(drafts.map((r) => r.id)).toEqual(["getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn"]);
+    expect(drafts.map((r) => r.id)).toEqual(["getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "postDraftChangeSettle"]);
     const paths = ["/api/v1/drafts", "/api/drafts/dr-0a1b2c3d", ...drafts.map((r) => `/api/v1${r.path.replace("{id}", "dr-0a1b2c3d")}`)];
     for (const path of paths) {
       const url = `http://localhost:6767${path}`;

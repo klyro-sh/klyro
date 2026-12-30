@@ -2187,7 +2187,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postReleaseNotNow", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss", "postMisuseSettle",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "getSettingsHistory", "getRuntimes", "getCodeHost", "postPasskeyReplace", "postRemoteEnroll", "getDraft", "getDraftChecks", "postDraftApproveChallenge", "postDraftApprove", "postDraftReturn", "postDraftChangeSettle", "getLinearKey", "postLinearKey", "getLinearTeams", "postLinearPlan", "postLinearConnection",
   "getEnvironments", "postEnvironmentChallenge", "postEnvironmentSign", "postEnvironmentChange",
   "postRuntimeSignIn", "postCodeHostSignIn", "getRuntimeSignInTerminal",
 ];

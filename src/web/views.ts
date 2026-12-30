@@ -4,6 +4,7 @@ import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import type { MisuseEntry } from "../egress/misuse.js";
+import type { SectionEdits } from "../drafts/store.js";
 import type { Notice } from "../identity/notices.js";
 import type { DueRelease } from "../release-reminder.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
@@ -11,7 +12,7 @@ import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type Klyr
 import { isClerkFindingQuestion, isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isAnyClerkMergeQuestion, isClerkAcceptQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
-import { misuseRecordNeed, misuseText, NeedNames, noticeNeed, settleMisuseAction, type NeedAbout, type NeedDraft, releaseNeed, shortRef, uniqueIds } from "./needs.js";
+import { misuseRecordNeed, misuseText, NeedNames, noticeNeed, settleMisuseAction, type NeedAbout, type NeedDraft, releaseNeed, sectionEditNeed, shortRef, uniqueIds, unreadDraftNeed, unreadDraftsNeed } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import { isOwnerMergeState, ownerMergePull } from "../pipeline/owner-merge.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
@@ -125,6 +126,8 @@ export interface WebViewDeps {
   readonly notices?: () => Promise<readonly Notice[]>;
   /** The misused secrets of each session (misuse.json); it throws when the record cannot be read. */
   readonly misuses?: () => Promise<readonly MisuseEntry[]>;
+  /** The edits of approved sections with the owner's login that they have not settled; it throws when the folder of the drafts cannot be read. */
+  readonly sectionEdits?: () => Promise<SectionEdits>;
   /** What the release reminder shows, while a release is due and it is not put off; undefined too when the config cannot be read, which has a check of its own. */
   readonly dueRelease?: () => Promise<DueRelease | undefined>;
   /** The pull requests on the triage's record (triage-changes.json), oldest first. */
@@ -245,6 +248,7 @@ export class WebViews {
     }
     for (const notice of await (this.deps.notices?.() ?? Promise.resolve([]))) needsYou.push(noticeNeed(notice));
     for (const item of await this.misuseItems(entries, sessions.rows, pulls, names)) needsYou.push(item);
+    for (const item of await this.sectionEditItems()) needsYou.push(item);
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
     // The stalled session's own item names them. None when the waits cannot be read.
@@ -385,6 +389,16 @@ export class WebViews {
         related: row === undefined ? [] : sessionNeedRelated(row, rows, pulls),
       };
     });
+  }
+
+  /** An item per recorded edit of an approved section, whatever became of its ticket or track, and one per draft that cannot be read. */
+  private async sectionEditItems(): Promise<NeedDraft[]> {
+    try {
+      const { edits, problems } = (await this.deps.sectionEdits?.()) ?? { edits: [], problems: [] };
+      return [...edits.map(sectionEditNeed), ...problems.map(({ draft }) => unreadDraftNeed(draft))];
+    } catch {
+      return [unreadDraftsNeed()];
+    }
   }
 
   /** The triage's pull requests; undefined when there is none. No failed read fails the view. */

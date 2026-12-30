@@ -2603,6 +2603,57 @@
         }
       }
     },
+    "/drafts/{id}/changes/settle": {
+      "post": {
+        "operationId": "postDraftChangeSettle",
+        "summary": "Settle a recorded edit of an approved section, so that the Inbox stops showing it (`klyro draft settle`); it approves nothing, and one settled before is a success",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftSettleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -7037,6 +7088,20 @@
         ],
         "additionalProperties": false
       },
+      "DraftSettleRequest": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "additionalProperties": false
+      },
       "Empty": {
         "type": "object",
         "properties": {},
@@ -10370,7 +10435,8 @@
               "set-status",
               "settle-notice",
               "release-not-now",
-              "settle-misuse"
+              "settle-misuse",
+              "settle-section-edit"
             ]
           },
           "label": {
@@ -10399,6 +10465,12 @@
           },
           "seen": {
             "type": "string"
+          },
+          "draft": {
+            "type": "string"
+          },
+          "number": {
+            "type": "number"
           }
         },
         "required": [

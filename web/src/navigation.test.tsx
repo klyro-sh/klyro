@@ -194,7 +194,7 @@ describe("the counts", () => {
     expect([loads("/api/now/waiting"), loads("/api/health")]).toEqual([3, 2]);
   });
 
-  it.each(["decision", "session", "sessions", "tracks"])("reads what needs the owner again on a %s event, and not the decisions", async (what) => {
+  it.each(["decision", "session", "sessions", "tracks", "drafts"])("reads what needs the owner again on a %s event, and not the decisions", async (what) => {
     await show("/shipped");
     routes["GET /api/now/waiting"] = waiting(3);
     await send(what);

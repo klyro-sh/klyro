@@ -26,6 +26,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, type AppCaller, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteContext, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { DraftsService } from "../drafts/service.js";
+import { settledText } from "../drafts/section-edits.js";
 import { DraftError, DraftIdError, DraftNotFoundError } from "../drafts/store.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
@@ -70,7 +71,7 @@ import type {
   trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
-import type { draftApproveBody, draftChallengeBody, draftReturnBody } from "./schemas-drafts.js";
+import type { draftApproveBody, draftChallengeBody, draftReturnBody, draftSettleBody } from "./schemas-drafts.js";
 import { actionCommand, type CommandResult } from "./shared-actions.js";
 import type { AdminService, RulingSigner } from "./admin.js";
 import type {
@@ -850,6 +851,11 @@ function draftHandlers(drafts: DraftsService | undefined, none: RouteHandler, si
       return drafts.approve({ draft: params.id ?? "", ...signed }, assertionOf(assertion ?? {}), signer);
     },
     postDraftReturn: async ({ params, body }) => drafts.sendBack(params.id ?? "", body as z.infer<typeof draftReturnBody>),
+    postDraftChangeSettle: async ({ params, body }) => {
+      const { number } = body as z.infer<typeof draftSettleBody>;
+      const settled = await drafts.settleEdit(params.id ?? "", number);
+      return { command: actionCommand({ kind: "settle-section-edit", draft: settled.edit.draft, number }), text: settledText(settled) } satisfies CommandResult;
+    },
   };
 }
 

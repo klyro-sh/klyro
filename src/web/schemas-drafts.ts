@@ -18,6 +18,9 @@ export const draftChallengeBody = z.strictObject({ hash }).meta({ id: "DraftChal
 export const draftApproveBody = z.strictObject({ revision, hash, at: z.string().max(40), assertion: z.record(z.string(), z.unknown()).optional() }).meta({ id: "DraftApproveRequest" });
 export const draftReturnBody = z.strictObject({ revision, hash, reason: reasonSchema }).meta({ id: "DraftReturnRequest" });
 
+/** The number of a recorded edit of an approved section. */
+export const draftSettleBody = z.strictObject({ number: z.number().int().min(1) }).meta({ id: "DraftSettleRequest" });
+
 export const draftChallengeSchema = z
   .strictObject({ options: webauthnOptionsSchema, content: z.strictObject({ draft: z.string(), revision, hash, at: iso }) })
   .meta({ id: "DraftChallenge" });

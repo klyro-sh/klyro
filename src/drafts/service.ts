@@ -7,7 +7,7 @@ import { approvalOptions, approvalStanding, approveDraft, changesSinceApproval }
 import { type CheckResult, checkRevision } from "./check.js";
 import type { Draft, DraftAuthor, DraftContent, DraftPublishing, DraftState } from "./model.js";
 import { audienceOf, type PublishAudience, publishAudience, publishDraft, type PublishOptions, type PublishPlan, publishPlan, type PublishServices } from "./publish.js";
-import { DraftError, type DraftStore, newestOf } from "./store.js";
+import { DraftError, type DraftStore, newestOf, type SectionEdit, type SectionEdits } from "./store.js";
 
 export interface DraftsServiceDeps {
   readonly store: DraftStore;
@@ -141,6 +141,16 @@ export class DraftsService {
   async publishPreview(id: string, options: Pick<PublishOptions, "parentRepo"> = {}): Promise<{ readonly plan: PublishPlan; readonly audience: PublishAudience }> {
     const plan = await this.publishPlan(id, options);
     return { plan, audience: await audienceOf(plan, this.deps) };
+  }
+
+  /** The edits of approved sections with the owner's login that wait for the owner. */
+  openEdits(): Promise<SectionEdits> {
+    return this.deps.store.openEdits();
+  }
+
+  /** Settles one of them. The caller makes sure that the owner asks. It approves nothing. */
+  settleEdit(id: string, number: number): Promise<{ readonly edit: SectionEdit; readonly settled: boolean }> {
+    return this.deps.store.settleEdit(id, number);
   }
 
   private async writeReturn(draft: Draft, { revision, hash, reason }: { readonly revision: number; readonly hash: string; readonly reason: string }): Promise<void> {
