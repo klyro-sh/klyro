@@ -29,7 +29,7 @@ Never poll GitHub by hand: no check watch, and no command that reads GitHub in a
 
 | Event | What you do |
 | --- | --- |
-| `claimed` | The worker is starting. If `current-state.md` records the owner's answer on unsigned commits for this track, `klyro session peek <session>`, with the session the detail names. If it ends with `Input box: nothing typed.`, send the answer now, so the worker does not ask: `klyro session send <session> "<the answer>"`. Otherwise the worker cannot take it yet: send nothing, do not peek again, and give the answer on that worker's next event. With no recorded answer, nothing. |
+| `claimed` | The worker is starting. When the detail holds `; secrets: `, tell the owner once what stands after it. If `current-state.md` records the owner's answer on unsigned commits for this track, `klyro session peek <session>`, with the session the detail names. If it ends with `Input box: nothing typed.`, send the answer now, so the worker does not ask: `klyro session send <session> "<the answer>"`. Otherwise the worker cannot take it yet: send nothing, do not peek again, and give the answer on that worker's next event. With no recorded answer, nothing. |
 | `claim-failed` | Read why. A missing tool or a full machine is the owner's to fix: tell them once. |
 | `pr-opened` | Nothing yet. |
 | `ci-failed` | Read the failing checks yourself (`klyro change checks <change>`, with the PR's link). If the worker is running, send it what failed: `klyro session send <ticket> "<message>"`. |

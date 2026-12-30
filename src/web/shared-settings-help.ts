@@ -556,7 +556,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "sessions.network.egressProxy": {
     title: "Klyro's egress proxy",
-    what: "Sends the network of every worker's sandboxed commands through Klyro's own proxy, which allows the same hosts as before. A worker on Codex CLI never uses it: Codex's own proxy filters its network. It adds no secret yet. Run klyro install after a change: it schedules the proxy's job, or removes it once no session uses it.",
+    what: "Sends the network of every worker's sandboxed commands through Klyro's own proxy, which allows the same hosts as before. A worker on Codex CLI never uses it: Codex's own proxy filters its network. With it on, a worker on Claude Code that has a track can use the secrets of the environment bound to that track or its repo. Run klyro install after a change: it schedules the proxy's job, or removes it once no session uses it.",
     when: "Change it while no worker runs: a worker that started before the change cannot be restored after a reboot. While the proxy is down, the workers that use it have no network.",
     default: "false: the proxy of the worker's own runtime filters its network.",
     options: onOff("Workers that start from now on use Klyro's proxy, and none of them starts while it does not answer. A worker on Codex CLI keeps Codex's own.", "Workers that start from now on use their runtime's own proxy."),

@@ -975,7 +975,7 @@ On "keep", or when the owner withdraws the question, it asks again only once the
 A new or reopened ticket withdraws an open question and a "close" not acted on yet, and so does removing the track by hand.
 A finished track gets no `ready-low` from the ready floor.
 
-Events go to the track's manager (see "Components"): `claimed`, `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
+Events go to the track's manager (see "Components"): `claimed` (its detail ends with `; secrets: ` and the notes on the worker's secrets when there are any, see "A start" in "[The egress proxy](#the-egress-proxy)"), `claim-failed`, `pr-opened`, `ci-failed` (once per head; held while the clerk re-runs a macOS job that got no runner, up to three times per head, and naming the loss after the third re-run, see "Merge"), `changes-requested`, `conflicts`, `merge-needs-approval`, `merge-blocked`, `merge-failed`, `merged`, `pr-closed`, `worker-gone` (its detail says so when Klyro ended the worker because its check of the hooks did not pass; the manager then holds the ticket and tells the owner), `ready-low`, `urgent-ticket` (a ticket labelled `klyro:urgent` is `new` on a track that is not paused; once until it is briefed or loses the label), `blocker-unbriefed` and `held-unblocked` (see "Waits no one works on" below), `secret-misuse` (the egress proxy stopped a request of a worker that held a secret's placeholder where it may not stand; at most five per entry of its record, see "Misuse" in [Injection](#injection)), `track-published` (a draft became this track, see [Publishing a draft](#publishing-a-draft); once per draft), `decision-answered`, `brief-not-reviewed` (the runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text), `overlap` (the runner held a ready ticket that shares files with one in flight; once per pair), `quality-gate-missing` (a ready, green PR whose head lacks a passed `klyro/security`, `klyro/review` or `klyro/proof` status), `scenario-missing` (a ready, green PR whose brief's scenario has not passed on its head; see "Scenario before merge"), `review-stuck` (a green PR in review, past its gates, has had no approval on its head for 20 minutes while its worker is not working; once per head, and once more after each new review activity below; one reminder while it still stands, see "Escalation" in "Session watch"; not while a held-finding question about that head is open for the owner, or the Inbox asks them to merge that head themselves), `finding-stands` (the AI review still holds, on a new head, a finding the owner answered with "fix": the answer stands and they are not asked again; once per decision and head, see "Held review findings"), `result-needs-acceptance` (a `ships: none` ticket's result waits for the owner's answer), `result-accepted` (the owner, or the clerk under `gates.acceptResults`, accepted it, and the ticket is done), `result-blocked` (a `ships: none` ticket in review cannot be asked about), `repo-trust-used` (the clerk trusted a worker folder under the owner's standing approval; see "Session watch"), `gate-skipped` (a gate the owner loosened let a merge, an answer, a result or a manager's own decision go ahead without asking; see "Per-track switches"), `worktree-kept` (see "Janitor"), and the session watch's `worker-question`, `worker-waiting`, `worker-idle`, `worker-quiet` and `worker-stalled` (see "Session watch").
 Each is sent once per cause; one about a PR's head is sent again after a new push.
 On the same head, `changes-requested` is sent again for each newer writer change request (by its review id and `submittedAt`; one an approval exposes does not count), and once per run that sees a review thread opened by a Bot or a writer reviewer (never the clerk's own login), or a thread it saw resolved reopened, whatever GitHub's review decision; its detail names only those thread ids.
 That review activity restarts the `review-stuck` wait.
@@ -1282,7 +1282,7 @@ Code watches every session; no model runs for it.
   `klyro worker ask '<question>'`, run only inside a worker session, appends a `worker-question` event to the track's events and records the worker as waiting on its manager.
   The track is the one the session was started with (`KLYRO_TRACK`, or the session record), else the registered track whose events name the ticket, else the registered track that is the ticket's parent issue on GitHub; with none, it refuses.
   **A worker started by hand** (`klyro session start worker <issue>`, the page's Start session and Restart worker) skips the runner's checks; without `--track` it takes the registered track that is the ticket's parent, and notes when there is none.
-  A ticket still `ready` whose parent is a track registered here, and the one named if one is, moves to `working` first, as the runner's claim does, so the clerk follows its PR, and its track gets a `claimed` event (otherwise it stays `ready`, with a note); when the worker then does not start, the ticket goes back to `ready`.
+  A ticket still `ready` whose parent is a track registered here, and the one named if one is, moves to `working` first, as the runner's claim does, so the clerk follows its PR, and its track gets a `claimed` event, whose detail ends with `; secrets: ` and the notes on the worker's secrets when there are any (otherwise it stays `ready`, with a note); when the worker then does not start, the ticket goes back to `ready`.
   A ready ticket that cannot be moved (the runner claimed it just then, or GitHub refused) starts no worker, and the refusal says why.
   A ticket that cannot be read starts as it is, with a note.
   That is how the owner's own starts work, in a terminal and on the page, for any ticket on any track.
@@ -2622,8 +2622,7 @@ The commands that are only the owner's are refused in every Klyro session, whate
 ## Secrets
 
 **Planned, not built,** but for [the secret store](#the-secret-store) and the [environments](#environments), and the parts of [the egress proxy](#the-egress-proxy) that its own section calls built, which are off by default, and the parts that [Injection](#injection) calls built.
-The egress proxy reads the environments and the store for a session whose egress file names an environment, and no session's file does yet.
-No worker can use a secret yet; klyro-sh/klyro#339 builds the rest.
+A worker on Claude Code whose network goes through that proxy can use the secrets of the environment bound to its track or repo; Klyro does not tell it which ones until klyro-sh/klyro#328, and klyro-sh/klyro#339 builds the rest.
 Each ticket that builds a part removes this mark for that part.
 The commands, config keys and file names of the other parts do not exist yet, and the ticket that builds one may change its name with its own edit here.
 
@@ -2659,8 +2658,11 @@ These rules hold across the whole section.
   It can move another track's ticket under its own track first, and then gets its own track's environment.
   And it can start another track's manager with a first message of its own, or send a message to another track's running manager or worker.
   Such a worker still sees only placeholders, and the proxy sends a secret only to the hosts the owner signed.
-- A worker that may not get secrets by these rules starts without placeholders, and `klyro doctor` names its track (klyro-sh/klyro#334).
-- A worker that may get them does not start, and is not restored, while the proxy or the store cannot serve it, and the owner is told why.
+- A worker that may not get secrets by these rules starts without them, and `klyro doctor` will name its track (klyro-sh/klyro#334).
+  So does one whose binding does not count, one with no entry that counts, one that starts while `CLAUDE_CONFIG_DIR` in Klyro's own environment is relative or holds a character that deny rules read as a pattern, and one that starts while a worker outside the proxy runs ("The ports" in [The egress proxy](#the-egress-proxy)).
+  The start says why ("A start" there).
+- A worker whose network does not go through the proxy does not start, and is not restored, while another session has secrets ("The ports" there).
+- A worker that may get them does not start, and is not restored, while the proxy cannot serve it or the environments or the store cannot be read, and the owner is told why.
 - When the proxy stops during a session, that session's commands have no network until it is back.
   They never fall back to a direct connection.
 
@@ -2719,12 +2721,12 @@ These rules hold across the whole section.
 | klyro-sh/klyro#838 | [The egress proxy](#the-egress-proxy): the setting that sends a worker's network through it, the job that runs it, and the file at a worker's start, restore and stop |
 | klyro-sh/klyro#972 | [Injection](#injection): the certificate authority limited to a list of hosts, and its hosts' certificates |
 | klyro-sh/klyro#976 | [Injection](#injection): the rules that decide what happens to a request that holds a placeholder, built |
-| klyro-sh/klyro#975 | [Injection](#injection): the connections that carry such a request, in the proxy: its end of the client's TLS and its own TLS to the host, built and not used yet |
-| klyro-sh/klyro#1103 | [Injection](#injection): `klyro egress serve` gives a session's instance the secrets of the environment its egress file names, and writes the certificate of its authority, built; no session's file names one yet |
-| klyro-sh/klyro#1104 | [Injection](#injection): the record of misused placeholders and the `secret-misuse` event, built; no session has a placeholder yet |
-| klyro-sh/klyro#1118 | [Injection](#injection): the "Needs you" item about a misuse, and how the owner settles it, built; no session has a placeholder yet |
-| klyro-sh/klyro#1151 | [Injection](#injection): the variables that make a session's tools trust its certificate authority, built; no session gets them yet |
-| klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file |
+| klyro-sh/klyro#975 | [Injection](#injection): the connections that carry such a request, in the proxy: its end of the client's TLS and its own TLS to the host, built |
+| klyro-sh/klyro#1103 | [Injection](#injection): `klyro egress serve` gives a session's instance the secrets of the environment its egress file names, and writes the certificate of its authority, built |
+| klyro-sh/klyro#1104 | [Injection](#injection): the record of misused placeholders and the `secret-misuse` event, built |
+| klyro-sh/klyro#1118 | [Injection](#injection): the "Needs you" item about a misuse, and how the owner settles it, built |
+| klyro-sh/klyro#1151 | [Injection](#injection): the variables that make a session's tools trust its certificate authority, built |
+| klyro-sh/klyro#327 | [Injection](#injection) in the sessions: the environment in a worker's egress file, and no worker outside the proxy beside a session with secrets, built |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#1056 | [Broker commands](#broker-commands), built: the entry the owner signs, its rules, the check of its signature, and the routes and commands that store, show and remove it |
 | klyro-sh/klyro#1057 | [Broker commands](#broker-commands), built: the form and the list on the Environments page |
@@ -2746,7 +2748,8 @@ It is an interface with a registry keyed by store id, in the pattern of the trac
 
 It is built (`src/secret-store/`).
 The quality gate's scan and the check of what Klyro sends to GitHub and Linear read values from it, to compare them ([Redaction and leak detection](#redaction-and-leak-detection)).
-`klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment, which none does yet; the broker will read them too.
+`klyro egress serve` reads them to put them into requests ([Injection](#injection)), only for a session whose egress file names an environment; the broker will read them too.
+A worker's start and restore read the store once to see that it opens, keep only the names, and drop the values.
 Klyro itself keeps values there as well: the owner's Apple and Google push keys, under the three names that start with `klyro-push-`, which `klyro push` writes, reads and removes ("[Push notifications](#push-notifications)").
 
 - **The commands.**
@@ -2817,7 +2820,7 @@ An environment is a named set of secrets, with the [broker commands](#broker-com
 The file, its rules, the check of its signatures and the commands that need no signature are built (`src/environments/`).
 So are the routes that ask for a signature and store what was signed (`GET /environments` and those under it, see "[API](#api)").
 The Environments page of the web app uses them (see "[Web UI](#web-ui)").
-No worker gets anything from an environment yet.
+A worker's start and restore give it the secrets of its environment ([The egress proxy](#the-egress-proxy)); nothing runs a broker command yet.
 
 Each secret in an environment names:
 
@@ -2848,6 +2851,7 @@ Each secret in an environment names:
 - **Binding.**
   A track or a repo names at most one environment.
   A worker gets the environment of its track, or, when the track has no binding, the one of its ticket's repo.
+  A worker without a track gets none, also when its repo has a binding.
   The two are never merged.
 - **None on purpose.**
   A track can be bound to no environment, which needs no signature.
@@ -2880,7 +2884,7 @@ The egress proxy runs outside the sandbox, and the network of a session that has
 It is built (`src/egress/`), and with `sessions.network.egressProxy` on the network of every sandboxed worker on Claude Code goes through it.
 The setting is off by default.
 The proxy can also put a secret into a request ([Injection](#injection)), for a session whose egress file names an environment.
-No session's file does yet: klyro-sh/klyro#327 writes it.
+A worker's start and restore write that environment into the file.
 
 - **One connection, one session.**
   The proxy ties each connection to one running session by a proof made at each session start, which no other worker can read and which ends with the session: a local port of the session's own together with a token.
@@ -2945,7 +2949,7 @@ What a session's file holds (`src/egress/session-file.ts`), which a worker's sta
   It holds no value.
   It never widens `hosts`: a host here that `hosts` does not allow is no error of the file, and a request to it is refused as not listed.
   A part that breaks a rule makes the whole file bad.
-  Nothing writes the part yet: klyro-sh/klyro#327 does, at a worker's start.
+  A worker's start and restore write the part (`src/sessions/session-secrets.ts`).
   A Klyro from before it was built calls a file with it bad.
 - **At a start,** `createEgressFile` makes a new token, picks a port and replaces a file an earlier run left.
   **At a restore,** `renewEgressFile` keeps port and token, which the session's settings name, and writes the hosts as they are now; when the file is missing or bad it throws and writes nothing.
@@ -3009,10 +3013,24 @@ Which sessions use it, and when (`src/sessions/service.ts`):
   When the port does not answer, no worker starts, and the text says to run `klyro install` and where the log is.
   When a later step fails and tmux has no session of that name, the file is removed.
   A start that does not use the proxy removes a file an earlier run left.
+- **The secrets of a start.**
+  For a worker with a track that uses the proxy, the start first looks up the environment of its track or its ticket's repo, before it takes the sessions lock, since the store can keep it waiting.
+  With at least one entry that counts, the file gets the part `secrets`, with the names and hosts of those entries.
+  The secret store is read once, for at most 30 seconds, and only the names in it are kept.
+  When the environments or the store cannot be read, no worker starts, and nothing is made.
+  A host that `sessions.network.allow` does not allow on port 443 stays closed.
+  What the owner should know becomes a note: a binding or an entry that does not count, an entry without a value, such a closed host, or why there are no secrets at all.
+  The notes end the detail of the `claimed` event, and `klyro session start worker` and the page's Start session show them.
+  A note holds names, hosts and Klyro's own words, never a value.
 - **A restore, and the watchdog's restart,** take the port from the file, so that the check of the launch record compares the same settings.
   A missing or bad file is the reason nothing starts, with the advice to start the session again.
   Under the sessions lock they then bring the file's hosts up to date and wait for the port, before anything is killed or started.
   After that wait a restart looks again whether the session is still stalled.
+  Before that lock they look the secrets up again, as a start does, and the file gets the part of now, or none.
+  When the lookup fails, nothing is killed or started, and the reason says why.
+  The notes go to the job's log.
+  A changed part makes the proxy close the port and open it again, within about a second.
+  `klyro session restore --dry-run` does the lookup too, and writes nothing.
 - **The job.**
   `klyro install` runs `klyro egress serve` as the job `egress`, kept running, with `UV_THREADPOOL_SIZE=64`, while the setting is on.
   With it off, the job stays, or comes back, while a session's file is left, and `klyro install` says so; once none is, `klyro install` removes the job.
@@ -3030,8 +3048,12 @@ How a session's commands get to it:
   Claude Code's settings then get it as `sandbox.network.httpProxyPort` and as `socksProxyPort`, since Claude Code would otherwise start a SOCKS proxy of its own, another way out.
   The allowlist and `strictAllowlist` stay.
   Every session that has deny rules, whatever its role and runtime, with or without a sandbox or a port, may not read the files that hold the tokens, `session-env/**` in each config folder of Claude Code that Klyro knows ("[Session sandbox](#session-sandbox)"), and no instance sends a request to another's port ("Addresses" above).
-  What is left: a worker that does not use the proxy, or that started before these rules, while `sessions.network.allow` names this machine, can read a token that another session printed into its transcript, or, when it started before them, straight from `session-env/`, and use that session's port.
-  klyro-sh/klyro#327 gives no session a secret while such a worker runs, nor while `CLAUDE_CONFIG_DIR` in Klyro's own environment is relative or holds a character that deny rules read as a pattern, since that folder is not covered.
+  What these rules leave: a worker that does not use the proxy, or that started before them, while `sessions.network.allow` names this machine, can read a token that another session printed into its transcript, or, when it started before them, straight from `session-env/`, and use that session's port.
+  So a session with secrets and a worker outside the proxy never run at the same time, whatever `sessions.network.allow` names, and a start, a restore and a restart check it under the sessions lock.
+  Outside is every live tmux session whose name starts with `klyro-worker-`, unless it has a good egress file or its records show that it is on Codex with its sandbox, which takes no local address.
+  While one runs, a worker starts or is restored without secrets, and the note names it; the same holds when Klyro cannot tell which workers run.
+  While another session's egress file names an environment, or the machine cannot read that file, a worker that would be outside does not start and is not restored, also when tmux no longer has that session, since its port is still open.
+  No session gets a secret while `CLAUDE_CONFIG_DIR` in Klyro's own environment is relative or holds a character that deny rules read as a pattern, since that folder is not covered.
   A config folder that only the `command` of a runtime sets stays unknown to Klyro.
   A process outside the sandbox, a manager's Bash and a worker without a sandbox (`guard-only`) included, can read the files and reach the ports: the rule holds for their file tools.
   A runtime without `egressProxy`, such as Codex, refuses such a policy.
@@ -3044,7 +3066,6 @@ How a session's commands get to it:
   Each holds the path of the session's `bundle.pem` ([Injection](#injection)), in place of a file the owner's own shell may name there; a company's authority still works when the system trusts it, since the bundle holds the system's.
   The path is quoted for the shell.
   A session whose path holds a line break gets none of them.
-  No session gets them yet: klyro-sh/klyro#327, which writes the environment into the file, is the first to use them.
 - **The token in that file.**
   It is written only when it holds nothing but letters, digits, `_` and `-`, as `createEgressFile` makes it, and only into a regular file with one link that belongs to the user, opened without following a link and set to mode 0600 first.
   The lines take the place of those of an earlier start.
@@ -3085,7 +3106,7 @@ It serves Klyro's own calls to a provider and gives no session a secret, so the 
 
 The rules on a request (`src/egress/injection.ts`) and the connections around them (`src/egress/tls-end.ts`) are built, and an instance of the proxy that is given secrets uses both.
 `klyro egress serve` gives them to the instance of a session whose egress file names an environment (`src/egress/serve-secrets.ts`, `src/egress/authority-files.ts`).
-No session uses them yet: klyro-sh/klyro#327 writes the environment into the file at a worker's start, and with it the session gets the variables that make its tools trust the certificate ("The certificate variables" in [The egress proxy](#the-egress-proxy)).
+A worker's start and restore write the environment into the file, and with it the session gets the variables that make its tools trust the certificate ("The certificate variables" in [The egress proxy](#the-egress-proxy)).
 No session's file tools can change the certificate files: every session has an `Edit` deny rule for `egress-ca/**` ("[Session sandbox](#session-sandbox)"), and none for reading them, since a worker's tools must.
 
 The proxy swaps a placeholder for its value only when all of this holds:
@@ -3171,7 +3192,7 @@ A placeholder in its target or any header, the right one too, is refused, and no
 
 **The certificate authority** that lets it end TLS is limited to such hosts by X.509 name constraints.
 It is made in memory by the process that uses it, not per install.
-The part that makes it and its hosts' certificates is built (`src/egress/authority.ts`), and `klyro egress serve` makes one for each session whose egress file names an environment; no session's file does yet.
+The part that makes it and its hosts' certificates is built (`src/egress/authority.ts`), and `klyro egress serve` makes one for each session whose egress file names an environment.
 
 - It is trusted only inside sessions that have secrets, through their environment, never in the system's or a browser's trust store.
 - A program that reads none of the certificate variables does not trust it, so its requests to a secret's hosts fail; other hosts are tunnels and work as before.
@@ -3199,7 +3220,7 @@ The owner gets a "Needs you" item, which stays until they settle it.
 A placeholder in a request with a wrong target or `Host` counts too, since that is how one is replayed to another host.
 A request refused for its framing, its method or an upgrade records none.
 
-The record, the event and the item are built; no session has a placeholder until klyro-sh/klyro#327, so nothing is recorded yet.
+The record, the event and the item are built.
 A worker decides how often it misuses a placeholder, so all three have limits.
 
 - **The record** is `misuse.json` in the state folder (`src/egress/misuse.ts`): `{ "version": 1, "sessions": [{ "session", "track", "first", "last", "secrets": [{ "secret", "places": [{ "place", "host", "count" }] }] }] }`.

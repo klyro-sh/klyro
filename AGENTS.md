@@ -198,7 +198,7 @@ flowchart LR
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
-  - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, which none does yet; the only importer of `@peculiar/x509` and the packages it needs.
+  - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment; the only importer of `@peculiar/x509` and the packages it needs.
   - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
   - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, the recorder that `serve.ts` hands each misuse to, and how the owner settles an entry, on the page or with `klyro secret misuse settle`; the Inbox item is in `src/web/needs.ts`.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
@@ -207,8 +207,8 @@ flowchart LR
   - `serve-secrets.ts`: the secrets of a session whose file names an environment, from the owner's environments, and the one place where the process reads the secret store.
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
   - `session-file.ts`: the file per session that holds its port, token and hosts, and may name its environment, with the choice of the port.
-  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets, for no session yet.
-- `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); no worker gets one yet.
+  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets.
+- `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); `src/sessions/session-secrets.ts` gives a worker the one of its track or repo.
   - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
   - `store.ts`: the store, which checks each entry's, broker command's and binding's passkey signature at every read and says what a ticket's worker gets (`forTicket`).
@@ -412,6 +412,7 @@ flowchart LR
   - `safe-git.ts`: git that runs outside the sandbox safely.
   - `safe-read.ts`: the one-time read of a file a worker named.
   - `sandbox.ts`: the per-session settings file and sandbox.
+  - `session-secrets.ts`: which secrets a worker's egress file names, with the notes for the owner, and the rule that no worker outside the proxy runs beside a session with secrets.
   - `sign-in-terminal.ts`: an AI runtime's own sign-in on a tmux server of its own, for the localhost page.
   - `triage-change.ts`: the record of the pull requests the triage opened and `klyro triage follow` (`triage-changes.json`), which `klyro check --change` reads too.
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.

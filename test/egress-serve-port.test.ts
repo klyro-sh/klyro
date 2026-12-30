@@ -15,6 +15,7 @@ import { EGRESS_USER, startEgressProxyTrusting } from "../src/egress/proxy.js";
 import { EgressServer } from "../src/egress/serve.js";
 import { egressFile } from "../src/egress/session-file.js";
 import { parseTicketRef } from "../src/refs.js";
+import { prepareShell } from "../src/runtimes/claude-code/shell.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
 import { content, entry, failure, fakeSources, noSources, part, put, tokenOf } from "./egress-serve-fakes.js";
@@ -265,7 +266,7 @@ describe("a session with an environment, on real ports", () => {
       secure.off("data", got);
       return answer;
     };
-    return { stateDir, port, server, sources, seen, lines, inside, send, ask };
+    return { stateDir, port, hostPort, server, sources, seen, lines, inside, send, ask };
   }
 
   it("puts the value in for the host, and stops on the same connection once the entry is removed", async () => {
@@ -297,6 +298,39 @@ describe("a session with an environment, on real ports", () => {
     expect(seen).toEqual([]);
     expect(lines.slice(1)).toEqual(["a: error ENVIRONMENTS_UNREADABLE\n", "a: error SECRET_STORE_UNREADABLE\n"]);
     expect([...answers, ...lines].join("")).not.toMatch(/MARKER|EACCES|EPERM/);
+  });
+
+  it("puts the value in for a program of a worker that was started with the environment, which never sees it", async () => {
+    const { stateDir, hostPort, server, sources, seen, lines } = await world();
+    const svc = new SessionService({
+      tmux: { newSession: async () => {}, list: async () => [], send: async () => {}, capture: async () => "", kill: async () => true, attachCommand: () => [] },
+      workspaces: { ensureWorktree: async () => ({ repoDir: "/r", path: "/w", branch: "klyro/2" }), removeWorktree: async () => {} },
+      registry: new SessionRegistry(join(stateDir, "sessions.json")),
+      config: parseConfig({ sessions: { network: { allow: [HOST, `127.0.0.1:${hostPort}`], egressProxy: true } } }),
+      stateDir,
+      // The next scan comes while the start waits, as it does with the job running.
+      clock: Object.assign(new FakeClock(), { sleep: () => server.scan() }),
+      sandbox: { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) },
+      secrets: sources,
+    });
+    const { record, notes } = await svc.startWorker(parseTicketRef("acme/app#2"), { track: parseTicketRef("acme/app#1") });
+    expect(notes).toEqual([]);
+    const { port } = JSON.parse(await readFile(egressFile(stateDir, record.name), "utf8")) as { port: number };
+    const lineFile = join(await tempDir(), "env.sh");
+    await prepareShell({ CLAUDE_ENV_FILE: lineFile, KLYRO_SESSION: record.name }, stateDir);
+    const program = `require("node:https").get({ host: "${HOST}", port: ${hostPort}, path: "/", headers: { authorization: "Bearer klyro-secret:openai" } }, (r) => { console.log(r.statusCode); r.pipe(process.stdout); }).on("error", (e) => { console.log(e); });`;
+    const child = spawn("bash", ["-c", `. "$1"; env; "$2" -e "$3"`, "bash", lineFile, process.execPath, program], {
+      env: { PATH: process.env.PATH, SANDBOX_RUNTIME: "1", HTTP_PROXY: `http://localhost:${port}`, NODE_USE_ENV_PROXY: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    cleanups.push(() => child.kill("SIGKILL"));
+    let printed = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => void (printed += chunk.toString("utf8")));
+    await once(child, "close");
+    expect(printed).toMatch(/\n200\nhello$/);
+    expect(seen).toEqual([{ url: "/", authorization: `Bearer ${VALUE}` }]);
+    expect(lines).toContain(`${record.name}: used openai on ${HOST}: GET 200\n`);
+    expect([printed, ...lines].join("")).not.toContain(VALUE);
   });
 
   it("logs the use of a request that is under way when its instance closes", async () => {

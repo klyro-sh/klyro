@@ -26,7 +26,7 @@ export function registerEnvCommands(program: Command, deps: ContextDeps, io: Env
   const store = environmentStore(deps);
   const print = (lines: readonly string[]) => io.out(lines.map((line) => `${safeText(line)}\n`).join(""));
 
-  const group = program.command("env").description("The environments: which secrets a track's or a repo's workers may use; no worker can use one yet");
+  const group = program.command("env").description("The environments: which secrets a track's or a repo's workers may use");
   group
     .command("list")
     .description("List the environments, and what each is bound to")

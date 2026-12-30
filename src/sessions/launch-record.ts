@@ -9,6 +9,7 @@ import { Workspaces } from "./git.js";
 import type { SessionRecord } from "./registry.js";
 import { settingsFile } from "./sandbox.js";
 import { SessionService } from "./service.js";
+import type { SecretsLookup } from "./session-secrets.js";
 
 /**
  * How a session started, kept in `sessions/<session>/launch.json` so a later
@@ -75,10 +76,11 @@ export interface LaunchCurrent {
   readonly egress?: EgressUse;
 }
 
-/** What a session that uses Klyro's egress proxy needs of it: its port, and the hosts it may reach. */
+/** What a session that uses Klyro's egress proxy needs of it: its port, the hosts it may reach, and what was found of its secrets. */
 export interface EgressUse {
   readonly port: number;
   readonly hosts: readonly string[];
+  readonly found: SecretsLookup;
 }
 
 export type LaunchCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };

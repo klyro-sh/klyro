@@ -137,6 +137,7 @@ export const TRIAGE_ALWAYS_ASK: readonly string[] = [
   "src/janitor/**",
   "src/install.ts",
   "src/sessions/service.ts",
+  "src/sessions/session-secrets.ts",
   "src/web/signin.ts",
   "src/web/oauth.ts",
   "src/web/mcp.ts",

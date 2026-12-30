@@ -44,5 +44,5 @@ const ENV_CREDENTIALS_BY_KIND: Readonly<Record<RuntimeKind, readonly EnvCredenti
 /** Every known runtime's `EnvCredential`s. */
 export const RUNTIME_ENV_CREDENTIALS: readonly EnvCredential[] = Object.values(ENV_CREDENTIALS_BY_KIND).flat();
 
-/** Claude Code's folder of proxy tokens, for src/sessions/, which imports no runtime's own files. It covers no other runtime: one that keeps tokens in files needs its own. */
-export { CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv } from "./claude-code/credentials.js";
+/** Claude Code's variable for its config folder and the folder of its proxy tokens, for src/sessions/, which imports no runtime's own files. They cover no other runtime: one that keeps tokens in files needs its own. */
+export { CLAUDE_CODE_ENV_CREDENTIALS, CLAUDE_CODE_SESSION_ENV, claudeCodeSessionEnv } from "./claude-code/credentials.js";
