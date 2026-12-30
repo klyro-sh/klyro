@@ -116,7 +116,7 @@ export function Now() {
   const paging: Paging = { of: (key) => pressed.get(key) ?? 0, more: (key) => setPressed((now) => new Map(now).set(key, (now.get(key) ?? 0) + 1)) };
   /** Where the focus goes from what a search found; null without one. */
   const searchField = () => (found === undefined ? null : field.current);
-  const row = (board: TrackBoard, found?: FoundTrack) => (
+  const row = (board: TrackBoard, matches?: FoundTrack) => (
     <Track
       key={board.ref}
       board={board}
@@ -126,7 +126,7 @@ export function Now() {
       now={Date.parse(data?.at ?? "")}
       merged={lastMerged(merges, board.ref)}
       expanded={expanded}
-      found={found}
+      found={matches}
       paging={paging}
       isOpen={isOpen}
       onOpen={open}
