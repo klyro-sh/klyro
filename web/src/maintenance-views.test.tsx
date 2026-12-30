@@ -49,6 +49,7 @@ describe("Health on the shared components", () => {
     at: new Date().toISOString(),
     passkey: false,
     fixes: [],
+    signals: [],
     checks: [
       { name: "config", status: "ok", detail: "valid" },
       { name: "jobs", status: "warn", detail: "runner not scheduled" },

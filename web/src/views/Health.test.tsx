@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CheckFix, HEALTH_COMMANDS, HEALTH_LABELS, type HealthAction, type HealthCheck, type HealthView, STALL_FIX_CAUSES, type StallFixRow } from "../../../src/web/shared-admin";
+import { type CheckFix, HEALTH_COMMANDS, HEALTH_LABELS, type HealthAction, type HealthCheck, type HealthView, type SignalRow, STALL_FIX_CAUSES, type StallFixRow } from "../../../src/web/shared-admin";
 import { App } from "../App";
 import { at, type Call, fail, stubFetch } from "../test-fetch";
 import { removePasskey, stubPasskey } from "../test-passkey";
@@ -15,7 +15,7 @@ let routes: Record<string, unknown> = {};
 let confirm: ReturnType<typeof vi.fn>;
 const writeText = vi.fn(async (_text: string) => {});
 
-const viewOf = (checks: readonly HealthCheck[], passkey = false): HealthView => ({ at: new Date().toISOString(), passkey, checks, fixes: [] });
+const viewOf = (checks: readonly HealthCheck[], passkey = false): HealthView => ({ at: new Date().toISOString(), passkey, checks, fixes: [], signals: [] });
 const many = (status: HealthCheck["status"], n: number): HealthCheck[] => Array.from({ length: n }, (_, i) => ({ name: `${status} check ${i}`, status, detail: `${status} detail ${i}` }));
 
 function serve(checks: readonly HealthCheck[], passkey = false) {
@@ -446,5 +446,66 @@ describe("Automatic fixes", () => {
     await show([], { fixesUnread: true });
     expect(section().textContent).toContain("Klyro could not read its record of fixes.");
     expect(section().textContent).not.toContain("in the last");
+  });
+});
+
+describe("what slows work down", () => {
+  const signal = (over: Partial<SignalRow> = {}): SignalRow => ({
+    kind: "conflicted-often",
+    ticket: "o/r#2",
+    title: "Fix the build",
+    track: "o/r#1",
+    pr: "o/r#10",
+    count: 5,
+    since: new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
+    text: "o/r#10 had merge conflicts on 5 different commits",
+    ...over,
+  });
+  const show = async (signals: readonly SignalRow[], over: Partial<HealthView> = {}) => {
+    routes["GET /api/health"] = { ...viewOf([]), signals, ...over };
+    at("/system?tab=health");
+    render(<App />);
+    await screen.findByText(/^Checked /);
+  };
+  const section = () => screen.getByRole("heading", { name: "What slows work down" }).closest("section") as HTMLElement;
+  const rows = () => within(section()).getAllByRole("listitem");
+
+  it("shows each signal's title or ref, its sentence, its age, whether it got worse, and a link when it has a track", async () => {
+    const { title: _, ...untitled } = signal({ kind: "many-review-rounds", ticket: "o/r#3", text: "Reviewers asked for changes 6 times on o/r#11" });
+    const { title: _title, track: _track, pr: _pr, ...untracked } = signal({ kind: "holds-up-many", ticket: "o/r#4", text: "4 open tickets wait on o/r#4" });
+    await show([signal({ worseAt: new Date().toISOString() }), untitled, untracked]);
+    expect(rows().map((r) => r.querySelector("h4")?.textContent)).toEqual(["Fix the build", "o/r#3", "o/r#4"]);
+    expect(rows().map((r) => r.querySelector("h4 + p")?.textContent)).toEqual(["o/r#10 had merge conflicts on 5 different commits", "Reviewers asked for changes 6 times on o/r#11", "4 open tickets wait on o/r#4"]);
+    for (const row of rows()) expect(row.textContent).toMatch(/Began 3\s?h/);
+    expect(rows().map((r) => within(r).queryByText("Got worse") !== null)).toEqual([true, false, false]);
+    expect(rows().map((r) => r.querySelector("a")?.getAttribute("href"))).toEqual(["/board?ticket=o%2Fr%232", "/board?ticket=o%2Fr%233", undefined]);
+  });
+
+  it("stands after the checks that need the owner and before those that pass, and leaves the heading alone", async () => {
+    await show([signal()], { checks: [...many("ok", 2), ...many("fail", 1)] });
+    expect(tabHeading()).toBe("One check fails, 2 pass");
+    const needs = screen.getByRole("list", { name: "What needs you" });
+    const passing = screen.getByRole("heading", { name: "Passing" });
+    expect(needs.compareDocumentPosition(section()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section().compareDocumentPosition(passing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    await show([signal()], { checks: many("ok", 2) });
+    expect(tabHeading()).toBe("All 2 checks pass");
+  });
+
+  it("shows markup in a title as text", async () => {
+    const title = "<img src=x onerror=alert(1)><b>title</b>";
+    await show([signal({ title })]);
+    expect(rows()[0]?.querySelector("h4")?.textContent).toBe(title);
+    expect(section().querySelector("img, b")).toBeNull();
+  });
+
+  it("says when nothing is slow, and when the record could not be read", async () => {
+    await show([]);
+    expect(section().textContent).toContain("Nothing slows work down right now.");
+    cleanup();
+    await show([], { signalsUnread: true });
+    expect(section().textContent).toContain("Klyro could not read its record of signals.");
+    expect(section().textContent).not.toContain("Nothing slows");
   });
 });

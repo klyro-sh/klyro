@@ -190,7 +190,7 @@ describe("over Tailscale with a passkey for the Tailscale page", () => {
 describe("over Tailscale with remote.full", () => {
   const FULL_NAV = ["Inbox", "Board", "Sessions", "Shipped", "Memory", "System", "Settings", "More"];
   const navLinks = () => within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.querySelector("span")?.textContent);
-  const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }], fixes: [] };
+  const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }], fixes: [], signals: [] };
   const sessions = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
   /** Clicks a link and says whether the page took the click over (preventDefault), stopping the browser's own navigation either way. */
   const clickTakenOver = (link: HTMLElement) => {
@@ -549,7 +549,7 @@ describe("addresses", () => {
     routes["GET /api/shipped"] = { days: [], timeZone: "UTC", total: 0 };
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/memory"] = { repos: [], facts: [] };
-    routes["GET /api/health"] = { at: new Date().toISOString(), passkey: false, checks: [], fixes: [] } satisfies HealthView;
+    routes["GET /api/health"] = { at: new Date().toISOString(), passkey: false, checks: [], fixes: [], signals: [] } satisfies HealthView;
     routes["GET /api/updates"] = { channel: "branch", behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", auto: { enabled: false, intervalMinutes: 30, skips: 0 } } satisfies UpdatesView;
     routes["GET /api/improve"] = { enabled: true, friction: [], pending: 0, runs: [], triage: { paused: false, idleRuns: 0, stopAfter: 3 }, findings: [] };
   });
@@ -621,6 +621,7 @@ describe("addresses", () => {
       at: new Date().toISOString(),
       passkey: false,
       fixes: [],
+      signals: [],
       checks: [{ name: "updates", status: "warn", detail: "12 behind", fixes: [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }] }],
     } satisfies HealthView;
     at("/system?tab=health");
@@ -1512,6 +1513,7 @@ describe("Health", () => {
     at: new Date().toISOString(),
     passkey: false,
     fixes: [],
+    signals: [],
     checks: [
       { name: "config", status: "ok", detail: "valid" },
       { name: "jobs", status: "warn", detail: "runner not scheduled", fixes: [{ kind: "action", action: "install", label: "Install the scheduled jobs", command: "klyro install" }] },

@@ -410,6 +410,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/main-failures.json`)),
     // The runner's waits change only through a runner run.
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
+    // What slows work down, for System > Health, changes only through a clerk run.
+    ...states.map((d) => edit(`${d}/signals.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
     ...states.map((d) => edit(`${d}/memory/**`)),
     // What a Linear brief review receipt says is taken as the owner's own edit; only `klyro brief` writes one.
