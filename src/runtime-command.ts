@@ -83,7 +83,7 @@ export async function safeCommand(command: string, path: string, roots: readonly
  * that is inside a root; undefined when none is. Of the places on the way it
  * names the last, which is the link itself and not a folder above it.
  */
-async function placeInRoots(path: string, roots: readonly string[]): Promise<string | undefined> {
+export async function placeInRoots(path: string, roots: readonly string[]): Promise<string | undefined> {
   const places = [resolve(path), await realpath(path).catch(() => resolve(path)), ...(await placesPassed(path)).reverse()];
   return places.find((place) => roots.some((root) => isInside(root, place)));
 }

@@ -5,12 +5,13 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../../clock.js";
 import { type KeyRelay, startKeyRelay } from "../../key-relay/relay.js";
-import { PROGRAM_NOT_STARTED, runSandboxedWithServer, SANDBOX_NOT_FOUND, type SandboxedRun, SERVER_FAILED, SERVER_RUN_FAILURES } from "../../platform/process-sandbox.js";
+import { PROGRAM_NOT_STARTED, runSandboxedWithServer, type SandboxedRun, SERVER_FAILED, SERVER_RUN_FAILURES } from "../../platform/process-sandbox.js";
 import { withRunFolder } from "../../run-folder.js";
 import { safeText } from "../../text.js";
 import type { AskResult } from "../types.js";
 import { openCodeReply } from "./events.js";
 import { openCodeLaunch, type OpenCodeLaunchInput, openCodeTools } from "./launch.js";
+import { sandboxMissing } from "./ripgrep.js";
 
 /**
  * One OpenCode run, from the prompt to the answer (SPEC.md "OpenCode"): the
@@ -29,8 +30,8 @@ export interface OpenCodeRunInput extends Pick<OpenCodeLaunchInput, "api" | "mod
   /** The owner's API key. Only the relay gets it. */
   readonly key: string;
   readonly prompt: string;
-  /** Null for an answer without tools, or the folder the model may read and the program file `rg`, both absolute paths. */
-  readonly read: OpenCodeLaunchInput["read"];
+  /** Null for an answer without tools, or the folder the model may read, the program file `rg` and the libraries the sandbox must open for it, all absolute paths. */
+  readonly read: (NonNullable<OpenCodeLaunchInput["read"]> & { readonly libraries: readonly string[] }) | null;
   /** Klyro's state folder, where the run's folder is made. */
   readonly stateDir: string;
   /** For everything from the call to the answer. */
@@ -55,8 +56,6 @@ const READY_MS = 60_000;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 /** In the empty network of the Linux sandbox any two numbers are free. */
 const LINUX_PORTS = { relay: 4_101, own: 4_102 };
-/** What the sandbox gives as `stderr` when its own program is missing. */
-const SANDBOX_MISSING = /^(?:bwrap|\/usr\/bin\/sandbox-exec|\/(?:.*\/)?bwrap): not found$/;
 
 const failed = (error: string): AskResult => ({ ok: false, error });
 const seconds = (ms: number) => `${ms / 1000} s`;
@@ -77,7 +76,10 @@ export async function runOpenCode(input: OpenCodeRunInput, deps: OpenCodeRunDeps
     if (input.prompt.trim() === "") throw new Error("the prompt is empty");
     await refuseManaged(() => managedPaths(platform));
     const command = await realPathOf(input.command);
-    const read = input.read === null ? null : { folder: await realPathOf(input.read.folder), ripgrep: await realPathOf(input.read.ripgrep) };
+    const read =
+      input.read === null
+        ? null
+        : { folder: await realPathOf(input.read.folder), ripgrep: await realPathOf(input.read.ripgrep), libraries: await Promise.all(input.read.libraries.map(realPathOf)) };
     return await withRunFolder(input.stateDir, "opencode", (folder) => runIn(folder, { ...input, command, read }, { ...deps, clock, platform }, deadline));
   } catch (error) {
     // Whatever was thrown, the sandbox's run did not begin, or the signal had aborted by its end.
@@ -99,7 +101,9 @@ async function runIn(
   try {
     const ports = platform === "darwin" ? await macPorts(relay, freePort) : LINUX_PORTS;
     const password = randomBytes(32).toString("base64url");
-    const launch = openCodeLaunch({ base: folder, port: ports.own, password, relay: { port: ports.relay, basePath: relay.basePath }, api, model, system, read });
+    // The libraries are the sandbox's business alone.
+    const launchRead = read === null ? null : { folder: read.folder, ripgrep: read.ripgrep };
+    const launch = openCodeLaunch({ base: folder, port: ports.own, password, relay: { port: ports.relay, basePath: relay.basePath }, api, model, system, read: launchRead });
     for (const path of launch.folders) await mkdir(path, { mode: 0o700 });
     await writeFile(launch.configFile.path, launch.configFile.content, { mode: 0o600, flag: "wx" });
 
@@ -111,7 +115,7 @@ async function runIn(
         read: [launch.configFile.path, ...(read === null ? [] : [read.folder])],
         write: launch.folders,
         // Klyro's Node starts the server and the run inside: runSandboxedWithServer refuses a policy without it.
-        execute: [command, process.execPath, ...(read === null ? [] : [read.ripgrep])],
+        execute: [command, process.execPath, ...(read === null ? [] : [read.ripgrep, ...read.libraries])],
         service: { port: ports.relay, socket },
         ownPort: ports.own,
       },
@@ -146,7 +150,7 @@ function resultOf(run: SandboxedRun, timeoutMs: number, tools: readonly string[]
 function sandboxFailure({ code, stderr }: SandboxedRun): string | undefined {
   const reason = Object.values(SERVER_RUN_FAILURES).find((why) => `\n${stderr}`.endsWith(`\nKlyro: ${why}\n`));
   if (reason !== undefined && (code === SERVER_FAILED || code === PROGRAM_NOT_STARTED)) return reason;
-  return code === SANDBOX_NOT_FOUND && SANDBOX_MISSING.test(stderr) ? "the sandbox's own program was not found" : undefined;
+  return sandboxMissing({ code, stderr }) ? "the sandbox's own program was not found" : undefined;
 }
 
 /**

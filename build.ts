@@ -972,8 +972,9 @@ class KlyroBuild extends Build {
         },
         {
           // The sandbox Klyro supplies, tried for real on Linux, on its own: it
-          // needs bubblewrap, so the full check's runner stays as it is. No
-          // setting is loosened: Ubuntu 26.04 lets its own bwrap make namespaces.
+          // needs bubblewrap, and an rg to start in it, so the full check's runner
+          // stays as it is. No setting is loosened: Ubuntu 26.04 lets its own
+          // bwrap make namespaces.
           // `required` makes a runner that refuses a sandbox fail the tests.
           id: "sandboxLinux",
           name: "Sandbox on Linux",
@@ -981,7 +982,7 @@ class KlyroBuild extends Build {
           timeoutMinutes: 10,
           permissions: { contents: "read" },
           steps: [
-            { name: "Install bubblewrap", run: "sudo apt-get update\nsudo apt-get install --yes bubblewrap" },
+            { name: "Install bubblewrap and ripgrep", run: "sudo apt-get update\nsudo apt-get install --yes bubblewrap ripgrep" },
             { name: "Try the sandbox", run: "./zuke sandboxLive", env: { KLYRO_SANDBOX_LIVE: "required" } },
           ],
         },
