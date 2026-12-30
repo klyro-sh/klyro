@@ -210,6 +210,7 @@ describe("the files that always ask in a pull request of the triage", () => {
       "src/exec.ts",
       "src/bin.ts",
       "src/secrets.ts",
+      "src/recorded-text.ts",
       "src/no-echo.ts",
       "src/fsutil.ts",
       "src/paths.ts",
