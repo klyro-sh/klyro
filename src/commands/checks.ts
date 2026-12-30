@@ -388,10 +388,15 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       let block = plain;
       if (packages !== undefined) {
         const length = (candidate: string) => upsertQualitySection(fresh.body, kind, candidate).length;
-        const [full, short] = [packages.text, noList("the pull request's body has no room for it.")].map(packages.blockWith);
-        if (full !== undefined && length(full) <= BODY_WITH_LIST_MAX) block = full;
-        // The line itself must not be what makes GitHub refuse the body.
-        else if (short !== undefined && length(short) <= BODY_MAX) block = short;
+        const full = packages.blockWith(packages.text);
+        if (length(full) <= BODY_WITH_LIST_MAX) block = full;
+        else {
+          const short = packages.blockWith(noList("the pull request's body has no room for it."));
+          // The line itself must not be what makes GitHub refuse the body.
+          const fits = length(short) <= BODY_MAX;
+          if (fits) block = short;
+          print(`The pull request gets no list of packages: its body has no room for it${fits ? "" : ", nor for a line that says so"}. Shorten the body and report again.`);
+        }
       }
       try {
         await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));

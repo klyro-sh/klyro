@@ -1911,17 +1911,20 @@ describe("klyro check report", () => {
     it("writes the body without the list when it has no room for it, and without the line when that has none either", async () => {
       const long = entry(Array.from({ length: 120 }, (_, i) => pkg(`${String(i).padStart(3, "0")}${"n".repeat(90)}`, "1.0.0", "MIT")));
       const plain = await plainBlock();
-      const attempt = async (length: number) => {
+      const attempt = async (length: number, printed?: string) => {
         const w = await listWorld({ after: [...long, { ...long[0], file: "x/yarn.lock" }], differing: { stdout: `${LOCK}\0x/yarn.lock\0` }, body: "Closes o/r#2\n".padEnd(length, "x") });
-        expect((await w.report("security", await w.file([]))).failed).toBe(false);
+        const { failed, output } = await w.report("security", await w.file([]));
+        expect(failed).toBe(false);
+        if (printed === undefined) expect(output).not.toContain("gets no list");
+        else expect(output).toContain(`The pull request gets no list of packages: its body has no room for it${printed} Shorten the body and report again.\n`);
         expect(statuses(w)).toEqual(plain.statuses);
         return w;
       };
       expect(blockOf(await attempt(50_000))).toContain("Packages:\n\n- `package-lock.json`");
-      const w = await attempt(60_000);
+      const w = await attempt(60_000, ".");
       expect(blockOf(w)).toBe(plain.block.replace("No security findings", `${NO_ROOM}\n\nNo security findings`));
       expect(bodyOf(w).length).toBeLessThan(65_000);
-      const full = await attempt(65_150);
+      const full = await attempt(65_150, ", nor for a line that says so.");
       expect(blockOf(full)).toBe(plain.block);
       expect(bodyOf(full).length).toBeLessThanOrEqual(65_536);
     });

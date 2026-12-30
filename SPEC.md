@@ -1983,7 +1983,7 @@ The clerk does nothing with the two results yet.
     It shows at most 30 packages per line, 10 lockfiles and 8,000 characters, and says how many more there are or that it is cut.
     A pull request that changes no lockfile the tool reads, a head without a scan and a withheld report get no list and no line about one.
     When an SBOM is missing or does not parse, or the list cannot be made, one fixed line says so.
-    The command prints why it could not be made or did not pass the check for stored secrets, without a text of a record.
+    The command prints why it could not be made, did not pass the check for stored secrets or had no room in the body, without a text of a record.
     The list never changes the result of the gate: no failure in making it stops the report, sets another state or adds an open problem.
     Every text of a record stands in a code span, cut, without backticks, comment marks and hidden characters, and an @name in it notifies nobody.
     Before the list goes in, everything that differs, what the limits cut included, is checked for stored secrets by itself; when that check refuses, a fixed line stands in place of the whole list.
