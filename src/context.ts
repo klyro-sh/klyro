@@ -81,6 +81,7 @@ import { roleRefusal } from "./runtimes/capabilities.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, sessionScreen } from "./runtimes/index.js";
 import type { StatusDeps } from "./runtimes/status.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
+import { SbomPages } from "./web/sboms-view.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
 import { OpenSessions } from "./web/open-sessions.js";
@@ -795,6 +796,11 @@ export function pushNotifier(deps: ContextDeps, log: (line: string) => void): Pu
 /** Who made each change in the web app or with a command in a terminal, in `<state>/activity-log.jsonl`. */
 export function activityLog(deps: Pick<ContextDeps, "paths" | "clock">): ActivityLog {
   return new ActivityLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** The SBOMs of the default branches for the web app, which keeps what it read of them; `log` gets why one could not be read. */
+export function sbomPages(deps: Pick<ContextDeps, "paths">, log: (line: string) => void): SbomPages {
+  return new SbomPages({ stateDir: deps.paths.stateDir, report: log });
 }
 
 /** How long `signInConfig` answers from its last read. */

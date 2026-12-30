@@ -366,7 +366,8 @@ flowchart LR
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
   - `sbom-changes.ts`: the packages a pull request adds, removes and changes, from its two SBOMs, and the Markdown list of them in the security report's block; it reads no file and no network.
-  - `sbom-default.ts`: the last step of `klyro daily`: the SBOM of each repo's default branch, its `default.json` and the reader `loadDefaultSbom` (nothing calls it yet), and the removal of old SBOMs.
+  - `sbom-default.ts`: the last step of `klyro daily`: the SBOM of each repo's default branch, its `default.json`, the readers `defaultSbomList` and `loadDefaultSbom` behind the SBOMs tab, and the removal of old SBOMs.
+  - `sbom-rows.ts`: the shape of a row in the list of the default branches' SBOMs, which the browser can load.
   - `sbom.ts`: the making of one commit's SBOM (`makeSbom`), and those `klyro check scan` makes last, of the merge-base and the head of a pull request that changes a lockfile `cve-lite` reads, with their store and its reader `loadSbom`.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
   - `severity.ts`: the severities of findings and their order.
@@ -394,6 +395,7 @@ flowchart LR
   - `capabilities.ts`: the check that a role's runtime has what the role needs.
   - `catalog.ts`: models, effort levels and capabilities per kind.
   - `claude-code/`: runs every session role.
+    - `status-line.ts`: the status line command of its sessions, which records the weekly usage they report and runs the owner's own status line, and the reader of that record.
   - `codex/`: answers the blind pick, runs read-only helpers and, as a preview no real Codex has run, workers (all three also on a model server of this machine).
     It has a hook adapter and a screen reader too.
     - `argv.ts`: a session's command line.
@@ -511,6 +513,7 @@ flowchart LR
   - `remote.ts`: the remote listener.
   - `runtime-checks.ts`: how reads of the runtimes' status share a check.
   - `runtime-sign-ins.ts`: the sign-ins to AI runtimes and to GitHub the localhost page started, from the signed route to their terminal.
+  - `sboms-view.ts`: the two answers of the SBOMs tab, with the checks of the download's query.
   - `schemas-admin.ts`: the zod schemas of the admin pages.
   - `schemas.ts`: the zod schemas.
   - `server.ts`: the localhost page's server, and the app's pages.
@@ -532,7 +535,7 @@ flowchart LR
   - `runtime-contract.ts`: the contract suite every AI runtime passes.
   - `secret-store-contract.ts`: the contract suite every secret store passes.
   - `signed-environments.ts`: a real environments file, signed with a passkey in software.
-- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve and Activity tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale), the page that signs in to GitHub (`/code-host-sign-in`, the same) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
+- `web/`: The React and Vite app (the places Inbox, Board, Sessions, Shipped, Settings with its General, Roles, Tracks, Safety, Housekeeping, Access and History tabs, one shown at a time (`?section=`), System with its Health, Updates, Improve, Activity and SBOMs tabs, Memory, Environments (on the localhost page only), More (`/more`, in the phone's bar), Design (`/design`, not in the navigation), the page that approves or returns a draft of a track (`/studio?draft=<id>&step=approve`, not in the navigation), the page that signs in to an AI runtime (`/runtime-sign-in?runtime=<id>`, not in the navigation and not served over Tailscale), the page that signs in to GitHub (`/code-host-sign-in`, the same) and the page that approves an OAuth client (`/oauth/authorize`, not in the navigation); Inbox, Sessions, More and that page over Tailscale), built into `dist/ui`.
   The owner's actions are in `web/src/`.
   [docs/design.md](docs/design.md) says how to use the design tokens, the theme and the components.
   - `src/Navigation.tsx`: the sidebar and the phone's bar.

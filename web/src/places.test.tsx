@@ -62,7 +62,7 @@ async function click(target: HTMLElement, init: MouseEventInit = {}): Promise<bo
 describe("the System page", () => {
   it("shows the tab the address names, and that view alone", async () => {
     await show("/system?tab=updates");
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Health", "Updates", "Improve", "Activity"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Health", "Updates", "Improve", "Activity", "SBOMs"]);
     expect([selected(), headings(), tabHeading()]).toEqual([["Updates"], ["System"], "Updates"]);
   });
 
@@ -91,6 +91,19 @@ describe("the System page", () => {
     await act(async () => fireEvent.click(tab("Activity")));
     expect([address(), history.length, selected(), tabHeading()]).toEqual(["/system?tab=activity", before + 1, ["Activity"], "Activity"]);
     expect(document.title).toBe("Activity · Klyro");
+  });
+
+  it("opens SBOMs under its own title with one history entry, and follows popstate back", async () => {
+    await show("/system?tab=activity");
+    const before = history.length;
+    await act(async () => fireEvent.click(tab("SBOMs")));
+    expect([address(), history.length, selected(), tabHeading()]).toEqual(["/system?tab=sboms", before + 1, ["SBOMs"], "SBOMs"]);
+    expect(document.title).toBe("SBOMs · Klyro");
+    act(() => {
+      at("/system?tab=activity");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect([selected(), tabHeading()]).toEqual([["Activity"], "Activity"]);
   });
 
   it("does nothing for the tab that is open", async () => {

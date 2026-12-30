@@ -1,5 +1,5 @@
 /**
- * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
+ * Types shared by the server and the web app's admin pages: Health, Improve, Activity, SBOMs,
  * and the Settings page's config rows, the config file, Passkey and Remote access.
  * Like shared.ts, this file imports only types, from files that take nothing of Node's,
  * so the browser bundle can use it.
@@ -8,6 +8,7 @@
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
 import type { SignalKind } from "../pipeline/signal-kinds.js";
+import type { SbomLockfileRow, SbomRepoRow } from "../quality/sbom-rows.js";
 import type { TrackerId } from "../refs.js";
 import type { OAuthClientKind, OAuthScopeName, RelatedLink, SettingsLogEntry } from "./shared.js";
 import type { TeamMapping } from "./shared-linear-connect.js";
@@ -362,6 +363,19 @@ export interface ActivityView {
   readonly devices: readonly ActivityDevice[];
   /** The sign-in store could not be read, so no device has a label. */
   readonly devicesUnread?: true;
+}
+
+// ---- SBOMs ----
+
+/** The formats an SBOM is stored in, in the order the page offers them. */
+export const SBOM_FORMATS = ["cyclonedx", "spdx"] as const;
+export type SbomFormat = (typeof SBOM_FORMATS)[number];
+
+export type { SbomLockfileRow, SbomRepoRow };
+
+/** The SBOMs tab: every repo Klyro has an SBOM of, by name. */
+export interface SbomsView {
+  readonly repos: readonly SbomRepoRow[];
 }
 
 // ---- The history of settings ----
