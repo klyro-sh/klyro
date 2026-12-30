@@ -11,6 +11,7 @@ import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { KLYRO_LABELS } from "../src/github/labels.js";
 import { operations } from "../src/linear/operations.js";
+import { MAX_REASON } from "../src/pipeline/errors.js";
 import { Refusal } from "../src/refusal.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { LEFT_OUT, SECRET_FORMS } from "../src/secret-store/forms.js";
@@ -170,7 +171,8 @@ describe("the check for placeholders", () => {
   it("stays within the length the clerk cuts an error to, with as many names as fit", async () => {
     const names = Array.from({ length: 50 }, (_, i) => `n${String(i).padStart(2, "0")}`.padEnd(63, "x"));
     const { message } = await refusal(session(names).outgoing.check("Linear", names.map((name) => `klyro-secret:${name}`)));
-    expect(message.length).toBeLessThanOrEqual(300);
+    expect(MAX_REASON).toBe(300);
+    expect(message.length).toBeLessThanOrEqual(MAX_REASON);
     const shown = names.filter((name) => message.includes(name));
     expect(shown.length).toBeGreaterThan(0);
     expect(shown).toEqual(names.slice(0, shown.length));

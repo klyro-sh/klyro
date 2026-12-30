@@ -1,5 +1,6 @@
 import type { Clock } from "../clock.js";
 import { namesIn, placeholderOf } from "../egress/injection.js";
+import { MAX_REASON } from "../pipeline/errors.js";
 import { Refusal } from "../refusal.js";
 import { type SecretForm, StoredValues } from "./forms.js";
 import type { SecretStore } from "./store.js";
@@ -42,8 +43,6 @@ export interface StoredSecretCheck extends OutgoingCheck {
 const SHORTEST_VALUE = 12;
 /** How long the values are kept, from the start of their read. */
 const KEEP_MS = 60_000;
-/** The clerk cuts an error there (src/pipeline/errors.ts). */
-const LONGEST_REFUSAL = 300;
 /** What every placeholder starts with. */
 const PLACEHOLDER_START = placeholderOf("");
 
@@ -161,7 +160,7 @@ function placeholderText(to: "GitHub" | "Linear", names: readonly string[]): str
     return `This was not sent to ${to}: it holds ${holds} ${names.slice(0, shown).join(", ")}${more}. Write ${write} without \`${PLACEHOLDER_START}\` before it.`;
   };
   let shown = names.length;
-  while (shown > 1 && withNames(shown).length > LONGEST_REFUSAL) shown -= 1;
+  while (shown > 1 && withNames(shown).length > MAX_REASON) shown -= 1;
   return withNames(shown);
 }
 
