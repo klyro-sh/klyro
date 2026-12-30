@@ -306,6 +306,8 @@ describe("the uses and misuses an instance tells of", () => {
     await server.scan();
     expect(told).toBe(true);
     secrets?.onUse?.({ ...use, status: "failed" });
+    // The misuse started a write in the state folder, which goes away with the test.
+    await server.misuses.settled();
     expect(lines).toEqual(["a: misused openai on api.example.com: query\n", "a: used openai on api.example.com: POST 200\n", `a: port ${P} closed\n`]);
   });
 

@@ -1,0 +1,3 @@
+/* A page that signs in to something in a terminal: an id from its address, the command and the program's messages have no place to break. */
+.sign-in-page { overflow-wrap: anywhere; }
+.sign-in-page .pending code { min-width: 0; }

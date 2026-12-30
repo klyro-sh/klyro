@@ -30,7 +30,7 @@ const decision = (id: string, answered = false): DecisionViewJson => ({
   settled: answered,
 });
 const session = (name: string, role: string, state: string): SessionRow => ({ name, role, ref: "o/r#2", state, startedAt: "2026-12-10T10:00:00Z", attach: "a" });
-const health = (...statuses: HealthCheck["status"][]): HealthView => ({ at: "2026-12-23T10:00:00Z", passkey: false, checks: statuses.map((status, i) => ({ name: `check ${i}`, status, detail: "d" })), fixes: [] });
+const health = (...statuses: HealthCheck["status"][]): HealthView => ({ at: "2026-12-23T10:00:00Z", passkey: false, checks: statuses.map((status, i) => ({ name: `check ${i}`, status, detail: "d" })), fixes: [], signals: [] });
 const now = (waiting: number): NowView => ({ at: "2026-12-23T10:00:00Z", needsYou: Array.from({ length: waiting }, (_, i) => ({ kind: "session", text: `item ${i}` })), tracks: [], sessions: [], health: [] });
 
 /** What GET /now/waiting answers. */

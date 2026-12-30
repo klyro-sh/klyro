@@ -6,7 +6,7 @@
  * hidden character shown. Nothing here reads a file or calls anything.
  */
 import { createHash } from "node:crypto";
-import { Fences, findBlock } from "../tickets/brief.js";
+import { BRIEF_START, Fences, findBlock } from "../tickets/brief.js";
 import { LINE_END } from "../text.js";
 import { type DraftContent, type DraftRevision, type DraftTicket, LOCAL_ID } from "./model.js";
 
@@ -61,11 +61,17 @@ export function issueMarker(draft: string, id?: string): string {
   return `<!-- klyro:draft ${draft} ticket ${id} -->`;
 }
 
+const objectivePart = ({ objective }: DraftContent): string[] => part("## Objective", dataLines(objective));
+const nonGoalsPart = ({ nonGoals }: DraftContent): string[] => part("## Out of scope", nonGoals.flatMap((text) => item(dataLines(text))));
+
+/** The objective and what is out of scope for the whole track, as the parent issue holds them. */
+export const trackScope = (content: DraftContent): string[] => [...objectivePart(content), ...nonGoalsPart(content)];
+
 function parentParts(content: DraftContent): string[] {
   return [
-    ...part("## Objective", dataLines(content.objective)),
+    ...objectivePart(content),
     ...part("## Requirements", content.requirements.flatMap(({ id, text }) => requirementItem(id, text))),
-    ...part("## Out of scope", content.nonGoals.flatMap((text) => item(dataLines(text)))),
+    ...nonGoalsPart(content),
     ...part("## Repositories to change", content.repositories.flatMap((name) => item(dataLines(name)))),
     ...part("## Repositories only read", content.references.flatMap((name) => item(dataLines(name)))),
     ...part("## Approach", dataLines(content.approach)),
@@ -157,30 +163,50 @@ export function bodyHash(body: string): string {
 export type ApprovedSection =
   | { readonly kind: "found"; readonly hash: string }
   | { readonly kind: "none" }
-  /** A marker stands twice, alone or in the wrong order, or a brief starts and does not end. */
+  /** A marker stands twice, alone or in the wrong order, a brief starts and does not end, or one starts inside the section. */
   | { readonly kind: "unclear" };
 
-/**
- * Finds the approved section of a ticket's body and hashes the lines strictly
- * between its markers, joined with U+000A. A marker counts as a brief's does:
- * on a line of its own, outside code fences. One inside the brief block counts
- * for nothing, so a brief never changes the section.
- */
+/** Finds the approved section of a ticket's body and hashes the lines strictly between its markers, joined with U+000A. */
 export function approvedSection(body: string): ApprovedSection {
+  const section = findSection(body);
+  return section.kind === "found" ? { kind: "found", hash: hashOf(section.lines) } : section;
+}
+
+/** The lines that `approvedSection` hashes; undefined when it finds none. */
+export function approvedSectionLines(body: string): readonly string[] | undefined {
+  const section = findSection(body);
+  return section.kind === "found" ? section.lines : undefined;
+}
+
+/**
+ * The one rule by which the section is found. A marker counts as a brief's does:
+ * on a line of its own, outside code fences. One inside the brief block counts
+ * for nothing, so a brief never changes the section. A section with a brief in
+ * it is unclear: Klyro's next write of that brief would change its lines.
+ */
+function findSection(body: string): { readonly kind: "found"; readonly lines: readonly string[] } | Exclude<ApprovedSection, { kind: "found" }> {
   const lines = body.split(/\r?\n/);
   const brief = findBlock(lines);
   if (brief !== undefined && brief.end === undefined) return { kind: "unclear" };
   const fences = new Fences();
   const starts: number[] = [];
   const ends: number[] = [];
+  const briefs: number[] = [];
   for (const [i, line] of lines.entries()) {
     if (fences.step(line) || (brief !== undefined && i > brief.start && i < brief.end)) continue;
     const text = line.trim();
     if (text === APPROVED_START) starts.push(i);
     else if (text === APPROVED_END) ends.push(i);
+    else if (text === BRIEF_START) briefs.push(i);
   }
   const [start, end] = [starts[0], ends[0]];
   if (start === undefined && end === undefined) return { kind: "none" };
   if (start === undefined || end === undefined || starts.length > 1 || ends.length > 1 || end < start) return { kind: "unclear" };
-  return { kind: "found", hash: hashOf(lines.slice(start + 1, end)) };
+  if (briefs.some((i) => i > start && i < end)) return { kind: "unclear" };
+  return { kind: "found", lines: lines.slice(start + 1, end) };
+}
+
+/** Whether two bodies have their section in the same state: found with one hash, both none, or both unclear. */
+export function sameSection(a: ApprovedSection, b: ApprovedSection): boolean {
+  return a.kind === "found" && b.kind === "found" ? a.hash === b.hash : a.kind === b.kind;
 }

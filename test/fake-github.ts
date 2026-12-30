@@ -22,6 +22,8 @@ export interface FakeIssue {
   author: string;
   /** Who last edited the body; null until someone does. Klyro's own writes edit it as the viewer. */
   lastEditedBy: string | null;
+  /** Each body with its editor, oldest first; null for one GitHub does not give. A test that sets `body` itself adds none; `editBody` does. */
+  edits: Array<{ body: string | null; by: string }>;
   /** ISO time GitHub gives as `created_at`. */
   createdAt: string;
   /** ISO time GitHub gives as `updated_at`; the issue list's `since` filters on it. */
@@ -400,11 +402,21 @@ export class FakeGitHub {
       hiddenBlockers: fields.hiddenBlockers ?? 0,
       author: fields.author ?? "owner",
       lastEditedBy: fields.lastEditedBy ?? null,
+      edits: fields.edits ?? (fields.lastEditedBy ? [{ body: null, by: fields.author ?? "owner" }, { body: fields.body ?? "", by: fields.lastEditedBy }] : [{ body: fields.body ?? "", by: fields.author ?? "owner" }]),
       createdAt: fields.createdAt ?? this.now,
       updatedAt: fields.updatedAt ?? fields.createdAt ?? this.now,
     };
     this.issues.set(ref.toLowerCase(), issue);
     return issue;
+  }
+
+  /** Changes an issue's body as `login`. The stricter reading of GitHub: the same body again is no edit, so its editor stays. */
+  editBody(ref: string, login: string, body: string): void {
+    const issue = this.issue(ref);
+    if (issue.body === body) return;
+    issue.body = body;
+    issue.lastEditedBy = login;
+    issue.edits.push({ body, by: login });
   }
 
   /** The database id the next comment gets. */
@@ -522,6 +534,27 @@ export class FakeGitHub {
         errors: [{ type: "NOT_FOUND", path: ["repository", "issue"], message: `Could not resolve to an Issue with the number of ${v.number}.` }],
       });
       return json(200, { data: { viewer: { login: this.viewer }, repository: { issue: this.briefFields(issue) } } });
+    }
+    if (operation === "KlyroBodyHistory") {
+      const unknown = graphqlNames(body.query).filter((name) => !BODY_HISTORY_NAMES.has(name));
+      if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'Issue'` })) });
+      if (issue === undefined) return json(200, {
+        data: { viewer: { login: this.viewer }, repository: { issue: null } },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "issue"], message: `Could not resolve to an Issue with the number of ${v.number}.` }],
+      });
+      const at = "2026-12-10T10:00:00Z";
+      const first = Number(/userContentEdits\(first: (\d+)\)/.exec(body.query)?.[1] ?? 0);
+      // GitHub gives no entry for the text of an issue that was never edited.
+      const edits = issue.lastEditedBy === null ? [] : [...issue.edits].reverse().slice(0, first);
+      const nodes = edits.map((e) => ({ editedAt: at, deletedAt: null, diff: e.body, editor: { __typename: "User", login: e.by } }));
+      return json(200, {
+        data: {
+          viewer: { login: this.viewer },
+          repository: {
+            issue: { body: issue.body, createdAt: issue.createdAt, lastEditedAt: issue.lastEditedBy === null ? null : at, author: { __typename: "User", login: issue.author }, userContentEdits: { nodes } },
+          },
+        },
+      });
     }
     if (operation === "KlyroResultComment") {
       const unknown = graphqlNames(body.query).filter((name) => !RESULT_COMMENT_NAMES.has(name));
@@ -1359,11 +1392,7 @@ export class FakeGitHub {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
       if (issue === undefined) return json(404, { message: "Not Found" });
       if (body?.state === "closed") issue.state = "CLOSED";
-      if (typeof body?.body === "string") {
-        // The stricter reading of GitHub: the same body again is no edit, so its editor stays.
-        if (issue.body !== body.body) issue.lastEditedBy = this.viewer;
-        issue.body = body.body;
-      }
+      if (typeof body?.body === "string") this.editBody(`${m[1]}/${m[2]}#${m[3]}`, this.viewer, body.body);
       return json(200, { number: issue.number, state: issue.state.toLowerCase() });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(path);
@@ -1542,6 +1571,12 @@ const ISSUE_BRIEF_NAMES = new Set([
   "query", "KlyroIssueBrief", "owner", "repo", "number", "String", "Int", "name",
   "viewer", "login", "repository", "issue", "body", "state", "labels", "first", "totalCount", "nodes",
   "author", "lastEditedAt", "editor", "userContentEdits",
+]);
+
+/** The names a KlyroBodyHistory query may use, as GitHub's Issue, Actor and UserContentEdit types have them. */
+const BODY_HISTORY_NAMES = new Set([
+  "query", "KlyroBodyHistory", "owner", "repo", "number", "String", "Int", "name", "viewer", "login", "repository", "issue",
+  "body", "createdAt", "lastEditedAt", "author", "__typename", "userContentEdits", "first", "nodes", "editedAt", "deletedAt", "diff", "editor",
 ]);
 
 /** The names a KlyroLinkedChanges query may use, as GitHub's Issue and PullRequest types have them. */

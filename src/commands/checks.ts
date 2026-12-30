@@ -14,7 +14,8 @@ import { realProveQueue } from "../quality/prove-queue.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
-import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ToolRun } from "../quality/scan.js";
+import { makeSboms } from "../quality/sbom.js";
+import { type ChangeScan, cveLitePlace, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND, type ToolRun } from "../quality/scan.js";
 import { CHECK_CHANGE_TRIAGE_ONLY, refuseInSession } from "../owner-only.js";
 import { Refusal } from "../refusal.js";
 import { NotSentError } from "../secret-store/outgoing.js";
@@ -154,7 +155,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
 
   check
     .command("scan")
-    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
+    .description("Run the installed scanners (gitleaks, osv-scanner, semgrep, cve-lite) on what this branch changes since its base, and look in its commits for values of the secret store; no model runs")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .option("--base <ref>", "the branch the PR goes into, such as origin/main; the remote's default branch when omitted")
     .option("--change <change>", CHANGE_OPTION)
@@ -173,7 +174,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         checked: (owner, repo) => checkedRepo(owner, repo, change !== undefined ? HEAD_GONE : undefined),
         semgrepConfig: config.qualityGate.semgrepConfig,
         secretStore: secretStore(deps),
-        now: (deps.clock ?? systemClock).now(),
+        clock: deps.clock ?? systemClock,
       });
       const file = await saveScan(deps.paths.stateDir, record);
       if (options.json) print(JSON.stringify(record, null, 2));
@@ -195,6 +196,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (blocking.length > 0) print(`BLOCKING: ${blocking.length} high or critical finding${blocking.length === 1 ? "" : "s"}; fix and scan again, or record each in the security report.`);
       for (const text of stored) print(`BLOCKING: ${safeText(text)}`);
       if (missing.length > 0 || blocking.length > 0 || stored.length > 0) io.fail();
+      // Last: the gate's result is saved, printed and set, and nothing of this can change it.
+      const [owner = "", repo = ""] = record.repo.split("/");
+      const lines = await makeSboms({
+        place: (dir) => cveLitePlace({ run: deps.run }, { dir }),
+        clock: deps.clock ?? systemClock,
+        stateDir: deps.paths.stateDir,
+        checked: checkedRepo(owner, repo),
+        secretStore: secretStore(deps),
+        repo: record.repo,
+        mergeBase: record.mergeBase,
+        head: record.head,
+      });
+      if (!options.json) for (const line of lines) print(line);
     });
 
   check
@@ -357,7 +371,8 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       try {
         await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
       } catch (error) {
-        // The body already holds the value, so Klyro cannot write it. The gate has to fail all the same.
+        // The body already holds the value, or the placeholder of a secret of this session, so Klyro cannot
+        // write it. The gate has to fail all the same.
         if (!withheld || !(error instanceof NotSentError)) throw error;
         bodyNotSent = error;
       }

@@ -1,7 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { sep } from "node:path";
 import type { Command } from "commander";
-import { closeFixedDeps, createTrackService, settingsService, signInCodeHosts, trackRegistry, type ContextDeps } from "../context.js";
+import { addedTicketSources, closeFixedDeps, createTrackService, settingsService, signInCodeHosts, trackRegistry, type ContextDeps } from "../context.js";
 import { safePrinter } from "./comment-lines.js";
 import { issueJson, issueLines } from "./issue-text.js";
 import type { BranchProtection } from "../codehost/codehost.js";
@@ -18,6 +18,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { setTicketStatus } from "../pipeline/actions.js";
+import { holdNoteLines } from "../pipeline/holds.js";
 import { openTriageIssue } from "../sessions/triage-issue.js";
 import { closeFixed } from "../tracks/close-fixed.js";
 import { waitingCounts } from "../tracks/claim-order.js";
@@ -25,6 +26,7 @@ import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { priorityText } from "../tickets/priority-text.js";
 import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { addedTicket } from "../drafts/added-ticket.js";
 import type { ErrIo } from "./io.js";
 import { checkSessionText } from "./session-texts.js";
 
@@ -208,8 +210,11 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: E
         throw new Refusal(`a ticket on ${formatTicketRef(parent)} goes in ${home.owner}/${home.repo}, not ${repo.owner}/${repo.repo}`);
       }
       const body = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
-      const ref = await (await service()).addTicket(parent, options.title, body, repo);
+      const tracks = await service();
+      const added = await addedTicket(parent, body, deps.env, addedTicketSources(deps));
+      const ref = await tracks.addTicket(parent, options.title, added.body, repo);
       print(`${formatTicketRef(ref)} is a new ticket on ${formatTicketRef(parent)}.`);
+      if (added.note !== undefined) print(added.note);
     });
 
   ticket
@@ -268,9 +273,12 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: E
   ticket
     .command("status <issue> <status>")
     .description(`Set a ticket's status label: ${STATUSES.join(", ")}`)
-    .action(async (issue: string, status: string) => {
+    .option("--reason <text>", "with held: what the hold waits for, one line of at most 200 characters, shown on the Board")
+    .option("--until <time>", "with held: when it should be over, such as 2026-12-29T13:24Z, at most 30 days ahead; it only informs and ends nothing")
+    .action(async (issue: string, status: string, options: { reason?: string; until?: string }) => {
       const ref = parseTicketRef(issue);
-      await setTicketStatus(deps, ref, status);
+      const note = await setTicketStatus(deps, ref, status, options);
       print(`${formatTicketRef(ref)} is now ${status}.`);
+      for (const line of holdNoteLines(note ?? {})) print(line);
     });
 }

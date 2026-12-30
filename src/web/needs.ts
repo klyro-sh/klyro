@@ -136,6 +136,11 @@ export class NeedNames {
     return { id: "clerk:record", label: "Klyro", title: "Klyro cannot read the clerk's record" };
   }
 
+  /** holds.json that cannot be read. */
+  holdNotes(): NeedAbout {
+    return { id: "clerk:holds", label: "Klyro", title: "Klyro cannot read why tickets are on hold" };
+  }
+
   /** A track that could not be read. */
   unreadTrack(ref: string): NeedAbout {
     const track = this.track(ref);

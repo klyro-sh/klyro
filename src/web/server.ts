@@ -39,7 +39,7 @@ import { GITHUB_TARGET, type RuntimeSignIns } from "./runtime-sign-ins.js";
 import { TERMINAL_PAGES } from "./shared-terminal-pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
-import { InvalidRequest, Refusal } from "../refusal.js";
+import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
 import { linearKeyDigest } from "../linear/key.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
@@ -104,7 +104,7 @@ export { HttpError, SECURITY_HEADERS, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/runtime-sign-in", "/oauth/authorize"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system", "/settings", "/design", "/more", "/studio", "/runtime-sign-in", "/code-host-sign-in", "/oauth/authorize"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -417,6 +417,8 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
  */
 export function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
   if (error instanceof HttpError) return { status: error.status, message: error.message };
+  // Before Refusal, whose subclass it is: the change was made, so the activity log keeps it.
+  if (error instanceof IncompleteChange) return { status: 500, message: error.message };
   if (error instanceof DraftNotFoundError || error instanceof DraftIdError) return { status: 404, message: error.message };
   // Before SignatureError, whose subclass it is: no signature was wrong, and the owner has something to do first.
   if (error instanceof PasskeyMissingError || error instanceof DraftError) return { status: 409, message: error.message };
@@ -1325,7 +1327,7 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
 export const LOCAL_PAGE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-in to a runtime show a terminal. */
+/** The policy a page is served with in place of the one in SECURITY_HEADERS: only the Sessions page and the sign-ins to a runtime and to GitHub show a terminal. */
 export const pagePolicy = (path: string): string | undefined => (TERMINAL_PAGES.has(path) ? LOCAL_PAGE_CSP : undefined);
 
 export function send(res: ServerResponse, status: number, body: unknown): void {

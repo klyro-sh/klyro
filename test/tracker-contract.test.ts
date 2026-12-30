@@ -5,7 +5,7 @@ import { RESULT_MARKER } from "../src/tickets/brief.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { marksFor } from "../src/tracker/marks.js";
 import { createTrackers } from "../src/tracker/registry.js";
-import type { ResultComment, SetStatusOptions, TicketBrief, TicketConversation } from "../src/tracker/tracker.js";
+import type { BodyHistory, ResultComment, SetStatusOptions, TicketBrief, TicketConversation } from "../src/tracker/tracker.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeTracker } from "./fake-tracker.js";
 import { TRACKER_CASES, trackerContract, type SeedTicket, type TrackerWorld } from "./tracker-contract.js";
@@ -35,6 +35,8 @@ function githubWorld(): TrackerWorld {
       });
       return parseTicketRef(key);
     },
+    hasBodyHistory: true,
+    editBodyAs: (ref, login, body) => gh.editBody(formatTicketRef(ref), login, body),
     commentAs(ref, login, body) {
       return { id: gh.addComment(formatTicketRef(ref), body, login).id };
     },
@@ -54,6 +56,8 @@ function fakeWorld(tracker: FakeTracker = new FakeTracker()): TrackerWorld {
     tracker,
     owner: tracker.ownerLogin,
     seed: (key, t) => tracker.seed(key, t),
+    hasBodyHistory: true,
+    editBodyAs: (ref, login, body) => tracker.editBodyAs(ref, login, body),
     commentAs: (ref, login, body) => tracker.commentAs(ref, login, body),
     shownName: (login) => login,
     editCommentAs: (ref, id, login, body) => tracker.editCommentAs(ref, id, login, body),
@@ -102,10 +106,18 @@ class NewestCommentFirst extends FakeTracker {
   }
 }
 
+/** Gives the oldest edit of a body first. */
+class OldestEditFirst extends FakeTracker {
+  override async readBodyHistory(ref: TicketRef): Promise<BodyHistory> {
+    const read = await super.readBodyHistory(ref);
+    return { ...read, edits: [...read.edits].reverse() };
+  }
+}
+
 describe("the tracker contract", () => {
-  it("has 23 cases with distinct names", () => {
-    expect(TRACKER_CASES).toHaveLength(23);
-    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(23);
+  it("has 24 cases with distinct names", () => {
+    expect(TRACKER_CASES).toHaveLength(24);
+    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(24);
   });
 });
 
@@ -128,6 +140,7 @@ describe("with the network off", () => {
       { broken: "readResult takes any author's result", make: () => new AnyAuthorResult(), fails: "result comment" },
       { broken: "setStatus ignores from", make: () => new IgnoresFrom(), fails: "status from guard" },
       { broken: "readConversation gives the newest first", make: () => new NewestCommentFirst(), fails: "conversation" },
+      { broken: "readBodyHistory gives the oldest first", make: () => new OldestEditFirst(), fails: "body history" },
       { broken: "readBrief always names the owner", make: () => new OwnerAlwaysEditor(), fails: "body and editor" },
       { broken: "readResult ignores the last editor", make: () => new IgnoresResultEditor(), fails: "result comment" },
     ];

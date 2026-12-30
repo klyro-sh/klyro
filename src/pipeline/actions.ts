@@ -1,17 +1,20 @@
+import { systemClock } from "../clock.js";
 import { asleepClause } from "../sessions/slots.js";
-import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createSessionService, createTrackService, eventBus, trackRegistry } from "../context.js";
+import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createSessionService, createTrackService, eventBus, holdStore, trackRegistry } from "../context.js";
 import { GitError } from "../sessions/git.js";
 import { SessionError, type SessionView, type StartedWorker } from "../sessions/service.js";
 import { secretsDetail } from "../sessions/session-secrets.js";
 import { TmuxError } from "../sessions/tmux.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import type { ClerkReport } from "./clerk.js";
+import { errorReason } from "./errors.js";
+import { type HoldInput, holdKey, type HoldNote, parseHoldNote } from "./holds.js";
 import type { RunnerOutcome } from "./runner.js";
 import { resetTime } from "../github/budget-guard.js";
-import { Refusal } from "../refusal.js";
+import { IncompleteChange, InvalidRequest, Refusal } from "../refusal.js";
 import { ConfigError } from "../config.js";
 import { RoleError } from "../role-error.js";
-import { safeText } from "../text.js";
+import { safeText, withoutPaths } from "../text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { ticketRefJson } from "../github/ref-json.js";
@@ -240,12 +243,34 @@ export function clerkLines(report: ClerkReport, janitor: JanitorReport | undefin
 /**
  * Sets a ticket's status (`klyro ticket status` and the page's "Set status").
  * A hold set here is the caller's, also when the clerk held the ticket
- * already, so the clerk does not end it.
+ * already, so the clerk does not end it. `hold` says why and until when, for
+ * the Board; any other call removes what an earlier hold said. Returns the
+ * note as recorded.
  */
-export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status: string): Promise<void> {
+export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status: string, hold: HoldInput = {}): Promise<HoldNote | undefined> {
+  const note = parseHoldNote(hold, (deps.clock ?? systemClock).now());
+  if (note !== undefined && status !== "held") throw new InvalidRequest("--reason and --until go only with the status held");
   const tracks = await createTrackService(deps);
   const set = () => tracks.setStatusChecked(ref, status);
-  await (status === "held" ? (await createClerk(deps)).holdByHand(ref, set) : set());
+  // After the status, so a failure here leaves the ticket where the caller put it.
+  const record = async () => {
+    const holds = holdStore(deps);
+    try {
+      await (note !== undefined ? holds.put(ref, note) : holds.remove([holdKey(ref)]));
+    } catch (error) {
+      const given = [...(note?.reason !== undefined ? ["reason"] : []), ...(note?.until !== undefined ? ["time"] : [])];
+      const failed = given.length === 0 ? "the reason of an earlier hold could not be removed from holds.json" : `its ${given.join(" and ")} ${given.length === 1 ? "was" : "were"} not recorded in holds.json`;
+      // The page says it too, and shows no path of this machine, as its Inbox item about the file.
+      throw new IncompleteChange(`${formatTicketRef(ref)} is now ${status}, but ${failed}: ${withoutPaths(errorReason(error))}`);
+    }
+  };
+  if (status === "held") {
+    await (await createClerk(deps)).holdByHand(ref, set, record);
+  } else {
+    await set();
+    await record();
+  }
+  return note;
 }
 
 /**

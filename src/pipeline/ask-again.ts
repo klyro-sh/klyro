@@ -4,6 +4,7 @@ import type { Decision } from "../decisions/model.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, type TicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { type FindingKey, findingOf, isSigned, newestAnswer, questionsAbout } from "./finding-answers.js";
+import { checkedFindingId } from "./finding-reply.js";
 import { askedAgainFact, askFindingFact, findingQuestion, heldByTwo, type HeldFinding, heldFindings, MAX_ASK_AGAIN_REASON } from "./held-findings.js";
 
 /** What `klyro decision ask-again` and `ask-finding` read and post with. */
@@ -33,12 +34,6 @@ export async function askAgain(deps: AskAgainDeps, decision: Decision, reason: s
 
 async function postQuestion(deps: AskAgainDeps, track: string, ticket: string, pull: LinkedPull, held: HeldFinding, why: string): Promise<Decision> {
   return (await deps.inbox.post(findingQuestion(track, ticket, pull, held, why), { clerk: true, fresh: true })).decision;
-}
-
-/** The finding id as the AI reviewer writes it. The refusal never repeats what was given. */
-export function checkedFindingId(text: string): string {
-  if (!/^[0-9a-z]{1,16}$/.test(text)) throw new Refusal("that is not a finding id: one has 1 to 16 lowercase letters and digits, as `klyro change comments` shows it");
-  return text;
 }
 
 /**

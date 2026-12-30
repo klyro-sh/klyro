@@ -8494,13 +8494,27 @@
             "description": "The clerk's state is there and could not be opened, so fixes is empty.",
             "type": "boolean",
             "const": true
+          },
+          "signals": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalRow"
+            },
+            "description": "What slows work down, the one that was raised or got worse last first."
+          },
+          "signalsUnread": {
+            "description": "The clerk's record of signals is there and could not be read, so signals is empty.",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
           "at",
           "checks",
           "passkey",
-          "fixes"
+          "fixes",
+          "signals"
         ],
         "additionalProperties": false
       },
@@ -12773,6 +12787,58 @@
           }
         ]
       },
+      "SignalRow": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "conflicted-often",
+              "holds-up-many",
+              "many-review-rounds"
+            ]
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "title": {
+            "description": "The ticket's title, where a kept read of its track has one.",
+            "type": "string"
+          },
+          "track": {
+            "description": "The registered track the ticket is on; none for a ticket on no track.",
+            "type": "string"
+          },
+          "pr": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "since": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "worseAt": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "text": {
+            "type": "string",
+            "description": "What is slow, in one sentence."
+          }
+        },
+        "required": [
+          "kind",
+          "ticket",
+          "count",
+          "since",
+          "text"
+        ],
+        "additionalProperties": false
+      },
       "SignedIn": {
         "type": "object",
         "properties": {
@@ -13069,6 +13135,20 @@
           },
           "heldReason": {
             "type": "string"
+          },
+          "hold": {
+            "description": "What the manager said of a held ticket's hold, at least one of the two, and never beside heldReason. The time only informs: no hold ends by itself",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "until": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              }
+            },
+            "additionalProperties": false
           },
           "readyPull": {
             "description": "Set on a held ticket whose pull request is open and not a draft, as Klyro last saw it: it does not look at the pull request during a hold",

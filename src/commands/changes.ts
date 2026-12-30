@@ -459,8 +459,9 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     .command("comment")
     .description("Comment on this worker's own open PR (worker sessions only)")
     .requiredOption("--body-file <file>", "the file in the worktree's top folder that holds the comment")
+    .option("--fixed <id>", "mark the comment as a fix of this review finding, one with no thread; repeat it for more findings", (id: string, ids: readonly string[] | undefined) => [...(ids ?? []), id])
     .allowExcessArguments(false)
-    .action(async (options: { bodyFile: string }) => {
+    .action(async (options: { bodyFile: string; fixed?: readonly string[] }) => {
       print(await commentOwnChange(own, options));
     });
 
@@ -468,9 +469,10 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     .command("reply <thread>")
     .description("Reply in a review thread of this worker's own open PR, without resolving it (worker sessions only)")
     .requiredOption("--body-file <file>", "the file in the worktree's top folder that holds the reply")
+    .option("--fixed", "mark the reply as a fix of the thread's review finding; without it the reply counts as a contest")
     .allowExcessArguments(false)
-    .action(async (thread: string, options: { bodyFile: string }) => {
-      print(await replyOwnThread(own, { thread, bodyFile: options.bodyFile }));
+    .action(async (thread: string, options: { bodyFile: string; fixed?: boolean }) => {
+      print(await replyOwnThread(own, { thread, ...options }));
     });
 
   change

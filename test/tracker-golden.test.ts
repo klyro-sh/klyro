@@ -124,7 +124,8 @@ describe("tracker golden run", () => {
 
     await expect(`${scrub(JSON.stringify(gh.requests, null, 2))}\n`).toMatchFileSnapshot(`${GOLDEN}/requests.json`);
     const after = {
-      issues: [...gh.issues.entries()].sort(([a], [b]) => a.localeCompare(b)),
+      // The fake's own record of each body is no part of what the commands leave on an issue.
+      issues: [...gh.issues.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, { edits: _, ...issue }]) => [key, issue]),
       repoLabels: [...gh.repoLabels.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([repo, labels]) => [repo, [...labels].sort()]),
     };
     await expect(`${scrub(JSON.stringify(after, null, 2))}\n`).toMatchFileSnapshot(`${GOLDEN}/fake-after.json`);

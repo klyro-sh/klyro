@@ -54,7 +54,7 @@ function usualGit(command: string): Partial<RunResult> {
   if (command === "remote get-url origin") return { stdout: "git@github.com:o/r.git\n" };
   if (command === "symbolic-ref --short refs/remotes/origin/HEAD") return { stdout: "origin/main\n" };
   if (command === "rev-parse HEAD") return { stdout: `${HEAD}\n` };
-  if (command.startsWith("rev-parse --verify")) return command.endsWith(" origin/main^{commit}") ? { stdout: `${MB}\n` } : { code: 1 };
+  if (command.startsWith("show-ref --verify")) return { code: command.endsWith(" refs/remotes/origin/main") ? 0 : 1 };
   if (command === `merge-base origin/main ${HEAD}`) return { stdout: `${MB}\n` };
   if (command.startsWith("diff --name-only")) return { stdout: "src/a.ts\0" };
   if (command.startsWith("diff ")) return { stdout: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,0 +2 @@\n+a\n" };
@@ -200,7 +200,7 @@ describe("klyro check scan --change", () => {
     await other.klyro(OWNER, "scan", "--dir", await worktree(other));
     const byWorktree = JSON.parse((await savedScan(other)) ?? "") as ScanRecord;
     expect({ ...byChange, at: "" }).toEqual({ ...byWorktree, at: "" });
-    expect(byChange.tools.map((t) => t.status)).toEqual(["ran", "ran", "skipped", "ran", "skipped"]);
+    expect(byChange.tools.map((t) => t.status)).toEqual(["ran", "ran", "skipped", "ran", "skipped", "skipped"]);
   });
 
   it("says what to do about a head GitHub does not have, without naming the worker's push", async () => {

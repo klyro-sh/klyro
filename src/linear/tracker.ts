@@ -13,7 +13,7 @@ import { STATUSES, type TicketStatus } from "../tickets/status.js";
 import { safeText } from "../text.js";
 import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers.js";
 import { marksFor } from "../tracker/marks.js";
-import { type ListedTicket, RateLimitedError, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, TicketWriteUnconfirmedError, type Tracker } from "../tracker/tracker.js";
+import { type BodyHistory, type ListedTicket, RateLimitedError, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, TicketWriteUnconfirmedError, type Tracker } from "../tracker/tracker.js";
 import { LinearHttpError, type LinearOperation, linearQuery, readPages } from "./client.js";
 import { NotSentError, onlyReads } from "../secret-store/outgoing.js";
 import type { LinearSetup, Mapping } from "./config.js";
@@ -330,6 +330,12 @@ export class LinearTracker implements Tracker {
       ...(editor ? { editor } : {}),
       ...(issue.creator ? { author: issue.creator.id } : {}),
     };
+  }
+
+  /** Linear gives no text per edit, so nothing here says who wrote what. */
+  async readBodyHistory(ref: TicketRef): Promise<BodyHistory> {
+    const viewer = await this.owner();
+    return { body: (await this.detail(ref)).description ?? "", viewer, edits: [] };
   }
 
   /** One request per ticket: an install has one Linear team, and its board is small. */

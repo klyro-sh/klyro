@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { type EnvironmentBindingContent, environmentBindingChallenge, environmentSecretChallenge, ownerKeyFile, type OwnerSignature, passkeyFile, PasskeyStore } from "../src/decisions/passkey.js";
-import { type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
+import { type EnvironmentBindingContent, environmentBindingChallenge, environmentCommandChallenge, environmentSecretChallenge, ownerKeyFile, type OwnerSignature, passkeyFile, PasskeyStore } from "../src/decisions/passkey.js";
+import { type EnvironmentCommand, type EnvironmentSecret, EnvironmentStore } from "../src/environments/store.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { FakeClock } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -25,9 +25,13 @@ export async function signedEnvironments(paths: KlyroPaths) {
       const content = { ...secret, environment, at: AT };
       await store.putSecret(content, signed(environmentSecretChallenge(NONCE, content)), await store.version());
     },
-    /** Binds the track of `part()` in egress-serve-fakes.ts. */
-    bind: async (environment: string): Promise<void> => {
-      const content: EnvironmentBindingContent = { kind: "track", target: "acme/app#1", environment, at: AT };
+    putCommand: async (environment: string, command: EnvironmentCommand): Promise<void> => {
+      const content = { ...command, environment, at: AT };
+      await store.putCommand(content, signed(environmentCommandChallenge(NONCE, content)), await store.version());
+    },
+    /** Binds the track of `part()` in egress-serve-fakes.ts, unless told another. */
+    bind: async (environment: string, to: Pick<EnvironmentBindingContent, "kind" | "target"> = { kind: "track", target: "acme/app#1" }): Promise<void> => {
+      const content: EnvironmentBindingContent = { ...to, environment, at: AT };
       await store.bind(content, signed(environmentBindingChallenge(NONCE, content)), await store.version());
     },
     /** Changes the file by hand. */

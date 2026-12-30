@@ -385,11 +385,12 @@ describe("klyro daily", () => {
     const { out, failed } = await k.klyro("daily");
     const lines = out.trim().split("\n");
     expect(failed).toBe(true);
-    expect(lines).toHaveLength(6);
+    expect(lines).toHaveLength(7);
     expect(lines[1]).toMatch(/^triage: /);
     expect(lines[3]).toBe("failed: no git");
     expect(lines[4]).toBe("release reminder: off (releaseReminder.repo is not set)");
     expect(lines[5]).toMatch(/^memory digest: /);
+    expect(lines[6]).toBe("sbom: nothing new");
     const records = await k.records();
     expect(records["daily/updates"]).toMatchObject({ failures: 1, error: "no git" });
     expect(Object.keys(records)).toEqual(["daily/updates"]);
@@ -399,7 +400,7 @@ describe("klyro daily", () => {
     ["the lock is held", (k) => k.holdLock(), LOCKED, 10_000],
     ["the file cannot be written", () => (disk.full = true), LOCKED.replace("another klyro holds its lock", "ENOSPC"), 0],
     ["the folder cannot be written", () => (disk.sealed = true), LOCKED.replace("another klyro holds its lock", "EACCES"), 0],
-  ])("adds one line, after at most one wait, when all six steps fail and %s", async (_name, breakIt, line, waited) => {
+  ])("adds one line, after at most one wait, when all six steps that read the config fail and %s", async (_name, breakIt, line, waited) => {
     const k = await commands();
     k.mocks.updates.mockRejectedValue(new Error("no git"));
     await k.configure("{");
@@ -407,9 +408,11 @@ describe("klyro daily", () => {
     const { out, failed } = await k.klyro("daily");
     const lines = out.trim().split("\n");
     expect(failed).toBe(true);
-    expect(lines).toHaveLength(7);
+    expect(lines).toHaveLength(8);
     expect(lines.slice(0, 6).every((line) => line.startsWith("failed: "))).toBe(true);
-    expect(lines[6]).toBe(line);
+    // The SBOM step reads no config, and fails only where it cannot make its lock.
+    expect(lines[6]).toBe(disk.sealed ? "failed: not writable" : "sbom: nothing new");
+    expect(lines[7]).toBe(line);
     expect(k.clock.time - START).toBe(waited);
   });
 });

@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
-import { clerkScreens, clerkSignedIn, createClerk } from "../src/context.js";
+import { clerkScreens, clerkSignedIn, createClerk, publishedSections } from "../src/context.js";
+import { DraftStore } from "../src/drafts/store.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -41,8 +42,10 @@ import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
+import { type Signal, signalsFile } from "../src/pipeline/signals.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
+import { holdsFile } from "../src/pipeline/holds.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
@@ -392,6 +395,7 @@ async function world(
       sessions: sessionHost,
       events: runnerEvents,
       overlaps,
+      sections: publishedSections(new DraftStore({ stateDir: dir, clock }), createTrackers(client)),
       stalls: async () => {
         if (stalls.error !== undefined) throw stalls.error;
         return stalls.list;
@@ -1278,6 +1282,7 @@ describe("runner claim order", () => {
           return { tickets, accepted: [], notes: [] };
         },
       },
+      sections: { published: async () => ({ tickets: [], problems: [] }) },
       stalls: async () => [],
       config: { maxWorkingSessions: max, budgetGuardPercent: 0 },
       stateDir: dir,
@@ -4656,6 +4661,7 @@ describe("clerk", () => {
           clock.advance(SETTLE_MS);
           await ok("clerk");
           expect(Object.keys(await holds())).toEqual([T]);
+          expect(existsSync(holdsFile(paths.stateDir))).toBe(false);
 
           if (by === "cli") await ok("ticket", "status", T, "held");
           else expect((await portalActions(deps).setTicketStatus(T, "held")).text).toBe("o/r#2 is now held.");
@@ -8139,6 +8145,88 @@ describe("the clerk's PR reads", () => {
     expect((await read()).map((p) => p.state)).toEqual(["merged"]);
     // Listed as merged, so not read in full: how many tickets it closed is unknown, not 0.
     expect((await read())[0]?.closesCount).toBeUndefined();
+  });
+});
+
+describe("the clerk's signals", () => {
+  const sentConflicts = (pr: string, heads: number, at: number) => Object.fromEntries(Array.from({ length: heads }, (_, i) => [`conflicts:${pr}:${String(i).repeat(40)}`, at]));
+  const read = async (dir: string) => (JSON.parse(await readFile(signalsFile(dir), "utf8")) as { version: number; signals: Signal[] }).signals;
+  const signal = (now: number, over: Partial<Signal> = {}): Signal => ({ kind: "conflicted-often", ticket: "o/r#2", track: TRACK, pr: "o/r#10", count: 3, level: 3, since: now, raisedAt: now, ...over });
+  /** o/r#2 with the open PR o/r#10, which had `heads` conflicted heads before this run. */
+  async function conflicted(heads: number) {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], mergeable: "CONFLICTING" });
+    await w.state.write({ ...emptyState(), sent: sentConflicts("o/r#10", heads, w.clock.now()) }, w.clock.now());
+    return w;
+  }
+
+  it("are written with a conflict this very run found", async () => {
+    const w = await conflicted(2);
+    await w.clerk().run();
+    expect(await read(w.dir)).toEqual([signal(w.clock.now())]);
+    expect(statSync(signalsFile(w.dir)).mode & 0o777).toBe(0o600);
+  });
+
+  it("are not written by a dry run, and stay byte for byte on a run without GitHub", async () => {
+    const w = await conflicted(5);
+    await w.clerk(true).run();
+    expect(existsSync(signalsFile(w.dir))).toBe(false);
+    // Spaced as Klyro would not write it, so a rewrite shows.
+    const text = `{"version":1,   "signals":[${JSON.stringify(signal(1))}]}`;
+    await writeFile(signalsFile(w.dir), text);
+    w.setGithubDown(true);
+    await w.clerk().run();
+    expect(await readFile(signalsFile(w.dir), "utf8")).toBe(text);
+  });
+
+  it("are replaced when their file cannot be read", async () => {
+    for (const text of ["not json", JSON.stringify({ version: 2, signals: [signal(1)] })]) {
+      const w = await conflicted(2);
+      await writeFile(signalsFile(w.dir), text);
+      await w.clerk().run();
+      expect(await read(w.dir), text).toEqual([signal(w.clock.now())]);
+    }
+  });
+
+  it("give a note with the error code only when their file cannot be written, and the run saves its state", async () => {
+    const w = await conflicted(2);
+    await mkdir(signalsFile(w.dir));
+    const { notes } = await w.clerk().run();
+    expect(notes.filter((n) => n.includes("signals.json"))).toEqual([expect.stringMatching(/^signals\.json could not be written \(E[A-Z]+\)$/)]);
+    expect(notes.some((n) => n.includes(w.dir))).toBe(false);
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+  });
+
+  it("stay unchanged for each ticket of a track whose PRs could not be read", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { readyFloor: "0" });
+    const before = [signal(1), signal(2, { ticket: "o/r#3", pr: "o/r#11", count: 4 })];
+    await writeFile(signalsFile(w.dir), JSON.stringify({ version: 1, signals: before }));
+    w.clerkFail.linked = new Error("Server Error");
+    const { notes } = await w.clerk().run();
+    expect(notes).toEqual(expect.arrayContaining(["o/r#2: Server Error", "o/r#3: Server Error"]));
+    expect(await read(w.dir)).toEqual(before);
+    // Read again, neither has an open PR.
+    w.clerkFail.linked = undefined;
+    await w.clerk().run();
+    expect(await read(w.dir)).toEqual([]);
+  });
+
+  it("stay unchanged for a ticket the budget guard skips", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+    await writeFile(signalsFile(w.dir), JSON.stringify({ version: 1, signals: [signal(1)] }));
+    appendBudget(w.dir, { src: "client", cmd: "klyro", resource: "graphql", used: 4001, remaining: 999, limit: 5000, reset: Math.floor(w.clock.now() / 1000) + 1800 }, w.clock.now());
+    const { notes } = await w.clerk().run();
+    expect(notes.some((n) => n.includes("read only tickets with an open PR"))).toBe(true);
+    expect(await read(w.dir)).toEqual([signal(1)]);
+  });
+
+  it("cost no call to GitHub and write no event", async () => {
+    const [quiet, slow] = [await conflicted(0), await conflicted(4)];
+    for (const w of [quiet, slow]) await w.clerk().run();
+    expect(await read(quiet.dir)).toEqual([]);
+    expect(await read(slow.dir)).toHaveLength(1);
+    expect(slow.gh.requests).toEqual(quiet.gh.requests);
+    expect(await slow.log(true)).toEqual(await quiet.log(true));
   });
 });
 

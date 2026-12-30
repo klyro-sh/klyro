@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { closingReferences, hasClosingLine } from "../src/github/closing.js";
+import { heldFindings } from "../src/pipeline/held-findings.js";
 import { CHECK_KINDS, QUALITY_END, QUALITY_START, upsertQualitySection } from "../src/quality/report.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
@@ -1453,6 +1454,75 @@ describe("klyro change reply", () => {
     expect(message).toContain("zz-refused");
     expect(message).not.toContain("may be in the thread");
     expect(w.sent.filter(isReply)).toHaveLength(1);
+  });
+});
+
+describe("--fixed on klyro change reply and klyro change comment", () => {
+  const MARK = "<!-- klyro:reply-fixed -->";
+  const bodies = (w: World) => w.sent.filter((r) => isReply(r) || isComment(r)).map((r) => r.body);
+  /** What the AI review holds after `reply`: a finding in a thread, and one with no thread that its stored state names. */
+  const held = (id: string, reply: string, where: "thread" | "comment") => {
+    const at = (minute: number) => `2026-12-10T12:0${minute}:00Z`;
+    const bee = (body: string, minute: number) => ({ author: "klyro-bee", bot: true, body, at: at(minute) });
+    const answer = { author: "owner", bot: false, body: reply, at: at(1) };
+    const state = Buffer.from(JSON.stringify({ findings: [{ id, title: "T", severity: "low", status: "upheld" }] })).toString("base64");
+    const summary = ["<!-- zuke-ai-review:General -->", "<details><summary>Commands</summary>", "", "| `@klyro-bee accept <id> <reason>` | Accepts. |", "</details>", `<!-- zuke-ai-state:${state} -->`].join("\n");
+    return heldFindings({
+      author: "owner",
+      headSha: HEAD,
+      changesReviews: [{ author: "klyro-bee", bot: true, commit: HEAD, at: at(2) }],
+      threads: where === "comment" ? [] : [{ id: THREAD, comments: [bee(`<!-- zuke-ai-finding:a1:${id} -->\nF · **low**\n\nT\n\nReply \`@klyro-bee accept <reason>\`.`, 0), answer, bee(`<!-- zuke-ai-outcome:a1:${id}:upheld -->`, 2)] }],
+      comments: where === "comment" ? [answer, bee(summary, 3)] : [],
+    });
+  };
+
+  it.each(["", "\n", "\r\n\r\n"])("adds the marks once after an empty line, for a file that ends with %j, and heldFindings reads them", async (end) => {
+    const w = await withThreads();
+    await w.write(`Fixed in abc1234.${end}`, "reply.md");
+    await w.klyro(...REPLY, "--fixed");
+    await w.klyro("comment", "--body-file", "reply.md", "--fixed", "abc", "--fixed", "def", "--fixed", "abc");
+    const reply = `Fixed in abc1234.\n\n${MARK}`;
+    const comment = "Fixed in abc1234.\n\n<!-- klyro:reply-fixed:abc -->\n<!-- klyro:reply-fixed:def -->";
+    expect(bodies(w)).toEqual([{ body: reply }, { body: comment }]);
+    expect(held("abc", String(bodies(w)[0]?.body), "thread")).toMatchObject([{ id: "abc", saidFixed: true, reason: "Fixed in abc1234." }]);
+    for (const id of ["abc", "def"]) expect(held(id, String(bodies(w)[1]?.body), "comment")).toMatchObject([{ id, saidFixed: true, reason: "Fixed in abc1234." }]);
+  });
+
+  it("takes 20 distinct ids", async () => {
+    const w = await own();
+    const ids = Array.from({ length: 20 }, (_, i) => `f${i}`);
+    await w.klyro("comment", "--body-file", await w.write("Fixed.", "reply.md"), ...[...ids, "f0"].flatMap((id) => ["--fixed", id]));
+    expect(bodies(w)).toEqual([{ body: `Fixed.\n\n${ids.map((id) => `<!-- klyro:reply-fixed:${id} -->`).join("\n")}` }]);
+  });
+
+  const early = (args: readonly string[], text: string, message: string) =>
+    refusedEarly({}, async (w) => {
+      await w.write(text, "reply.md");
+      return w.klyro(...args);
+    }, message);
+  const COMMENT = ["comment", "--body-file", "reply.md"];
+
+  it.each(["SECRETMARKER", "ab --> SECRETMARKER", "ab\nSECRETMARKER", "a".repeat(17), "ab-c", ""])("refuses the id %j before the sign-in, without repeating it", async (id) => {
+    const refusal = await early([...COMMENT, "--fixed", "abc", "--fixed", id], "Fixed.", "that is not a finding id");
+    expect(refusal).not.toContain("SECRETMARKER");
+    if (id !== "") expect(refusal).not.toContain(id);
+  });
+
+  it("refuses 21 distinct ids before the sign-in", async () => {
+    await early([...COMMENT, ...Array.from({ length: 21 }, (_, i) => ["--fixed", `f${i}`]).flat()], "Fixed.", "at most 20");
+  });
+
+  it.each<[string, string, string]>([
+    ["an empty file", " \n", "is empty; write the comment in it"],
+    ["an accept line", "Fixed.\n@bee accept abc", "only the owner accepts findings"],
+    ["a token", `Fixed ${["gh", "p_"].join("")}`, "token or key"],
+  ])("refuses %s with the option too", async (_, text, message) => {
+    await early([...REPLY, "--fixed"], text, message);
+    await early([...COMMENT, "--fixed", "abc"], text, message);
+  });
+
+  it.each([MARK, "<!-- klyro:reply-fixed:abc -->\nmore", "say klyro:reply-fixed"])("refuses a file that holds %j, with the option and without", async (text) => {
+    for (const args of [REPLY, [...REPLY, "--fixed"], COMMENT, [...COMMENT, "--fixed", "abc"]]) await early(args, `Fixed.\n${text}`, "only the option --fixed adds");
   });
 });
 

@@ -3,9 +3,10 @@ import { repoAccess } from "../codehost/access.js";
 import { codexHomeDir } from "../paths.js";
 import type { SessionRole } from "../runtimes/choices.js";
 import { CLAUDE_CODE_SESSION_ENV } from "../runtimes/credentials.js";
-import type { DenyRule, McpAddress, SandboxPolicy, SecurityPolicy } from "../runtimes/types.js";
+import type { AgentRuntime, DenyRule, McpAddress, SandboxPolicy, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { AUTHOR_REFUSED } from "./author-commands.js";
+import { type SandboxSupport, sandboxSupport } from "./os-sandbox.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
 
 /**
@@ -135,7 +136,7 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro change ready *",
   // It takes no arguments either, so the same holds.
   "klyro change rerun *",
-  // It takes only `--body-file <file>`, which the ` *` lets through; the command checks the file itself.
+  // It takes only `--body-file <file>` and `--fixed <id>`, which the ` *` lets through; the command checks the file and each id itself.
   "klyro change comment *",
   // Takes a ref, as the other reads do; it changes nothing, and marks and escapes the text it prints.
   "klyro change threads *",
@@ -331,6 +332,35 @@ export interface SessionSettingsInput extends BaseSettingsInput {
   readonly sessionEnvFolders?: readonly string[];
 }
 
+/**
+ * What a worker or a track author's start gets of the OS sandbox: `on`; `off`,
+ * by the setting; `without` it, under "guard-only"; or, where no worker starts,
+ * why: the model server on this machine failed, the role or the runtime needs
+ * the sandbox, or `sessions.sandbox.whenUnavailable` is "refuse". The one place
+ * that decides it, for the start (`sessionSecurityPolicy`) and for doctor.
+ */
+export type SandboxAtStart = { readonly kind: "on" | "off" | "without" } | { readonly kind: "model-server" | "required" | "refused"; readonly detail: string };
+
+/**
+ * `support` is asked only when the answer rests on it. A runtime without
+ * `os-sandbox` has no sandbox, whatever the machine can do. A track author never
+ * starts without one on a machine that cannot run it, whatever the settings say.
+ */
+export async function sandboxAtStart(
+  role: "worker" | "track-author",
+  { enabled, whenUnavailable }: { readonly enabled: boolean; readonly whenUnavailable: "guard-only" | "refuse" },
+  runtime: Pick<AgentRuntime, "capabilities"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> },
+  support: () => Promise<SandboxSupport>,
+): Promise<SandboxAtStart> {
+  if (!enabled) return { kind: "off" };
+  if (!runtime.capabilities.has("os-sandbox")) return { kind: "without" };
+  const { ok, cause, detail } = await support();
+  if (ok) return { kind: "on" };
+  if (cause === "model-server") return { kind: "model-server", detail };
+  if (role === "track-author" || runtime.security.sandboxRequired === true) return { kind: "required", detail };
+  return whenUnavailable === "refuse" ? { kind: "refused", detail } : { kind: "without" };
+}
+
 /** What a role's sandbox opens. An author builds nothing and Klyro makes its checkouts, so it gets no folder, no host and no command outside, whatever the owner's settings add. */
 function sandboxOpens({ role, writable, allowDomains }: SessionSettingsInput): Pick<SandboxPolicy, "writable" | "allowedHosts" | "outsideCommands"> {
   if (role === "track-author") return { writable: [], allowedHosts: [], outsideCommands: [] };
@@ -369,6 +399,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...PROTECTED_WRITES.map(edit),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => edit(`${d}/overlaps.json`)),
+    // The reasons of holds change only through `klyro ticket status`, which a worker may not run, and a clerk run.
+    ...states.map((d) => edit(`${d}/holds.json`)),
     // The triage's pull requests are recorded only through `klyro triage follow`, which checks each one.
     ...states.map((d) => edit(`${d}/triage-changes.json`)),
     // What the clerk keeps about them, for the Board and for its own items, changes only through a clerk run.
@@ -378,6 +410,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/main-failures.json`)),
     // The runner's waits change only through a runner run.
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
+    // What slows work down, for System > Health, changes only through a clerk run.
+    ...states.map((d) => edit(`${d}/signals.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
     ...states.map((d) => edit(`${d}/memory/**`)),
     // What a Linear brief review receipt says is taken as the owner's own edit; only `klyro brief` writes one.
@@ -408,7 +442,7 @@ export function settingsFile(stateDir: string, session: string): string {
 }
 
 // The OS probe lives in a leaf module, so the runtime's readiness check imports it without a cycle back to here.
-export { type SandboxSupport, sandboxSupport } from "./os-sandbox.js";
+export { type SandboxSupport, sandboxSupport };
 
 function trimSlash(path: string): string {
   return path.replace(/^\/+/, "").replace(/\/+$/, "");
