@@ -4,7 +4,7 @@ import { AppleSender, NEW_JWT_MS } from "./apple.js";
 import { type AppleEnvironment, type PushCredentials, PUSH_SETUP, type Stored } from "./credentials.js";
 import { GoogleSender } from "./google.js";
 import { type PushPhone, type PushPhoneStore, samePhone } from "./phones.js";
-import { MINUTE, type Outcome, type PushNetwork } from "./transport.js";
+import type { Outcome, PushNetwork } from "./transport.js";
 
 /**
  * Sends one push to one registered phone (SPEC "Push notifications"),
