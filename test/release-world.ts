@@ -1,14 +1,17 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { buildProgram } from "../src/cli.js";
 import type { Clock } from "../src/clock.js";
+import { configSchema } from "../src/config.js";
 import { runDoctor } from "../src/doctor.js";
 import { runProcess, type Runner, type RunResult } from "../src/exec.js";
 import type { TerminalInput } from "../src/no-echo.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { SIGNERS_FILE } from "../src/release.js";
+import { checkReleaseReminder, dueRelease, releaseNotNow, releaseReminderFile } from "../src/release-reminder.js";
 import { PREVIOUS_DIR, STAGING_DIR } from "../src/update.js";
+import { QUIET_GIT_ENV } from "../src/updates.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** A remote and clones whose releases are signed by throwaway keys, for the tests of the channel `release`. */
@@ -192,4 +195,65 @@ export async function updateCli(root: string, paths: KlyroPaths, args: readonly 
 /** What an update that stops must leave as it was. */
 export async function installed(root: string): Promise<readonly string[]> {
   return [await git(root, "rev-parse", "HEAD"), await readFile(join(root, "dist", "build.json"), "utf8"), await readFile(join(root, "node_modules", "marker"), "utf8")];
+}
+
+/** The repository whose release reminder a rig has on. */
+export const REPO = "klyro-sh/klyro";
+const { providers } = configSchema.parse({});
+
+/** A changelog entry as a pull request adds it. */
+export const changelogEntry = ({ type = "fix", security = false, text = "Something changed." }: { readonly type?: string; readonly security?: boolean; readonly text?: string } = {}) =>
+  `---\ntype: ${type}\n${security ? "security: true\n" : ""}---\n${text}\n`;
+
+type Answer = (program: string, args: readonly string[]) => RunResult | undefined;
+
+/** A clone whose remote is `klyro-sh/klyro` by its URL alone; every other git call is real. */
+export async function reminderRig(world: ReleaseWorld, options: { readonly url?: string } = {}) {
+  const { remote, root } = await world.make(world.commits.top);
+  const stateDir = await tempDir();
+  const clock = new FakeClock();
+  const calls: string[][] = [];
+  /** What each `git cat-file` over many objects was asked for. */
+  const asked: Array<{ readonly option: string; readonly blobs: readonly string[] }> = [];
+  const settings = { repo: REPO as string | null, afterDays: 14 };
+  let answer: Answer = () => undefined;
+  const run: Runner = async (program, args, runOptions) => {
+    calls.push([program, ...args]);
+    const option = args.find((arg) => arg.startsWith("--batch"));
+    if (option !== undefined) asked.push({ option: option.split("=")[0] ?? "", blobs: (runOptions?.input ?? "").trim().split("\n") });
+    const given = answer(program, args);
+    if (given !== undefined) return given;
+    if (args.includes("get-url")) return { code: 0, stdout: `${options.url ?? `https://github.com/${REPO.toUpperCase()}.git`}\n`, stderr: "" };
+    return runProcess(program, args, runOptions);
+  };
+  let made = 0;
+  /** Commits `files` on the remote's main; a file given as undefined is removed. */
+  const land = async (subject: string, files: Readonly<Record<string, string | undefined>> = {}): Promise<string> => {
+    made += 1;
+    for (const [name, text] of Object.entries({ "file.txt": `${made}\n`, ...files })) {
+      const file = join(remote, name);
+      if (text === undefined) await rm(file);
+      else {
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, text);
+      }
+    }
+    await git(remote, "add", "-A");
+    await git(remote, "commit", "--quiet", "-m", subject);
+    return git(remote, "rev-parse", "HEAD");
+  };
+  const versioned = (version: string) => land(`version ${version}`, { "package.json": JSON.stringify({ version }) });
+  /** Cuts a release on the remote, and sets the clock to the time in its tag. */
+  const release = async (version: string, key?: Key): Promise<string> => {
+    const commit = await versioned(version);
+    await world.sign(remote, `v${version}`, commit, key);
+    clock.time = Number(await git(remote, "for-each-ref", "--format=%(taggerdate:unix)", `refs/tags/v${version}`)) * 1000;
+    return commit;
+  };
+  const step = () => checkReleaseReminder({ root, run, stateDir, env: QUIET_GIT_ENV, clock, settings, providers, alive: () => true });
+  const item = () => dueRelease({ stateDir, clock, settings });
+  const text = async () => (await item())?.text;
+  const file = () => readFile(releaseReminderFile(stateDir), "utf8").catch(() => undefined);
+  const notNow = async (commit?: string) => releaseNotNow({ stateDir, clock, settings }, commit ?? (await item())?.commit ?? "");
+  return { remote, root, stateDir, clock, asked, calls, settings, land, versioned, release, step, item, text, file, notNow, run, answers: (next: Answer) => (answer = next) };
 }

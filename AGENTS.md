@@ -345,6 +345,7 @@ flowchart LR
 - `src/refusal.ts`: `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400.
 - `src/release-git.ts`: `commandsFor`, the one way the release check and the survey run git.
 - `src/release-reminder.ts`: the reminder that a release is due (the daily step, `release-reminder.json`, the Inbox item and its "Not now").
+- `src/release-steps.ts`: what a release that is due would bring and which version to use, for that record and item.
 - `src/release-text.ts`: `releaseSentence`, the one text of the update's readers on `release`.
 - `src/release.ts`: `resolveUpdateTarget`, the one place that gives the commit an update moves to on either `updates.channel` (the tracked branch, or the newest signed release; [docs/releasing.md](docs/releasing.md) says how the owner signs one).
 - `src/reload.ts`: The rerun of a command that loaded while the update swapped its modules.
