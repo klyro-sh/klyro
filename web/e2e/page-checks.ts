@@ -768,6 +768,46 @@ export function boardInside({ blockSelector }: BoardTools): Problem[] {
   return out;
 }
 
+/** `long-question`: the state on a ticket's card is not `text`, or takes more lines than it needs: one where it fits the card's content width or `oneLine` says so, else two. */
+export function cardStateLines({ ticket, text, oneLine }: { readonly ticket: string; readonly text: string; readonly oneLine: boolean }): Problem[] {
+  const states = [...document.querySelectorAll<HTMLElement>(".now-ticket")].filter((card) => card.title === ticket).flatMap((card) => [...card.querySelectorAll<HTMLElement>(".now-ticket-state")]);
+  const selector = `.now-ticket "${ticket}" .now-ticket-state`;
+  if (states.length !== 1) return [{ selector, detail: `${states.length} on the page, not one` }];
+  const out: Problem[] = [];
+  for (const state of states) {
+    if (state.textContent !== text) out.push({ selector, detail: `says "${state.textContent}", not "${text}"` });
+    const range = document.createRange();
+    range.selectNodeContents(state);
+    const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    // The state is as wide as the card's content, and its text on one line as wide as the range then is.
+    const room = state.getBoundingClientRect().width;
+    const before = state.style.whiteSpace;
+    state.style.whiteSpace = "nowrap";
+    const wide = range.getBoundingClientRect().width;
+    state.style.whiteSpace = before;
+    const most = oneLine || wide <= room ? 1 : 2;
+    if (lines < 1 || lines > most) out.push({ selector, detail: `takes ${lines} lines, not ${most} at most: the text is ${Math.round(wide)}px wide, the card's content ${Math.round(room)}px` });
+  }
+  return out;
+}
+
+/** `long-question`: the open ticket does not say `text`, or a line of it goes past the panel. */
+export function panelHolds(text: string): Problem[] {
+  const selector = ".k-side-panel .now-standing";
+  const said = document.querySelector(selector);
+  const panel = said?.closest(".k-side-panel");
+  if (said === null || panel === null || panel === undefined) return [{ selector, detail: "missing" }];
+  const out: Problem[] = [];
+  if (!said.textContent.includes(text)) out.push({ selector, detail: "does not hold the whole question" });
+  if (panel.scrollWidth > panel.clientWidth) out.push({ selector: ".k-side-panel", detail: `scrollWidth ${panel.scrollWidth} > clientWidth ${panel.clientWidth}` });
+  const box = panel.getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(said);
+  const past = [...range.getClientRects()].filter((r) => r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1);
+  if (past.length > 0) out.push({ selector, detail: `${past.length} of its lines go past the panel` });
+  return out;
+}
+
 /** What each width token holds: no element of these selectors is wider than the token (docs/design.md, "Width"). */
 export const HELD = {
   "--read-width": [".inbox-decision", ".inbox-need", ".studio-approve"],

@@ -22,6 +22,7 @@ const health = (...statuses: HealthCheck["status"][]): HealthView => ({
   passkey: false,
   checks: statuses.map((status, i) => ({ name: `check ${i}`, status, detail: "d" })),
   fixes: [],
+  signals: [],
 });
 
 beforeEach(() => {

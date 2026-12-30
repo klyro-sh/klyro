@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ownerKeyFile, remoteOwnerKeysFile } from "../src/paths.js";
 import {
+  sandboxAtStart,
+  type SandboxSupport,
   buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
@@ -68,6 +70,13 @@ describe("buildSessionSettings", () => {
     expect(deny).toContain("Edit(//Users/me/.local/state/klyro/runner-waits.json)");
     // A single leading slash would anchor at the settings file's folder.
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
+  });
+
+  it("keeps every role's Edit tool from the clerk's signals", () => {
+    for (const role of ["manager", "worker", "triage", "track-author"] as const) {
+      const settings = buildSessionSettings({ ...base, role, sandbox: true, failIfUnavailable: true });
+      expect((settings.permissions as { deny: string[] }).deny, role).toContain("Edit(//Users/me/.local/state/klyro/signals.json)");
+    }
   });
 
   it("keeps every role's file tools out of launch records, the session registry and the restore list, by both names", () => {
@@ -517,6 +526,30 @@ describe("sandboxSupport", () => {
     expect(versionAtLeast([2, 1, 336], [2, 1, 314])).toBe(true);
     expect(versionAtLeast([2, 1, 300], [2, 1, 314])).toBe(false);
     expect(versionAtLeast([3, 0, 0], [2, 1, 314])).toBe(true);
+  });
+});
+
+describe("sandboxAtStart", () => {
+  const NO = { ok: false, detail: "it did not hold" } as const;
+  const start = (role: "worker" | "track-author", support: SandboxSupport, { enabled = true, whenUnavailable = "guard-only" as "guard-only" | "refuse", capable = true, sandboxRequired = false } = {}) =>
+    sandboxAtStart(role, { enabled, whenUnavailable }, { capabilities: new Set(capable ? (["os-sandbox"] as const) : []), security: { sandboxRequired } }, async () => support);
+
+  it("never lets a track author start without the sandbox under guard-only, as it lets a worker", async () => {
+    expect(await start("worker", NO)).toEqual({ kind: "without" });
+    expect(await start("track-author", NO)).toEqual({ kind: "required", detail: NO.detail });
+  });
+
+  it("refuses a worker whose runtime needs the sandbox, whose model server failed, or under refuse", async () => {
+    expect(await start("worker", NO, { sandboxRequired: true })).toEqual({ kind: "required", detail: NO.detail });
+    expect(await start("worker", { ...NO, cause: "model-server" }, { sandboxRequired: true })).toEqual({ kind: "model-server", detail: NO.detail });
+    expect(await start("worker", NO, { whenUnavailable: "refuse" })).toEqual({ kind: "refused", detail: NO.detail });
+  });
+
+  it("does not ask the machine when the setting is off or the runtime has no sandbox", async () => {
+    const support = () => expect.fail("the machine was asked");
+    const runtime = (capable: boolean) => ({ capabilities: new Set(capable ? (["os-sandbox"] as const) : []), security: {} });
+    expect(await sandboxAtStart("worker", { enabled: false, whenUnavailable: "refuse" }, runtime(true), support)).toEqual({ kind: "off" });
+    expect(await sandboxAtStart("worker", { enabled: true, whenUnavailable: "refuse" }, runtime(false), support)).toEqual({ kind: "without" });
   });
 });
 

@@ -287,11 +287,11 @@ describe("shot names and where shots run", () => {
     expect(shots.shotName("/board", "dark", 768)).toBe("board-dark-768");
     expect(shots.shotName("/system?tab=health", "dark", 360)).toBe("system-health-dark-360");
     expect(shots.expectedShots(["/board"])).toEqual(["board-dark-1280", "board-dark-360", "board-dark-768", "board-light-1280", "board-light-360", "board-light-768"]);
-    expect(shots.SHOT_PATHS).toEqual(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in"]);
+    expect(shots.SHOT_PATHS).toEqual(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/environments", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty", "/studio-approve", "/runtime-sign-in", "/code-host-sign-in"]);
     const all = shots.expectedShots(shots.SHOT_PATHS);
     // A name is a file name: a view with a query that shotName does not turn into dashes fails here.
     for (const name of all) expect(name).toMatch(/^[a-z0-9-]+$/);
-    expect(all).toHaveLength(114);
+    expect(all).toHaveLength(120);
     expect(all).toContain("design-dark-1280");
     expect(all).toContain("settings-light-360");
     expect(all).toContain("signin-light-360");
@@ -300,6 +300,7 @@ describe("shot names and where shots run", () => {
     expect(all).toContain("inbox-empty-light-768");
     expect(all).toContain("studio-approve-light-360");
     expect(all).toContain("runtime-sign-in-dark-768");
+    expect(all).toContain("code-host-sign-in-light-360");
   });
 
   it("adds the open session's terminal to the views' shots, in both themes at 1280px", () => {

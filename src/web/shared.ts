@@ -168,26 +168,25 @@ export function duration(ms: number): string {
   return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
 }
 
-/** One line on what a session does and for how long, such as "waiting for permission 12 min". */
-export function activityText(activity: ActivityJson, now: number): string {
+/** What a session does and for how long, without the text it waits with, such as "waiting for permission 12 min". */
+export function activityState(activity: ActivityJson, now: number): string {
   const since = activity.since !== undefined ? Date.parse(activity.since) : Number.NaN;
   const howLong = Number.isNaN(since) ? "" : ` ${duration(now - since)}`;
-  const detail = activity.detail !== undefined && activity.detail !== "" ? `: ${activity.detail}` : "";
   switch (activity.state) {
     case "working":
       return "working";
     case "waiting-permission":
-      return `waiting for permission${howLong}${detail}`;
+      return `waiting for permission${howLong}`;
     case "waiting-input":
-      return `waiting for an answer${howLong}${detail}`;
+      return `waiting for an answer${howLong}`;
     case "waiting-manager":
-      return `waiting on manager${howLong}${detail}`;
+      return `waiting on manager${howLong}`;
     case "idle":
       return `turn ended${howLong ? `${howLong} ago` : ""}`;
     case "retrying":
-      return `retrying after an API error${detail}`;
+      return "retrying after an API error";
     case "stalled":
-      return `stalled${howLong}${detail}`;
+      return `stalled${howLong}`;
     case "quiet":
       return `quiet for${howLong || " a while"}`;
     case "needs-trust":
@@ -197,6 +196,15 @@ export function activityText(activity: ActivityJson, now: number): string {
     default:
       return activity.state;
   }
+}
+
+/** The states whose `detail` says more: a question, a prompt's text or an error. */
+const DETAILED_STATES: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "waiting-manager", "retrying", "stalled"]);
+
+/** `activityState` with the activity's `detail` after it, where it has one: "waiting on manager 5 min: Which cache?". */
+export function activityText(activity: ActivityJson, now: number): string {
+  const { state, detail } = activity;
+  return `${activityState(activity, now)}${DETAILED_STATES.has(state) && detail !== undefined && detail !== "" ? `: ${detail}` : ""}`;
 }
 
 export interface SessionRow {

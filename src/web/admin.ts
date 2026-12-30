@@ -63,9 +63,12 @@ import {
   type MemoryView,
   type PasskeyStatus,
   type RemoteView,
+  SIGNAL_ROWS,
+  type SignalRow,
   STALL_FIX_ROWS,
   type StallFixRow,
 } from "./shared-admin.js";
+import { newestSignals, type RaisedSignal, SignalStore, signalText } from "../pipeline/signals.js";
 import type { StallFix } from "../pipeline/state.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
@@ -195,7 +198,7 @@ export class AdminService {
   async health(refresh: boolean): Promise<HealthView> {
     const checks = await this.deps.health(refresh);
     const { registered } = await this.passkey();
-    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, ...(await this.stallFixes()) };
+    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, ...(await this.stallFixes()), ...(await this.signals()) };
   }
 
   /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first, with the titles kept reads have; none, and `fixesUnread`, when the file is there and cannot be opened. */
@@ -206,16 +209,7 @@ export class AdminService {
     } catch {
       return { fixes: [], fixesUnread: true };
     }
-    // One read of a track for all its entries. A failed one costs the titles, never the checks.
-    const kept = new Map<string, Promise<ReadonlyMap<string, string>>>();
-    const titleOf = async (f: StallFix): Promise<string | undefined> => {
-      const track = refKey(f.track);
-      const ticket = f.ticket === undefined ? undefined : refKey(f.ticket);
-      if (track === undefined || ticket === undefined) return undefined;
-      const titles = kept.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(f.track)).catch(() => new Map<string, string>());
-      kept.set(track, titles);
-      return titleText((await titles).get(ticket));
-    };
+    const titleOf = this.keptTitles();
     const row = async (f: StallFix): Promise<StallFixRow> => {
       const title = await titleOf(f);
       return {
@@ -234,6 +228,40 @@ export class AdminService {
       };
     };
     return { fixes: await Promise.all(fixes.slice(-STALL_FIX_ROWS).reverse().map(row)) };
+  }
+
+  /** What the clerk's last run found slow, from signals.json; none, and `signalsUnread`, when the file is there and cannot be used. */
+  private async signals(): Promise<Pick<HealthView, "signals" | "signalsUnread">> {
+    const { signals, unread } = await new SignalStore({ stateDir: this.deps.stateDir }).read();
+    const titleOf = this.keptTitles();
+    const row = async (s: RaisedSignal): Promise<SignalRow> => {
+      const title = await titleOf(s);
+      return {
+        kind: s.kind,
+        ticket: s.ticket,
+        ...(title !== undefined ? { title } : {}),
+        ...(s.track !== undefined ? { track: s.track } : {}),
+        ...(s.pr !== undefined ? { pr: s.pr } : {}),
+        count: s.count,
+        since: new Date(s.since).toISOString(),
+        ...(s.worseAt !== undefined ? { worseAt: new Date(s.worseAt).toISOString() } : {}),
+        text: signalText(s),
+      };
+    };
+    return { signals: await Promise.all(newestSignals(signals).slice(0, SIGNAL_ROWS).map(row)), ...(unread ? { signalsUnread: true as const } : {}) };
+  }
+
+  /** Finds a ticket's title in the kept read of its track, each track read once. A failed read costs the titles, never the checks. */
+  private keptTitles(): (of: { readonly track?: string | undefined; readonly ticket?: string | undefined }) => Promise<string | undefined> {
+    const kept = new Map<string, Promise<ReadonlyMap<string, string>>>();
+    return async (of) => {
+      const track = of.track === undefined ? undefined : refKey(of.track);
+      const ticket = of.ticket === undefined ? undefined : refKey(of.ticket);
+      if (track === undefined || ticket === undefined) return undefined;
+      const titles = kept.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(track)).catch(() => new Map<string, string>());
+      kept.set(track, titles);
+      return titleText((await titles).get(ticket));
+    };
   }
 
   /** Runs one Health action; a failure is reported in its lines, not thrown. */

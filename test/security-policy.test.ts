@@ -172,6 +172,10 @@ const withTriageChanges = (text: string): string => text.replace(OVERLAP_RULES, 
 /** The deny rules of the holds' reasons, added since that commit after the accepted overlaps' rules, by each name of the state folder. */
 const withHolds = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + rules.replaceAll("/overlaps.json", "/holds.json"));
 
+/** The deny rule of the clerk's signals, added since that commit after the runner's waits' rules, by each name of the state folder. */
+const WAITS_RULES = /(?: {6}"Edit\(\/\/[^"]*\/runner-waits\.json\)",\n)+/;
+const withSignals = (text: string): string => text.replace(WAITS_RULES, (rules) => rules + rules.replaceAll("/runner-waits.json", "/signals.json"));
+
 /** The deny rule of the folder with the sessions' proxy tokens, added since that commit before the first rule for edits alone, and the certificate folder's after the receipts' rules, by each name of the state folder. */
 const withProxyRules = (text: string): string =>
   text
@@ -193,9 +197,9 @@ function takeOut(text: string, removed: string): string {
   return parts.join("");
 }
 
-/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the record of misuses', the drafts folder's, the triage's pull requests', the holds' and the egress proxy's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the record of misuses', the drafts folder's, the triage's pull requests', the holds', the signals' and the egress proxy's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withDeniedMcp(withProxyRules(withHolds(withTriageChanges(withDrafts(withMisuse(withCodexHome(withReceipts(fixture))))))));
+  let text = withDeniedMcp(withProxyRules(withSignals(withHolds(withTriageChanges(withDrafts(withMisuse(withCodexHome(withReceipts(fixture)))))))));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) {
     for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);

@@ -9,6 +9,7 @@
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
 
+import type { CodeHostView } from "../../src/codehost/sign-in-row.ts";
 import type { LinearKeyView } from "../../src/web/shared-linear-key.ts";
 import type { AwayView, CommandResult } from "../../src/web/shared-actions.ts";
 import type {
@@ -28,7 +29,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, StallFixRow } from "../../src/web/shared-admin.ts";
+import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView, SettingsHistoryView, SignalRow, StallFixRow } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 import type { ChallengeAnswer, CommandRow, EntryRow, EnvironmentsView } from "../../src/web/shared-environments.ts";
 import type { RuntimesView } from "../../src/web/shared-runtime-status.ts";
@@ -724,6 +725,14 @@ const stallFixes: readonly StallFixRow[] = [
   stallFix(70, {}),
 ];
 
+const hoursBefore = (hours: number): string => new Date(Date.parse(AT) - hours * 60 * 60_000).toISOString();
+/** One that got worse with the longest names, one without a title and one on no track. */
+const signals: readonly SignalRow[] = [
+  { kind: "conflicted-often", ticket: LONG_REF, title: LONG_TITLE, track: LONG_REF, pr: LONG_REF, count: 5, since: hoursBefore(30), worseAt: hoursBefore(1), text: `${LONG_REF} had merge conflicts on 5 different commits` },
+  { kind: "many-review-rounds", ticket: "klyro-sh/klyro#341", track: TRACK, pr: "klyro-sh/klyro#741", count: 6, since: hoursBefore(20), text: "Reviewers asked for changes 6 times on klyro-sh/klyro#741" },
+  { kind: "holds-up-many", ticket: "klyro-sh/klyro#342", count: 4, since: hoursBefore(72), text: "4 open tickets wait on klyro-sh/klyro#342" },
+];
+
 export const health = {
   at: AT,
   checks: [
@@ -757,6 +766,7 @@ export const health = {
   ],
   passkey: true,
   fixes: stallFixes,
+  signals,
 } satisfies HealthView;
 
 export const healthJobs = {} satisfies { run?: JobsRun };
@@ -982,7 +992,7 @@ export const config = {
     { key: `runtimes.${LOCAL_RUNTIME}.local`, group: "runtimes", type: "object", nullable: false, value: JSON.stringify(LONG_LOCAL), set: true, signed: true },
     { key: "inbox.blindPickRuntime", group: "inbox", type: "string", nullable: true, value: '"second"', default: "null", set: true, signed: true },
     { key: "inbox.blindPickModel", group: "inbox", type: "string", nullable: true, value: "null", default: "null", set: false, signed: false },
-    { key: "qualityGate.requiredScanners", group: "qualityGate", type: "list", nullable: false, choices: ["gitleaks", "osv-scanner", "semgrep"], value: '["gitleaks"]', default: '["gitleaks"]', set: false, signed: true },
+    { key: "qualityGate.requiredScanners", group: "qualityGate", type: "list", nullable: false, choices: ["gitleaks", "osv-scanner", "semgrep", "cve-lite"], value: '["gitleaks"]', default: '["gitleaks"]', set: false, signed: true },
     { key: "qualityGate.semgrepConfig", group: "qualityGate", type: "string", nullable: false, value: '"p/default"', default: '"p/default"', set: false, signed: true },
     { key: "github.acceptedBypass", group: "github", type: "list", nullable: false, value: JSON.stringify([LONG_REPO]), default: "[]", set: true, signed: true },
     { key: "github.checksApp.id", group: "github", type: "integer", nullable: true, max: Number.MAX_SAFE_INTEGER, value: "null", default: "null", set: false, signed: true },
@@ -1196,6 +1206,11 @@ export const ENVIRONMENTS_COMMAND_FIXTURES: Readonly<Record<string, unknown>> = 
   } satisfies ChallengeAnswer & { options: unknown },
 };
 
+/** The sign-in to GitHub, signed out. */
+const codeHost = {
+  signIn: { provider: "github", uses: null, state: "signed-out", account: null, sessions: "no", command: "gh auth login", sentence: "gh is signed out, so neither Klyro nor its sessions can use GitHub.", installHint: null },
+} satisfies CodeHostView;
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
@@ -1222,6 +1237,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": config,
   "/api/admin/remote": remote,
   "/api/admin/linear-key": linearKey,
+  "/api/admin/code-host": codeHost,
   "/api/admin/runtimes": runtimesStatus,
 };
 
@@ -1254,6 +1270,24 @@ export const LONG_HOLD_FIXTURES: Readonly<Record<string, unknown>> = {
     tracks: boardNow.tracks.map((track) => ({
       ...track,
       columns: { ...track.columns, held: track.columns.held.map((held: TicketCard) => (held.ref === LONG_HOLD_TICKET ? { ...held, hold: { reason: "x".repeat(200), until: "2027-01-05T19:14:00.000Z" } } : held)) },
+    })),
+  } satisfies NowView,
+};
+
+/** The working ticket of LONG_QUESTION_FIXTURES, whose worker waits on its manager. */
+export const LONG_QUESTION_TICKET = "klyro-sh/klyro#203";
+/** Its question: over 300 characters, with a link that has no place to break. */
+export const LONG_QUESTION = `Which cache should the settings page read? ${"The brief names the one on disk, but the code reads the one in memory first. ".repeat(3)}See https://github.com/klyro-sh/klyro/blob/main/${"a-long-folder-name/".repeat(4)}cache.ts. I recommend the one on disk.`;
+/** What its card says of it. */
+export const LONG_QUESTION_STATE = "Waiting on manager 5 min";
+/** The Board's answers with that ticket on the only track, so that no track's name stands after a card's state on a phone. */
+export const LONG_QUESTION_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...BOARD_FIXTURES,
+  "/api/now": {
+    ...boardNow,
+    tracks: boardNow.tracks.slice(0, 1).map((track) => ({
+      ...track,
+      columns: { ...track.columns, working: track.columns.working.map((working: TicketCard) => (working.ref === LONG_QUESTION_TICKET ? { ...working, activity: { state: "waiting-manager", since: "2026-12-14T09:25:00.000Z", detail: LONG_QUESTION } } : working)) },
     })),
   } satisfies NowView,
 };
@@ -1325,6 +1359,23 @@ export const RUNTIME_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/runtimes": {
     runtimes: [{ id: SIGN_IN_RUNTIME, kind: "codex", displayName: "Codex CLI", program: LONG_COMMAND, version: "0.180.0", used: true, state: "signed-out", sentence: `Codex CLI (${LONG_COMMAND}) 0.180.0 is not signed in`, signIn: "no", sessions: { signIn: "no", used: true } }],
   } satisfies RuntimesView,
+};
+
+/** What `/code-host-sign-in` in check.ts shows: `gh` signed out where a token variable is set, which has the longest command. */
+export const CODE_HOST_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/admin/code-host": {
+    signIn: {
+      provider: "github",
+      uses: "GITHUB_TOKEN",
+      state: "ok",
+      account: "octo-owner",
+      sessions: "no",
+      command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login",
+      sentence: "Klyro uses GITHUB_TOKEN. Sessions do not get GITHUB_TOKEN, and gh has no sign-in of its own.",
+      installHint: null,
+    },
+  } satisfies CodeHostView,
 };
 
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */

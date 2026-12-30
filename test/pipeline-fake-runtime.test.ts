@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { klyroFiles } from "../src/context.js";
+import { klyroFiles, publishedSections } from "../src/context.js";
+import { DraftStore } from "../src/drafts/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -290,6 +291,7 @@ async function world({ lacks = [], scripts = {} }: WorldOptions = {}) {
       pulls: { linked: (tickets) => fetchLinkedChanges(client, tickets), files, viewer },
       accepted: new OverlapStore({ stateDir, clock }),
     }),
+    sections: publishedSections(new DraftStore({ stateDir, clock }), createTrackers(client)),
     stalls: async () => Object.values((await state.read()).watchdog),
     config: { maxWorkingSessions: config.maxWorkingSessions, watchdog: config.watchdog, budgetGuardPercent: config.github.budgetGuardPercent },
     stateDir,
