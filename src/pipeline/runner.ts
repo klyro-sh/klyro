@@ -4,6 +4,7 @@ import { configSchema } from "../config.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import type { SessionService } from "../sessions/service.js";
+import { secretsDetail } from "../sessions/session-secrets.js";
 import { asleepClause, liveWorkers, workerSlots } from "../sessions/slots.js";
 import { createHash } from "node:crypto";
 import { BriefError, parseBrief } from "../tickets/brief.js";
@@ -715,7 +716,7 @@ export class PipelineRunner {
       await this.tell(track, { type: "claim-failed", ticket: ref, detail: `the worker for ${ref} did not start: ${why}; ${back}` });
       return { failed: `worker did not start: ${why}` };
     }
-    await this.tell(track, { type: "claimed", ticket: ref, detail: `worker ${session.record.name} started on ${ref}` });
+    await this.tell(track, { type: "claimed", ticket: ref, detail: `worker ${session.record.name} started on ${ref}${secretsDetail(session.notes)}` });
     return { session: session.record.name };
   }
 

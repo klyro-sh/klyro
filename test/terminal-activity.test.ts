@@ -154,6 +154,8 @@ const SAMPLES: readonly Sample[] = [
   bare("secret rotate-key"),
   onId("secret misuse settle", "klyro-worker-o-r-2-0a1b2c"),
   onId("draft return", "dr-0a1b2c3d", "--reason", M),
+  { argv: ["draft", "publish", "dr-0a1b2c3d", "--parent-repo", M, "--yes"], subject: "dr-0a1b2c3d", failed: "dr-0a1b2c3d" },
+  { argv: ["draft", "publish", M] },
   onId("env create", "prod"),
   onId("env rm", "prod"),
   { argv: ["env", "rm", "prod", "openai"], subject: "prod openai" },

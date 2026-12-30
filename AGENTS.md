@@ -142,7 +142,7 @@ flowchart LR
   - `checks.ts`: the quality gate.
   - `comment-lines.ts`: prints other people's comments, marked and escaped, for `changes` and `klyro worker issue`.
   - `decisions.ts`: decision, inbox, passkey.
-  - `drafts.ts`: `klyro draft approve` and `return`.
+  - `drafts.ts`: `klyro draft approve`, `return` and `publish`.
   - `egress.ts`: the egress proxy of every session.
   - `extras.ts`: away, snapshot, friction, triage, scorecard, stats, daily.
   - `findings.ts`: `klyro finding`.
@@ -168,7 +168,7 @@ flowchart LR
   - `verify.ts`: the check of the install.
 - `src/comments.ts`: The shape of a comment (`ThreadComment`, `ConversationComment`) that the code host and the tracker interfaces share.
 - `src/config.ts`: The zod config schema.
-- `src/confirm.ts`: A yes or no question at the terminal; `klyro linear key remove`, `connect` and `disconnect` ask with it.
+- `src/confirm.ts`: A yes or no question at the terminal; `klyro linear key remove`, `connect` and `disconnect` and `klyro draft publish` ask with it.
 - `src/context.ts`: Builds services from `ContextDeps`; the one place commands and the server get them.
 - `src/crypto/device-signature.ts`: The mobile app's signing key: its formats, signed bytes and signature check.
   A key is removed with its client, or with `klyro remote keys remove`; the only thing it signs is a decision answer, which `src/decisions/passkey.ts` checks with the forms and challenges in `src/decisions/device-answers.ts`, and the five decision routes of the Tailscale page take one with the app's access token and the scope `answer`, which the owner grants with a passkey on the approval page (SPEC.md "Native app keys").
@@ -185,7 +185,8 @@ flowchart LR
   - `model.ts`: the schemas, limits, revision hash and table of state moves.
   - `problems.ts`: the shape of what `check.ts` and `secret-check.ts` report.
   - `publish-steps.ts`: the ordered steps of publishing a draft.
-  - `publish.ts`: the run that publishes an approved draft and goes on where it stopped, with the plan of it; nothing starts it yet.
+  - `publish-text.ts`: what `klyro draft publish` prints of a draft: who can read its issues, and the dry run.
+  - `publish.ts`: the run that publishes an approved draft and goes on where it stopped, with the plan of it and who can read its issues; `klyro draft publish` starts it.
   - `review.ts`: the move to `in-review` that depends on the check.
   - `secret-check.ts`: the check's secret check through gitleaks.
   - `service.ts`: what the owner does with a draft: `DraftsService`, the one class the `/drafts` routes and `klyro draft` call.
@@ -199,7 +200,7 @@ flowchart LR
   - `addresses.ts`: the addresses a name may not resolve to.
   - `allowlist.ts`: whether a list allows a host and port.
   - `authority-files.ts`: the files with the certificate of a session's authority, in `egress-ca/` of the state folder.
-  - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment, which none does yet; the only importer of `@peculiar/x509` and the packages it needs.
+  - `authority.ts`: the certificate authority limited to a list of hosts, made for each session whose file names an environment; the only importer of `@peculiar/x509` and the packages it needs.
   - `injection.ts`: the rules on a request that holds a secret's placeholder, with the scanner of its body.
   - `misuse.ts`: the record of misused placeholders, `misuse.json`: its shape, its read, the recorder that `serve.ts` hands each misuse to, and how the owner settles an entry, on the page or with `klyro secret misuse settle`; the Inbox item is in `src/web/needs.ts`.
   - `proxy.ts`: one instance per session on proxy-chain, with its token, limits and answers; the only importer of `proxy-chain`.
@@ -208,8 +209,8 @@ flowchart LR
   - `serve-secrets.ts`: the secrets of a session whose file names an environment, from the owner's environments, and the one place where the process reads the secret store.
   - `serve.ts`: the process that opens and closes instances as the sessions' files come and go.
   - `session-file.ts`: the file per session that holds its port, token and hosts, and may name its environment, with the choice of the port.
-  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets, for no session yet.
-- `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); no worker gets one yet.
+  - `tls-end.ts`: the connections of a secret's host, whose TLS the instance ends and opens again to put the value in; `serve.ts` gives an instance its secrets.
+- `src/environments/`: The owner's environments (SPEC.md "Environments"), behind `klyro env` (`src/commands/env.ts`); `src/sessions/session-secrets.ts` gives a worker the one of its track or repo.
   - `model.ts`: the shape of `environments.json` and the rules on hosts, headers, prefixes and variables, and on a broker command's program, arguments and places (nothing runs one yet).
   - `service.ts`: the service behind the localhost page's `/environments` routes: the reads, the challenge and the store of each signed change, and the changes that need no signature.
   - `store.ts`: the store, which checks each entry's, broker command's and binding's passkey signature at every read and says what a ticket's worker gets (`forTicket`).
@@ -401,7 +402,7 @@ flowchart LR
   - `transcript-fields.ts`: cleans the fields reports print, for `claude-code/` and `codex/`.
   - `types.ts`: the `AgentRuntime` interface.
 - `src/scorecard.ts`: The weekly scorecard.
-- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only seven read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), and five to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
+- `src/secret-store/`: The secret store (SPEC.md "The secret store"), behind `klyro secret` (`src/commands/secret.ts`); `src/push/credentials.ts` keeps the owner's push keys in it; of the rest only eight read values from it: `klyro egress serve`, to put them into requests (`src/egress/serve-secrets.ts`), a blind pick on an `opencode` runtime, to call the provider with the owner's key (`src/runtimes/opencode/index.ts`), a worker's start and restore, to see that it opens, which keep only the names (`src/sessions/session-secrets.ts`), and five to look for them: `klyro check scan` in a pull request's commits, and, through `outgoing.ts`, the check of every request that writes to GitHub or Linear (`src/github/client.ts` and `src/linear/tracker.ts` call it), the check of the texts sessions hand to commands (`src/commands/session-texts.ts`), the check of a push's title (`src/push/title.ts`) and the cleaning of a session's screen for a peek (`src/commands/sessions.ts`, `src/web/actions.ts`).
   `src/secrets.ts` is something else: text patterns of secrets.
   - `forms.ts`: whether a text holds a stored value, in which form.
   - `keychain.ts`: the store's age key in the macOS Keychain or the Linux Secret Service.
@@ -416,12 +417,14 @@ flowchart LR
   - `canary.ts`: the check of Klyro's hooks before a worker on Codex gets its task, with its record `canary.json`.
   - `credential-files.ts`: the record of credential files in a folder a variable names.
   - `follow-up.ts`: the issue a worker opens for work it leaves out.
+  - `launch-file.ts`: the shape and place of a session's launch record, and `SessionError`; it imports nothing of Klyro.
   - `launched-with.ts`: the runtime, model and effort a session started with, read from its launch record for display only.
   - `new-file.ts`: the write of a new file into a worktree, never over a file or through a symlink.
   - `protected-paths.ts`: the read-protected path list the deny rules and `klyro check report` share.
   - `safe-git.ts`: git that runs outside the sandbox safely.
   - `safe-read.ts`: the one-time read of a file a worker named.
   - `sandbox.ts`: the per-session settings file and sandbox.
+  - `session-secrets.ts`: which secrets a worker's egress file names, with the notes for the owner, and the rule that no worker outside the proxy runs beside a session with secrets.
   - `sign-in-terminal.ts`: an AI runtime's own sign-in on a tmux server of its own, for the localhost page.
   - `triage-change.ts`: the record of the pull requests the triage opened and `klyro triage follow` (`triage-changes.json`), which `klyro check --change` reads too.
   - `triage-hold-reasons.ts`: the fixed reasons a triage session holds the next one back.

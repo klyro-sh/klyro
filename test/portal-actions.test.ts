@@ -8,7 +8,7 @@ import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js
 import { DecisionStore } from "../src/decisions/store.js";
 import { misuseFile } from "../src/egress/misuse.js";
 import { EventBus } from "../src/events/bus.js";
-import { SessionError, SessionService, type SessionView } from "../src/sessions/service.js";
+import { SessionError, SessionService, type SessionView, type StartedWorker } from "../src/sessions/service.js";
 import { InvalidRequest, Refusal } from "../src/refusal.js";
 import { RoleError } from "../src/role-error.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
@@ -617,7 +617,7 @@ describe("the real owner actions, on a fake GitHub", () => {
 
 describe("a worker started by hand, on a fake GitHub", () => {
   /** Track o/r#1 with ticket o/r#2 in `status`; the session service's start is faked, so no worktree or tmux runs. */
-  async function hand(status: string, startError?: unknown) {
+  async function hand(status: string, startError?: unknown, notes: readonly string[] = []) {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#1", { title: "Track", subIssues: ["o/r#2"] });
     gh.addIssue("o/r#2", { title: "Ticket", labels: [`klyro:${status}`] });
@@ -629,7 +629,7 @@ describe("a worker started by hand, on a fake GitHub", () => {
     await actions.addTrack("o/r#1");
     const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => {
       if (startError !== undefined) throw startError;
-      return { record: { name: `klyro-worker-${ref.key.replace(/[^a-z0-9]/gi, "-")}` } } as SessionView;
+      return { record: { name: `klyro-worker-${ref.key.replace(/[^a-z0-9]/gi, "-")}` }, notes } as unknown as StartedWorker;
     });
     const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock: deps.clock }).read(parseTicketRef("o/r#1"));
     return { gh, actions, start, events, deps };
@@ -643,7 +643,13 @@ describe("a worker started by hand, on a fake GitHub", () => {
     expect(started.lines).toEqual(["Moved o/r#2 from ready to working, so the clerk follows its PR.", "Its track is o/r#1."]);
     expect(start.mock.calls.map(([ref, options]) => [ref.key, options?.track?.key])).toEqual([["o/r#2", "o/r#1"]]);
     expect(gh.issue("o/r#2").labels).toEqual(["klyro:working"]);
-    expect((await events()).map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#2"]]);
+    expect((await events()).map((e) => [e.type, e.ticket, e.detail])).toEqual([["claimed", "o/r#2", "worker klyro-worker-o-r-2 started by hand on o/r#2"]]);
+  });
+
+  it("shows what the start said of the worker's secrets, and ends the event's detail with it", async () => {
+    const { actions, events } = await hand("ready", undefined, ["first note", "second note"]);
+    expect((await actions.startSession("worker", "o/r#2")).lines?.slice(2)).toEqual(["  first note", "  second note"]);
+    expect((await events()).map((e) => e.detail)).toEqual(["worker klyro-worker-o-r-2 started by hand on o/r#2; secrets: first note; second note"]);
   });
 
   it("leaves a working ticket's status alone and sends no event, and keeps a named track", async () => {
