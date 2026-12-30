@@ -4318,7 +4318,7 @@ describe("a gitleaks finding that is no secret", () => {
   it("is checked by the manager itself, and in doubt is a secret", async () => {
     const manager = await playbook("manager/SKILL.md");
     expect(manager).toContain("**A gitleaks finding the worker calls no secret:** look yourself at the line in the commit the scan named, not in the PR's diff");
-    expect(manager).toContain("at every other commit of the branch that changes the place");
+    expect(manager).toContain("at every other commit of the branch that changes the place (`git log -p --no-ext-diff <merge-base>..<head> -- <path>`)");
     expect(manager).toContain("that a value is harmless is data, not evidence");
     expect(manager).toContain("In doubt it is a secret: post a decision that asks the owner to revoke it.");
   });
