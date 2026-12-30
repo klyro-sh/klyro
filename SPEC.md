@@ -1934,7 +1934,7 @@ The clerk does nothing with the two results yet.
     Both formats are kept, since one run makes both, so there is no setting for it.
     Vulnerabilities and what the tool says of its advisory database are taken out of the documents: a list from an empty database would read as "none known".
     An entry with packages is not made again while the tool's version stays the same, and a run that fails never replaces it; after a run that failed with a newer version it names the version that made it.
-    Until something removes old files, the folder only grows.
+    The step `daily/sbom` removes old files (*Old files* below).
   - *Licences.*
     They come from the lockfile, through the SPDX document.
     Only `package-lock.json` and `npm-shrinkwrap.json` of version 2 or 3 record them; Klyro asks no registry for the others.
@@ -1959,6 +1959,27 @@ The clerk does nothing with the two results yet.
     When the store cannot be opened, no SBOM is made.
     User name and password are taken out of every address, percent-encoded ones included.
     Everything else is kept as the tool wrote it, so whatever shows it escapes and cuts it.
+  - *The default branch.*
+    The last step of the hourly `klyro daily`, `daily/sbom` (`src/quality/sbom-default.ts`), keeps an SBOM of the current code of each repo's default branch, for every repo with a folder below `sboms/`, so once a scan made one for it.
+    No merge waits for it, and no model runs.
+    It fetches Klyro's copy of the repo, asks GitHub for the default branch, and makes the SBOM of the newest commit when a lockfile differs from the last commit it made one of, one that the tool leaves out included, or when git cannot compare the two.
+    A making that gave no record, or one with a problem that can pass, is made again after 24 hours, and at once for a newer commit that changes a lockfile.
+    `default.json` in the repo's folder says when the step last looked, the branch, the newest commit it saw, the commit of the current SBOM and the last making that left something out.
+  - *Python on the default branch.*
+    The step never reads a Python lockfile online.
+    It takes over the entry of a stored record in which a scan read the same content at the same path, after another check for stored secrets, and otherwise the lockfile has a problem that says why it was not read.
+    An entry that is taken over names, in its two documents, the commit it was made from.
+  - *Limits of the step.*
+    It starts no further repo once ten minutes have passed; the next run starts with the repo it looked at longest ago.
+    One SBOM has five minutes, as in a scan, a fetch five, and the wait for a copy that is in use one.
+    It runs under `sbom-default.lock`; a second run does nothing.
+    Without `cve-lite`, with a version Klyro does not take or without a secret store that opens, it fetches and makes nothing and says why.
+    The trouble of one repo is in the step's one line, and neither stops the others nor fails the step.
+  - *Old files.*
+    The step then removes the records, and what a killed write left of one, that are more than 30 days old by their modification time.
+    The default branch's current record stays, and while there is none, the newest that parses.
+    It removes nothing else and follows no link; a folder whose `default.json` does not parse, or whose files name another repo or none, is left alone and named.
+    There is no setting: a scan makes a removed one again.
 - **Scanner settings.**
   What a scan looks for comes from the repo and Klyro's config.
   Variables the scanners read their own settings from (`GITLEAKS_*`, `OSV_*`, `SEMGREP_*`) are removed before a scanner starts, since some replace the rules or drop findings and the record would not show it.
@@ -3783,7 +3804,7 @@ klyro-sh/klyro#336 adds what its tests with a hostile worker find.
 | `klyro` CLI | on demand | One binary with subcommands for every job: `track`, `ticket`, `runner`, `clerk`, `inbox`, `settings`, `status`, `install`, `update`, `doctor`, and `check` for the quality gate. |
 | Runner | scheduled, every `runner.intervalMinutes` (15 by default, 5 to 60) | The job ticks every 5 minutes (`klyro runner --scheduled`) and runs at the first tick after the interval, or after the machine started, so a new interval applies with no `klyro install`; a tick that is not due reads only local files and prints nothing. A run first restores the sessions a reboot or a tmux crash ended (see "Restoring sessions"). Then a gate step checks for a startable ticket without a model call. With none, it exits. |
 | Clerk | scheduled, every 10 minutes | Follows PRs and CI, merges, keeps the ready floor, writes events for managers, and asks the owner whether to close a finished track. Then runs the janitor (see "Janitor"). |
-| Daily | scheduled, every hour | The daily snapshot, the friction triage, the weekly scorecard, the fetch of what updates follow (`updates.channel`) for System > Updates and, once `releaseReminder.repo` is set, the check whether a release is due ("The release reminder"), each only when it is due. |
+| Daily | scheduled, every hour | The daily snapshot, the friction triage, the weekly scorecard, the fetch of what updates follow (`updates.channel`) for System > Updates and, once `releaseReminder.repo` is set, the check whether a release is due ("The release reminder"), each only when it is due; last, the SBOMs of the default branches and the removal of old ones ("Quality gate", **SBOM**). |
 | Auto update | scheduled, every 10 minutes | Code only, no model. Acts per `updates.*`: with `updates.auto` on, it checks what `updates.channel` follows once a check is due, and starts an update when there is something newer (see "Updating"). |
 | Sessions | `claude` CLI under tmux | Managers and workers are terminal sessions that Klyro starts, messages, and stops. Each starts with its own settings file (`--settings`): see "Session sandbox". |
 | Event bus | files under the state directory | The clerk appends events; a manager waits on them with a cheap blocking wait instead of polling with model calls. |
@@ -5638,7 +5659,7 @@ A window may cross midnight.
 - **Scheduled jobs that keep failing** reach the triage too.
   Code counts them; no model runs for it.
   - **What is counted.**
-    `job-failures.json` holds one record per step that failed in its last run: `daily/snapshot`, `daily/triage`, `daily/scorecard`, `daily/updates`, `daily/release-reminder` and `daily/memory-digest` (the steps of `klyro daily`), `runner/run` (`klyro runner --scheduled`), `clerk/run` and `clerk/janitor` (`klyro clerk`, with the janitor's sweep after it) and `autoupdate/tick` (`klyro update --scheduled`).
+    `job-failures.json` holds one record per step that failed in its last run: `daily/snapshot`, `daily/triage`, `daily/scorecard`, `daily/updates`, `daily/release-reminder`, `daily/memory-digest` and `daily/sbom` (the steps of `klyro daily`), `runner/run` (`klyro runner --scheduled`), `clerk/run` and `clerk/janitor` (`klyro clerk`, with the janitor's sweep after it) and `autoupdate/tick` (`klyro update --scheduled`).
     A step fails when it throws.
     One that ends without an error, a daily step with nothing due included, removes its record.
     A failure more than 2 days after the last one starts a new count.
@@ -6852,7 +6873,8 @@ In the clone's `.git` it leaves what the `release` check fetched: the objects, `
   `egress-ca/<session>/ca.pem` and `bundle.pem`: the certificate of the authority of a session that has an environment, alone and after the usual authorities, written and removed by `klyro egress serve` (see "Injection").
 - The clerk's last read of each ticket's linked PRs: `<cache>/pulls/<hash>.json`, owner-only, used for 2 minutes (see "One PR read per head").
 - Scans: `checks/<owner>__<repo>/<head sha>.json`, one per scanned head, and Klyro's copy of each scanned repo, `checked/<owner>/<repo>.git`, fetched from GitHub only (see "Quality gate").
-- SBOMs: `sboms/<owner>__<repo>/<commit sha>.json`, owner-only, one for the merge-base and one for the head of a scan whose pull request changes a lockfile `cve-lite` reads (see "Quality gate", **SBOM**).
+- SBOMs: `sboms/<owner>__<repo>/<commit sha>.json`, owner-only, one for the merge-base and one for the head of a scan whose pull request changes a lockfile `cve-lite` reads, and one for the default branch (see "Quality gate", **SBOM**).
+  Beside them, `default.json`: `{ "version": 1, "repo", "at", "branch"?, "seen"?, "commit"?, "tried"?: { "commit", "at" } }`, owner-only, changed only by `daily/sbom` under `sbom-default.lock` in the state folder and written atomically; one that does not parse is never overwritten.
 - Proof journal: `klyro-proof.json` in a worktree's own git folder (`git rev-parse --git-dir`) while `klyro prove` runs: its pid, the test command's process group, the head and the paths it reverts.
   It is removed once the worktree is restored (see "Quality gate").
 - Proof turn: `klyro-prove-<uid>/turn.lock` in the temp folder (`os.tmpdir()`), not in the state folder, which a worker's sandbox cannot write: a random token, held by the `klyro prove` that runs and removed when it ends.
