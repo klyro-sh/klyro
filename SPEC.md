@@ -584,7 +584,8 @@ The worker is a preview: everything about a session is written from Codex's sour
   Anything else, any error included, is a no.
   Its text says to update Codex CLI only when Codex was started; when Klyro could not set up the check, or could not start Codex, it says that instead.
   So is a state folder that is missing or in a temp folder, where another session could change the files.
-  No real Codex has run it yet.
+  It passed once on a real Codex: 0.180.0 on one Mac, on 2026-12-30.
+  It was never run with a real Codex on Linux.
   It does not start a session, so the hooks have a check of their own at each start, below.
 - **The check of the hooks at the start** (`src/sessions/canary.ts`).
   A worker on a kind that fails closed gets its own prompt only once Klyro's hooks answered in that very process.
@@ -657,7 +658,7 @@ The worker is a preview: everything about a session is written from Codex's sour
   The owner chose to ship this without a run on a real Codex, so it is a preview, and the settings' help and [docs/runtimes/codex.md](docs/runtimes/codex.md) say so.
   Nothing can test the hooks without a real Codex, so a worker there needs the owner's explicit yes, `sessions.worker.allowPreviewRuntime`, which is off by default.
   Its help and its question say that the hooks were never tried there, that the permission profile holds the commands when a hook does not run, and that the hooks read only the text of a command, so a script the worker writes may get past them also while they run.
-  They say what the check before each start tries on macOS at the owner's GitHub sign-in in the Keychain, that it was built without a real Codex or a real Keychain, what it does not look up, and that a script may merge, approve or make other GitHub calls as the owner where it misses something.
+  They say what the check before each start tries on macOS at the owner's GitHub sign-in in the Keychain, that it passed once on a real Codex on one Mac, which is no proof for another, what it does not look up, and that a script may merge, approve or make other GitHub calls as the owner where it misses something.
   `roleRefusal` lets the worker alone through, only while `sessions.sandbox.enabled` and that switch are on, and a failed sandbox check stops the start whatever `sessions.sandbox.whenUnavailable` says.
   A manager and the triage have no sandbox, which is what holds Klyro's rules on Codex, so both are refused (`CODEX_SESSION_ROLES`).
   All of this holds with `localModel` too; "A local model" below says what comes on top.
@@ -7144,7 +7145,8 @@ The clerk merges a pull request on no track only with the owner's answer, signed
   Claude Code enforces all of it, as the rest of this section describes, and Codex holds a worker to it with a permission profile (next item); Claude Code's rendered settings are byte for byte what Klyro wrote before the split, plus the commands added to `excludedCommands` since, which `test/security-policy.test.ts` lists by name (`ADDED_EXCLUDED`), without the commands removed from it since (`REMOVED_EXCLUDED`), and plus the entries for Klyro's own MCP addresses (`DENIED_MCP`); that snapshot test checks all three for every role and option.
 - **The same policy as a Codex profile.**
   This is what a worker's session on Codex is held to, written from Codex's source at 0.180.0 (`src/runtimes/codex/session-profile.ts`).
-  Klyro checks that Codex holds a command to it, on disposable files ("Codex CLI", "The check of that profile"); no real Codex has run that check yet.
+  Klyro checks that Codex holds a command to it, on disposable files ("Codex CLI", "The check of that profile"); that check passed once on a real Codex, on one Mac.
+  No real Codex has held a command to a real worker's policy.
   In a Codex profile the deepest entry that holds a path decides.
   - It starts from `:workspace`: everything is readable, the worktree and the temp folders are writable, and `.git`, `.codex`, `.agents` and `.aws` at the top of the worktree are not.
     A `read` rule becomes `deny` and an `edit` rule `read`, each path by its given and its real name; the stricter of two entries for one path wins, and a `read` entry inside a denied folder is left out.
@@ -7167,7 +7169,7 @@ The clerk merges a pull request on no track only with the owner's answer, signed
     Both stop the start, also with the preview switch on and with `guard-only`, and doctor shows the row, which names no path, account or output.
     The answer is of that moment: each `klyro` command and each runner pass that starts workers asks once, and doctor keeps one for an hour as it does the rest.
     It covers neither other Keychain items, other GitHub hosts, items under other names, such as those of Git Credential Manager or GitHub Desktop, or in the data protection keychain, nor one added after the check.
-    It is written from the sources: no real Codex and no real Keychain was used to build it.
+    It is written from the sources, and passed once on a real Codex and a real Keychain: 0.180.0 on one Mac, on 2026-12-30.
   - The worktree must be below `<state>/worktrees`, the clone be `<state>/repos/<owner>/<repo>` and the git folder one of that clone's worktrees, all by their real names and clear of every denied path.
     The clone's `.git` is writable, since a commit needs it, but its `worktrees` folder only at this worktree's own part: stricter than on Claude Code.
   - A folder of `sessions.sandbox.writable` that is, holds or lies in a denied or read-only path or Klyro's state folder stops the start, on macOS in any letter case.
