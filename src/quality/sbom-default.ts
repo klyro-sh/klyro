@@ -17,7 +17,7 @@ import { cveLitePlace, repoFolder } from "./scan.js";
 
 /**
  * The SBOM of each repo's default branch, for every repo a scan made one for,
- * and the removal of old SBOMs: the last step of `klyro daily`. Plain code: no
+ * and the removal of old SBOMs: a step of `klyro daily`. Plain code: no
  * model runs, no merge waits for it, and it sends no package name anywhere.
  */
 

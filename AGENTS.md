@@ -358,7 +358,7 @@ flowchart LR
   - `journal.ts`: the journal of `klyro prove`, which the guard also reads.
   - `proof.ts`: the revert check behind `klyro prove`.
   - `prove-queue.ts`: the machine-wide turn, the line of proofs that wait for it and the load wait before its runs.
-  - `sbom-default.ts`: the last step of `klyro daily`: the SBOM of each repo's default branch, its `default.json` and the reader `loadDefaultSbom` (nothing calls it yet), and the removal of old SBOMs.
+  - `sbom-default.ts`: the step of `klyro daily` before the lookout: the SBOM of each repo's default branch, its `default.json` and the reader `loadDefaultSbom` (nothing calls it yet), and the removal of old SBOMs.
   - `sbom.ts`: the making of one commit's SBOM (`makeSbom`), and those `klyro check scan` makes last, of the merge-base and the head of a pull request that changes a lockfile `cve-lite` reads, with their store and its reader `loadSbom`.
   - `scenario.ts`: the scenario result that sets `klyro/scenario`.
   - `severity.ts`: the severities of findings and their order.
