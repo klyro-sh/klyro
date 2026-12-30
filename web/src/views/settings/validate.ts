@@ -1,7 +1,7 @@
 import { parseRepoName } from "../../../../src/github/refs.js";
 import { WORKSPACE } from "../../../../src/linear/refs.js";
 import { REPO_KEY } from "../../../../src/refs.js";
-import { CLOCK_TIME, isLocalAddress, isRepoName, LINEAR_PREFIX, LOCAL_MODEL, REPO_NAME, RESERVED_KEYS, RUNTIME_ID, UUID } from "../../../../src/patterns.js";
+import { CLOCK_TIME, isLocalAddress, isRepoName, LINEAR_PREFIX, LOCAL_MODEL, PROVIDER_MODEL, REPO_NAME, RESERVED_KEYS, RUNTIME_ID, SECRET_NAME, UUID } from "../../../../src/patterns.js";
 import type { RuntimeKind } from "../../../../src/runtimes/choices.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, runtimeSetting, settingHelp } from "../../../../src/web/shared-settings-help.js";
 
@@ -153,6 +153,44 @@ export function invalidLocal({ server, model, baseUrl }: LocalDraft): { readonly
     ...(LOCAL_MODEL.test(model.trim()) ? {} : { model: "Must be a model name of letters, digits, ., _, :, / or -, at most 160 characters." }),
     ...(isLocalAddress(baseUrl.trim()) ? {} : { baseUrl: "Must be an address on this machine, such as http://127.0.0.1:8080/v1." }),
   };
+}
+
+/** The providers an `opencode` runtime can ask, as its `provider.api` names them. */
+export const PROVIDER_APIS = ["anthropic", "openai"] as const;
+export type ProviderApi = (typeof PROVIDER_APIS)[number];
+
+/** The `provider` of an `opencode` runtime as its fields hold it. `secret` is the name of a stored secret, never a key. */
+export interface ProviderDraft {
+  readonly api: ProviderApi;
+  readonly model: string;
+  readonly secret: string;
+}
+
+/** The `provider` value a draft stands for, in the order the server writes it. */
+export function providerValue({ api, model, secret }: ProviderDraft): ProviderDraft {
+  return { api, model: model.trim(), secret: secret.trim() };
+}
+
+/** Whether a secret of this name is Klyro's own, which the server gives to no AI provider. */
+export const isOwnSecret = (name: string): boolean => name.startsWith("klyro-");
+
+/**
+ * The messages for the model and the secret's name of a provider the server would refuse. A text that starts as both
+ * providers' keys do is refused too, though the server would take it as a model: it would stand in the config, in the
+ * command and in the log of the settings.
+ */
+export function invalidProvider(draft: ProviderDraft): { readonly model?: string; readonly secret?: string } {
+  const { model, secret } = providerValue(draft);
+  const key = "This looks like an API key. Store it with klyro secret set <name>.";
+  const modelError = model.startsWith("sk-") ? key : PROVIDER_MODEL.test(model) ? undefined : "Must be a model's id of letters, digits, ., _ or -, starting with a letter or a digit.";
+  const secretError = secret.startsWith("sk-")
+    ? key
+    : isOwnSecret(secret)
+      ? "Names that start with klyro- are Klyro's own secrets. Store the key under another name."
+      : SECRET_NAME.test(secret)
+        ? undefined
+        : "Must be a secret's name: a lowercase letter, then up to 62 lowercase letters, digits or -.";
+  return { ...(modelError === undefined ? {} : { model: modelError }), ...(secretError === undefined ? {} : { secret: secretError }) };
 }
 
 /** The fields of `providers.linear`, in the order the server writes them. */
