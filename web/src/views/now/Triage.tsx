@@ -78,8 +78,9 @@ function About({ triage }: { readonly triage: NonNullable<NowView["triage"]> }) 
 function Pulls({ triage, shown = triage.pulls }: { readonly triage: NonNullable<NowView["triage"]>; readonly shown: TriageProps["shown"] }): ReactNode {
   if (triage.error !== undefined) return <ErrorState title="Could not list the pull requests" message={triage.error} />;
   // Over all of them, so that a search does not change what a card says.
-  const numbers = pullNumbers(triage.pulls);
-  return shown.map((pull) => <Pull key={pull.ref} pull={pull} number={numbers[triage.pulls.indexOf(pull)]} unread={triage.standingError !== undefined} />);
+  const all = pullNumbers(triage.pulls);
+  const numbers = new Map(triage.pulls.map((pull, i) => [pull.ref, all[i]]));
+  return shown.map((pull) => <Pull key={pull.ref} pull={pull} number={numbers.get(pull.ref)} unread={triage.standingError !== undefined} />);
 }
 
 /** A pull request's card: its title, where it stands and its number, a link to it on GitHub. */
