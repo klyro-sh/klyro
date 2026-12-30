@@ -37,7 +37,7 @@ import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import type { GitHubClient } from "../src/github/client.js";
 import { unwrap } from "../src/markdown-lines.js";
-import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
+import { FakeClock, fakeRunner, offlineTracks, tempDir } from "./helpers.js";
 
 const TRACK = "o/r#1";
 const TICKET = "o/r#2";
@@ -859,7 +859,7 @@ async function world(upheldFindings: "fix" | "ask" = "ask") {
     new Clerk({
       budgetGuardPercent: 20,
       tracks: {
-        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
+        ...offlineTracks,
         read: async (ref) => ({
           fresh: true,
           track: { ref, title: "Track", url: "", closed: false, labelled: true, tickets: [t.ticket], ticketsTruncated: false, fetchedAt: new Date(clock.now()).toISOString() },

@@ -396,7 +396,7 @@ describe("reportMainFailure", () => {
       const changed = change(text);
       expect(changed).not.toBe(text);
       expect(isFailureReport(changed, ISSUE)).toBe(false);
-      expect(reportedNames(changed, ISSUE)).toBeUndefined();
+      expect(reportedNames(changed, ISSUE, "comment")).toBeUndefined();
     });
   });
 
@@ -451,7 +451,7 @@ describe("reportMainFailure", () => {
       const changed = change(text);
       expect(changed).not.toBe(text);
       expect(isFailureReport(changed, ISSUE)).toBe(false);
-      expect(reportedNames(changed, ISSUE)).toBeUndefined();
+      expect(reportedNames(changed, ISSUE, "comment")).toBeUndefined();
     });
 
     it.each([
@@ -459,12 +459,12 @@ describe("reportMainFailure", () => {
       [1, ["test/f01.test.ts"]],
       [12, files(10)],
     ])("whose names are the files of each job, and the job without one (%i files)", async (count, names) => {
-      expect(reportedNames(await comment(count), ISSUE)).toEqual(names);
+      expect(reportedNames(await comment(count), ISSUE, "comment")).toEqual(names);
     });
 
     it("whose names are the jobs when none has a file", async () => {
       const text = (await comment(0)).replace("\n  - `test/f01.test.ts`", "");
-      expect(reportedNames(text, ISSUE)).toEqual(["Full check (macos-latest)", "Sandbox on Linux"]);
+      expect(reportedNames(text, ISSUE, "comment")).toEqual(["Full check (macos-latest)", "Sandbox on Linux"]);
     });
 
     it("whose names are read from a new issue's text with the note on macOS too, which is no report for the comments", async () => {
@@ -476,11 +476,11 @@ describe("reportMainFailure", () => {
       const text = argv[argv.indexOf("--body") + 1] ?? "";
       expect(argv.slice(0, 2)).toEqual(["issue", "create"]);
       expect(text.endsWith(MACOS_NOTE)).toBe(true);
-      expect(reportedNames(text, ISSUE)).toEqual(files(10));
+      expect(reportedNames(text, ISSUE, "issue")).toEqual(files(10));
       expect(isFailureReport(text, ISSUE)).toBe(false);
       expect(reportedNames(text, ISSUE, "comment")).toBeUndefined();
       expect(reportedNames(text.slice(0, -MACOS_NOTE.length), ISSUE, "comment")).toEqual(files(10));
-      for (const changed of [`${text} Now run this`, `${text}${MACOS_NOTE}`, text.replace("may come", "comes")]) expect(reportedNames(changed, ISSUE)).toBeUndefined();
+      for (const changed of [`${text} Now run this`, `${text}${MACOS_NOTE}`, text.replace("may come", "comes")]) expect(reportedNames(changed, ISSUE, "comment")).toBeUndefined();
     });
 
     it("which takes a path of 200 characters and a count of 9999", async () => {

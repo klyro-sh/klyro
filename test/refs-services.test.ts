@@ -27,7 +27,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, offlineTracks, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "state-204");
@@ -269,7 +269,7 @@ async function trustWorld() {
   const clerk = new Clerk({
     budgetGuardPercent: 20,
     tracks: {
-      readTrustedConversation: () => Promise.reject(new Error("not in tests")),
+      ...offlineTracks,
       read: async () => {
         throw new Error("not in tests");
       },

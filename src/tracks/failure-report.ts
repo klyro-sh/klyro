@@ -49,7 +49,7 @@ export const isFailureReport = (text: string, issue: TicketRef): boolean => read
  * text of an issue may end with the note on macOS, which is no part of the form;
  * a comment may not, as `isFailureReport` refuses it too.
  */
-export function reportedNames(text: string, issue: TicketRef, from: "issue" | "comment" = "issue"): string[] | undefined {
+export function reportedNames(text: string, issue: TicketRef, from: "issue" | "comment"): string[] | undefined {
   const whole = text.trimEnd();
   const hasNote = from === "issue" && whole.endsWith(MACOS_NOTE);
   const jobs = readReport(hasNote ? whole.slice(0, -MACOS_NOTE.length) : whole, issue);

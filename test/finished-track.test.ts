@@ -19,7 +19,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, offlineTracks, tempDir, tempPaths } from "./helpers.js";
 
 const TRACK = "o/r#1";
 const T = parseTicketRef(TRACK);
@@ -68,7 +68,7 @@ async function world(switches: Record<string, string> = {}) {
     clock.advance(60_000);
     return new Clerk({
       tracks: {
-        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
+        ...offlineTracks,
         read: async (ref) => {
           await beforeRead.shift()?.();
           return tracks.read(ref);

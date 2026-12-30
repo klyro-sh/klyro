@@ -71,6 +71,14 @@ interface OpenFailure {
   readonly standing: "due" | "taken" | "held";
 }
 
+/** What a notice says: the issues' refs, its first line, a line for each issue, and how many there are. */
+interface FailureNotice {
+  readonly names: string;
+  readonly news: string;
+  readonly lines: string;
+  readonly count: number;
+}
+
 interface ReadFailure extends OpenFailure {
   /** What its text and CI's reports name now; undefined when that was not read. */
   readonly names: readonly string[] | undefined;
@@ -309,7 +317,7 @@ class MainFailures {
     }
     const lines = issues.map((issue) => this.lineOf(issue)).join("\n");
     const news = issues.some((issue) => issue.standing === "due") ? "CI failed on main, and nobody works on it" : "CI failed on main again, with a new cause";
-    const failed = await this.send(names, news, lines, refs.length).catch((error: unknown) => ({ why: errorReason(error), noStart: undefined }));
+    const failed = await this.send({ names, news, lines, count: refs.length }).catch((error: unknown) => ({ why: errorReason(error), noStart: undefined }));
     if (failed !== undefined) {
       record.entries = before;
       for (const { ref, standing } of issues) {
@@ -338,7 +346,7 @@ class MainFailures {
   }
 
   /** Tells the session that is there, or starts one while the limit allows it. Undefined when that went well; throws when a message or a start fails. */
-  private async send(names: string, news: string, lines: string, count: number): Promise<{ readonly why: string; readonly noStart?: NoStart } | undefined> {
+  private async send({ names, news, lines, count }: FailureNotice): Promise<{ readonly why: string; readonly noStart?: NoStart } | undefined> {
     const { deps } = this;
     if (!this.live && (await failureStartsSince(deps.stateDir, deps.clock.now() - DAY)) >= MAX_FAILURE_STARTS) {
       this.limitReason = `${MAX_FAILURE_STARTS} triage sessions were started for failures in the last 24 hours`;

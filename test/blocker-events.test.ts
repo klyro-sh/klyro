@@ -12,7 +12,7 @@ import { formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from 
 import type { Ticket, Track } from "../src/tickets/model.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { DEFAULT_SWITCHES, type TrackEntry } from "../src/tracks/registry.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, offlineTracks, tempDir } from "./helpers.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 /** The tracks: tickets o/r#2 to #5 are A's, o/r#7 and up B's. */
@@ -79,7 +79,7 @@ async function world(tracks: Record<string, FakeTrack>) {
 
   const deps: ClerkDeps = {
     tracks: {
-      readTrustedConversation: () => Promise.reject(new Error("not in tests")),
+      ...offlineTracks,
       read: async (ref) => {
         const name = formatTicketRef(ref);
         reads.push(name);

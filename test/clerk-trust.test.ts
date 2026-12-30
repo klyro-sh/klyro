@@ -27,7 +27,7 @@ import { type RuntimeKind, type RuntimeScreen, SESSION_SCREENS } from "../src/ru
 import { KEY_MAY_BE_SENT } from "../src/sessions/service.js";
 import { plainScreen } from "../src/sessions/screen-redact.js";
 import { trustScreen } from "./fixtures/codex/screens-0.180.0.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, offlineTracks, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const FIXED_FOLDER = "/tmp/klyro-trust-fixture";
@@ -179,7 +179,7 @@ async function world(options: WorldOptions = {}) {
     new Clerk({
       budgetGuardPercent: 20,
       tracks: {
-        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
+        ...offlineTracks,
         read: async () => {
           throw new Error("not in tests");
         },

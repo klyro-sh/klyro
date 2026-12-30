@@ -16,7 +16,7 @@ import { scenarioDigest } from "../src/quality/scenario.js";
 import { formatChangeRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, offlineTracks, tempDir } from "./helpers.js";
 
 const TRACK = "o/r#1";
 const TICKET = "o/r#2";
@@ -142,7 +142,7 @@ async function world() {
       budgetGuardPercent: 20,
       dryRun: t.dry,
       tracks: {
-        readTrustedConversation: () => Promise.reject(new Error("not in tests")),
+        ...offlineTracks,
         read: async (ref) => {
           failing(t.fail.track);
           return { fresh: t.fresh, track: { ref, title: "Track", url: "", closed: false, labelled: true, tickets: t.tickets, ticketsTruncated: false, fetchedAt: at(0) } };
