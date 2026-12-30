@@ -375,7 +375,8 @@ describe("files that cannot be read, and logs that change", () => {
     await trackRegistry(w.paths).add(other, new Date(w.clock.now()));
     await w.ask();
     await w.pass();
-    await w.event("claimed");
+    // Written while the log cannot be read by the notifier: no pass runs in between.
+    await w.ask("o/r#7");
     await chmod(w.logFile, 0);
     await w.event("worker-question", { ticket: "o/r#6" }, other);
     await w.deliver();
@@ -384,7 +385,7 @@ describe("files that cannot be read, and logs that change", () => {
     await w.after(MINUTE);
     await w.after(MINUTE);
     await w.after(HOUR);
-    expect(w.titles()).toEqual(["A worker asks about o/r#6", "A worker asks about o/r#2"]);
+    expect(w.titles()).toEqual(["A worker asks about o/r#6", "Klyro: 2 questions"]);
   });
 
   it("sends a decision once that could not be read when it came, though the folder did not change", async () => {
