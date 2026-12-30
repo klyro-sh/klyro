@@ -276,7 +276,7 @@ export async function reminderRig(world: ReleaseWorld, options: { readonly url?:
   const calls: string[][] = [];
   /** What each `git cat-file` over many objects was asked for. */
   const asked: Array<{ readonly option: string; readonly blobs: readonly string[] }> = [];
-  const settings = { repo: REPO as string | null, afterDays: 14 };
+  const settings = { repo: REPO as string | null, afterDays: 14, versionPullRequest: false };
   let answer: Answer = () => undefined;
   const run: Runner = async (program, args, runOptions) => {
     calls.push([program, ...args]);

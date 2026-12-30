@@ -1059,6 +1059,8 @@ describe("the config keys", () => {
       "github.acceptedBypass",
       "github.checksApp",
       "github.checksApp.id",
+      "releaseReminder",
+      "releaseReminder.versionPullRequest",
       "providers.tracker",
       "providers.linear",
       "providers.codeHost",

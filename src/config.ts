@@ -525,6 +525,13 @@ export const configSchema = z.strictObject({
       repo: z.string().regex(REPO_NAME, "must be owner/repo").nullable().default(null),
       /** How many days after the last release the next one is due, once something has merged. */
       afterDays: z.number().int().min(1).max(365).default(14),
+      /**
+       * While a release is due whose version is not on main, open the pull
+       * request that sets it, from a new branch. It writes to the code host in
+       * the owner's name, so it is off by default and signed to change from the
+       * page. Klyro never merges it. It does nothing while `repo` is null.
+       */
+      versionPullRequest: z.boolean().default(false),
     })
     .prefault({}),
 });

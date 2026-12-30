@@ -156,7 +156,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     config: async () => (await loadConfig(configFile)).config,
     settings,
     clock,
-    dueRelease: () => dueRelease({ stateDir: dir, clock, settings: { repo: "o/r", afterDays: 14 } }),
+    dueRelease: () => dueRelease({ stateDir: dir, clock, settings: { repo: "o/r", afterDays: 14, versionPullRequest: false } }),
   });
   const seen: unknown[][] = [];
   const answer = (name: string, args: unknown[], command: string) => {

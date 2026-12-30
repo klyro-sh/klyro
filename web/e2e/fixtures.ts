@@ -1007,6 +1007,7 @@ export const config = {
     { key: "updates.intervalMinutes", group: "updates", type: "integer", nullable: false, min: 10, max: 1440, value: "30", default: "30", set: false, signed: false },
     { key: "releaseReminder.repo", group: "releaseReminder", type: "string", nullable: true, value: JSON.stringify(LONG_REPO), default: "null", set: true, signed: false },
     { key: "releaseReminder.afterDays", group: "releaseReminder", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
+    { key: "releaseReminder.versionPullRequest", group: "releaseReminder", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
     { key: "watchdog.autoFix", group: "watchdog", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
     { key: "watchdog.thresholdMinutes", group: "watchdog", type: "integer", nullable: false, min: 5, max: 240, value: "15", default: "15", set: false, signed: false },
     { key: "watchdog.capPerHour", group: "watchdog", type: "integer", nullable: false, min: 1, max: 6, value: "1", default: "1", set: false, signed: false },

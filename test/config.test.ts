@@ -91,9 +91,9 @@ describe("config", () => {
   });
 
   it("keeps the release reminder off by default, and takes only an owner/repo and 1 to 365 days", () => {
-    expect(parseConfig({}).releaseReminder).toEqual({ repo: null, afterDays: 14 });
-    for (const good of [{ repo: "o/r" }, { repo: null }, { afterDays: 1 }, { afterDays: 365 }]) expect(parseConfig({ releaseReminder: good }).releaseReminder, JSON.stringify(good)).toMatchObject(good);
-    for (const bad of [{ repo: "klyro" }, { repo: "" }, { repo: "o/r/x" }, { repo: "https://github.com/o/r" }, { afterDays: 0 }, { afterDays: 366 }, { afterDays: 1.5 }, { days: 3 }]) expect(() => parseConfig({ releaseReminder: bad }), JSON.stringify(bad)).toThrow(ConfigError);
+    expect(parseConfig({}).releaseReminder).toEqual({ repo: null, afterDays: 14, versionPullRequest: false });
+    for (const good of [{ repo: "o/r" }, { repo: null }, { afterDays: 1 }, { afterDays: 365 }, { versionPullRequest: true }, { versionPullRequest: false }]) expect(parseConfig({ releaseReminder: good }).releaseReminder, JSON.stringify(good)).toMatchObject(good);
+    for (const bad of [{ repo: "klyro" }, { repo: "" }, { repo: "o/r/x" }, { repo: "https://github.com/o/r" }, { afterDays: 0 }, { afterDays: 366 }, { afterDays: 1.5 }, { days: 3 }, { versionPullRequest: null }, { versionPullRequest: "true" }, { versionPullRequest: 1 }]) expect(() => parseConfig({ releaseReminder: bad }), JSON.stringify(bad)).toThrow(ConfigError);
   });
 
   it("takes a positive whole App id or null for github.checksApp.id, and defaults it to null", () => {
