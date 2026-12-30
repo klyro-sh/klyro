@@ -215,10 +215,9 @@ export async function readEgressFile(stateDir: string, session: string, files: E
   }
 }
 
-/** Whether the system gave `error`, such as EMFILE; Node's own codes for wrong use start with ERR_. */
+/** Whether the system gave `error`, such as EMFILE: only then does Node set its number. A `code` alone can be anybody's. */
 function isMachineError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return typeof code === "string" && !code.startsWith("ERR_");
+  return typeof (error as NodeJS.ErrnoException | undefined)?.errno === "number";
 }
 
 /**

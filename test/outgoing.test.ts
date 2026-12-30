@@ -245,6 +245,7 @@ describe("a worker's commands that post text", () => {
     ["with a file that names no environment", { egress: content(S, 26_001) }],
     ["with a file that is not JSON", { egress: "{ klyro-secret:openai" }],
     ["with a file whose read fails for the machine", { egressFiles: failingOpenOf(S, "EMFILE") }],
+    ["with a file on a disk that is gone", { egressFiles: failingOpenOf(S, "ESTALE") }],
   ])("send it %s", async (_, options) => {
     const w = await world(options);
     await w.run("change open", HELD);
@@ -253,6 +254,7 @@ describe("a worker's commands that post text", () => {
 
   it.each<[string, Error]>([
     ["an error without a code", new TypeError("a mistake")],
+    ["an error with a code of its own", Object.assign(new Error("a mistake"), { code: "E_BAD_SHAPE" })],
     ["Node's own error for wrong use", Object.assign(new TypeError("a mistake"), { code: "ERR_INVALID_ARG_TYPE" })],
   ])("a mistake in the read does not turn the check off: %s", async (_, error) => {
     const w = await world({ egressFiles: failingOpen((path) => (path.endsWith(`/${S}/egress.json`) ? error : undefined)) });
