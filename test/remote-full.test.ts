@@ -579,9 +579,17 @@ describe("the item that a release is due", () => {
     const entries = [{ type: "fix", security: true, by: "#7", text: "A fix." }];
     const details = { version: "1.2.4", onMain: true, entries, more: 2 };
     const record = { version: 1, repo: "o/r", commit: "a".repeat(40), release: { tag: "v1.2.3", at }, due: { since: at, why: "security", changes: 3, fixes: ["#7"], details } };
-    await writeFile(releaseReminderFile(r.dir), JSON.stringify(record));
-    const { needsYou } = (await r.call("/api/v1/now")).json();
-    expect(needsYou.find((n: { kind: string }) => n.kind === "release")?.release).toEqual({ version: "1.2.4", sentences: ["package.json on main has version 1.2.4 already."], sinceRelease: true, entries, more: 2 });
+    const release = async (stored: unknown) => {
+      await writeFile(releaseReminderFile(r.dir), JSON.stringify(stored));
+      const { needsYou } = (await r.call("/api/v1/now")).json();
+      return needsYou.find((n: { kind: string }) => n.kind === "release")?.release;
+    };
+    expect(await release(record)).toEqual({ version: "1.2.4", sentences: ["package.json on main has version 1.2.4 already.", "The commit to tag is not known yet."], sinceRelease: true, entries, more: 2 });
+    const toTag = { found: "commit", commit: "b".repeat(40), later: 0, laterSecurity: false, newerTag: false };
+    const named = await release({ ...record, due: { ...record.due, details: { ...details, toTag } } });
+    expect(named).toMatchObject({ version: "1.2.4", entries, more: 2 });
+    expect(named.sentences[1]).toBe("The commit to tag is bbbbbbb.");
+    expect(named.commands.map(({ title }: { title: string }) => title)).toEqual(["Get main", "Sign the tag", "Check the tag", "Push that one tag"]);
   });
 });
 

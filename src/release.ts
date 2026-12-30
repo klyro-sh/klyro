@@ -262,6 +262,8 @@ export interface LastRelease {
   readonly release?: { readonly tag: string; readonly commit: string; /** The time in the signed tag, in ms. */ readonly taggedAt: number };
   /** The clone's highest tag with a release name, valid or not, and whether the remote has a tag of that name; absent when no tag has one. */
   readonly highest?: { readonly tag: string; readonly onRemote: boolean };
+  /** The remote's tags with a release name that are higher than `release`, or all of them without one. None of them is valid; `object` is the id the remote has for it. */
+  readonly passedOver: ReadonlyArray<{ readonly tag: string; readonly object: string }>;
 }
 
 /**
@@ -283,6 +285,7 @@ export async function lastRelease(deps: ReleaseDeps): Promise<LastRelease> {
   const tracked = await trackedRemote(commands);
   if (tracked === undefined) throw new Unavailable(NO_UPSTREAM, "no-upstream");
   const onRemote = new Set((await read(["ls-remote", "--tags", "--refs", "--", tracked.remote])).split("\n"));
+  const remoteTags = releasesIn([...onRemote]);
   const tags = await releaseTags(commands);
   const top = tags[0]?.tag;
   const found = { upstream, ...(top !== undefined ? { highest: { tag: top, onRemote: [...onRemote].some((line) => line.endsWith(`\trefs/tags/${top}`)) } } : {}) };
@@ -293,12 +296,12 @@ export async function lastRelease(deps: ReleaseDeps): Promise<LastRelease> {
       if (!(await isAncestor(git, commit, upstream))) continue;
       await requireVersion(commands, commit, tag.slice(1));
       if (taggedAt === undefined) throw new Refused("its signed tag has no time");
-      return { ...found, release: { tag, commit, taggedAt } };
+      return { ...found, release: { tag, commit, taggedAt }, passedOver: remoteTags.filter((other) => isHigherRelease(other.tag, tag)) };
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
     }
   }
-  return found;
+  return { ...found, passedOver: remoteTags };
 }
 
 /** Whether release `tag` has a higher version than release `than`. */
@@ -362,7 +365,8 @@ interface Candidate {
 }
 
 const RELEASE_NAME = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const TAG_REF = /^([0-9a-f]+) refs\/tags\/(.+)$/;
+/** A line of `git for-each-ref` as `releaseTags` asks for it, or of `git ls-remote`. */
+const TAG_REF = /^([0-9a-f]+)[ \t]refs\/tags\/(.+)$/;
 
 interface SplitTags {
   /** The highest release tag that HEAD does not already hold. A tag that leads to no commit counts. */
@@ -378,13 +382,17 @@ export function versionOf(tag: string): readonly bigint[] | undefined {
 
 /** The clone's tags with a release name, highest first, checked for nothing else. */
 async function releaseTags({ read }: Commands): Promise<ReadonlyArray<{ readonly tag: string; readonly object: string }>> {
-  const listed = await read(["for-each-ref", "--format=%(objectname) %(refname)", "refs/tags"]);
-  const releases = listed.split("\n").flatMap((line) => {
+  return releasesIn((await read(["for-each-ref", "--format=%(objectname) %(refname)", "refs/tags"])).split("\n"));
+}
+
+/** The tags with a release name in lines of an id and a ref, highest first. */
+function releasesIn(lines: readonly string[]): ReadonlyArray<{ readonly tag: string; readonly object: string }> {
+  const releases = lines.flatMap((line) => {
     const [, object = "", tag = ""] = TAG_REF.exec(line) ?? [];
     const version = versionOf(tag);
     return version === undefined ? [] : [{ object, tag, version }];
   });
-  return releases.sort((a, b) => compareVersions(b.version, a.version));
+  return releases.sort((a, b) => compareVersions(b.version, a.version)).map(({ object, tag }) => ({ object, tag }));
 }
 
 async function splitTags(commands: Commands, head: string): Promise<SplitTags> {

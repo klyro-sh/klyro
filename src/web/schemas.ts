@@ -94,6 +94,10 @@ const needRelease = z
   .strictObject({
     version: z.string().describe("The version to use, without the v"),
     sentences: z.array(z.string()).describe("What to know about that version"),
+    commands: z
+      .array(z.strictObject({ title: z.string(), command: z.string().describe("What the owner copies into a terminal, on one or more lines") }))
+      .optional()
+      .describe("The commands to sign, check and push the tag, in this order; absent when there is no commit to tag"),
     sinceRelease: z.boolean().describe("Whether there is a valid last release, which the entries came after"),
     entries: z
       .array(

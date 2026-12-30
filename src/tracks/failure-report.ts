@@ -12,9 +12,12 @@
 import { isTestFilePath, MAX_FAILED_FILES, MAX_MORE_FILES } from "../quality/failed-tests.js";
 import { type TicketRef, ticketUrl } from "../refs.js";
 
+/** The full check on Ubuntu; the one on macOS is `MACOS_JOB` (src/pipeline/macos-rerun.ts). */
+export const UBUNTU_JOB = "Full check (ubuntu-latest)";
+
 /** The jobs of .github/workflows/ci.yml, which test/main-failure.test.ts holds equal: free text here would let a stranger's words through. */
 export const CI_JOBS: readonly string[] = [
-  "Full check (ubuntu-latest)",
+  UBUNTU_JOB,
   "Full check (macos-latest)",
   "Workflow lint (zizmor)",
   "Web checks (layout and accessibility)",

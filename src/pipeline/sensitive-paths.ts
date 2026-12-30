@@ -62,6 +62,7 @@ export const KLYRO_EXTRAS: readonly string[] = [
   // What stops an update, in which order, before the release check is asked.
   "src/update-survey.ts",
   // What the owner is told about a release, with the commands it names.
+  "src/release-steps.ts",
   "src/release-text.ts",
   "src/plugin/**",
   "src/sessions/sandbox.ts",

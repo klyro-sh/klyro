@@ -47,6 +47,8 @@ import {
   OPEN_CHANGES,
   type OpenChange,
   type OpenChangesRead,
+  PUSH_RUNS,
+  type PushRun,
   type ReviewDecision,
   type ReviewerVerdict,
   type ReviewSnapshot,
@@ -655,6 +657,22 @@ export class FakeCodeHost implements CodeHost {
     const repo = this.repoOfTicket(at);
     const run = newestCiRun(repo, (r) => r.event === "push" && r.ownHead && r.branch === repo.defaultBranch);
     return run === undefined ? undefined : { ...toCiRun(run), branch: run.branch, headSha: run.headSha };
+  }
+
+  async pushRuns(repo: string, branch: string, signal: AbortSignal): Promise<readonly PushRun[]> {
+    signal.throwIfAborted();
+    return [...(this.repos.get(repo.toLowerCase())?.runs.values() ?? [])]
+      .filter((r) => r.workflow.id === CI.id && r.event === "push" && r.branch === branch)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, PUSH_RUNS)
+      .map(({ id, headSha, status, conclusion }) => ({ id, headSha, runNumber: id, status, conclusion }));
+  }
+
+  async runJobs(repo: string, runId: number, signal: AbortSignal): Promise<readonly CiJob[]> {
+    signal.throwIfAborted();
+    const run = this.repos.get(repo.toLowerCase())?.runs.get(runId);
+    if (run === undefined) throw new Error(`fake code host: no run ${runId} in ${repo}`);
+    return toCiRun(run).jobs;
   }
 
   async headRuns(ref: ChangeRef, headSha: string): Promise<HeadRun[]> {

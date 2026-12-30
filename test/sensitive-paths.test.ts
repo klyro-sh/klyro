@@ -72,6 +72,7 @@ describe("sensitiveFiles", () => {
       "src/release.ts": "src/release.ts",
       "src/release-git.ts": "src/release-git.ts",
       "src/update-survey.ts": "src/update-survey.ts",
+      "src/release-steps.ts": "src/release-steps.ts",
       "src/release-text.ts": "src/release-text.ts",
       "src/plugin/**": "src/plugin/hooks.ts",
       "src/sessions/sandbox.ts": "src/sessions/sandbox.ts",

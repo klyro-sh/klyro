@@ -219,7 +219,7 @@ flowchart LR
 - `src/friction.ts`: The friction log.
 - `src/gates.ts`: The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`; `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges`, `gates.folderTrust`; `selfImprovement.autoMerge` on, `selfImprovement.requireSignature` or `selfImprovement.qualityGate` off) lets a merge, an answer, a result, a manager's own decision or a worker's folder-trust prompt go ahead, and what `klyro decision post` prints for the last.
 - `src/github/`: Octokit client: issues and sub-issues (GraphQL), pulls, and the request modules behind the code host and tracker.
-  - `actions.ts`: the CI runs and jobs reads and the re-run behind the clerk's macOS re-run (`src/pipeline/macos-rerun.ts`) and `klyro change rerun` (`src/sessions/own-change.ts`), and the artifact download behind `klyro worker artifact` (`src/sessions/own-artifact.ts`).
+  - `actions.ts`: the CI runs and jobs reads and the re-run behind the clerk's macOS re-run (`src/pipeline/macos-rerun.ts`) and `klyro change rerun` (`src/sessions/own-change.ts`), the runs of pushes to a branch behind the release reminder (`src/release-steps.ts`), and the artifact download behind `klyro worker artifact` (`src/sessions/own-artifact.ts`).
   - `codehost.ts`: the GitHub code host, the only module that imports `src/github/pulls.ts` and `src/github/actions.ts` (test/codehost-boundary.test.ts checks both).
     It also obtains credentials (`obtainCredentials`) and reads branch protection, and is the only importer of `src/github/token.ts` and `src/github/protection.ts` (test/provider-boundary.test.ts checks it).
   - `comment-pages.ts`: the comment fields, their checks and the page loop that `pulls.ts` and `issues.ts` share.
@@ -339,9 +339,9 @@ flowchart LR
   It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host.
   It imports nothing from node, so the web app uses it too.
 - `src/refusal.ts`: `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400.
-- `src/release-git.ts`: `commandsFor`, the one way the release check and the survey run git.
+- `src/release-git.ts`: `commandsFor`, the one way the release check and the survey run git, and the reads of many objects in one git process for the release reminder.
 - `src/release-reminder.ts`: the reminder that a release is due (the daily step, `release-reminder.json`, the Inbox item and its "Not now").
-- `src/release-steps.ts`: what a release that is due would bring and which version to use, for that record and item.
+- `src/release-steps.ts`: what a release that is due would bring, which version to use, which commit to tag (it reads CI on `main`) and the commands for the tag, for that record and item.
 - `src/release-text.ts`: `releaseSentence`, the one text of the update's readers on `release`.
 - `src/release.ts`: `resolveUpdateTarget`, the one place that gives the commit an update moves to on either `updates.channel` (the tracked branch, or the newest signed release; [docs/releasing.md](docs/releasing.md) says how the owner signs one).
 - `src/reload.ts`: The rerun of a command that loaded while the update swapped its modules.

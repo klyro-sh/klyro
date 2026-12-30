@@ -1456,6 +1456,51 @@ describe("the details of a release that is due", () => {
     expect(inDetail().queryByText("What the release would bring is not known yet.")).toBeNull();
   });
 
+  const commands = ["get x", "sign \\\n  x", "check x\nrm x", "push x"].map((command, i) => ({ title: ["Get", "Sign", "Check", "Push"][i] ?? "", command }));
+  const blocks = () => [...(detail()?.querySelectorAll(".inbox-command > code") ?? [])];
+  const copyNames = () => inDetail().queryAllByRole("button", { name: /^Copy/ }).map((b) => b.textContent);
+
+  describe("with commands", () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    beforeEach(() => {
+      writeText.mockClear();
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    });
+    afterEach(() => void Reflect.deleteProperty(navigator, "clipboard"));
+
+    it("shows each between the sentences and the entries, and copies exactly the one of its button", async () => {
+      await open({ ...details, commands });
+      expect(blocks().map((b) => b.textContent)).toEqual(commands.map((c) => c.command));
+      const order = [inDetail().getByText("A tag is not on GitHub."), ...blocks(), inDetail().getByText("Merged since the last release")];
+      for (const [i, element] of order.slice(1).entries()) expect((order[i]?.compareDocumentPosition(element) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(copyNames()).toEqual(["Copy: Get", "Copy: Sign", "Copy: Check", "Copy: Push"]);
+      for (const { title } of commands) await click(inDetail().getByRole("button", { name: `Copy: ${title}` }));
+      expect(writeText.mock.calls).toEqual(commands.map((c) => [c.command]));
+    });
+
+    it("shows no block and no button for an item without them", async () => {
+      await open(details);
+      expect([blocks(), copyNames()]).toEqual([[], []]);
+    });
+
+    it("shows none of them once the item is gone", async () => {
+      await open({ ...details, commands });
+      needs = [];
+      await event();
+      expect([blocks(), copyNames(), inDetail().queryByText("Get:"), inDetail().queryByText("Set it first.") !== null, list().length]).toEqual([[], [], null, true, 2]);
+    });
+  });
+
+  it("shows the commands without a button when the browser has no clipboard", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    try {
+      await open({ ...details, commands });
+      expect([blocks().length, copyNames()]).toEqual([4, []]);
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("stay as they were once the item is gone", async () => {
     await open(details);
     needs = [];
